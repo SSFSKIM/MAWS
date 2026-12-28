@@ -18,7 +18,7 @@ home=$HOME/.local/share/rw-two-macs
 mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
 direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
-limit=95          # minutes the mini's queue gives it
+limit=60          # minutes the mini's queue gives it, as agreed with who runs it
 need_gb=12
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
 node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
@@ -339,7 +339,7 @@ shift 3
 {
   echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
   echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
-  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, two-Mac check' --limit "$limit" --alone -- \
+  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, mini and MacBook' --alone --limit "$limit" --ahead 24 -- \
     /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
   echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
   echo "<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>"
