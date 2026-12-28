@@ -67,10 +67,17 @@ describe('a run', () => {
     expect(failuresOf(input)).toEqual([]);
     expect(failuresOf(swap('subbed snapshot at L1:6910:0', 'subbed replay at L1:310:4'))).toEqual([
       'direct: subscription s1 (session B:app-1) answered replay, not snapshot',
+      'direct: subscription s1 (session B:app-1) was told a first snapshot at L1:6910:0, not the snapshot at L1:310:4 it was answered with',
       'direct: B answered subscription s1 snapshot where A read replay',
     ]);
     expect(failuresOf(swap('asked from L1:310:4', 'asked from none'))).toEqual(['direct: subscription s1 (session B:app-1) asked from none, not from L1:310:4, the cursor it held', 'direct: B was asked for subscription s1 from L1:310:4, where A asked from none']);
-    expect(failuresOf(swap('first snapshot after subbed, at L1:6910:0', 'first snapshot after subbed, at L1:310:4'))).toEqual(['direct: subscription s1 (session B:app-1) was told what came up to L1:310:4, not past L1:310:4, the cursor it held']);
+    expect(failuresOf(swap('first snapshot after subbed, at L1:6910:0', 'first snapshot after subbed, at L1:310:4'))).toEqual([
+      'direct: subscription s1 (session B:app-1) was told a first snapshot at L1:310:4, not the snapshot at L1:6910:0 it was answered with',
+      'direct: subscription s1 (session B:app-1) was told what came up to L1:310:4, not past L1:310:4, the cursor it held',
+    ]);
+    expect(failuresOf({ ...input, main: input.main.map((l) => ({ ...l, text: l.text.replaceAll('L1:6910:0', 'L7:6910:0') })) })[0]).toBe('direct: subscription s1 (session B:app-1) was told what came up to L7:6910:0, not past L1:310:4, the cursor it held');
+    const again = input.main.find((l) => l.text.includes('s1 session B:app-1: subbed snapshot at L1:6910:0'))!;
+    expect(failuresOf({ ...input, main: [...input.main, { ...again, at: again.at + 500 }] })).toEqual(['direct: subscription s1 (session B:app-1) was answered 2 times after the restore']);
     expect(failuresOf({ ...input, main: input.main.filter((l) => !l.text.includes('s1 session B:app-1: first')) })).toEqual(['direct: subscription s1 (session B:app-1) was told nothing after its subbed']);
   });
 

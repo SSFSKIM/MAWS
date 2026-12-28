@@ -291,7 +291,13 @@ export function readWake(input: WakeInput): { record: WakeRecord; failures: stri
       }
       const firstAt = first === undefined ? null : positionOf(first.line.position);
       if (first === undefined) fail(`${name} was told nothing after its subbed`);
-      else if (heldAt !== null && firstAt !== null && !behind(heldAt, firstAt)) fail(`${name} was told what came up to ${first.line.position}, not past ${held}, the cursor it held`);
+      else {
+        if (first.line.delivery !== 'snapshot' || first.line.position !== answer.line.position) fail(`${name} was told a first ${first.line.delivery} at ${first.line.position}, not the snapshot at ${answer.line.position} it was answered with`);
+        if (heldAt !== null && firstAt !== null && (heldAt.epoch !== firstAt.epoch || !behind(heldAt, firstAt))) fail(`${name} was told what came up to ${first.line.position}, not past ${held}, the cursor it held`);
+      }
+      // B writes nothing after the restore, so one answer holds all there is
+      const answers = subbed.filter((r) => r.line.id === id && r.at >= restoredAt).length;
+      if (answers > 1) fail(`${name} was answered ${answers} times after the restore`);
     }
     if (answered === undefined) fail(`B's mawsd.log has no sub ${id} line (${what}) after the restore`);
     else {
