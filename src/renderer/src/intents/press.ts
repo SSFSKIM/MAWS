@@ -21,6 +21,7 @@ import type { Intent, IntentSend } from '@shared/ipc/schema/intent';
 import { LINE_AFTER_MS, notSentWords } from '@shared/intent/words';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { beganHere, handing, intentOf, pressHere, standLine, tellWords } from '../stores/intents';
+import { rowsGiven } from './rows';
 import { rowMissing } from './shown';
 import { lessFiles, wordsIn, type IntentWords } from './words';
 
@@ -172,7 +173,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
   const pressedAt = Date.now();
   pressHere(id);
   const { to, words, conversation, draft, after = false, files = false } = input;
-  const begun = client.invoke('intent.begin', { id, to, pressedAt, conversation, draft: draft?.version ?? null, stored: draft?.stored ?? false, after, files, ...words });
+  const begun = client.invoke('intent.begin', { id, to, pressedAt, conversation, draft: draft?.version ?? null, stored: draft?.stored ?? false, after, files, rows: rowsGiven(to), ...words });
   return new Promise((resolve) => {
     let over = false;
     let recorded = false;
@@ -198,7 +199,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
       if (!began.ok) return settle({ line: null, result: refused(began.error.message) });
       if (began.value.joined) return take(began.value.id);
       const one = { id, press: began.value.press };
-      beganHere({ ...one, kind: 'message', to, machine: null, pressedAt, stands: 'ready', asking: false, hold: null, why: null, code: null, hidden: false, after, less: false, doubt: false, ...words, draft: draft?.version ?? null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null });
+      beganHere({ ...one, kind: 'message', to, machine: null, pressedAt, stands: 'ready', asking: false, hold: null, why: null, code: null, hidden: false, after, less: false, doubt: false, ...words, draft: draft?.version ?? null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null });
       recorded = true;
       if (due) take();
       let taken = false;

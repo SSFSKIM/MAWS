@@ -241,6 +241,176 @@ describe('a line', () => {
   });
 });
 
+// A message that waits for its machine (docs/doperpowers/specs/2026-12-28-rw6-wait-report.md)
+describe('the line of a message that can wait, waits, or came back', () => {
+  const UNREACHED = { stands: 'not-sent', machine: 'mini', why: 'Not sent: mini doesn’t answer', code: 'offline', waitable: true } as const;
+  const press = (name: string) => act(() => screen.getByRole('button', { name }).click());
+  const box = (doc: ComposerDoc) => ({ from: 'box', doc });
+  const said = (content: unknown, options: object = { origin: 'reply' }) => ({ from: 'content', content, options });
+
+  // the defect: a file, a command or a message that may have arrived is chosen to wait, and goes as other words than it was
+  it('offers to wait for words alone that can go later as they are, and only where main says that it may', async () => {
+    const file = { ...docOf([paragraph(textNode('look'))]), attrs: { attachments: [{ id: 'a-1', kind: 'file', name: 'n.txt' }] } } as ComposerDoc;
+    const mayWait: [string, Partial<Intent>][] = [
+      ['a field’s words', {}],
+      ['a box’s words', { doc: box(docOf([paragraph(textNode('carry on'))])) }],
+      ['main doesn’t offer it', { waitable: false }],
+      ['a file', { doc: box(file) }],
+      ['an image', { doc: said([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } }, { type: 'text', text: 'look' }]) }],
+      ['a command', { doc: said('/compact') }],
+      ['shell input', { doc: box(docOf([paragraph(textNode('!ls'))])) }],
+      ['a message that may start no engine', { doc: said('carry on', { origin: 'peer', acquire: 'never' }) }],
+      ['an earlier attempt that may have arrived', { doubt: true }],
+      ['its files are in already', { less: true }],
+      ['words nobody holds', { text: null }],
+    ];
+    const offered: string[] = [];
+    for (const [what, over] of mayWait) {
+      await load({ id: ID, ...UNREACHED, ...over });
+      if (buttons().includes('Send when mini is back')) offered.push(what);
+      else expect(buttons()[0], what).toBe(over.text === null ? 'Dismiss' : 'Send again');
+      cleanup();
+      off();
+      fake.intents.intents.clear();
+      useIntents.setState({ intents: new Map() });
+    }
+    expect(offered).toEqual(['a field’s words', 'a box’s words']);
+  });
+
+  // the defect: a surface that sends its own way, or not at all, offers a wait for what it could not send
+  it('offers it on a surface that sends another way for plain words alone, and on one nothing is sent from never', async () => {
+    const boxed = { doc: box(docOf([paragraph(textNode('carry on'))])) };
+    const seen: (string | null)[][] = [];
+    for (const [over, resend] of [[{}, () => {}], [boxed, () => {}], [{}, null]] as const) {
+      await load({ id: ID, ...UNREACHED, ...over });
+      cleanup();
+      render(<IntentLines appSessionId={S} client={fake.client} resend={resend} />);
+      seen.push(buttons());
+      cleanup();
+      off();
+      fake.intents.intents.clear();
+      useIntents.setState({ intents: new Map() });
+    }
+    expect(seen).toEqual([['Send when mini is back', 'Edit'], ['Edit'], ['Edit']]);
+  });
+
+  // the defect: main is given the words as the line draws them, which is not what a Send would put into the session
+  it('chosen to wait, names its press and the text that would go; then it rests, and says until when', async () => {
+    vi.setSystemTime(new Date(2026, 11, 28, 14, 5));
+    await load({ id: ID, ...UNREACHED, press: 2, text: 'one two', doc: said('  one\ntwo  ') });
+    press('Send when mini is back');
+    await settle();
+    expect(fake.invoked('intent.wait')).toEqual([{ id: ID, press: 2, goes: '  one\ntwo  ' }]);
+    expect(status()).toMatch(/^Waits for mini until tomorrow, /);
+    expect(buttons()).toEqual(['Cancel', 'Edit']);
+    expect(line()!.querySelector('.animate-spin'), 'it is not on its way').toBeNull();
+    expect(within(line() as HTMLElement).getByRole('status').className).not.toContain('text-warning');
+    // past midnight the day it names is today
+    await act(() => vi.advanceTimersByTimeAsync(10 * 3_600_000));
+    expect(status()).toMatch(/^Waits for mini until \d/);
+  });
+
+  // the defect: the line goes, or its button stays disabled, though nothing waits
+  it('stays as it was where main refuses the wait', async () => {
+    fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined, 'intent.wait': { won: false } });
+    await load({ id: ID, ...UNREACHED });
+    press('Send when mini is back');
+    await settle();
+    expect([status(), buttons()]).toEqual(['Not sent: mini doesn’t answer', ['Send when mini is back', 'Edit']]);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send when mini is back' }).disabled).toBe(false);
+  });
+
+  // the defect: Cancel empties the line, and the words are in the box, or nowhere
+  it('that waits keeps its words in the line at Cancel, and puts none into the box', async () => {
+    const give = vi.fn();
+    await load({ id: ID, stands: 'waits', machine: 'mini', until: Date.now() + 3_600_000 });
+    cleanup();
+    render(<IntentLines appSessionId={S} client={fake.client} give={give} />);
+    press('Cancel');
+    await settle();
+    expect([screen.getByText('carry on') !== null, status(), buttons()]).toEqual([true, 'Not sent: it no longer waits for mini', ['Send again', 'Edit']]);
+    expect([give.mock.calls, fake.invoked('intent.boxed'), fake.invoked('session.drafts.set')]).toEqual([[], [], []]);
+  });
+
+  // the defect: main lets go of its copy before the field has the words, and a window that ends between loses them
+  it.each(['waits', 'asks', 'not-sent'] as const)('that stands `%s` is main’s until the words taken back are in the field', async (stands) => {
+    const order: string[] = [];
+    const { client } = fake;
+    const heard = { ...client, invoke: (name: string, input: unknown) => (order.push(name), (client.invoke as (n: string, i: unknown) => unknown)(name, input)) } as unknown as typeof client;
+    await load({ id: ID, stands, machine: 'mini', until: Date.now() + 3_600_000 });
+    cleanup();
+    render(<IntentLines appSessionId={S} client={heard} give={(text) => void order.push(`field: ${text}`)} />);
+    order.length = 0;
+    press('Edit');
+    await settle();
+    expect(order).toEqual(['intent.close', 'field: carry on', 'intent.boxed']);
+    expect([line(), fake.intents.boxing.size]).toEqual([null, 0]);
+  });
+
+  // the defect: with no box open the words are said to be in one before the draft they become is kept
+  it('taken back with no box open is main’s until its draft is saved', async () => {
+    fake = fakeClient();
+    await load({ id: ID, stands: 'asks', machine: 'mini', why: 'mini is back. Send this now?' });
+    press('Edit');
+    await settle();
+    expect([line(), fake.intents.boxing.size]).toEqual([null, 1]);
+    vi.useRealTimers();
+    await act(() => fake.reply('session.drafts.get', null));
+    expect(fake.invoked('session.drafts.set')).toHaveLength(1);
+    expect(fake.intents.boxing.size).toBe(1);
+    await act(() => fake.reply('session.drafts.set', undefined));
+    expect(fake.intents.boxing.size).toBe(0);
+  });
+
+  // the defect: Edit loses to the message going out, and nothing says why the words stay
+  it('whose Edit came too late says that it had gone out; one another window took back does not', async () => {
+    await load({ id: ID, stands: 'waits', machine: 'mini', until: Date.now() + 3_600_000 });
+    fake.intents.intents.set(ID, { ...fake.intents.intents.get(ID)!, stands: 'out' }); // main sends it in the moment of the press
+    press('Edit');
+    await settle();
+    set({ stands: 'out' });
+    expect([status(), buttons()]).toEqual(['It had already gone out', []]);
+    set({ stands: 'waits' });
+    // another window's Cancel came first, and this window heard of it before its own was refused
+    const { client } = fake;
+    const late = { ...client, invoke: (name: string, input: unknown) => {
+      if (name === 'intent.cancel') fake.intents.set(ID, { stands: 'not-sent', why: 'Not sent: it no longer waits for mini' });
+      return (client.invoke as (n: string, i: unknown) => unknown)(name, input);
+    } } as unknown as typeof client;
+    cleanup();
+    render(<IntentLines appSessionId={S} client={late} />);
+    press('Cancel');
+    await settle();
+    expect(status()).toBe('Not sent: it no longer waits for mini');
+  });
+
+  // the defect: what came back looks as if it were still on its way, or can't be sent
+  it('that came back asks as one not sent does; Send is a new press of it', async () => {
+    useSessions.setState({ records: new Map([[S, record(S)]]), engine: new Map([[S, engineStatus(S)]]) });
+    fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined, 'session.queue.list': { entries: [], paused: false, pauseReason: null } });
+    await load({ id: ID, stands: 'asks', machine: 'mini', why: 'mini is back. Send this now?', back: true, press: 3 });
+    expect([status(), buttons()]).toEqual(['mini is back. Send this now?', ['Send', 'Edit']]);
+    expect(within(line() as HTMLElement).getByRole('status').className).toContain('text-warning');
+    press('Send');
+    await settle();
+    expect(fake.invoked('intent.again')).toMatchObject([{ id: ID, press: 3 }]);
+    expect(fake.invoked('session.send')).toMatchObject([{ content: 'carry on' }]);
+  });
+
+  it('on a surface with no box has Dismiss for Edit, and one whose words can’t be read only what lets it go', async () => {
+    await load({ id: ID, stands: 'waits', machine: 'mini', until: Date.now() + 3_600_000 });
+    const seen = [buttons()];
+    cleanup();
+    render(<IntentLines appSessionId={S} client={fake.client} boxless />);
+    seen.push(buttons());
+    set({ text: null });
+    seen.push(buttons());
+    set({ stands: 'asks', why: 'mini is back. Send this now?' });
+    seen.push(buttons());
+    expect(seen).toEqual([['Cancel', 'Edit'], ['Cancel', 'Dismiss'], ['Cancel'], ['Dismiss']]);
+  });
+});
+
 describe('what a window does of the records by itself', () => {
   it('clears the stored draft whose words the session has, by its version, so that a newer one stays', async () => {
     const V = '2026-12-27T10:00:00.000Z';

@@ -1,7 +1,7 @@
 // Every string E3's renderer shows (E3 execution document, Constraints: copy through `SIDE_COPY`): the comment
 // composer's sheet, the Side pane and its question view, the `/btw` widget, the transcript's side-thread row (its view
 // and its markdown export), and the sidebar's lineage captions.
-import type { Intent } from '@shared/ipc/schema/intent';
+import { lineWords } from '@shared/intent/words';
 import { SEND_TO_MAIN_LABEL } from '@shared/side/copy'; // UX wave U5a (Decision Log 52): main's refusal names the box by it
 import { SENDS_AT_NEXT_STEP } from '../composer/submit/submit-state';
 
@@ -172,7 +172,9 @@ export function sideRowStatus(row: { state: 'opened' | 'finished' | 'failed'; te
 }
 
 // UX wave U5a (§E, decision 8), RW6: the pending line's words by what is known of its message, the session named.
-export function pendingWords({ stands, why }: Pick<Intent, 'stands' | 'why'>, title: string): string {
+export function pendingWords(intent: Parameters<typeof lineWords>[0], title: string): string {
+  const { stands, why } = intent;
+  if (stands === 'waits' || stands === 'asks') return lineWords(intent);
   if (stands === 'taken') return SIDE_COPY.place.handed(title);
   if (stands === 'not-sent') return why ?? SIDE_COPY.place.refused(title);
   return stands === 'unknown' ? SIDE_COPY.place.unconfirmed(title) : SIDE_COPY.place.sending(title);

@@ -42,13 +42,14 @@ import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
 import { BRIDGED_LINE, heldLine, waitingItem } from '../attention/derive';
 import { GlyphMark } from '../attention/GlyphMark';
-import { glyphFor, listedGlyph, wordAtRest, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, withBack, wordAtRest, type Glyph } from '../attention/glyph';
 import { Tip } from '../ui/tip';
 import { ipc } from '../ipc/client';
 import { branchLabel } from '../sessions/branch-label';
 import { GONE, useGone, type Gone } from '../sessions/gone-folder';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectPendingOf, useAttention } from '../stores/attention';
+import { useMessageBack } from '../stores/intents';
 import { selectSeenAt, useSessions } from '../stores/sessions';
 import { listedTitle, rowBranch, sessionAge } from './derive';
 import { ownerEntries, ownersLabel } from './owners'; // P5 O8 M5
@@ -315,9 +316,10 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appSessionId);
+  const back = useMessageBack(appSessionId); // RW6: as its row's mark
   const gone = useGone(record);
   if (!record) return null;
-  const glyph = glyphFor(record, digest, pending, listing);
+  const glyph = withBack(glyphFor(record, digest, pending, listing), back);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   const waiting = waitingItem(pending);
   const place = placeOf(record, gone);
@@ -404,8 +406,9 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
   const now = useNow();
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appId);
+  const back = useMessageBack(appId); // RW6: as its row's mark
   if (!listed) return null;
-  const glyph = listedGlyph(listed.state, pending);
+  const glyph = withBack(listedGlyph(listed.state, pending), back);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   // The Task Board's B3: a task shown as the record's card shows it, with no Open (but where its Mac's tasks are here, H8)
   const waiting = waitingItem(pending);

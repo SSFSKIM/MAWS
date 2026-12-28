@@ -9,7 +9,7 @@ import { FileIcon } from '../app/IconButton';
 import { selectShownOffline, usePhaseClock } from '../app/machine-mark'; // the UX wave, U9
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { BRIDGED_LINE, calmWaiting, heldLine, isActionable, type WaitingTone } from '../attention/derive'; // P5 O9
-import { glyphFor, listedGlyph, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, MESSAGE_BACK, withBack, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { useChannelTitle } from '../channel/title'; // P5 O8 M7a
 import { ipc } from '../ipc/client';
@@ -22,6 +22,7 @@ import { useSessionControls } from '../session/controls/controls-for'; // P5 O9
 import { listedStateOf } from '../sessions/listed-state';
 import { displayTitle } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
+import { useMessageBack } from '../stores/intents'; // RW6
 import { useLayout } from '../stores/layout';
 import { paramsHoldFile } from '../stores/layout-model';
 import { useMachines } from '../stores/machines';
@@ -70,12 +71,15 @@ function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLab
   const fallback = lastKnown ?? unstarted.title;
   const remote = record ? listedStateOf(digest, listing) : listing?.state;
   const live = greyed ? pending.filter((item) => answerable.has(item.id)) : pending;
+  const back = useMessageBack(appSessionId);
   const waiting = !record?.archived && (live.some(isActionable) || (!greyed && remote === 'waiting'));
+  const glyph = record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null;
+  const shown = glyph === null ? null : withBack(glyph, back);
   return {
     title: record ? displayTitle(record) : listing?.title.trim() || fallback,
     secondary: null,
-    glyph: record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null,
-    waiting: waiting ? (calmWaiting(live) ? 'calm' : 'warning') : undefined,
+    glyph: shown,
+    waiting: waiting ? (calmWaiting(live) ? 'calm' : 'warning') : shown === MESSAGE_BACK ? 'warning' : undefined,
     file: false,
   };
 }

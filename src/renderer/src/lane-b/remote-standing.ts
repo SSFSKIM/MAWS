@@ -45,6 +45,13 @@ export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | 
   return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner }, view) : null), [remote, machine, name, phase, listed, owner, view]);
 }
 
+/**
+ * RW6: whether the machine is so far out of reach that a message pressed now comes back at once, and its line offers to
+ * have it wait. Until its offline phase an app session's Send is open as it is; a terminal's port takes nothing from the
+ * moment the link is lost.
+ */
+export const outOfReach = (standing: RemoteStanding | null, terminal: boolean): boolean => standing?.phase === 'offline' || (terminal && standing?.phase === 'reconnecting');
+
 /** UC-7.5's sentences for Send and Stop while the machine is offline, or (RW5) while the tab shows what was kept of the session; null otherwise, and with no standing. */
 export function offlineActs(standing: RemoteStanding | null): { send: string; stop: string } | null {
   if (standing?.kept !== undefined && standing.phase === 'up') return { send: standing.kept, stop: standing.kept };

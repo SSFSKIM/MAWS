@@ -2,9 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LINE_AFTER_MS } from '@shared/intent/words';
+import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { followIntents, intentOf, linesOf, resetIntents, useIntents } from '../stores/intents';
+import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
+import { sendMessageAgain } from './again';
 import { press, pressAgain, type Go, type PressAnswer, type PressInput } from './press';
 import type { IntentWords } from './words';
 
@@ -123,6 +127,23 @@ describe('a message that ends within 300 ms', () => {
   });
 });
 
+// the defect: the rows are read once main has answered, when the window may have been given newer ones than the person saw
+it('tells main which rows this window had been given as it was pressed, and again at Send again', async () => {
+  const there = addressOf(OTHER_MACHINE, 's-1' as AppSessionId);
+  useSessions.setState({ listed: new Map([[there, { lane: 'B' } as never]]), listedMachines: new Set([OTHER_MACHINE]) });
+  const shows = (uuid: string) => useTranscriptStore.setState({ attached: () => true, entries: { [there]: { phase: 'live', state: { index: { given: new Map([[uuid, '2026-12-28T10:00:00.000Z']]), messages: new Map() } } } } as never });
+  shows('first');
+  pressed(sends, { to: there });
+  shows('second');
+  await pass(1);
+  void fake.fail('session.send', 'held elsewhere');
+  await pass(1);
+  await Promise.all([sendMessageAgain(fake.client, intentOf(record()!.id)!), pass(1)]);
+  expect([fake.invoked('intent.begin'), fake.invoked('intent.again')]).toMatchObject([[{ rows: ['first'] }], [{ rows: ['second'] }]]);
+  useTranscriptStore.setState({ entries: {} });
+  useSessions.setState({ listed: new Map(), listedMachines: new Set() });
+});
+
 describe('a message still on its way at 300 ms', () => {
   // the defect: words in two places, or in none, at the change
   it('gives its words to the line in the step in which its presser hears', async () => {
@@ -177,7 +198,7 @@ describe('a message still on its way at 300 ms', () => {
   // the defect: a Cancel of a message sent again after nobody could say is not heard here, since its record stays
   it('sent again and taken back while its first attempt may have arrived, sends nothing, and says again that nobody can say', async () => {
     fake.intents.add({ id: 'i-1', to: TO, stands: 'unknown', text: 'hi' });
-    await fake.client.invoke('intent.again', { id: 'i-1', press: 1, pressedAt: Date.now(), conversation: null });
+    await fake.client.invoke('intent.again', { id: 'i-1', press: 1, pressedAt: Date.now(), conversation: null, rows: null });
     void pressAgain(fake.client, intentOf('i-1')!, null, async (message) => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       return message.gone() ? { disposition: 'refused', started: false } : sends(message);

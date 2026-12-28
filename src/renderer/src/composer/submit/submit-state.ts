@@ -51,6 +51,9 @@ export interface SubmitInput {
   // The UX wave, U9 (the ticket on a pane kept through a link's loss): the session's machine is in its offline phase, with UC-7.5's sentences for Send and Stop;
   // absent or null: it is not (while it connects or reconnects main holds the act, and nothing here changes)
   offline?: { send: string; stop: string } | null;
+  // RW6: the machine is out of reach and the draft is a message that can wait for it (or nothing yet): Send is open, and
+  // its line says that it didn't go and offers the wait
+  waits?: boolean;
 }
 
 export interface SubmitDecision {
@@ -159,14 +162,19 @@ function decideSubmit(i: SubmitInput): Decided {
   if (i.stopping) return decide('stop', STOPPING, false, STOPPING);
   // The UX wave, U9 (the ticket on a pane kept through a link's loss): in the machine's offline phase Send and Stop are closed with the phase's sentence
   const offline = i.offline ?? null;
+  const running = i.driven ? i.driven.running : isBusy(status, queue.entries);
+  if (i.waits && mode === 'send' && !(running && empty)) {
+    if (!i.driven && i.availability === 'archived') return decide('send', 'Send', false, ARCHIVED);
+    if (!i.driven && i.availability === 'foreign_held') return decide('send', 'Send', false, `Held by ${i.heldBy ?? 'another process'}`);
+    return decide('send', 'Send', !empty);
+  }
   if (offline !== null && mode === 'send') {
-    const running = i.driven ? i.driven.running : isBusy(status, queue.entries);
     return running && empty ? decide('stop', 'Stop', false, offline.stop) : decide('send', 'Send', false, offline.send);
   }
   // P5 O9 M5: driven through its holder (lane A). Send goes in either turn state, never as a steer: the bridge reads words
   // sent while a turn runs at the turn's next model request; with the box empty during a turn, Stop interrupts.
   if (i.driven) {
-    const { running, send, stop } = i.driven;
+    const { send, stop } = i.driven;
     if (mode !== 'send') return decide('send', mode === 'bash' ? 'Run' : 'Save to memory', false, MODES_IN_TERMINAL);
     // Stop and Send each from its own capability: a bridge may interrupt without taking words, or the reverse
     if (running && empty) return stop.available ? decide('stop', 'Stop', true) : decide('stop', 'Stop', false, stop.reason);

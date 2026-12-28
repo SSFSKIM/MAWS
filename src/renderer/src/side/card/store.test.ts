@@ -10,6 +10,7 @@ import { fileLineAnchor } from '../../tools/code/anchor/anchor';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { applyIntent, forgetIntent, resetIntents } from '../../stores/intents';
 import { CLAIM_DEADLINE_MS, claimCard, closeCard, dropSession, dropSubject, notePlace, openCard, passKey, placeNoteOf, registerCardHost, resetPlaceNotes, SENT_NOTE_MS, setCommentText, targetOf, useCommentCard } from './store';
+import { pendingWords } from '../copy';
 
 const PARENT = 'a1111111-1111-4111-8111-111111111111' as AppSessionId;
 const RECORD = '00000000-0000-4000-8000-000000000001';
@@ -76,7 +77,7 @@ describe('an unhosted card', () => {
 // in its card's place after a send to the main conversation, by the place it belongs to
 describe('the place’s note', () => {
   const ID = '00000000-0000-4000-8000-000000000004';
-  const message = (id: string, over: Partial<Intent> = {}) => applyIntent({ id, kind: 'message', to: PARENT, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'the words', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null, ...over });
+  const message = (id: string, over: Partial<Intent> = {}) => applyIntent({ id, kind: 'message', to: PARENT, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: 'the words', doc: null, draft: null, messageUuid: null, queueId: null, waitable: false, until: null, back: false, seen: false, request: null, appearance: null, lane: null, ...over });
   const note = (place: string) => useCommentCard.getState().notes.get(place) ?? null;
   const pending = { kind: 'pending', appSessionId: PARENT, intent: ID, title: 'Q3 plan' } as const;
 
@@ -127,6 +128,13 @@ describe('the place’s note', () => {
     expect(drawn()).toMatchObject({ text: 'Sent to B again' });
     notePlace(a, { kind: 'sent', text: 'Sent to A', at: Date.now() });
     expect(drawn()).toMatchObject({ text: 'Sent to A' });
+  });
+
+  // the defect: a message that waits for its machine, or came back from that, reads as if it were being sent
+  it('says of a message that waits, or came back, what its own line says', () => {
+    const at = { stands: 'waits', why: null, machine: 'mini', until: Date.now(), asking: false, hold: null } as const;
+    expect(pendingWords(at, 'Q3 plan')).toMatch(/^Waits for mini until /);
+    expect(pendingWords({ ...at, stands: 'asks', why: 'mini is back. Send this now?' }, 'Q3 plan')).toBe('mini is back. Send this now?');
   });
 
   it('a message that landed, before its line was set or after, makes the line the sent one', () => {
