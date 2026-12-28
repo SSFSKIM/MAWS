@@ -58,7 +58,7 @@ export interface FleetDoor {
 
 export function createFleetDoor({ channels, peers, runs }: FleetDoorDeps): FleetDoor {
   const requests = new Map<string, string>(); // a line's key to the request sminos passed on for it
-  const sentKeys = new Set<string>(); // of the lines sent: for one of these again, the listing may have what the line itself did
+  const changed = new Set<string>(); // each session and channel a line was sent for: the listing may show that line's own act, or be from before it
 
   function verdictOf(run: Extract<FleetActRun, { started: true }>, key: string): ActVerdict | null {
     try {
@@ -83,9 +83,10 @@ export function createFleetDoor({ channels, peers, runs }: FleetDoorDeps): Fleet
     const sent = { v: 1, key: line.key, act, channel: line.channel, thread, session };
     if (!isActLine(sent)) return refused(W.refusedLine);
     const { channels: listed } = shown[0]!; // absent: in none, or not said
-    if (!sentKeys.has(line.key) && Array.isArray(listed) && listed.includes(line.channel) === (line.op === 'join')) return { is: 'done', words: '', already: true };
-    sentKeys.add(line.key);
-    if (sentKeys.size > KEPT) sentKeys.delete(sentKeys.values().next().value!);
+    const pair = `${session}\n${line.channel}`;
+    if (!changed.has(pair) && Array.isArray(listed) && listed.includes(line.channel) === (line.op === 'join')) return { is: 'done', words: '', already: true };
+    changed.add(pair);
+    if (changed.size > KEPT) changed.delete(changed.values().next().value!);
     const text = JSON.stringify(sent);
     const stands = () => !runs(session);
     let lost = false; // a run whose answer did not come: it may have been applied

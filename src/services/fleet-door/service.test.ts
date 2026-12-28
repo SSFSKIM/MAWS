@@ -58,7 +58,7 @@ describe('a line at the channel door', () => {
     expect((await door.press(press({ op: 'leave' }))).is).toBe('unknown');
   });
 
-  it('sends none for what the listing has already, but a line whose own act the listing shows by now it sends again', async () => {
+  it('sends none for what the listing has already, but one after its own act, which the listing may show or not yet, it does', async () => {
     const { door, at, lines } = scene([row(1, { channels: [cid(7)] })]);
     expect(await door.press(press())).toEqual({ is: 'done', words: '', already: true });
     expect(lines).toEqual([]);
@@ -68,6 +68,9 @@ describe('a line at the channel door', () => {
     at.rows = [row(1, { channels: [cid(7)] })];
     expect(await door.press(press())).toEqual({ is: 'done', words: 'said applied' });
     expect(lines).toHaveLength(3);
+    at.rows = [row(1, { channels: [] })]; // read before that act was in it
+    expect((await door.press({ ...press({ op: 'leave' }), line: { ...press({ op: 'leave' }).line, key: KEY.replace(/1$/, '2') } })).is).toBe('done');
+    expect(lines).toHaveLength(4);
   });
 
   it('sends none for a session that ended, moved on, is another Mac’s, is a second one’s of its thread, or that MAWS runs', async () => {
