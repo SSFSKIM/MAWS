@@ -14,7 +14,7 @@ import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
 import { draftStore } from '../test-support/attach';
-import { checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
+import { checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, tookRemoteDraft, unsavedRemoteDraft } from './remote-drafts';
 import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { followIntents, resetIntents } from '../stores/intents';
 import { useNotices } from '../stores/notices';
@@ -497,6 +497,25 @@ describe('a stored draft that is a message’s words', () => {
     await fake.reply('session.drafts.set', undefined);
     await flush();
     expect(await port.load()).toBeNull();
+  });
+
+  // the defect: a message's words, saved as another device kept a draft of its own, are in the box again once it was sent
+  it('takes the words along that stood apart from another device’s draft, which stays', async () => {
+    kept = draft('theirs');
+    const mine = draft('sent from here');
+    const port: DraftPort = portOf(fake);
+    void port.load();
+    await flush();
+    tookRemoteDraft(REMOTE, null); // the box had none as it was typed
+    void port.save(mine);
+    await flush();
+    expect(unsavedRemoteDraft(REMOTE)?.updatedAt).toBe(mine.updatedAt);
+    void clearDraftVersion(fake.client, REMOTE, mine.updatedAt);
+    await flush();
+    await fake.fail('session.drafts.set', STALE_DRAFT_WORDS);
+    await flush();
+    expect(unsavedRemoteDraft(REMOTE)).toBeUndefined();
+    expect(kept).toMatchObject({ doc: draft('theirs').doc });
   });
 
   // the defect: another device has saved over it, and a quit lets words go that only main still has

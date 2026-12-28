@@ -9,7 +9,8 @@
 // - A refusal before anything was handed to main leaves the words where they are, and the record goes. Once the line has
 //   the words, it says the refusal.
 // - What has gone into the session is gone from the message at once: its files, once they are in, before its text goes.
-//   What is left is the record's words and its stored draft from then on, and is the line's to say, however soon it is refused.
+//   What is left is the record's words from then on, and is the line's to say, however soon it is refused. The stored
+//   draft is not written again for it (the box may have a newer one by then): it stays the record's, `less` its files.
 // - A message the session took within 300 ms whose row this window's conversation still lacks at 300 ms has a line until it comes.
 // - A press is one hand-over: main numbers them, and a run whose number is no longer the record's sends nothing.
 // - A session's messages are handed to main in the order they were pressed: the box is free while an earlier one still
@@ -18,7 +19,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { Intent, IntentSend } from '@shared/ipc/schema/intent';
 import { LINE_AFTER_MS, notSentWords } from '@shared/intent/words';
-import type { ComposerDoc } from '../composer/editor/doc';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { beganHere, handing, intentOf, pressHere, standLine, tellWords } from '../stores/intents';
 import { rowMissing } from './shown';
@@ -41,7 +41,6 @@ export type PressAnswer = { line: string } | { line: null; result: HumanPromptRe
 /** The session's box, for a message of its. */
 export interface PressedBox {
   back(): void; // takes the words again: a card holds the message, which no line can say
-  keep(doc: ComposerDoc, version: string): void; // stores what is left of them as its draft
 }
 export interface PressInput {
   to: AppSessionId;
@@ -103,14 +102,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
       less = true;
       const held = intentOf(id);
       const words = held === undefined ? null : wordsIn(held);
-      if (held === undefined || words === null) return;
-      const left = lessFiles(words, text);
-      const { box } = input;
-      if (held.draft === null || box === undefined || left.doc.from !== 'box') return void tellWords(client, id, { ...left });
-      // the record names the version before it is stored: no box may take it for a draft meanwhile
-      const version = new Date().toISOString();
-      void tellWords(client, id, { of: held.draft, draft: version, stored: false, ...left });
-      box.keep(left.doc.doc, version);
+      if (words !== null) void tellWords(client, id, { ...lessFiles(words, text), less: true });
     },
     async send(name, asked) {
       handed = true;
@@ -151,7 +143,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
     if (held === undefined || held.press !== one.press) return way.answer(result);
     // main ended it before anything was handed over: the machine doesn't answer
     if (input.box !== undefined || way.taken()) return way.take();
-    void client.invoke('intent.close', { id, as: 'edit' });
+    void client.invoke('intent.close', { ...one, as: 'edit' });
     return way.answer(refused(held.why ?? undefined));
   }
   const why = failed ? wordsOf(error) : result.reason;
@@ -170,7 +162,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
   // main's record has the reason; what this window knows better of it is told: whom to ask, and what went in before
   if (!unknown && why !== undefined && (less || (!failed && why !== theirs))) void end('not-sent', notSentWords(why));
   if (input.box !== undefined || unknown || less) return way.take();
-  if (!way.taken()) void client.invoke('intent.close', { id, as: 'edit' }); // its field says it, and keeps the words
+  if (!way.taken()) void client.invoke('intent.close', { ...one, as: 'edit' }); // its field says it, and keeps the words
   way.answer(result, error);
 }
 
@@ -206,7 +198,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
       if (!began.ok) return settle({ line: null, result: refused(began.error.message) });
       if (began.value.joined) return take(began.value.id);
       const one = { id, press: began.value.press };
-      beganHere({ ...one, kind: 'message', to, machine: null, pressedAt, stands: 'ready', asking: false, hold: null, why: null, code: null, hidden: false, after, doubt: false, ...words, draft: draft?.version ?? null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null });
+      beganHere({ ...one, kind: 'message', to, machine: null, pressedAt, stands: 'ready', asking: false, hold: null, why: null, code: null, hidden: false, after, less: false, doubt: false, ...words, draft: draft?.version ?? null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null });
       recorded = true;
       if (due) take();
       let taken = false;

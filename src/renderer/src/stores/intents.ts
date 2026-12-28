@@ -155,10 +155,10 @@ export function linesOf(s: IntentsStore, to: string): readonly Intent[] {
 // ---- the stored draft a message's words are ---------------------------------------------------------------------------
 
 /** What became of a message's words, told to main and held here at once; `of`: said of that version, and nothing where the record names another. */
-export async function tellWords(client: MawsBridge, id: string, words: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown }): Promise<void> {
+export async function tellWords(client: MawsBridge, id: string, words: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; less?: true }): Promise<void> {
   const held = intentOf(id);
-  const { of, draft, text, doc } = words;
-  if (held !== undefined && (of === undefined || held.draft === of)) applyIntent({ ...held, ...(draft !== undefined && { draft }), ...(text !== undefined && { text, doc }) });
+  const { of, draft, text, doc, less } = words;
+  if (held !== undefined && (of === undefined || held.draft === of)) applyIntent({ ...held, ...(draft !== undefined && { draft }), ...(text !== undefined && { text, doc }), ...(less && { less }) });
   const result = await client.invoke('intent.words', { id, ...words });
   if (!result.ok) console.warn('[intents] a message’s words could not be told', result.error.message);
 }

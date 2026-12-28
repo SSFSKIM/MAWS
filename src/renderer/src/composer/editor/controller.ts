@@ -251,7 +251,6 @@ export const takeOutReturned = (appSessionId: AppSessionId, theirs: (doc: Compos
 /** RW6: the session's box as a message of its goes (../../intents/press.ts). */
 export const boxOf = (client: MawsBridge, appSessionId: AppSessionId, doc: ComposerDoc, draft: string | null): PressedBox => ({
   back: () => giveBackWords(client, appSessionId, doc, draft),
-  keep: (left, version) => void sessionDrafts(client, appSessionId).save(draftOf(left, version)),
 });
 /**
  * UX wave U6b-5a (S1; Interfaces §C): the session's send in flight, whether or not a composer is still mounted for it;
@@ -802,7 +801,7 @@ export class EditorController {
     if (accepted) {
       sendWatchers.get(appSessionId)?.forEach((heard) => heard(doc));
       // RW6: the line's words are stored under the version its record names, if they are not yet. One that has its message
-      // already, or names what is left of it by now (./submit.ts `keep`), needs them no more.
+      // already needs them no more.
       const record = draft === null ? null : recordOfDraft(appSessionId, draft.version);
       if (accepted === 'line' && draft === null) {
         if (draftStandsApart(appSessionId)) void this.saveDraft(null); // they stood apart from the draft kept there, which stays

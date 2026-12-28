@@ -1777,6 +1777,17 @@ describe('a remote answer to the presented request', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('refuses the answer at once when its channel goes while the request is read, and makes no act on the next one', async () => {
+    const l = await open();
+    l.link.answers.set('session.pendingRequest', () => {
+      l.link.lose();
+      l.link.relink();
+      return { ok: true, output: { event: permission } }; // asked again on the next channel, as the link does
+    });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('keeps the exact event, digest and launch checks on the act across reconnection', async () => {
     const l = await open();
     expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: delivered.result });

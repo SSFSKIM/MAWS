@@ -86,8 +86,8 @@ export function connectIntents(client: MawsBridge): () => void {
 
 // Said once, by the window that takes it.
 async function say(client: MawsBridge, intent: Intent): Promise<void> {
-  const { id, kind, to, why } = intent;
-  const closed = await client.invoke('intent.close', { id, as: 'dismiss' });
+  const { id, press, kind, to, why } = intent;
+  const closed = await client.invoke('intent.close', { id, press, as: 'dismiss' });
   if (!closed.ok || !closed.value.won || why === null) return;
   if (kind === 'stop') sayStopEnded(to as AppSessionId, why);
   else adoptAnswer(client, intent, why);

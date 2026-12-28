@@ -135,6 +135,7 @@ import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
+import { onThisChannel } from '../machines/remote/this-channel';
 import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -1052,13 +1053,20 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return failure('internal', `Not answered: the request changed on ${link.name}. Review the current request.`, { refusal: 'request-changed' });
   }
 
+  type ActedBy = { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef };
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  async function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef } = {}): Promise<CommandResult<CommandName>> {
+  function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
+    if (name !== 'session.interrupt' && name !== 'session.answer') return engineActOn(link, lane, name, asked, deadline, by, null);
+    // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
+    const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+    if (link.peerCapabilities() === null) return Promise.resolve(offline());
+    return onThisChannel(link, (held) => engineActOn(link, lane, name, asked, deadline, by, held), offline);
+  }
+  // `held`: a Stop's or an answer's, whether the channel it was pressed on is still the current one
+  async function engineActOn(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy, held: (() => boolean) | null): Promise<CommandResult<CommandName>> {
     const app = lane.session.state.app;
     const { pending, attempt } = by;
-    // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
-    const pressed = name === 'session.interrupt' || name === 'session.answer';
-    if (pressed && link.peerCapabilities() === null) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+    const pressed = held !== null;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
     const { resume, presented, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
@@ -1134,6 +1142,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
+      if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
       const kept = pressed ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
       const pressedAt = attempt?.pressedAt ?? by.pressedAt;
       const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });

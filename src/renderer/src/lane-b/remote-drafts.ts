@@ -55,7 +55,7 @@ import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
 import type { ComposerDoc } from '../composer/editor/doc';
-import { boxWords } from '../intents/box-words';
+import { boxWords, withoutFiles } from '../intents/box-words';
 import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
 
@@ -261,7 +261,7 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   underLine.set(appSessionId, draft.updatedAt);
   const doc = draft.doc as ComposerDoc | null;
   if (over(record)) void clearDraftVersion(client, appSessionId, draft.updatedAt);
-  else if (record.text === null && doc !== null) void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(doc) });
+  else if (record.text === null && doc !== null) void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
   return null;
 }
 
@@ -269,6 +269,10 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
 export async function clearDraftVersion(client: MawsBridge, appSessionId: AppSessionId, version: string, retries = REMOTE_DRAFT_RETRIES): Promise<void> {
   if (await clearVersion(client, appSessionId, version).catch(() => false)) {
     if (wholeHere.get(appSessionId)?.updatedAt === version) wholeHere.delete(appSessionId);
+    if (heldApart(appSessionId)?.updatedAt === version) {
+      endApart(client, appSessionId); // it stood apart from another device's, which stays
+      if (!saves.has(appSessionId)) bases.set(appSessionId, null);
+    }
     return draftGone(client, appSessionId, version);
   }
   if (retries > 0) setTimeout(() => void clearDraftVersion(client, appSessionId, version, retries - 1), REMOTE_DRAFT_RETRY_MS);

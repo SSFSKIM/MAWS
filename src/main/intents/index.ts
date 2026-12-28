@@ -47,10 +47,10 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
-  register('intent.cancel', ({ id }) => ({ won: book.cancel(id) }));
+  register('intent.cancel', ({ id, press }) => ({ won: book.cancel(id, press) }));
   register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
-  register('intent.again', ({ id, pressedAt, conversation }, { client }) => book.again(id, pressedAt, conversation, client));
-  register('intent.close', ({ id, as }) => ({ won: book.close(id, as) }));
+  register('intent.again', ({ id, press, pressedAt, conversation }, { client }) => book.again(id, press, pressedAt, conversation, client));
+  register('intent.close', ({ id, press, as }) => ({ won: book.close(id, press, as) }));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));
   register('intent.list', async () => (await ready, { intents: book.list() }));

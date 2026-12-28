@@ -31,12 +31,11 @@ const sends: Go = async (message) => {
   if (!result.ok) throw new Error(result.error.message, { cause: result.error });
   return { disposition: 'sent', started: false };
 };
-function pressed(go: Go, over: Partial<PressInput> = {}): { answer(): PressAnswer | undefined; back: ReturnType<typeof vi.fn>; keep: ReturnType<typeof vi.fn> } {
+function pressed(go: Go, over: Partial<PressInput> = {}): { answer(): PressAnswer | undefined; back: ReturnType<typeof vi.fn> } {
   const back = vi.fn();
-  const keep = vi.fn();
   let answer: PressAnswer | undefined;
-  void press(fake.client, { to: TO, words: words('hi'), conversation: 'c-1', draft: null, box: { back, keep }, ...over }, go).then((given) => (answer = given));
-  return { answer: () => answer, back, keep };
+  void press(fake.client, { to: TO, words: words('hi'), conversation: 'c-1', draft: null, box: { back }, ...over }, go).then((given) => (answer = given));
+  return { answer: () => answer, back };
 }
 const field = { box: undefined };
 
@@ -169,7 +168,7 @@ describe('a message still on its way at 300 ms', () => {
       return message.gone() ? { disposition: 'refused', started: false } : sends(message);
     });
     await pass(LINE_AFTER_MS);
-    await fake.client.invoke('intent.cancel', { id: record()!.id });
+    await fake.client.invoke('intent.cancel', { id: record()!.id, press: 1 });
     await pass(1_000);
     expect(fake.invoked('session.send')).toEqual([]);
     expect(fake.invoked('intent.end')).toEqual([]);
@@ -178,13 +177,13 @@ describe('a message still on its way at 300 ms', () => {
   // the defect: a Cancel of a message sent again after nobody could say is not heard here, since its record stays
   it('sent again and taken back while its first attempt may have arrived, sends nothing, and says again that nobody can say', async () => {
     fake.intents.add({ id: 'i-1', to: TO, stands: 'unknown', text: 'hi' });
-    await fake.client.invoke('intent.again', { id: 'i-1', pressedAt: Date.now(), conversation: null });
+    await fake.client.invoke('intent.again', { id: 'i-1', press: 1, pressedAt: Date.now(), conversation: null });
     void pressAgain(fake.client, intentOf('i-1')!, null, async (message) => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       return message.gone() ? { disposition: 'refused', started: false } : sends(message);
-    }, { back: () => {}, keep: () => {} });
+    }, { back: () => {} });
     await pass(1);
-    await fake.client.invoke('intent.cancel', { id: 'i-1' });
+    await fake.client.invoke('intent.cancel', { id: 'i-1', press: 2 });
     await pass(1_000);
     expect(fake.invoked('session.send')).toEqual([]);
     expect(record()).toMatchObject({ stands: 'unknown' });
@@ -226,11 +225,10 @@ describe('a message still on its way at 300 ms', () => {
     expect(lines()[0]).toMatchObject({ text: 'only these', doc: words('only these').doc, why: 'Not sent: the words were not sent: busy' });
   });
 
-  // the defect: its stored draft keeps the images, and a box that loads it, or Edit, offers them again; refused at once
-  // before the text was handed over, the box does
-  it('and its stored draft is what is left, named before it is stored, whether or not the text got as far as main', async () => {
+  // the defect: its stored draft, which still holds the images, is offered again, or is written over one typed since
+  it('and its stored draft stays its record’s, said to be less its files, whether or not the text got as far as main', async () => {
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'look' }] }], attrs: { attachments: [{ id: 'a', kind: 'image', name: 'x.png' }] } };
-    const { answer, keep } = pressed(
+    const { answer } = pressed(
       async (message) => {
         await message.start();
         message.left('look');
@@ -241,9 +239,8 @@ describe('a message still on its way at 300 ms', () => {
     await pass(1);
     expect(answer()).toEqual({ line: record()!.id });
     const left = { ...doc, attrs: { attachments: [] } };
-    expect(record()).toMatchObject({ stands: 'not-sent', doc: { from: 'box', doc: left } });
-    expect(record()!.draft).not.toBe('v1');
-    expect(keep.mock.calls).toEqual([[left, record()!.draft]]);
+    expect(record()).toMatchObject({ stands: 'not-sent', doc: { from: 'box', doc: left }, draft: 'v1', less: true });
+    expect(fake.invoked('session.drafts.set')).toEqual([]);
   });
 });
 

@@ -24,7 +24,9 @@ function raisedAs(item: AttentionItem, { appearance, lane }: Pick<Intent, 'appea
 export function adoptAnswer(client: MawsBridge, answer: Pick<Intent, 'to' | 'request' | 'appearance' | 'lane' | 'stands'>, why: string): void {
   const appSessionId = answer.to as AppSessionId;
   const unsure = answer.stands === 'unknown';
+  let written = false; // its own write is heard here too
   const said = (): boolean => {
+    if (written) return true;
     const item = (useAttention.getState().bySession.get(appSessionId) ?? []).find((one) => one.request.requestId === answer.request);
     if (item === undefined) return false;
     const same = raisedAs(item, answer);
@@ -32,6 +34,7 @@ export function adoptAnswer(client: MawsBridge, answer: Pick<Intent, 'to' | 'req
       if (answer.lane !== 'A') void useAttention.getState().loadRequest(client, item);
       return false;
     }
+    written = true;
     const held = useAttention.getState().deliveries.get(item.id);
     if (same && (held === undefined || held.phase === 'unconfirmed' || (held.phase === 'failed' && held.unsure))) {
       const entry: Delivery = unsure && answer.lane !== 'A' ? { phase: 'unconfirmed', detail: why } : { phase: 'failed', detail: why, answer: null, recovered: true, ...(unsure && { unsure: true as const }) };

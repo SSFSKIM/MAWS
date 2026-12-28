@@ -12,7 +12,7 @@ const gone = (): Promise<Answer> => Promise.resolve({ ok: false, error: { code: 
 
 export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknown) => Promise<Answer>, emit: (name: string, payload: unknown) => void): FakeIntents {
   const intents = new Map<string, Intent>();
-  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null } as const;
+  const blank = { kind: 'message', machine: null, pressedAt: 0, stands: 'ready', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, less: false, doubt: false, text: '', doc: null, draft: null, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null } as const;
   const set = (id: string, change: Partial<Intent>) => {
     const held = intents.get(id);
     if (held === undefined) return;
@@ -48,7 +48,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
       emit('intent.changed', { intent: intents.get(intent.id), sameDoc: false });
     },
     answer(name, asked, opts) {
-      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; after?: boolean; draft?: string | null; text?: string; doc?: unknown; name: string; input: unknown; press: number; is?: string; as?: string; of?: string; why?: string };
+      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; after?: boolean; draft?: string | null; text?: string; doc?: unknown; name: string; input: unknown; press: number; is?: string; as?: string; of?: string; why?: string; less?: true };
       const held = intents.get(input.id);
       switch (name) {
         case 'intent.begin': {
@@ -71,7 +71,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           });
         case 'intent.cancel':
         case 'intent.close': {
-          const won = held !== undefined && (name === 'intent.cancel' ? held.stands === 'ready' : ['not-sent', 'unknown', 'taken'].includes(held.stands));
+          const won = held !== undefined && held.press === input.press && (name === 'intent.cancel' ? held.stands === 'ready' : ['not-sent', 'unknown', ...(input.as === 'dismiss' ? ['taken'] : [])].includes(held.stands));
           // what is not known of an earlier attempt is not forgotten because a later one was taken back
           if (won && name === 'intent.cancel' && held.doubt) set(input.id, { stands: 'unknown', why: unknownWords(null), doubt: false });
           else if (won && input.as === 'dismiss') {
@@ -86,7 +86,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           else set(input.id, { stands: input.is as Intent['stands'], why: input.why ?? null });
           return done();
         case 'intent.again': {
-          const won = held !== undefined && (held.stands === 'not-sent' || held.stands === 'unknown');
+          const won = held !== undefined && held.press === input.press && (held.stands === 'not-sent' || held.stands === 'unknown');
           if (won) set(input.id, { stands: 'ready', why: null, pressedAt: input.pressedAt, press: held.press + 1, doubt: held.stands === 'unknown' });
           return done({ won, press: held === undefined ? 0 : held.press + (won ? 1 : 0) });
         }
@@ -96,7 +96,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           return done();
         case 'intent.words':
           if (input.of !== undefined && held?.draft !== input.of) return done();
-          set(input.id, { ...(input.draft !== undefined && { draft: input.draft }), ...(input.text !== undefined && { text: input.text, doc: input.doc }) });
+          set(input.id, { ...(input.draft !== undefined && { draft: input.draft }), ...(input.text !== undefined && { text: input.text, doc: input.doc }), ...(input.less && { less: true }) });
           settle(input.id);
           return done();
         case 'intent.list':

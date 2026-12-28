@@ -121,7 +121,7 @@ describe('a session on another machine with no record', () => {
   it('says why its message can’t go, and leaves the words in the box', async () => {
     const { client, intents } = fakeClient();
     const back = vi.fn();
-    const message = { appSessionId: REMOTE, s: serialized({}), doc: docOf([paragraph(textNode('hi'))]), cwd: '/', controls: port({ disposition: 'refused', started: false, reason: 'This Mac can’t act on it' }), conversation: null, draft: null, box: { back, keep: vi.fn() } };
+    const message = { appSessionId: REMOTE, s: serialized({}), doc: docOf([paragraph(textNode('hi'))]), cwd: '/', controls: port({ disposition: 'refused', started: false, reason: 'This Mac can’t act on it' }), conversation: null, draft: null, box: { back } };
     expect(await submitMessage(client, message)).toBe(false);
     expect(toasts()).toEqual(['This Mac can’t act on it']);
     expect(actions()).toEqual([[]]);

@@ -69,6 +69,7 @@ import { failureWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
+import { onThisChannel } from '../machines/remote/this-channel';
 import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
@@ -730,7 +731,12 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
   // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
-  async function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+  function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+    if (s === null) return answerOn(s, request, given, client, presented, () => true);
+    const offline = (): LaneAAnswerOutput => ({ outcome: 'refused', code: 'offline', message: refusalWords('offline', s.link.name) });
+    return onThisChannel(s.link, (held) => answerOn(s, request, given, client, presented, held), offline);
+  }
+  async function answerOn(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer | undefined, held: () => boolean): Promise<LaneAAnswerOutput> {
     const live = liveFor(s, null);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
@@ -775,7 +781,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
     if (raised.appearance !== undefined) args.appearance = raised.appearance;
-    const outcome = await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
+    const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
     if (outcome.state === 'done') {
       live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
       changed(live.s);

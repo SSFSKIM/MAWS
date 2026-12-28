@@ -4,6 +4,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
 import { boxOf, giveBackWords } from '../composer/editor/controller';
+import { clearLineDraft } from '../composer/editor/line-draft';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
@@ -28,7 +29,7 @@ const won = async (asked: Promise<{ ok: true; value: { won: boolean } } | { ok: 
 };
 
 export async function cancelMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (!(await won(client.invoke('intent.cancel', { id: intent.id })))) return cancelLost(intent.id);
+  if (!(await won(client.invoke('intent.cancel', { id: intent.id, press: intent.press })))) return cancelLost(intent.id);
   if (intent.doubt) return; // its first attempt may have arrived: the line goes on saying so, and keeps the words
   forgetIntent(intent.id);
   giveBack(client, intent, give);
@@ -36,17 +37,21 @@ export async function cancelMessage(client: MawsBridge, intent: Intent, give?: G
 
 /** Its words are the caller's from here; false: somebody else let the message go first. */
 export async function takeWords(client: MawsBridge, intent: Intent): Promise<boolean> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, as: 'edit' })))) return false;
+  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'edit' })))) return false;
   forgetIntent(intent.id);
   return true;
 }
 export async function editMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (await takeWords(client, intent)) giveBack(client, intent, give);
+  if (!(await takeWords(client, intent))) return;
+  const { less, draft } = intent;
+  if (!less || draft === null) return giveBack(client, intent, give);
+  await clearLineDraft(client, intent.to as AppSessionId, draft); // it holds the files too, which are in the session
+  giveBack(client, { ...intent, draft: null }, give);
 }
 
 /** The line goes; main keeps the record while a terminal may still take the message in, and until its stored draft is cleared (./connect.ts). */
 export async function dismissMessage(client: MawsBridge, intent: Intent): Promise<void> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, as: 'dismiss' })))) return;
+  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'dismiss' })))) return;
   const held = intentOf(intent.id);
   if (held !== undefined) applyIntent({ ...held, hidden: true });
 }
@@ -58,7 +63,7 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const to = intent.to as AppSessionId;
   const pressedAt = Date.now();
   const conversation = conversationOf(to);
-  const answer = await client.invoke('intent.again', { id: intent.id, pressedAt, conversation });
+  const answer = await client.invoke('intent.again', { id: intent.id, press: intent.press, pressedAt, conversation });
   if (!answer.ok || !answer.value.won) return;
   const { press } = answer.value;
   const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt };

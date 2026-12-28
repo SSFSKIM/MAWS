@@ -12,7 +12,7 @@ import { CONSENT } from '../transcript/model/copy';
 import { entryDisplay, entryDoc } from '../composer/queue/entry-text';
 import { grantOf } from '../composer/queue/stack';
 import type { HumanPromptOptions } from '../composer/submit/send-human-prompt';
-import { boxWords, type BoxDoc } from './box-words';
+import { boxWords, withoutFiles, type BoxDoc } from './box-words';
 
 /** How a message from outside a box was sent, less what only its caller holds. */
 export type SentOptions = Omit<HumanPromptOptions, 'press' | 'current' | 'precheck' | 'uploads'>;
@@ -67,7 +67,7 @@ export function sentAs(intent: Pick<Intent, 'to' | 'text' | 'doc'>, content: Sen
 
 /** What is left of them once their files are in the session: a box's document as it was, less its files; else the text alone. */
 export function lessFiles(words: IntentDoc, text: string): IntentWords {
-  if (words.from === 'box') return boxWords({ ...words.doc, attrs: { ...words.doc.attrs, attachments: [] } });
+  if (words.from === 'box') return boxWords(withoutFiles(words.doc));
   const { display: _display, attachmentNames: _names, ...options } = words.options; // they name the files too
   void [_display, _names];
   return contentWords(text, options);

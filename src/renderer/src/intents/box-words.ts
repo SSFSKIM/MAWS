@@ -16,6 +16,8 @@ const textOf = (node: ComposerDoc): string => {
   if (node.type === PASTED) return (node.attrs as PastedAttrs).text ?? '';
   return (node.content ?? []).map((part) => textOf(part as ComposerDoc)).join(node.type === 'doc' ? '\n' : '');
 };
+/** A document less its files, which are in the session already. */
+export const withoutFiles = (doc: ComposerDoc): ComposerDoc => ({ ...doc, attrs: { ...doc.attrs, attachments: [] } });
 /** `display`: the words as the box showed them as it was sent; else as the document has them. */
 export const boxWords = (doc: ComposerDoc, display = textOf(doc)): { text: string; doc: BoxDoc } => ({
   text: display.trim() || attachmentsOf(doc).map((a) => a.name).join(', '),

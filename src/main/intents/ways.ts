@@ -328,7 +328,7 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
           break; // its ledger is closed, or an older daemon's knows no such claim: nothing ran
         }
         if (!claimed.ok && !mayHaveRunHere(claimed.error)) {
-          if (claimed.error.code === 'unknown_command') break;
+          if (claimed.error.code === 'unknown_command' && refused === null) break;
           return { result: claimed as CommandResult<CommandName>, fate: fateOfError(claimed.error, null) };
         }
         // it may have run: its ledger says, however long that takes
@@ -355,7 +355,7 @@ export function localWay(deps: LocalWayDeps, ledgers: LedgerNames, to: string): 
           if (!answer.ok) break; // the daemon is away, or predates the question: its next word asks again
           const delivery = answer.value as LaneADelivery | null;
           const fate: Fate = delivery === null ? lost() : fateOfDelivery(delivery, null);
-          heard(fate);
+          heard(fate, delivery === null);
           if (delivery === null || fate.is === 'landed' || fate.is === 'not-sent') return; // "nobody can say" may yet be answered by the terminal
         } while (again);
         asking = false;

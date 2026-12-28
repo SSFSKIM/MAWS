@@ -43,6 +43,7 @@ export const KeptIntentSchema = z.strictObject({
   doubt: z.boolean(),
   hidden: z.boolean(),
   after: z.boolean(),
+  less: z.boolean(),
   why: z.string().nullable(),
   messageUuid: z.string().nullable(),
   queueId: z.string().nullable(),

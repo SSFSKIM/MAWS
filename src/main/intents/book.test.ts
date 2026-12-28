@@ -144,7 +144,7 @@ describe('a message to a session MAWS runs on this Mac', () => {
 
   it('is asked about by the next run of the app', async () => {
     const attempt = { opId: 'A'.repeat(22), opCreated: new Date().toISOString(), executor: 'engine-host' as const, ledger: 'L1', name: 'session.send' };
-    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, named: null, draft: 'v1', doubt: false, hidden: false, after: false, why: null, messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
+    const left = { id: ID, kind: 'message' as const, to: APP, machine: null, pressedAt: Date.now(), stands: 'out' as const, conversation: null, named: null, draft: 'v1', doubt: false, hidden: false, after: false, less: false, why: null, messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
     const l = lab({ 'host.opQuery': () => ok({ state: 'done', outcome: { ok: true, value: SENT } }) }, { disk: [{ ...left, attempt }] });
     await l.book.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -159,7 +159,7 @@ describe('a message to a session MAWS runs on this Mac', () => {
   });
 
   it('is not forgotten because another one’s end was written first as the app started', async () => {
-    const one = { kind: 'message' as const, to: APP, machine: null, pressedAt: 1, conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
+    const one = { kind: 'message' as const, to: APP, machine: null, pressedAt: 1, conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, less: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null };
     const l = lab({}, { disk: [{ ...one, id: ID, stands: 'out', attempt: { plain: true, name: 'session.send' } }, { ...one, id: ID.replace(/1$/, '2'), stands: 'unknown', attempt: null }] });
     await l.book.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -217,6 +217,21 @@ describe('a message to a terminal on this Mac', () => {
     }
   });
 
+  it('dismissed while nobody can say is still heard of, until its end or until nobody is left who knows it', async () => {
+    for (const end of [{ key: KEY, at: '', state: 'entered', uuid: 'row-1' }, null]) {
+      let fate: unknown = { key: KEY, at: '', state: 'unconfirmed' };
+      const l = lab({ 'machine.op': claimed({ key: KEY, state: 'unconfirmed' }), 'laneA.fate': () => ok(fate) });
+      await l.send('laneA.send');
+      expect(l.book.close(ID, 1, 'dismiss')).toBe(true);
+      expect(l.said()).toMatchObject({ stands: 'unknown', hidden: true });
+      fate = end;
+      l.terminal();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(l.said()).toBeUndefined();
+      expect(l.kept()).toEqual([]);
+    }
+  });
+
   it('has words a quit would lose until it is in the conversation: the terminal may still refuse it', async () => {
     const l = lab({ 'machine.op': claimed({ key: KEY, state: 'submitted' }), 'laneA.fate': () => ok({ key: KEY, at: '', state: 'submitted' }) });
     await l.send('laneA.send');
@@ -236,11 +251,12 @@ describe('a message to a terminal on this Mac', () => {
     l.begin();
     expect(await l.book.depart(ID, 1, l.page)).toBe(true);
     expect(l.kept()).toMatchObject([{ stands: 'out', attempt: { plain: true } }]);
-    expect(l.book.cancel(ID)).toBe(false);
+    expect(l.book.cancel(ID, 1)).toBe(false);
     void l.book.send(ID, 1, 'laneA.send', { text: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.stands()).toBe('Not sent: the terminal closed');
-    l.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the files went, the text didn’t', text: 'hello', doc: { only: 'text' } }, l.page);
+    l.book.words(ID, { text: 'hello', doc: { only: 'text' }, less: true });
+    l.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the files went, the text didn’t' }, l.page);
     expect(l.said()).toMatchObject({ stands: 'not-sent', why: 'Not sent: the files went, the text didn’t', doc: { only: 'text' } });
   });
 });
@@ -255,8 +271,8 @@ describe('a press its window ends', () => {
     loud.begin();
     loud.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the file is too large' }, loud.page);
     expect(loud.stands()).toBe('Not sent: the file is too large');
-    expect(loud.book.close(ID, 'edit')).toBe(true);
-    expect(loud.book.close(ID, 'edit')).toBe(false); // Edit won it: a second taker is told
+    expect(loud.book.close(ID, 1, 'edit')).toBe(true);
+    expect(loud.book.close(ID, 1, 'edit')).toBe(false); // Edit won it: a second taker is told
     const gone = lab({});
     gone.begin();
     gone.page.end();
@@ -277,7 +293,8 @@ describe('a press', () => {
     answer(ok({ state: 'done', result: fail('internal') }));
     await vi.advanceTimersByTimeAsync(0);
     expect(l.said()).toMatchObject({ stands: 'not-sent', press: 1 });
-    expect(l.book.again(ID, Date.now(), null, l.page)).toEqual({ won: true, press: 2 });
+    expect(l.book.again(ID, 1, Date.now(), null, l.page)).toEqual({ won: true, press: 2 });
+    expect(l.book.cancel(ID, 1)).toBe(false); // from another window, whose line still shows the first
     expect(await go(1)).toMatchObject({ ok: false });
     l.book.end(ID, 1, { is: 'back' }, l.page);
     expect(l.said()).toMatchObject({ stands: 'ready' });
@@ -291,7 +308,7 @@ describe('a press', () => {
     const l = lab({ 'host.op': () => fail('timeout'), 'host.opQuery': () => ok({ state: 'expired' }) }, { saved: async () => { if (fails) throw new Error('disk full'); } });
     await l.send('session.send', 100);
     fails = true;
-    l.book.again(ID, Date.now(), null, l.page);
+    l.book.again(ID, 1, Date.now(), null, l.page);
     void l.book.send(ID, 2, 'session.send', { content: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.stands()).toBe('MAWS can’t say whether this arrived');
@@ -305,7 +322,7 @@ describe('Dismiss', () => {
     l.begin('v1');
     void l.book.send(ID, 1, 'session.send', { content: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(100);
-    expect(l.book.close(ID, 'dismiss')).toBe(true);
+    expect(l.book.close(ID, 1, 'dismiss')).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.said()).toMatchObject({ hidden: true, draft: 'v1' });
     const next = lab({}, { disk: l.kept() });
@@ -322,7 +339,7 @@ describe('Dismiss', () => {
 describe('the file', () => {
   beforeEach(() => void vi.useRealTimers());
   const dir = () => mkdtempSync(join(tmpdir(), 'maws-intents-'));
-  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null, attempt: null };
+  const one: KeptIntent = { id: ID, kind: 'message', to: APP, machine: null, pressedAt: 1, stands: 'unknown', conversation: null, named: null, draft: null, doubt: false, hidden: false, after: false, less: false, why: 'x', messageUuid: null, queueId: null, request: null, appearance: null, lane: null, attempt: null };
 
   it('says a write is done only once what was asked for is in it', async () => {
     const root = dir();

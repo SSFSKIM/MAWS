@@ -187,7 +187,7 @@ class App {
   }
   /** Send again, in the conversation the session is in. */
   again(id: string): boolean {
-    return this.book.again(id, Date.now(), this.engineSession, this.page).won;
+    return this.book.again(id, this.said.get(id)?.press ?? 0, Date.now(), this.engineSession, this.page).won;
   }
   go(id: string, text = 'hello'): void {
     void this.book.send(id, this.said.get(id)!.press, 'session.send', { appSessionId: TO, content: text }, this.page);
@@ -478,7 +478,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.cut();
     const id = app.press();
     await pass(1_000);
-    expect(app.book.cancel(id)).toBe(true);
+    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     app.back();
     await pass(60_000);
     expect(machine.ran).toEqual([]);
@@ -491,7 +491,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     disk.gate = new Promise((done) => (open = done));
     const id = app.press();
     await pass(10);
-    expect(app.book.cancel(id)).toBe(true);
+    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     disk.gate = null;
     open();
     await pass(1_000);
@@ -504,10 +504,10 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.loses = 'going';
     const id = app.press();
     await pass(50);
-    expect(app.book.cancel(id)).toBe(false);
+    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
     app.cut();
     await pass(HOUR);
-    expect(app.book.cancel(id)).toBe(false);
+    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(false);
     expect(app.stands(id)).toBe('out');
   });
 
@@ -517,7 +517,7 @@ describe('Cancel against going out (acceptance 2)', () => {
     app.press('first');
     const second = app.press('second');
     await pass(50);
-    expect(app.book.cancel(second)).toBe(true);
+    expect(app.book.cancel(second, app.said.get(second)?.press ?? 0)).toBe(true);
     await pass(2 * 60_000);
     expect(machine.ran).toEqual(['first']);
   });
@@ -560,7 +560,7 @@ describe('Send again', () => {
     app.go(id);
     await pass(100);
     expect(JSON.parse(disk.text)).toMatchObject([{ id, stands: 'unknown', named: 'branch-1' }]); // a quit now forgets nothing
-    expect(app.book.cancel(id)).toBe(true);
+    expect(app.book.cancel(id, app.said.get(id)?.press ?? 0)).toBe(true);
     expect(app.stands(id)).toBe(CANT_SAY);
     expect(app.again(id)).toBe(true);
     app.go(id);
