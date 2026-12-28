@@ -883,14 +883,15 @@ describe('the launch held here', () => {
     });
 
     it('has its windows read a transcript again that they drew as it was kept, once a run of it began, whether its stream brings the launch or not', async () => {
-      for (const opening of [{ launchId: 'L2', events: [], light: [], lastSeq: 1, lastIdx: 0, lightThrough: null }, undefined]) {
+      for (const [opening, asks] of [[{ launchId: 'L2', events: [], light: [], lastSeq: 1, lastIdx: 0, lightThrough: null }, true], [undefined, true], [undefined, false]] as const) {
         const first = light();
         first.session.start();
         first.link.open()[0]!.sink.ended('unavailable', 'not-running');
         await vi.advanceTimersByTimeAsync(0);
         first.session.read({ events: { events: [said(1)], lastSeq: 0, complete: true } as unknown as ReadHistory['events'], bytes: 100 });
         const l = await back(first);
-        expect(await l.session.open()).toBe(false);
+        if (asks) expect(await l.session.open()).toBe(false);
+        else l.session.readElsewhere(); // the transcript is read before the ask, which comes after the run began
         expect(l.session.keptHistory?.events?.events).toHaveLength(1);
         const sub = l.link.open()[0]!;
         sub.sink.subbed('snapshot', { epoch: 'L2', seq: 1, idx: 0 });
@@ -898,6 +899,17 @@ describe('the launch held here', () => {
         expect(l.of('session.opened')).toMatchObject([{ opening: null }]);
         expect(l.session.keptHistory).toBeNull();
       }
+    });
+
+    it('opens as one never seen where a send kept it followed and nothing of it may be drawn any more', async () => {
+      const l = light();
+      await told(l, [said(1)]);
+      l.session.stop();
+      l.session.comeBack(null);
+      const before = l.of('session.changed').length;
+      l.session.start();
+      expect(l.of('session.changed'), 'its old record').toHaveLength(before);
+      expect(l.link.open()[0]!.request.cursor).toBeNull();
     });
 
     it('keeps nothing of a session the person may not open any more, nor of one it never read', async () => {

@@ -3,13 +3,18 @@
 // mounts it next brings the reader back. One who followed is at the end, whatever came. One who had scrolled up is at the
 // same row, the same distance into it, whatever came after or was read before it, since none of that is theirs to be
 // moved by; and at the end where the row is no longer drawn. A row and not an offset: a pane and a card differ in width,
-// and a new mount knows no row's size until it measures it. Kept for the window's life, by the transcript's store key.
+// and a new mount knows no row's size until it measures it. Kept for the window's life, by the transcript's store key,
+// for every session: also for one whose rows nobody keeps (stores/transcript.ts keeps some, main some of other machines'),
+// whose row may then be older than what is drawn first and is read back to (`useReadBack`, source-pages.ts).
 
 export interface TranscriptScroll {
   following: boolean; // the reader was at the end, following
   anchor: string | null; // the first visible row's key
   within: number; // how far the scroller's top was past that row's
 }
+
+/** RW5: how long a mount that begins at the end may still bring the reader to the row they left. */
+export const RETURN_MS = 5_000;
 
 const recorded = new Map<string, TranscriptScroll>();
 

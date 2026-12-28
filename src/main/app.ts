@@ -520,11 +520,16 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // no file, so it runs in a run that doesn't hold spine.lock too.
   const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
   // RW5: what is kept of other machines' sessions no window has open, app and terminal alike, in one bound (src/main/sessions/kept.ts)
-  let rowsOf: (session: string) => { machine: MachineRef; owners: string[] }[] = () => []; // the org rows', by session, made below
+  let rowsNow: () => readonly { machine: MachineRef; session: string; owners: string[] }[] = () => []; // the org rows', made below
   const kept = createKeptSessions({
     remote: (ref) => machines.remote(ref),
-    ownerOf: (machine, session) => rowsOf(session).find((row) => row.machine === machine)?.owners.toSorted().join(' '),
-    movedFrom: (machine, session) => rowsOf(session).length > 0 && rowsOf(session).every((row) => row.machine !== machine),
+    lists() {
+      const rows = Map.groupBy(rowsNow(), (row) => row.session);
+      return {
+        ownerOf: (machine, session) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
+        movedFrom: (machine, session) => rows.get(session)?.every((row) => row.machine !== machine) === true,
+      };
+    },
   });
   const remoteLaneA = createRemoteLaneA({ local, stated, kept, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
@@ -806,7 +811,6 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     const stand = (waits?.rows() ?? []).filter((row) => !rows.rows.some((r) => r.machine === row.machine && r.session === row.session));
     return stand.length === 0 ? rows : { ...rows, rows: [...rows.rows, ...stand] };
   };
-  let bySession: Map<string, { machine: MachineRef; owners: string[] }[]> | null = null; // RW5: the rows once per change, which each of the sessions kept is held against
   const remoteRows = createRemoteRows({
     session,
     feed: orgFeed,
@@ -816,7 +820,6 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     link: (ref) => machines.remote(ref), // P5 O8 M6b: each roster machine's channel listings (a private session's)
     files: orgDir,
     emit: (rows) => {
-      bySession = null; // RW5
       if (!rowsHeld) void emit('org.rows.changed', withStandIns(rows));
       remoteLaneB.refresh(); // P5 O7 M2: a row's lane decides whether its tab is remote lane B's
       registry.refresh(); // the project registry: a project the member sees only through a session
@@ -825,15 +828,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(`[org-rows] ${line}`),
   });
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
-  rowsOf = (session) => {
-    if (bySession === null) {
-      bySession = new Map();
-      for (const row of remoteRows.rows().rows) bySession.set(row.session, [...(bySession.get(row.session) ?? []), row]);
-    }
-    return bySession.get(session) ?? [];
-  };
+  rowsNow = () => remoteRows.rows().rows;
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
-  void remoteRows.loaded.then(() => ((bySession = null), remoteLaneB.refresh()));
+  void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: { rows: () => withStandIns(remoteRows.rows()) } });
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md): the app's one client of the hub's
   // store, for every window: what the person's other Macs sent, read and pressed under this device's key (src/main/store/)

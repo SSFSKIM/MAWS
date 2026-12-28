@@ -176,11 +176,12 @@ it('gives what was kept of a session to one more window, and to none after its m
   const first = await watch();
   link.open()[0].sink.subbed('snapshot', { epoch: 'e', seq: 1 });
   link.open()[0].sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+  await lane.dispatch(link, 'laneA.watch', { appSessionId: S, agentId: 'a1' }, ctx); // a subagent's view stays open throughout
   await lane.dispatch(link, 'laneA.unwatch', { appSessionId: S, watch: first }, ctx);
   messages.length = 0;
   const second = await watch();
   expect(messages).toMatchObject([{ body: { kept: true } }]);
-  link.open()[0].sink.ended('grade');
+  link.open().at(-1)!.sink.ended('grade');
   await lane.dispatch(link, 'laneA.unwatch', { appSessionId: S, watch: second }, ctx);
   messages.length = 0;
   await watch();

@@ -332,8 +332,8 @@ export class RemoteSession {
     this.#returned = true;
     this.state.status = null;
     this.#lastParts = {};
-    if (kept === null) return;
-    const { record, launch, rows, cursor, history } = kept;
+    // of a session a send kept followed too, whose own last record and place count for no more than what may be kept
+    const { record, launch, rows, cursor, history } = kept ?? { record: null, launch: null, rows: [], cursor: null, history: null };
     this.state.record = record;
     this.state.launch = launch?.launchId ?? null;
     [this.#held, this.#rows, this.#cursor, this.#history] = [launch, rows, cursor, history];
@@ -834,7 +834,7 @@ export class RemoteSession {
     this.publish();
   }
 
-  /** A window read the session's history with no tab of it here yet: what it stands at is not known here. */
+  /** A window read the session's history with no tab of it here yet, or before it asked for the launch: what it stands at is not known here. */
   readElsewhere(): void {
     if (this.#windows === 'nothing') this.#windows = 'unsure';
   }

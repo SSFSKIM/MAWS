@@ -28,7 +28,7 @@ import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913
 import { humanTurn, record, status } from '../../../../../test/support/builders'; // P5 O7 M8
 import { remoteSessionState } from '../../lane-b/test-support/remote-session'; // P5 O15 M2b
-import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b
+import { applyRemoteSession, applyRemoteView, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b
 import type { RemoteAnswer, RemoteSession } from '@shared/ipc/schema/remote'; // P5 O15 M2b
 import { loadUxwaveJournal } from '../../../../../test/support/fixtures'; // UX wave U4a
 import { journalToEvents } from '../dev/journal'; // UX wave U4a
@@ -743,6 +743,39 @@ describe('ipcSource', () => {
       turnOf(b, n);
       return launched(b, 'L1', from + 1);
     };
+
+    // RW5: of a session nobody runs, the transcript main kept is asked for in the same turn as the launch
+    it.each([
+      ['main said meanwhile that a run of it began', 'up' as const],
+      ['its machine is away and main had not said yet that it keeps the session', 'down' as const],
+    ])('reads the transcript again before it draws, where %s', async (_what, state) => {
+      resetRemoteLaneBStore();
+      const previous = useSessions.getState().records;
+      onTestFinished(() => (resetRemoteLaneBStore(), useSessions.setState({ records: previous }), void useMachines.getState().applyRoster([])));
+      useSessions.setState({ records: new Map(previous).set(REMOTE, { ...record(REMOTE), holder: { kind: 'none' } } as never) });
+      useMachines.getState().applyRoster(roster(state, 1).machines);
+      const fake = fakeClient();
+      fake.opens.light = true;
+      const drawn = useTranscriptStore.getState().attach(REMOTE, ipcSourceOver(fake.client, REMOTE));
+      const [old, now] = [1, 2].map((n) => {
+        const b = builder();
+        turnOf(b, n);
+        return launched(b, `L${n}`, 1);
+      });
+      const answer = (events: SessionEvent[]) => ({ ok: true, value: { events, lastSeq: events.length, complete: true } }) as never;
+      if (state === 'up') {
+        reads(fake)[0]!.answer(answer(old!));
+        fake.emit('session.opened', { appSessionId: REMOTE, opening: null, rows: [] }, OTHER_MACHINE);
+      } else {
+        expect(reads(fake)).toEqual([]);
+        applyRemoteView({ appSessionId: REMOTE, view: { state: 'last-known', reason: 'route', missing: [], verifies: true, kept: true } });
+      }
+      fake.calls.find((call) => call.name === 'session.open')!.answer({ ok: true, value: { opened: false } } as never);
+      await vi.waitFor(() => expect(reads(fake)).toHaveLength(state === 'up' ? 2 : 1));
+      reads(fake).at(-1)!.answer(answer(now!));
+      await drawn;
+      expect(entry().state.order).toEqual([turnId.ofMessage(ofTurn(2))]);
+    });
 
     it('a plain loss and a replay return leave the key unreset and read nothing; the replay’s batches land in order, none twice', async () => {
       const h = await held();

@@ -39,13 +39,18 @@ export interface KeptLane {
   look(link: RemoteLink, session: string): object | null;
 }
 
+export interface KeptLists {
+  /** Whose the session is; undefined where they don't say. */
+  ownerOf(machine: MachineRef, session: string): string | undefined;
+  /** Whether they have the session on another machine, and not on this one. */
+  movedFrom(machine: MachineRef, session: string): boolean;
+}
+
 export interface KeptSessionsDeps {
   /** Machines.remote: what came over another link of the machine is nobody's here. */
   remote(machine: MachineRef): RemoteLink | null;
-  /** Whose the session is, as the machines' lists say; undefined while they don't. */
-  ownerOf?(machine: MachineRef, session: string): string | undefined;
-  /** Whether they have the session on another machine, and not on this one. */
-  movedFrom?(machine: MachineRef, session: string): boolean;
+  /** The machines' lists as they are now, read once for each look at what is kept. */
+  lists?(): KeptLists;
   sessions?: number;
   bytes?: number;
 }
@@ -63,10 +68,10 @@ export function createKeptSessions(deps: KeptSessionsDeps): KeptSessions {
     kept.delete(key);
   }
 
-  function stands(entry: Kept): boolean {
+  function stands(entry: Kept, lists = deps.lists?.()): boolean {
     const { link, session } = entry;
-    if (deps.remote(link.machine) !== link || ownerOf(link).barred(session) || deps.movedFrom?.(link.machine, session) === true) return false;
-    const now = deps.ownerOf?.(link.machine, session);
+    if (deps.remote(link.machine) !== link || ownerOf(link).barred(session) || lists?.movedFrom(link.machine, session) === true) return false;
+    const now = lists?.ownerOf(link.machine, session);
     entry.owner ??= now; // the lists can lack a session for a while, and say it is another's after
     return now === undefined || now === entry.owner;
   }
@@ -77,7 +82,9 @@ export function createKeptSessions(deps: KeptSessionsDeps): KeptSessions {
   }
 
   function refresh(): void {
-    for (const [key, entry] of [...kept]) if (!stands(entry)) drop(key);
+    if (kept.size === 0) return;
+    const lists = deps.lists?.();
+    for (const [key, entry] of [...kept]) if (!stands(entry, lists)) drop(key);
   }
 
   const lane = (name: 'A' | 'B'): KeptLane => {
@@ -93,7 +100,7 @@ export function createKeptSessions(deps: KeptSessionsDeps): KeptSessions {
           link.onState(refresh);
         }
         before.add(key);
-        const entry: Kept = { link, session, value, bytes, owner: deps.ownerOf?.(link.machine, session) };
+        const entry: Kept = { link, session, value, bytes, owner: undefined }; // `stands` fills it in
         if (bytes > most.bytes / 4 || !stands(entry)) return;
         kept.set(key, entry);
         total += bytes;

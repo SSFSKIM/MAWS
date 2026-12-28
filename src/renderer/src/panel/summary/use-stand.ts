@@ -43,15 +43,17 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const commands = backgroundRunning(useBackgroundGraph(session)).length > 0;
   const { read, reason } = useTranscriptRead(session);
   const said = useSaidAndDone(session);
-  const kept = useRemoteStanding(session)?.kept ?? null;
+  const standing = useRemoteStanding(session);
+  const kept = standing?.kept ?? null;
+  const old = kept !== null && standing?.phase !== 'up'; // RW5: the listing is as old as what was kept
   const stand = standOf(
     {
       offline: !machine.local && machine.offline,
       // only a live bridge knows the turn and mirrors what waits in it; without one the engine's record or the listing says
       turn: bridge === 'live' ? (controls?.turn() ?? null) : null,
       digest,
-      held: record?.held ?? null,
-      listed: record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
+      held: kept === null ? (record?.held ?? null) : null,
+      listed: old ? null : record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
       asks,
       work: agents || commands,
       compacting,

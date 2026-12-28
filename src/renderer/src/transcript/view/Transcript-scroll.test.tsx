@@ -836,6 +836,33 @@ describe('the rows a list mounts as it opens', () => {
     expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(-51);
   });
 
+  // RW5: a session read anew draws its newest rows first, and the row the reader left is among what comes above them
+  it('goes to a carried place once its row comes, unless the reader or a command moved first, and leaves with it while it waits', () => {
+    layout();
+    const [returning, leave] = [vi.fn(), vi.fn()];
+    const handle = createRef<TranscriptListHandle>();
+    const props = { handle, onReturning: returning, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'row-100', within: 7 }) };
+    const newest = rows.slice(150);
+    const first = open(newest, props);
+    expect(mounted()).toContain(199);
+    first.draw(rows.slice(120));
+    expect(returning.mock.calls).toEqual([[true], [true]]);
+    first.unmount();
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-100', within: 7 });
+    returning.mockClear();
+    const second = open(newest, props);
+    second.draw(rows);
+    fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); // the browser's report of it
+    expect(mounted()).toContain(100);
+    expect(handle.current!.following).toBe(false);
+    second.unmount();
+    const third = open(newest, props);
+    act(() => handle.current!.scrollToEnd());
+    third.draw(rows);
+    expect(mounted()).toContain(199);
+    expect(returning.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
   it('a list that lost its rows while the reader had left the end does not open at the end', () => {
     layout();
     const { draw } = open(rows);

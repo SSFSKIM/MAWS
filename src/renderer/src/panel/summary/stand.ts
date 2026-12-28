@@ -95,7 +95,8 @@ export function standOf(facts: StandFacts, machine: string): Stand {
   const { digest, held, last } = facts;
   if (facts.offline) return { kind: 'away', headline: STAND_COPY.away(machine), since: null, ended: null };
   const running = runningOf(facts);
-  const openTurn = last?.state === 'working' ? last : null;
+  const wasOpen = last?.state === 'working';
+  const openTurn = wasOpen && facts.kept == null ? last : null; // RW5: what runs now may be another
   const startedAt = openTurn?.startedAt ?? digest?.turnStartedAt ?? (held?.state === 'busy' ? held.since : null);
   switch (running) {
     case 'waiting':
@@ -113,7 +114,7 @@ export function standOf(facts: StandFacts, machine: string): Stand {
   }
   if (facts.read && last === null) return { kind: digest?.phase === 'failed' ? 'failed' : 'unstarted', headline: digest?.phase === 'failed' ? STAND_COPY.failed : STAND_COPY.unstarted, since: null, ended: null };
   // RW5: a turn that ran when the session was last seen: whether it still does comes with what the machine sends now
-  if (facts.kept != null && openTurn !== null) return { kind: 'rest', headline: facts.kept, since: null, ended: null };
+  if (facts.kept != null && wasOpen) return { kind: 'rest', headline: facts.kept, since: null, ended: null };
   const kind: StandKind = digest?.phase === 'failed' || last?.state === 'failed' ? 'failed' : last?.state === 'completed' ? 'finished' : last?.state === 'stopped' ? 'stopped' : 'rest';
   return { kind, headline: STAND_COPY[kind as 'failed' | 'finished' | 'stopped' | 'rest'], since: null, ended: endOf(last) };
 }

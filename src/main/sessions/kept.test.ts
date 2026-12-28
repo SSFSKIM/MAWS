@@ -28,7 +28,7 @@ describe('what is kept of a session', () => {
   it('goes with the link it came over, with access to it, with another owner, and with its machine’s having it no more', () => {
     const owners = new Map([['a', 'ana'], ['b', 'ana'], ['c', 'ana']]);
     let moved = '';
-    const l = lab({ ownerOf: (_machine, session) => owners.get(session), movedFrom: (_machine, session) => session === moved });
+    const l = lab({ lists: () => ({ ownerOf: (_machine, session) => owners.get(session), movedFrom: (_machine, session) => session === moved }) });
     for (const id of 'abc') l.kept.put(l.link, id, { id }, 10);
     owners.delete('a'); // the lists say nothing for now
     owners.set('b', 'ben');
@@ -43,7 +43,7 @@ describe('what is kept of a session', () => {
 
   it('is one lane’s alone, and the first owner the lists name is whose it was', () => {
     let owner: string | undefined;
-    const l = lab({ ownerOf: () => owner });
+    const l = lab({ lists: () => ({ ownerOf: () => owner, movedFrom: () => false }) });
     l.kept.put(l.link, 'a', { id: 'a' }, 10);
     const terminal = l.all.of('A');
     expect([terminal.seen(l.link, 'a'), terminal.take(l.link, 'a'), held(l, 'a')]).toEqual([false, null, 'a']);

@@ -33,9 +33,9 @@ import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTION
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
-import { recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
+import { RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
-import { useMoreAbove, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
+import { useMoreAbove, useReadBack, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
 import { END_ROW } from '../model/keys'; // UX wave U1b
 import { useBrowserActivityAttachment } from './rows/BrowserActivity'; // E13
@@ -163,6 +163,9 @@ export interface TranscriptListProps {
   // press on its scroll bar, a key whose scroll it saw) or by a command of its handle; never by the virtualiser re-aiming
   // at its rows as they measure, nor by following its end
   onMoved?: () => void;
+  // RW5, additive: the carried place's row is not among the first rows; it is gone back to when it comes, for `RETURN_MS`
+  // or until the reader or a command moves the list. Told again once that is over
+  onReturning?: (returning: boolean) => void;
 }
 
 // A nested tool/group scroller owns input it can consume. Containment blocks chaining even when its contents fit.
@@ -176,7 +179,7 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const scrollbarPointer = useRef<number | null>(null);
@@ -198,7 +201,15 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const endOpening = useCallback(() => {
     if (opening.current === 'placing') opening.current = 'placed';
   }, []);
+  const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
+  const restoreBy = useRef<number | null>(null); // RW5: until when its row is waited for, from the first rows on
+  const returning = useRef(onReturning);
+  useLayoutEffect(() => {
+    returning.current = onReturning;
+  });
   const dropAnchor = useCallback(() => {
+    if (restoreAt.current !== null) returning.current?.(false);
+    restoreAt.current = null;
     endOpening();
     anchor.current?.();
     anchor.current = null;
@@ -210,7 +221,6 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     followingRef.current = next;
     onFollowChange?.(next);
   }, [onFollowChange]);
-  const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
   const movedBy = useRef(onMoved); // UX wave U3b, landing 2 (M7's review): told from listeners bound once
   useLayoutEffect(() => {
     movedBy.current = onMoved;
@@ -528,7 +538,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // which is another row's once what came meanwhile is in, so the row is held by its id beside that.
   // P4-B3: the place is read here, as the list mounts, not while it renders: a dock renders the pane's transcript in
   // the same commit that removes the card's, and the card's record is made by its unmount's layout cleanup, which runs
-  // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows.
+  // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows, and for
+  // its own row, which a session read anew has among its older ones.
   useLayoutEffect(() => {
     restoreAt.current = takeCarried?.() ?? null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
@@ -536,8 +547,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const opened = useRef(false);
   useLayoutEffect(() => {
     const at = rows.length === 0 ? null : restoreAt.current;
-    if (rows.length > 0) restoreAt.current = null;
     const index = at === null || at.following ? -1 : rows.findIndex((row) => row.id === at.anchor);
+    if (at !== null) {
+      restoreBy.current ??= performance.now() + RETURN_MS;
+      const waits = !at.following && index < 0 && performance.now() < restoreBy.current;
+      if (!waits) restoreAt.current = null;
+      onReturning?.(waits);
+    }
     if (at !== null && index >= 0) {
       changeFollow(false);
       startGap.current = -at.within;
@@ -589,7 +605,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const offset = element.scrollTop;
       const item = virtualizer.getVirtualItemForOffset(offset);
       const row = item === undefined ? undefined : rowsRef.current[item.index];
-      if (row !== undefined) onLeave({ following: followingRef.current, anchor: row.id, within: Math.max(0, offset - item!.start) }, measured);
+      if (row !== undefined) onLeave(restoreAt.current ?? { following: followingRef.current, anchor: row.id, within: Math.max(0, offset - item!.start) }, measured);
     };
   }, [onLeave, virtualizer, measured]);
 
@@ -1177,6 +1193,8 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
   // pager for earlier messages, or the source's own, and counts no row the mount leaves to the queue
   const pager = findPages ?? pages.pager;
+  const [returning, setReturning] = useState(false);
+  useReadBack(pager, returning); // RW5
   const pagerRef = useRef(pager);
   useLayoutEffect(() => {
     pagerRef.current = pager;
@@ -1299,7 +1317,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}

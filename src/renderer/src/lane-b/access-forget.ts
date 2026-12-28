@@ -51,7 +51,7 @@ export const forgetSessionContent = (appSessionId: AppSessionId, shell: Shell): 
 export const forgetMachineContent = (machine: MachineRef, shell: Shell): void =>
   forget(`"${machine}`, machine, (id) => isAddress(id) && machineOf(id) === machine, machineGone(useMachines.getState(), useHubAccess.getState().standing, machine) ?? '', shell);
 
-/** RW5: whose each session was that this window keeps something of, as the lists last said: they can lack one for a while. */
+/** RW5: whose each session was that this window keeps something of, and of which lane, whose rows are not the other's, as the lists last said: they can lack one for a while. */
 let ownersOf = new Map<AppSessionId, string>();
 /**
  * RW5: what this window keeps of a session no tab of it shows goes once the machines' lists give it another owner, or have
@@ -60,7 +60,10 @@ let ownersOf = new Map<AppSessionId, string>();
 export function forgetMoved(before: ReadonlyMap<AppSessionId, ListedSession>, after: ReadonlyMap<AppSessionId, ListedSession>): void {
   const transcripts = useTranscriptStore.getState();
   const listed = new Set([...after.values()].map((row) => row.session));
-  const ownersIn = (rows: ReadonlyMap<AppSessionId, ListedSession>, id: AppSessionId) => rows.get(id)?.owners.toSorted().join(' ');
+  const ownersIn = (rows: ReadonlyMap<AppSessionId, ListedSession>, id: AppSessionId) => {
+    const row = rows.get(id);
+    return row && [row.lane, ...row.owners.toSorted()].join(' ');
+  };
   const owners = new Map<AppSessionId, string>();
   for (const key of Object.keys(transcripts.entries)) {
     const id = key.split(':')[0] as AppSessionId;

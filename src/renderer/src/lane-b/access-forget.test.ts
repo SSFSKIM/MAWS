@@ -9,13 +9,13 @@ import { forgetMoved } from './access-forget';
 
 const THIRD = 'third-machine-ref-0001' as MachineRef;
 const APP = 'app-moves' as AppSessionId;
-const listed = (machine: MachineRef, owners: string[], session = APP) => [addressOf(machine, session), { machine, session, owners } as unknown as ListedSession] as const;
+const listed = (machine: MachineRef, owners: string[], session = APP, lane = 'B') => [addressOf(machine, session), { machine, session, owners, lane } as unknown as ListedSession] as const;
 const KEY = addressOf(OTHER_MACHINE, APP);
 
 describe('what this window keeps of a session no tab of it shows', () => {
   afterEach(() => useTranscriptStore.getState().drop(KEY));
 
-  it('goes when the lists give it another owner, or have it on another machine and not there; not while they say nothing of it, nor from under a tab', async () => {
+  it('goes when the lists give it another owner or the other lane, or have it on another machine and not there; not while they say nothing of it, nor from under a tab', async () => {
     const attach = () => useTranscriptStore.getState().attach(KEY, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) });
     const detach = () => useTranscriptStore.getState().detach(KEY);
     const held = () => KEY in useTranscriptStore.getState().entries;
@@ -32,6 +32,10 @@ describe('what this window keeps of a session no tab of it shows', () => {
     detach();
     forgetMoved(before, new Map()); // a while without it
     forgetMoved(new Map(), new Map([listed(OTHER_MACHINE, ['you'])]));
+    expect(held()).toBe(false);
+    await attach();
+    detach();
+    forgetMoved(before, new Map([listed(OTHER_MACHINE, ['me', 'you'], APP, 'A')])); // a terminal has it now
     expect(held()).toBe(false);
   });
 });

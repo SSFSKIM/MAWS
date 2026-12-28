@@ -1397,6 +1397,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lane = laneNow(link, app);
     const kept = lane !== undefined ? lane.session.keptHistory : ((keptB?.look(link, app) as KeptApp | null | undefined)?.history ?? null);
     if (kept !== null && lane === undefined) readElsewhere.add(`${link.machine}/${app}`);
+    else if (kept !== null) lane?.session.readElsewhere();
     return kept;
   }
 

@@ -292,6 +292,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return mains.find((w) => w.started && !isStopped(w.view.state())) ?? mains[0] ?? null;
   };
 
+  /** RW5: whether a window watches the session's own transcript, beside `but`. */
+  const hasMain = (s: Session, but?: Watch) => [...s.watches.values()].some((w) => w !== but && w.agentId === null);
+
   /** RW5: the watch's view; `kept` until the machine vouches for it, or, where it never says so, has sent it. */
   function viewOf(w: Watch): RemoteView {
     const view = w.view.state();
@@ -409,7 +412,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function watch(s: Session, client: MainContext['client'], agentId: string | null): string {
     const owner = ownerOf(s.link);
     const first = () => deps.shown?.(s.machine, s.id) === true;
-    const returned = agentId === null && s.watches.size === 0 && keptA?.seen(s.link, s.id) === true; // RW5
+    const returned = agentId === null && !hasMain(s) && keptA?.seen(s.link, s.id) === true; // RW5
     const given = returned ? ((keptA?.take(s.link, s.id) ?? null) as Watch['given']) : null;
     const w: Watch = { id: randomUUID(), client: client.id, agentId, fold: new RemoteFold(s.id), sub: null, token: {}, started: false, paused: null, view: owner.view({ session: s.id, first, changed: () => changed(s), held: returned }), drew: new KeptView(), given, returned, retry: owner.retry({ backoffMs: timing.backoffMs, first }), said: '', offGone: () => {}, requests: new Map(), reads: new Map(), ended: false };
     s.watches.set(w.id, w);
@@ -518,7 +521,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     w.ended = true;
     // RW5: let go by its window, the last of the session's
     const refused = w.paused === 'grade'; // it may not be this person's to read any more: what was kept of it isn't kept on
-    const kept = reason === null && !refused && w.agentId === null && ![...s.watches.values()].some((other) => other !== w && other.agentId === null) ? (w.drew.kept() ?? w.given) : null;
+    const kept = reason === null && !refused && w.agentId === null && !hasMain(s, w) ? (w.drew.kept() ?? w.given) : null;
     if (kept !== null) keptA?.put(s.link, s.id, kept, 2 * kept.message.length);
     w.token = {};
     w.view.close();
