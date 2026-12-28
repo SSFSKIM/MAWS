@@ -119,6 +119,22 @@ describe('a view', () => {
     }
   });
 
+  it('is on its way while a machine that just came back can’t say yet whose the session is, and stopped once it goes on so', () => {
+    const { view, subscribe } = open();
+    const sink = subscribe();
+    sink.subbed('snapshot', AT);
+    sink.snapshot(AT, {});
+    sink.ready!(AT, []);
+    for (let n = 1; n < GRADE_TRIES; n += 1) {
+      subscribe().ended('unavailable');
+      expect(view.state()).toMatchObject({ state: 'last-known', reason: null });
+    }
+    subscribe().ended('unavailable');
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'ended' });
+    subscribe().subbed('snapshot', AT);
+    expect(view.state()).toMatchObject({ reason: 'ended' });
+  });
+
   it('is unverified, never current, on a machine that sends no mark, and unknown while nothing of it came', () => {
     const { link, view, subscribe } = open([]);
     const sink = subscribe();

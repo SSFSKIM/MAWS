@@ -197,6 +197,7 @@ function createOwner(link: RemoteLink): MachineOwner {
       let now: RemoteView = { state: held ? 'last-known' : 'unknown', reason: held && link.peerCapabilities() === null ? 'route' : null, missing: [], verifies };
       let granted = false; // on this channel: each one asks the machine anew
       let refusals = 0; // subscriptions refused `grade` in a row, ungranted
+      let untold = 0; // RW8: subscriptions ended `unavailable` in a row, with no word why, before any was granted
       const revoked = (): RemoteView => {
         held = false;
         bar(session, true);
@@ -204,6 +205,8 @@ function createOwner(link: RemoteLink): MachineOwner {
       };
       const endedBy = (reason: string, why: ViewReason | undefined): RemoteView => {
         if (reason === 'removed' || reason === 'closed' || (reason === 'grade' && granted)) return revoked();
+        // RW8: a machine that just started can't tell yet whose its sessions are. It is asked again, and the view is on its way
+        if (reason === 'unavailable' && why === undefined && verifies && !granted && !isStopped(now) && (untold += 1) < GRADE_TRIES) return lastKnown(null);
         if (reason !== 'grade') return lastKnown(why ?? 'ended');
         refusals += 1;
         if (!held) return lastKnown('access');
@@ -259,7 +262,7 @@ function createOwner(link: RemoteLink): MachineOwner {
               subbed(mode, at) {
                 if (mine === token) {
                   granted = true;
-                  refusals = 0;
+                  refusals = untold = 0;
                   bar(session, false);
                 }
                 // A machine that had stopped the view vouches for it again only with the state it starts from

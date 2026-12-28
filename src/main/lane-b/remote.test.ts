@@ -807,6 +807,43 @@ describe('session.events', () => {
     l.link.end('removed');
     expect(view('app-2')).toBe('removed');
   });
+
+  // RW8: a machine that just started refuses all it serves of a session for a moment, the stream and the checkout feed alike
+  it('opens a session’s stream and feed again when the machine, just restarted, refused both and the record too', async () => {
+    const l = lab();
+    l.link.peers = ['rl2.executor.machine', 'rl2.feeds'];
+    const stream = await live(l);
+    const open = (feed?: string) => l.link.open().find((s) => s.request.session?.id === APP && s.request.feed === feed);
+    const feed = open('checkout')!;
+    feed.sink.subbed('snapshot', { epoch: 'c', seq: 0 });
+    let refusals = 1;
+    const given = l.link.answers.get('session.get')!;
+    l.link.answers.set('session.get', (input) => (refusals-- > 0 ? { ok: false, error: { code: 'grade' } } : given(input)));
+    l.link.lose();
+    l.link.relink();
+    stream.sink.ended('grade');
+    feed.sink.ended('grade');
+    expect(l.logs.filter((line) => line.includes('its subscription refused grade'))).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect([open(), open('checkout')].map((s) => s !== undefined)).toEqual([true, true]);
+    await live(l);
+    expect(l.of('remote.session').at(-1)).toMatchObject({ address: APP, stream: 'live', reason: null });
+  });
+
+  it.each(['refused too', 'yet to ask again'])('takes away what was seen of a session once its stream stays refused, where only its feed had been given, and that is %s', async (feed) => {
+    const l = lab();
+    l.link.peers = ['rl2.executor.machine', 'rl2.feeds'];
+    await vi.advanceTimersByTimeAsync(0);
+    const open = (feed?: string) => l.link.open().find((s) => s.request.session?.id === APP && s.request.feed === feed);
+    open('checkout')!.sink.subbed('snapshot', { epoch: 'c', seq: 0 });
+    open()!.sink.ended('grade');
+    open('checkout')!.sink.ended(feed === 'refused too' ? 'grade' : 'unavailable');
+    for (let i = 0; i < 4; i += 1) {
+      await vi.advanceTimersByTimeAsync(4_000);
+      open()!.sink.ended('grade');
+    }
+    expect(l.of('remote.view').at(-1)).toMatchObject({ view: { reason: 'removed' } });
+  });
 });
 
 describe('the tabs and the links', () => {
