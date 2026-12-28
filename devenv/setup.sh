@@ -61,7 +61,8 @@ pnpm install --frozen-lockfile
 
 [[ $os == Linux ]] || exit 0
 
-pack=$(pnpm --silent mawsd:pack --render | tail -n 1) # P5 O5 M6: --render leaves the render runtime's zip beside it
+# Node's own heap limit is a quarter of the machine's memory, and main's build needs more than the 2 GB of an 8 GB host
+pack=$(NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=5120" pnpm --silent mawsd:pack --render | tail -n 1) # P5 O5 M6: --render leaves the render runtime's zip beside it
 mkdir -p "$HOME/.local/bin" # where `mawsd install` links the default profile's command line, on a login shell's PATH
 install=(install)
 if [[ -n ${MAWS_DELEGATION_ID:-} ]]; then install+=(--delegation-id "$MAWS_DELEGATION_ID"); fi
