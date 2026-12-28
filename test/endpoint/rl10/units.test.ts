@@ -261,6 +261,7 @@ describe('the project’s hello on the hub link', () => {
   it('is sminos’s latest, on the connection it comes on and on the next: never the `have` and `follow` before it', async () => {
     const hub = await new FakeHub().start();
     closers.push(() => hub.close());
+    hub.heartbeatMs = 60_000;
     const link = new HubLink({
       target: () => ({ hub: hub.url, credentials: { clientId: 'id', clientSecret: 'secret' }, ref: mintRef() }),
       build: 'units',
@@ -271,21 +272,21 @@ describe('the project’s hello on the hub link', () => {
     link.start();
     await until(() => link.connected, 'the welcome');
     const relay = new LogRelay({ hub: link, opened: () => {}, now: Date.now, log: () => {} } as unknown as RelayContext);
-    const hellos = () => hub.frames('hello').filter((r) => r.frame.project === P).map((r) => r.frame);
+    const hellos = () => hub.frames('hello').filter((r) => r.frame.project === P).map((r) => ({ conn: r.conn, ...r.frame }));
 
     relay.hello({ t: 'hello', project: P, name: 'maws', have: {}, follow: true });
     relay.hello({ t: 'hello', project: P, name: 'maws', have: { 'mini/s1': 7 } });
     relay.hello({ t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true });
     await until(() => hellos().length === 3, 'the three hellos');
     expect(hellos()).toEqual([
-      { t: 'hello', project: P, name: 'maws', have: {}, follow: true },
-      { t: 'hello', project: P, name: 'maws', have: { 'mini/s1': 7 } },
-      { t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true },
+      { conn: 0, t: 'hello', project: P, name: 'maws', have: {}, follow: true },
+      { conn: 0, t: 'hello', project: P, name: 'maws', have: { 'mini/s1': 7 } },
+      { conn: 0, t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true },
     ]);
 
     hub.current.close(1011, 'failed');
     await until(() => hellos().length === 4, 'the hello on the next connection');
-    expect(hellos()[3]).toEqual({ t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true });
+    expect(hellos()[3]).toEqual({ conn: 1, t: 'hello', project: P, name: 'renamed', have: { 'mini/s1': 9 }, follow: true });
   });
 });
 
