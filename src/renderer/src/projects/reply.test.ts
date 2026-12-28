@@ -60,6 +60,20 @@ describe('the reply beside a project’s list', () => {
     expect(reply()).toEqual({ value: '', sending: false, told: null });
   });
 
+  // the defect: the words taken back while the next one goes are swept away with it, or it stays in the field, sent
+  it('takes out of the field what it sent alone, and not what came back meanwhile', async () => {
+    let answer!: (value: Answer) => void;
+    sendToSession.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    writeReply(A, 'the next');
+    const out = sendReply(A);
+    act(() => putBackReply(A, 'taken back'));
+    await act(async () => {
+      answer({ disposition: 'sent', started: false });
+      await out;
+    });
+    expect(reply().value).toBe('taken back');
+  });
+
   it('puts words taken back from their line before what was typed since', () => {
     writeReply(A, 'and this');
     act(() => putBackReply(A, 'Use the second one'));

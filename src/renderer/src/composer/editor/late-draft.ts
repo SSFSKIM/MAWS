@@ -58,12 +58,13 @@ function read(id: AppSessionId, reader: Reader): Promise<void> {
 function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unread): void {
   for (const box of [...reader.boxes]) if (box.arrive(loaded)) reader.boxes.delete(box);
   if ((reader.left !== null || reader.back.length > 0) && loaded !== UNREAD && !isStage(loaded)) {
-    const added = [...notStored(reader.back.splice(0), loaded).map(({ doc }) => doc), docOfDraft(loaded), reader.left].filter((doc) => doc !== null);
-    const nothing = added.length === (loaded === null ? 0 : 1);
+    const back = notStored(reader.back.splice(0), loaded).map(({ doc }) => doc);
+    const { left } = reader;
     reader.left = null;
-    if (!nothing) {
+    if (back.length > 0 || left !== null) {
+      const all = [...back, docOfDraft(loaded), left].filter((doc) => doc !== null);
       reader.port.took?.(loaded);
-      void reader.port.save(draftOf(docOf(added.flatMap((doc) => doc.content ?? []), added.flatMap(attachmentsOf)), new Date().toISOString()));
+      void reader.port.save(draftOf(docOf(all.flatMap((doc) => doc.content ?? []), all.flatMap(attachmentsOf)), new Date().toISOString()));
     }
   }
   later(id, reader);

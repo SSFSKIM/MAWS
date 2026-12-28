@@ -19,10 +19,10 @@ export function installFakeMain(handler: Handler) {
   const listeners = new Map<string, Set<(payload: unknown, machine?: MachineRef) => void>>();
   // RW6: main's records of the messages sent, none kept: a message goes on as the command it names
   const recorded = async (name: string, input: Record<string, unknown>): Promise<Answer> => {
-    if (name === 'intent.begin') return ok({ id: input.id, joined: false });
+    if (name === 'intent.begin') return ok({ id: input.id, joined: false, press: 1 });
     if (name === 'intent.start') return ok({ started: true });
     if (name === 'intent.list') return ok({ intents: [] });
-    if (name !== 'intent.send') return ok(['intent.cancel', 'intent.again', 'intent.close'].includes(name) ? { won: true } : undefined);
+    if (name !== 'intent.send') return ok(['intent.cancel', 'intent.again', 'intent.close'].includes(name) ? { won: true, press: 2 } : undefined);
     const { name: command, input: asked } = input as { name: CommandName; input: { appSessionId: string } };
     const { appSessionId } = asked;
     return ok(await bridge.invoke(command, { ...asked, appSessionId: bareOf(appSessionId) } as never, (isAddress(appSessionId) ? machineOf(appSessionId) : TEST_MACHINE) as never));

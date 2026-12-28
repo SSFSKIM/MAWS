@@ -3,6 +3,7 @@
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { ContentBlock } from '@shared/graph/events';
 import type { Intent } from '@shared/ipc/schema/intent';
+import { messageText } from '@shared/engine/peer-envelope';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ComposerDoc } from '../composer/editor/doc';
 import { serializeDraft } from '../composer/editor/serialize';

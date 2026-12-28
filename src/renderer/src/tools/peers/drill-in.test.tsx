@@ -325,6 +325,29 @@ describe('the input', () => {
     expect(fake.calls.filter((call) => /invoke (session\.(acquire|start|send|launch|takeOver)|laneA\.send)$/.test(call))).toEqual([]);
     expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', session: `eng-${H}`, text: 'carry on' }]); // M4: by the wake
   });
+
+  // the defect: the line lets its words go, and the send that was to take them never starts
+  it('keeps a message in its line while another to the peer is on its way by the same route', async () => {
+    fake = fakeClient({ 'peers.watch': undefined, 'peers.touch': undefined }); // peers.wake waits
+    off();
+    const [offPeers, offIntents] = [connectPeers(fake.client), followIntents(fake.client)];
+    off = () => (offPeers(), offIntents());
+    window.maws = fake.client as unknown as PreloadBridge;
+    act(() => {
+      applyLaneAState(H, laneAState(H, { bridge: 'none' }));
+      useSessions.setState({ records: new Map([[H, record(H, { holder: { kind: 'none' } })]]) });
+    });
+    await mount(read(1, [peer(H, 'helper', { state: 'stopped' })]));
+    open(H);
+    await notSent();
+    fireEvent.change(screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') }), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+    await settle();
+    expect(fake.invoked('peers.wake')).toHaveLength(1);
+    expect(screen.getByText('Not sent: the bridge went')).toBeTruthy();
+  });
 });
 
 // M4: a stopped thread of this Mac, woken from the panel (§8's states, §9's receipt; acceptance 8's last sentence, 16)

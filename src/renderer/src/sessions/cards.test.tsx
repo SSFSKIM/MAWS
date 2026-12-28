@@ -571,7 +571,7 @@ describe('a record’s trust card and its continuation', () => {
   });
 
   // RW6: the box's press, its message held by the card
-  const pressed = (s: Serialized) => submitMessage(ipc, { appSessionId: ID, s, doc: docOf([]), cwd: REPO, controls: sessionControls(ID)!, conversation: null, draft: null, back: () => {} });
+  const pressed = (s: Serialized) => submitMessage(ipc, { appSessionId: ID, s, doc: docOf([]), cwd: REPO, controls: sessionControls(ID)!, conversation: null, draft: null, box: { back: () => {}, keep: () => {} } });
 
   // UX wave U1c, the one-writer rule (the task review's finding 4): the docked message the continuation sends is the
   // composer's serialised draft, the sentence typed in it broken by the serialiser's last step
@@ -611,6 +611,24 @@ describe('a record’s trust card and its continuation', () => {
     expect(fake.invoked('session.history.append')).toEqual([]);
     expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
     expect(returned).toEqual([]);
+  });
+
+  // the defect: the card goes as the line takes the message, and the send then finds no card and sends nothing
+  it('a message still waiting for the engine at 300 ms goes all the same once its card has gone', async () => {
+    let asked = 0;
+    withMain();
+    render(<Docked />);
+    const sending = composerSend();
+    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
+    await act(() => fake.reply('session.acquire', NEEDS_TRUST));
+    await sending;
+    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
+    for (asked = 2; asked <= 3; asked++) {
+      await waitFor(() => expect(fake.invoked('session.acquire')).toHaveLength(asked));
+      if (asked === 3) await waitFor(() => expect(dockedIds()).toBe('')); // its own acquisition, past 300 ms
+      await act(() => fake.reply('session.acquire', ACCEPTED));
+    }
+    await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_ID, content: MESSAGE.content }]));
   });
 
   it('a host error on the send undocks the card and keeps the text', async () => {

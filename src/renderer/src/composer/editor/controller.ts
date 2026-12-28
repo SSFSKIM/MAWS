@@ -316,9 +316,8 @@ export class EditorController {
   private escapeTaken = false;
   // UX wave U4a M3 (decision 13, step 4): a take-back's settle form, named at each save until one is acknowledged
   private settleForm: { replaces: string; taken: () => void } | null = null;
-  // RW6: the stored version this mount last knew of, and the document it holds; `whole`: every file too. The box's words
-  // go by it only while they are that document: a match shown in a search is another, with no edit made.
-  private storedAs: { version: string; whole: boolean; holds: DocNode } | null = null;
+  // RW6: the stored version that holds the words in the box, exactly; null once they changed. `whole`: every file too.
+  private storedAs: { version: string; whole: boolean } | null = null;
   private writing: DocNode | null = null; // the document of the writer's pending change
   private returning: Returned[] = []; // words given back while the box could not take them
   private cameBack: ComposerDoc | null = null; // the last it took
@@ -342,7 +341,10 @@ export class EditorController {
   }
   private noteStored(draft: Draft | null, holds = this.writing): void {
     const doc = docOfDraft(draft);
-    this.storedAs = draft === null || doc === null || !this.takenIn || holds === null ? null : { version: draft.updatedAt, whole: attachmentsOf(doc).length === attachmentsOf(holds.toJSON() as ComposerDoc).length, holds };
+    const shown = this.editor?.state.doc;
+    // a message recalled or searched for is shown with no edit made: the change written is not of it
+    const exact = shown !== undefined && holds !== null && holds.eq(shown);
+    this.storedAs = draft === null || doc === null || !this.takenIn || !exact ? null : { version: draft.updatedAt, whole: attachmentsOf(doc).length === attachmentsOf(shown.toJSON() as ComposerDoc).length };
   }
 
   // The version a message's words go by: the one that holds them, or one they are saved under once the line has them. None
@@ -350,12 +352,11 @@ export class EditorController {
   private sentDraft(): SentDraft | null {
     const { appSessionId } = this.inputs;
     if (!this.takenIn || !(this.drafts.clearsOnSend?.() ?? true) || draftStandsApart(appSessionId)) return null;
-    const stored = this.storedAs?.holds.eq(this.editor!.state.doc) ? this.storedAs : null;
-    const version = stored?.version ?? new Date().toISOString();
+    const version = this.storedAs?.version ?? new Date().toISOString();
     const doc = this.editor!.getJSON();
-    const whole = stored?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
+    const whole = this.storedAs?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
     if (!whole) holdsInPart(version);
-    return { version, stored: stored !== null && whole && draftIsKept(appSessionId, version) };
+    return { version, stored: this.storedAs !== null && whole && draftIsKept(appSessionId, version) };
   }
 
   // Every save of this mount's draft: one that a take-back left to settle names its settle form until acknowledged. The
@@ -557,6 +558,7 @@ export class EditorController {
     // E9: the human edited inside the interim words: they stay as typed over, and the sink ends
     if (this.dictation && interimOf(editor.state)?.settledByEdit) this.endDictation(null);
     const doc = editor.getJSON();
+    if (transaction.docChanged) this.storedAs = null;
     const mode = modeOf(doc);
     this.view.setMode(mode);
     this.inputs.onDocChange?.(doc);

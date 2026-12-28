@@ -29,7 +29,7 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { ALL_OPEN, remoteSessionState } from '../lane-b/test-support/remote-session'; // P5 O7 M2
 import { connectIntents } from '../intents/connect'; // RW6
 import { ipc } from '../ipc/client'; // RW6
-import { forgetSubmissions } from './editor/controller';
+import { forgetSubmissions, giveBackWords, takeOutReturned } from './editor/controller';
 import { resetRemoteDrafts } from './editor/drafts'; // P5 O7 M2
 import { resetRemoteUploads } from './editor/remote-uploads'; // P5 O7 M4
 import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
@@ -1917,6 +1917,47 @@ describe('a lane B session on another machine', () => {
       await waitFor(() => expect(remote.invoked('session.send')).toHaveLength(2));
       expect(remote.invoked('session.send')[1]).toMatchObject({ content: 'over there' });
       expect(editorOf().editor.getText()).toBe('something else');
+    });
+
+    // the defect: a recalled message sent goes by the version that holds what was typed before it, and Edit after a quit gives that back
+    it('goes by a stored version of its own words, not by one saved while another message was shown', async () => {
+      remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [{ display: 'an earlier one', pastedContents: {}, timestamp: 1, project: '/w', sessionId: null }] }, 'session.drafts.get': () => kept, 'session.drafts.set': (input: unknown) => void (kept = (input as { draft: unknown }).draft) });
+      serve(remote);
+      mount([{ index: 0, id: R }]);
+      await type('half a thought');
+      await key(editorOf(), { key: 'ArrowUp' });
+      expect(editorOf().editor.getText()).toBe('an earlier one');
+      await waitFor(() => expect(JSON.stringify(kept)).toContain('half a thought'), { timeout: 3_000 });
+      const typed = (kept as { updatedAt: string }).updatedAt;
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(messages()).toHaveLength(1));
+      expect(messages()[0]!.draft).not.toBe(typed);
+      await waitFor(() => expect(kept).toMatchObject({ updatedAt: messages()[0]!.draft }));
+      expect(JSON.stringify(kept)).toContain('an earlier one');
+    });
+
+    // the defect: main has let the words go, the store never had them, and the box drops them for the draft it still reads
+    it('gives its words back to a box that is still reading its draft, which may not hold them', async () => {
+      remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.drafts.set': undefined });
+      serve(remote);
+      mount([{ index: 0, id: R }]);
+      act(() => remote.intents.add({ id: '00000000-0000-4000-8000-000000000009', to: R, stands: 'not-sent', text: 'never stored', draft: 'v-9' }));
+      await waitFor(() => expect(lineOf()?.textContent).toContain('never stored'));
+      await act(async () => lineButton('Edit').click());
+      while (remote.pending('session.drafts.get') > 0) await act(() => remote.reply('session.drafts.get', null));
+      await waitFor(() => expect(editorOf().editor.getText()).toBe('never stored'));
+    });
+
+    // the defect: the message a card held has gone, and stays in the box above what was typed since, to be sent again
+    it('leaves a box it came back to with what was typed since alone, once it has gone after all', async () => {
+      mount([{ index: 0, id: R }]);
+      await type('newer');
+      const came = docOf([paragraph(textNode('older'))]);
+      act(() => giveBackWords(remote.client, R, came, null));
+      expect(editorOf().editor.getText()).toContain('older');
+      expect(takeOutReturned(R, (doc) => doc !== came)).toBe(false);
+      act(() => void takeOutReturned(R, (doc) => doc === came));
+      expect(editorOf().editor.getText()).toBe('newer');
     });
 
     it('keeps the words as the stored draft its record names, which no box opened meanwhile takes for one, and clears it once the session has them', async () => {

@@ -19,7 +19,8 @@ import { resetComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
 import { attachedIn, attachOf, draftStore, heldSends, heldWrite, holdsOnce, mountComposer, settle, staleRounds, textOf, TIMEOUT, type DraftStoreFake } from '../test-support/attach';
 import { ATTACH_ROUNDS, attachDeadlineMs, COMMAND_BOUND_HERE_MS, type AttachOutcome } from './attach-pasted';
-import { forgetSubmissions } from './editor/controller';
+import { applyIntent, resetIntents } from '../stores/intents';
+import { forgetSubmissions, ipcDrafts } from './editor/controller';
 import { docOf, paragraph, textNode, type ComposerDoc } from './editor/doc';
 import { resetRemoteDrafts } from './editor/drafts';
 
@@ -84,6 +85,25 @@ describe('a composer mounted at the press', () => {
     expect(store.writes()).toEqual([]);
     expect(attachedIn(box.editor().doc())).toEqual([]);
     await sends.answer(false);
+  });
+});
+
+// RW6: the words of a message on its way, still going to the store as its draft
+describe('a message’s words on their way to the store', () => {
+  // the defect: they are a draft to it, so the block joins a message that is being sent, and both are the next box's
+  it('are no draft to put the block into', async () => {
+    const store = draftStore(S);
+    const version = new Date().toISOString();
+    applyIntent({ id: 'i-1', kind: 'message', to: S, machine: null, pressedAt: 0, stands: 'out', asking: false, hold: null, why: null, code: null, press: 1, hidden: false, after: false, doubt: false, text: 'being sent', doc: null, draft: version, messageUuid: null, queueId: null, seen: false, request: null, appearance: null, lane: null });
+    store.hold(SET);
+    void ipcDrafts(store.client, S).save({ doc: docOf([paragraph(textNode('being sent'))]), attachments: [], updatedAt: version });
+    const save = await heldWrite(store);
+    const a = attach(store);
+    await save.answer();
+    expect(await a.done).toEqual(added);
+    expect(JSON.stringify(store.doc())).not.toContain('being sent');
+    holdsOnce(store.doc());
+    resetIntents();
   });
 });
 

@@ -6,14 +6,14 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { lightOf, marksApart } from '@shared/graph/light-event';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { item, record, T0 } from '../../../../test/support/builders';
+import { humanTurn, item, record, status as engineStatus, T0 } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
-import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, docOf, paragraph, textNode, type ComposerDoc } from '../composer/editor/doc';
 import { useRemoteLaneB } from '../lane-b/remote-session';
 import { useAttention } from '../stores/attention';
-import { handing } from '../stores/intents';
+import { handing, useIntents } from '../stores/intents';
 import { useLaneA } from '../stores/lane-a';
 import { useNotices } from '../stores/notices';
 import { resetQueueStore, useQueueStore } from '../stores/queue';
@@ -181,6 +181,23 @@ describe('a line', () => {
     await settle();
     expect(line()).toBeNull();
     expect(fake.invoked('intent.send')).toEqual([]);
+  });
+
+  // the defect: kept for after the turn, or sent from a notification, it goes into the running turn the second time
+  it('sent again while a turn runs, waits for its end if it was pressed to, and if a notification sent it', async () => {
+    fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined, 'session.queue.list': { entries: [], paused: false, pauseReason: null } });
+    useSessions.setState({ records: new Map([[S, record(S)]]), engine: new Map([[S, engineStatus(S, { engineState: 'running', turn: humanTurn })]]) });
+    const doc = { from: 'box', doc: docOf([paragraph(textNode('carry on'))]) };
+    for (const [n, over] of [{ doc, after: true }, { doc: null, after: true }, { doc, after: false }].entries()) {
+      await load({ id: `00000000-0000-4000-8000-00000000001${n}`, stands: 'not-sent', ...over });
+      act(() => screen.getByRole('button', { name: 'Send again' }).click());
+      await settle();
+      cleanup();
+      off();
+      fake.intents.intents.clear();
+      useIntents.setState({ intents: new Map() });
+    }
+    expect([fake.invoked('session.send').length, fake.invoked('session.steer').length]).toEqual([2, 1]);
   });
 
   // the defect: Edit puts a comment's drawn words, its files and its anchor gone, into the plain field beside the line
