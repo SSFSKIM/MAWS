@@ -52,6 +52,7 @@ import type { TranscriptActions } from './context';
 import { useLaneAStreaming } from '../../lane-a/stream/use-overlay'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
 import { useRemoteView } from '../../lane-b/remote-session'; // RW5
+import { useSavedCopy } from '../../lane-b/saved-copy'; // RW5
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { turnAtRest } from '../../session/controls/types'; // board 940
 import { useRegisteredActions, useRegisteredRequestRenderer, type RegisteredRequestRenderer } from './registry';
@@ -67,6 +68,7 @@ const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: rea
 // P5 O9 M9: loaded only when another machine's session is shown, so the plane transcript it draws through stays out of
 // the chunk every local transcript loads.
 const RemoteTranscriptSlot = lazy(() => import('../../lane-a/view/RemoteTranscriptSlot').then((module) => ({ default: module.RemoteTranscriptSlot })));
+const SavedTranscript = lazy(() => import('../../lane-b/SavedTranscript').then((module) => ({ default: module.SavedTranscript }))); // RW5
 const RemoteAgentTranscript = lazy(() => import('../../lane-a/view/RemoteAgentTranscript').then((module) => ({ default: module.RemoteAgentTranscript }))); // 2026-11-06
 
 // UX wave U2b (M2; card 4, "This app's switch"): the lane the to-human view follows, from one of three sources: the
@@ -151,7 +153,16 @@ export function TranscriptSlot(props: TranscriptSlotProps) {
   // holds its watch)
   const served = useServedNow(props.appSessionId, 'reader'); // a record is reread for a member, not for a policy
   const elsewhere = isAddress(props.appSessionId) && machineOf(props.appSessionId) !== ipc.localMachine;
+  const saved = useSavedCopy(props.mount === undefined && props.agentId === undefined ? props.appSessionId : null); // RW5
   if (!remote && props.mount !== undefined && elsewhere && !served) return <PeerWaiting className={props.className} />;
+  // RW5: until the session's own transcript has something to draw, the copy this Mac kept of it, where it has one
+  if (saved !== null) {
+    return (
+      <Suspense fallback={null}>
+        <SavedTranscript appSessionId={props.appSessionId} copy={saved} className={props.className} />
+      </Suspense>
+    );
+  }
   if (!remote) return <LocalTranscriptSlot {...props} />;
   if (props.agentId !== undefined) return <RemoteAgentSlot {...props} agentId={props.agentId} />;
   return (

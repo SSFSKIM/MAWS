@@ -388,7 +388,7 @@ export interface Cell {
   away?: true; // it works in the background and no end of it has been heard, whether or not its turn closed
   repaired?: true; // it failed, and a later call of the turn, the same in kind and subject, did not (repair.ts)
   /** RW5: the call or its result is too large to have come whole (cut.ts, a head): the events cut, and how much there is of them. What it did is not said past its head; its opened detail brings the rest. */
-  large?: { events: EventId[]; length: number };
+  large?: { events: EventId[]; length: number; leftOut?: true /* what it was given and gave is not in the copy this is drawn from */ };
   /** UX wave U1c: what a grant for this call names; present only on a call auto mode blocked that has a name. */
   blocked?: BlockedCall;
 }

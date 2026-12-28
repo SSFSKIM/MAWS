@@ -836,6 +836,7 @@ const RowSlot = memo(function RowSlot({ row, renderRow }: { row: Row; renderRow:
 
 export interface TranscriptProps {
   source: TranscriptSource;
+  place?: string; // RW5, additive: the key the reader's place is kept under, where the source's own is not the one that follows it
   variant: 'session' | 'child';
   actions?: Partial<TranscriptActions>;
   rewind?: RewindInterface;
@@ -970,7 +971,7 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
   return null;
 }
 
-export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
+export function Transcript({ source, place, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
   const derived = useMemo(() => {
@@ -1170,12 +1171,13 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // P4-B3 (its Decision Log 14): where the last mount left the reader, and where this one does (RW5: a mount that shows
   // part of the session, or another's in the Peers tool, has a place of its own, which is not kept)
   const keepsPlace = startAt === undefined && withheld === undefined;
-  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(storeKey) : null), [storeKey, keepsPlace]);
+  const placeKey = place ?? storeKey; // RW5
+  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(placeKey) : null), [placeKey, keepsPlace]);
   // Ticket 1046: and the heights its rows had, which the next mount places them at
   const leave = useCallback((scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => {
-    if (keepsPlace) recordTranscriptScroll(storeKey, scroll);
-    recordRowSizes(storeKey, sizes);
-  }, [storeKey, keepsPlace]);
+    if (keepsPlace) recordTranscriptScroll(placeKey, scroll);
+    recordRowSizes(placeKey, sizes);
+  }, [placeKey, keepsPlace]);
 
   useEffect(() => {
     const store = useTranscriptStore.getState();
@@ -1370,7 +1372,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}

@@ -13,20 +13,24 @@
 // (`viewLine`, @shared/machine/view-words, of the view main says), or nothing. Where access to the session was taken away
 // (./access.ts) there is no pane at all: its words stand in the middle.
 import { useEffect, useState } from 'react';
+import { formatAgo } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
-import { viewLine } from '@shared/machine/view-words';
+import { savedWords, viewLine } from '@shared/machine/view-words';
 import { useMachineMark } from '../app/machine-mark';
+import { useNowEvery } from '../app/use-now';
 import { useSessions } from '../stores/sessions';
 import { useAccessGone } from './access';
 import { useRemoteView } from './remote-session';
+import { useSavedCopy } from './saved-copy';
 
 /** Whether the tab has a pane to keep: what it is drawn from is held now, or was at any point of this mount. */
 export function usePaneToKeep(appSessionId: AppSessionId): boolean {
   const held = useSessions((s) => s.records.has(appSessionId) || s.listed.get(appSessionId)?.lane === 'A');
+  const saved = useSavedCopy(appSessionId) !== null; // RW5: or this Mac kept a copy of it
   const [kept, setKept] = useState<AppSessionId | null>(held ? appSessionId : null);
   if (held && kept !== appSessionId) setKept(appSessionId); // the first render that holds it; a render-phase update
-  return held || kept === appSessionId;
+  return held || kept === appSessionId || saved;
 }
 
 /**
@@ -51,6 +55,16 @@ export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; mac
   }, [wait, afterMs]);
   const said = line === null || (wait !== null && stood !== wait) ? null : line.words;
   return { phase, machine, words: gone === null ? (link ?? said) : null, gone };
+}
+
+/** RW5: the line of a tab, with what it shows of the session where that is this Mac's copy: from when it is. */
+export function useTabLine(appSessionId: AppSessionId): ReturnType<typeof useLinkLine> {
+  const line = useLinkLine(appSessionId);
+  const copy = useSavedCopy(appSessionId);
+  const now = useNowEvery(60_000);
+  if (copy === null || line.gone !== null) return line;
+  const from = savedWords(formatAgo(Math.max(0, now - Date.parse(copy.asOf))));
+  return { ...line, words: line.words === null ? from : `${line.words}${line.words.endsWith('…') ? '' : '.'} ${from}` };
 }
 
 /** The words in one line above the kept pane. */

@@ -12,7 +12,7 @@ import { ChannelView } from '../channel/ChannelView'; // P5 O8 M7a
 import { useRemoteTranscriptHold } from '../lane-b/transcript-hold'; // P5 O15 M2b
 import { useAccessGone } from '../lane-b/access'; // RW4
 import { useRemoteView } from '../lane-b/remote-session'; // RW4
-import { LinkMiddleWords, LinkStatusLine, useLinkLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
+import { LinkMiddleWords, LinkStatusLine, usePaneToKeep, useTabLine } from '../lane-b/link-status'; // the UX wave, U9
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
@@ -149,7 +149,7 @@ function TabContent({ tab, scope, paneIndex }: { tab: MainTabRef; scope: EditorH
 // chat this window has read, or as the whole of the tab where it has read none.
 export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind: 'session' }>; paneIndex: PaneIndex }) {
   const inCard = useLayout((s) => cardSession(s) === tab.appSessionId);
-  const line = useLinkLine(tab.appSessionId);
+  const line = useTabLine(tab.appSessionId);
   const view = useRemoteView(tab.appSessionId);
   useRemoteTranscriptHold(tab.appSessionId, line.gone === null);
   const keeps = usePaneToKeep(tab.appSessionId);

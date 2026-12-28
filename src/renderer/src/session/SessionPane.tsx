@@ -62,6 +62,7 @@ import { WAITING } from '../request-card/copy'; // the word cut, N113
 import { Tip } from '../ui/tip'; // the word cut, N113
 import { STANDING_COPY, useTabStanding } from '../sessions/thread-standing'; // Peers M3
 import { useAccessGone } from '../lane-b/access'; // RW4
+import { useSavedCopy } from '../lane-b/saved-copy'; // RW5
 import { LinkMiddleWords } from '../lane-b/link-status'; // RW4
 
 type PaneIndex = 0 | 1;
@@ -87,6 +88,7 @@ function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps
   const record = useSessions((s) => s.records.get(appSessionId));
   const remote = useRemoteLaneA(appSessionId); // P5 O9 M9
   const remoteB = useIsRemoteLaneB(appSessionId); // P5 O7 M2
+  const saved = useSavedCopy(appSessionId) !== null; // RW5: started, and drawn from the copy this Mac kept of it
   useRemotePaneOpening(appSessionId); // P5 O7 M2
   useReaderPane(appSessionId); // board 525
   const cantRead = useCantRead(appSessionId); // board 525
@@ -94,7 +96,7 @@ function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps
   const envelope = useRef<HTMLDivElement>(null);
   // Mod client repair, U6: a mod's scene lies under the pane's content, inside the pane's own layer; whose look it is, under it
   return <div ref={envelope} data-conversation={appSessionId} className="relative flex h-full min-h-0 min-w-0 flex-col has-[>[data-look-backdrop]]:isolate"><LookBackdrop appSessionId={appSessionId} /><div className="min-h-0 flex-1"><SurfaceViewportProvider element={envelope}>
-    {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
+    {cantRead ? <CantReadPane appSessionId={appSessionId} /> : record || remote || saved ? <StartedPane appSessionId={appSessionId} record={record ?? null} paneIndex={paneIndex} compact={compact} /> : remoteB ? <OpeningRemotePane appSessionId={appSessionId} /> : <UnstartedPane appSessionId={appSessionId} paneIndex={paneIndex} compact={compact} />}
   </SurfaceViewportProvider></div><LookLine appSessionId={appSessionId} /></div>;
 }
 

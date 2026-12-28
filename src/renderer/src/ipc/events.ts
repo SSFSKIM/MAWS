@@ -35,6 +35,7 @@ import { useMachines } from '../stores/machines';
 import { forgetSheets, listSheets } from '../stores/sheet'; // the question sheet's C6.2
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable'; // the question sheet's C6.2
 import { useSessions } from '../stores/sessions';
+import { startSavedCopies } from '../lane-b/saved-copy'; // RW5
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
 import { forgetMachineContent, forgetMoved, forgetSessionContent } from '../lane-b/access-forget'; // RW4
@@ -269,6 +270,7 @@ export function connectShell(
       flushNow(); // what came before it is not applied after
       forgetSessionContent(word.appSessionId, stores);
     }),
+    startSavedCopies(client), // RW5: what this Mac may keep of other machines' conversations, and what it may not any more
     startLiveWords(), // the UX wave, U9 (S-05): a remote row's live word, from its open tab's held status
   ];
 

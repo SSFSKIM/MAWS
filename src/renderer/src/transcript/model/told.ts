@@ -226,10 +226,12 @@ export function wordsOfCall(cell: Cell, peers: readonly string[] = [], tried = f
       if (cell.toolName === 'LS') return filePieces(inForm('Look through', form), detail.files[0]?.path ?? '', peers);
       return detail.files.length === 1 ? filePieces(inForm('Read', form), detail.files[0]!.path, peers) : [plain(`${inForm('Read', form)} ${plural(detail.files.length, 'file')}`)];
     case 'search': {
+      if (detail.query === '') return [plain(inForm(cell.toolName === 'Glob' ? 'Look for files' : 'Search the files', form)), ...(detail.scope === null ? [] : [plain(` in ${baseName(detail.scope) || detail.scope}`)])]; // left out of a saved copy
       const where = detail.scope === null ? [] : [plain(` in ${baseName(detail.scope) || detail.scope}`)];
       return [plain(inForm(cell.toolName === 'Glob' ? 'Look for files named' : 'Look for', form)), SPACE, { text: cut(firstLine(detail.query)), as: 'code' }, ...where];
     }
     case 'web':
+      if (detail.url === null && !detail.query) return [plain(inForm(isWebFetch(cell.toolName) ? 'Read a page' : 'Search the web', form))]; // left out of a saved copy
       if (detail.url !== null && isWebFetch(cell.toolName)) return [plain(inForm('Read a page on', form)), SPACE, name(hostOf(detail.url))];
       return [plain(inForm('Search the web for', form)), SPACE, quoted(detail.query ?? '')];
     case 'mcp': return cell.label.startsWith('Used ') ? mcpPieces(cell, detail.server, detail.tool, record(detail.input), form) : codePieces(cell.label);
@@ -264,7 +266,7 @@ export function factsOf(cell: Cell, longMs: number = LONG_STEP_MS): Fact[] {
   if (cell.status === 'running' || cell.status === 'denied' || cell.status === 'stopped' || cell.moved === true) return [];
   const facts: Fact[] = [];
   const { outcome } = cell;
-  if (cell.large !== undefined) facts.push({ text: sizeCopy(cell.large.length) }); // RW5
+  if (cell.large !== undefined && cell.large.leftOut !== true) facts.push({ text: sizeCopy(cell.large.length) }); // RW5
   if (outcome?.none !== undefined) facts.push({ text: outcome.none });
   if (outcome?.ended !== undefined) facts.push({ text: outcome.ended });
   if (outcome?.tests !== undefined && outcome.tests.failed === 0) facts.push(testsFact(outcome.tests));
