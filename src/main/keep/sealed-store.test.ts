@@ -13,7 +13,7 @@ const X = 'MachineRef0000000001' as MachineRef;
 const Y = 'MachineRef0000000002' as MachineRef;
 const WORDS = 'the words nobody else may read';
 const under = { mark: 'm1', binding: 'b1' };
-const of = (session = 's1', id = 'i1', machine = X): KeptAddress => ({ kind: 'message', machine, session, id });
+const of = (session = 's1', id = 'i1', machine = X): KeptAddress => ({ kind: 'message', machine, session, lane: 'B', id });
 
 /** A Keychain of this file's: its key can be replaced, denied, or left out (`clear`: what safeStorage calls basic text). */
 class FakeKeychain implements ConnectorOAuthSealer {

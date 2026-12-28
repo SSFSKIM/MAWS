@@ -22,11 +22,11 @@ import * as z from 'zod';
 import type { MachineRef } from '@shared/machine/ref';
 import { MachineRefSchema } from '@shared/machine/ref';
 
-/** What a kept thing is of: `id` tells several of one session apart (a message's), '' where there is one. */
-export type KeptAddress = { kind: string; machine: MachineRef; session: string; id: string };
+/** What a kept thing is of: `lane`, whether a terminal's session (A) or an app's; `id` tells several of one session apart (a message's), '' where there is one. */
+export type KeptAddress = { kind: string; machine: MachineRef; session: string; lane: 'A' | 'B'; id: string };
 /** `mark`: the standing's, as the machine stated it; `binding`: the person, this Mac and the machine's identity (binding.ts). */
 export type KeptUnder = { mark: string; binding: string };
-const HeaderSchema = z.strictObject({ v: z.literal(1), kind: z.string(), machine: MachineRefSchema, session: z.string(), id: z.string(), mark: z.string(), binding: z.string(), at: z.number(), bytes: z.number().int() });
+const HeaderSchema = z.strictObject({ v: z.literal(1), kind: z.string(), machine: MachineRefSchema, session: z.string(), lane: z.enum(['A', 'B']), id: z.string(), mark: z.string(), binding: z.string(), at: z.number(), bytes: z.number().int() });
 export type KeptHeader = z.infer<typeof HeaderSchema>;
 export type Stands = 'yes' | 'no' | 'unknown';
 
@@ -232,8 +232,8 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
           if (!(await deps.ensure())) return false;
           const under32 = await keyOf(true);
           if (under32 === null || under32 === 'locked') return false;
-          const { kind, machine, session, id } = address;
-          const header: KeptHeader = { v: 1, kind, machine, session, id, mark: under.mark, binding: under.binding, at: deps.now(), bytes: value.byteLength };
+          const { kind, machine, session, lane, id } = address;
+          const header: KeptHeader = { v: 1, kind, machine, session, lane, id, mark: under.mark, binding: under.binding, at: deps.now(), bytes: value.byteLength };
           const line = Buffer.from(JSON.stringify(header));
           const iv = randomBytes(IV_BYTES);
           const cipher = createCipheriv('aes-256-gcm', under32, iv).setAAD(line);

@@ -222,7 +222,7 @@ describe('a message to a terminal on this Mac', () => {
       let fate: unknown = { key: KEY, at: '', state: 'unconfirmed' };
       const l = lab({ 'machine.op': claimed({ key: KEY, state: 'unconfirmed' }), 'laneA.fate': () => ok(fate) });
       await l.send('laneA.send');
-      expect(l.book.close(ID, 1, 'dismiss')).toBe(true);
+      expect(await l.book.close(ID, 1, 'dismiss', l.page)).toBe(true);
       expect(l.said()).toMatchObject({ stands: 'unknown', hidden: true });
       fate = end;
       l.terminal();
@@ -251,7 +251,7 @@ describe('a message to a terminal on this Mac', () => {
     l.begin();
     expect(await l.book.depart(ID, 1, l.page)).toBe(true);
     expect(l.kept()).toMatchObject([{ stands: 'out', attempt: { plain: true } }]);
-    expect(l.book.cancel(ID, 1)).toBe(false);
+    expect(await l.book.cancel(ID, 1)).toBe(false);
     void l.book.send(ID, 1, 'laneA.send', { text: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.stands()).toBe('Not sent: the terminal closed');
@@ -271,8 +271,8 @@ describe('a press its window ends', () => {
     loud.begin();
     loud.book.end(ID, 1, { is: 'not-sent', why: 'Not sent: the file is too large' }, loud.page);
     expect(loud.stands()).toBe('Not sent: the file is too large');
-    expect(loud.book.close(ID, 1, 'edit')).toBe(true);
-    expect(loud.book.close(ID, 1, 'edit')).toBe(false); // Edit won it: a second taker is told
+    expect(await loud.book.close(ID, 1, 'edit', loud.page)).toBe(true);
+    expect(await loud.book.close(ID, 1, 'edit', loud.page)).toBe(false); // Edit won it: a second taker is told
     const gone = lab({});
     gone.begin();
     gone.page.end();
@@ -294,7 +294,7 @@ describe('a press', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.said()).toMatchObject({ stands: 'not-sent', press: 1 });
     expect(l.book.again(ID, 1, Date.now(), null, l.page)).toEqual({ won: true, press: 2 });
-    expect(l.book.cancel(ID, 1)).toBe(false); // from another window, whose line still shows the first
+    expect(await l.book.cancel(ID, 1)).toBe(false); // from another window, whose line still shows the first
     expect(await go(1)).toMatchObject({ ok: false });
     l.book.end(ID, 1, { is: 'back' }, l.page);
     expect(l.said()).toMatchObject({ stands: 'ready' });
@@ -322,7 +322,7 @@ describe('Dismiss', () => {
     l.begin('v1');
     void l.book.send(ID, 1, 'session.send', { content: 'hello' }, l.page);
     await vi.advanceTimersByTimeAsync(100);
-    expect(l.book.close(ID, 1, 'dismiss')).toBe(true);
+    expect(await l.book.close(ID, 1, 'dismiss', l.page)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(l.said()).toMatchObject({ hidden: true, draft: 'v1' });
     const next = lab({}, { disk: l.kept() });
@@ -351,6 +351,20 @@ describe('the file', () => {
     await store.save(() => now, true);
     expect((JSON.parse(readFileSync(path, 'utf8')) as { intents: unknown }).intents).toEqual([one]);
     expect(await intentStore(path, () => {}).load()).toEqual([one]);
+    rmSync(root, { recursive: true });
+  });
+
+  it('tells a version that knows no waiting message what may have left, and nothing of one that waits', async () => {
+    const root = dir();
+    const path = join(root, 'intents.json');
+    const wait = { until: 9, lane: 'B' as const, mark: 'm', binding: 'b', point: { name: 'n', mark: 'r' }, back: false };
+    const waits: KeptIntent = { ...one, id: '00000000-0000-4000-8000-000000000008', stands: 'waits', wait };
+    const out: KeptIntent = { ...one, id: '00000000-0000-4000-8000-000000000009', stands: 'out', wait };
+    await intentStore(path, () => {}).save(() => [one, waits, out], true);
+    const { wait: _wait, ...plain } = out;
+    void _wait;
+    expect((JSON.parse(readFileSync(path, 'utf8')) as { intents: unknown }).intents).toEqual([one, plain]);
+    expect(await intentStore(path, () => {}).load()).toEqual([one, out, waits]);
     rmSync(root, { recursive: true });
   });
 

@@ -1,0 +1,246 @@
+// What this Mac may keep of other machines' sessions, and what takes it away (RW6; 2026-12-28-rw6-wait-report.md, "What is
+// kept, and what takes it away"): the encrypted store (./sealed-store.ts) under the one rule of who may have something
+// kept. A session's machine says whose it is, with a mark that moves with every change of that (../sessions/stated.ts);
+// something is kept only while the machine says "yours alone" under the mark it was kept under, and the person, this Mac
+// and the machine are the ones they were (./binding.ts).
+//
+// - A machine that is away says nothing, which changes nothing: what it said last in this run stands, and what is on the
+//   disk of an earlier run stays until it says something. Where it says it can't tell (null), nothing new is kept.
+// - Of the sessions something is kept of, their machine is asked whenever a channel to it comes up, and every ASK_EVERY_MS
+//   while it stands, whether or not one is open in a window. `heard` says whether it answered on this channel: what goes
+//   by itself waits for that.
+import type { MachineRef } from '@shared/machine/ref';
+import { STATED_CALL, StatedAnswerSchema, StatedCallSchema, WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
+import type { RemoteLink } from '../machines/remote/link';
+import { ownerOf } from '../machines/remote/owner';
+import type { OrgSession } from '../org/session';
+import type { StatedSessions } from '../sessions/stated';
+import { boundTo, whose, type Account } from './binding';
+import { createKeptStore, type Keychain, type KeptAddress, type KeptHeader, type KeptStore, type KeptUnder, type Stands } from './sealed-store';
+
+export type { KeptAddress, KeptHeader, KeptUnder, KeptValue } from './sealed-store';
+
+const ASK_EVERY_MS = 15 * 60_000;
+/** Between questions a machine didn't answer. */
+const ASK_AGAIN_MS = [1_000, 5_000, 15_000, 60_000] as const;
+const ASK_MOST = 50;
+
+export type SessionAt = { machine: MachineRef; session: string; lane: 'A' | 'B' };
+
+export interface Kept {
+  readonly store: KeptStore;
+  /** What something of the session is kept under now; null: nothing may be. The Keychain is another question (`store.usable`). */
+  under(machine: MachineRef, session: string): KeptUnder | null;
+  /** Whether what was kept under `under` may still be there: `unknown`, its machine hasn't said in this run, or can't tell. */
+  stands(at: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands;
+  /** Asks about the session on each channel from now on, beside those something is kept of; the returned function ends it. */
+  follow(at: SessionAt): () => void;
+  /** Whether its machine has answered on the channel there is now. */
+  heard(at: SessionAt): boolean;
+  /** Told when any answer above may have changed. */
+  onChange(listener: () => void): () => void;
+  /** Told of each thing deleted under the rule, or because nobody can open it. */
+  onLost(listener: (header: KeptHeader) => void): () => void;
+  /** Told when all of it went: another person, another Mac's enrollment, or nobody signed in. */
+  onCleared(listener: () => void): () => void;
+  stop(): void;
+}
+
+export interface KeptDeps {
+  dir: string;
+  ensure(): Promise<boolean>;
+  keychain: Keychain;
+  session: Pick<OrgSession, 'current' | 'onChanged'>;
+  account(): Account;
+  /** The org's session has read what it holds. */
+  loaded: Promise<unknown>;
+  /** The account's standing moved with no change of the session (the hub's word). */
+  onAccount?(listener: () => void): () => void;
+  stated: Pick<StatedSessions, 'last' | 'answered' | 'onSaid'>;
+  remote(machine: MachineRef): RemoteLink | null;
+  onRemote(listener: () => void): () => void;
+  now(): number;
+  log(line: string): void;
+  /** The tests' seam. */
+  store?: typeof createKeptStore;
+}
+
+const told = <A extends unknown[]>(): { all: Set<(...args: A) => void>; on(listener: (...args: A) => void): () => void; tell(...args: A): void } => {
+  const all = new Set<(...args: A) => void>();
+  return { all, on: (listener) => (all.add(listener), () => void all.delete(listener)), tell: (...args) => [...all].forEach((listener) => listener(...args)) };
+};
+
+/** A machine's channels, and what was asked on the one there is. */
+type Followed = { link: RemoteLink; heard: Set<string>; asking: boolean; again: boolean; tries: number; timer: ReturnType<typeof setTimeout> | null; off(): void };
+
+export function createKept(deps: KeptDeps): Kept {
+  const { stated, remote, log } = deps;
+  const changes = told<[]>();
+  const losses = told<[KeptHeader]>();
+  const clears = told<[]>();
+  const followed = new Map<MachineRef, Followed>();
+  const wanted = new Map<object, SessionAt>(); // `follow`
+  let loaded = false;
+  let stopped = false;
+  let held: string | null = null; // whose what is kept is, once known
+  const account = (): Account => (loaded ? deps.account() : 'unread');
+  const binding = { session: deps.session, account };
+
+  /** The machine said that this device is out of the session. A link that only closed says nothing. */
+  function barred(machine: MachineRef, session: string): boolean {
+    const link = remote(machine);
+    return link !== null && link.ended() === null && ownerOf(link).barred(session);
+  }
+
+  function stands({ machine, session, mark, binding: under }: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands {
+    const bound = boundTo(binding, machine);
+    if (bound.is === 'unread') return 'unknown';
+    if (bound.is === 'none' || bound.binding !== under || barred(machine, session)) return 'no';
+    const standing = stated.last(machine, session)?.standing ?? null;
+    if (standing === null) return 'unknown';
+    return standing.yours && standing.mark === mark ? 'yes' : 'no';
+  }
+
+  const store = (deps.store ?? createKeptStore)({ dir: deps.dir, ensure: deps.ensure, keychain: deps.keychain, stands, lost: (header) => losses.tell(header), now: deps.now, log });
+
+  function look(): void {
+    if (stopped) return;
+    const now = whose(binding);
+    if (account() === 'out' || (now !== null && held !== null && now !== held)) {
+      held = now;
+      clears.tell(); // before the losses its deletions tell of, which are of someone who is still here
+      void store.clear().catch((error: Error) => log(`what was kept could not all be deleted: ${error.message}`));
+    } else held = now ?? held;
+    store.look();
+    changes.tell();
+  }
+
+  // ---- Asked whether or not a window has them open --------------------------------------------------------------------------
+
+  const key = ({ session, lane }: SessionAt) => `${lane} ${session}`;
+  async function sessionsOf(machine: MachineRef): Promise<SessionAt[]> {
+    const all = [...wanted.values(), ...(await store.headers())].filter((at) => at.machine === machine);
+    return [...new Map(all.map(({ session, lane }) => [`${lane} ${session}`, { machine, session, lane }])).values()];
+  }
+
+  async function ask(machine: MachineRef, one: Followed): Promise<void> {
+    if (one.asking) return void (one.again = true);
+    one.asking = true;
+    let answered = true;
+    do {
+      one.again = false;
+      const { link } = one;
+      if (link.peerCapabilities()?.includes(WAITED_SENDS_CAPABILITY) !== true) break; // an older machine states nothing of a session that isn't open
+      const sessions = await sessionsOf(machine);
+      for (let at = 0; at < sessions.length; at += ASK_MOST) {
+        const some = sessions.slice(at, at + ASK_MOST);
+        const answer = await link.call(STATED_CALL, StatedCallSchema.parse({ sessions: some.map(({ lane, session }) => ({ lane, id: session })) })).catch(() => null);
+        if (stopped || followed.get(machine) !== one) return;
+        const read = answer?.ok === true ? StatedAnswerSchema.safeParse(answer.output) : null;
+        if (read?.success !== true) {
+          answered = false;
+          break;
+        }
+        some.forEach((session, i) => {
+          const said = read.data.stated[i];
+          if (said?.standing != null) one.heard.add(key(session));
+          else answered = false; // it can't tell now
+          if (said != null) stated.answered(machine, session.session, session.lane, said);
+        });
+      }
+    } while (one.again);
+    one.asking = false;
+    if (one.timer !== null) clearTimeout(one.timer);
+    one.tries = answered ? 0 : one.tries + 1;
+    one.timer = setTimeout(() => void ask(machine, one), answered ? ASK_EVERY_MS : ASK_AGAIN_MS[Math.min(one.tries, ASK_AGAIN_MS.length) - 1]!);
+    one.timer.unref?.();
+    changes.tell();
+  }
+
+  function end(machine: MachineRef): void {
+    const one = followed.get(machine);
+    if (one === undefined) return;
+    followed.delete(machine);
+    if (one.timer !== null) clearTimeout(one.timer);
+    one.off();
+  }
+
+  /** Follows the links of the machines something is kept of, or asked about. */
+  async function attend(): Promise<void> {
+    const machines = new Set([...wanted.values(), ...(await store.headers())].map(({ machine }) => machine));
+    if (stopped) return;
+    for (const [machine, one] of [...followed]) if (!machines.has(machine) || remote(machine) !== one.link) end(machine);
+    for (const machine of machines) {
+      const link = remote(machine);
+      if (link === null || followed.has(machine)) continue;
+      const one: Followed = { link, heard: new Set(), asking: false, again: false, tries: 0, timer: null, off: () => offs.forEach((off) => off()) };
+      const offs = [
+        link.onChannel((event) => {
+          one.heard.clear();
+          one.tries = 0;
+          if (event === 'current') void ask(machine, one);
+          else changes.tell();
+        }),
+        ownerOf(link).onBarred(look),
+        link.onLedgers?.(changes.tell) ?? (() => {}), // what went is asked of a ledger by its name
+      ];
+      followed.set(machine, one);
+      if (link.peerCapabilities() !== null) void ask(machine, one);
+    }
+  }
+  const attending = () => void attend().catch((error: Error) => log(`the sessions something is kept of could not be asked about: ${error.message}`));
+
+  const offs = [
+    deps.session.onChanged(look),
+    deps.onAccount?.(look) ?? (() => {}),
+    deps.onRemote(() => {
+      attending();
+      look();
+    }),
+    stated.onSaid(look),
+  ];
+  void deps.loaded
+    .catch(() => {})
+    .then(() => {
+      loaded = true;
+      look();
+      attending();
+    });
+
+  return {
+    store: {
+      ...store,
+      async put(...args) {
+        const kept = await store.put(...args);
+        if (kept) attending();
+        return kept;
+      },
+    },
+    under(machine, session) {
+      const bound = boundTo(binding, machine);
+      const standing = stated.last(machine, session)?.standing ?? null;
+      return bound.is === 'bound' && standing?.yours === true && standing.mark !== null && !barred(machine, session) ? { mark: standing.mark, binding: bound.binding } : null;
+    },
+    stands,
+    follow(at) {
+      const mine = {};
+      wanted.set(mine, at);
+      attending();
+      const one = followed.get(at.machine);
+      if (one !== undefined && !one.heard.has(key(at)) && one.link.peerCapabilities() !== null) void ask(at.machine, one);
+      return () => {
+        wanted.delete(mine);
+        attending();
+      };
+    },
+    heard: (at) => followed.get(at.machine)?.heard.has(key(at)) === true,
+    onChange: changes.on,
+    onLost: losses.on,
+    onCleared: clears.on,
+    stop() {
+      stopped = true;
+      offs.forEach((off) => off());
+      for (const machine of [...followed.keys()]) end(machine);
+    },
+  };
+}

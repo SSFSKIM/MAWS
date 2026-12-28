@@ -6,6 +6,10 @@
 //
 // A file that doesn't read is set aside and said in the log: its messages can't be asked about any more, and the app
 // goes on sending.
+//
+// `waiting`: the records of messages that wait, or waited and still have their words on this Mac's disk (./waits.ts), whole.
+// One of them that may have left is in `intents` too, as it was always written there: a version put back that doesn't know
+// `waiting` passes it by, and still knows what may have left.
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
@@ -52,7 +56,25 @@ export const KeptIntentSchema = z.strictObject({
   lane: z.enum(['A', 'B']).nullable(),
   attempt: KeptAttemptSchema.nullable(),
 });
-export type KeptIntent = z.infer<typeof KeptIntentSchema>;
+type Written = z.infer<typeof KeptIntentSchema>;
+
+const WaitSchema = z.object({
+  /** When its wait ends. */
+  until: z.number(),
+  /** Whose session it is: a terminal's (A) or an app's. */
+  lane: z.enum(['A', 'B']),
+  /** What its words are kept under: the standing's mark, and whom and what it is bound to (../keep/). */
+  mark: z.string(),
+  binding: z.string(),
+  /** Where the conversation stood in the view it was written in; null: it can only ask. */
+  point: z.object({ name: z.string(), mark: z.string() }).nullable(),
+  back: z.boolean(),
+});
+export type KeptWait = z.infer<typeof WaitSchema>;
+const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks', 'not-sent']), wait: WaitSchema });
+/** A record as it is written down; `wait` of one whose words are on the disk. */
+export type KeptIntent = Written | z.infer<typeof KeptWaitingSchema>;
+const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wait' in one;
 
 export interface IntentStore {
   load(): Promise<KeptIntent[]>;
@@ -60,7 +82,19 @@ export interface IntentStore {
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
 }
 
-const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()) });
+const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]) });
+
+/** The two lists of the file. */
+function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: KeptIntent[] } {
+  const waiting = all.filter(waits);
+  const intents = all.flatMap((one) => {
+    if (!waits(one)) return [one];
+    const { wait: _wait, ...rest } = one;
+    const plain = KeptIntentSchema.safeParse(rest);
+    return plain.success ? [plain.data] : [];
+  });
+  return { intents, waiting };
+}
 
 export function intentStore(path: string, log: (line: string) => void): IntentStore {
   type Waiter = { sync: boolean; done(): void; failed(error: unknown): void };
@@ -96,7 +130,8 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       waiting = [];
       try {
         const intents = latest!();
-        await write(JSON.stringify({ version: 1, intents }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null));
+        const { waiting: kept, ...file } = written(intents);
+        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null));
         for (const one of asked) one.done();
       } catch (error) {
         for (const one of asked) one.failed(error);
@@ -115,13 +150,16 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
         return [];
       }
       try {
-        const kept: KeptIntent[] = [];
-        for (const one of FileSchema.parse(JSON.parse(text)).intents) {
-          const read = KeptIntentSchema.safeParse(one);
-          if (read.success) kept.push(read.data);
-          else log('a record of a message does not read, and is let go');
+        const kept = new Map<string, KeptIntent>();
+        const file = FileSchema.parse(JSON.parse(text));
+        for (const [schema, list] of [[KeptIntentSchema, file.intents], [KeptWaitingSchema, file.waiting]] as const) {
+          for (const one of list) {
+            const read = schema.safeParse(one);
+            if (read.success) kept.set(read.data.id, read.data);
+            else log('a record of a message does not read, and is let go');
+          }
         }
-        return kept;
+        return [...kept.values()];
       } catch {
         log(`${path} is no file of this app's: set aside`);
         await rename(path, `${path}.unread`).catch(() => {});

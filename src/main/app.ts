@@ -65,7 +65,7 @@ import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
 import { createProjectRegistry } from './org/project-registry'; // the project registry (M10)
 import { startProjectActs } from './org/project-acts'; // the project registry's M12: maws aimed at another machine
-import { orgFiles } from './org/files'; // P5 O8 M1
+import { orgFiles, privateFiles } from './org/files'; // P5 O8 M1
 import { createRemoteRows } from './org/rows'; // P5 O8 M2
 import { startPeers } from './peers'; // the Peers spec's M1
 import { createOrgPolicies } from './org/policy'; // P5 O8 M6b
@@ -196,6 +196,8 @@ import { startPulls } from './pulls';
 import { startAppConnectors } from './connectors';
 import { adoptLegacyGrants } from './connectors/adoption';
 import { legacySealer } from './connectors/legacy-custody';
+import { createKept } from './keep';
+import { keychainOver } from './keep/keychain';
 import { electronWindowShown } from './client/window-shown';
 import { registerDeliverySend } from './delivery/send';
 import { exportHeldFor } from './delivery/e2e-hold';
@@ -760,6 +762,28 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   forwardedToMachine = spine.forwarded; // the mirror and the watch replay (the router's forwards above)
   watchReplay = spine.watches;
   const view = spine.view;
+  // RW6: what this Mac may keep of other machines' sessions, encrypted, and what takes it away (src/main/keep/)
+  const keptLog = (line: string) => console.log(`[kept] ${line}`);
+  const keptFiles = privateFiles({ dir: join(app.getPath('userData'), 'kept'), excludeFromBackup: (path) => excludeFromBackup(path), log: keptLog });
+  const keptHere = createKept({
+    dir: keptFiles.dir,
+    ensure: async () => (await keptFiles.ensure()).ok,
+    keychain: keychainOver(legacySealer(), keptLog),
+    session,
+    account: () => {
+      const status = orgSession?.status();
+      const is = status === undefined ? (session.current() === null ? 'out' : 'in') : orgStanding(status);
+      return is === 'unknown' ? 'unread' : is;
+    },
+    loaded: (devOrg ?? orgSession!).loaded,
+    ...(orgSession !== null && { onAccount: (listener: () => void) => orgSession.onStatus(listener) }),
+    stated,
+    remote: (ref) => machines.remote(ref),
+    onRemote: (listener) => machines.onRemote(listener),
+    now: () => Date.now(),
+    log: keptLog,
+  });
+  shutdown.add('kept', () => keptHere.stop());
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
   const intents = startIntents({
@@ -787,6 +811,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       main: mainClient,
     },
     register: registerMainHandler,
+    waits: { kept: keptHere, stated },
     emit: (name, payload) => void emit(name, payload),
     log: (line) => console.log(`[intents] ${line}`),
   });

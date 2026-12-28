@@ -6,6 +6,7 @@ import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { MainHandler } from '../ipc/router';
 import { IntentBook } from './book';
 import { intentStore } from './store';
+import { messagesKept, type WaitsDeps } from './waits';
 import { LedgerNames, wayTo, type LocalWayDeps, type RemoteWayDeps } from './ways';
 
 export { IntentBook } from './book';
@@ -16,6 +17,8 @@ export interface IntentsDeps {
   local: MachineRef;
   remote: Omit<RemoteWayDeps, 'now'>;
   here: Omit<LocalWayDeps, 'now'>;
+  /** What a message that waits for another machine needs; absent, none may. */
+  waits?: Pick<WaitsDeps, 'kept' | 'stated'>;
   register<N extends Extract<CommandName, `intent.${string}`>>(name: N, handler: MainHandler<N>): void;
   emit<N extends 'intent.changed' | 'intent.gone'>(name: N, payload: EventPayload<N>): void;
   log(line: string): void;
@@ -28,6 +31,7 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   const book = new IntentBook({
     store: intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log),
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
+    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local }) }),
     changed: (intent) => {
       const { id, doc } = intent;
       const sameDoc = docs.has(id) && docs.get(id) === doc;
@@ -47,10 +51,12 @@ export function startIntents(deps: IntentsDeps): IntentBook {
   register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input }, { client }) => book.send(id, press, name, input, client));
-  register('intent.cancel', ({ id, press }) => ({ won: book.cancel(id, press) }));
+  register('intent.cancel', async ({ id, press }) => ({ won: await book.cancel(id, press) }));
   register('intent.end', ({ id, press, ...end }, { client }) => book.end(id, press, end, client));
-  register('intent.again', ({ id, press, pressedAt, conversation }, { client }) => book.again(id, press, pressedAt, conversation, client));
-  register('intent.close', ({ id, press, as }) => ({ won: book.close(id, press, as) }));
+  register('intent.again', ({ id, press, pressedAt, conversation, rows }, { client }) => book.again(id, press, pressedAt, conversation, client, rows));
+  register('intent.wait', async ({ id, press, goes }) => ({ won: await book.wait(id, press, goes) }));
+  register('intent.close', async ({ id, press, as }, { client }) => ({ won: await book.close(id, press, as, client) }));
+  register('intent.boxed', ({ id }) => book.boxed(id));
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));
   register('intent.list', async () => (await ready, { intents: book.list() }));

@@ -93,6 +93,19 @@ describe('an app session', () => {
     expect(l.of()).toMatchObject({ conversation: { name: 'n', mark: 'r-2' }, launch: null, standing: YOURS });
   });
 
+  it('is still known by its last word once the connection is lost, and by the answer of a machine asked with no tab open', async () => {
+    const l = await lab();
+    expect(l.stated.last(MINI, APP)).toBeNull();
+    l.runs({ name: 'n', mark: 'r-1' });
+    l.feeds({ appSessionId: APP, standing: YOURS, conversation: { name: 'n', mark: 'r-0' }, waits: true });
+    l.link.lose();
+    expect(l.stated.last(MINI, APP)).toEqual({ lane: 'B', standing: YOURS, waits: true, conversation: { name: 'n', mark: 'r-1' } });
+    expect(l.stated.atLast(MINI, APP, (row) => row === 'r-1')).toEqual({ name: 'n', mark: 'r-1' });
+    expect(l.stated.atLast(MINI, APP, (row) => row === 'r-0'), 'its view hadn’t the last row').toBeNull();
+    l.stated.answered(MINI, 'app-2', 'B', { appSessionId: 'app-2', standing: { yours: false, mark: null } });
+    expect(l.stated.last(MINI, 'app-2')).toEqual({ lane: 'B', standing: { yours: false, mark: null }, waits: false, conversation: null });
+  });
+
   it('has nothing stated once the connection is lost, until its machine says it again on the next', async () => {
     const l = await lab();
     l.runs({ name: 'n', mark: 'r-1' });

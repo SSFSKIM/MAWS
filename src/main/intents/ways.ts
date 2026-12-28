@@ -17,12 +17,14 @@ import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address
 import type { MachineRef } from '@shared/machine/ref';
 import { controlOf, sendFate } from '../lane-a/remote-outcomes';
 import { outcomeAsResult, unconfirmedStop } from '../lane-b/remote-outcomes';
+import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 import type { ActRecord, Attempt, IntentBook, Reach, Way } from './book';
 import { fateOf, fateOfDelivery, fateOfError, mayHaveRunHere, type Fate } from './fates';
 import { isPlain, type KeptOp } from './store';
+import { fateOfWaited, WAITED_SEND } from './waits';
 
 /** How long between questions of a message a terminal has: its machine may say later that it entered. */
 const FOLLOW_EVERY_MS = [5_000, 15_000, 30_000, 60_000, 300_000] as const;
@@ -49,6 +51,7 @@ const notAnswered = (why: string): string => `Not answered: ${why}`; // as a car
 /** What an act's outcome says became of what it carried, whatever that was: a message, a Stop or an answer. */
 export function fateOfAct(name: string, outcome: ActOutcome, machine: string): Fate {
   if (outcome.state === 'unknown' && outcome.reason === 'closed') return { is: 'later' };
+  if (name === WAITED_SEND) return fateOfWaited(outcome, machine);
   if (name === 'laneA.send') return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
   if (name === 'laneA.command') return fateOf(name, { ok: true, value: controlOf(outcome, machine, 'command') } as CommandResult<CommandName>, machine);
   if (name === 'laneA.interrupt' || name === 'laneA.answer') {
@@ -173,6 +176,13 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
     conversation: () => deps.conversation(machine, app),
     named: () => deps.named(machine, app),
     ask,
+    async sendWaited(waited, attempt) {
+      const link = deps.remote(machine);
+      if (link === null) return { is: 'waited', why: 'again' };
+      const handle = link.act({ action: WAITED_SEND, args: { appSessionId: app, ...waited }, executor: 'engine-host', stepUp: 'never', atOnce: true, requires: WAITED_SENDS_CAPABILITY, ...attempt.hooks(WAITED_SEND) });
+      attempt.made(handle);
+      return fateOfWaited(await handle.outcome, link.name);
+    },
     async send(command, input, attempt, client) {
       if (plain && !(await attempt.out({ plain: true, name: command }))) return withdrawn();
       const fields = { ...(input as Record<string, unknown>), appSessionId: app };
