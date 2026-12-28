@@ -47,7 +47,7 @@ function channel(options: { hold?: boolean; paced?: { stalledMs: number } } = {}
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function table(seams: { transmitDeadlineMs?: number; marks?: boolean } = {}): { subs: Subscriptions; opened: Subscription[] } {
+function table(seams: { transmitDeadlineMs?: number; marks?: boolean; settling?: () => boolean } = {}): { subs: Subscriptions; opened: Subscription[] } {
   const opened: Subscription[] = [];
   const plane: Plane = { open: (sub) => void opened.push(sub), close: () => {}, stop: () => {} };
   const subs = new Subscriptions({
@@ -56,7 +56,7 @@ function table(seams: { transmitDeadlineMs?: number; marks?: boolean } = {}): { 
     authorize: () => Promise.resolve({ ok: true }) as never,
     planes: { A: plane, B: plane, feeds: plane },
     interest: new Interest({ interest: () => null, log: () => {} }),
-    records: NO_RECORDS,
+    records: { ...NO_RECORDS, settling: seams.settling },
     now: () => Date.now(),
     log: () => {},
   });
@@ -66,6 +66,21 @@ function table(seams: { transmitDeadlineMs?: number; marks?: boolean } = {}): { 
 const sub = (credit = 1000): SessionSubMessage => ({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit });
 
 describe('the subscription table', () => {
+  it('says its service is why a sub is `unavailable`, but not while it only finds out whose its sessions are', async () => {
+    let settling = true;
+    const { subs } = table({ marks: true, settling: () => settling });
+    const ch = channel();
+    const refused = () => {
+      const m = { ...sub(), marks: true } as SessionSubMessage;
+      subs.receive(ch, m, () => {});
+      subs.refused(ch, m, 'unavailable');
+      return ch.sent.at(-1);
+    };
+    expect(refused()).toEqual({ t: 'ended', sub: 's1', reason: 'unavailable' });
+    settling = false;
+    expect(refused()).toEqual({ t: 'ended', sub: 's1', reason: 'unavailable', why: 'service' });
+  });
+
   it('answers a replaced sub’s refusal with nothing, and the newer one’s with its reason', () => {
     const { subs } = table();
     const ch = channel();

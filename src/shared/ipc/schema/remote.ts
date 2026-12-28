@@ -176,6 +176,8 @@ export const events = {
   // `greyed`: the machine is offline (its link `down`), so these are its items as last known, out of the badge; said
   // again at the link's `down` with the items it holds, and false from the next snapshot on. A machine whose feed ended
   // for good (the roster dropped it, an endpoint without the feed) is said once with no items.
+  // `reported` (RW8): these are the machine's own word, its snapshot and what came after; absent while they are not (its
+  // feed not open yet, none on its channel, greyed, gone), when what waits there is not known.
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): what a machine's copy at the
   // hub adds. `answerable`: of a greyed machine's items, those that can be answered now all the same, so they are drawn and
   // counted as an awake machine's. `stored`: the question records whose sheet the store draws now, by their storage
@@ -185,6 +187,7 @@ export const events = {
     machine: MachineRefSchema,
     items: z.array(AttentionItemSchema),
     greyed: z.boolean(),
+    reported: z.literal(true).optional(),
     answerable: z.array(AttentionIdSchema).optional(),
     stored: z.array(z.strictObject({ session: z.string().min(1), row: AppSessionIdSchema, settled: z.array(z.string()), beside: z.array(z.string()) })).optional(),
   }),

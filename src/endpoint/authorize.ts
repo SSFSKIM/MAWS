@@ -544,6 +544,8 @@ export class Authorizer {
     const ownFloor = webCards && row.target === 'sheet';
 
     // 4. The caller's standing at the floor, before anything of the session is read.
+    // an artifact's row says one word whatever it names: one the member may not see is not told from none
+    const noStanding = row.target === 'artifact' ? 'grade' : this.#noStanding();
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
     // UX wave U9 (M1): a completion's act (a pane's answer) is placed by its record, with no status read (targets.ts)
     const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited')), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
@@ -567,17 +569,17 @@ export class Authorizer {
     }
     // A missing record at startup is not a withdrawal: the asking Mac would delete what it kept.
     if (name === 'session.send.waited' && (resolved.kind !== 'session' || peekRecord(this.ctx.records, resolved.target) === null)) return no('unavailable');
-    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : 'grade');
+    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : noStanding);
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
     const record = target === undefined ? null : reads.record(target, resolved.kind === 'session' ? resolved.launchedBy : undefined);
     // C6.3 (V1): the phone stands on a sheet by ownership alone, judged here, before the effect's grade and the policy
     if (ownFloor && !owns(record, who.member, await reads.owners())) return no('class');
-    const atFloor = ownFloor ? null : await this.#stands(floor, target, record, who, reads, artifact);
+    const atFloor = ownFloor ? null : await this.#stands(floor, target, record, who, reads, artifact, noStanding);
     if (atFloor !== null) return no(atFloor);
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
-    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no('grade');
+    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
@@ -595,7 +597,7 @@ export class Authorizer {
     if (grade !== null && isRoutingClass(grade)) return no('grade');
     if (kind === 'call' && grade !== 'list' && grade !== 'view') return no('act-required');
     if (grade !== floor) {
-      const atGrade = await this.#stands(grade, target, record, who, reads, artifact);
+      const atGrade = await this.#stands(grade, target, record, who, reads, artifact, noStanding);
       if (atGrade !== null) return no(atGrade);
     }
     if (passed !== null && grade !== null && isSessionRank(grade)) passed = { ...passed, grade };
@@ -652,15 +654,23 @@ export class Authorizer {
    * Whether the member holds `grade` on the target (a session rank; P5 O7 M5a: on the artifact, when the rule placed one)
    * or the machine (a right); null when they do.
    */
-  async #stands(grade: Grade | null, target: SessionTarget | undefined, record: SessionRecord | null, who: Who, reads: Reads, artifact?: PlacedArtifact): Promise<RefusalReason | null> {
+  async #stands(grade: Grade | null, target: SessionTarget | undefined, record: SessionRecord | null, who: Who, reads: Reads, artifact: PlacedArtifact | undefined, noStanding: RefusalReason): Promise<RefusalReason | null> {
     if (grade === null) return null;
     if (isSessionRank(grade)) {
       if (artifact !== undefined) return (await reads.holdsArtifact(artifact, grade)) ? null : 'grade';
       if (target === undefined) return grade === 'list' ? null : 'no-target';
-      return rankAtLeast(sessionRank(record, who.member, await reads.owners()), grade) ? null : 'grade';
+      return rankAtLeast(sessionRank(record, who.member, await reads.owners()), grade) ? null : noStanding;
     }
     if (isMachineGrade(grade)) return (await this.ctx.rights(who.member)).includes(grade) ? null : 'grade';
     return 'grade';
+  }
+
+  /**
+   * Why a member without the standing on a session is refused: `grade`, final to whoever asked. RW8: while nobody's can be
+   * told yet (`settling`) it is `unavailable`, which is asked again; of every session alike, one never heard of too.
+   */
+  #noStanding(): RefusalReason {
+    return this.ctx.records.settling?.() === true ? 'unavailable' : 'grade';
   }
 
   /** The input holds to its registry command's schema; JSON's `null` stands for no input. */
@@ -727,11 +737,11 @@ export class Authorizer {
     if (webCards && !cards) return refuse('class');
     const resolved: Resolved = await resolveSubscription(message.session, { dispatch: reads.dispatch, log: (line) => this.ctx.log(line), ...(feed === 'checkout' ? { terminal: reads.terminal } : {}) });
     if (resolved.kind === 'refused') return refuse(resolved.reason);
-    if (resolved.kind !== 'session') return refuse('grade');
+    if (resolved.kind !== 'session') return refuse(webCards ? 'grade' : this.#noStanding());
     const record = reads.record(resolved.target, resolved.launchedBy);
     const owners = await reads.owners();
     const allowed = cards ? owns(record, who.member, owners) : rankAtLeast(sessionRank(record, who.member, owners), 'view');
-    if (!allowed) return refuse(webCards ? 'class' : 'grade');
+    if (!allowed) return refuse(webCards ? 'class' : this.#noStanding());
     if (resolved.unavailable === true) return refuse('unavailable');
     return { ok: true, target: resolved.target };
   }
@@ -790,7 +800,7 @@ export class Authorizer {
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
       if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
-      return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse('grade');
+      return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
     }
     // The machine's own target: a spawn's (or another machine-graded operation's) right, still held.
     const row = Object.hasOwn(this.#offers.commands, request.name) ? this.#offers.commands[request.name] : undefined;
