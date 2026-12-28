@@ -150,8 +150,11 @@ export class TwoMachines {
   /** A turn on B that nobody on A asked for, over. */
   async onB(s: Session, text: string): Promise<void> {
     await this.atRest(s);
+    const had = this.entered(s, text);
     const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: text });
-    if (sent.disposition !== 'sent') throw new Error(`B did not take its own turn: ${sent.disposition}`);
+    // on a slow machine the engine can still be at the turn before: then it takes this one next
+    if (sent.disposition === 'queued') await expect.poll(() => this.entered(s, text), { timeout: 60_000, message: 'B took its own turn' }).toBeGreaterThan(had);
+    else if (sent.disposition !== 'sent') throw new Error(`B did not take its own turn: ${sent.disposition}`);
     await this.atRest(s);
   }
   async atRest(s: Session): Promise<void> {
