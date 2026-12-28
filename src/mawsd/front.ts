@@ -136,7 +136,7 @@ const DAEMON_SIGNALS: ReadonlySet<string> = new Set(['host.attachment', 'host.br
 // (src/services/sessions/index.ts's `session.answer`, service-register.ts's `session.rewind` and CONVERSATION_ACTS), and
 // the attention service's `session.setPermissionMode` (an answer out of auto answers auto mode unavailable, obs 4);
 // daemon-spine.test.ts pins it to what the spine registers.
-export const SPINE_ENGINE_INTERCEPTS: ReadonlySet<string> = new Set(['session.answer', 'session.bash', 'session.queue.promote', 'session.rewind', 'session.send', 'session.setPermissionMode', 'session.steer']);
+export const SPINE_ENGINE_INTERCEPTS: ReadonlySet<string> = new Set(['session.answer', 'session.bash', 'session.queue.promote', 'session.rewind', 'session.send', 'session.send.waited', 'session.setPermissionMode', 'session.steer']);
 // D47: lane B's claimed act (`host.op`) carries one of them as its inner name; the session service intercepts it too.
 export function spineTakes(name: string, input: unknown): boolean {
   if (SPINE_ENGINE_INTERCEPTS.has(name)) return true;

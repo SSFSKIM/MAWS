@@ -69,6 +69,10 @@ import { heldToCeiling } from './setup-steps';
 import { LaunchWatch } from './launch-watch';
 // P2-A end
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema'; // P5 O3-D M4
+import type { WakeWaited } from '@shared/host/op-waited';
+import type { WaitedWhy } from '@shared/sessions/waited';
+import { SetupFailure } from './setup-steps';
+import { beforeWake } from './waited';
 import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
@@ -113,7 +117,7 @@ function startState(intent: SetupIntent): string {
 const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 'kept' };
 
 /** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
-export type AcquireBound = { engineSessionId: string; onLaunched?: () => void };
+export type AcquireBound = { engineSessionId: string; onLaunched?: () => void; beforeWake?: Setup['beforeWake'] };
 
 export class SessionService {
   private setup: Setup | null = null;
@@ -1100,6 +1104,31 @@ export class SessionService {
     return this.acquireOrJoin(appSessionId, options, true);
   }
 
+  // Never join someone else's start. An existing ready process needs no wake; the host takes its own last look.
+  readonly wakeWaited: WakeWaited = async (id, engineSessionId, wait, look) => {
+    if (this.inflight.has(id)) return 'again';
+    if (this.deps.index.sessions.get(id)?.archived !== false) return 'moved';
+    let why: WaitedWhy | null = null;
+    const bound: AcquireBound = {
+      engineSessionId,
+      beforeWake: async () => {
+        const record = this.s.sessions.get(id);
+        const check = record?.engineSessionId === engineSessionId ? await beforeWake(this.s, this.deps.userData, record, wait, look) : () => 'moved' as const;
+        return () => {
+          why = check();
+          if (why) throw new SetupFailure('launching', 'The session cannot take the waiting message now.');
+        };
+      },
+    };
+    const outcome = await this.work.track(this.acquireOrJoin(id, { requireEmptyMessage: true }, true, bound));
+    if (why) return why;
+    switch (outcome.status) {
+      case 'ready': return null;
+      case 'held': case 'archived': case 'refused': return 'moved';
+      default: return 'start';
+    }
+  };
+
   private acquireOrJoin(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const entry = this.inflight.get(appSessionId);
     if (entry === undefined) return this.acquirable(appSessionId) ? this.acquireOnce(appSessionId, options, elsewhere, bound) : this.refuseUnknown(appSessionId);
@@ -1164,6 +1193,7 @@ export class SessionService {
     try {
       const live = await reservationOf(s.dispatch, appSessionId);
       if (live?.process === 'ready') return { status: 'ready', appSessionId, launched: false, joined: false };
+      if (live && bound?.beforeWake) return { status: 'failed', appSessionId, message: 'Another launch is under way.', resources: UNTOUCHED };
       if (live?.process === 'exiting') {
         // a stop or a budget release mid-ladder: its exit is waited out, bounded
         const gone = await until(async () => (await reservationOf(s.dispatch, appSessionId)) === null, this.deps.timing?.exitWaitMs ?? EXIT_WAIT_MS, 100);
@@ -1193,6 +1223,7 @@ export class SessionService {
       if (bound !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
       const captured = capturingSetup(this.s, appSessionId, registration.tagged); // its phases stream tagged: the reply tells its end
       const setup = elsewhere ? heldToCeiling(captured.setup, appSessionId) : captured.setup; // observation set 4's review
+      if (bound?.beforeWake) setup.beforeWake = bound.beforeWake;
       const [guard, run] = await guardResumeStart(setup, record, { message: null, options, ...(bound?.onLaunched && { onLaunched: bound.onLaunched }) }, this.resumeMessages);
       registration.guard(guard);
       if (run === null) return acquireOutcomeOfGuard(guard);

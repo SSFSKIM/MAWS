@@ -1773,6 +1773,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     browser: browserFeed, // P5 O17 M6
     clientPort: { serve: (ref, target) => front.serveRemote(ref, target) }, // P5 O7 M5c
     engineHostLists: (capability) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? false, // P5 O7 M8
+    wakeWaited: async (...args) => {
+      const root = await spine.ensure('endpoint');
+      return root.wakeWaited ? root.wakeWaited(...args) : 'again';
+    },
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
     log: (line) => log(`[endpoint] ${line}`),
   };
