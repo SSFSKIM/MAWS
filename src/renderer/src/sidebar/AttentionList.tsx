@@ -36,7 +36,7 @@ function Unreported({ names }: { names: readonly string[] }) {
   const all = names.join(', ');
   return (
     <p className={LINE}>
-      <Tip content={all} description={all}>
+      <Tip side="bottom" content={all} description={all}>
         <span tabIndex={0}>{words}</span>
       </Tip>
     </p>
