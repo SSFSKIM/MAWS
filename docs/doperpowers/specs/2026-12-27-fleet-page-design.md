@@ -16,9 +16,10 @@ It must not be dense (two earlier prototypes were refused as "too dense / busy")
 
 - [x] (2026-12-27) Design approved by the owner; this document written.
 - [x] (2026-12-27) One architectural review (ten findings, all taken): what a climb to a lead passes, the settled answer, journal counts and marks, whose channels may be changed and what Undo claims, the team's completion, who may see sminos's words, stored layouts.
-- [ ] Teams and channels: the machine's half, the one rule, the sidebar.
-- [ ] The page, its four parts, and what it retires.
-- [ ] Whole-branch review; on master.
+- [x] (2026-12-28) Teams and channels: the machine's half, the one rule, the sidebar.
+- [x] (2026-12-28) The page, its four parts, and what it retires.
+- [x] (2026-12-28) Whole-branch review at high: fifteen findings, one dismissed in part, the rest fixed.
+- [ ] On master.
 - [ ] A staging app, tried by the owner.
 
 ## Design
@@ -137,3 +138,14 @@ On a seeded profile with a lead, its team of eight (one with a question, two wit
 12. The sidebar is folded on opening Fleet and is as it was on leaving, also after a restart from Fleet.
 
 **Verification call:** one architectural read of this document, and `doperpowers:review-code` at **high** on the finished branch, whose brief walks two things: every way a waiting session could be out of sight, and every channel line sent. Gates and pictures run on the mini or CI, never on this Mac. Tests keep to the repository's rule: a case that alone catches a realistic defect, no snapshots, no wording checks.
+
+## Outcomes & Retrospective
+
+(2026-12-28) Built as designed; the report beside this (`2026-12-27-fleet-page-report.md`) has the checks, the runs and each departure. What a later change should know:
+
+- **sminos has no command that lists channels.** The Channels menu offers the ones that sessions the person sees are in. A channel with none of them cannot be joined from here until sminos has one.
+- **The listing lags sminos's own acts.** An Undo right after a line was judged by a listing from before the line, and not sent. The door now judges by the listing only for a session and channel it has sent nothing for (`src/services/fleet-door/service.ts`).
+- **One rule for whose messages stand on the lead's line** (`inTeam`, `fleet-page/roster.ts`). It was written three times, and a member the person snoozed fell between two of them: counted nowhere. The review found it by walking every way a waiting session could be out of sight, which is worth asking of any later change here.
+- **A row's drag carries the engine session it was drawn with**, from the sidebar's rows too. Without it a session that went on in another during the drag would have been judged by its new one.
+- **The scenes over a real app found what the unit cases did not**: the stale listing above, and an Esc that closed a hover card in place of the status. A row whose status is open now shows no card.
+- **Idle cost** came out as master's Inbox once the folded sidebar's running marks stopped turning out of sight (`Shell.tsx`).
