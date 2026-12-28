@@ -384,6 +384,21 @@ describe('the line of a message that can wait, waits, or came back', () => {
     expect(status()).toBe('Not sent: it no longer waits for mini');
   });
 
+  // the defect: a press this Mac couldn't write down says that the message is out, though it goes on waiting, or says nothing
+  it.each(['Cancel', 'Edit', 'Dismiss'] as const)('whose %s couldn’t be written down says so and waits on; it did not go out', async (name) => {
+    const WHY = 'Not changed: this Mac couldn’t write it down';
+    const { client } = fake;
+    const full = { ...client, invoke: (command: string, input: unknown) => (command === 'intent.cancel' || command === 'intent.close' ? Promise.resolve({ ok: true, value: { won: false, why: WHY } }) : (client.invoke as (n: string, i: unknown) => unknown)(command, input)) } as unknown as typeof client;
+    await load({ id: ID, stands: 'waits', machine: 'mini', until: Date.now() + 3_600_000 });
+    const before = status();
+    cleanup();
+    render(<IntentLines appSessionId={S} client={full} boxless={name === 'Dismiss' ? true : undefined} />);
+    press(name);
+    await settle();
+    expect(useNotices.getState().notices.map(({ kind, level, text }) => [kind, level, text])).toEqual([['toast', 'warning', WHY]]);
+    expect([status(), buttons()]).toEqual([before, ['Cancel', name === 'Dismiss' ? 'Dismiss' : 'Edit']]);
+  });
+
   // the defect: what came back looks as if it were still on its way, or can't be sent
   it('that came back asks as one not sent does; Send is a new press of it', async () => {
     useSessions.setState({ records: new Map([[S, record(S)]]), engine: new Map([[S, engineStatus(S)]]) });

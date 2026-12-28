@@ -3,7 +3,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { giveBackWords } from '../composer/editor/controller';
+import { giveBackWords, warn } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
@@ -23,28 +23,32 @@ async function giveBack(client: MawsBridge, intent: Intent, give?: Give): Promis
   await giveBackWords(client, intent.to as AppSessionId, boxDocOf(words), intent.draft, intent.less);
 }
 
-const won = async (asked: Promise<{ ok: true; value: { won: boolean } } | { ok: false }>): Promise<boolean> => {
+/** Whether main did as asked. If not, it had it otherwise first, or, `why`, couldn't write it down, and it stands as it did. */
+async function won({ id }: Intent, asked: Promise<{ ok: true; value: { won: boolean; why?: string | undefined } } | { ok: false }>): Promise<boolean> {
   const answer = await asked;
-  return answer.ok && answer.value.won;
-};
+  if (answer.ok && answer.value.won) return true;
+  if (answer.ok && answer.value.why !== undefined) warn(answer.value.why);
+  else lost(id);
+  return false;
+}
 
-/** Main had it otherwise first. It had gone out, unless this window has heard of another end since. */
-function lost({ id }: Intent): void {
+/** It had gone out, unless this window has heard of another end since. */
+function lost(id: string): void {
   const stands = intentOf(id)?.stands;
   if (stands === 'ready' || stands === 'waits' || stands === 'out') cancelLost(id);
 }
 
 export async function cancelMessage(client: MawsBridge, intent: Intent, give?: Give): Promise<void> {
-  if (!(await won(client.invoke('intent.cancel', { id: intent.id, press: intent.press })))) return lost(intent);
+  if (!(await won(intent, client.invoke('intent.cancel', { id: intent.id, press: intent.press })))) return;
   if (intent.stands === 'waits') return; // the choice is undone, and the line keeps the words
   if (intent.doubt) return; // its first attempt may have arrived: the line goes on saying so, and keeps the words
   forgetIntent(intent.id);
   void giveBack(client, intent, give);
 }
 
-/** Its words are the caller's from here; false: somebody else let the message go first. */
+/** Its words are the caller's from here; false: they are not, and the person is told why. */
 export async function takeWords(client: MawsBridge, intent: Intent): Promise<boolean> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'edit' })))) return lost(intent), false;
+  if (!(await won(intent, client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'edit' })))) return false;
   forgetIntent(intent.id);
   return true;
 }
@@ -57,7 +61,7 @@ export async function editMessage(client: MawsBridge, intent: Intent, give?: Giv
 
 /** The line goes; main keeps the record while a terminal may still take the message in, and until its stored draft is cleared (./connect.ts). */
 export async function dismissMessage(client: MawsBridge, intent: Intent): Promise<void> {
-  if (!(await won(client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'dismiss' })))) return lost(intent);
+  if (!(await won(intent, client.invoke('intent.close', { id: intent.id, press: intent.press, as: 'dismiss' })))) return;
   const held = intentOf(intent.id);
   if (held !== undefined) applyIntent({ ...held, hidden: true });
 }
