@@ -267,8 +267,8 @@ export class RemoteSession {
   #started = false;
   /** The subscriptions refused `grade` in a row with the record had, each subscribed again (`#ended`). */
   #refusedWhileOpening = 0;
-  /** RW4: the machine had given the session's checkout feed, and then refused it: its stream's refusals, should they stand, take away what was seen. */
-  #feedRefused = false;
+  /** RW8: the machine has given the session's checkout feed, so there is something seen of it to take away, whatever its stream gave. */
+  #feedGiven = false;
   /** The subscription out has had its `subbed`. */
   #answered = false;
   #batch: SessionEvent[] = [];
@@ -399,7 +399,6 @@ export class RemoteSession {
     this.#halt();
     this.#running = true;
     this.#refusedWhileOpening = 0;
-    this.#feedRefused = false;
     this.state.stream = 'opening';
     this.state.ended = null;
     if (this.#offs.length === 0) this.#offs = [this.link.onState(() => this.#linkMoved()), this.link.onCaps(() => this.publish())];
@@ -438,6 +437,7 @@ export class RemoteSession {
     this.#letGo(ended === undefined);
     if (ended === undefined) return;
     this.#view.revoke(given);
+    this.#feedGiven = false;
     Object.assign(this.state, { stream: 'ended', ended, status: null, record: null, launch: null });
     delete this.state.readRefused;
     this.#lastParts = {};
@@ -451,6 +451,12 @@ export class RemoteSession {
     this.stop();
     this.#view.close();
     this.#deps.emit(this.state.machine, 'remote.view', { appSessionId: this.state.app as EventPayload<'remote.view'>['appSessionId'], view: null });
+  }
+
+  /** The session's checkout feed is given: its record follows. */
+  fed(): void {
+    this.#feedGiven = true;
+    this.kick();
   }
 
   /** Subscribes at once if the stream waits to be subscribed again (a resume this app asked for completed). */
@@ -490,7 +496,6 @@ export class RemoteSession {
    * steps (the machine refuses for a moment after its own restart too). Any other's stream says it, tried again by itself.
    */
   async doubt(attempt = 0): Promise<void> {
-    this.#feedRefused = true;
     if (!this.#running || this.#sub !== null || this.state.stream !== 'idle') return;
     const token = this.#token;
     const answer = await this.link.call('session.get', { appSessionId: this.state.app });
@@ -1067,7 +1072,7 @@ export class RemoteSession {
     // record read's steps, quietly; once they are spent, or where one had been granted, the person's access is gone.
     const { recordRetryMs } = this.#deps.timing;
     if (reason === 'grade') {
-      if (this.#view.state().reason === 'removed' || this.state.record === null || this.#refusedWhileOpening >= recordRetryMs.length) return this.stop(reason, this.#feedRefused);
+      if (this.#view.state().reason === 'removed' || this.state.record === null || this.#refusedWhileOpening >= recordRetryMs.length) return this.stop(reason, this.#feedGiven);
       const delay = recordRetryMs[this.#refusedWhileOpening];
       this.#refusedWhileOpening += 1;
       this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: its subscription refused grade with its record had; subscribed again in ${delay} ms`);

@@ -830,14 +830,14 @@ describe('session.events', () => {
     expect(l.of('remote.session').at(-1)).toMatchObject({ address: APP, stream: 'live', reason: null });
   });
 
-  it('takes away what was seen of a session once its stream stays refused, where only its feed had been given', async () => {
+  it.each(['refused too', 'yet to ask again'])('takes away what was seen of a session once its stream stays refused, where only its feed had been given, and that is %s', async (feed) => {
     const l = lab();
     l.link.peers = ['rl2.executor.machine', 'rl2.feeds'];
     await vi.advanceTimersByTimeAsync(0);
     const open = (feed?: string) => l.link.open().find((s) => s.request.session?.id === APP && s.request.feed === feed);
     open('checkout')!.sink.subbed('snapshot', { epoch: 'c', seq: 0 });
     open()!.sink.ended('grade');
-    open('checkout')!.sink.ended('grade');
+    open('checkout')!.sink.ended(feed === 'refused too' ? 'grade' : 'unavailable');
     for (let i = 0; i < 4; i += 1) {
       await vi.advanceTimersByTimeAsync(4_000);
       open()!.sink.ended('grade');

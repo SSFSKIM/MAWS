@@ -611,7 +611,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     },
     following(machine, app) {
       terminals.following(machine, app);
-      sessionOf(machine, app)?.kick();
+      sessionOf(machine, app)?.fed();
     },
     stopped(machine, app, reason, granted) {
       terminals.stopped(machine, app);
