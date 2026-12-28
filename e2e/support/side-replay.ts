@@ -337,7 +337,9 @@ export function goOnWithTranscript(at: { userData: string; configHome: string; d
   const journals = join(at.userData, 'engine-host', 'journal', at.app);
   const add = () => {
     if (!existsSync(path) || !existsSync(journals)) return; // the replay writes the first prompt
-    const written = readFileSync(path, 'utf8').trim().split('\n').map((line) => String((JSON.parse(line) as Frame).uuid));
+    const text = readFileSync(path, 'utf8');
+    if (!text.endsWith('\n')) return; // the replay is writing it
+    const written = text.trim().split('\n').map((line) => String((JSON.parse(line) as Frame).uuid));
     const held = new Set(written);
     let parent = written.at(-1) ?? null;
     for (const name of readdirSync(journals)) {

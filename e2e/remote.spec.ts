@@ -49,7 +49,7 @@
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1732,6 +1732,8 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
       prepare: ({ claudeConfigDir }) => {
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        // B's engine host reads the transcript where its login shell says the engine keeps it, not where the replay does
+        if (opts.transcript) appendFileSync(join(dirname(claudeConfigDir), 'shell-home', '.zprofile'), `export CLAUDE_CONFIG_DIR='${claudeConfigDir}'\n`);
       },
     },
   }));
