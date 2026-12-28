@@ -3,10 +3,11 @@
 // words stand where the finished detail has something else as high, or over the end of a list that scrolls, so nothing
 // around it moves when the rest is here. A picture or a file change is not drawn until then: half of one shows nothing.
 import type { ReactNode } from 'react';
-import { LARGE } from '../../model/copy';
+import { LARGE, LEFT_OUT } from '../../model/copy';
 import type { Cell } from '../../model/rows';
+import { remoteMachineName } from '../../../lane-a/remote-session';
 import { QuietSpinner } from '../../../ui/spinner';
-import { useTranscriptContext } from '../context';
+import { useRowSession, useTranscriptContext } from '../context';
 import { useWhole } from '../whole';
 import { GenericDetail } from './GenericDetail';
 import { McpDetail } from './McpDetail';
@@ -28,6 +29,18 @@ function Beginning({ cell, rest }: { cell: Cell; rest: ReactNode }) {
     case 'web': return <><WebDetail detail={detail} />{rest}</>;
     default: return rest;
   }
+}
+
+/** Of a saved copy: what the call was given and gave was not kept, and nothing here can bring it. */
+export function LeftOutDetail() {
+  const session = useRowSession();
+  return (
+    <div className="transcript-large" data-testid="left-out">
+      <div className="transcript-spill">
+        <span>{LEFT_OUT(session === null ? 'its machine' : remoteMachineName(session))}</span>
+      </div>
+    </div>
+  );
 }
 
 export function LargeDetail({ cell, large }: { cell: Cell; large: Large }) {

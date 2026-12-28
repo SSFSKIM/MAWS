@@ -652,10 +652,22 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, [rows]);
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    return () => {
-      if (!onLeave || !element) return;
+    if (!onLeave || !element) return;
+    const left = () => {
       const at = goal.current?.there === false ? goal.current.at : placeNow.current(element);
       if (at !== null) onLeave(at, measured);
+    };
+    // RW5: and as the reader comes to rest there, for a window that ends with no unmount
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const rests = () => {
+      clearTimeout(rest);
+      rest = setTimeout(left, RESTS_MS);
+    };
+    element.addEventListener('scroll', rests, { passive: true });
+    return () => {
+      clearTimeout(rest);
+      element.removeEventListener('scroll', rests);
+      left();
     };
   }, [onLeave, virtualizer, measured]);
 
@@ -925,6 +937,7 @@ const focusIsHereOrNowhere = (root: HTMLElement | null) => {
 // the top; how long after a pointer press on a message its focus counts as the pointer's (Desktop's test); how long the
 // prompt's tint lasts, past its 1.2 s fade, before it is taken off where no animation ended it
 const KEYED_GAP = 20;
+const RESTS_MS = 500; // RW5: how long a list is still before its reader's place is recorded
 const POINTER_FOCUS_MS = 500;
 const TINT_MS = 1300;
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;

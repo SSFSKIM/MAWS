@@ -21,6 +21,7 @@ import { useTranscriptStore, type TranscriptStore } from '../stores/transcript';
 import { asLeftOut } from '../transcript/model/cut';
 import type { TranscriptState } from '../transcript/model/reduce';
 import type { TranscriptSource } from '../transcript/source/types';
+import { forgetPlaces, rememberPlaces } from './places';
 import { remoteViewOf, useRemoteLaneB, type RemoteLaneBStore } from './remote-session';
 
 export interface SavedCopy {
@@ -195,9 +196,13 @@ export function startSavedCopies(client: MawsBridge = ipc): () => void {
     for (const [id, one] of followed) hand(id, one, true);
   };
   const offs = [
+    rememberPlaces(),
     useTranscriptStore.subscribe((now, before) => now.entries !== before.entries && lookAll()),
     useRemoteLaneB.subscribe(lookAll),
-    client.on('remote.unsaved', ({ of }) => forgetSavedCopies((id) => of === null || id === of)),
+    client.on('remote.unsaved', ({ of }) => {
+      forgetSavedCopies((id) => of === null || id === of);
+      forgetPlaces((id) => of === null || id === of);
+    }),
   ];
   window.addEventListener('pagehide', leave);
   return () => {

@@ -1,0 +1,234 @@
+// The copy this Mac kept of a conversation on another machine, in this window (./saved-copy.ts): what is handed to main and
+// when, and what is shown until the session's own transcript is there.
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AppSessionId } from '@shared/graph/ids';
+import { SAVED_BYTES, savedOf } from '@shared/sessions/saved';
+import type { RemoteView } from '@shared/ipc/schema/remote';
+import { addressOf } from '@shared/machine/address';
+import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { loadSyntheticJournal } from '../../../../test/support/fixtures';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { useTranscriptStore } from '../stores/transcript';
+import { journalToEvents } from '../transcript/dev/journal';
+import { asHead } from '../transcript/model/cut';
+import { restingRows, rowsOf, withAllExpanded } from '../transcript/model/derive';
+import { applyEvents, createState } from '../transcript/model/reduce';
+import type { Cell } from '../transcript/model/rows';
+import { builder } from '../transcript/model/test-events';
+import { factsOf, textOf, wordsOfCall } from '../transcript/model/told';
+import type { TranscriptSource } from '../transcript/source/types';
+import { applyRemoteView, resetRemoteLaneBStore } from './remote-session';
+import { forgetSavedCopies, resetSavedCopies, savedKeyOf, savedSource, savedText, startSavedCopies, useSavedCopy } from './saved-copy';
+
+const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+const HERE = addressOf(TEST_MACHINE, 'app-l' as AppSessionId);
+const stateOf = (events: readonly SessionEvent[]) => applyEvents(createState(null, null), [...events]);
+const talk = (...texts: string[]) => {
+  const b = builder();
+  texts.forEach((text, i) => {
+    b.turn(`u${i}`, text);
+    b.text(`m${i}`, 0, `answer to ${text}`);
+    b.end([`u${i}`]);
+  });
+  return b.events;
+};
+const view = (state: RemoteView['state'], over: Partial<RemoteView> = {}): void =>
+  applyRemoteView({ appSessionId: REMOTE, view: { state, reason: null, missing: [], verifies: true, ...over } });
+
+/** A source a test feeds. */
+function feed(key: string, events: SessionEvent[]) {
+  let tell: (events: SessionEvent[]) => void = () => {};
+  const source: TranscriptSource = { key, subscribe: (listener) => ((tell = listener), () => {}), snapshot: async () => events };
+  return { source, more: (next: SessionEvent[]) => tell(next) };
+}
+
+let fake: FakeClient;
+beforeEach(() => {
+  fake = fakeClient({ 'remote.save': undefined });
+  resetRemoteLaneBStore();
+  resetSavedCopies();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
+});
+
+describe('what a copy holds of a transcript', () => {
+  const rowsIn = async (events: readonly SessionEvent[]) => {
+    const state = withAllExpanded(stateOf(await savedSource(REMOTE, events).snapshot()));
+    return restingRows(state, rowsOf(state));
+  };
+
+  it.each(['agents-and-messages', 'boundaries', 'denials', 'edit-and-receipt', 'exploration-and-web', 'hooks-after-answer', 'plan-outcomes'])('%s: draws as its events do, reduced', async (name) => {
+    const events = journalToEvents(loadSyntheticJournal(name));
+    const copy = JSON.parse(savedText(stateOf(events))) as SessionEvent[];
+    expect(await rowsIn(copy)).toEqual(await rowsIn(events.flatMap((event) => savedOf(event) ?? [])));
+    expect(copy.length).toBeGreaterThan(2);
+  });
+
+  it('its calls keep their words and claim nothing they did', async () => {
+    const copy = JSON.parse(savedText(stateOf(journalToEvents(loadSyntheticJournal('exploration-and-web'))))) as SessionEvent[];
+    const cells = (await rowsIn(copy)).flatMap((row): Cell[] => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
+    expect(cells.map((cell) => [textOf(wordsOfCall(cell)), factsOf(cell).length])).toEqual([
+      ['Searched the files in src', 0], ['Looked for files', 0], ['Read derive.ts', 0], ['Read reduce.ts', 0], ['Read rows.ts', 0], ['Read keys.ts', 0], ['Read copy.ts', 0], ['Read time.ts', 0],
+      ['Searched the web', 0], ['Read a page', 0], ['Read the skill test-driven-development', 0], ['Used a tool', 0], ['Used a tool', 0],
+    ]);
+    expect(cells.every((cell) => cell.large?.leftOut === true && cell.outcome === undefined && cell.error === undefined)).toBe(true);
+  });
+
+  it('begins after the newest words this window holds cut', () => {
+    const events = talk('one', 'two', 'three');
+    const cut = events.map((event, i) => (i === 5 ? asHead({ ...event, light: [['content', 900]] } as never) : event));
+    expect(cut[5]!.kind).toBe('user.message');
+    const copy = savedText(stateOf(cut));
+    expect(copy).not.toContain('answer to one');
+    expect(copy).not.toMatch(/"text":"two"/);
+    expect(copy).toContain('answer to two');
+    expect(copy).toContain('three');
+  });
+
+  it('holds the newest that fit', () => {
+    const copy = savedText(stateOf(talk(...Array.from({ length: 12 }, (_, i) => `${i}:${'é'.repeat(30_000)}`))));
+    expect(new TextEncoder().encode(copy).length).toBeLessThanOrEqual(SAVED_BYTES);
+    expect(copy).toContain('answer to 11:');
+    expect(copy).not.toContain('answer to 1:');
+  });
+});
+
+describe('handed to main', () => {
+  const texts = () => (fake.invoked('remote.save') as { of: string; text: string; asOf: string }[]).map(({ text }) => text);
+  async function open(key: AppSessionId, events = talk('one')) {
+    vi.useFakeTimers({ now: new Date('2026-12-29T10:00:00.000Z') });
+    const stop = startSavedCopies(fake.client);
+    const fed = feed(key, events);
+    void useTranscriptStore.getState().attach(key, fed.source);
+    await vi.advanceTimersByTimeAsync(0);
+    return { ...fed, stop };
+  }
+
+  it('gathers what comes together, and goes again no sooner than every 10 s', async () => {
+    view('current');
+    const { more, stop } = await open(REMOTE);
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(texts()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(texts()).toHaveLength(1);
+    expect(fake.invoked('remote.save')[0]).toMatchObject({ of: REMOTE, lane: 'B', asOf: '2026-12-29T10:00:05.000Z' });
+    const b = builder('2026-12-29T10:01:00.000Z');
+    b.turn('u9', 'more');
+    more(b.events.map((event, i) => ({ ...event, id: `x${i}` }) as SessionEvent));
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(texts()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(texts()).toHaveLength(2);
+    expect(texts()[1]).toContain('more');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(texts()).toHaveLength(2); // nothing changed
+    stop();
+  });
+
+  it.each(['unknown', 'last-known', 'catching-up', 'unverified'] as const)('nothing of a view that is %s, or was kept', async (state) => {
+    view(state);
+    const { stop } = await open(REMOTE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    view('current', { kept: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(texts()).toEqual([]);
+    stop();
+  });
+
+  it('at once as its machine stops vouching for it, as of then, and not after', async () => {
+    view('current');
+    const { stop } = await open(REMOTE);
+    await vi.advanceTimersByTimeAsync(1_000);
+    view('last-known', { reason: 'route' });
+    expect(fake.invoked('remote.save')).toMatchObject([{ asOf: '2026-12-29T10:00:01.000Z' }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(texts()).toHaveLength(1);
+    stop();
+  });
+
+  it('as the window goes', async () => {
+    view('current');
+    const { stop } = await open(REMOTE);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(texts()).toHaveLength(1);
+    stop();
+  });
+
+  it('nothing of this Mac’s own sessions', async () => {
+    applyRemoteView({ appSessionId: HERE, view: { state: 'current', reason: null, missing: [], verifies: true } });
+    const { stop } = await open(HERE);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(texts()).toEqual([]);
+    stop();
+  });
+});
+
+describe('shown', () => {
+  const COPY = { asOf: '2026-12-29T08:00:00.000Z', text: savedText(stateOf(talk('one'))) };
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  const shown = (id: AppSessionId | null = REMOTE) => renderHook(() => useSavedCopy(id, fake.client));
+
+  it('until the session’s own transcript has rows, and then never again', async () => {
+    const { result } = shown();
+    expect(result.current).toBeNull();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    expect(result.current?.asOf).toBe(COPY.asOf);
+    const { source } = feed(REMOTE, talk('one', 'two'));
+    act(() => void useTranscriptStore.getState().attach(REMOTE, source));
+    expect(result.current).not.toBeNull(); // on its way
+    await settle();
+    expect(result.current).toBeNull();
+    expect(fake.invoked('remote.saved')).toHaveLength(1);
+  });
+
+  it('a transcript that came empty is its machine’s word only once the machine vouches for it', async () => {
+    const { result } = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, []).source));
+    await settle();
+    expect(result.current).not.toBeNull();
+    act(() => view('current'));
+    expect(result.current).toBeNull();
+  });
+
+  it('not one that comes after its machine’s word', async () => {
+    const { result } = shown();
+    act(() => void useTranscriptStore.getState().attach(REMOTE, feed(REMOTE, talk('two')).source));
+    await settle();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    expect(result.current).toBeNull();
+  });
+
+  it('is gone with its rows in the step main says so, also on its way', async () => {
+    const stop = startSavedCopies(fake.client);
+    const { result } = shown();
+    act(() => fake.event('remote.unsaved', { of: REMOTE }));
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    expect(result.current).toBeNull();
+    const again = shown();
+    await act(() => fake.reply('remote.saved', { copy: COPY }));
+    act(() => void useTranscriptStore.getState().attach(savedKeyOf(REMOTE), again.result.current!.source));
+    await settle();
+    expect(useTranscriptStore.getState().rows(savedKeyOf(REMOTE)).length).toBeGreaterThan(0);
+    act(() => fake.event('remote.unsaved', { of: null }));
+    expect(again.result.current).toBeNull();
+    expect(useTranscriptStore.getState().entries[savedKeyOf(REMOTE)]).toBeUndefined();
+    act(() => forgetSavedCopies(() => true)); // twice is once
+    stop();
+  });
+
+  it('is asked for no session of this Mac, and no copy is no words', async () => {
+    shown(HERE);
+    shown(null);
+    expect(fake.invoked('remote.saved')).toEqual([]);
+    const { result } = shown();
+    await act(() => fake.reply('remote.saved', { copy: null }));
+    expect(result.current).toBeNull();
+  });
+});

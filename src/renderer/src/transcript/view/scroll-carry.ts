@@ -18,13 +18,25 @@ export const RETURN_MS = 5_000;
 
 const recorded = new Map<string, TranscriptScroll>();
 
+/** Where some transcripts' places outlive the window (RW5: those of other machines' sessions, whose copy does; ../../lane-b/places.ts). */
+export interface PlaceKeeper {
+  read(key: string): TranscriptScroll | null;
+  write(key: string, scroll: TranscriptScroll): void;
+}
+let keeper: PlaceKeeper | null = null;
+export function keepPlaces(next: PlaceKeeper): () => void {
+  keeper = next;
+  return () => void (keeper === next && (keeper = null));
+}
+
 /** A transcript under `key` (its store key: a session's is its app session id) unmounting at `scroll`. */
 export function recordTranscriptScroll(key: string, scroll: TranscriptScroll): void {
   recorded.set(key, scroll);
+  keeper?.write(key, scroll);
 }
 
 /** Where its next mount brings the reader back to; null: the end. */
-export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? null;
+export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? keeper?.read(key) ?? null;
 
 // Ticket 1046: the heights a transcript's rows had as its last mount measured them, by row id: the next mount's first
 // guesses, so it opens with its rows where they stood. Unlike the place, they need no mark: every mount rendered after
