@@ -56,6 +56,7 @@ import { checkoutKey, machineFor } from '../../../ipc/machine';
 import { folderCheckout } from '../../../ipc/git-at'; // RW9 F4
 import { placeKey, usePlace } from '../../../ipc/place'; // RW9 F1
 import { useFolderWhy } from '../../../panel/folder-checkout';
+import { useUnstartedFolder } from '../../../panel/unstarted-folder';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -474,7 +475,8 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // UX wave U6b-3a (M2 decision 1): the git store's watch of the working folder, the drawn tree's while it is drawn, and
   // the status it holds; none: no Changed group and no mark (decision 3).
   const machine = machineFor(appSessionId);
-  const working = place.at === 'folder' ? place.folder.path : folder?.path || null; // '' is a session with no folder: no checkout
+  const unmade = useUnstartedFolder(appSessionId); // RW9 F4: this Mac's, before the chat
+  const working = place.at === 'folder' ? place.folder.path : folder?.path || unmade; // '' is a session with no folder: no checkout
   const checkout = place.at === 'folder' ? folderCheckout(place.folder) : working; // RW9 F4: what the git store calls it
   useHoldsWhileShown(checkout === null ? [] : [`${checkoutKey(machine, checkout)}\n${appSessionId}`], () => useGit.getState().watch(machine, checkout!, appSessionId, 'files', { diff: false })); // perf-under-load M7: while shown
   const gitKey = checkout === null ? null : checkoutKey(machine, checkout);

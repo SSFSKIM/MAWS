@@ -57,7 +57,7 @@ const chip = `rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-mut
 export interface ReviewShellProps {
   appSessionId: AppSessionId;
   directory: string; // the session's working folder: workingFolder(session).path
-  folder?: string | null; // RW9 F4: before a chat, the path of the folder `directory` stands for
+  folder?: string | null; // RW9 F4: before a chat, the path of its folder
   ui: StoreApi<ReviewUi>;
   hostId: string; // the surface's own id, its comment card host's (UX wave U5b, M5)
   hostMode: 'panel' | 'tab';

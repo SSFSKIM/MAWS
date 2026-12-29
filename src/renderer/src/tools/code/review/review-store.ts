@@ -36,6 +36,7 @@ import { folderCheckout, gitAt, isFolderCheckout, repositoryOf } from '../../../
 import { checkoutKey, machineFor, pathTarget } from '../../../ipc/machine';
 import { placeOf } from '../../../ipc/place';
 import { usePlaceMark } from '../../../panel/folder-checkout';
+import { unstartedFolder } from '../../../panel/unstarted-folder';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
@@ -109,10 +110,11 @@ function readOf(t: DiffTarget, path?: string): DiffRead {
   return { name: 'git.diff', input: diffInput(t, path) };
 }
 
-/** RW9 F4: whether the chat is still set to the folder the target is read in, which has no record. */
+/** RW9 F4: whether the chat, not started, is still set to the folder the target is read in: it has no record. */
 function inFolder(t: DiffTarget, tab: AppSessionId): boolean {
-  const place = isFolderCheckout(t.directory) ? placeOf(tab) : null;
-  return place?.at === 'folder' && folderCheckout(place.folder) === t.directory;
+  if (!isFolderCheckout(t.directory)) return unstartedFolder(tab) === t.directory;
+  const place = placeOf(tab);
+  return place.at === 'folder' && folderCheckout(place.folder) === t.directory;
 }
 
 export function createReviewStore(
@@ -359,7 +361,7 @@ function branchOf(status: GitStatus | null, serves: boolean | null, read: Return
 
 // Holds C8a's git watch on the directory, the branch read while in view, and the scope's read while mounted; a listed
 // commit's read is the tab's (`tab`, kept until it closes: Decision Log 49). Last turn reads the transcript store.
-// `folder`: the path of a folder on another machine before a chat (RW9 F4), whose `directory` stands for its binding.
+// `folder`: the path of the folder of a chat that hasn't started (RW9 F4); on another machine `directory` stands for its binding.
 export function useReviewData(input: { appSessionId: AppSessionId; directory: string; scope: ReviewScope | null; turnId: TurnId | null; commit?: string | null; visible?: boolean; tab: object; folder?: string | null }): ReviewData {
   const { appSessionId, directory, scope, turnId, commit = null, visible = true, tab, folder = null } = input;
   const machine = machineFor(appSessionId);

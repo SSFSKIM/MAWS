@@ -47,7 +47,7 @@ function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext 
   const shown = ctx.appSessionId;
   const own = useShownFolder(ctx.session); // none once it is gone, until the person takes another
   const { gone, offered } = own;
-  const before = useFolderCheckout(shown, REVIEW_COPY.standing.subject); // RW9 F4: of a folder on another machine, before the chat
+  const before = useFolderCheckout(shown, REVIEW_COPY.standing.subject); // RW9 F4: of its folder, before the chat starts
   const directory = before === null ? own.directory : before.directory;
   // A pinned tool shown for another session starts over there, and so does a session whose working folder changed (UX
   // wave U8c-2: the agent moved); an open() waiting is applied after that. Until then nothing renders, so no read is made

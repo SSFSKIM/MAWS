@@ -83,7 +83,7 @@ export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const record = useHeldRecord(tab.appSessionId);
   const own = useShownFolder(record);
   const { gone, offered } = own;
-  const before = useFolderCheckout(tab.appSessionId, REVIEW_COPY.standing.subject); // RW9 F4: of a folder on another machine, before the chat
+  const before = useFolderCheckout(tab.appSessionId, REVIEW_COPY.standing.subject); // RW9 F4: of its folder, before the chat starts
   const directory = before === null ? own.directory : before.directory;
   const standing = useSessionStanding(tab.appSessionId, record, REVIEW_COPY.standing); // why there is no folder to review
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;

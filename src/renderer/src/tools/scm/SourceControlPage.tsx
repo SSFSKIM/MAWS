@@ -45,7 +45,7 @@ export const createPageUi = (session: AppSessionId | null, directory: string | n
 export interface SourceControlPageProps {
   appSessionId: AppSessionId;
   directory: string; // the checkout: the session's working folder, workingFolder(session).path
-  folder?: string | null; // RW9 F4: before a chat, the path of the folder `directory` stands for; its pull request is a session's to ask for
+  folder?: string | null; // RW9 F4: before a chat, the path of its folder; its pull request is a session's to ask for
   ui: StoreApi<PageUi>;
   visible: boolean; // in view: the branch read is held only then
   own?: boolean; // false: another checkout shown in the place of the session's, which is gone: the pull request is the session's, so it is not said here

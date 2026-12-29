@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FOLDER_GIT_CAPABILITY, FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import type { MachineRef } from '@shared/machine/ref';
+import type { SetupIntent } from '@shared/sessions/intent';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { connectCodeEvents, connectPanelEvents } from '../../ipc/events';
 import { panelHost, registerPanelTool } from '../../panel/host';
@@ -71,6 +72,7 @@ function studio() {
 
 const offs: (() => void)[] = [];
 let there: ReturnType<typeof studio>;
+let ofHere: (name: string) => ReturnType<typeof fail> | ReturnType<typeof ok>; // this Mac's own Git
 let main: ReturnType<typeof installFakeMain>;
 const roster = (capabilities: string[]) => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities })]);
 
@@ -84,11 +86,12 @@ beforeEach(() => {
   resetSpawnTargets();
   useSessions.setState({ records: new Map() }); // the chat has not started
   there = studio();
+  ofHere = (name) => fail(`unexpected ${name}`);
   main = installFakeMain((name, input, target) => {
     const machine = (typeof target === 'string' ? target : (target as { machine?: MachineRef } | undefined)?.machine) ?? TEST_MACHINE;
     if (name.startsWith('folder.')) return machine === OTHER_MACHINE ? there.answer(name, input) : fail('a folder asked of this Mac');
     if (name.startsWith('session.intent')) return ok();
-    return fail(`unexpected ${name}`);
+    return ofHere(name);
   });
   roster([FOLDERS_CAPABILITY, FOLDER_GIT_CAPABILITY, 'rl2.git-reads']);
   offs.push(connectCodeEvents(), connectPanelEvents(), registerScmTool(), registerPanelTool(reviewTool), registerPanelTool(filesTool));
@@ -231,6 +234,56 @@ describe('the Files tree of a folder before its chat', () => {
     open('files');
     await waitFor(() => expect(document.querySelector('[data-ignored]')?.textContent).toContain('built.js'));
     await waitFor(() => expect(document.querySelector('[data-files-tree]')?.textContent).toContain('Changed'));
+    expect(ofThisMac()).toEqual([]);
+  });
+});
+
+describe('a chat on this Mac before it starts', () => {
+  const hereSet = (location: SetupIntent['location']) => act(() => useSetup.setState({ intents: new Map([[A, { appSessionId: A, projectId: null, location, additionalDirectories: [], progress: {}, message: null } as unknown as SetupIntent]]) }));
+  beforeEach(() => {
+    useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_GIT_CAPABILITY] }), STUDIO(TEST_MACHINE, { name: 'This Mac', local: true, capabilities: ['rl2.git-reads'] })]);
+    ofHere = (name) => {
+      if (name === 'git.watch') return ok({ ...there.status, checkedAt: new Date().toISOString() });
+      if (name === 'git.branchCommits') return ok(there.branch);
+      if (name === 'git.unwatch' || name.startsWith('session.intent')) return ok();
+      const diff = { patch: patchOf(there.line), files: [DIFF] };
+      if (name === 'git.diff') return ok(diff);
+      return name === 'git.changesSince' ? ok({ ...diff, untracked: [] }) : fail(`unexpected ${name}`);
+    };
+  });
+  const show = (tool: string) => {
+    render(<TestHost />);
+    act(() => void panelHost.addTool(tool, { appSessionId: A }));
+  };
+
+  it('has its folder’s Git in Source control and Review, by the same words', async () => {
+    hereSet({ kind: 'directory', path: '/r/app' });
+    show(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    expect(document.querySelector('[data-scm-where-branch]')?.textContent).toContain('studio-branch');
+    expect(document.querySelector('[data-whole-repository]')?.textContent).toBe(BEFORE_CHAT.wholeRepository('r'));
+    act(() => void panelHost.addTool('review', { appSessionId: A }));
+    await waitFor(() => expect(document.querySelector('[data-review-file="app/a.txt"]')).not.toBeNull());
+    expect(main.callsOf('git.watch').every((input) => input.directory === '/r/app')).toBe(true);
+    expect(main.calls.filter((c) => c.name.startsWith('folder.'))).toEqual([]);
+  });
+
+  it('reads the repository a new worktree is to be made from, and follows the folder when another is chosen', async () => {
+    hereSet({ kind: 'newWorktree', repoRoot: '/r', name: 'w', base: null } as unknown as SetupIntent['location']);
+    show(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    expect(main.callsOf('git.watch').at(-1)).toMatchObject({ directory: '/r' });
+    hereSet({ kind: 'directory', path: '/other' });
+    await waitFor(() => expect(main.callsOf('git.watch').at(-1)).toMatchObject({ directory: '/other' }));
+    act(() => useRemoteSpawn.getState().choose(A, TARGET)); // set to another machine: this Mac's folder is not its folder
+    await waitFor(() => expect(standing()).not.toBeNull());
+  });
+
+  it('says there is nothing yet with no folder chosen', async () => {
+    hereSet(null);
+    act(() => useSessions.getState().addUnstarted(A, { projectId: null, createdAt: '2026-12-22T08:00:00.000Z' }));
+    show(SCM_TOOL_ID);
+    await waitFor(() => expect(standing()).toContain(SESSION_STANDING.notStarted));
     expect(ofThisMac()).toEqual([]);
   });
 });
