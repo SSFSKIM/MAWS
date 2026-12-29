@@ -21,7 +21,7 @@ export type StandingState =
   | { kind: 'reading'; what: string; held?: number; retry?: (() => void) | null } // what is being read, "Reading the files of this session"
   | { kind: 'nothing'; title: string; detail?: string; act?: StandingAct | null }
   | { kind: 'failed'; title: string; reason: string | null; retry: (() => void) | null }
-  | { kind: 'away'; machine: string; since: string | null; returns: string; retry?: (() => void) | null } // `returns`: "Files open again when it is back"
+  | { kind: 'away'; machine: string; words?: string /* RW9 F2: what is known to keep it away, for "<machine> is offline" */; since: string | null; returns: string; retry?: (() => void) | null } // `returns`: "Files open again when it is back"
   | { kind: 'not-offered'; title: string; why: string; act?: StandingAct | null };
 
 export const STANDING_COPY = {
@@ -64,7 +64,7 @@ function wordsOf(state: Exclude<StandingState, { kind: 'reading' }>): { title: s
     case 'failed':
       return { title: state.title, detail: state.reason, act: again(state.retry) };
     case 'away':
-      return { title: STANDING_COPY.offline(state.machine), detail: [lastSeen(state.since), state.returns].filter(Boolean).join(' '), act: again(state.retry) };
+      return { title: state.words ?? STANDING_COPY.offline(state.machine), detail: [lastSeen(state.since), state.returns].filter(Boolean).join(' '), act: again(state.retry) };
     case 'not-offered':
       return { title: state.title, detail: state.why, act: state.act ?? null };
   }

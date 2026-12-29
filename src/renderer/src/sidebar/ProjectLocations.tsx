@@ -6,7 +6,10 @@
 import { useState } from 'react';
 import { formatCwd } from '../composer/frame/LocationChip';
 import { openDialog } from '../sessions/dialogs';
+import { PLACE } from '../sessions/folder-words'; // RW9 F2
+import { openFolder, useWhyNotOpen } from '../sessions/open-folder';
 import { QUIET } from '../sessions/ui';
+import { folderOf } from './open-folder-items';
 import { toast } from '../stores/notices';
 import type { HeldRemoval, OrgProjects, RegistryProject } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
@@ -27,7 +30,7 @@ export function ProjectLocations({ project, view }: { project: RegistryProject; 
       <h4 className="m-0 mb-1 text-ui-sm font-medium text-fg-muted">{REGISTRY.locations}</h4>
       <ul aria-label={REGISTRY.locations} className="m-0 flex max-h-56 list-none flex-col gap-1.5 overflow-y-auto p-0 [scrollbar-width:thin]">
         {lines.map((line) => (
-          <Location key={line.address} line={line} project={project.id} />
+          <Location key={line.address} line={line} project={project} />
         ))}
         {held.map((removal) => (
           <Pending key={removal.id} removal={removal} view={view} />
@@ -37,7 +40,8 @@ export function ProjectLocations({ project, view }: { project: RegistryProject; 
   );
 }
 
-function Location({ line, project }: { line: LocationLine; project: string }) {
+function Location({ line, project: registered }: { line: LocationLine; project: RegistryProject }) {
+  const project = registered.id;
   const [busy, setBusy] = useState(false);
   const { location, address, machine, state, suggestion } = line;
   // the location as this card shows it, which an act on another machine expects (panel 1, A2)
@@ -49,6 +53,8 @@ function Location({ line, project }: { line: LocationLine; project: string }) {
   };
   const remove = run(() => removeLocation({ ...shown, machine: location.machine, pid: location.pid, project, up: line.up }, machine));
   const acts = location.acts && line.up;
+  // RW9 F2: the folder in a chat not started yet, or where it is open; on a machine that is away or can't, only the latter
+  const opens = useWhyNotOpen({ machine: location.machine, path: location.path }) === null && location.state === undefined && location.acts;
   return (
     <li data-location={address} data-location-state={state?.kind} className="flex min-w-0 flex-col gap-0.5">
       <span className="flex min-w-0 items-baseline gap-2">
@@ -56,6 +62,11 @@ function Location({ line, project }: { line: LocationLine; project: string }) {
         <span title={location.path} className="min-w-0 truncate font-mono text-fg-muted">
           {formatCwd(location.path)}
         </span>
+        {opens && (
+          <button type="button" aria-label={`${PLACE.openFolder}, ${formatCwd(location.path)} on ${machine}`} className={`${QUIET} -my-1 ml-auto shrink-0`} onClick={() => void openFolder(folderOf(location, registered))}>
+            {PLACE.openFolder}
+          </button>
+        )}
       </span>
       {state !== null && (
         <span data-location-words className={state.kind === 'offline' ? 'text-fg-muted' : 'text-warning'}>

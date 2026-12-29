@@ -22,6 +22,7 @@ import { Standing, type StandingState } from '../../ui/standing';
 import { ATTACH, TERMINAL } from './copy';
 import { GONE, useGone } from '../../sessions/gone-folder';
 import { GoneNotice, OfferButton } from '../../sessions/GoneFolder';
+import { useOffersBeside } from '../../sessions/offered-beside';
 import { useNoTerminal } from './before-chat';
 import { ensureTerminal, hostReadyOf, lookAgain, startIn, takeFocusRequest, type TerminalTabState } from './index';
 
@@ -69,6 +70,9 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
     : confirm.adopting
       ? { kind: 'reading', what: TERMINAL.reconnecting }
       : ((place.at !== 'session' ? before : placed ? null : standing) ?? { kind: 'reading', what: TERMINAL.opening });
+
+  const said = id ? (neverRan(info) ? before : null) : pending;
+  useOffersBeside(appSessionId ?? ('' as AppSessionId), visible && said !== null && 'act' in said && said.act !== undefined); // RW9 F2: the line under the chat's heading leaves the press to this
 
   // A tab restored with no session starts its terminal in the first session shown, and one of a chat set to another
   // machine once there is a folder to start in there.

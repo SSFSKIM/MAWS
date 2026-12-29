@@ -39,6 +39,8 @@ import { PROJECT_ACTION_IDS, PROJECT_ACTIONS, runProjectAction, useProjectAction
 import { openResumeChooser } from '../resume/host'; // P2-D
 import { KEEP_RUNNING, READING, SIDEBAR } from './copy'; // P5 O2 M2
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
+import { goneFolder, workingFolder } from '@shared/sessions/working-folder'; // RW9 F2
+import { foldersOf, OpenFolderItems } from './open-folder-items';
 import { setRemoteReading } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { useReaderRowsOf } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { useSessionActionUnavailable } from '../lane-b/remote-unavailable'; // the UX wave, U9
@@ -118,9 +120,11 @@ function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: 
   const draft = useSetup((s) => s.intents.has(appSessionId));
   const shareable = useCanShare(appSessionId); // P5 O8 M6b
   const ownable = useCanAddOwner(appSessionId); // P5 O8 M5b
+  const mine = listing?.mine ?? false;
+  // RW9 F2: the folder of your own session on another machine, which no app here can open: MAWS does
+  const opensThere = record !== undefined && mine && isRemoteLaneB(appSessionId) && goneFolder(record) === null && workingFolder(record).path !== '' ? { machine: machineOf(appSessionId), path: workingFolder(record).path } : null;
   if (record === undefined && listing === undefined && draft) return <DraftItems appSessionId={appSessionId} />;
   if (record === undefined && listing === undefined) return shareable ? <ShareItem appSessionId={appSessionId} /> : null;
-  const mine = listing?.mine ?? false;
   const actions = record !== undefined
     ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(appSessionId), remoteReading, mine })
     : remoteSessionActions({ lane: listing!.lane, record: false, mine, remoteReading });
@@ -130,7 +134,7 @@ function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: 
   return (
     <>
       {record === undefined ? <ListedOpenItems listed={listing!} /> : actions.filter((id) => OPENING.includes(id)).map(item)}
-      <OpenInSubmenu appSessionId={appSessionId} menu="context" />
+      {record !== undefined && opensThere !== null ? <OpenFolderItems folders={[opensThere]} /> : <OpenInSubmenu appSessionId={appSessionId} menu="context" />}
       <Rule />
       <PlaceItems appSessionId={appSessionId} row={row} />
       {actions.includes('archive') && <ArchiveItem appSessionId={appSessionId} />}
@@ -285,6 +289,7 @@ function ProjectItems({ projectId, people }: { projectId: ProjectId; people: boo
       <Item enabled={canCreate} onSelect={() => void newChat({ row: rowKey ?? projectId })}>
         New chat
       </Item>
+      {project !== undefined && <OpenFolderItems folders={foldersOf(project, registered)} />}
       {/* W11 (I7): the project's Resume… picker, as the row's search icon opens it */}
       <Item onSelect={() => openResumeChooser(projectId, projectRowOf(projectId))}>
         Resume…

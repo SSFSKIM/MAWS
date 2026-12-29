@@ -12,11 +12,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
-import { sayFolder } from '../ipc/place';
+import { elsewhereFor, sayFolder } from '../ipc/place';
 import { closeDialog, useDialogs } from './dialogs';
 import { checkToStart, sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
+import { discardChat } from '../keymap/actions-runtime'; // RW9 F2
 import { BEFORE_CHAT } from './folder-words';
+import { goToFolder, holdsNothing, moveFiles, openIn, showFiles } from './open-folder';
 import { checkTrust, listFolders, openFolderThere, registerFolder, SETUP_WORDS, type FolderPage, type SetupRequest } from './remote-setup';
 import { QuietSpinner } from '../ui/spinner';
 import { Sheet } from './Sheet';
@@ -210,10 +212,26 @@ function FolderSetup({ request }: { request: FolderRequest }) {
       const opening = await openFolderThere(machine, name, directory, opened.some((root) => within(directory, root)));
       if (!showing(request)) return;
       if (!opening.ok) return fail(opening.words);
+      // RW9 F2: a folder that is open is gone to, unless this chat holds something of the person's, which was meant for it
+      const { checkout, folder } = opening.target;
+      const open = holdsNothing(request.tab) ? openIn({ machine, path: checkout!, id: folder!.id }, request.tab) : null;
+      closeDialog();
+      if (open !== null) {
+        const held = elsewhereFor(open);
+        if (held !== null && held.folder === undefined) {
+          // it couldn't be opened there: it is now
+          useRemoteSpawn.getState().choose(open, { ...held, folder: folder! });
+          sayFolder(open, held, null);
+        }
+        goToFolder(open);
+        return void discardChat(request.tab);
+      }
+      const went = moveFiles(request.tab, folder!.path);
       useRemoteSpawn.getState().choose(request.tab, opening.target);
       sayFolder(request.tab, opening.target, null); // what was said of a folder at that path before
-      if (!opening.tools) sayNoTools(request.tab, opening.target, true);
-      return closeDialog();
+      if (!opening.tools) return sayNoTools(request.tab, opening.target, true);
+      if (!went) showFiles(request.tab); // else the file that was open stays in front
+      return;
     }
     setStep({ kind: 'busy', words: SETUP_WORDS.checking(name), quiet: true });
     const read = await checkTrust(machine, name, directory);

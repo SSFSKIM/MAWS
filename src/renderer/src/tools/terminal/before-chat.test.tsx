@@ -19,7 +19,8 @@ import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
 import { connectOwedEnds } from '../../terminal/owed-ends';
 import { terminals } from '../../terminal/registry';
-import { BEFORE_TERMINAL, endAll, handOver, hasTerminalsThere, runningIn } from '../../terminal/before-chat';
+import { BEFORE_TERMINAL, endAll, handOver, hasTerminalsThere, runningIn, tabsThere, tellPlaceWork } from '../../terminal/before-chat';
+import { holdsWork, runningThere, workTabs } from '../../sessions/place-work';
 import { fail, installFakeMain, ok } from '../../test-support/code';
 import { leaveRl2, STUDIO } from '../../test-support/code-disk';
 import { A, resetPanelStores, TestHost } from '../../test-support/panel';
@@ -291,12 +292,14 @@ describe('the chat’s end and its start', () => {
 
   it('tells what still runs, or that the machine can’t say, and ends it', async () => {
     expect(await runningIn(A)).toEqual({ running: [], unreached: [] });
-    expect(hasTerminalsThere(A)).toBe(false);
-    await running();
-    expect(hasTerminalsThere(A)).toBe(true);
+    const untold = tellPlaceWork();
+    expect([holdsWork(A), [...workTabs(A)]]).toEqual([false, []]);
+    const tab = await running();
+    expect([holdsWork(A), [...workTabs(A)]]).toEqual([true, [tab]]);
     expect(await runningIn(A)).toEqual({ running: [], unreached: [] }); // a shell with nothing in it is nothing to lose
     Object.assign(there.ptys[0]!, { process: 'node', idle: false });
-    expect(await runningIn(A)).toEqual({ running: [{ program: 'node', machine: 'studio' }], unreached: [] });
+    expect(await runningThere(A)).toEqual({ running: [{ program: 'node', machine: 'studio' }], unreached: [] });
+    untold();
     there.away = true;
     expect(await runningIn(A)).toEqual({ running: [], unreached: ['studio'] });
     roster('down');
@@ -317,7 +320,7 @@ describe('the chat’s end and its start', () => {
     const tab = await running();
     act(() => togglePinned(tab));
     Object.assign(there.ptys[0]!, { process: 'node', idle: false });
-    expect(hasTerminalsThere(A)).toBe(false);
+    expect([hasTerminalsThere(A), tabsThere(A)]).toEqual([false, []]);
     await endAll(A, [OTHER_MACHINE]);
     expect(there.ptys[0]!.alive).toBe(true);
     const params = useLayout.getState().panelParams[tab];

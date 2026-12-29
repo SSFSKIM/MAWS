@@ -98,7 +98,8 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
       live = false;
     };
   }, [open, projectId, registry]);
-  if (!reaches && refusal !== null) {
+  // RW9 F2: a chat set to a machine names it while the machine is away too, and can be set to this Mac
+  if (!reaches && refusal !== null && chosen === null) {
     // hidden, it forgets its menu: shown again, it opens only when pressed, and asks again
     if (open || sub || choices !== null) {
       setOpen(false);

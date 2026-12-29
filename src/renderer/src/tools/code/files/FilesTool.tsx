@@ -53,9 +53,12 @@ import { SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../pa
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
-import { placeKey, useFolderStanding, usePlace } from '../../../ipc/place'; // RW9 F1
+import { placeKey, usePlace } from '../../../ipc/place'; // RW9 F1
 import { openChosenFolder } from '../../../sessions/chosen-folder';
-import { folderNotice } from '../../../sessions/folder-words';
+import { BEFORE_CHAT, folderNotice, PLACE } from '../../../sessions/folder-words';
+import { chooseAnother } from '../../../sessions/open-folder'; // RW9 F2
+import { useOffersBeside } from '../../../sessions/offered-beside';
+import { usePlaceState } from '../../../sessions/place-state';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -165,6 +168,12 @@ const keyboardAsked = new WeakMap<FilesState, number>();
 
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
 
+function Unlisted({ appSessionId, state }: { appSessionId: AppSessionId; state: StandingState }) {
+  const shown = useShown();
+  useOffersBeside(appSessionId, shown && 'act' in state && state.act !== undefined); // RW9 F2
+  return <Standing state={state} />;
+}
+
 // The right sidebar's five states (2026-12-23): the sessions whose folders are not asked for, since no answer could list
 // them: one whose record names no folder, one a terminal runs on another machine until that machine gave its record, and
 // one whose machine is away before its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
@@ -174,16 +183,25 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
   const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
   const owed = useRecordOwed(appSessionId);
   const place = usePlace(appSessionId);
-  const folder = useFolderStanding(appSessionId);
   const mark = useMachineMark(addressOf(place.machine, 'none'));
-  if (place.at !== 'session') {
-    const what = folder?.at === 'refused' ? folder.reason : folder !== null ? folder.at : place.at === 'none' ? place.why : null;
-    if (what === null) return null;
-    if (mark.offline && what !== 'choose' && what !== 'home') return { kind: 'away', machine: place.name, since: mark.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) };
-    const { title, detail, again } = folderNotice(what, place.name);
-    const run = () => void openChosenFolder(appSessionId, again?.open === true ? { open: true } : {});
-    if (what === 'opening') return { kind: 'reading', what: title, retry: run };
-    return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(again !== undefined && { act: { label: again.label, run } }) };
+  const state = usePlaceState(appSessionId);
+  const drawn = useFiles((s) => s.listings.get(listingKey(appSessionId, null))?.status === 'ok' && [...s.listings].some(([key, { status }]) => status === 'ok' && key.startsWith(`${appSessionId}\n/`)));
+  if (state !== null) {
+    const { name } = state;
+    if (state.is === 'here') return null;
+    if (state.is === 'left') return { kind: 'nothing', title: state.words };
+    // RW9 F2: the tree drawn before the machine went stays, and says from when it is; with none, nothing is claimed of the folder
+    if (state.is === 'away') return place.at === 'folder' && drawn ? null : { kind: 'away', machine: name, words: state.words, since: state.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) };
+    if (state.is === 'waiting') {
+      const opening = place.at === 'none' && place.why === 'opening' && mark.phase === 'up';
+      if (place.at === 'folder' && (drawn || mark.phase === 'up')) return null;
+      return { kind: 'reading', what: opening ? folderNotice('opening', name).title : BEFORE_CHAT.connecting(name), retry: opening ? () => void openChosenFolder(appSessionId) : null };
+    }
+    const { title, detail, again, choose } = folderNotice(state.what, name);
+    const act = again !== undefined
+      ? { label: again.label, run: () => void openChosenFolder(appSessionId, again.open === true ? { open: true } : {}) }
+      : choose !== undefined ? { label: choose.label, run: () => void chooseAnother(appSessionId) } : null;
+    return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(act !== null && { act }) };
   }
   if (standing === null) return null;
   if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
@@ -270,7 +288,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
   const listed = useMemo(() => (session === null || offeredPath === null ? session : { ...session, directory: offeredPath, worktree: null, launchFolder: undefined, agentFolder: undefined }), [session, offeredPath]);
   // U6b-3b: the field above the tree, outside its menu, and while it holds text the list in the tree's place
   const column = unlisted !== null ? (
-    <Standing state={unlisted} />
+    <Unlisted appSessionId={appSessionId} state={unlisted} />
   ) : gone !== null && offered === null ? (
     <GoneNotice appSessionId={appSessionId} gone={gone} />
   ) : (
@@ -600,6 +618,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // RW9 F1: a folder before a chat is listed without asking Git what it ignores, and says so rather than drawing an ignored
   // file as any other
   const ignoredUnknown = place.at === 'folder' && listed;
+  const asOf = ignoredUnknown && offline ? PLACE.asOf(mark.name) : FILES_COPY.ignoredUnknown; // RW9 F2: in the same line, so nothing moves
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>
@@ -614,7 +633,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
           )}
           <TreeList rows={listRows} selected={marked ?? view.selected} activate={activate} keepRow={keepRow} appSessionId={appSessionId} refresh={refresh} changed={changed} tabId={tabId} settled={roots !== undefined && roots.status !== 'loading'} />
         </div>
-        {ignoredUnknown && <p className="m-0 shrink-0 border-t border-border px-3 py-1.5 text-ui-sm text-fg-muted">{FILES_COPY.ignoredUnknown}</p>}
+        {ignoredUnknown && <p className="m-0 shrink-0 border-t border-border px-3 py-1.5 text-ui-sm text-fg-muted">{asOf}</p>}
       </div>
     </FilesMenu>
   );
