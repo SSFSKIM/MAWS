@@ -11,6 +11,7 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/mach
 import { requestCloseTab } from '../../../keymap/actions-runtime';
 import { folderNotice } from '../../../sessions/folder-words';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
+import { registerPanelTool } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
 import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
@@ -20,7 +21,9 @@ import { fakeHash, leaveRl2, STUDIO } from '../../../test-support/code-disk';
 import { A, resetPanelStores } from '../../../test-support/panel';
 import { EDITOR_COPY } from '../copy';
 import { documentOf, handOverDocuments } from '../files/documents';
+import { filesTool } from '../files/FilesTool';
 import { useFiles } from '../files/store';
+import { openFile } from '../open-file';
 import { connectSideFiles, fileKey, inOneChange, shownElsewhere } from '../files/tabs';
 import { registerEditor, sideFilesViewer } from '../editor/register';
 import { useEditorDialog } from '../editor/EditorDialogs';
@@ -318,6 +321,25 @@ describe('a save whose answer was lost', () => {
   });
 });
 
+it('Save writes the text it was pressed for, though an earlier save’s end was found first and more was typed meanwhile', async () => {
+  show(S1);
+  await ready(S1);
+  typed(S1, 'first\n');
+  onWrite = (_name, input) => (written(input), (there.unreachable = true), { ok: false, error: { code: 'timeout', message: 'nobody can say', issues: { unknown: 'lost' } } } as never);
+  expect(await save(S1)).toBe('error');
+  there.unreachable = false;
+  typed(S1, 'second\n');
+  onWrite = (_name, input) => {
+    onWrite = null;
+    typed(S1, 'third\n'); // as the answer is on its way
+    return written(input);
+  };
+  expect(await save(S1)).toBe('ok');
+  expect(there.text).toBe('second\n');
+  expect(entry(S1)).toMatchObject({ text: 'second\n', saving: false });
+  expect(textOf(S1)).toBe('third\n');
+});
+
 describe('unsaved text and the chat it was typed beside', () => {
   const tabOf = (chat: AppSessionId) => act(() => useLayout.getState().openTab({ kind: 'file', path: PATH, line: null, appSessionId: chat, machine: OTHER_MACHINE }));
 
@@ -341,6 +363,47 @@ describe('unsaved text and the chat it was typed beside', () => {
     expect(textOf(S1)).toBe('mine\n');
     expect(await save(S1)).toBe('ok');
     expect(there.writes.at(-1)).toEqual({ name: 'files.write', input: { appSessionId: 's1', path: PATH, content: 'mine\n', expectedHash: fakeHash('one\n'), checkout: 'c1' } });
+  });
+
+  it('goes with it from behind another tab too, saved before it is shown again', async () => {
+    offs.push(connectSideFiles(sideFilesViewer));
+    choose(FOLDER);
+    act(() => useLayout.getState().openSession(A));
+    tabOf(A);
+    show(A);
+    await ready(A);
+    typed(A, 'mine\n');
+    act(() => offs.pop()!()); // another tab is in front
+    act(() =>
+      inOneChange(() => {
+        handOverDocuments(A, S1);
+        useLayout.getState().handOver(A, S1);
+      }),
+    );
+    choose(null); // the chat that was not started is gone
+    expect(await save(S1)).toBe('ok');
+    expect(there.writes).toMatchObject([{ name: 'files.write', input: { content: 'mine\n' } }]);
+    // and shown again it is read under its session
+    show(S1);
+    await ready(S1);
+    expect(entry(S1)).toMatchObject({ text: 'mine\n', dirty: false });
+  });
+
+  it('is kept by the preview that turned out to show it, when its own tab has closed', async () => {
+    offs.push(registerPanelTool(filesTool), connectSideFiles(sideFilesViewer));
+    act(() => useLayout.getState().openSession(S1));
+    tabOf(S1);
+    show(S1);
+    await ready(S1);
+    typed(S1, 'mine\n');
+    act(() => useLayout.getState().openSession(S2));
+    let tab!: string;
+    act(() => void (tab = openFile(S2, PATH)!.tabId));
+    const preview = () => (useLayout.getState().panelParams[tab] as { preview?: true }).preview;
+    expect(preview()).toBe(true);
+    show(S2);
+    await waitFor(() => expect(doc(S2)).toBe(doc(S1)));
+    expect(preview()).toBeUndefined();
   });
 
   it('outlives its session in the home space, whichever document it was', async () => {

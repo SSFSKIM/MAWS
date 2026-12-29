@@ -229,8 +229,8 @@ export function createRemoteOutsideFiles(deps: RemoteOutsideDeps): RemoteOutside
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(OUTSIDE_FILES_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
       if (!outsideOffer(deps.owns(link.machine))) return refusalResult(name, link.name, 'owners-only');
-      // the save as `files.write` goes: held under the link's hold within its send window, its `requires` judged at the
-      // channel it meets, answered at its outcome or at the pending bound; nothing withdraws it
+      // the save as `files.write` goes (RW9 F3): on this channel or not at all, its `requires` judged there, answered at its
+      // outcome or at the pending bound; nothing withdraws it
       if (name === 'files.writeOutside') return deps.act(link, name, fields, { oneChannel: false, deadline: deadline() });
       if (peers === null) return unreachable(name, link);
       if (name === 'files.readOutside') return readOutside(link, fields);

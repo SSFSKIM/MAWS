@@ -125,7 +125,7 @@ import { createInPlace, type Ending } from './in-place'; // RW9 F3
 import { listOutsideFolder, refused as refusedListing, walkOutside } from './outside-list';
 import { sameIdentity, WatchTable, type Holder, type Identity, type Installation } from './watch';
 
-export type BoundaryPoint = 'before-open' | 'after-walk' /* Linux: between the ancestors' walk and the open */ | 'after-open' | 'before-still' /* RW9 F1: before a folder's path is asked whether it holds that folder */ | 'after-readdir' | 'after-watch-install' | 'before-batch' | 'before-named' /* U6c: before the transcript is asked */ | 'after-read' /* U6b-2: between a raw read's bytes and its second look at the descriptor */ | 'after-outside-walk' /* U6f: between an outside walk and the step that takes its real path */ | 'before-ignored' /* U6b-3a: between a listing's entries' reads and its ignore check */ | 'after-follow-read' /* U6b-4c: between a followed Markdown file's read and its links' scan */ | 'before-follow-turn' /* U6b-4c: before a follow's Markdown proof takes its place in the line */ | 'before-follow-record' /* U6b-4c: between a follow's proof and the target's last resolution */ | 'before-write' /* RW9 F3: between a save's journal and its last compare */ | 'after-write' /* RW9 F3: between a save's bytes and its last look at the path */;
+export type BoundaryPoint = 'before-open' | 'after-walk' /* Linux: between the ancestors' walk and the open */ | 'after-open' | 'before-still' /* RW9 F1: before a folder's path is asked whether it holds that folder */ | 'after-checkout' /* RW9 F3: between a read's look at its checkout and its last at the path */ | 'after-readdir' | 'after-watch-install' | 'before-batch' | 'before-named' /* U6c: before the transcript is asked */ | 'after-read' /* U6b-2: between a raw read's bytes and its second look at the descriptor */ | 'after-outside-walk' /* U6f: between an outside walk and the step that takes its real path */ | 'before-ignored' /* U6b-3a: between a listing's entries' reads and its ignore check */ | 'after-follow-read' /* U6b-4c: between a followed Markdown file's read and its links' scan */ | 'before-follow-turn' /* U6b-4c: before a follow's Markdown proof takes its place in the line */ | 'before-follow-record' /* U6b-4c: between a follow's proof and the target's last resolution */ | 'before-write' /* RW9 F3: between a save's journal and its last compare */ | 'after-write' /* RW9 F3: between a save's bytes and its last look at the path */;
 export interface BoundaryHooks {
   // Test-only: awaited at each named point, at most once per step, with the path as given (`before-batch` with the
   // watched realpath), so a test can substitute the tree there deterministically. Undefined in the product.
@@ -561,6 +561,25 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     }
   }
 
+  // RW9 F3: an open for a read, with the word for the checkout the opened file is in. The word is looked up by the path, so
+  // the path is confirmed once more after it: else the text would be one checkout's and the word that of the one put in its
+  // place. Moved meanwhile, it is opened anew, once.
+  async function openInCheckout(open: () => Promise<Confirmed>, path: string): Promise<Confirmed & { checkout: string | null }> {
+    for (let again = true; ; again = false) {
+      const opened = await open();
+      try {
+        if (opened.mark !== null) return { ...opened, checkout: null };
+        const checkout = await checkoutOf(opened.real, opened.roots);
+        await at('after-checkout', path);
+        await confirm(path, opened.roots, opened.stat);
+        return { ...opened, checkout };
+      } catch (error) {
+        await opened.handle.close();
+        if (!again) throw error;
+      }
+    }
+  }
+
   async function list({ appSessionId, path }: { appSessionId: AppSessionId; path?: string }, remote = false): Promise<FilesListOutput> {
     if (path === undefined) return listRoots(appSessionId, remote);
     return listOf(appSessionId, path, callerOf(remote));
@@ -613,8 +632,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   async function read({ appSessionId, path, offset = 0, length = FILES_READ_DEFAULT_LENGTH, hash = false, named: asksNamed, agent, raw: asksRaw, open }: FilesReadInput, caller: FilesCaller = THIS_MACHINE, signal?: AbortSignal): Promise<FilesReadOutput> {
     // E2: a delivered file is read; U6c: a named one too, and its every answer says so; U6e: every file the outside rule
     // admits, its every answer saying what it is (`outside`), and a file of MAWS's own saying so for every caller
-    const { handle, stat, real, roots, mark } = await openConfirmed(appSessionId, path, 'file', DELIVERED_OR_OUTSIDE, caller, { named: asksNamed, agent, signal, open });
-    const checkout = mark === null ? await checkoutOf(real, roots) : null; // RW9 F3
+    const { handle, stat, real, mark, checkout } = await openInCheckout(() => openConfirmed(appSessionId, path, 'file', DELIVERED_OR_OUTSIDE, caller, { named: asksNamed, agent, signal, open }), path);
     let version = '';
     // U6b-2: a raw read is this machine's caller's alone; another machine's `raw` is passed over, claimed or not
     const answer = await readOpened(handle, stat, real, offset, length, hash, asksRaw === true && !caller.remote ? { path } : null, async () => void (version = await versionRead(handle, stat)));
@@ -1225,8 +1243,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // RW9 F1: `version` is the descriptor's before the bytes and must be after them too, so each page says which version of
   // the file it is of, and one page never holds two
   async function readIn(folder: RootFolder, { path, offset = 0, length = FILES_READ_DEFAULT_LENGTH, hash = false }: { path: string; offset?: number; length?: number; hash?: boolean }): Promise<FilesReadOutput & { version: string }> {
-    const { handle, stat, real, roots } = await openConfirmed(folder, path, 'file', ROOTS_ONLY, UNCLAIMED);
-    const checkout = await checkoutOf(real, roots); // RW9 F3
+    const { handle, stat, real, checkout } = await openInCheckout(() => openConfirmed(folder, path, 'file', ROOTS_ONLY, UNCLAIMED), path);
     let version = '';
     const answer = await readOpened(handle, stat, real, offset, length, hash, null, async () => void (version = await sameVersion(handle, stat, path)));
     return { ...answer, ...(isOwn(real) ? { own: true as const } : {}), ...(checkout === null ? {} : { checkout }), version };

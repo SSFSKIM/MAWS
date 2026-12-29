@@ -44,6 +44,9 @@ export function showDocument(chat: Chat, id: string): void {
 export const shownAtHome = (key: string): string | undefined => useDocuments.getState().shown.get(at(null, key));
 /** Two documents were one file: whoever showed `from` shows `to`. */
 export const joinDocuments = (from: string, to: string): void => write((next) => [...next].forEach(([place, id]) => id === from && next.set(place, to)));
+let handedOver: (from: AppSessionId, to: AppSessionId) => void = () => {};
+/** The viewer's: what it holds for the one chat is the other's. */
+export const onHandOver = (next: typeof handedOver): void => void (handedOver = next);
 /** A chat goes on under another id: it keeps its documents. */
 export function handOverDocuments(from: AppSessionId, to: AppSessionId): void {
   write((next) => {
@@ -54,6 +57,7 @@ export function handOverDocuments(from: AppSessionId, to: AppSessionId): void {
       if (!next.has(now)) next.set(now, id);
     }
   });
+  handedOver(from, to);
 }
 /** Forgets the documents no tab of their chat holds any more. `held`: by chat and key. */
 export function keepDocuments(held: Iterable<{ chat: Chat; key: string }>, drawn: (id: string) => boolean): void {

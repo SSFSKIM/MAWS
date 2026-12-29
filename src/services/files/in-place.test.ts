@@ -5,7 +5,7 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInPlace, tornFrom, type Ending } from './in-place';
+import { createInPlace, HALF_SAVED, tornFrom, type Ending } from './in-place';
 
 let home: string;
 let dir: string;
@@ -114,6 +114,40 @@ describe('a start after a save was cut off', () => {
     utimesSync(join(dir, kept()[0]!), old, old);
     await start();
     await vi.waitFor(() => expect(kept()).toEqual([]));
+  });
+
+  it('goes back where putting the old bytes back was itself cut off, within a page', async () => {
+    await cut(Buffer.from('aaaa'), Buffer.from('bbbb'), Buffer.from('abba'));
+    renameSync(join(dir, kept()[0]!), join(dir, kept()[0]!.replace('.save', '.back')));
+    await start();
+    expect([readFileSync(file, 'utf8'), kept()]).toEqual(['aaaa', []]);
+  });
+
+  it('shows nobody a file it knows is half written and can’t mend: it says so until it can', async () => {
+    await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
+    const failing = vi.spyOn(fs, 'writeSync').mockImplementation(() => {
+      throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    });
+    const place = createInPlace({ dir });
+    try {
+      await expect(place.ready(file)).rejects.toThrow(HALF_SAVED);
+    } finally {
+      failing.mockRestore();
+    }
+    await place.ready(file);
+    expect([readFileSync(file), kept()]).toEqual([text('n', 9000), []]);
+  });
+
+  it('reads nothing of a file that has become longer than the save could make it', async () => {
+    await cut(was, text('n', 9000), text('x', 200_000));
+    const read = vi.spyOn(fs, 'readSync');
+    try {
+      await start();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+    expect([statSync(file).size, kept()]).toEqual([200_000, []]);
   });
 
   it('leaves another file at the path', async () => {
