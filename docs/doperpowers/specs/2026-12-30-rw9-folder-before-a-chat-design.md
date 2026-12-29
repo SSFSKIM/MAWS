@@ -1,0 +1,143 @@
+# A folder before a chat (2026-12-30)
+
+> **Parent:** [One workstation across machines](2026-12-20-remote-workstation-design.md), child RW9. Owns contract X7; uses X1 and X3 to X6.
+> Children dispatch by grain. Their commit of this document goes into the Tracking Map (`Base SHA`) at dispatch, and their pull requests cite this path and their id.
+
+## Purpose
+
+A person picks another of their machines and a folder on it, and works there at once: its files, Git, a terminal and the pages it serves, as they would on this Mac. No chat has to exist first. When they want one, they write the first message and everything they opened stays beside it.
+
+## What the owner decided (30 December 2026)
+
+- **[binding — taste, the owner's]** A folder lives in **a chat that hasn't been started yet.** Choosing a machine and a folder in New chat opens the folder; "Open folder" elsewhere leads to the same place. Its row stays in the sidebar, named after the folder, until the chat is sent or discarded. There is no separate list of folders and no new kind of place.
+- **[binding — scope, the owner's]** For a folder with no chat, **"browser interaction" means that pages served on the other machine open in the browser on the Mac in use.** The live browser that runs on the other machine stays a part of a chat. It may come later.
+- From the parent, still binding: your own machines only, no new way to share a folder, no fake session, and no new listener or access regime.
+
+## Parent-Level Acceptance
+
+On two machines, a Mac and a Linux host, over the direct route and the relay, with no chat in the folder:
+
+1. New chat, that machine, that folder: the files are there. Open one, edit, save. Look at the diff, stage, commit. Run a command. Start a server and see its page. No session was made on the host for any of this.
+2. Quit MAWS and start it again, or let the machine go away and come back. The row is there, and pressing it brings back the folder with what was open. What can't come back (a process that ended, an edit after a quit) is said, not left out.
+3. Send the first message. The chat runs in exactly that folder, a linked worktree or a folder that is no project included. The open files, an unsaved edit, the terminal with its running command and the page stay where they were.
+4. While the folder is open, put another checkout with the same path and the same bytes in its place. No save, Git act, keystroke or first message lands there. The person is told, and chooses.
+5. Someone who isn't an owner of the machine can't open a folder on it, whatever sessions on it are shared with them.
+6. No tool is slower here than the same tool in a session on that machine, on the same route, and a large transfer beside it changes that no more than it does there (X6).
+
+At Recomposition the coordinator draws at least two paths no child was given.
+
+## Grounding Baseline
+
+Read on `40251e4257`; nothing measured yet.
+
+- **On this Mac it works already.** A chat not started yet has a setup intent, and the files service reads its folder from that (`src/services/files/allowlist.ts`). It has a space and a row (`src/renderer/src/sidebar/drafts.ts`).
+- **For another machine it doesn't.** The choice of machine and folder is only in the window's memory (`src/renderer/src/sessions/remote-spawn.ts`, `SpawnTarget`). Every remote file and Git call must name a session the host knows (`src/endpoint/offers.ts`). So the tools beside such a chat are empty.
+- **On Send the space is already handed to the new session** (`useLayout.handOver`), the tabs with it.
+- Terminals, port forwards, the folder browser, Add project and a spawn need the machine, not a session. A terminal is adopted by a pair of session id and tab label that the host doesn't check against a session.
+- The host tells one folder from its replacement by device, inode and birth time (`src/services/index/anchor.ts`), and an unbroken enrollment by a word (`src/endpoint/standing.ts`, `Enrollments`). No file or Git call uses either yet.
+
+## Design
+
+**One thing in the app, one thing on the host.** In the app it is the chat not started yet, with its space, its row and its draft. On the host it is a **folder binding**: a statement that this member may work in this folder, and a check, at every effect, that it is still this folder. The binding isn't a session. It is in no roster, starts no engine, and nobody else sees it. The app never invents a session id to get a host to answer.
+
+**X7, the binding.** [binding — every tool below and RW10 and RW11 build on it]
+
+- *What it names:* the machine and its enrollment, the folder's canonical path, the folder itself (device, inode, birth time where the system has one), and, in a repository, which checkout it is. The host makes it when the folder is opened. The app keeps it and shows it back; it is opaque to the app.
+- *It is evidence, not a permission.* Each call checks the member, the machine's policy and the folder again. A binding that outlives the host's memory, a restart included, is judged from those facts, never from "I handed this out once".
+- *When it stops holding:* another folder at that path, a new enrollment, a member who is no owner any more. The host then refuses with which of these it was. A folder that can't be read just now (an unmounted disk, a protected folder) is "can't tell", not "replaced" and not "gone".
+- *Effects are checked at the effect.* A write, a Git act, a terminal's start and a chat's start each compare the folder in the same step that acts, or as near to it as the system allows; a child says how near it got. Holding the opened directory is better than looking at the path twice.
+- *Who:* the members who own the machine. For a machine the organization owns, nobody yet: being an administrator isn't ownership here. The machine's own policy, read-only included, still applies, and so does each act's confirmation as it stands today.
+- *Which folders:* what the machine's folder browser offers today: folders under the account's home, with macOS's protected ones asked for, and no link that leads out. Also a location of a project registered on that machine, wherever it is, by its own path. The home folder itself opens a terminal and a chat but no file tree, as in a session today.
+- *Opening registers nothing.* A registered project shows in lists others can read, so it stays an act of its own.
+- *Old peers:* the host says it can do this (a capability); the app offers it by that, never by a version number. With an older host the tools say what is missing and that starting a chat makes them work, as today. New commands beside the old ones, no required field of an old one loosened.
+
+**A folder and a session side by side.** One checkout may be open in a session and in a folder at once. Watches are shared by the real folder, each reader sees only what it may, and a file open twice is one document, as it is today between two sessions. Neither closes the other.
+
+**Coming and going.** What is kept across a restart is where the person was: the machine, the folder's binding, the tabs. File content, diffs, terminal output and unsaved edits are not (the parent's ruling). While the machine is away the place stays drawn, marked as not current, and nothing can be saved or sent into it. Coming back checks the binding first, then the folders on screen, then their files. Never a silent switch to this Mac: a missing machine is never read as "here".
+
+**Terminal keys.** What was typed into a terminal that isn't answering is sent once at most, and only to the same running process. RW7 built this for sessions; it holds here unchanged.
+
+**Starting the chat.** The first message goes through the spawn that exists today, with the binding in place of a project lookup, so a linked worktree or a plain folder starts exactly where it was opened. Trust and confirmation stay as they are. If the start is refused or its answer is lost, the folder stays open and the text is kept; asking again can't start a second chat. When the chat is there, the tools pass to the session's own rights, and what was open stays: the terminal's process, the page, the unsaved edit.
+
+**What was weighed.** *A folder as a place of its own* (a list in the sidebar, several chats beside it) keeps a folder open for days, but it is a second concept for what an unstarted chat already is on this Mac; the owner chose against it. *A hidden session per folder* would make every tool work at once, but it breaks the parent's rule, shows up in rosters, and gives a folder the sharing a session has. *Letting the tools run on the machine's terminal right* is too wide: people without ownership can hold it.
+
+## Children
+
+### F1 · The folder opens — spec
+
+- **Purpose.** Make X7 real on the host and prove it with the first tool: choosing a machine and folder in New chat shows its files.
+- **Acceptance.** On a Mac and a Linux host, with no session there: the tree lists, a folder's change on the host shows, a text file and a picture open. A folder that is no project and a linked worktree work. A replacement at the same path (same bytes, same Git remote), a new enrollment, a lost ownership and an unmounted disk are each told apart, before and after a restart of the host's MAWS. A non-owner with a shared session, a grant or an administrator's role gets nothing, and learns no more than that. An older host gets today's behavior. The first view of the tree and of a file is no slower than in a session on that machine.
+- **Delivers for the others.** The contract with worked examples in the permanent protocol document, the host's one check that every later call goes through, the app's one way to say "this folder on that machine", and the feed that tells what changed in it.
+- **Edges.** Blocked by: —. Blocks: F2 to F6. **Contracts:** owns X7; X3, X4, X6. **Required.**
+
+### F2 · Coming back to it — direct
+
+- **Purpose.** The place is dependable: it can be left, found and returned to.
+- **Acceptance.** The row is named after the folder and its machine, and sits under its project where it has one. It is there after a restart with the same tabs. "Open folder" is on a project's locations and wherever the app names a folder on one of your machines, for this Mac too; opening a folder that is open already goes to it. The place says in words, light and dark, when the machine is away, the folder was moved, replaced or can't be read, and offers what helps: wait, choose the new place, discard. Discard says what it would end. A new chat with nothing in it still goes by itself. No state sends anything to this Mac by mistake.
+- **Edges.** Blocked by F1. **Contracts:** X3, X4, X7. **Required.** Pictures of every state go to the owner.
+
+### F3 · Edit and save — direct
+
+- **Purpose.** Editing there is as safe as here.
+- **Acceptance.** Open, edit, save, over a cut link and with the file changed on the host meanwhile: the person's text is never lost while MAWS runs, and nobody else's is overwritten unseen. A save whose answer was lost is asked about, not repeated. A save cut off in the middle doesn't leave half a file. A write by another program between the check and the save is found, or the remaining gap is measured and said. Pages, PDFs and media of one file show one version of it. Closing with unsaved text asks.
+- **Edges.** Blocked by F1. **Contracts:** X5, X7. **Required.** Its mends to saving hold for sessions as well.
+
+### F4 · Git and review — direct
+
+- **Purpose.** See and commit what changed without a chat.
+- **Acceptance.** Status, branches, log, diffs of the working tree, the index, a commit and a branch; stage, unstage, discard, commit, push and a pull request, each bound to the checkout shown. A folder inside a repository says that Git speaks for the whole repository. What only a chat has, the changes of one turn, isn't offered. A commit made in a terminal there shows by itself. An act against a replaced checkout is refused.
+- **Edges.** Blocked by F1. **Contracts:** X5, X7. **Required.**
+
+### F5 · Terminal, ports and pages — direct
+
+- **Purpose.** Run things there and see them.
+- **Acceptance.** A terminal opens in the folder and outlives a cut link, a hidden tab, and a restart of MAWS on either side, with its output, on the terms a session's terminal has; when it can't, it says so. Keys reach only the process they were typed for, once. A port served there opens in the browser on this Mac from the terminal's link and by hand, comes back after a drop, and never shows this Mac's own port instead. Two folders' servers on the same port don't mix up. A key's echo beside a large transfer is within X6's bound.
+- **Edges.** Blocked by F1. **Contracts:** X6, X7. **Required.**
+
+### F6 · Start the chat there — direct
+
+- **Purpose.** The step from a folder to a chat loses nothing.
+- **Acceptance.** The first message starts one chat in exactly the opened folder, on both kinds of host, with trust and confirmation as today. What was open beside it is still open and still working, an unsaved edit and a running command included. Refused, lost, asked again, or with the folder replaced in between: at most one chat, never elsewhere, text and tools kept. Attachments go too. The new session's tools then follow the session's rights.
+- **Edges.** Blocked by F1; its proof with a terminal by F5. **Contracts:** X5, X7. **Required.**
+
+### F7 · One proof of it all — direct
+
+- **Purpose.** Find what falls between the parts.
+- **Acceptance.** Parent-Level Acceptance as one repeatable journey on hosted machines, both routes, with faults, an old peer and a large transfer beside it, and each tool timed against itself in a session. What it finds is mended.
+- **Edges.** Blocked by F2 to F6. **Contracts:** X1, X3 to X7. **Required.**
+
+## Ordering
+
+F1 first and alone: a tool built on a guess of X7 would have to be built again. Then F2, F3, F4 and F5 side by side; they meet only in F1's seams, and F2 owns the place around the tools. F6 may start with them and ends after F5. Hosted Macs are scarce, so two or three run at a time. RW11 may use X7 once F1 has landed; its page of a machine opens folders through F2's entry, not its own.
+
+## Verification
+
+This document gets one architectural review. F1 gets a spec of its own and a review of the whole branch at `high`, since rights and identity are decided there; the others at `medium`, `high` where they change what is written or started. Everything runs on hosted machines with test profiles. Nothing here needs the owner's two Macs; if a check there would tell more, it is asked for first.
+
+## Risks & Mitigations
+
+- **An act that succeeds in the wrong checkout.** Path, project, bytes and even the machine can all match after a replacement. F1 proves the check at the effect first, with a linked worktree of identical bytes.
+- **"No session" read as "this Mac".** Much of the app takes a missing session as local. F1 gives the one way to name a target, in which a machine is never optional.
+- **Two ways to the same tool.** If a tool learns "folder" beside "session" everywhere, every later change is made twice. The target is resolved once, at the seam; below it a tool knows a checkout and its rights.
+- **Lists others can read.** A folder's path must reach no roster, project list, hub record or log that another member reads.
+
+## Deferred / Out of Scope
+
+- **Deferred:** the live browser on the other machine without a chat; folders on machines the organization owns; any folder outside home that isn't a registered location; several chats beside one folder's place.
+- **Out of scope:** sharing a folder; keeping file edits across a quit; mobile and web.
+
+## Tracking Map
+
+| Child | Grain | Base SHA | Artifact / PR | Status | Notes |
+|---|---|---|---|---|---|
+| F1 | spec | — | — | not-dispatched | — |
+| F2 | direct | — | — | not-dispatched | F1 |
+| F3 | direct | — | — | not-dispatched | F1 |
+| F4 | direct | — | — | not-dispatched | F1 |
+| F5 | direct | — | — | not-dispatched | F1 |
+| F6 | direct | — | — | not-dispatched | F1, F5 for its proof |
+| F7 | direct | — | — | not-dispatched | F2–F6 |
+
+## Outcomes & Retrospective
+
+Pending: written after Recomposition verifies Parent-Level Acceptance.
