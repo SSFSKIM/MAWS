@@ -69,7 +69,8 @@ import { plainWaitedText } from '@shared/sessions/waited'; // RW6
 import { acquireBeforeMode, precheck, submitMessage, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
 import { checkToStart } from '../sessions/chosen-folder'; // RW9 F1
-import { BEFORE_CHAT } from '../sessions/folder-words';
+import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
+import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
@@ -328,6 +329,9 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const remoteB = useIsRemoteLaneB(appSessionId);
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
+  // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
+  const placed = usePlaceState(appSessionId);
+  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : null;
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
@@ -351,7 +355,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     availability, // P2-A
     heldBy, // P2-A
     driven, // P5 O9 M5
-    closed: readerClosed, // board 525
+    closed: readerClosed ?? placeClosed, // board 525; RW9 F2
     stopping, // the UX wave, U9 (S-01)
     offline: linkOffline, // the UX wave, U9 (the ticket on a pane kept through a link's loss)
     waits, // RW6
@@ -453,6 +457,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       // M9: read at submit, not from the render: the trust card's Send again runs as its choice lands, before a render.
       // 2026-11-06: there, Send waits for a place on that machine, whatever this Mac's intent holds
       const at = spawnTargetOf(appSessionId, projectKey);
+      if (holdsSend(placeStateOf(appSessionId))) return false; // RW9 F2: said by the button, and in the chat's middle
       if ((at === null ? where === null : at.checkout === null) || isStarting(useComposerStore.getState(), appSessionId) || setup.intent.message !== null || s.mode !== 'send' || s.empty) return false;
       setStarting(appSessionId, true);
       if (at !== null) {

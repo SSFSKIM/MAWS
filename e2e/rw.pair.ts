@@ -1,5 +1,5 @@
 // One attempt of RW8's two-Mac check, under test/support/rw/two-macs-run.ts, which scripts/rw-two-macs.sh starts. It is
-// the small baseline's slot (rw.slot.ts) with B on the other Mac; its record is its own (two-macs.ts), never an X1 claim.
+// a journey of the one-Mac rig (rig.ts) with B on the other Mac; its record is two-macs.ts's.
 import { test } from '@playwright/test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { phases } from '../test/support/rw/collection';

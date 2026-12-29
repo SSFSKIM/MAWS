@@ -5,8 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Attempt } from './evidence.ts';
-import { smallRoster, type Cell } from './scenarios.ts';
-import { smallSchedule } from './small.ts';
+import { smallRoster, smallSchedule, type Cell } from './scenarios.ts';
 
 /** What the two halves and the script agree on, written once by the script. */
 export const runFile = z.strictObject({
@@ -116,7 +115,7 @@ const middle = (values: number[]) => {
   return v.length === 0 ? null : v.length % 2 ? v[(v.length - 1) / 2]! : Math.round((v[v.length / 2 - 1]! + v[v.length / 2]!) / 2);
 };
 
-/** The part of a one-Mac report (small.ts, `smallReport`) that is compared. */
+/** The part of the small baseline's one-Mac report (RW3 and RW8, `small-report`) that is compared. */
 export const simulatedReport = z.looseObject({
   header: z.looseObject({ maws: z.string() }),
   cells: z.array(z.looseObject({ key: z.string(), rtt: z.looseObject({ p50: z.number() }).optional(),

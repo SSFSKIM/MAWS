@@ -51,7 +51,7 @@ import { ChevronDownIcon } from '../../../app/IconButton';
 import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { EDITOR_COPY, NOTICE_COPY, OPEN_FILE_COPY, VIEWER_COPY } from '../copy';
 import '../code.css';
-import { EditorControls, SaveFailure } from '../editor/EditorControls';
+import { EditorControls, NARROW, saysDisk, SaveFailure } from '../editor/EditorControls';
 import { useRemoteStanding } from '../../../lane-b/remote-standing';
 import { useTakesRemoteRoute } from '../files/elsewhere';
 import { describeElement, FILE_TAKE_BOUND_MS, keyboardWaits, releaseKeyboard, traceKeyboard, useKeyboardRequest } from '../files/finder';
@@ -78,7 +78,7 @@ type FileTab = Extract<TabRef, { kind: 'file' }>;
 
 // The bar is one line while its parts fit, and wraps rather than clipping them (a pane clips its overflow): the lead
 // keeps the basename's width, so in a narrow pane the controls move to a second line (scale review D scalpel-4#1).
-const bar = 'flex min-h-8 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg px-2 py-1 text-ui-sm';
+const bar = '@container/bar flex min-h-8 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-bg px-2 py-1 text-ui-sm';
 const toggle = 'rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-muted hover:bg-bg-hover hover:text-fg aria-pressed:bg-bg-active aria-pressed:text-fg';
 
 // The path at the bar's start: its directory truncates first and the basename stays whole, so the controls, which keep
@@ -575,7 +575,7 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
         {entry ? <Notices entry={entry} /> : null}
         {/* UX wave U6e (K3): Save, Rendered/Source and Wrap wrap as one group, at the line's end when it stands alone */}
         {entry ? (
-          <span data-bar-controls className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          <span data-bar-controls className={`ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 ${controls !== undefined && saysDisk(entry) ? NARROW : ''}`}>
             {controls?.(entry)}
             <Controls entry={entry} wrap={wrap} zoom={zoom} />
           </span>

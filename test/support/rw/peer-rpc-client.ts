@@ -4,9 +4,9 @@ import { z } from 'zod';
 import type { peerSlot } from './collection';
 import { attemptSchema, hostMarks, readAttempt, requireEvidence } from './evidence';
 import type { Trial } from './observation';
-import { check, matchPair, type Client } from './paired';
+import { check } from './paired';
 import { isPeerRpcSlot, originSchema, planSchema, seatSchema } from './peer-rpc-actor';
-import { maxCalibrationAge, type Cell } from './scenarios';
+import { maxCalibrationAge } from './scenarios';
 
 type Ask=(op:string,input?:Record<string,unknown>)=>Promise<Record<string,unknown>>;
 type Pair={source:Ask;target:Ask};
@@ -117,25 +117,4 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   }
   requireEvidence(!Object.values(evidence.hops).includes('standin'),'simulated peer RPC');
   return trial;
-}
-
-// The matched pair is independently staged. Neither the measurement actors
-// nor their accounts, ports or one-slot profiles can prime the cold route.
-export function matchRpcClients(cell:Cell,subject:Client,control?:Client) {
-  check(isPeerRpcSlot(cell) && !subject.pair.calibration && !!control===(cell.scene.id==='peer/spawn'));
-  const clients=control?[subject,control]:[subject];
-  const actors=clients.flatMap(m=>{
-    matchPair(m.pair,m.pair,cell.path);
-    check(m.pair.initiator && m.initiatorAlias && m.pair.silent && !m.old);
-    return [m.pair,m.pair.initiator];
-  });
-  const unique=(values:unknown[])=>new Set(values).size===values.length;
-  check(unique(actors.map(x=>x.name)) && unique(actors.map(x=>x.pub)) &&
-    unique([subject.pair.silent,...actors.map(x=>x.ref)]) && unique(clients.flatMap(m=>[m.alias,m.initiatorAlias])));
-  if(!control) return;
-  const a=subject.pair,b=control.pair;
-  check(b.calibration && a.generation!==b.generation && a.port!==b.port && a.head===b.head && a.hub===b.hub &&
-    a.member===b.member && a.silent===b.silent && a.initiator?.platform===b.initiator?.platform &&
-    a.product===b.product && a.harness===b.harness && a.sminos===b.sminos && subject.out===control.out &&
-    subject.device!==control.device && subject.roots.scratch!==control.roots.scratch);
 }

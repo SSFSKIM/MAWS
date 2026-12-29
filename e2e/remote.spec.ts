@@ -69,9 +69,9 @@ import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-sce
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
-import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
+import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
-import { listHeading, newChatIn, openFolds, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
+import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
@@ -1740,6 +1740,202 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
   }
 });
 
+// RW9 F2 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F2): a folder on another machine is a place
+// to leave, find and come back to, in a chat that isn't started. Both routes to the machine. The machine runs on this Mac,
+// so the folder's path is a folder here too: what is shown while the way there is cut could only be this Mac's.
+const CB_NAME = 'studio';
+const CB_FILE = 'README.md';
+const CB_TEXT = 'Atlas keeps the maps in step.';
+const CB_AWAY = `${CB_NAME} doesn’t answer`;
+type HeldChat = { appSessionId: string; elsewhere?: { checkout: string | null; folder?: { path: string } } };
+
+for (const direct of [false, true]) {
+  test(`coming back to a folder on another machine, ${direct ? 'straight to it' : 'through the hub'}: found from its project, there after a restart before its machine answers, still while it is away, and told apart when it moved or another took its place`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-cb-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-cb-'));
+    const bHome = join(root, 'b-home');
+    const folder = join(bHome, 'code', 'atlas');
+    // a repository with a remote, which is what makes a folder a project of its own in the other machines' lists
+    const makeFolder = (at: string, name = 'atlas') => {
+      mkdirSync(join(at, 'src'), { recursive: true });
+      writeFileSync(join(at, CB_FILE), `${CB_TEXT}\n`);
+      writeFileSync(join(at, 'src', 'index.ts'), 'export const zoom = 4;\n');
+      git(at, 'init', '-q', '-b', 'main');
+      git(at, 'remote', 'add', 'origin', `https://example.invalid/dana/${name}.git`);
+      git(at, 'add', '.');
+      git(at, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--date', '2026-12-30T00:00:00Z', '-m', 'first');
+    };
+    makeFolder(folder);
+    const site = join(root, 'site'); // this Mac's own
+    makeFolder(site, 'site');
+    let scene: RemoteScene | null = null;
+    let a = null as MawsLaunch | null; // set in `launch`, which a narrowing doesn't see
+    try {
+      scene = await startRemoteScene({
+        scratch: join(root, 'scene'),
+        aUserData,
+        directPipe: direct,
+        b: { name: CB_NAME, env: { HOME: bHome, DISABLE_AUTOUPDATER: '1' } },
+      });
+      const { b, aHub, aDirect } = scene;
+      const cut = () => (aHub.cut(), aDirect?.cut());
+      const restore = () => (aHub.restore(), aDirect?.restore());
+      const launch = async () => {
+        a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+        keepMainLines(a);
+        return a.page;
+      };
+      let page = await launch();
+      const files = () => surface(page, 'files');
+      const line = () => main(page).locator('[data-place-line]');
+      const said = async () => `the line: ${await line().innerText({ timeout: 1_000 }).catch(() => 'none')}\nFiles: ${(await files().innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 800)}\nthe sidebar: ${(await sidebarOf(page).innerText({ timeout: 1_000 }).catch(() => '')).slice(0, 800)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((l) => /folder|bind|refus|endpoint/i.test(l)).slice(-25).join('\n')}`;
+      const linkUp = () => expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 90_000, message: `A's link to B is up\n${mainSaid(page)}` }).toBe('up');
+      await linkUp();
+      const treeRow = (path: string) => files().locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
+      const listed = async (at: string, what: string) => {
+        await quoting(expect(treeRow(at), what).toBeVisible({ timeout: 60_000 }), said);
+        await expect(async () => {
+          if ((await treeRow(at).getAttribute('aria-expanded')) !== 'true') await treeRow(at).click();
+          await expect(treeRow(join(at, CB_FILE))).toBeVisible({ timeout: 2_000 });
+        }, what).toPass({ timeout: 30_000 });
+      };
+      const viewer = (at: string) => page.locator(`[data-file-viewer][data-path="${join(at, CB_FILE)}"]`);
+      const says = (state: string, what: string) => quoting(expect(line(), what).toHaveAttribute('data-place-line', state, { timeout: 90_000 }), said);
+      const chatsThere = async () => (await invoke<{ intents: HeldChat[] }>(page, 'session.intent.list', undefined)).intents.filter((i) => i.elsewhere != null);
+      const row = () => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^atlas on ${CB_NAME}`) });
+      const away = async () => { // somewhere else in the app, with no chat made for it
+        await openAppDestination(page, 'Customize');
+      };
+      const openMenu = async (project: string, item: string) => {
+        await showProjectList(page);
+        await quoting(expect(projectRow(page, project)).toBeVisible({ timeout: 60_000 }), said);
+        await projectLine(projectRow(page, project)).click({ button: 'right' });
+        await page.getByRole('menu').getByRole('menuitem', { name: item, exact: true }).click();
+      };
+
+      await test.step('Open folder in the project’s menu shows the folder, and asked again goes to where it is open', async () => {
+        await b.request('session.projects.addFolder', { directory: folder });
+        await openMenu('atlas', `Open folder on ${CB_NAME}`);
+        await listed(folder, 'the folder’s tree');
+        await says('here', 'the chat says where it is');
+        await treeRow(join(folder, CB_FILE)).click();
+        await quoting(expect(viewer(folder).getByText(CB_TEXT)).toBeVisible({ timeout: 30_000 }), said);
+        await away();
+        await openMenu('atlas', `Open folder on ${CB_NAME}`);
+        await expect(viewer(folder).getByText(CB_TEXT), 'as it was left').toBeVisible({ timeout: 30_000 });
+        expect(await chatsThere()).toHaveLength(1);
+      });
+
+      await test.step('its row is named after the folder and its machine, in its project’s list', async () => {
+        await expandSidebarRow(page, projectRow(page, 'atlas'));
+        await quoting(expect(projectRow(page, 'atlas').locator('[role="treeitem"]').filter({ hasText: CB_NAME })).toHaveCount(1), said);
+        await expect(row()).toBeVisible();
+      });
+
+      await test.step('MAWS started again with the way there cut: the row and its tabs are there, nothing of this Mac’s folder of that path is, and it says so once it is past a moment', async () => {
+        cut();
+        await a!.cleanup();
+        page = await launch();
+        await showView(page, 'Attention');
+        await openEveryList(page);
+        await quoting(expect(row(), 'before its machine answered').toBeVisible({ timeout: 30_000 }), said);
+        await row().click();
+        await expect(files()).toBeVisible({ timeout: 30_000 });
+        await expect(line()).toBeVisible();
+        await expect(line(), 'nothing claimed').not.toContainText(/isn’t|another|Choose/);
+        await says('away', 'it is said');
+        await expect(line()).toContainText(CB_AWAY);
+        await expect(page.getByText(CB_TEXT), 'this Mac’s file of that path').toHaveCount(0);
+        await expect(treeRow(join(folder, CB_FILE)), 'this Mac’s tree of that path').toHaveCount(0);
+        await expect(line().getByRole('button'), 'waiting is what helps').toHaveCount(0);
+      });
+
+      await test.step('and by itself as it was once the machine answers', async () => {
+        restore();
+        await says('here', 'the machine is back');
+        await quoting(expect(viewer(folder).getByText(CB_TEXT), 'the file that was open').toBeVisible({ timeout: 60_000 }), said);
+        await listed(folder, 'and the tree');
+      });
+
+      await test.step('cut while it is shown: what is drawn stays where it is, and what is typed too', async () => {
+        await composerOf(page).click();
+        await page.keyboard.type('Redraw the coast');
+        const box = async () => [await composerOf(page).boundingBox(), await main(page).getByRole('heading', { level: 1 }).boundingBox(), await treeRow(join(folder, CB_FILE)).boundingBox()];
+        const before = await box();
+        cut();
+        await says('away', 'the machine is away');
+        expect(await box()).toEqual(before);
+        await expect(viewer(folder).getByText(CB_TEXT)).toBeVisible();
+        await expect(composerOf(page)).toContainText('Redraw the coast');
+        await expect(main(page).locator('[data-submit-state]'), 'nothing is sent there meanwhile').toHaveAttribute('aria-disabled', 'true');
+        restore();
+        await says('here', 'back');
+        expect(await box()).toEqual(before);
+      });
+
+      const another = join(root, 'atlas-before');
+      await test.step('another folder in its place is told, and opened by one press', async () => {
+        renameSync(folder, another);
+        makeFolder(folder);
+        writeFileSync(join(folder, CB_FILE), 'Someone else’s.\n');
+        await says('replaced', 'another folder is there');
+        await expect(page.getByText('Someone else’s.')).toHaveCount(0);
+        await files().getByRole('button', { name: 'Open this one', exact: true }).click();
+        await says('here', 'the one that is there now');
+        await listed(folder, 'its tree');
+      });
+
+      const moved = join(bHome, 'work', 'atlas');
+      await test.step('a folder that moved: gone, back as the person comes back to it, and gone on with where they say it is', async () => {
+        mkdirSync(join(bHome, 'work'));
+        await treeRow(join(folder, CB_FILE)).click();
+        await expect(viewer(folder).getByText('Someone else’s.')).toBeVisible({ timeout: 30_000 });
+        renameSync(folder, moved);
+        await says('gone', 'it is not there');
+        renameSync(moved, folder);
+        await away();
+        await row().click();
+        await says('here', 'it is there again');
+        renameSync(folder, moved);
+        await says('gone', 'and not again');
+        await files().getByRole('button', { name: 'Choose another…', exact: true }).click();
+        const sheet = page.getByRole('dialog', { name: `Open a folder on ${CB_NAME}` });
+        for (const name of ['work', 'atlas']) await sheet.getByRole('list', { name: `Folders on ${CB_NAME}` }).getByRole('button', { name, exact: true }).click();
+        await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        await says('here', 'the folder where it is now');
+        await listed(moved, 'its tree');
+        await quoting(expect(viewer(moved).getByText('Someone else’s.'), 'the file that was open, there').toBeVisible({ timeout: 30_000 }), said);
+        await expect(composerOf(page), 'what was typed').toContainText('Redraw the coast');
+        expect(await chatsThere()).toHaveLength(1);
+      });
+
+      await test.step('Discard says what goes and that the folder stays', async () => {
+        await row().hover();
+        await row().getByRole('button', { name: 'Discard', exact: true }).click();
+        const ask = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: `Discard this chat in atlas on ${CB_NAME}?` });
+        await expect(ask).toContainText(`What you wrote is lost. The folder on ${CB_NAME} stays as it is.`);
+        await ask.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(row()).toHaveCount(0);
+        expect(existsSync(join(moved, CB_FILE))).toBe(true);
+        expect(await chatsThere()).toEqual([]);
+      });
+
+      await test.step('a folder on this Mac opens the same way', async () => {
+        await invoke(page, 'session.projects.addFolder', { directory: site });
+        await openMenu('site', 'Open folder');
+        await listed(site, 'this Mac’s tree');
+        await expect(line(), 'no other machine is named').toHaveCount(0);
+        expect(await b.request<unknown[]>('engine.sessions'), 'no session was made for any of it').toEqual([]);
+      });
+    } finally {
+      await a?.cleanup();
+      await scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 // RW9 F3 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F3): a file of a folder of B's, edited and
 // saved from a New chat tab with no session. The save keeps what in-place writing keeps; the text outlives a cut link, a
 // change by another program on B, another folder in the folder's place, and the chat's start; and it is never written into
@@ -2343,7 +2539,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await a!.cleanup();
         a = null;
         page = await launch();
-        await openSurface(page, 'Terminal');
+        await expect(tool(), 'the panel comes back as it was, with the terminal').toBeVisible({ timeout: 60_000 }); // asked for by its icon meanwhile, it would be hidden
         terminal = await shownTerminal(page);
         await answers(terminal, 'ready at', 'what the shell printed before is there');
         await stopServer();

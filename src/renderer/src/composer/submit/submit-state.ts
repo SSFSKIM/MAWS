@@ -166,6 +166,7 @@ function decideSubmit(i: SubmitInput): Decided {
     if (intent.starting || (intent.phase ?? null) !== null) return decide('send', 'Starting…', false, intent.phase ?? STARTING); // C10: the setup phase is the reason
     if (intent.messageHeld) return decide('send', 'Send', false, MESSAGE_HELD);
     if (intent.noProject) return decide('send', 'Send', false, CHOOSE_PROJECT_FIRST); // New chat: the project row's chip chooses one
+    if ((i.closed ?? null) !== null) return decide('send', 'Send', false, i.closed); // RW9 F2: its folder on another machine isn't the one opened, or can't be told
     if (mode !== 'send') return decide('send', 'Send', false, NOT_YET);
     return decide('send', 'Send', !empty);
   }
