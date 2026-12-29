@@ -631,6 +631,23 @@ describe('sends', () => {
     expect(await l.adapter.outcome('never-named')).toMatchObject({ ok: false, error: { issues: { unknown: 'lost' } } });
   });
 
+  // RW9 F3: a second save would find the first one's text on the disk and call it someone else's
+  it('answers a save still out at the pending bound as asked about, makes no second one, and gives its end by its name', async () => {
+    const l = lab();
+    const input = { appSessionId: APP, path: '/srv/site/a.txt', content: 'mine', expectedHash: 'a'.repeat(64), checkout: 'word' };
+    const saving = l.cmd('files.write', input);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = await saving;
+    expect(answered).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini hasn’t confirmed this yet' } });
+    const end = l.adapter.outcome((answered as unknown as { error: { issues: { pending: string } } }).error.issues.pending);
+    l.link.acts[0].settle({ state: 'done', result: { status: 'ok', hash: 'b'.repeat(64) } });
+    expect(await end).toEqual({ ok: true, value: { status: 'ok', hash: 'b'.repeat(64) } });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'files.write', args: input, executor: 'machine' }]);
+    // the machine's own word for why it failed, for the editor to introduce
+    l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: 'the path no longer leads to the file that was opened' } });
+    expect(await l.cmd('files.write', input)).toMatchObject({ ok: false, error: { message: 'the path no longer leads to the file that was opened' } });
+  });
+
   it('keeps a resumed send inside the original bound: the resume’s time is not given back, and a send made at the bound is not made', async () => {
     const l = lab({ timing: { sendPendingMs: 1000 } });
     await vi.advanceTimersByTimeAsync(0);

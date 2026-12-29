@@ -6,6 +6,7 @@
 //   the caller isn't one of the machine's owners is a fact about the folder to the window, so it is answered as the
 //   machine's other refusals are. A read past what the channel carries goes in pages (./remote-files-read.ts), and pages
 //   of two versions of a file are never put together.
+// - A save (RW9 F3) is an act, under the machine's own ledger: ./remote.ts makes it and asks about it.
 // - The watches. The machine counts them for this Mac's channel and drops them with it, and says a change once on the
 //   folder's feed. So main keeps which page watches what, opens the folder's feed before its first watch and waits until
 //   it is open (a change between the two would go unsaid), and closes it after the last. A feed that opened again, or
@@ -15,9 +16,9 @@
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
-import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { FOLDER_WRITES_CAPABILITY, FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import { FOLDER_ASKS } from '@shared/ipc/schema/folder';
+import { FOLDER_ACTS, FOLDER_ASKS } from '@shared/ipc/schema/folder';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { callOverLink } from '../machines/remote/dispatch';
@@ -30,6 +31,8 @@ type Result = CommandResult<CommandName>;
 type Fields = Record<string, unknown>;
 
 export interface RemoteFoldersDeps {
+  /** RW9 F3: `folder.write` as the act it is: one operation, asked about until its end is known (./remote.ts). */
+  save(link: RemoteLink, fields: Fields): Promise<Result>;
   /** The link a page's watches are given back over when it ends. */
   remote(machine: MachineRef): RemoteLink | null;
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
@@ -48,7 +51,7 @@ export interface RemoteFolders {
 type Hold = { client: ClientId; path: string; id: string; count: number };
 type Feed = { link: RemoteLink; binding: string; sub: Subscription | null; open: boolean; again: Retry; holds: Hold[]; waiting: ((opened: true | string) => void)[]; queue: Promise<unknown> };
 
-const HANDLED: ReadonlySet<string> = new Set(FOLDER_ASKS);
+const HANDLED: ReadonlySet<string> = new Set([...FOLDER_ASKS, ...FOLDER_ACTS]);
 const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
 const refused = (reason: string): Result => ({ ok: true, value: { status: 'refused', reason } }) as Result;
@@ -66,6 +69,14 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     if (peers === null) return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${link.name} is not reachable`) };
     if (!peers.includes(FOLDERS_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
     const result = await callOverLink(link, name, fields, { oneChannel: true });
+    return refusalOf(result) === 'owners-only' ? refused('owners-only') : result;
+  }
+
+  /** RW9 F3. A build that opens folders and doesn't save in them yet says so; nothing goes to it. */
+  async function save(link: RemoteLink, fields: Fields): Promise<Result> {
+    const peers = link.peerCapabilities();
+    if (peers !== null && !peers.includes(FOLDER_WRITES_CAPABILITY)) return refusalResult('folder.write', link.name, 'not-offered');
+    const result = await deps.save(link, fields);
     return refusalOf(result) === 'owners-only' ? refused('owners-only') : result;
   }
 
@@ -247,6 +258,7 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
         return peers === null || !peers.includes(FOLDERS_CAPABILITY) ? ask(link, name, input) : watch(link, input, client);
       }
       if (name === 'folder.unwatch') return unwatch(link, input, client);
+      if (name === 'folder.write') return save(link, input);
       return name === 'folder.read' ? read(link, input) : ask(link, name, input);
     },
     stop() {

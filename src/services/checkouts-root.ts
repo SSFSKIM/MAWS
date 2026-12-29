@@ -57,6 +57,9 @@ export interface CheckoutsDeps {
   // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, Interfaces §B): the link records of
   // followed files (<profile>/sessions/file-links.json; null in a run refused the spine, where nothing is followed)
   links: FileLinks | null;
+  // RW9 F3: the folder a file's save is written down in before it touches the file (./files/in-place.ts); null in a run
+  // refused the spine, whose saves another process may be keeping there
+  journal?: string | null;
   sent: (appSessionId: AppSessionId, real: string) => Promise<boolean>;
   own: () => readonly string[];
   // UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, §B): the machine's home
@@ -78,7 +81,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, journal = null, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
@@ -118,6 +121,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
     ...(grants === null ? {} : { grants }), // U6e
     ...(links === null ? {} : { links }), // U6b-4c: a link followed, from a Markdown file or a subagent's transcript
     agentNames: named.namesInAgent, // U6b-4c
+    ...(journal === null ? {} : { journal }), // RW9 F3
     log: filesLog, // U6b-4c: one line per link recorded, the session and the time
     sent,
     own,

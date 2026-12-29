@@ -97,7 +97,8 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
         return failure(isIpcCode(code) ? code : 'internal', refusalWords(name, machine, refusal, mode), { refusal });
       }
       // U9: the machine ran it and it failed: "Not <done>: <the machine's own sentence>"
-      const message = ACT_WORDS[name] === undefined ? said : failureWords(name, said);
+      // RW9 F3: a save's is the files service's own, which the editor introduces and compares (`FILES_MOVED`)
+      const message = ACT_WORDS[name] === undefined || name === 'files.write' || name === 'folder.write' ? said : failureWords(name, said);
       return isIpcCode(code) ? failure(code, message) : failure('internal', message, { refusal: code });
     }
     case 'refused':

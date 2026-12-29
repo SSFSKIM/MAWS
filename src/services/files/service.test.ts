@@ -337,7 +337,7 @@ describe('files service listing and reading', () => {
   it('reads at offset and length with truncated and length', async () => {
     write(inRoot('ten.txt'), '0123456789');
     const files = service();
-    expect(await files.read({ appSessionId: A, path: inRoot('ten.txt'), offset: 2, length: 3 })).toEqual({
+    expect(await files.read({ appSessionId: A, path: inRoot('ten.txt'), offset: 2, length: 3 })).toMatchObject({
       encoding: 'utf8', content: '234', bytes: 10, offset: 2, length: 3, truncated: true, mime: 'text/plain', hash: null, utf8: null,
     });
     expect(await files.read({ appSessionId: A, path: inRoot('ten.txt'), offset: 7 })).toMatchObject({ content: '789', length: 3, truncated: false });
@@ -389,7 +389,7 @@ describe('files service listing and reading', () => {
     write(inRoot('data.bin'), Buffer.from([1, 2, 0, 3, 0, 4, 5, 6, 7, 8, 9, 10]));
     write(inRoot('label.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><text>Ünïcødé</text></svg>');
     const files = service();
-    expect(await files.read({ appSessionId: A, path: inRoot('dot.png') })).toEqual({
+    expect(await files.read({ appSessionId: A, path: inRoot('dot.png') })).toMatchObject({
       encoding: 'base64', content: png.toString('base64'), bytes: png.length, offset: 0, length: png.length, truncated: false, mime: 'image/png', hash: null, utf8: null,
     });
     expect(await files.read({ appSessionId: A, path: inRoot('data.bin') })).toMatchObject({ encoding: 'base64', bytes: 12, mime: 'application/octet-stream' });
@@ -618,24 +618,117 @@ describe('files service write', () => {
 
   // E5 M4 (M1's review): a descriptor write may take fewer bytes than asked; the write loops until every byte is down.
   it('writes the whole content and answers its hash when each write call takes only part of what it is given', async () => {
-    const open = fs.promises.open.bind(fs.promises);
+    const write = fs.writeSync.bind(fs) as (fd: number, buffer: Buffer, offset: number, length: number, position: number) => number;
     const asked: number[] = [];
-    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args: Parameters<typeof fs.promises.open>) => {
-      const handle = await open(...args);
-      const write = handle.write.bind(handle) as (buffer: Buffer, offset: number, length: number, position: number) => Promise<{ bytesWritten: number; buffer: Buffer }>;
-      Object.assign(handle, {
-        write: (buffer: Buffer, offset: number, length: number, position: number) => {
-          asked.push(length);
-          return write(buffer, offset, Math.min(length, 7), position); // at most seven bytes per call
-        },
-      });
-      return handle;
-    });
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: Buffer, offset: number, length: number, position: number) => {
+      asked.push(length);
+      return write(fd, buffer, offset, Math.min(length, 7), position); // at most seven bytes per call
+    }) as never);
     const content = 'export const ünïcødé = "日本語";\n'.repeat(4);
     const answer = await service().write({ appSessionId: A, path: file(), content, expectedHash: sha(ORIGINAL) });
     expect(answer).toEqual({ status: 'ok', hash: sha(Buffer.from(content, 'utf8')) });
     expect(readFileSync(file(), 'utf8')).toBe(content);
     expect(asked.length).toBe(Math.ceil(Buffer.byteLength(content, 'utf8') / 7)); // one call per seven bytes: the loop resumed each time
+  });
+
+  // RW9 F3
+  describe('whole or not at all, and nobody else’s work under it', () => {
+    let journal: string;
+    beforeEach(() => void (journal = at('maws-saves')));
+    const kept = () => (existsSync(journal) ? fs.readdirSync(journal) : []);
+    const save = (content: string, extra: Partial<FilesServiceOptions> = {}, checkout?: string) =>
+      service({ journal, ...extra }).write({ appSessionId: A, path: file(), content, expectedHash: sha(ORIGINAL), ...(checkout === undefined ? {} : { checkout }) });
+
+    it('has the old bytes and the new ones on the disk before it touches the file, for this user alone, and leaves neither behind', async () => {
+      let seen: { bytes: string; mode: number } | undefined;
+      points['before-write'] = () => {
+        const [name] = kept();
+        seen = { bytes: readFileSync(join(journal, name!), 'utf8'), mode: statSync(join(journal, name!)).mode & 0o777 };
+        expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL);
+      };
+      expect(await save('new\n')).toMatchObject({ status: 'ok' });
+      expect(seen!.bytes.endsWith(`\n${ORIGINAL}new\n`)).toBe(true);
+      expect(seen!.mode).toBe(0o600);
+      expect(kept()).toEqual([]);
+    });
+
+    it('finds a write another program made after the compare, and leaves it', async () => {
+      points['before-write'] = () => writeFileSync(file(), 'another program’s\n');
+      expect(await save('mine\n')).toEqual({ status: 'conflict', hash: sha('another program’s\n') });
+      expect(readFileSync(file(), 'utf8')).toBe('another program’s\n');
+      // one of the same length, with its time set back
+      const past = statSync(file());
+      writeFileSync(file(), ORIGINAL);
+      points['before-write'] = () => (writeFileSync(file(), ORIGINAL.replace('1', '7')), fs.utimesSync(file(), past.atime, past.mtime));
+      expect(await save('mine\n')).toMatchObject({ status: 'conflict' });
+      expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL.replace('1', '7'));
+      expect(kept()).toEqual([]);
+    });
+
+    const renamedOver = () => {
+      renameSync(file(), inRoot('kept-by-editor.ts'));
+      writeFileSync(file(), 'renamed over\n');
+    };
+    it.each(['before-write', 'after-write'] as const)('says a file renamed over the path (%s) is a conflict with what stands there, and the file moved away holds what it held', async (point) => {
+      points[point] = renamedOver;
+      expect(await save('mine\n')).toEqual({ status: 'conflict', hash: sha('renamed over\n') });
+      expect(readFileSync(file(), 'utf8')).toBe('renamed over\n');
+      expect(readFileSync(inRoot('kept-by-editor.ts'), 'utf8')).toBe(ORIGINAL);
+      expect(kept()).toEqual([]);
+    });
+
+    it('puts the old bytes back when the write fails in the middle', async () => {
+      const write = fs.writeSync.bind(fs) as (fd: number, buffer: Buffer, offset: number, length: number, position: number) => number;
+      let calls = 0;
+      vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: Buffer, offset: number, length: number, position: number) => {
+        calls += 1;
+        if (calls === 1) return write(fd, buffer, offset, 3, position);
+        if (calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+        return write(fd, buffer, offset, length, position);
+      }) as never);
+      await expect(save('a much longer text than the one before\n')).rejects.toThrow('ENOSPC');
+      expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL);
+      expect(kept()).toEqual([]);
+    });
+
+    it('writes nothing where the save can’t be written down first', async () => {
+      writeFileSync(journal, 'a file where the folder should be');
+      await expect(save('mine\n')).rejects.toThrow();
+      expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL);
+    });
+
+    it('refuses a save into another checkout at the same path, and takes one from the checkout it was read in', async () => {
+      mkdirSync(inRoot('.git'));
+      const { checkout } = await service().read({ appSessionId: A, path: file(), hash: true });
+      renameSync(root, `${root}.away`);
+      fs.cpSync(`${root}.away`, root, { recursive: true });
+      await expect(save('mine\n', {}, checkout)).rejects.toThrow(new Error(FILES_MOVED));
+      expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL);
+      rmSync(root, { recursive: true });
+      renameSync(`${root}.away`, root);
+      expect(await save('mine\n', {}, checkout)).toMatchObject({ status: 'ok' });
+    });
+
+    it('says one checkout for a file read under its top and under a folder in it, and another for a repository inside', async () => {
+      mkdirSync(inRoot('.git'));
+      mkdirSync(inRoot('src', 'sub', '.git'), { recursive: true });
+      writeFileSync(inRoot('src', 'sub', 'b.ts'), '');
+      records.set(B, record(inRoot('src')));
+      const files = service();
+      const word = async (session: AppSessionId, path: string) => (await files.read({ appSessionId: session, path })).checkout;
+      expect(await word(A, file())).toMatch(/^[\w-]{43}$/);
+      expect(await word(B, file())).toBe(await word(A, file()));
+      expect(await word(A, inRoot('src', 'sub', 'b.ts'))).not.toBe(await word(A, file()));
+    });
+
+    it('says one version for every page of an unchanged file, and another once it changed', async () => {
+      const files = service();
+      const page = async (offset: number) => (await files.read({ appSessionId: A, path: file(), offset, length: 4 })).version;
+      const first = await page(0);
+      expect(await page(4)).toBe(first);
+      appendFileSync(file(), 'more\n');
+      expect(await page(8)).not.toBe(first);
+    });
   });
 
   it('never creates a file: a missing in-root name, or one removed before the open, answers not found and nothing appears', async () => {
@@ -716,7 +809,7 @@ describe('files service write', () => {
       const files = service();
       expect((await files.read({ appSessionId: A, path: file() })).hash).toBeNull();
       expect((await files.read({ appSessionId: A, path: file(), hash: false })).hash).toBeNull();
-      expect(await files.read({ appSessionId: A, path: file(), hash: true })).toEqual({
+      expect(await files.read({ appSessionId: A, path: file(), hash: true })).toMatchObject({
         encoding: 'utf8', content: ORIGINAL, bytes: ORIGINAL.length, offset: 0, length: ORIGINAL.length, truncated: false, mime: 'text/x-typescript', hash: sha(ORIGINAL), utf8: true,
       });
       // a chunk answers the whole file's hash, not its own

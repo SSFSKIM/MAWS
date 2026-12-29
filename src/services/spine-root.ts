@@ -1055,6 +1055,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
     grants,
     links, // U6b-4c
+    journal: spineRuns ? join(sessionsDir, 'saves') : null, // RW9 F3
     // U6e (decision 20): a File artifact of the Library whose maker is a session of the asking session's line, compared
     // by real path as `fileAdmission` compares the linked ones; none while the index is not read
     sent: async (appSessionId, real) => {
