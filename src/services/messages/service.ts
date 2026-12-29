@@ -23,7 +23,8 @@ import { machineHome } from '@shared/machine/machine-home';
 import type { SendOutcome } from '../peers/send';
 import { findFile, type FileTrouble, type FoundFile } from './file';
 import { createInboxRecords, inboxNow, nameOf, type InboxEntry } from './inbox';
-import type { KeptReply } from './replies';
+import type { KeptReply, ReplyFate } from './replies';
+import type { Undelivered } from './undelivered';
 
 export interface MessagesService {
   overview(): MessagesOverview;
@@ -34,6 +35,8 @@ export interface MessagesService {
   read(mark: MessagesRead | MessagesMark): void;
   /** Sends the person's words to the session the message is of. Asked again under one key, it answers what became of the first. */
   reply(asked: MessageReply): Promise<MessageReplied>;
+  /** What sminos lists of the person's messages it gave up on: a reply among them is told as never delivered. */
+  undelivered(listing: readonly Undelivered[]): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
   // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
   file(message: string, path: string): Promise<{ ok: true; file: FoundFile } | { ok: false; why: FileTrouble }>;
@@ -66,8 +69,9 @@ export interface MessagesDeps {
 // The Messages page asks one project at a time, and its answers do not name it
 const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void project, message);
 
-// `owed`: unread but for the session's having been put away
-interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; place: string }
+// `owed`: unread but for the session's having been put away. `failed`: the reply to it that never arrived, not yet shown
+// to the person, which makes it unread again wherever its session stands
+interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; failed?: string; place: string }
 const FOLDER = 'folder:';
 // A message of no session MAWS has a record of is never among named ones
 const isWithin = (within: MessagesWithin | undefined): ((counted: Counted) => boolean) => {
@@ -104,6 +108,12 @@ const WORDS = {
   ended: 'This session has ended.',
   notRunning: 'This session is not running, and only opening it starts it.',
 } as const;
+const UNDELIVERED: Record<Undelivered['outcome'], string> = {
+  failed: 'MAWS could not hand it to the session.',
+  ended: 'The session ended first.',
+  expired: 'The session did not run in time.',
+  refused: 'This Mac refused it.',
+};
 const RELEASED = /^MAWS stopped the session\b/; // to save memory: words held for it start it again (../sessions/held-reader.ts)
 const whyRefused = (words: string): string => (ENDED.test(words) ? WORDS.ended : / is not live \(/.test(words) ? WORDS.notRunning : words);
 
@@ -129,6 +139,11 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     for (const entry of told) if (entry.kind === 'answered' && !answered.has(questionOf(entry))) answered.set(questionOf(entry), entry.id);
     const sessions = recordsBy();
     const replied = new Set(index.replies.all().flatMap(({ message, state }) => (state === 'sending' ? [] : [message]))); // answered, so read, wherever the session stands
+    const lastReply = new Map(index.replies.all().flatMap((reply) => (reply.state === 'sending' ? [] : [[reply.message, reply] as const])));
+    const failedOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string | undefined => {
+      const last = [lastReply.get(keyOf({ src, call })), lastReply.get(nameOf(src))].reduce((a, b) => (a === undefined || (b !== undefined && b.at > a.at) ? b : a));
+      return last !== undefined && last.undelivered !== null && !last.seen ? last.key : undefined;
+    };
     const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
     for (const entry of told) {
       const record = entry.kind === 'answered' ? null : sessions(entry);
@@ -143,8 +158,9 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       if (record === null) return [{ entry, record, unread: false, owed: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
       const { away, owed: rule } = rules.get(record)!;
-      const owed = !replied.has(keyOf(entry)) && !replied.has(nameOf(entry.src)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) });
-      return [{ entry, record, place: placeOf(entry, record), unread: owed && !away, owed }];
+      const failed = failedOf(entry);
+      const owed = failed !== undefined || (!replied.has(keyOf(entry)) && !replied.has(nameOf(entry.src)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }));
+      return [{ entry, record, place: placeOf(entry, record), unread: failed !== undefined || (owed && !away), owed, failed }];
     });
     const turns = Math.min(...entries.flatMap(({ record, unread }) => (unread && !record!.pinned ? [moved.get(record!)! + QUIET_MS] : [])));
     return { told, entries, answered, turns };
@@ -156,13 +172,14 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   }
 
   // As a list shows it; null for one on its way. One held was given to the session once that ran again
-  const shown = ({ key, at, text, state, why }: KeptReply, record: SessionRecord | null): ToldReply | null => {
+  const shown = ({ key, at, text, state, why, undelivered }: KeptReply & Pick<ReplyFate, 'undelivered'>, record: SessionRecord | null): ToldReply | null => {
+    if (undelivered !== null) return { key, at: new Date(at).toISOString(), text, state: 'unsure', undelivered: true, why: UNDELIVERED[undelivered] };
     if (state === 'sending' && going.has(key)) return null;
     const now = state === 'sending' ? 'unsure' : state === 'held' && record !== null && (index.sessions.movedAt(record.appId) ?? 0) > at ? 'sent' : state;
     return { key, at: new Date(at).toISOString(), text, state: now, why: now === 'held' ? why : null };
   };
   function repliesBy(): (entry: Pick<ToldEntry, 'src' | 'call'>, record: SessionRecord | null) => ToldReply[] {
-    const by = new Map<string, KeptReply[]>();
+    const by = new Map<string, (KeptReply & ReplyFate)[]>();
     for (const reply of index.replies.all()) by.set(reply.message, [...(by.get(reply.message) ?? []), reply]);
     return (entry, record) => [...(by.get(keyOf(entry)) ?? []), ...(by.get(nameOf(entry.src)) ?? [])].sort((a, b) => a.at - b.at).flatMap((reply) => shown(reply, record) ?? []);
   }
@@ -252,7 +269,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     for (const each of entries) {
       const { entry, record, unread: owed } = each;
       const id = under(each);
-      say(id, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}${replies(entry, record).map(({ key, state }) => ` ${key} ${state}`).join('')}`);
+      say(id, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}${replies(entry, record).map(({ key, state, undelivered }) => ` ${key} ${state}${undelivered ? '!' : ''}`).join('')}`);
       if (owed) unread.set(id, (unread.get(id) ?? 0) + 1);
     }
     const named = names(new Map([...last].map(([id, { record }]) => [id, record])));
@@ -275,9 +292,12 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   // What the person read: `rule` picks a message's word on whether it still was unread
   function markRead(entries: readonly Counted[], wanted: (counted: Counted) => boolean, rule: 'unread' | 'owed'): void {
     const read = new Map<SessionRecord, string[]>();
+    const failed: string[] = [];
     for (const each of entries) {
       const { entry, record } = each;
-      if (each[rule] && record !== null && wanted(each)) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+      if (!each[rule] || record === null || !wanted(each)) continue;
+      read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+      if (each.failed !== undefined) failed.push(each.failed);
     }
     if (read.size === 0) return;
     const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
@@ -292,7 +312,23 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     // The app knows a reply whole: it is read there once each message in it is
     for (const [record, keys] of read) keys.push(...keys.map(wordOf).filter((word) => !rest.get(record)!.has(word)));
     index.transaction(() => {
+      index.replies.saw(failed);
       for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
+    });
+    marked?.();
+  }
+
+  let givenUp: readonly Undelivered[] = [];
+  /** The replies kept that sminos lists, told so. Asked at each listing, and once a reply can be found in the last one. */
+  function tellGivenUp(): void {
+    const replies = index.replies.all().filter(({ state, undelivered }) => state !== 'sending' && undelivered === null);
+    const found = givenUp.flatMap(({ key, id, session, outcome }) => {
+      const reply = replies.find((each) => (key !== undefined ? each.key === key : id !== undefined && each.ref === id && each.session === session));
+      return reply === undefined ? [] : [{ reply, outcome }];
+    });
+    if (found.length === 0) return;
+    index.transaction(() => {
+      for (const { reply, outcome } of found) index.replies.fail(reply.key, outcome);
     });
     marked?.();
   }
@@ -370,6 +406,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       if (index.replies.has(key)) return;
       index.replies.add({ key, message: found === undefined ? message : keyOf(found.entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
       marked?.();
+      tellGivenUp();
     },
   };
 
@@ -383,7 +420,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     if (send === undefined) return { ok: false, why: WORDS.noWay };
     const reply: KeptReply = { key, message: keyOf(entry), session, text: text.trim(), at: now(), state: 'sending', why: null, readTo: record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record))) };
     index.replies.add(reply);
-    const { outcome, words } = await send(session, replyWords(entry, text)).catch((): SendOutcome => ({ outcome: 'unknown', words: '', id: null }));
+    const { outcome, words, id } = await send(session, replyWords(entry, text)).catch((): SendOutcome => ({ outcome: 'unknown', words: '', id: null }));
     if (outcome === 'refused') {
       index.replies.drop(key);
       return { ok: false, why: whyRefused(words) };
@@ -392,8 +429,10 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     const held = outcome === 'held' && !RELEASED.test(words);
     const settled = { state: outcome === 'unknown' ? ('unsure' as const) : held ? ('held' as const) : ('sent' as const), why: held ? words : null };
     index.replies.settle(key, settled);
+    if (id !== null) index.replies.refer(key, id);
     marked?.();
-    return { ok: true, reply: shown({ ...reply, ...settled }, record)! };
+    tellGivenUp();
+    return { ok: true, reply: shown(index.replies.all().find((each) => each.key === key)!, record)! };
   }
 
   const service: MessagesService = {
@@ -449,6 +488,11 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       const answer = sent(asked).finally(() => going.delete(key));
       going.set(key, answer);
       return answer;
+    },
+
+    undelivered(listing) {
+      givenUp = listing;
+      tellGivenUp();
     },
 
     open(session) {

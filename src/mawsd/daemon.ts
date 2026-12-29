@@ -151,6 +151,7 @@ import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
 import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
+import { watchUndeliveredForSpine } from './undelivered-watch';
 import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { excludeFromBackup } from '@shared/fs/backup-exclusion';
@@ -538,6 +539,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the spine (P5 O3-D M2; spine-seam.ts): cold at start, loaded from the services chunk at the first trigger ---------
   const spineQuietMs = positiveInteger(env.MAWS_SPINE_QUIET_MS); // the measured scene's quiet period (D6)
   let heldWatch: HeldWatch | null = null; // MAWS #974: made once the spine is (below)
+  let undeliveredWatch: { stop(): void } | null = null;
   const spine = createLazySpine({
     profileDir,
     build: `${options.build.version}+${options.build.commit}`,
@@ -623,6 +625,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   } catch {
     // none kept yet, or unreadable: nothing asked
   }
+  undeliveredWatch = watchUndeliveredForSpine({ home: sheetHome(), loaded: () => spine.state() === 'loaded' || spine.state() === 'loading', load: () => spine.ensure('event'), log });
   heldWatch = watchHeldForSpine({
     home: sheetHome,
     loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
@@ -1917,6 +1920,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
       heldWatch?.stop(); // MAWS #974
+      undeliveredWatch?.stop();
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {

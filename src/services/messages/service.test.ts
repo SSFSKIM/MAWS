@@ -488,3 +488,39 @@ it('splits a day whose words are past a record, so that none is cut, and past a 
   expect(records.length).toBeLessThan(2_500);
   expect(records.flatMap(({ body }) => (body.is === 'head' ? [[body.day, body.older]] : []))).toEqual([['2026-12-24', undefined], ['2026-12-23', true]]);
 });
+
+// doperpowers#1050: sminos gave up on a reply the page had said was sent
+it('says a reply never arrived once sminos lists it, unread again until it is seen or answered anew', async () => {
+  const app = session(1);
+  const message = String(said(1, -10));
+  await service.reply({ message, key: KEY, text: 'Ship it.' });
+  expect(unread()).toBe(0);
+  service.undelivered([{ id: 'ffffffff', session: sessionIdFor(1), outcome: 'failed', at: at(0) }, { id: 'ab12cd34', session: sessionIdFor(2), outcome: 'failed', at: at(0) }]); // another's
+  expect(unread()).toBe(0);
+  index.sessions.update(app, { archived: true }); // wherever its session stands
+  const listing = [{ id: 'ab12cd34', session: sessionIdFor(1), outcome: 'ended' as const, at: at(0) }];
+  service.undelivered(listing);
+  expect(page()).toMatchObject([{ id: message, unread: true, replies: [{ key: KEY, text: 'Ship it.', state: 'unsure', undelivered: true, why: 'The session ended first.' }] }]);
+  const head = service.inbox.read({ repliesFrom: 0 }).records.map(({ body }) => InboxHeadSchema.safeParse(body)).find(({ success }) => success)!.data!;
+  expect(head.messages[0]).toMatchObject({ unread: true, replies: [{ key: KEY, state: 'unsure', undelivered: true }] }); // a page of an earlier build reads `unsure`
+
+  service.read({ project: P, ids: [message] });
+  service.undelivered(listing); // listed still
+  expect(unread()).toBe(0);
+  index.close();
+  open();
+  expect(unread()).toBe(0);
+  expect(page(false)[0]!.replies).toMatchObject([{ undelivered: true }]);
+});
+
+it('takes a reply sent again as the message’s answer, and one of the hosted page’s by its key', async () => {
+  session(1);
+  const message = String(said(1, -10));
+  const src = index.channel.origins(NOW)[0]!.src;
+  service.undelivered([{ key: KEY, session: sessionIdFor(1), outcome: 'failed', at: at(0) }]); // listed before the page's reply was kept here
+  service.inbox.replied(door(nameOf(src)));
+  expect(page()).toMatchObject([{ id: message, unread: true, replies: [{ undelivered: true }] }]);
+  await service.reply({ message, key: KEY.replace(/^./, '9'), text: 'Ship it.' });
+  expect(unread()).toBe(0);
+  expect(page(false)[0]!.replies!.map(({ state, undelivered }) => [state, undelivered])).toEqual([['unsure', true], ['sent', undefined]]);
+});

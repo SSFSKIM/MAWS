@@ -111,7 +111,7 @@ function Told({ message, whole, mac, sheets, now, messages }: { message: HostedM
       }
       unworded={message.settled ? W.replyOn(message.mac.name) : undefined}
       mine={(key) => message.mine.has(key)}
-      sent={sent.map((reply) => (
+      sent={sent.length === 0 ? undefined : sent.map((reply) => (
         <Sent key={reply.press} reply={reply} message={message} when={when} messages={messages} />
       ))}
     />

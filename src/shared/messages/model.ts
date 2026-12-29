@@ -33,6 +33,7 @@ export const ToldReplySchema = z.strictObject({
   // again (`why`, in its words). `unsure`: it may not have arrived. One on its way is not listed
   state: z.enum(['sent', 'held', 'unsure']),
   why: z.string().nullable(),
+  undelivered: z.literal(true).optional(), // with `unsure`, which is all a reader of an earlier build makes of it: it never arrived, and `why`
 });
 export type ToldReply = z.infer<typeof ToldReplySchema>;
 

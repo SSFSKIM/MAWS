@@ -90,7 +90,7 @@ export function inboxNow({ entries, turns }: { entries: readonly InboxEntry[]; t
   const next = Math.min(turns, (kept[0]?.at ?? now) + INBOX_KEPT_MS - EARLY);
   return {
     entries: kept,
-    mark: digest(JSON.stringify(kept.map(({ replies, ...entry }) => [entry, replies.map(({ key, state, why }) => [key, state, why])])), 32),
+    mark: digest(JSON.stringify(kept.map(({ replies, ...entry }) => [entry, replies.map(({ key, state, why, undelivered }) => [key, state, why, undelivered])])), 32),
     until: Math.max(Math.floor(now / HOUR) + 1, Math.ceil(next / HOUR)) * HOUR,
   };
 }
