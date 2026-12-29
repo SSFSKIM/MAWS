@@ -61,6 +61,8 @@ want() { # want <what> <command...>: one line, and a problem when the command fa
 at_least() { [[ ${1:-0} -ge $2 ]]; }
 is_free() { [[ -z $(listening "$1") ]]; }
 is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
+# What the install's own scripts bring, which an install without them leaves out unsaid
+has_programs() { [[ -f $1/node_modules/electron/path.txt && -x $1/node_modules/electron/dist/$(<"$1/node_modules/electron/path.txt") && -x $1/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ]]; }
 firewall_lets_in() {
   local entry
   entry=$("$firewall" --listapps | grep -F -A1 " $node ") || true
@@ -110,6 +112,7 @@ TEXT
   want "a clean checkout" is_clean
   want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
+  want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
   want "the pin of the terminal producer" test -n "$pin"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
   want "Node for the host, one the firewall already lets in" firewall_lets_in
@@ -366,6 +369,9 @@ REMOTE
   )
   [[ -n $ours && $ours == "$theirs" ]] || { say "the build on the mini is not this one"; exit 1; }
   say "the same build on both: ${ours:0:12}"
+  on_mini "$far_root" <<'REMOTE' || { say "Electron does not start on the mini"; exit 1; }
+cd "$1/tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat electron/path.txt)" -e '' && [ -x node-pty/prebuilds/darwin-arm64/spawn-helper ]
+REMOTE
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
   on_mini "$far_root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
