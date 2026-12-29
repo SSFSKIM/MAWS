@@ -101,7 +101,16 @@ From the plays on the direct route and over the relay. The window is read once a
 
 ## The tests on master
 
-@GROUPS@
+The groups that RW4 to RW7 touch were run on master as merged, on hosted Macs. All are green.
+
+| Groups | Run |
+|---|---|
+| `static`, `unit`, `e2e:remote`, `c7`, `supervisor-daemon`, `transcript`, `machines`, `render-host`, `artifacts`, `side`, on master `60d0e58d98` with this branch's test files | [52452680822](https://github.com/SSFSKIM/MAWS/actions/runs/52452680822) |
+| `e2e:composer` | [52450203536](https://github.com/SSFSKIM/MAWS/actions/runs/52450203536) |
+| `e2e:lane-a` | [52427528155](https://github.com/SSFSKIM/MAWS/actions/runs/52427528155) |
+| Earlier, on master before the mends above: `unit:darwin`, `probes`, `packaged`, `desk-web`, `fleet-web`, `sheet-page`, `cross-build`, `remote-latency-check`, `daemon-unit`, `terminal`, `to-human`, `code`, `scm`, `browser-comment`, `ssh-add`, `voice` | green |
+
+**Not run:** `discover`, `connectors-oauth` and `default` as groups, since they need the mini. The specs of `default` passed on their own.
 
 ## Left as it is
 
