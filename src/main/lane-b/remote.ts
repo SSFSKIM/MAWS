@@ -160,6 +160,7 @@ import type { StatedSessions } from '../sessions/stated';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
+import { createRemoteFolders } from './remote-folders';
 import { createRemoteOutsideFiles } from './remote-outside-files';
 import { createRemoteSheets, SHEET_OVER_LINK, type RemoteSheets } from './remote-sheet';
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
@@ -603,6 +604,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     log: deps.log,
   });
   const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
+  const folders = createRemoteFolders({ remote: deps.remote, emit: deps.emit, log: deps.log, feedRetryMs: timing.feedRetryMs }); // RW9 F1
   const checkout = createRemoteCheckout({
     remote: deps.remote,
     emit: deps.emit,
@@ -1451,6 +1453,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
       if (!peers.includes(SPECULATIVE_ACQUIRE_CAPABILITY)) return refusalError(name, link.name, { code: 'not-offered' });
     }
+    if (folders.handles(name)) return folders.dispatch(link, name, fields, ctx.client); // RW9 F1: with its own gate
     if (outside.handles(name)) return outside.dispatch(link, name, fields, ctx.client); // the UX wave (U6f): its own module's
     const needs = REMOTE_NEEDS[name];
     if (needs !== undefined) {
@@ -1549,7 +1552,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
+    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);
@@ -1602,6 +1605,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       terminals.stop();
       offRemote();
       checkout.stop();
+      folders.stop();
       attention.stop();
       sheets.stop(); // C6.2
       spawns.stop();

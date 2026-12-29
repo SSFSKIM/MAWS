@@ -61,7 +61,7 @@ export const FolderReadInputSchema = z.strictObject({
 export const FolderReadOutputSchema = z.discriminatedUnion('status', [FilesReadOutputSchema.extend({ status: z.literal('read'), version: z.string() }), RefusedSchema]);
 
 const FolderPathSchema = z.strictObject({ binding: BindingString, path: z.string() });
-export const FolderWatchOutputSchema = z.discriminatedUnion('status', [z.strictObject({ status: z.literal('watching') }), RefusedSchema]);
+export const FolderWatchOutputSchema = z.discriminatedUnion('status', [z.strictObject({ status: z.literal('watching'), id: z.string() /* what its changes are told by */ }), RefusedSchema]);
 
 /** Who asks, as the endpoint judged: the word for their enrollment and the machine's, and the protected folders they opened. */
 export const FolderAskerSchema = z.strictObject({ enrollment: z.string().min(1), opened: z.array(z.string()).max(64) });

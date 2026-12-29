@@ -160,7 +160,7 @@ describe('a watch', () => {
   it('tells its own folder’s holders, and ends with the client', async () => {
     const client = channel();
     const { binding, id } = await open(site);
-    expect(await ask('folder.watch', { binding, path: site }, ME, client)).toEqual({ status: 'watching' });
+    expect(await ask('folder.watch', { binding, path: site }, ME, client)).toEqual({ status: 'watching', id });
     writeFileSync(join(site, 'b.txt'), 'b');
     await vi.waitFor(() => expect(changes).toContainEqual({ id, path: join(site, 'b.txt'), kind: 'created' }), { timeout: 6000 });
     client.end();

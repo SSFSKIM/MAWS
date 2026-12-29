@@ -85,6 +85,9 @@ export async function readPages(
   }
 }
 
+/** RW9 F1: a folder's read says which version of the file each page is of. */
+const versionOf = (page: FilesReadOutput): string | undefined => (page as { version?: string }).version;
+
 /** The range asked, in pages; `changed` when the pages answered different hashes. */
 async function readOnce(readPage: (fields: Record<string, unknown>) => Promise<Result>, pageBytes: number, input: Record<string, unknown>): Promise<Result | 'changed'> {
   const start = typeof input.offset === 'number' ? input.offset : 0;
@@ -102,7 +105,7 @@ async function readOnce(readPage: (fields: Record<string, unknown>) => Promise<R
     if (!read.ok) return read;
     const page = read.value as FilesReadOutput;
     const first = pages[0];
-    if (first !== undefined && (page.hash !== first.hash || page.bytes !== first.bytes || page.encoding !== first.encoding)) return 'changed';
+    if (first !== undefined && (page.hash !== first.hash || page.bytes !== first.bytes || page.encoding !== first.encoding || versionOf(page) !== versionOf(first))) return 'changed';
     pages.push(page);
     at = page.offset + page.length;
     if (!page.truncated || page.length === 0 || at >= start + asked) break;

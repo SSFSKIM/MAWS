@@ -128,8 +128,8 @@ describe('the `folder` feed', () => {
     const { binding, id } = await output(a, 'folder.open', { path: site });
     const other = await output(a, 'folder.open', { path: documents, open: true });
     expect(await feed(a, 'f', binding as string)).toMatchObject({ t: 'subbed', mode: 'snapshot', seq: 0 });
-    expect(await output(a, 'folder.watch', { binding, path: site })).toEqual({ status: 'watching' });
-    expect(await output(a, 'folder.watch', { binding: other.binding, path: documents })).toEqual({ status: 'watching' });
+    expect(await output(a, 'folder.watch', { binding, path: site })).toEqual({ status: 'watching', id });
+    expect(await output(a, 'folder.watch', { binding: other.binding, path: documents })).toEqual({ status: 'watching', id: other.id });
     writeFileSync(join(documents, 'b.txt'), 'b');
     writeFileSync(join(site, 'b.txt'), 'b');
     await waitFor(a, (m) => m.t === 'ev' && m.sub === 'f', 'the change');
