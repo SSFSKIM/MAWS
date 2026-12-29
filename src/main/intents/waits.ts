@@ -28,7 +28,7 @@ export type WordsRead = { is: 'held'; words: WaitingWords } | { is: 'locked' } |
 export type Takes = 'sends' | 'asks' /* it can't show what a send by itself needs */ | 'not-yet' /* it isn't there, or hasn't said on this channel whose the session is */;
 
 export interface Waits {
-  /** What a message for the session would wait under, where one may; null else. */
+  /** What a message for the session would wait under, where one may; null else. After a start that is what the copy here was kept under, until its machine says something. */
   under(to: string): WaitsUnder | null;
   /** Whether the Keychain can be used, as far as it was asked; `prepare` asks. */
   readonly usable: boolean;
@@ -77,7 +77,8 @@ export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): W
       if (at === null) return null;
       const said = stated.last(at.machine, at.session);
       const under = kept.under(at.machine, at.session);
-      return said?.waits === true && under !== null ? { lane: said.lane, ...under } : null;
+      if (said === null) return kept.left(at.machine, at.session);
+      return said.waits && under !== null ? { lane: said.lane, ...under } : null;
     },
     get usable() {
       return usable;

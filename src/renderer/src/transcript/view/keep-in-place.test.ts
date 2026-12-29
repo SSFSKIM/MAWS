@@ -44,7 +44,7 @@ describe('keepInPlace', () => {
     const s = scene();
     Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
     Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
-    keepInPlace(s.scroller, 500, { element: () => s.row, place: 20, frame: s.frame, scrollTo: s.scrollTo });
+    keepInPlace(s.scroller, 500, { element: () => s.row, place: () => 20, frame: s.frame, scrollTo: s.scrollTo });
     s.frames.shift()!(); // the row stands at 300, 280 under its place
     expect(s.scrolls).toEqual([1180]);
     expect(s.row.getBoundingClientRect().top).toBe(20);
@@ -54,6 +54,18 @@ describe('keepInPlace', () => {
     s.frames.shift()!();
     s.frames.shift()!();
     expect(s.scrolls).toEqual([1180, 4800]);
+  });
+
+  it('keeps it at the place as it is by then: a line above the list came', () => {
+    const s = scene();
+    Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
+    let place = 300;
+    keepInPlace(s.scroller, 500, { element: () => s.row, place: () => place, frame: s.frame, scrollTo: s.scrollTo });
+    s.frames.shift()!();
+    place = 269;
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([931]);
   });
 
   it('a frame that runs past its time reads and writes nothing (a frame delayed in a hidden window never snaps back)', () => {

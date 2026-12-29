@@ -6,6 +6,8 @@
 //
 // - A machine that is away says nothing, which changes nothing: what it said last in this run stands, and what is on the
 //   disk of an earlier run stays until it says something. Where it says it can't tell (null), nothing new is kept.
+// - Until it has said anything in this run, the copy of the conversation an earlier run kept speaks for it, to one end: a
+//   message the person has wait may be kept under the copy's mark (`left`). The machine judges the mark before it goes.
 // - Of the sessions something is kept of, their machine is asked whenever a channel to it comes up, and every ASK_EVERY_MS
 //   while it stands, whether or not one is open in a window. `heard` says whether it answered on this channel: what goes
 //   by itself waits for that.
@@ -21,6 +23,8 @@ import { createKeptStore, type Keychain, type KeptAddress, type KeptHeader, type
 
 export type { KeptAddress, KeptHeader, KeptUnder, KeptValue } from './sealed-store';
 
+/** The kind of a conversation's copy (../sessions/saved.ts). */
+export const COPY = 'copy';
 const ASK_EVERY_MS = 15 * 60_000;
 /** Between questions a machine didn't answer. */
 const ASK_AGAIN_MS = [1_000, 5_000, 15_000, 60_000] as const;
@@ -32,6 +36,8 @@ export interface Kept {
   readonly store: KeptStore;
   /** What something of the session is kept under now; null: nothing may be. The Keychain is another question (`store.usable`). */
   under(machine: MachineRef, session: string): KeptUnder | null;
+  /** What the copy an earlier run kept of the session stands under, while its machine has said nothing in this one; null: there is none, or it isn't this person's. */
+  left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | null;
   /** Whether what was kept under `under` may still be there: `unknown`, its machine hasn't said in this run, or can't tell. */
   stands(at: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands;
   /** Whether what was kept under `binding` is of who is signed in here, whatever became of its machine; null while that isn't known. */
@@ -117,7 +123,19 @@ export function createKept(deps: KeptDeps): Kept {
     return standing.yours && standing.mark === mark ? 'yes' : 'no';
   }
 
-  const store = (deps.store ?? createKeptStore)({ dir: deps.dir, ensure: deps.ensure, keychain: deps.keychain, stands, lost: (header) => losses.tell(header), now: deps.now, log });
+  function left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | null {
+    if (said.has(`${machine} ${session}`) || barred(machine, session)) return null;
+    const bound = boundTo(binding, machine);
+    const copy = bound.is === 'bound' ? store.there().find((header) => header.kind === COPY && header.machine === machine && header.session === session && header.binding === bound.binding) : undefined;
+    return copy === undefined ? null : { mark: copy.mark, binding: copy.binding, lane: copy.lane };
+  }
+  function may(header: Pick<KeptHeader, 'kind' | 'machine' | 'session' | 'mark' | 'binding'>): boolean {
+    if (stands(header) === 'yes') return true;
+    const copy = header.kind === COPY ? null : left(header.machine, header.session);
+    return copy !== null && copy.mark === header.mark && copy.binding === header.binding;
+  }
+
+  const store: KeptStore = (deps.store ?? createKeptStore)({ dir: deps.dir, ensure: deps.ensure, keychain: deps.keychain, stands, may, lost: (header) => losses.tell(header), now: deps.now, log });
 
   function look(): void {
     if (stopped) return;
@@ -267,6 +285,7 @@ export function createKept(deps: KeptDeps): Kept {
       const standing = standingNow(machine, session);
       return bound.is === 'bound' && standing?.yours === true && standing.mark !== null && !barred(machine, session) ? { mark: standing.mark, binding: bound.binding } : null;
     },
+    left,
     stands,
     mine(binding) {
       const now = account() === 'out' ? '' : whose({ session: deps.session, account });

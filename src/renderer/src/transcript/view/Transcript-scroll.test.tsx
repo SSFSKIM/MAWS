@@ -90,6 +90,11 @@ async function scene(ios = false, observedMeasurements = ios) {
     extendDOMEnd: (pixels: number) => { overflow = pixels; },
     rowsReachDOMEnd: () => { rowsReach = true; },
     roundDOMEnd: (pixels: number) => { endShortfall = pixels; },
+    lineAbove: (height: number) => act(() => { // a line in the pane above the list, which moves its top
+      scroller.parentElement!.setAttribute('data-pane-top', '');
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, height, 390, 200));
+      for (const { targets, callback, observer } of observers) if (targets.has(scroller)) callback([resizeEntry(scroller, 200)], observer);
+    }),
     reportContentSize: () => act(() => {
       const content = scroller.firstElementChild!;
       for (const { targets, callback, observer } of observers) {
@@ -671,6 +676,46 @@ describe('what the list tells moved it', () => {
   });
 });
 
+// RW5: "X doesn't answer" comes and goes above the list
+describe('a line above the list', () => {
+  it('moves nothing a reader reads as it comes and goes, also just above the end, and starts no follow', async () => {
+    const s = await scene(false, true);
+    s.readerMove(-600);
+    const from = s.scroller.scrollTop;
+    s.lineAbove(31);
+    expect(s.scroller.scrollTop).toBe(from + 31);
+    act(() => { fireEvent.scroll(s.scroller); });
+    s.lineAbove(0);
+    expect(s.scroller.scrollTop).toBe(from);
+    s.readerMove(-600);
+    s.readerMove(1_190); // 10 px above the end
+    const near = s.scroller.scrollTop;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(231);
+    s.roundDOMEnd(31); // the pane is taller by the line, and the browser clamps the offset
+    s.lineAbove(-31);
+    act(() => { fireEvent.scroll(s.scroller); });
+    expect(s.scroller.scrollTop).toBe(near - 31);
+    expect(s.handle.current!.following).toBe(false);
+  });
+
+  it('leaves one who follows at the end', async () => {
+    const s = await scene(false, true);
+    const end = s.scroller.scrollTop;
+    s.lineAbove(31);
+    s.lineAbove(0);
+    expect([s.scroller.scrollTop, s.handle.current!.following]).toEqual([end, true]);
+  });
+
+  it('holds a jump’s row where the reader saw it', async () => {
+    const s = await scene(false, true);
+    act(() => s.handle.current!.scrollToIndex(20, 'start', 20));
+    const from = s.scroller.scrollTop;
+    s.lineAbove(31);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(s.scroller.scrollTop).toBe(from + 31);
+  });
+});
+
 // UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal, in the band under the top inset
 describe('the handle’s reveal', () => {
   const band = (scroller: HTMLElement) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
@@ -836,6 +881,20 @@ describe('the rows a list mounts as it opens', () => {
     expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(-51);
   });
 
+  // RW5: the line above goes in the step in which the session's own transcript takes a copy's place
+  it('at a carried place: the row is where it was on screen though what stood above the list has gone', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    layout();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      return { top: row === null ? 0 : Number.parseFloat(row.style.top) - document.querySelector('[data-transcript-scroller]')!.scrollTop } as DOMRect;
+    });
+    open(rows, { takeCarried: () => ({ following: false, anchor: 'row-100', within: 51, above: 31 }) });
+    for (let i = 0; i < 4; i += 1) act(() => { for (const step of frames.splice(0)) step(); });
+    expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(31 - 51);
+  });
+
   // RW5: a session read anew draws its newest rows first, and the row the reader left is among what comes above them
   it('goes to a carried place once its row comes, unless the reader or a command moved first, and leaves with it while it waits', () => {
     layout();
@@ -958,7 +1017,7 @@ describe('the rows a list mounts as it opens', () => {
     const named = rows.map((row, i) => (i % 2 === 0 ? { ...row, id: `time:row-${i}` } : row)) as Row[];
     const { unmount } = open(named, { estimate: () => ROW, onLeave: leave, takeCarried: () => ({ following: false, anchor: 'time:row-100', within: 20 }) });
     unmount();
-    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-101', within: 20 - 120 });
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-101', within: 20 - 120, above: 0 });
   });
 
   it('a list that lost its rows while the reader had left the end does not open at the end', () => {

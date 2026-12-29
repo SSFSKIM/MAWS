@@ -1904,20 +1904,18 @@ function keptIn(userData: string): { kind: string }[] {
   });
 }
 /** Every frame the main region draws from now on, as its transcript's first row in view and where it stands, each change once; null, no row drawn. */
-async function watchPlace(page: Page): Promise<() => Promise<(string | null)[]>> {
-  await main(page).evaluate((region) => {
-    const seen: (string | null)[] = ((window as unknown as { __places: (string | null)[] }).__places = []);
+async function watchPlace(page: Page, id: string): Promise<() => Promise<(number | null)[]>> {
+  await main(page).evaluate((region, id) => {
+    const seen: (number | null)[] = ((window as unknown as { __places: (number | null)[] }).__places = []);
     const look = () => {
-      const scroller = region.querySelector('[data-transcript-scroller]');
-      const top = scroller?.getBoundingClientRect().top ?? 0;
-      const row = Array.from(scroller?.querySelectorAll<HTMLElement>('[data-row-id]') ?? []).find((r) => r.getBoundingClientRect().bottom > top + 1);
-      const now = row === undefined ? null : `${row.dataset.rowId} ${Math.round(row.getBoundingClientRect().top - top)}`;
+      const row = region.querySelector(`[data-transcript-scroller] [data-row-id="${CSS.escape(id)}"]`);
+      const now = row === null ? null : Math.round(row.getBoundingClientRect().top);
       if (seen.length === 0 || seen.at(-1) !== now) seen.push(now);
       requestAnimationFrame(look);
     };
     look();
-  });
-  return () => page.evaluate(() => (window as unknown as { __places: (string | null)[] }).__places);
+  }, id);
+  return () => page.evaluate(() => (window as unknown as { __places: (number | null)[] }).__places);
 }
 
 /** To the end, as a reader goes there: a scroll no input made is undone while their place is held. */
@@ -1975,22 +1973,33 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       await composerOf(page).click();
     });
 
+    const line = page.locator('[data-intent]');
+    await test.step('a message written there waits for B, which has said nothing in this run', async () => {
+      await expect(main(page).locator('[data-placeholder="Ask a follow-up…"]')).toBeVisible();
+      await page.keyboard.type('And what next?');
+      await page.keyboard.press('Enter');
+      const wait = line.getByRole('button', { name: `Send when ${B_NAME} is back` });
+      await quoting(expect(wait, 'the line and its button').toBeVisible({ timeout: 15_000 }), () => mainSaid(page));
+      await wait.click();
+      await expect(line.getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
+    });
+
     await test.step('B back: its own transcript takes the copy’s place, with no frame without the conversation and the reader’s row where it was', async () => {
       const there = await scrollUp(page);
-      const places = await watchPlace(page);
+      const places = await watchPlace(page, there.id);
       scene.aHub.restore();
       await expect(main(page).getByText(/This is the conversation as of /), `B's own word\n${mainSaid(page)}`).toHaveCount(0, { timeout: 120_000 });
       await page.waitForTimeout(1_500);
       const seen = await places();
       expect(seen, 'never without a row').not.toContain(null);
-      const moved = seen.map((one) => one!.split(' ')).filter(([id, offset]) => id !== there.id || Math.abs(Number(offset) - there.offset) > 2);
-      expect(moved, `every frame has ${there.id} at ${there.offset} px`).toEqual([]);
+      expect(seen.filter((top) => Math.abs(top! - seen[0]!) > 2), `every frame has ${there.id} at ${seen[0]} px of the window, though the line above goes`).toEqual([]);
+      await expect(line.getByRole('status'), 'nothing went by itself').toHaveText(`${B_NAME} is back. Send this now?`, { timeout: 30_000 });
       await toEnd(page);
       await expect(main(page), 'and with it what was left out').toContainText(SAVED_FILE, { timeout: 30_000 });
     });
 
-    await test.step('A’s access removed in the org: the copy is off the disk', async () => {
-      expect(keptIn(aUserData)).toHaveLength(1);
+    await test.step('A’s access removed in the org: the copy and the message are off the disk', async () => {
+      expect(keptIn(aUserData).map(({ kind }) => kind).sort()).toEqual(['copy', 'message']);
       await scene.org.revokeClient();
       await expect.poll(() => keptIn(aUserData), { timeout: 60_000, message: mainSaid(page) }).toEqual([]);
       await expect(main(page).locator('[data-transcript-scroller]')).toHaveCount(0);

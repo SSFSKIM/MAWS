@@ -19,9 +19,9 @@ import type { CommandName, CommandOutput, EventPayload } from '@shared/ipc/schem
 import { SessionEventSchema } from '@shared/graph/events';
 import { SAVED_BYTES, savedAll } from '@shared/sessions/saved';
 import type { MainHandler } from '../ipc/router';
-import type { Kept, KeptHeader, KeptUnder } from '../keep';
+import { COPY, type Kept, type KeptHeader, type KeptUnder } from '../keep';
 
-const KIND = 'copy';
+const KIND = COPY;
 /** The most of them, by how many and by their bytes together; the one written longest ago goes first. */
 export const COPIES = 30;
 export const COPIES_BYTES = 4 * 1024 * 1024;

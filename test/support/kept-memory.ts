@@ -23,7 +23,7 @@ export const memoryStore =
       usable: async () => disk.keychain === 'open',
       async put(address, under, value, still = () => true) {
         await disk.writes;
-        if (disk.keychain !== 'open' || disk.refuses || !still() || deps.stands({ ...address, ...under }) !== 'yes') return false;
+        if (disk.keychain !== 'open' || disk.refuses || !still() || !(deps.may?.({ ...address, ...under }) ?? deps.stands({ ...address, ...under }) === 'yes')) return false;
         disk.files.set(nameOf(address), { header: { v: 1, ...address, ...under, at: deps.now(), bytes: value.byteLength }, value: Buffer.from(value) });
         return true;
       },
@@ -37,6 +37,7 @@ export const memoryStore =
         look();
         return [...disk.files.values()].map(({ header }) => header);
       },
+      there: () => [...disk.files.values()].map(({ header }) => header),
       drop: async (which) => (await disk.gate, remove(which, false)),
       look,
       clear: async () => void remove(() => true, true),
