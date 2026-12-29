@@ -80,7 +80,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
-import { fileKey, fileOfTab, FILES_TOOL_ID, keep, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
+import { fileKey, fileOfTab, FILES_TOOL_ID, keep, machineOfHeld, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
 import { useSetup } from '../../../sessions/store'; // E11
@@ -198,7 +198,7 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
 // UX wave U6b-2 (Decision Log 29): while the tree stands in the file's place or the panel is not on screen, the file is
 // not in view, and a framed file's element is not in the document.
 function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabId: string; appSessionId: AppSessionId; session: SessionRecord | null; held: FilesTabParams | null; visible: boolean; focus: { request: number; of: FilesState } }) {
-  const machine = machineFor(appSessionId);
+  const machine = held ? machineOfHeld(held, appSessionId) : machineFor(appSessionId);
   const key = held ? fileKey(machine, held.file) : null;
   const [tabWidth, measure] = useWidth();
   const [fileColumn, setFileColumn] = useState<HTMLDivElement | null>(null);
@@ -279,7 +279,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
         tabId={tabId}
         visible={visible}
         clicked={chosenFile}
-        tree={(searching) => (loaded ? <SessionTree key={`${appSessionId}\0${offeredPath ?? ''}`} tabId={tabId} appSessionId={appSessionId} session={listed} marked={file} chosen={() => setShown({ file, on: false })} searching={searching} /> : null)}
+        tree={(searching) => (loaded ? <SessionTree key={`${appSessionId}\0${offeredPath ?? ''}`} tabId={tabId} appSessionId={appSessionId} session={listed} marked={machine === machineFor(appSessionId) ? file : null} chosen={() => setShown({ file, on: false })} searching={searching} /> : null)}
       />
     </OfferedFolder>
   );

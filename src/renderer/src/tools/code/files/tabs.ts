@@ -28,16 +28,24 @@ export interface FilesTabParams {
   line: number | null;
   preview?: true;
   agent?: true; // UX wave U6e (decision 19): an open the agent asked for made the tab; its reads say so until the person opens it
+  // RW9 F1: the file's machine, where the session's id doesn't name it: a chat set to another machine before it starts. The
+  // tab keeps it when the chat is set elsewhere since, so it never becomes another machine's file of the same path
+  machine?: MachineRef;
 }
+
+/** The machine of the file a session's tab holds. */
+export const machineOfHeld = (held: Pick<FilesTabParams, 'machine'>, session: AppSessionId | null): MachineRef => held.machine ?? (session === null ? machineFor(null) : machineOf(session));
+/** What a tab's params say of the machine of a file opened for the session now. */
+export const heldMachine = (session: AppSessionId): Pick<FilesTabParams, 'machine'> => (machineFor(session) === machineOf(session) ? {} : { machine: machineFor(session) });
 
 // What a tab of Files holds, read from its stored params: a file whenever they hold one (`paramsHoldFile`: a non-empty
 // string `file`, whatever path it is, so the viewer gives its own answer for it, as in a main tab); null for the tree
 // alone (no params, or params of another shape, build F's `path` among them).
 export function fileOfTab(params: unknown): FilesTabParams | null {
   if (!paramsHoldFile(params)) return null;
-  const { file, line, preview, agent } = params as { file: string; line?: unknown; preview?: unknown; agent?: unknown };
+  const { file, line, preview, agent, machine } = params as { file: string; line?: unknown; preview?: unknown; agent?: unknown; machine?: unknown };
   const at = typeof line === 'number' && Number.isInteger(line) && line >= 1 ? line : null;
-  return { file: normalizeLexically(file), line: at, ...(preview === true ? { preview: true as const } : {}), ...(agent === true ? { agent: true as const } : {}) };
+  return { file: normalizeLexically(file), line: at, ...(preview === true ? { preview: true as const } : {}), ...(agent === true ? { agent: true as const } : {}), ...(typeof machine === 'string' ? { machine: machine as MachineRef } : {}) };
 }
 
 // The id a main tab of the file has (`file:<machine>:<path>`), which is also the viewer's key for the file beside the chat.
@@ -55,7 +63,7 @@ export function heldFiles(state: LayoutState): HeldFile[] {
   return heldTabs(state).flatMap(({ space, tab }): HeldFile[] => {
     if (tab.kind === 'file') return [{ space, tabId: tab.id, key: tab.id, files: null }];
     const files = tab.kind === 'tool' && tab.toolId === FILES_TOOL_ID ? fileOfTab(state.panelParams[tab.id]) : null;
-    return files === null ? [] : [{ space, tabId: tab.id, key: fileKey(machineFor(sessionOfSpace(space)), files.file), files }];
+    return files === null ? [] : [{ space, tabId: tab.id, key: fileKey(machineOfHeld(files, sessionOfSpace(space)), files.file), files }];
   });
 }
 
@@ -90,9 +98,9 @@ export type Placement =
 // a tab).
 export function placeOpen(state: LayoutState, request: OpenRequest): Placement {
   const { appSessionId, path } = request;
-  if (appSessionId === null || placeOfTab(state, appSessionId, fileKey(machineOf(appSessionId), path)) !== null) return { to: 'file' };
+  if (appSessionId === null || placeOfTab(state, appSessionId, fileKey(machineFor(appSessionId), path)) !== null) return { to: 'file' };
   const files = filesTabs(state, appSessionId).map((ref) => ({ ref, held: fileOfTab(state.panelParams[ref.id]) }));
-  const holding = files.find(({ held }) => held?.file === path);
+  const holding = files.find(({ held }) => held?.file === path && machineOfHeld(held, appSessionId) === machineFor(appSessionId));
   if (holding) return { to: 'files', tabId: holding.ref.id, how: request.main && placeOfTab(state, appSessionId, holding.ref.id) === 'side' ? 'move' : 'select' };
   if (request.main) return { to: 'file' };
   const preview = request.apart ? undefined : files.find(({ held }) => held?.preview === true);
@@ -107,7 +115,7 @@ export function placeOpen(state: LayoutState, request: OpenRequest): Placement {
 export function keep(tabId: string): void {
   const held = fileOfTab(useLayout.getState().panelParams[tabId]);
   if (!held?.preview) return;
-  useLayout.getState().setPanelParams(tabId, { file: held.file, line: held.line });
+  useLayout.getState().setPanelParams(tabId, { file: held.file, line: held.line, ...(held.machine !== undefined && { machine: held.machine }) });
 }
 
 // Files in view for the session: its Files tab last in view, else the tree-only tab it has (its own or the pinned one),
@@ -182,7 +190,7 @@ export function connectSideFiles(viewer: SideFilesViewer): () => void {
     viewer.leaveSession(held.key, session, others.map((file) => sessionOfSpace(file.space)).find((id) => id !== null) ?? null);
     if (others.length > 0) return null;
     const line = tab.kind === 'file' ? tab.line : held.files!.line;
-    return toRef({ kind: 'file', path: tab.kind === 'file' ? tab.path : held.files!.file, line, appSessionId: null, machine: machineOf(session) });
+    return toRef({ kind: 'file', path: tab.kind === 'file' ? tab.path : held.files!.file, line, appSessionId: null, machine: tab.kind === 'file' ? tab.machine : machineOfHeld(held.files!, session) });
   });
   return () => {
     connected.delete(settle);
