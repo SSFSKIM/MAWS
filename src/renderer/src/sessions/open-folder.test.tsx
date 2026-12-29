@@ -1,7 +1,7 @@
 // Open folder (RW9 F2, docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md): a folder on one of the
 // person's machines opens in a chat that isn't started, once, and nothing of one machine's folder is another's.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
