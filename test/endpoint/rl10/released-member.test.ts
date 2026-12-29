@@ -257,6 +257,28 @@ describe('a member held early at `restated` (the engine host not answering at st
     }
   });
 
+  it('settles only as the member is placed, though no listing waits for it and `done` was told (RW8)', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      await start(disk, { live: { [ENG]: APP } }).members.member(memberFrame(ENG, { state: 'idle' }));
+      disk.listed.clear(); // a private session: the hub lists it to nobody
+      const { members } = start(disk, { away: true });
+      const settled: Array<string | null> = [];
+      members.onSettled(() => settled.push(members.appSessionId(ENG)));
+      members.welcome();
+      await members.member(memberFrame(ENG)); // held early
+      await members.restated();
+      expect([members.linked(), members.settling(), settled]).toEqual([true, true, []]);
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
+      expect(members.settling()).toBe(false);
+      expect(settled[0]).toBe(APP);
+      expect(new Set(settled)).toEqual(new Set([APP]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a link that ends while a deferred listing is withdrawn is not linked by that withdrawal (MAWS #1098)', async () => {
     vi.useFakeTimers();
     try {

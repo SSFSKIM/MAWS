@@ -1164,6 +1164,7 @@ export class Endpoint implements EndpointModule {
       call: (channel, m, decision) => this.calls.execute(channel, m, decision),
       sub: (channel, m, decision) => this.subscriptions.start(channel, m, decision),
       subRefused: (channel, m, reason) => this.subscriptions.refused(channel, m, reason),
+      subOver: (channel, m) => this.subscriptions.get(channel, m.sub)?.message !== m, // RW8
       actRefused: (channel, m, reason, pastFloor) => (pastFloor === undefined ? this.actions.refused(channel, m, reason) : this.actions.refusedPastFloor(channel, m, reason, pastFloor)), // P5 O7 M5c review 1; the question sheet's C6.1
     });
     const { sub: gatedSub, ...gated } = this.gate.routes();

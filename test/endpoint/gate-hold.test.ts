@@ -18,6 +18,7 @@ function lab() {
   const run: string[] = [];
   const sent: EndpointMessage[] = [];
   const closers: Array<() => void> = [];
+  const over = new Set<string>();
   const state = { settling: true, decision: { ok: false, reason: 'unavailable', settling: true } as Decision, closed: false };
   const gate = new Gate({
     authorize: async (request) => (asked.push(request), state.decision),
@@ -25,7 +26,7 @@ function lab() {
     now: () => Date.now(),
     log: () => {},
   });
-  gate.setExecutors({ call: (_c, m) => void run.push(m.id), sub: (_c, m) => void run.push(m.sub), act: (_c, m) => void run.push(m.action.opId) });
+  gate.setExecutors({ call: (_c, m) => void run.push(m.id), sub: (_c, m) => void run.push(m.sub), subOver: (_c, m) => over.has(m.sub), act: (_c, m) => void run.push(m.action.opId) });
   const channel = {
     key: 'direct:1', member: 'm-1', device: 'd-1', clientClass: 'native-mac', client: endableClientRef('d-1/ch-1'), capabilities: [],
     get closed() { return state.closed; },
@@ -34,9 +35,9 @@ function lab() {
   } as unknown as RemoteChannel;
   const { call, sub, act } = gate.routes();
   return {
-    asked, run, sent, state, waiting: () => settled.size,
+    asked, run, sent, state, over, waiting: () => settled.size,
     call: (id = 'c1') => call(channel, { t: 'call', id, name: 'session.get', input: { appSessionId: 'app-1' } } as CallMessage),
-    sub: () => sub(channel, { t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' } } as SubMessage),
+    sub: (id = 's1') => sub(channel, { t: 'sub', sub: id, session: { lane: 'B', id: 'app-1' } } as SubMessage),
     act: () => act(channel, { t: 'act', action: { opId: 'o1', action: 'session.send', args: {} } } as unknown as ActMessage),
     settle(decision: Decision) {
       Object.assign(state, { settling: false, decision });
@@ -76,6 +77,7 @@ describe('a read asked while the machine can’t tell whose its sessions are', (
     await vi.advanceTimersByTimeAsync(1);
     const refused = [{ t: 'result', id: 'c1', ok: false, error: { code: 'unavailable' } }];
     expect(l.sent).toEqual(refused);
+    expect(l.asked.length, 'and not looked up again for it').toBe(1);
     await l.settle({ ok: true });
     expect([l.run, l.sent, l.waiting()]).toEqual([[], refused, 0]);
   });
@@ -105,6 +107,22 @@ describe('a read asked while the machine can’t tell whose its sessions are', (
     for (let i = 0; i <= HELD_MAX; i++) l.call(`c${i}`);
     await flush();
     expect(l.sent).toEqual([{ t: 'result', id: `c${HELD_MAX}`, ok: false, error: { code: 'unavailable' } }]);
+  });
+
+  it('keeps no place for a subscription left meanwhile, and looks nothing up for it', async () => {
+    const l = lab();
+    for (let i = 0; i < HELD_MAX; i++) l.sub(`left${i}`);
+    await flush();
+    for (let i = 0; i < HELD_MAX; i++) l.over.add(`left${i}`);
+    l.sub('shown');
+    await flush();
+    expect([l.sent, l.waiting()]).toEqual([[], 1]);
+    l.sub('gone');
+    await flush();
+    l.over.add('gone');
+    l.asked.length = 0;
+    await l.settle({ ok: true });
+    expect([l.asked.length, l.run, l.waiting()]).toEqual([1, ['shown'], 0]);
   });
 
   it('is dropped with its channel', async () => {
