@@ -75,12 +75,6 @@ They fail if the other source is missing, and give no latency.
 
 For another build, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean, built MAWS checkout.
 
-## The paired runner
-
-[paired.md](paired.md) describes a runner for two enrolled machines, a Linux host included, with staged profiles and an SSH
-control pipe. Nothing starts it now: the slot command that did went with the baseline it was written for.
-The two-Mac check uses its guards and fixtures ([paired.ts](paired.ts)).
-
 ## Who witnesses what
 
 Every run has its own random 32-lowercase-hex `collection`. Each observer records

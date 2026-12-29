@@ -232,7 +232,7 @@ export class NativeRoute {
     };
   }
 
-  // The paired preload classified the exact ws dial before TLS. No HTTP
+  // The peer's preload picked the exact ws dial before TLS. No HTTP
   // recorder here: relay traffic remains opaque to both ends of this pipe.
   async pairedPipe(path:string, host:string, port:number) {
     let blocked = false;

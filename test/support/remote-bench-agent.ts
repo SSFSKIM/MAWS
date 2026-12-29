@@ -1,6 +1,6 @@
-// Ends a scratch daemon's detached hosts (P5 O7 M7's live bench had it as `stop-hosts`; the RW rig's paired target,
-// test/support/rw/paired-target.ts, runs it): the engine host and the pty host, as their own locks name them, told to exit
-// now through their own sockets under the profile (the hello with the host's token, its answer,
+// Ends a scratch daemon's detached hosts (P5 O7 M7's live bench had it as `stop-hosts`; the two-Mac check's host
+// half, test/support/rw/two-macs-host.ts, runs it): the engine host and the pty host, as their own locks name them, told
+// to exit now through their own sockets under the profile (the hello with the host's token, its answer,
 // `{t: 'exit', when: 'now'}`), each waited for.
 import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';

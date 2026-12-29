@@ -1,7 +1,6 @@
 import { loadavg } from 'node:os';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { readVmPaging } from '../../../test/support/daemon-idle';
-import { completeCadence } from '../../../test/support/rw/actor-load';
 import { loadVerdict } from '../../../test/support/remote-latency';
 import type { NativeRoute } from '../../../test/support/rw/route';
 import { beginTransfers, uploadFile, type Transfer } from '../../../test/support/rw/route-transfer';
@@ -85,13 +84,21 @@ export function beginPressure({ route, ...options }: Options & { route: NativeRo
 
 export class NotQuiet extends Error {}
 
-// One guard per matched batch, after setup. Never turn a missing Mac read
-// into a quiet sample. This is additional to the measured runner's host guard.
-export async function beginLoad(peers?:{quiet():Promise<boolean>;arm():Promise<void>}) {
+// Rule B assumes one sample per nominal 30 s interval from the first. A second of
+// timer jitter is allowed, never a skipped tick, including when the end comes
+// before a long-blocked callback can report the gap.
+function completeCadence(times:readonly number[],finish:number) {
+  const jitter=1000;
+  const elapsed=finish-times[0];
+  return finish>=times.at(-1)! && elapsed<=times.length*QUIET_READ_EVERY_MS+jitter &&
+    times.every((time,i)=>Math.abs(time-times[0]-i*QUIET_READ_EVERY_MS)<=jitter);
+}
+
+// After setup, before the action. Never turn a missing read into a quiet sample.
+export async function beginLoad() {
   if (process.platform !== 'darwin') throw new Error('Mac load observer required');
-  const admission = await quietWait({alsoQuiet:peers?.quiet});
-  if (!admission.quiet) throw new NotQuiet(peers ? 'paired actors did not reach quiet admission' : 'Mac did not reach quiet admission');
-  if (peers) await peers.arm(); // acknowledged before this Mac's first measurement
+  const admission = await quietWait();
+  if (!admission.quiet) throw new NotQuiet('Mac did not reach quiet admission');
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);
   const times = [performance.now()];

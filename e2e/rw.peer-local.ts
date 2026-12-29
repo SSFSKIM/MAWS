@@ -9,11 +9,10 @@ test('X2: local peer delivery with native background',async()=>{
   const entry=peerSlot(randomBytes(16).toString('hex'),'peer/deliver:local',0);
   const stages:string[]=[];
   const [trial]=await runLocalPeer({...entry,
-    hardware(){stages.push('client');},
-    async admit(actors){expect(actors).toBeUndefined();stages.push('ready');},
+    async admit(){stages.push('ready');},
     endLoad(){stages.push('returned');},
   });
-  expect(stages).toEqual(['client','ready','returned']);
+  expect(stages).toEqual(['ready','returned']);
   expect(trial.outcome).toBe('ok');
   expect(trial.violations).toEqual([]);
   expect(trial.sender.result).toBe('answered');
