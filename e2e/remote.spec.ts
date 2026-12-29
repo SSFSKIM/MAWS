@@ -1940,7 +1940,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await linkIs('up');
         terminal = await shownTerminal(page);
         await openSurface(page, 'Browser');
-        await browserPage('error-generic').or(browserPage('forward-failed')).or(browserPage('error-timeout')).or(browserPage('error-refused')).getByRole('button').first().click();
+        await web().locator('[data-browser-page^="error-"], [data-browser-page="forward-failed"]').getByRole('button').first().click();
         await pageSays(`Served from ${folder}`, 'B’s page again');
         never();
         await openSurface(page, 'Terminal');
