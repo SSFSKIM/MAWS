@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MESSAGE_MAX_BYTES, type Action } from 'org-protocol';
+import { ipcError } from '@shared/ipc/errors';
+import { HostCommandError } from '@shared/host/runtime';
 import { KEPT_WITHOUT_ACTION } from '../../src/endpoint/actions';
 import { OFFERS } from '../../src/endpoint/offers';
 import { registerFilesHandlers } from '../../src/services/files/register';
@@ -249,4 +251,16 @@ describe('a checkout read the files service fails', () => {
       dispose();
     }
   });
+});
+
+// RW8: a window asks again for a watch the machine could not take (`unavailable`), but not for one git took too long over
+it('says `timeout` of a git watch its machine ran out of time for, and `unavailable` where no host answered', async () => {
+  const { f, dir, a } = await setup();
+  const refused = async (error: 'timeout' | 'host_unavailable', name: string) => {
+    f.spine.handle(name, () => { throw new HostCommandError(ipcError(error, 'no answer')); });
+    return code(await call(a, name, gitCalls(dir)[name], { session: SESSION }));
+  };
+  expect(await refused('timeout', 'git.watch')).toBe('timeout');
+  expect(await refused('host_unavailable', 'git.watch')).toBe('unavailable');
+  expect(await refused('timeout', 'git.diff')).toBe('unavailable'); // every other read as before
 });

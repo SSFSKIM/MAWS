@@ -764,7 +764,9 @@ export class Calls {
   async #forward(dispatch: EndpointServices['dispatch'], owner: 'engine-host' | 'machine', m: CallMessage): Promise<Result> {
     const response = await dispatch(owner, m.name, m.input === null ? undefined : m.input);
     if (response.ok) return { ok: true, output: response.value ?? null };
-    const code = response.error.code === 'host_unavailable' || response.error.code === 'timeout' ? 'unavailable' : response.error.code;
+    // RW8: a git watch git took too long over says so: one that is `unavailable` is asked again (the window's stores/git.ts)
+    const slow = response.error.code === 'timeout' && m.name !== 'git.watch';
+    const code = response.error.code === 'host_unavailable' || slow ? 'unavailable' : response.error.code;
     const message = response.error.message;
     return { ok: false, code, ...(typeof message === 'string' && message !== '' ? { message: failureMessage(message) } : {}) };
   }

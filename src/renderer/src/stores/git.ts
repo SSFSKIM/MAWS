@@ -220,6 +220,9 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
         }
+        // RW8: asked again while another hold's status stood, and overtaken by a `git.changed`
+        const held = get().entries.get(key)?.status;
+        if (held && !kept.has(key) && result.value.checkedAt < held.checkedAt) return;
         take(key, result.value, true);
         if (result.value.dirty) diffNow(key, w);
       });

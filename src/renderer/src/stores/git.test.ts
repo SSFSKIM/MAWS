@@ -273,6 +273,19 @@ describe('git store', () => {
     expect(fake.invoked('git.watch')).toEqual([{ directory: DIR }, { directory: '/work/other' }, { directory: DIR }]);
   });
 
+  // RW8: two sessions of one folder there, one watch taken and the other still asked again for
+  it('keeps a status told since over the older answer of a watch asked again beside it', async () => {
+    const { fake, store } = setup();
+    const [S1, S2] = ['app-1', 'app-2'].map((id) => `${OTHER_MACHINE}/${id}` as AppSessionId);
+    store.getState().watch(OTHER_MACHINE, DIR, S1);
+    store.getState().watch(OTHER_MACHINE, DIR, S2);
+    await fake.reply('git.watch', status({ dirty: false, files: [] })); // S1's; S2's is still out
+    const next = status({ branch: 'next', dirty: false, files: [], checkedAt: '2026-09-29T10:00:09.000Z' });
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: next, reason: 'head' }, OTHER_MACHINE);
+    await fake.reply('git.watch', status({ dirty: false, files: [], checkedAt: '2026-09-29T10:00:05.000Z' }));
+    expect(store.getState().entries.get(checkoutKey(OTHER_MACHINE, DIR))!.status!.branch).toBe('next');
+  });
+
   // RW8: no link carries another machine's host.status, so a session opened as its MAWS restarted never named its branch
   it('asks for a watch another machine could not take again, each time later, until it is taken or let go; never one that timed out', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
