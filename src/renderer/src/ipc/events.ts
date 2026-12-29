@@ -49,6 +49,7 @@ import { askUntilAnswered } from './until-answered';
 import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
 import { connectOwedEnds } from '../terminal/owed-ends'; // RW9 F5
+import { tellPlaceWork } from '../terminal/before-chat';
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
@@ -665,6 +666,7 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
       },
     }),
     connectOwedEnds(),
+    tellPlaceWork(),
   ];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
   // read for one of its file frames' tokens failed

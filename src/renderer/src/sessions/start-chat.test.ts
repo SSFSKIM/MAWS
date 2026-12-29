@@ -402,7 +402,7 @@ describe('after a quit', () => {
   it('holds on to them while the chat’s store can’t be read', async () => {
     useMachines.setState({ machines: new Map() });
     await load();
-    void fake.fail('session.drafts.get', 'timeout', 'away');
+    void fake.fail('session.drafts.get', 'away', 'timeout');
     await pass(10_000);
     expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
   });

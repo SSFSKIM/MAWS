@@ -2334,6 +2334,16 @@ for (const carrier of ['relay', 'direct'] as const) {
 
       let terminal = '';
       let pid = '';
+      // The shell ended and another started in its tab: ms from the press to its prompt
+      const anew = async () => {
+        await typeInTerminal(page, terminal, 'exit');
+        const ended = tool().getByRole('status', { name: 'terminal status' });
+        await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);
+        const from = Date.now();
+        await ended.getByRole('button', { name: 'New terminal', exact: true }).click();
+        await quoting(expect.poll(async () => (await terminalRows(page, terminal)).join('').trim(), { timeout: 60_000, intervals: [20], message: 'the next shell draws its prompt' }).not.toMatch(/exit|^$/), said);
+        return Date.now() - from;
+      };
       await test.step('the Terminal of a chat set to B says it needs a folder, and starts in the one that is opened', async () => {
         await newChatInNoProject(page);
         await chooseMachine(page, B_NAME);
@@ -2348,11 +2358,14 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect(sheet.getByText(`~/${OF_FOLDER}`, { exact: true })).toBeVisible();
         const from = Date.now();
         await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        await quoting(expect(surface(page, 'files')).toBeVisible({ timeout: 30_000 }), said); // its files come beside the chat, over the terminal's tab
+        await openSurface(page, 'Terminal');
         terminal = await shownTerminal(page);
         await prompted(terminal);
         took.folderShell = Date.now() - from;
         await typeInTerminal(page, terminal, 'pwd');
         await answers(terminal, folder, 'the shell is in the folder');
+        took.folderShellNext = await anew();
         pid = await pidOf(terminal);
         await keep(terminal, 'first');
         await surface(page, 'terminal').locator(`[data-terminal-id="${terminal}"] textarea`).focus();
@@ -2528,6 +2541,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       await test.step('the same tool in the session, for its times', async () => {
         await tool().locator(`[data-terminal-id="${terminal}"] textarea`).focus();
         [took.sessionKeyMedian, took.sessionKeyP95] = (await echoes(terminal)) as [number, number];
+        took.sessionShellNext = await anew();
         console.log(`[rw9-f5] ${carrier}, ms: ${JSON.stringify(took)}`);
       });
     } finally {
@@ -2647,6 +2661,8 @@ async function startScene(carrier: 'relay' | 'direct', made: (bHome: string) => 
     /** What the person wrote to the chat, as B has it. */
     written: async (app: string) => (await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: app, afterSeq: null, limit: null })).events.flatMap((e) => (e.kind === 'user.message' && !e.isReplay ? [JSON.stringify(e.content)] : [])),
     projects: async () => (await b.request<{ projects: { directory: string }[] }>('session.projects.list')).projects.map((p) => p.directory),
+    /** Those somebody registered there, and not the index found by a chat's own transcript. */
+    registered: async () => (await b.request<{ projects: { directory: string; discovered?: boolean }[] }>('session.projects.list')).projects.filter((p) => p.discovered !== true).map((p) => p.directory),
   };
 }
 
@@ -2784,11 +2800,12 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.write(text);
         await page.keyboard.press('Enter');
         await newChatInNoProject(page);
+        await s.write('Another chat.'); // an empty one would be what New chat brings back
         const there = await s.session(1);
         await quoting(expect.poll(() => s.written(there), { timeout: 60_000, message: 'its first message' }).toHaveLength(1), said);
         expect((await s.written(there))[0]).toContain(text);
         expect(await s.directory(there)).toBe(side);
-        expect(await s.projects(), 'the worktree is no project').not.toContain(side);
+        expect(await s.registered(), 'nothing registered: B’s index alone files the chat, as one started there by hand').not.toContain(side);
       });
 
       await test.step('a folder that is no project and isn’t trusted: nothing starts until the person trusts it there, and the words stay', async () => {

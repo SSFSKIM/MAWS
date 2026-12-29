@@ -4,7 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { at } from '../../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { ChatStart } from '@shared/ipc/schema/intent';
+import { addressOf } from '@shared/machine/address';
 import { closeDialog, useDialogs } from '../../sessions/dialogs';
 import { beforeCloseUnstarted } from '../../sessions/setup-actions';
 import { applyStart, startOf, useStarts } from '../../stores/starts';
@@ -68,14 +71,14 @@ it('keeps a chat whose start is under way, and one whose chat came while the que
   const fake = fakeClient({ 'session.intent.discard': () => ({ leftover: null }), 'intent.startOver': () => undefined });
   window.maws = fake.client as unknown as PreloadBridge;
   putIntent(intent({ appSessionId: APP, draft: { doc: docOf([paragraph(textNode('build it'))]), attachments: [], updatedAt: 'v1' } }));
-  const start = { tab: APP, machine: 'm', name: 'mini', message: 'msg', pressedAt: 1, stands: 'going' as const, asking: false, cut: false, session: null, why: null };
+  const start: ChatStart = { tab: APP, machine: OTHER_MACHINE, name: 'mini', message: 'msg', pressedAt: 1, stands: 'going', asking: false, cut: false, session: null, why: null };
   applyStart(start);
   expect(await beforeCloseUnstarted(APP)).toBe('kept');
   expect(useDialogs.getState().open).toBeNull();
 
   applyStart({ ...start, asking: true, cut: true });
   const closing = beforeCloseUnstarted(APP);
-  applyStart({ ...start, cut: true, stands: 'started', session: 'm/app' });
+  applyStart({ ...start, cut: true, stands: 'started', session: addressOf(OTHER_MACHINE, 'app-9' as AppSessionId) });
   const { open } = useDialogs.getState();
   if (open?.kind !== 'confirm') throw new Error('it asks');
   open.answer(true);

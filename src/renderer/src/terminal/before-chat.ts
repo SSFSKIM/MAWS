@@ -19,6 +19,7 @@ import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { becameOf, sayBecame } from '../sessions/became';
+import { registerPlaceWork, type StillRunning } from '../sessions/place-work';
 import type { Holder, StartIn } from './machine';
 import { endThere } from './owed-ends';
 import { terminals } from './registry';
@@ -116,12 +117,12 @@ export function machinesOf(chat: AppSessionId): MachineRef[] {
 /** Whether the chat has a terminal on another machine, running or not. */
 export const hasTerminalsThere = (chat: AppSessionId): boolean => machinesOf(chat).length > 0;
 
-export interface StillRunning {
-  /** Each terminal where anything but its shell runs; `program`: what is in front, where its machine could name it. */
-  running: { program: string | null; machine: string }[];
-  /** The machines that can't be asked now, by name: something may still run there. */
-  unreached: string[];
-}
+/** Its own Terminal tabs beside it. */
+export const tabsThere = (chat: AppSessionId): string[] => {
+  const word = wordOf(chat);
+  const shown = terminals.list().flatMap((info) => (info.chat === word ? [info.label] : []));
+  return [...new Set([...shown, ...tabsUnder(word).map(({ id }) => id)])].filter((id) => !outlivesItsChat(id));
+};
 
 /** What the chat's discard would end on the machines its terminals run on. */
 export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
@@ -136,6 +137,9 @@ export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
     unreached: found.filter(({ ptys }) => ptys === null).map(({ machine }) => machine),
   };
 }
+
+/** What Discard asks about, and what keeps an empty chat from going by itself. */
+export const tellPlaceWork = (): (() => void) => registerPlaceWork({ holds: hasTerminalsThere, tabs: tabsThere, running: runningIn });
 
 /**
  * Ends the chat's terminals, whatever runs in them. `unreached`: the machines that couldn't be told, by name; theirs end when
