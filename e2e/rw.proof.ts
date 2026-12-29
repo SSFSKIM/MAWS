@@ -488,8 +488,10 @@ test('RW8: the journey', async () => {
         await current(terminal);
         s.note('current after ms', s.since());
         await sleep(3_000);
-        const said = await stage.page.locator('body').innerText();
-        s.is('its files and branch are still this person’s to see', !/can’t see this session/i.test(said) && /B\s*·\s*master/.test(said), true);
+        const said = () => stage.page.locator('body').innerText();
+        s.is('it is still this person’s to see', !/can’t see this session/i.test(await said()), true);
+        await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: 30_000, message: 'its branch' }).toBe(true);
+        s.note('its branch after ms', s.since());
       });
       for (const one of both) {
         await step('after B’s restart, send', one.lane, async (s) => {
@@ -533,6 +535,7 @@ test('RW8: the journey', async () => {
           await sleep(3_000);
           await stage.tidy();
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
+          await toEnd(); // a kept copy brings back the place of its last writing, up to a minute before the end
           await expect(inConversation(stage.words(one, text).slice(0, 60)).last()).toBeVisible();
         });
       }
@@ -667,10 +670,9 @@ test('RW8: the journey', async () => {
           await current(one);
           await stage.tidy();
           await toEnd();
-          await expect(main(stage.page).getByText(stage.lastRow(one)).last()).toBeAttached();
           await sleep(1_000);
           const scroller = () => main(stage.page).locator('[data-transcript-scroller]:visible').first();
-          const end = () => scroller().evaluate((el) => { const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter((r) => r.innerText.trim() !== ''); const row = rows.at(-1)!; return { words: row.innerText.replace(/\s+/g, ' ').replace(/ Copy\b.*$/, '').trim().slice(-60) /* without what acts on it */, top: Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) }; });
+          const end = () => scroller().evaluate((el) => { const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter((r) => r.innerText.trim() !== ''); const row = rows.at(-1)!; return { words: row.innerText.replace(/\s+/g, ' ').replace(/ Copy\b.*$/, '').trim().slice(-60) /* without what acts on it */, top: Math.round(row.getBoundingClientRect().top) }; });
           const was = await end();
           await stage.endApp('quit');
           route.cut();

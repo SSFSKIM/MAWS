@@ -50,7 +50,7 @@ export async function watch(page: Page): Promise<void> {
           for (const row of Array.from(scroller.querySelectorAll('[data-row-id]'))) {
             const r = row.getBoundingClientRect();
             if (r.height === 0 || r.bottom <= box.top || r.top >= box.bottom) continue;
-            places.set(row.getAttribute('data-row-id')!, r.top - box.top);
+            places.set(row.getAttribute('data-row-id')!, r.top); // on the window: a line above the list takes its height from the list's top
             tail = textOf(row);
           }
         }
