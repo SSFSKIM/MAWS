@@ -23,7 +23,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError, type IpcError } from '@shared/ipc/errors';
 import type { CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { FILES_READ_MAX_LENGTH, opensExternally, type FilesReadOutput } from '@shared/ipc/schema/files';

@@ -32,7 +32,6 @@
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { MessageChannelMain } from 'electron';
-import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import { toWire } from '@shared/host/json-bytes';
 import { ipcError, type IpcError, type IpcErrorCode } from '@shared/ipc/errors';
