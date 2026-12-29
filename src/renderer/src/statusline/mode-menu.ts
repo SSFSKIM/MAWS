@@ -106,7 +106,8 @@ export function liveModeBinding(
   const mode = status?.permissionMode ?? record.permissionMode;
   const ready = status?.process === 'ready' || !acquires;
   return {
-    value: mode.effective,
+    // the engine reports its mode with its first turn; a session that has had none is in the one it was started in
+    value: mode.effective ?? (mode.refusal === null ? mode.requested : null),
     options: MODE_OPTIONS.map((o) => o.mode),
     disabled: ready ? null : unavailable,
     refusal: mode.refusal,
