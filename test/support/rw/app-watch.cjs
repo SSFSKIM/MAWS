@@ -143,6 +143,8 @@ module.exports = (root,expiry,extra) => {
       // RW5: what a reader missed, or opens on, is told in one, and its content page by page.
       const events = value?.events ?? value?.opening?.events ?? (value?.page ?? value?.recent?.page)?.events;
       if (!Array.isArray(events)) return;
+      // A whole launch opens as one text, with no events beside it.
+      if (!arm.window && value.opening?.text?.includes(arm.anchor.trim())) return record('page',{index:arm.index});
       if (value.historyUnavailable && afterSeq===null && arm.gap && arm.barrier.includes(':local#') &&
         events[0]?.seq>arm.gap.seq) record('miss',{cursor:arm.gap.seq});
       if (arm.window) {
