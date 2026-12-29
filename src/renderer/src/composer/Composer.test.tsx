@@ -1107,6 +1107,27 @@ describe('a New chat tab started on another machine', () => {
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
   });
 
+  // RW9 F1: a folder opened there that is no project of that machine: the person is told what starting adds before it starts
+  it('asks before it starts in an opened folder that is no project there, and starts in one that is', async () => {
+    stubIntent({}, {}, chosen);
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null, label: 'site', folder: { path: '/srv/site', id: 'i', binding: 'f1.x' } };
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
+    await act(() => fake.reply('session.projects.list', { projects: [], revision: 1 }));
+    await waitFor(() => expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'add', tab: A, target } }));
+    expect(invoked('session.spawn')).toEqual([]);
+    expect(editorOf().editor.getText()).toBe('build it');
+    const { open } = useDialogs.getState();
+    if (open?.kind === 'remoteSetup' && open.request.kind === 'add') open.request.then();
+    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
+    await act(() => fake.reply('session.projects.list', { projects: [project(P, 0, { name: 'site', directory: '/srv/site' })], revision: 2 }));
+    await waitFor(() => expect(invoked('session.spawn')).toHaveLength(1));
+    act(() => useDialogs.setState({ open: null }));
+  });
+
   // Board ticket 421 (D11): `session.spawn` carries no set, so a chat that will start on another machine offers no Tools
   it('offers no Tools submenu while another machine is chosen, and offers it again once this one is', async () => {
     stubIntent({}, {}, chosen);

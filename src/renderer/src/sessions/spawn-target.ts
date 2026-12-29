@@ -118,7 +118,9 @@ async function keep(tab: AppSessionId, target: SpawnTarget | null): Promise<void
   if (intent !== undefined && !writing.has(tab) && same(intent.elsewhere, elsewhere)) return;
   const write = (writing.get(tab) ?? 0) + 1;
   writing.set(tab, write);
-  const written = await holdIntentWrite(tab, ipc.invoke('session.intent.patch', { appSessionId: tab, patch: { elsewhere: elsewhere ?? null } })).catch(() => null);
+  const asked = ipc.invoke('session.intent.patch', { appSessionId: tab, patch: { elsewhere: elsewhere ?? null } });
+  // a start on this Mac waits until the intent says this Mac again; one on another machine is given the choice itself
+  const written = await (elsewhere === undefined ? holdIntentWrite(tab, asked) : asked).catch(() => null);
   if (writing.get(tab) !== write) return; // chosen again meanwhile: that write's answer is the one that counts
   writing.delete(tab);
   if (written?.ok === true) useSetup.getState().setIntent(written.value);
