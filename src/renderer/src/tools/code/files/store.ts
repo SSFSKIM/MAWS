@@ -16,9 +16,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
 import { WATCH_GRACE_MS } from '@shared/files/timing';
+import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
-import { filesAt, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
+import { filesAt, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
@@ -45,7 +46,7 @@ export interface FilesStore {
   holders(appSessionId: AppSessionId, path: string): number; // the holds on a directory now (diagnostics and tests)
   holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
   applyChanged(event: FilesChanged): void;
-  forget(of: (appSessionId: AppSessionId) => boolean): void; // RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
+  forget(of: (appSessionId: AppSessionId, machine: MachineRef) => boolean): void; // `machine`: where they were read (RW9 F1). RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
   placeMoved(appSessionId: AppSessionId): void; // RW9 F1: the chat's files are somewhere else now: listed and watched there, by whoever draws them
   reset(): void; // tests: forget every listing and hold without unwatching
 }
@@ -273,7 +274,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         for (const key of [...get().listings.keys()]) {
           const cut = key.indexOf('\n');
           const [appSessionId, path] = [key.slice(0, cut) as AppSessionId, key.slice(cut + 1)];
-          if (!of(appSessionId)) continue;
+          if (!of(appSessionId, watched.get(key)?.files.place.machine ?? placeOf(appSessionId).machine)) continue;
           inflight.delete(key); // a listing on its way lands nowhere
           if (!watched.has(key) && !kept.has(key) && path !== '') {
             drop(key);

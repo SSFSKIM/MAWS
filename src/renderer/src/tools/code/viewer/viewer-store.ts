@@ -94,7 +94,7 @@ import type { IpcErrorCode } from '@shared/ipc/errors';
 import { FILES_MOVED, FILES_READ_DEFAULT_LENGTH, FILES_READ_MAX_LENGTH, type FilesChanged, type FilesReadOutput } from '@shared/ipc/schema/files';
 import { failureWords, refusalWords, type RemoteStanding } from '@shared/ipc/remote-unavailable';
 import { ipc } from '../../../ipc/client';
-import { filesAt, folderIssue, placeOf, savesInFolders, type Place } from '../../../ipc/place'; // RW9 F1
+import { filesAt, folderIssue, placeOf, savesInFolders, usePlace, type Place } from '../../../ipc/place'; // RW9 F1
 import { isUnsure, untilKnown } from '../../../lane-b/late-outcome';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
@@ -267,7 +267,7 @@ export interface ViewerStore {
   leaveSession(tabId: string, from: AppSessionId, to: AppSessionId | null): void;
   // RW4: access to these sessions was taken away, as `words` say: what was read of their files goes, but the document of one
   // with unsaved edits, which is the person's, unless `edits` says that they go too
-  forget(of: (appSessionId: AppSessionId) => boolean, words: string, edits?: boolean): void;
+  forget(of: (appSessionId: AppSessionId, machine: MachineRef | null) => boolean, words: string, edits?: boolean): void; // `machine`: the file's own (RW9 F1)
   placeMoved(appSessionId: AppSessionId): void; // RW9 F1: the chat's files are somewhere else now: its files there are read again
   setSaveError(tabId: string, message: string | null): void;
   saveAll(): Promise<UnsavedFailure[]>; // M5: every dirty tab saved at once; the ones not clean afterwards
@@ -354,10 +354,9 @@ export const isEditable = (file: Pick<ViewerEntry, 'kind' | 'complete' | 'encodi
 // and the real path it read for a file outside the folders (`real`).
 type Admission = Pick<ViewerEntry, 'named' | 'locked'> & { real: string | null };
 // RW9 F3: a file of a machine the chat is set to before it starts: saved there where that machine's MAWS does (unsaid while
-// its link is down, when the save itself says so); one of another machine than the chat is set to now is not.
-const beforeChat = (entry: Pick<ViewerEntry, 'appSessionId' | 'tabId'>): boolean => {
+// its link is down, when the save itself says so).
+const beforeChat = (entry: Pick<ViewerEntry, 'appSessionId'>): boolean => {
   if (entry.appSessionId === null) return false;
-  if (strayed(entry) !== null) return true;
   const place = placeOf(entry.appSessionId);
   return place.at !== 'session' && savesInFolders(place.machine) === false;
 };
@@ -369,9 +368,10 @@ const admissionOf = (read: FilesReadOutput): Admission => ({
 // Whether the admission and the pin let a text the editor takes be edited: not mounted read-only, not locked, and outside
 // the folders only with the real path pinned (a daemon of the parent pin answers `named` with no `outside`: W6).
 // U6f (§E, W1, R9): nor, on another machine, while the standing has a sentence for the save there.
-// RW9 F1: nor before the chat starts where the machine it is set to can't save yet (`beforeChat`).
+// RW9 F1: nor before the chat starts where the machine it is set to can't save yet (`beforeChat`). A file of a machine the
+// chat is not set to now is none of the chat's to save.
 const admits = (entry: Pick<ViewerEntry, 'readOnly' | 'locked' | 'named' | 'pin' | 'appSessionId' | 'tabId'>): boolean =>
-  !entry.readOnly && !beforeChat(entry) && entry.locked === null && (!entry.named || entry.pin !== null) && (entry.pin === null || elsewhereWords(entry) === null);
+  !entry.readOnly && !beforeChat(entry) && strayed(entry) === null && entry.locked === null && (!entry.named || entry.pin !== null) && (entry.pin === null || elsewhereWords(entry) === null);
 
 /**
  * UX wave U6f (§E; decision 12's third column, W1, R9): why an outside file of a session that takes the remote route
@@ -404,7 +404,7 @@ function refusedSaveThere(entry: Pick<ViewerEntry, 'appSessionId' | 'locked' | '
 export type ReadOnlyReason = 'before-chat' | 'maws' | 'elsewhere' | 'added' | 'result' | 'linked' | 'outside' | 'head' | 'encoding' | 'loading';
 export function readOnlyReason(entry: ViewerEntry, standing?: RemoteStanding | null): ReadOnlyReason | null {
   if (entry.locked === 'maws') return 'maws';
-  if (beforeChat(entry)) return 'before-chat'; // RW9 F1
+  if (beforeChat(entry) || strayed(entry) !== null) return 'before-chat'; // RW9 F1
   if (elsewhereWords(entry, standing) !== null) return 'elsewhere';
   if (entry.locked !== null) return entry.locked;
   if (entry.named && entry.pin === null) return 'outside';
@@ -416,12 +416,16 @@ export function readOnlyReason(entry: ViewerEntry, standing?: RemoteStanding | n
   return 'loading';
 }
 
-/** Why a file is not saved before its chat starts on another machine (RW9 F1). */
+/** Why a file is not saved before its chat starts on another machine, or once the chat is set to another than the file's (RW9 F1). */
 export function beforeChatWords(entry: Pick<ViewerEntry, 'appSessionId' | 'tabId'>): string {
-  const stray = strayed(entry);
-  if (stray !== null) return stray;
   const place = placeOf(entry.appSessionId);
-  return place.at === 'session' ? '' : BEFORE_CHAT.save(place.name);
+  return strayed(entry) ?? (place.at === 'session' ? '' : BEFORE_CHAT.save(place.name));
+}
+
+/** Why nothing is done with a shown file through its chat (opened in an app, its link followed): the chat's session isn't on the file's machine, or there is none yet. null: it is. */
+export function useActRefusal({ appSessionId, tabId }: Pick<ViewerEntry, 'appSessionId' | 'tabId'>): string | null {
+  const place = usePlace(appSessionId);
+  return strayed({ appSessionId, tabId }) ?? (place.at === 'session' ? null : BEFORE_CHAT.act(place.name));
 }
 
 /** The reason's sentence, as the editor's title and the "Read-only" panel say it; null with no reason. */
@@ -454,12 +458,12 @@ async function settled<N extends 'files.read' | 'files.write' | 'files.writeOuts
 
 // RW9 F1: a tab holds a file of one machine (its key names it), and its chat may be set to another one since, or to none:
 // nothing is read for it then, since the same path there is another file. null: the file is where the chat's files are.
-function strayed(entry: Pick<ViewerEntry, 'appSessionId' | 'tabId'>): string | null {
+export function strayed(entry: Pick<ViewerEntry, 'appSessionId' | 'tabId'>): string | null {
   if (entry.appSessionId === null) return null;
   const { machine } = placeOf(entry.appSessionId);
   const of = machineOfFileKey(entry.tabId);
   if (of === null || of === machine) return null;
-  const named = (ref: MachineRef) => machineName(useMachines.getState().machines, ref, ipc.localMachine);
+  const named = (ref: MachineRef) => (ref === ipc.localMachine ? 'this Mac' : machineName(useMachines.getState().machines, ref, ipc.localMachine));
   return BEFORE_CHAT.elsewhereNow(named(of), named(machine));
 }
 
@@ -1536,7 +1540,7 @@ export function createViewerStore(client: MawsBridge) {
         // U6f (W1, R9; decision 14, B9): one whose standing has a sentence for the save on its machine sends nothing, and
         // says the refusal, once
         // RW9 F3: nor one of another machine than the chat's files are on now, whatever its tab came to stand beside
-        const refused = strayed(entry) ?? refusedSaveThere(entry);
+        const refused = strayed(entry) !== null || beforeChat(entry) ? beforeChatWords(entry) : refusedSaveThere(entry);
         if (refused !== null) {
           patch(tabId, { saveError: refused, saveSaid: true });
           return 'error';
@@ -1654,9 +1658,14 @@ export function createViewerStore(client: MawsBridge) {
         for (const entry of [...get().entries.values()]) {
           if (entry.appSessionId !== appSessionId) continue;
           const { tabId } = entry;
+          supersede(tabId); // what was asked where the chat was lands nowhere
           const editable = editableWith(entry, entry.pin);
-          if (editable !== entry.editable) patch(tabId, { editable });
-          if (strayed(entry) !== null) continue;
+          if (editable !== entry.editable || entry.loadingMore) patch(tabId, { editable, loadingMore: false });
+          if (strayed(entry) !== null) {
+            // what was read of it stays, read-only; one not read whole says where the file is instead
+            if (entry.status === 'loading' || (entry.status === 'ready' && !entry.complete && entry.kind !== 'head')) void load(tabId, 'open');
+            continue;
+          }
           if (!showing(tabId)) stale.set(tabId, 'event');
           else if (!waitingOnWatch(tabId)) void readAgain(tabId, get().entries.get(tabId)!, 'event');
         }
@@ -1664,11 +1673,12 @@ export function createViewerStore(client: MawsBridge) {
 
       forget(of, words, edits = false) {
         for (const entry of [...get().entries.values()]) {
-          if (entry.appSessionId === null || !of(entry.appSessionId)) continue;
+          if (entry.appSessionId === null || !of(entry.appSessionId, machineOfFileKey(entry.tabId))) continue;
           supersede(entry.tabId); // a read on its way lands nowhere
           if (edits) patch(entry.tabId, { dirty: false, theirs: null, saveError: null });
           if (edits || !unsaved(entry)) {
             views.delete(entry.tabId); // the editor's own copy
+            unsure.delete(entry.tabId);
             incarnations.set(entry.tabId, ++lastIncarnation); // and one that waits for its folder's watch is not sent
           }
           fail(entry.tabId, { code: 'host_unavailable', message: words, issues: { refusal: 'removed' } }, 'open');

@@ -67,7 +67,7 @@ import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
 import { useTabOnScreen } from './place';
-import { useDocument, beforeChatWords, elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
+import { beforeChatWords, elsewhereWords, readOnlyReason, useActRefusal, useDocument, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
 import { Tip } from '../../../ui/tip';
@@ -208,6 +208,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
   // UX wave U6f (§E): a session that takes the remote route, and its machine's standing as it moves (W1, R9)
   const remote = useTakesRemoteRoute(tab.appSessionId ?? ('' as AppSessionId));
   const standing = useRemoteStanding(tab.appSessionId ?? ('' as AppSessionId));
+  const refused = useActRefusal({ appSessionId: tab.appSessionId, tabId: tab.id }); // RW9 F1
   if (tab.appSessionId === null) return <HomeFile tab={tab} start={start} end={end} host={host} inView={inView} />;
   const { appSessionId } = tab;
   const lead = (entry: ViewerEntry | null) => {
@@ -238,7 +239,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
       controls={(entry) => (
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
-          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(entry.tabId)} outside={entry.named} />
+          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(entry.tabId)} outside={entry.named} refused={refused} />
           {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
           {entry.status === 'ready' && entry.complete && entry.encoding === 'utf8' && !entry.removed && entry.theirs?.view !== 'merge' &&
             (entry.kind === 'code' || entry.kind === 'markdown' || hasSource(entry)) && <CopyFileContents entry={entry} />}
@@ -523,7 +524,6 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
   const artifactMachine = artifact?.machine;
   useEffect(
     () => useViewer.getState().mount(tabId, { appSessionId, path, line, readOnly, agent, ...(artifactId !== undefined && revision !== undefined && artifactMachine !== undefined && { artifact: { artifactId, revision, machine: artifactMachine } }) }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `doc`: mounted again on the document it became
     [doc, tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
   );
   // perf-under-load M7 (board 951): a body kept mounted out of view, under a page or in a hidden window gives its folder's
@@ -649,6 +649,7 @@ function Notices({ entry }: { entry: ViewerEntry }) {
 }
 
 function Controls({ entry, wrap, zoom }: { entry: ViewerEntry; wrap: boolean; zoom: MediaZoom }) {
+  const refused = useActRefusal(entry); // RW9 F1
   if (entry.status !== 'ready') return null;
   const { tabId } = entry;
   const more = entry.kind === 'head' && entry.loaded < Math.min(CODE_CAP, entry.bytes);
@@ -660,7 +661,7 @@ function Controls({ entry, wrap, zoom }: { entry: ViewerEntry; wrap: boolean; zo
           {VIEWER_COPY.loadMore}
         </button>
       ) : null}
-      {(entry.kind === 'head' || barOpens(entry)) && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} /> : null}
+      {(entry.kind === 'head' || barOpens(entry)) && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} refused={refused} /> : null}
       {hasSource(entry) ? (
         <button type="button" className={toggle} aria-pressed={entry.sourceView} onClick={() => useViewer.getState().toggleSource(tabId)}>
           {entry.sourceView ? VIEWER_COPY.rendered : VIEWER_COPY.source}

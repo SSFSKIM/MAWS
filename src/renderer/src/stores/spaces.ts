@@ -16,8 +16,8 @@ import { HOME, RECENT_MAX, sessionOfSpace, spaceKeyOf, toMain, toSide, type Spac
 import {
   EMPTY_STRIP, LAYOUT_DEFAULTS, tabId as idOf, type ClosedTab, type LayoutRegions, type MainTabRef, type PanelTabRef, type PanelWidths, type Strip, type TabRef, type TabTarget,
 } from '@shared/ipc/schema/layout';
-import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { machineOf } from '@shared/machine/address';
 import { groupOf, sideGroups, surfaceRefs, surfaceScope, surfaceTabs, valuesOf, type ScopeValues, type SideGroup, type SideGroupName, type SideGroups } from '../panel/surface-model';
 import * as model from './layout-model';
 import { groupsAfterMove, liveGroups, placedBelow, renamedIn, repairedScopes, sameRefs, scopePatch, withStacks } from './side-scopes';
@@ -548,7 +548,7 @@ export const retargetedAll = <S extends Held>(state: S, id: string, target: TabT
  * asked of the files alone.
  */
 export function handedOver<S extends Held>(state: S, from: AppSessionId, to: AppSessionId, keep: (tab: TabRef) => TabRef | null = () => null): S {
-  let next = machineOf(from) === machineOf(to) ? state : withOwnFiles(state, from, machineOf(to), keep);
+  let next = machineOf(from) === machineOf(to) ? state : withFilesThere(withOwnFiles(state, from, machineOf(to), keep), from, to);
   for (const key of spaceKeys(next)) {
     next = retargeted(next, key, chatId(from), { kind: 'session', appSessionId: to });
     if (stripOfSpace(next, key)?.closedTabs.some(({ tab }) => tab.id === chatId(from))) {
@@ -577,16 +577,43 @@ export function handedOver<S extends Held>(state: S, from: AppSessionId, to: App
   });
 }
 
+// RW9 F1: the files a space shows of the machine its chat has started on, which was set to that machine before (`machine` in a
+// tool's params): they are the session's now, in their tabs. Its id names their machine, so a tool's params no longer do.
+function withFilesThere<S extends Held>(state: S, from: AppSessionId, to: AppSessionId): S {
+  const machine = machineOf(to);
+  const its = (tab: TabRef): TabRef => (tab.kind === 'file' && tab.appSessionId === from && tab.machine === machine ? { ...tab, appSessionId: to } : tab);
+  const there = (params: unknown): boolean => model.paramsHoldFile(params) && (params as { machine?: unknown }).machine === machine;
+  const unnamed = (params: unknown) => {
+    const { machine: _machine, ...held } = params as { machine?: unknown };
+    void _machine;
+    return held;
+  };
+  const panelParams = { ...state.panelParams };
+  let next = state;
+  for (const { space, place, tab } of heldTabs(state)) {
+    if (space === from && tab.kind === 'tool' && !tab.pinned && there(panelParams[tab.id])) panelParams[tab.id] = unnamed(panelParams[tab.id]);
+    const own = its(tab);
+    if (own === tab || own.kind !== 'file') continue;
+    next = place === 'main' ? writeMain(next, space, (main) => model.openTab(main, own, { activate: false })) : withSideTab(next, space, own);
+  }
+  // a closed one that names no machine was of the chat's own, which its space's id says no more
+  const closed = (params: unknown): unknown => (there(params) ? unnamed(params) : model.paramsHoldFile(params) && (params as { machine?: unknown }).machine === undefined ? { ...(params as object), machine: machineOf(from) } : params);
+  for (const key of spaceKeys(next)) {
+    if (!stripOfSpace(next, key)?.closedTabs.some(({ tab, params }) => its(tab) !== tab || (key === from && closed(params) !== params))) continue;
+    next = writeMain(next, key, (main) => ({ ...main, closedTabs: main.closedTabs.map((entry) => ({ ...entry, tab: its(entry.tab), ...(key === from && closed(entry.params) !== entry.params && { params: closed(entry.params) }) })) }));
+  }
+  return { ...next, panelParams };
+}
+
 // The files a space shows, before it becomes another machine's session's. A tool's tab that holds one reads it on its space's
 // machine, so it becomes a tab of the file itself, which names its machine; and one with unsaved edits is what `keep`, which
-// answers for the session going, makes of it. RW9 F3: the file's machine is the tab's own word where it has one, since a chat
-// set to `to` before it started shows files of that machine: those are the new session's as they stand, edits and all.
+// answers for the session going, makes of it. Those of the machine it goes to (`to`) stand.
 function withOwnFiles<S extends Held>(state: S, session: AppSessionId, to: MachineRef, keep: (tab: TabRef) => TabRef | null): S {
   return heldTabs(state).reduce<S>((next, { space, place, tab }) => {
     const params = tab.kind === 'tool' && !tab.pinned ? state.panelParams[tab.id] : undefined;
     if (space !== session || (tab.kind !== 'file' && !model.paramsHoldFile(params))) return next;
-    const machine = tab.kind === 'file' ? tab.machine : (model.machineOfParams(params) ?? machineOf(session));
-    if (machine === to) return next;
+    const machine = tab.kind === 'file' ? tab.machine : ((params as { machine?: MachineRef }).machine ?? machineOf(session));
+    if (machine === to) return next; // `withFilesThere`'s
     const kept = keep(tab);
     if (tab.kind === 'file') {
       if (kept?.kind !== 'file') return next;
