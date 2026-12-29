@@ -68,7 +68,7 @@ import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-sce
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
-import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
+import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
@@ -1807,8 +1807,7 @@ for (const direct of [false, true]) {
       const chatsThere = async () => (await invoke<{ intents: HeldChat[] }>(page, 'session.intent.list', undefined)).intents.filter((i) => i.elsewhere != null);
       const row = () => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^atlas on ${CB_NAME}`) });
       const away = async () => { // somewhere else in the app, with no chat made for it
-        await sidebarOf(page).getByRole('button', { name: 'Fleet', exact: true }).click();
-        await expect(page.getByRole('heading', { level: 1, name: 'Fleet', exact: true })).toBeVisible();
+        await openAppDestination(page, 'Customize');
       };
       const openMenu = async (project: string, item: string) => {
         await showProjectList(page);

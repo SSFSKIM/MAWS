@@ -222,7 +222,7 @@ describe('answers out of their time', () => {
     await settle();
     act(() => sayFolder(CHAT, elsewhereFor(CHAT)!, { at: 'refused', reason: 'gone' }));
     main = installFakeMain(() => ok({ status: 'open', binding: 'f1.one', id: 'id-one', path: '/r/atlas', name: 'atlas', repository: null, tools: true }));
-    act(() => useLayout.getState().openDestination({ kind: 'fleet' }));
+    act(() => useLayout.getState().openDestination({ kind: 'customize', view: 'mine', show: 'all' }));
     await settle();
     expect(asked()).toEqual([]);
     act(() => useLayout.getState().goTo(CHAT));
