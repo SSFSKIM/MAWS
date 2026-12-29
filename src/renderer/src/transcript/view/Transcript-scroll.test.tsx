@@ -4,7 +4,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
-import { RETURN_MS, type TranscriptScroll } from './scroll-carry';
+import { RETURN_MS, type MountedList, type TranscriptScroll } from './scroll-carry';
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
@@ -861,6 +861,28 @@ describe('the rows a list mounts as it opens', () => {
     third.draw(rows);
     expect(mounted()).toContain(199);
     expect(returning.mock.calls).toEqual([[true], [false], [true], [false]]);
+  });
+
+  // RW5: where a list opened before anyone knew the place an earlier run of the app left
+  it('goes to a place brought after it opened, and says where its reader is, until they moved', () => {
+    layout();
+    let list!: MountedList;
+    const { draw } = open(rows, { asMounted: (made) => ((list = made), () => {}) });
+    expect([list.opened(), list.now()?.following]).toEqual([true, true]);
+    act(() => list.bring({ following: false, anchor: 'row-100', within: 7 }));
+    draw(rows);
+    fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!);
+    expect(mounted()).toContain(100);
+    expect([list.opened(), list.now()]).toMatchObject([false, { following: false, anchor: 'row-100' }]);
+  });
+
+  it('is not open to a place brought later once its reader or a command has moved it, also back to its end', () => {
+    layout();
+    const handle = createRef<TranscriptListHandle>();
+    let list!: MountedList;
+    open(rows, { handle, asMounted: (made) => ((list = made), () => {}) });
+    act(() => handle.current!.scrollToEnd());
+    expect([handle.current!.following, list.opened()]).toEqual([true, false]);
   });
 
   it('goes back to the reader’s row where the session was read again without it, but not once its time is over', () => {

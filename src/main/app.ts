@@ -8,7 +8,7 @@ import { COMMAND_BUDGETS_MS } from '../services/command-budgets';
 import type { AppSessionId } from '@shared/graph/ids';
 import { runFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
-import type { OrgRows } from '@shared/ipc/schema/org';
+import type { OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's register reads each name's owner
 import { statSync } from 'node:fs'; // E11 F2b: the bundle on disk
 import { join } from 'node:path';
@@ -119,6 +119,7 @@ import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
 import { createKeptSessions } from './sessions/kept'; // RW5
+import { createSavedCopies } from './sessions/saved'; // RW5
 import { createStatedSessions } from './sessions/stated';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
 import { createOnScreen, type WindowFocus } from './sessions/on-screen'; // perf-under-load M12, M14
@@ -527,18 +528,19 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const recordAct = recordActs(() => intents);
   const stated = createStatedSessions({ remote: (ref) => machines.remote(ref), log: (line) => console.log(`[lane-b] ${line}`) }); // RW6: what each machine states of a session
   // RW5: what is kept of other machines' sessions no window has open, app and terminal alike, in one bound (src/main/sessions/kept.ts)
-  let rowsNow: () => readonly { machine: MachineRef; session: string; owners: string[] }[] = () => []; // the org rows', made below
-  const kept = createKeptSessions({
-    remote: (ref) => machines.remote(ref),
-    lists() {
-      const rows = new Map<string, { machine: MachineRef; owners: string[] }[]>();
-      for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
-      return {
-        ownerOf: (machine, session) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
-        movedFrom: (machine, session) => rows.get(session)?.every((row) => row.machine !== machine) === true,
-      };
-    },
-  });
+  let rowsNow: () => readonly Pick<RemoteRow, 'machine' | 'session' | 'owners' | 'mine' | 'audience'>[] = () => []; // the org rows', made below
+  let rowsSettled: () => Promise<void> = () => Promise.resolve();
+  const listsNow = () => {
+    const rows = new Map<string, ReturnType<typeof rowsNow>[number][]>();
+    for (const row of rowsNow()) rows.set(row.session, [...(rows.get(row.session) ?? []), row]);
+    return {
+      ownerOf: (machine: MachineRef, session: string) => rows.get(session)?.find((row) => row.machine === machine)?.owners.toSorted().join(' '),
+      movedFrom: (machine: MachineRef, session: string) => rows.get(session)?.every((row) => row.machine !== machine) === true,
+      // somebody else's, of others too, or private, which says whom it reaches
+      notAlone: (machine: MachineRef, session: string) => rows.get(session)?.some((row) => row.machine === machine && (!row.mine || row.owners.length !== 1 || row.audience !== undefined)) === true,
+    };
+  };
+  const kept = createKeptSessions({ remote: (ref) => machines.remote(ref), lists: listsNow });
   const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, kept, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
@@ -785,7 +787,23 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     now: () => Date.now(),
     log: keptLog,
   });
-  shutdown.add('kept', () => keptHere.stop());
+  // RW5: the copies of recent conversations there (src/main/sessions/saved.ts); what waits to be written is, at a quit
+  const savedCopies = createSavedCopies({
+    kept: keptHere,
+    local,
+    lists: listsNow,
+    listed: () => rowsSettled(),
+    heardAt: (machine) => machines.remote(machine)?.heardAt?.() ?? null,
+    remembered(machine, session) {
+      const link = machines.remote(machine);
+      return link !== null && (['A', 'B'] as const).some((lane) => kept.of(lane).look(link, session) !== null);
+    },
+    register: registerMainHandler,
+    emit: (name, payload) => void emit(name, payload),
+    now: () => Date.now(),
+    log: keptLog,
+  });
+  shutdown.add('kept', () => savedCopies.stop().finally(() => keptHere.stop()));
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
   const intents = startIntents({
@@ -886,14 +904,19 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       if (!rowsHeld) void emit('org.rows.changed', withStandIns(rows));
       remoteLaneB.refresh(); // P5 O7 M2: a row's lane decides whether its tab is remote lane B's
       registry.refresh(); // the project registry: a project the member sees only through a session
+      savedCopies.refresh(); // RW5: one that moved, or is somebody else's now
       for (const listener of [...rowsListeners]) listener(); // the Peers spec's M1: the reader's held listings moved
     },
     log: (line) => console.log(`[org-rows] ${line}`),
   });
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
   rowsNow = () => remoteRows.rows().rows;
+  rowsSettled = () => remoteRows.settled();
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
-  void remoteRows.loaded.then(() => remoteLaneB.refresh());
+  void remoteRows.loaded.then(() => {
+    remoteLaneB.refresh();
+    savedCopies.refresh(); // RW5
+  });
   registerRowsHandler({ register: registerMainHandler, rows: { rows: () => withStandIns(remoteRows.rows()) } });
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md): the app's one client of the hub's
   // store, for every window: what the person's other Macs sent, read and pressed under this device's key (src/main/store/)

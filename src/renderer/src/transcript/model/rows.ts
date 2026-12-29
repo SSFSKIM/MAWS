@@ -354,7 +354,10 @@ export interface SubagentRef {
   runId?: string;
   // E7 end
 }
-export type SubagentStatus = 'started' | 'working' | 'finished' | 'finished_with_errors' | 'stopped';
+/** Whether rows hold something of the conversation: not only a day, a turn's line, or that history is missing. */
+export const hasConversation = (rows: readonly Row[]): boolean => rows.some(({ kind }) => kind !== 'time' && kind !== 'divider' && kind !== 'gap' && kind !== 'activity');
+
+export type SubagentStatus = 'started' | 'working' | 'finished' | 'finished_with_errors' | 'stopped' | 'unknown'; // unknown (RW5): it worked as the copy the row is drawn from was made
 
 export interface Cell {
   id: CellId;
@@ -388,7 +391,7 @@ export interface Cell {
   away?: true; // it works in the background and no end of it has been heard, whether or not its turn closed
   repaired?: true; // it failed, and a later call of the turn, the same in kind and subject, did not (repair.ts)
   /** RW5: the call or its result is too large to have come whole (cut.ts, a head): the events cut, and how much there is of them. What it did is not said past its head; its opened detail brings the rest. */
-  large?: { events: EventId[]; length: number };
+  large?: { events: EventId[]; length: number; leftOut?: true /* what it was given and gave is not in the copy this is drawn from */; ranThen?: true /* it ran as that copy was made */ };
   /** UX wave U1c: what a grant for this call names; present only on a call auto mode blocked that has a name. */
   blocked?: BlockedCall;
 }

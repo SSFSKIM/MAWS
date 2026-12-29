@@ -3,6 +3,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { currentSet, floatingPane } from '../stores/layout-model';
 import { chatId } from '../stores/spaces';
+import { isSavedShown, useIsSavedShown } from '../lane-b/saved-copy'; // RW5
 import { useSessions, type SessionsState } from '../stores/sessions';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { cardsFitBeside, cardsPlace, isWideColumn, narrowAutomatic, shellGeometry, type CardsPlace } from './shell-geometry';
@@ -50,8 +51,10 @@ export function useShellGeometry() {
 export interface CardColumn { session: AppSessionId | null; sessionTab: boolean; room: number; place: CardsPlace | null; placed: boolean; shown: boolean; roomBeside: boolean }
 // The column speaks of a session that has a record in this window, or of another machine's terminal session that is
 // only listed (it has the column's slots, its running work and its listing's card, and none of the cards a record feeds).
-export const cardsSpeakOf = (sessions: Pick<SessionsState, 'records' | 'listed'>, session: AppSessionId | null): boolean =>
-  session !== null && (sessions.records.has(session) || sessions.listed.get(session)?.lane === 'A');
+// RW5: and of one drawn from the copy this Mac kept of it (`saved`), so that the column is there with the conversation,
+// and not once its machine answers, which would move what the person reads.
+export const cardsSpeakOf = (sessions: Pick<SessionsState, 'records' | 'listed'>, session: AppSessionId | null, saved: boolean): boolean =>
+  session !== null && (sessions.records.has(session) || sessions.listed.get(session)?.lane === 'A' || (saved && sessions.listed.has(session)));
 // The session the cards speak of: the one whose space is shown, as the right side's tabs and icons do, whatever tab of it
 // is in front (the spec's Binding 1). None while another session's conversation is in front in its place, beside which the cards
 // would read as that session's.
@@ -65,7 +68,7 @@ export function cardColumnSession(state: Pick<LayoutState, 'main' | 'shown'>): A
 type CardFacts = { known: boolean; opened: boolean; folded: boolean; pageOpen: boolean };
 function cardFactsNow(state: LayoutState): CardFacts {
   const view = useShellView.getState();
-  return { known: cardsSpeakOf(useSessions.getState(), cardColumnSession(state)), opened: view.cardsOverlay, folded: view.cardsFolded, pageOpen: pageOpen(state) };
+  return { known: cardsSpeakOf(useSessions.getState(), cardColumnSession(state), isSavedShown(cardColumnSession(state))), opened: view.cardsOverlay, folded: view.cardsFolded, pageOpen: pageOpen(state) };
 }
 export function cardColumnNow(state: LayoutState, width: number, facts: CardFacts = cardFactsNow(state)): CardColumn {
   const session = cardColumnSession(state);
@@ -84,7 +87,8 @@ export function useCardColumn(): CardColumn {
   const width = useWindowWidth();
   const state = useLayout();
   const session = cardColumnSession(state);
-  const known = useSessions((s) => cardsSpeakOf(s, session));
+  const saved = useIsSavedShown(session);
+  const known = useSessions((s) => cardsSpeakOf(s, session, saved));
   const opened = useShellView((s) => s.cardsOverlay);
   const folded = useShellView((s) => s.cardsFolded);
   return cardColumnNow(state, width, { known, opened, folded, pageOpen: pageOpen(state) });

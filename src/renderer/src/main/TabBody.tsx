@@ -13,7 +13,7 @@ import { useRemoteTranscriptHold } from '../lane-b/transcript-hold'; // P5 O15 M
 import { useAccessGone } from '../lane-b/access'; // RW4
 import { useRemoteView } from '../lane-b/remote-session'; // RW4
 import { LinesAtFoot, LinesUnder } from '../intents/IntentLines'; // RW6
-import { LinkMiddleWords, LinkStatusLine, useLinkLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
+import { LinkMiddleWords, LinkStatusLine, SavedAgeSaid, usePaneToKeep, useTabLine } from '../lane-b/link-status'; // the UX wave, U9
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
@@ -150,7 +150,7 @@ function TabContent({ tab, scope, paneIndex }: { tab: MainTabRef; scope: EditorH
 // chat this window has read, or as the whole of the tab where it has read none.
 export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind: 'session' }>; paneIndex: PaneIndex }) {
   const inCard = useLayout((s) => cardSession(s) === tab.appSessionId);
-  const line = useLinkLine(tab.appSessionId);
+  const line = useTabLine(tab.appSessionId);
   const view = useRemoteView(tab.appSessionId);
   useRemoteTranscriptHold(tab.appSessionId, line.gone === null);
   const keeps = usePaneToKeep(tab.appSessionId);
@@ -166,7 +166,7 @@ export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind
       {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
       {page && !inCard && <LinesAtFoot appSessionId={tab.appSessionId} />}
-      {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>}
+      {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SavedAgeSaid value><SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} /></SavedAgeSaid>}</div>}
     </div>
   );
 }

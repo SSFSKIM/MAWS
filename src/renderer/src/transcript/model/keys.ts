@@ -4,6 +4,11 @@
 import type { AgentId, ApiMessageId, AppSessionId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { CellId, RowId, TurnId } from './rows';
 
+// The store's key of a saved copy's transcript (RW5; ../../lane-b/saved-copy.ts). It is no session's: a row under it is
+// given nothing of what the session is, has or waits for now. `savedCopyOf` says whose copy it is, for what names it.
+export const savedKeyOf = (appSessionId: AppSessionId): string => `saved:${appSessionId}`;
+export const savedCopyOf = (storeKey: string): AppSessionId | null => (storeKey.startsWith('saved:') ? (storeKey.slice('saved:'.length) as AppSessionId) : null);
+
 const row = (id: string) => id as RowId;
 const cell = (id: string) => id as CellId;
 

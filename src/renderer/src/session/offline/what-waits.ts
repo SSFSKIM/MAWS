@@ -17,6 +17,7 @@ import { isActionable } from '@shared/attention/kinds';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { useWindowWidth } from '../../app/regions';
+import { useSavedCopy } from '../../lane-b/saved-copy'; // RW5
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
@@ -52,6 +53,7 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   const [at, onAt] = useState(false);
   const [chat, setChat] = useState(read); // once it is on screen it stays, whatever leaves the stores
   if (read && !chat) setChat(true);
+  const saved = useSavedCopy(appSessionId) !== null; // RW5: a copy of it is on screen, in which no request is drawn
   const [begun, setBegun] = useState<{ sheets: string; full: boolean } | null>(null);
 
   const keys = [...new Set([...lines(stored), ...lines(begun?.sheets ?? '')])];
@@ -83,7 +85,7 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
     const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!) && !besideHas(sheetOf(item)!)));
     const elsewhere = chat ? 0 : pending.filter((item) => sheetOf(item) !== null && besideHas(sheetOf(item)!)).length;
     const unseen = !chat && saysWaiting && pending.length === 0 && sheets.length === 0;
-    if (sheets.length + tasks.length + others.length + elsewhere > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, elsewhere, tasks, others, unseen };
+    if (sheets.length + tasks.length + others.length + elsewhere > 0 || unseen) waits = { page: !chat && !saved, full: begun?.full ?? (!chat && !saved), offline, sheets, elsewhere, tasks, others, unseen };
   } else if (sheets.length > 0) waits = { page: false, full: begun!.full, offline, sheets, elsewhere: 0, tasks: [], others: [], unseen: false };
   const joined = waits?.sheets.join('\n') ?? '';
   if (waits === null ? begun !== null : begun === null || begun.sheets !== joined) setBegun(waits === null ? null : { sheets: joined, full: waits.full });
