@@ -1068,12 +1068,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   }
 
   // --- the pty host's relay, and its output credit -------------------------------------------------------------------
-  // `app`: the app acknowledges what it reads. A terminal another machine started (`elsewhere`) it may never read, no tab
-  // of it showing it, and no remote viewer holds credit; so until the app attaches to one (kept beside it, for as long as
-  // that app is here) it is acknowledged here, or it would stop at the host's watermark for good.
+  // `app`: the app acknowledges what it reads. A terminal another machine started it may never read, no tab of it showing
+  // it, and no remote viewer holds credit; so until the app attaches to one, it is acknowledged here, or it would stop at
+  // the host's watermark for good.
   let credit: 'daemon' | 'app' = 'daemon';
-  const elsewhere = new Map<string, RelayApp | null>();
-  const creditHere = (ptyId: string) => credit === 'daemon' || elsewhere.get(ptyId) === null;
+  const elsewhere = new Set<string>(); // the live ptys another machine started
+  const appReads = new Map<string, RelayApp>(); // the ptys the app attached to, and which app that was
+  const creditHere = (ptyId: string) => credit === 'daemon' || (elsewhere.has(ptyId) && !appReads.has(ptyId));
   let ptyCheck = 0; // a park check in flight is stale once this moved
   let ptyRequests = 0; // the endpoint's requests to the pty host in flight: no park under them
   const ptyReady = () => hosts.snapshot('pty-host').state === 'ready' && !hosts.parked('pty-host');
@@ -1085,7 +1086,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const listed = await hosts.dispatch('pty-host', 'pty.list', undefined);
     if (!listed.ok || check !== ptyCheck) return;
     const { ptys } = listed.value as { ptys: { ptyId: string; alive: boolean; offset: number }[] };
-    for (const ptyId of elsewhere.keys()) if (!ptys.some((p) => p.alive && p.ptyId === ptyId)) elsewhere.delete(ptyId);
+    for (const ptyId of elsewhere) if (!ptys.some((p) => p.alive && p.ptyId === ptyId)) elsewhere.delete(ptyId);
     for (const pty of ptys.filter((p) => p.alive && creditHere(p.ptyId))) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
     if (credit !== 'daemon' || ptys.some((p) => p.alive) || ptyRelay.attachedApp() || ptyRequests > 0) return;
     log('no app on pty-host.sock and no pty alive: the pty host exits now and parks');
@@ -1100,12 +1101,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     refuseHello: (peer, appPid) => refuseConnectorless('pty-host.sock', peer, appPid), // P5 O4 M4 (D45): no socket for a refused app
     intercept: (request, app) => {
       const { ptyId } = (request.input ?? {}) as { ptyId?: unknown };
-      if (request.name !== 'pty.attach' || typeof ptyId !== 'string' || !elsewhere.has(ptyId)) return null;
-      elsewhere.set(ptyId, app); // before the host's answer: its stream is the app's from there
+      if (request.name !== 'pty.attach' || typeof ptyId !== 'string') return null;
+      appReads.set(ptyId, app); // before the host's answer: its stream is the app's from there
       const answer = hosts.forward('pty-host', { name: request.name, input: request.input, ...(request.client !== undefined && { client: request.client }) });
       void answer.then((result) => {
-        if (result.ok || elsewhere.get(ptyId) !== app) return;
-        elsewhere.set(ptyId, null);
+        if (result.ok || appReads.get(ptyId) !== app) return;
+        appReads.delete(ptyId);
         void settleCredit();
       });
       return answer;
@@ -1127,7 +1128,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ready: () => {},
     departed: () => {
       credit = 'daemon';
-      for (const ptyId of elsewhere.keys()) elsewhere.set(ptyId, null);
+      appReads.clear();
       clientsChanged();
       void settleCredit();
     },
@@ -1205,7 +1206,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (creditHere(payload.ptyId)) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: payload.ptyId, offset: payload.offset + payload.data.byteLength });
     }
     if (message.name === 'pty.exit') {
-      if (typeof payload?.ptyId === 'string') elsewhere.delete(payload.ptyId);
+      if (typeof payload?.ptyId === 'string') {
+        elsewhere.delete(payload.ptyId);
+        appReads.delete(payload.ptyId);
+      }
       if (credit === 'daemon') void settleCredit();
     }
   });
@@ -1726,7 +1730,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       try {
         const answer = await hosts.forward(host, { name, input: sent, ...(client && { client }) });
         const started = ptyName === 'pty.spawn' ? startedPty(answer) : null;
-        if (started !== null && !elsewhere.has(started)) elsewhere.set(started, null);
+        if (started !== null) elsewhere.add(started);
         return answer;
       } finally {
         ptyRequests -= 1;
