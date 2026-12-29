@@ -87,7 +87,7 @@ Both of the owner's Macs send their messages, questions and tasks. The kinds wer
 
 What was compared is which records there are, not their words, whose digests the hub checks. The unread counts on the page itself were not read beside the Macs' own: the one paired browser is the owner's phone.
 
-**A switch in the service's file does not hold.** A packaged app's launch writes that file whole, so opening MAWS on the first Mac dropped the three variables, the kinds said they were off, and its lists were gone from the page for half an hour. Until a build holds the default, the variables stand in the login session's launchd domain, which a launch leaves alone and a reboot clears.
+**A switch in the service's file does not hold.** A packaged app's launch writes that file whole, so opening MAWS on the first Mac dropped the three variables, the kinds said they were off, and its lists were gone from the page for half an hour. Until a build held the default, the variables stood in the login session's launchd domain, which a launch leaves alone and a reboot clears. Since 2026-12-29 both Macs run such a build with none set, and the comparison above, made again, matched.
 
 ## Not verified
 

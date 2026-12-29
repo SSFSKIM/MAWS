@@ -529,6 +529,35 @@ export class RemoteSession {
     return typeof turn?.id === 'string' ? turn.id : null;
   }
 
+  /**
+   * RW8: the turn that `message` opened in `launchId`, once the stream shows it; null at `deadline` (epoch ms), at `stop`,
+   * or as soon as another launch is there or this one ended. A turn names first what opened it: one the message joined
+   * is another's, and so is one the engine opened itself.
+   */
+  turnOfMessage(launchId: string, message: string, deadline: number, now: () => number): Promise<string | null> {
+    const found = (): string | null => {
+      const turn = this.state.status?.turn as { origin?: unknown; userMessageUuids?: unknown } | null | undefined;
+      return turn?.origin === 'human' && Array.isArray(turn.userMessageUuids) && turn.userMessageUuids[0] === message ? this.turnId() : null;
+    };
+    return new Promise((resolve) => {
+      const settle = (turn: string | null) => {
+        clearTimeout(timer);
+        this.#waiters.delete(look);
+        resolve(turn);
+      };
+      const look = () => {
+        // the engine host attaching to the launch again reads `starting` or `initializing` for a moment
+        const here = this.#running && this.state.status?.launchId === launchId && (this.context() !== null || this.launching());
+        if (!here || now() >= deadline) return settle(null); // a busy process's overdue timer lets no late turn in
+        const turn = this.context() === null ? null : found();
+        if (turn !== null) settle(turn);
+      };
+      const timer = setTimeout(() => settle(null), Math.max(0, deadline - now()));
+      this.#waiters.add(look);
+      look();
+    });
+  }
+
   /** Whether a launch is on its way to `ready` (`starting`, `initializing`): an act waits for it rather than resuming. */
   launching(): boolean {
     const process = this.state.status?.process;

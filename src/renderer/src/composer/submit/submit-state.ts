@@ -13,6 +13,7 @@
 // word, its accessible name and its text.
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { QueueEntry, QueuePauseReason } from '@shared/engine/session-state-store';
+import type { MessageUuid } from '@shared/graph/ids';
 import type { Availability } from '@shared/ipc/schema/session'; // P2-A
 import { CHOOSE_PROJECT_FIRST } from '@shared/sessions/intent';
 
@@ -102,6 +103,17 @@ export const STOPPING = 'Stopping…'; // the UX wave, U9 (S-01)
 
 export const isBusy = (status: EngineSessionStatus | null, entries: readonly QueueEntry[]): boolean =>
   (status?.turn ?? null) !== null || entries.some((e) => e.state === 'submitting' || e.state === 'released');
+
+/**
+ * RW8: the message a session is busy with while no turn is open, which a Stop pressed then is for: the first of those
+ * written, by when each was, not by its place in the queue (one sent from the queue keeps its place). Null when a turn is
+ * open, or when what was written before the engine host's restart may never have arrived.
+ */
+export const awaitedMessage = (status: EngineSessionStatus | null, entries: readonly QueueEntry[]): MessageUuid | null => {
+  if ((status?.turn ?? null) !== null) return null;
+  const written = entries.filter((e) => e.state !== 'queued' && e.messageUuid !== null && !e.uncertain);
+  return written.sort((a, b) => (a.submittedAt ?? '').localeCompare(b.submittedAt ?? ''))[0]?.messageUuid ?? null;
+};
 
 // What a Send does when it does not simply send (W10), and what the queue rows' own actions do (W1).
 export const SENDS_AT_NEXT_STEP = 'Sends at the next step';

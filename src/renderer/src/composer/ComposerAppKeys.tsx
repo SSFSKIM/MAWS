@@ -10,6 +10,7 @@
 // store; a chord pressed while its menu is on screen closes it, and none asks for anything while the pane shows no
 // session's composer or a card holds its place.
 import type { MawsBridge } from '@shared/ipc/schema';
+import type { MessageUuid } from '@shared/graph/ids';
 import { ipc } from '../ipc/client';
 import { useKeyChord } from '../keymap/useKeyChord';
 import { chipViewOf, closeChipWidget, closeModeMenu, requestChipWidget, requestModeMenu, useComposerStore } from '../stores/composer';
@@ -17,7 +18,7 @@ import { useQueueStore } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
 import { sessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { conversationWithKeyboard, focusedSession } from '../session/in-view';
-import { isBusy } from './submit/submit-state';
+import { awaitedMessage, isBusy } from './submit/submit-state';
 import { followStop } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 
 export { focusedSession };
@@ -28,14 +29,16 @@ export function stopFocused(client: MawsBridge = ipc): void {
   const controls = sessionControls(appSessionId, client);
   // P5 O9 M5: a session another process runs (lane A) is busy as its holder reports its turn
   const elsewhere = controls?.turn() ?? null;
+  let awaited: MessageUuid | null = null;
   if (elsewhere !== null) {
     if (!elsewhere.running) return;
   } else {
     const status = useSessions.getState().engine.get(appSessionId) ?? null;
     const entries = useQueueStore.getState().bySession.get(appSessionId)?.entries ?? [];
     if (status?.process !== 'ready' || !isBusy(status, entries)) return;
+    awaited = awaitedMessage(status, entries);
   }
-  followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking)); // the UX wave, U9 (S-01): one decision closes it (offline, one out), and a failed one says so
+  followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking, awaited)); // the UX wave, U9 (S-01): one decision closes it (offline, one out), and a failed one says so
 }
 
 export function focusFocused(): void {
