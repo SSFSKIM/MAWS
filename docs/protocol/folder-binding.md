@@ -137,9 +137,15 @@ A tab keeps the machine and the word it was started under, not the chat's presen
 
 `localhost` in a browser tab means one machine, `BrowserTab.machine`: the session's, or the one the unstarted chat is set to when the tab is opened. The tab shows whose it is, keeps it when the chat is set elsewhere, and the person can change it (Browser options, "localhost opens on").
 
-[`main/browser/forwarded.ts`](../../src/main/browser/forwarded.ts) holds this for every request of the tab, whoever began it (a typed address, a link, a redirect, Reload, Back, a restored tab). A page of another machine comes through that machine's forwarded port or is not shown. It never falls back to this Mac's own port under the same number.
+A page of another machine has its real address, `http://localhost:5173/`, so what is written for that machine works: an API on another port that lets `http://localhost:5173` alone read it, a socket, a sign-in that comes back to `localhost`. Three things hold it:
 
-Who may open a port is `remote.forward.open`'s, as before. A page can't open one by itself unless it is that machine's own page or the person has just used it. Every program on this Mac can reach an open port, so what a page loads besides opens none. An outside browser, and the icon main fetches for a page, are given the open port's address or none.
+- **Storage.** The page lives in a storage of its machine's ([`machine-storage.ts`](../../src/main/browser/machine-storage.ts)): cookies and data of B's `localhost:5173` never mix with those of this Mac's, or of C's. It is cleared when the machine leaves, is enrolled anew or the member here changes. The person's own cookies, and their extensions, are not in it.
+- **Way.** That storage reaches loopback addresses through its machine's proxy alone ([`machine-proxy.ts`](../../src/main/browser/machine-proxy.ts)), which carries each connection to B's port. It never falls back to this Mac's own port under the same number. The proxy asks for a secret made anew at each start, and lets through only the ports a tab has open.
+- **Rule.** [`forwarded.ts`](../../src/main/browser/forwarded.ts) decides every request of the tab, whoever began it (a typed address, a link, a redirect, Reload, Back, a restored tab).
+
+Who may open a port is `remote.forward.open`'s, as before. The person opens one by going there; a page of B's own opens up to 16 more for its tab; a page from elsewhere opens none by itself, and the person is asked. A tab that goes from B's page to a site and back changes storage each time and keeps its history. A pop-up that must stay in touch with the page that opened it stays in that page's storage; one that goes from a site to B's page can't, and the tab says so.
+
+A program outside the browser can't use the storage's way: "Open in external browser" gives it a port of this Mac's (`127.0.0.1`), which every program here can then reach.
 
 `browser.tabs.handOver { chat, appSessionId }` gives a chat's tabs to its session as they are; `sessions/remote-spawn.ts` calls it.
 

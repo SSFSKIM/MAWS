@@ -46,7 +46,7 @@ class FakeWebContents extends EventEmitter {
 // A cancellable Electron event.
 const cancellable = <T extends object>(fields: T) => ({ ...fields, preventDefault: vi.fn() });
 
-function harness(options: { historyThrows?: boolean } = {}) {
+function harness(options: { historyThrows?: boolean; storageFor?: (entry: TabEntry, url: string) => string } = {}) {
   const emitted: { name: EventName; payload: unknown }[] = [];
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload });
   let ids = 0;
@@ -58,6 +58,7 @@ function harness(options: { historyThrows?: boolean } = {}) {
       return { webContents } as unknown as WebContentsView;
     },
     resolvePartition: () => DEFAULT_PARTITION,
+    ...(options.storageFor && { storageFor: options.storageFor }),
     newTabId: () => `b_${(++ids).toString(16).padStart(12, '0')}`,
     schedule: () => {},
   });
@@ -315,6 +316,21 @@ describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devt
     h.navigator.navigate(id, 'back');
     expect(heard).toHaveLength(3);
     expect(input.lastHumanAt).toBe(1_000_010);
+  });
+
+  // RW9 F5: Chromium could not take the page into another partition's storage
+  it('Back and Forward to a page of another storage take the tab there, and to one of its own stay the view’s', () => {
+    const h = harness({ storageFor: (_entry, url) => (url.includes('localhost') ? 'persist:maws-machine-b' : DEFAULT_PARTITION) });
+    const id = h.open();
+    const wc = h.wc(id);
+    commit(wc, 'https://a.test/', { back: true, forward: true });
+    const travel = vi.spyOn(h.store, 'travel').mockReturnValue(true);
+    const entries = ['http://localhost:5173/', 'https://a.test/', 'https://b.test/'];
+    Object.assign(wc.navigationHistory, { getActiveIndex: () => 1, getEntryAtIndex: (at: number) => ({ url: entries[at]!, title: '' }) });
+    expect(h.navigator.navigate(id, 'back')).toBe(true);
+    expect([travel.mock.calls, wc.navigationHistory.goBack.mock.calls]).toEqual([[[id, 0]], []]);
+    expect(h.navigator.navigate(id, 'forward')).toBe(true);
+    expect([travel.mock.calls.length, wc.navigationHistory.goForward.mock.calls.length]).toEqual([1, 1]);
   });
 
   it('Stop on an unresponsive page kills its renderer and reloads, and the kill is not shown as a crash', () => {

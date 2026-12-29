@@ -120,6 +120,35 @@ describe('the roster', () => {
     expect(heard).toEqual([0, 2]);
   });
 
+  // RW9 F5: what the pages of a machine store is kept by it (src/main/browser/machine-storage.ts)
+  it('says whose each machine is at every reading: another text for another member or other owners, nothing while signed out', async () => {
+    const o = await org();
+    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
+    dirs.push(dir);
+    const session = heldOrgSession();
+    const held = await signedIn(o, () => session.changed());
+    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: () => {}, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
+    closers.push(() => source.close());
+    const heard: (Map<string, string> | null)[] = [];
+    source.onEnrolled((enrolled) => void heard.push(enrolled && new Map(enrolled)));
+    await until(() => heard.length > 0);
+    expect(heard).toEqual([null]);
+    session.set(held);
+    await until(() => heard.at(-1)?.size === 2);
+    const mine = heard.at(-1)!;
+    const renamed = await successor(o.head, [o.a1], (s) => {
+      s.machines[0].name = 'mini-renamed';
+      s.machineNames.push({ name: 'mini-renamed', ref: o.MINI });
+    });
+    const before = heard.length;
+    await held.view.advance([renamed], []);
+    await until(() => heard.length > before);
+    expect(heard.at(-1), 'a name says nothing of it').toEqual(mine);
+    session.set({ ...held, identity: { ...held.identity, member: 'another' } });
+    await until(() => heard.at(-1)?.get(o.MINI) !== mine.get(o.MINI));
+    expect(heard.at(-1)!.size).toBe(2);
+  });
+
   it('drops a delegated machine when its delegation expires, with no change to the session', async () => {
     const o = await org();
     const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));

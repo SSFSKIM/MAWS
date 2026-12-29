@@ -55,7 +55,6 @@ export interface NavigatorDeps {
   emit: BrowserEmit;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
   refused?(entry: TabEntry, url: string): BrowserTab['failed']; // RW9 F5: why the browser itself refused this load (forwarded.ts)
-  outside?(entry: TabEntry, url: string): string | null; // RW9 F5: the address main may fetch for the tab's page (forwarded.ts)
   now?(): number;
 }
 
@@ -104,6 +103,9 @@ export class Navigator {
         const history = wc?.navigationHistory;
         if (!history || !(to === 'back' ? history.canGoBack() : history.canGoForward())) return false;
         this.typed.delete(entry);
+        const at = history.getActiveIndex() + (to === 'back' ? -1 : 1);
+        const target = history.getEntryAtIndex(at);
+        if (target && store.storageOf(entry, target.url) !== entry.storage) return store.travel(tabId, at); // RW9 F5: a page of another machine, or back from one
         store.beginNavigation(tabId);
         if (to === 'back') history.goBack();
         else history.goForward();
@@ -148,7 +150,7 @@ export class Navigator {
     wc.setZoomFactor(zoom);
     store.update(tabId, { zoom });
     for (const other of store.all()) {
-      if (other === entry || !other.view || other.tab.partition !== entry.tab.partition) continue;
+      if (other === entry || !other.view || other.storage !== entry.storage) continue;
       const read = roundZoom(other.view.webContents.getZoomFactor());
       if (read !== other.tab.zoom) store.update(other.tab.tabId, { zoom: read });
     }
@@ -275,9 +277,7 @@ export class Navigator {
       if (!live() || entry.tab.internal) return; // cua #90: an internal tab shows its extension's icon
       const request = (this.faviconRequests.get(entry) ?? 0) + 1;
       this.faviconRequests.set(entry, request);
-      const { outside } = this.deps;
-      const icons = outside === undefined ? favicons : favicons.flatMap((url) => outside(entry, url) ?? []);
-      void this.deps.favicons.resolve(entry.tab.partition, icons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
+      void this.deps.favicons.resolve(entry.storage, favicons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
         if (live() && this.faviconRequests.get(entry) === request) store.update(tabId, { favicon });
       });
     });

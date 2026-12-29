@@ -72,6 +72,30 @@ describe('tabs.json (E4a Design §2, G4)', () => {
     expect(readTabsFile(path)).toEqual({ file, broken: false });
   });
 
+  // a build from before a machine's pages had a storage of their own loads one from a listener: it must ask that machine
+  it('says a page on another machine’s loopback as those builds read it, and reads it back at its own address', () => {
+    const path = join(dir, 'tabs.json');
+    const [machine, local] = ['OtherMachineRef0000', 'LocalMachineRef0000'] as MachineRef[];
+    const at = (n: number, url: string, on?: MachineRef) => ({ ...FILE.tabs[0]!, tabId: `b_${String(n).repeat(12)}`, url, ...(on && { machine: on }) });
+    const tabs = [at(1, 'http://localhost:5173/a?b#c', machine), at(2, 'http://127.0.0.1:5173/', machine), at(3, 'http://[::1]:80/', machine), at(4, 'https://localhost:8443/', machine), at(5, 'http://localhost:3000/', local), at(6, 'http://localhost:3000/'), at(7, 'https://a.test/', machine)];
+    const file = { ...FILE, tabs, selected: {} } as unknown as TabsFile;
+    const writer = new TabsFileWriter(path, () => file, local);
+    writer.markDirty();
+    writer.flushSync();
+    const written = JSON.parse(readFileSync(path, 'utf8')) as { tabs: { url: string; forward?: object }[] };
+    expect(written.tabs.map(({ url, forward }) => [url, forward])).toEqual([
+      ['http://127.0.0.1:5173/a?b#c', { machine, port: 5173, localPort: 5173 }],
+      ['http://127.0.0.1:5173/', { machine, port: 5173, localPort: 5173 }],
+      ['http://127.0.0.1/', { machine, port: 80, localPort: 80 }],
+      ['https://127.0.0.1:8443/', { machine, port: 8443, localPort: 8443 }],
+      ['http://localhost:3000/', undefined],
+      ['http://localhost:3000/', undefined],
+      ['https://a.test/', undefined],
+    ]);
+    const read = readTabsFile(path);
+    expect([read.broken, read.file.machines, read.file.tabs]).toEqual([false, undefined, tabs.map((tab, i) => (i === 2 ? { ...tab, url: 'http://[::1]/' } : tab))]);
+  });
+
   it('close writes what is pending and nothing after it', () => {
     vi.useFakeTimers();
     const path = join(dir, 'tabs.json');

@@ -21,6 +21,10 @@
 // history when it has one at that address, else plainly. Spared, beside what the cap spares: an internal tab, a page
 // playing sound, and one the person typed into since its last committed navigation (`typed`, which keys.ts sets), which a
 // reload would lose. The memory sampler's tick asks (memory.ts).
+//
+// RW9 F5: a view lives in one Chromium partition for good, and a page of another machine has its own (machine-storage.ts),
+// so a tab whose page goes from one to the other gets a new view (`cross`, `travel`): the old one destroyed and the new one
+// made through the same hooks as a suspension's, with the tab's history carried over.
 import { randomBytes } from 'node:crypto';
 import type { BrowserWindow, LoadURLOptions, WebContents, WebContentsView } from 'electron';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -71,6 +75,11 @@ export interface TabEntry {
   // The URL of the document the view last committed (cross-document or in-page); null before the first commit. What a
   // navigation that never lands returns the address field to, and the URL a page's title belongs to.
   committedUrl: string | null;
+  // RW9 F5: the partition the view was made in: the tab's own, or the storage of the machine whose pages it shows.
+  storage: string;
+  // RW9 F5: while a page goes into another storage: what the tab showed before, to go back to if nothing comes of it (a
+  // Stop, a download); null once the page has committed or failed.
+  crossing: { from: PageHistory | null } | null;
   // What a navigation command cleared (the URL it replaced, the error or crash page), kept until that navigation commits
   // or fails; restored when loading stops with neither (Stop, Esc, a URL that became a download, an abort).
   pending: PendingNavigation | null;
@@ -122,7 +131,10 @@ export interface TabStoreDeps {
   emit: BrowserEmit;
   // A view for the tab, in the tab's partition, with no listeners yet (view.ts `createTabView`); may throw. With
   // `adopted`, the view takes that webContents (a page's `window.open` child Chromium already created) instead.
-  createView(tab: BrowserTab, adopted?: WebContents): WebContentsView;
+  // `storage`: the partition the page is in, where that isn't the tab's own (RW9 F5).
+  createView(tab: BrowserTab, adopted?: WebContents, storage?: string): WebContentsView;
+  // RW9 F5: the partition a page at `url` in the tab belongs to (forwarded.ts); absent: the tab's own
+  storageFor?(entry: TabEntry, url: string): string;
   // The partition a new tab of this session opens in (the Browser setting's profile, its fallbacks and their notices).
   resolvePartition(appSessionId: AppSessionId, tabId: string): string;
   restored?: Pick<TabsFile, 'tabs' | 'selected'>;
@@ -341,7 +353,6 @@ export class TabStore {
       zoom: tab.zoom,
       createdAt: tab.createdAt,
       lastShownAt: tab.lastShownAt,
-      ...(tab.forward !== undefined && { forward: tab.forward }),
       ...(tab.machine !== undefined && { machine: tab.machine }),
     }));
     const selected = [...this.selected].map(([appSessionId, tabId]) => [appSessionId, tabId === null ? null : this.keptSelection(appSessionId, tabId)]);
@@ -416,6 +427,7 @@ export class TabStore {
     const tabId = this.mintTabId();
     const entry = this.blankEntry({ ...this.newTab(tabId, appSessionId, partition), url: blank ? '' : url, loading: !blank, ...(machine !== undefined && { machine }) });
     entry.openerTabId = opener.tab.tabId;
+    entry.storage = opener.storage; // Chromium made the child in its opener's session
     this.entries.set(tabId, entry);
     this.changed(entry);
     if (select || !this.selected.get(appSessionId)) this.setSelected(appSessionId, tabId);
@@ -492,6 +504,7 @@ export class TabStore {
   // Unloads the tab: its view closed, {url, title, favicon, zoom} kept, the page's transient state dropped.
   suspend(tabId: string): void {
     const entry = this.require(tabId);
+    entry.crossing = null;
     this.destroyView(entry);
     this.update(tabId, {
       suspended: true,
@@ -532,6 +545,58 @@ export class TabStore {
     return this.patch(this.require(tabId), patch);
   }
 
+  // ---- pages of another machine (RW9 F5) -------------------------------------------------------------------------------
+
+  // The tab's page goes to `url`, which belongs in another partition than its view: a new view there, the tab's history
+  // behind it. A form's post (`load`) keeps its body and loses that history: Electron restores no body.
+  cross(tabId: string, url: string, load?: LoadURLOptions): boolean {
+    const entry = this.require(tabId);
+    const from = entry.view && !entry.view.webContents.isDestroyed() ? readHistory(entry.view.webContents) : null;
+    if (!this.renewView(entry, this.storageOf(entry, url), from)) return false;
+    if (from === null || load !== undefined) return this.navigateView(entry, url, load);
+    const behind = from.entries.slice(0, from.index + (from.entries[from.index]!.url === url ? 0 : 1)).filter((entry) => entry.url !== 'about:blank');
+    return this.showHistory(entry, { entries: [...behind, { url, title: '' }], index: behind.length });
+  }
+
+  // Back, Forward or a page's own history move to an entry that belongs in another partition than the view.
+  travel(tabId: string, index: number): boolean {
+    const entry = this.require(tabId);
+    const from = entry.view ? readHistory(entry.view.webContents) : null;
+    const target = from?.entries[index];
+    if (from === null || target === undefined || !this.renewView(entry, this.storageOf(entry, target.url), from)) return false;
+    return this.showHistory(entry, { entries: from.entries, index });
+  }
+
+  storageOf(entry: TabEntry, url: string): string {
+    return this.deps.storageFor?.(entry, url) ?? entry.tab.partition;
+  }
+
+  // A new view in `storage` in the old one's place, with its placement and, when the page had it, the keyboard.
+  private renewView(entry: TabEntry, storage: string, from: PageHistory | null): boolean {
+    const { view } = entry;
+    const focused = view !== null && !view.webContents.isDestroyed() && view.webContents.isFocused?.() === true;
+    entry.crossing = { from };
+    this.destroyView(entry);
+    this.update(entry.tab.tabId, { find: null, unresponsive: false, memoryKiB: null });
+    entry.storage = storage;
+    const made = this.createViewFor(entry);
+    if (!made) entry.crossing = null;
+    else if (focused) entry.view!.webContents.focus();
+    return made;
+  }
+
+  private showHistory(entry: TabEntry, history: PageHistory): boolean {
+    const { url } = history.entries[history.index]!;
+    this.beginNavigation(entry.tab.tabId, { url });
+    try {
+      restoreHistory(entry.view!.webContents, history).catch(() => {}); // a failure arrives as did-fail-load
+      return true;
+    } catch (error) {
+      console.warn('[browser] a tab’s history could not be carried over; loading its address:', error instanceof Error ? error.message : error);
+      return this.navigateView(entry, url);
+    }
+  }
+
   // ---- the load-error lifecycle (Design §5, Decision Log 23) -----------------------------------------------------------
 
   // Any navigation command (an address, Back, Forward, Reload, E4c's navigate): the error and crash pages give way at
@@ -557,6 +622,7 @@ export class TabStore {
     entry.committed = true;
     entry.committedUrl = url;
     entry.pending = null;
+    entry.crossing = null;
     entry.typed = false; // M8: a new document holds nothing the person typed
     this.update(tabId, { url, canGoBack, canGoForward, loadError: null, crashed: null, denied: [], blockedPopups: 0 });
   }
@@ -575,8 +641,14 @@ export class TabStore {
   // command cleared, with the URL it had.
   loadStopped(tabId: string, { canGoBack, canGoForward }: { canGoBack: boolean; canGoForward: boolean }): void {
     const entry = this.require(tabId);
-    const { pending } = entry;
+    const { pending, crossing } = entry;
     entry.pending = null;
+    entry.crossing = null;
+    if (crossing?.from && !entry.committed && entry.tab.loadError === null) {
+      // RW9 F5: nothing came of it (a Stop, a download), and the page it left is gone with its view: that one again
+      const { from } = crossing;
+      if (this.renewView(entry, this.storageOf(entry, from.entries[from.index]!.url), null)) return void this.showHistory(entry, from);
+    }
     const restored: TabPatch = !pending ? {} : entry.committed && entry.committedUrl !== null ? { url: entry.committedUrl } : { ...pending };
     this.update(tabId, { loading: false, canGoBack, canGoForward, ...restored });
   }
@@ -589,6 +661,7 @@ export class TabStore {
     const entry = this.require(tabId);
     entry.committed = false;
     entry.pending = null;
+    entry.crossing = null;
     const { url, code, description, canGoBack, canGoForward } = failure;
     this.update(tabId, { url, canGoBack, canGoForward, loading: false, loadError: { url, host: hostOf(url), kind, code, description }, denied: [] });
   }
@@ -598,6 +671,7 @@ export class TabStore {
   rendererGone(tabId: string, reason: string): void {
     const entry = this.require(tabId);
     entry.committed = false;
+    entry.crossing = null;
     entry.pending = null; // the crash page stands; a stop that follows restores nothing over it
     entry.debugger?.end();
     this.update(tabId, { crashed: { reason }, loading: false, unresponsive: false });
@@ -628,6 +702,7 @@ export class TabStore {
     const unseen = entry.view ? null : entry.unseen;
     const back = unseen !== null && load === undefined && url === entry.tab.url ? unseen : null;
     if (unseen && !back) entry.unseen = { history: null, scroll: null };
+    if (entry.view && this.storageOf(entry, url) !== entry.storage) return this.cross(entry.tab.tabId, url, load); // RW9 F5
     if (!this.ensureView(entry, url, opener)) return false; // E11: a tab suspended for room loads later without `load`
     entry.unseen = null;
     const history = back?.history;
@@ -698,6 +773,7 @@ export class TabStore {
       this.capNotice(entry);
       return false;
     }
+    entry.storage = this.storageOf(entry, url);
     return this.createViewFor(entry);
   }
 
@@ -717,7 +793,7 @@ export class TabStore {
   // either throws. An adopted child is never closed here (adoptChild).
   private createViewFor(entry: TabEntry, adopted?: WebContents, committed = false): boolean {
     try {
-      entry.view = adopted ? this.deps.createView(entry.tab, adopted) : this.deps.createView(entry.tab);
+      entry.view = this.deps.createView(entry.tab, adopted, entry.storage);
     } catch (error) {
       this.failView(entry, error);
       return false;
@@ -824,7 +900,7 @@ export class TabStore {
 
   private blankEntry(tab: BrowserTab): TabEntry {
     return {
-      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
+      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, storage: tab.partition, crossing: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
       hiddenAt: this.now(), typed: false, unseen: null, // M8
     };
   }

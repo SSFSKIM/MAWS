@@ -94,6 +94,9 @@ export const BrowserNoticeSchema = z.strictObject({
     // cua #90 (in place): an extension's popup that failed to load or crashed, closed; an extension's options tab closed
     // because the extension was unloaded (turned off, or its profile removed). `name`: the extension's.
     'extensionPopupFailed', 'extensionPageClosed',
+    // RW9 F5: a pop-up went to a page of another machine, and the page that opened it can't be reached from there; a page
+    // of another machine could not be opened outside MAWS (`name`: the machine's)
+    'openerLost', 'forwardRefused',
   ]),
   name: z.string().optional(),
   count: z.number().int().min(0).optional(),

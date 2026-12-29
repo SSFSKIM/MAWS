@@ -589,7 +589,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     owns: (machine) => machineOwners.get(machine) ?? null,
     log: (line) => console.log(`[lane-b] ${line}`),
   });
-  // P5 O7 M3: a loopback port of a machine forwarded to this Mac's for the in-app browser (Interfaces §K); the listeners
+  // P5 O7 M3: a loopback port of a machine forwarded to this Mac's (Interfaces §K), for a program outside the browser; the listeners
   // close with remote lane B's `stop`, a shutdown step below
   registerMainHandler('remote.forward.open', async (input) => {
     const result = await remoteLaneB.forward.open(input);
@@ -1182,16 +1182,20 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // E4c end
     machineHost: true, // P5 O17 M9b: the app a tab engine to mawsd, whose machine host every launch runs (P5 O15 M2)
     zoomOf: (win) => zoomOf(win.webContents), // UX wave U6b-5b: the view, the popup, the menus and the pin in window points
-    // P5 O7 M3: a remote session's tabs are this Mac's, said from its machine; a forwarded port's tab opens its forward
-    // again at its first load past a relaunch (src/main/browser/machines.ts, forwarded.ts)
+    // P5 O7 M3: a remote session's tabs are this Mac's, said from its machine; RW9 F5: their pages on its loopback go to it
+    // (src/main/browser/machines.ts, forwarded.ts)
     remote: {
       local,
       emitFrom: (machine, name, payload) => emitFrom(machine, name, payload),
       forwards: {
         open: (machine, port) => remoteLaneB.forward.open({ machine, port }),
-        listening: (machine, port) => remoteLaneB.forward.listening(machine, port),
-        at: (localPort) => remoteLaneB.forward.at(localPort),
+        grant: (machine, port) => remoteLaneB.forward.grant({ machine, port }),
+        granted: remoteLaneB.forward.granted,
+        connect: remoteLaneB.forward.connect,
+        release: remoteLaneB.forward.release,
       },
+      onEnrolled: (listener) => machines.onEnrolled(listener),
+      nameOf: (machine) => machines.remote(machine)?.name ?? machine,
     },
   });
   shutdown.add('browser', browser.stop);

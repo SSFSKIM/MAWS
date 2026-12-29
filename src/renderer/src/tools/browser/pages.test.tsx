@@ -66,8 +66,8 @@ describe('the pages', () => {
 
   it('a port of another machine that didn’t answer is named as that machine’s, and says when the machine is away', () => {
     named();
-    const url = 'http://127.0.0.1:54321/app';
-    show({ url, forward: { machine: OTHER_MACHINE, port: 5173, localPort: 54321 }, loadError: { url, host: '127.0.0.1', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
+    const url = 'http://localhost:5173/app';
+    show({ url, machine: OTHER_MACHINE, loadError: { url, host: 'localhost', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
     expect(screen.getByRole('heading', { name: 'Port 5173 on mini could not be loaded' })).toBeTruthy();
     expect(screen.getByText(BROWSER_COPY.forwarded.silent)).toBeTruthy();
     act(() => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'connecting' } as MachineState]]) }));
