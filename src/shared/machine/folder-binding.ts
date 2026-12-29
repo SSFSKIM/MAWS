@@ -12,7 +12,7 @@ export const BINDING_PREFIX = 'f1.';
 export const BINDING_MAX = 16_384;
 
 const AnchorSchema = z.strictObject({ dev: z.string().regex(/^\d+$/), ino: z.string().regex(/^\d+$/), birth: z.string().regex(/^\d+$/) }); // `birth` "0": the file system has none
-const PlacedSchema = z.strictObject({ path: z.string().startsWith('/'), anchor: AnchorSchema });
+export const PlacedSchema = z.strictObject({ path: z.string().startsWith('/'), anchor: AnchorSchema });
 export type Placed = z.infer<typeof PlacedSchema>;
 
 /** What the host states of the folder it opened. Its keys are written in this order, so one folder makes one string. */

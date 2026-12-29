@@ -35,7 +35,7 @@ const wordOf = ({ dev, ino, birth }: Anchor, dated: boolean): string => (dated ?
 // Whether this system's `stat` tells the birth time Node reads: an older coreutils has none where the kernel does. Asked
 // once, of the first folder entered that has one.
 let births: Promise<boolean> | undefined;
-const tellsBirth = ({ path, anchor }: CheckedFolder): Promise<boolean> => {
+const tellsBirth = ({ path, anchor }: Pick<CheckedFolder, 'path' | 'anchor'>): Promise<boolean> => {
   if (anchor.birth === '0') return Promise.resolve(false);
   births ??= new Promise((resolve) => execFile(STAT, [FLAG, DATED, path], (error, stdout) => resolve(error === null && stdout.trim() === wordOf(anchor, true))));
   return births;
@@ -45,7 +45,7 @@ const tellsBirth = ({ path, anchor }: CheckedFolder): Promise<boolean> => {
  * What to start so that `file` runs in `folder`, or not at all. With the check's repository it runs at the checkout's
  * top, with Git's directories named.
  */
-export async function enter(folder: CheckedFolder, file: string, args: readonly string[]): Promise<Entered> {
+export async function enter(folder: Pick<CheckedFolder, 'path' | 'anchor' | 'repository'>, file: string, args: readonly string[]): Promise<Entered> {
   const tells = await tellsBirth(folder);
   const repo = folder.repository;
   const places = repo === undefined ? [{ path: '.', anchor: folder.anchor }] : [{ path: '.', anchor: repo.top.anchor }, repo.gitDir, repo.commonDir];
