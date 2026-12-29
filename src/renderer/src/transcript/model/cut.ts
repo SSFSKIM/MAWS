@@ -4,7 +4,8 @@
 //  - *unread*: its content is on its way. Nothing is drawn from it: the rows begin after the last one (derive.ts), and
 //    what is before it is the source's older pages (source/launch.ts).
 //  - a *head*: a call or a result too large for a page. Its cell is drawn, says how large it is, and fetches the rest
-//    once it is opened.
+//    once it is opened. One *left out* is a head with nothing to fetch: what a call was given and gave was not kept in
+//    the copy the row is drawn from (../../lane-b/saved-copy.ts), and the row says so.
 // `replaceEvents` (reduce.ts) puts the whole event in a light one's place.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId } from '@shared/graph/ids';
@@ -20,6 +21,19 @@ type Head = LightEvent & { head: true };
 /** The light event as a head: all that a page brings of it. */
 export const asHead = (event: LightEvent): Head => ({ ...event, head: true });
 export const isHead = (event: OpeningEvent): event is Head => 'head' in event;
+type LeftOut = Head & { leftOut: true };
+/** A call or a result of which a saved copy holds that it was, and not what was in it. */
+export const asLeftOut = (event: SessionEvent): LeftOut => ({ ...event, light: [], head: true, leftOut: true });
+export const isLeftOut = (event: SessionEvent): boolean => 'leftOut' in event;
+/** The result, as it stands in for one, of a call that ran as its copy was made: what became of it isn't known, and its row says no more. `use` carries the id and the time it takes. */
+export const asRanThen = (use: Extract<SessionEvent, { kind: 'tool.use' }>): LeftOut & { ranThen: true } => {
+  const { id, sessionId, at, seq, agentId, parentToolUseId, toolUseId, messageUuid } = use;
+  const result: SessionEvent = { id, sessionId, at, seq, agentId, parentToolUseId, kind: 'tool.result', toolUseId, content: '', isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid };
+  return Object.assign(asLeftOut(result), { ranThen: true as const });
+};
+/** The same of the result of a call that started an agent and did not wait for it. */
+export const asRunsOn = (event: SessionEvent): LeftOut & { ranThen: true } => Object.assign(asLeftOut(event), { ranThen: true as const });
+export const isRanThen = (event: SessionEvent): boolean => 'ranThen' in event;
 /** Whether the event waits for its content; one that lacks only lists no view draws is as good as whole. */
 export const isUnread = (event: OpeningEvent): boolean => isLight(event) && !isHead(event) && !isUndrawn(event);
 

@@ -254,7 +254,7 @@ export const SAFEGUARD_LINE = { skipped: 'Auto mode · review skipped', not_flag
 export function subagentSentence(names: string[], status: SubagentStatus | 'exited'): string {
   const subject = names.length <= 3 ? list(names) : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
   switch (status) {
-    case 'started': case 'working': case 'finished': return subject;
+    case 'started': case 'working': case 'finished': case 'unknown': return subject;
     case 'finished_with_errors': return `${subject} · with errors`;
     case 'stopped': return `${subject} · stopped`;
     case 'exited': return `${subject} ended with the session`;
@@ -264,7 +264,8 @@ export function subagentSentence(names: string[], status: SubagentStatus | 'exit
 export const AGENTS = {
   started: (n: number) => `Started ${plural(n, 'agent')}`,
   working: (n: number) => `${n} still working`, failed: (n: number) => `${n} failed`, stopped: (n: number) => `${n} stopped`,
-  state: { started: 'Working', working: 'Working', finished: 'Finished', finished_with_errors: 'Failed', stopped: 'Stopped' },
+  state: { started: 'Working', working: 'Working', finished: 'Finished', finished_with_errors: 'Failed', stopped: 'Stopped', unknown: 'Was running then' },
+  unknown: (n: number) => `${plural(n, 'agent')} ${n === 1 ? 'was' : 'were'} running then`,
   open: (name: string) => `Open ${name}`,
   steps: (n: number) => plural(n, 'step'),
 } as const;
@@ -382,7 +383,7 @@ export function boundaryCopy(input: BoundaryCopyInput): string {
       return input.trigger === null ? 'Reset' : (RESET_TRIGGERS[input.trigger] ?? `Reset · ${input.trigger}`);
     case 'retraction':
       if (input.reason === 'transcript_branch') return 'Continued from an earlier point';
-      return `Response retracted · ${input.reason}${input.fallbackModel ? ` · switched to ${input.fallbackModel}` : ''}`;
+      return `Response retracted${input.reason === '' ? '' : ` · ${input.reason}`}${input.fallbackModel ? ` · switched to ${input.fallbackModel}` : ''}`;
     case 'rewind':
       return `${rewindLabel(input.hiddenRows)} · ${REWIND_TOGGLE[input.revealed ? 'hide' : 'show']}`;
   }
@@ -519,6 +520,10 @@ export const HYDRATION = { failed: 'Couldn’t load this conversation', retry: '
 // RW5: a running launch's work before the first row drawn, whose content comes after the opening
 export const EARLIER = { loading: 'Loading earlier work', failed: 'Earlier work didn’t load', retry: 'Retry' } as const;
 // RW5: a result too large to have come with the rest: its head stands, and the rest is read once it is opened
+/** What a call's opened detail says in a saved copy (RW5), which holds that it was made and not what was in it. */
+/** Of a call that ran as the copy its row is drawn from was made. */
+export const RAN_THEN = 'was running then';
+export const LEFT_OUT = (machine: string): string => `Not saved on this Mac. It’s here once ${machine} answers.`;
 export const LARGE = {
   head: (length: number) => `The beginning of ${sizeCopy(length)}`,
   loading: SPILL.loading,

@@ -140,7 +140,7 @@ export function stepsOfCells(cells: readonly Cell[]): CaptionStep[] {
   return cells.filter((cell) => cell.toolName !== 'thinking' && !standsAlone(cell)).map((cell) => stepOf(cell, writes));
 }
 
-const AGENT_OUTCOME: Record<SubagentStatus, StepOutcome> = { started: 'running', working: 'running', finished: 'succeeded', finished_with_errors: 'failed', stopped: 'stopped' };
+const AGENT_OUTCOME: Record<SubagentStatus, StepOutcome> = { started: 'running', working: 'running', finished: 'succeeded', finished_with_errors: 'failed', stopped: 'stopped', unknown: 'running' };
 
 // What a message the turn sent did, read from the sending call's own result by the turn's derivation (its drawn row
 // keeps no such fact): its outcome, or `null` for a call refused and standing alone, which is no step.

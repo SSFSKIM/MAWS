@@ -16,13 +16,15 @@
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { READ_REFUSED } from '@shared/org/reader';
+import { useMachineMark } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { registerRemoteOpener } from '../sessions/remote-openers';
 import { useLayout } from '../stores/layout';
 import { writeAgain } from '../stores/layout-persist';
 import { connectRemoteReadMarks } from './read-marks';
 import { connectRemoteReading } from './remote-reading';
-import { remoteLaneBStateOf, useIsRemoteLaneB } from './remote-session';
+import { remoteLaneBStateOf, useIsRemoteLaneB, useRemoteLaneBState } from './remote-session';
 
 let connected: MawsBridge | null = null;
 const waiting = new Set<AppSessionId>(); // panes announced before the page listened
@@ -50,6 +52,16 @@ export function useRemotePaneOpening(appSessionId: AppSessionId): void {
 /** Try again for a session main could not place: the tabs written again, which makes main open every held address. They are
     written as every change of the layout is, all of one moment together: alone, they would be read as the older build's. */
 export const retryRemoteSession = (): void => writeAgain('main.tabs');
+
+/** What a pane says of a session whose record main hasn't read there yet, or couldn't: main's reason, and another try once it gave up, unless the machine removed this device. */
+export function useRemoteOpening(appSessionId: AppSessionId): { words: string; retry: (() => void) | null } {
+  const state = useRemoteLaneBState(appSessionId);
+  const machine = useMachineMark(appSessionId).name;
+  const ended = state?.stream === 'ended';
+  // board 525: main's refused read on a session the member owns is the machine not placing it yet (one word for both)
+  const reason = state?.reason === READ_REFUSED ? (ended ? `${machine} can’t place this session` : null) : (state?.reason ?? null);
+  return { words: reason ?? `Opening on ${machine}…`, retry: ended && state.link.refusal === null ? retryRemoteSession : null };
+}
 
 export function connectRemoteLaneB(client: MawsBridge = ipc): () => void {
   const offOpener = registerRemoteOpener('B', (listed, how) => {
