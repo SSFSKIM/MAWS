@@ -151,7 +151,7 @@ import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
 import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
-import { watchUndeliveredForSpine } from './undelivered-watch';
+import { watchUndeliveredForSpine, type UndeliveredWatch } from './undelivered-watch';
 import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { excludeFromBackup } from '@shared/fs/backup-exclusion';
@@ -539,7 +539,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the spine (P5 O3-D M2; spine-seam.ts): cold at start, loaded from the services chunk at the first trigger ---------
   const spineQuietMs = positiveInteger(env.MAWS_SPINE_QUIET_MS); // the measured scene's quiet period (D6)
   let heldWatch: HeldWatch | null = null; // MAWS #974: made once the spine is (below)
-  let undeliveredWatch: { stop(): void } | null = null;
+  let undeliveredWatch: UndeliveredWatch | null = null;
   const spine = createLazySpine({
     profileDir,
     build: `${options.build.version}+${options.build.commit}`,
@@ -604,6 +604,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
       if (state === 'cold') shell.askAgain(); // the next load is a later day's: the person's shell may say something else
       if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
+      if (state === 'cold') undeliveredWatch?.spineReleased();
     },
     settled: (root) => inbox.spineSettled(root),
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`

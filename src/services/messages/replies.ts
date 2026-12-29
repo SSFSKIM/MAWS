@@ -15,9 +15,9 @@ export interface KeptReply {
   readTo: number; // when the person was last known to have had the session itself in front of them; 0 for never
 }
 /** `ref`: sminos's id of one sent from here. `undelivered`: it never reached its session, and `seen`: the person was shown so. */
-export interface ReplyFate { ref: string | null; undelivered: Undelivered['outcome'] | null; seen: boolean }
-type ReplyRow = Omit<KeptReply, 'readTo'> & { read_to: number; seen: number | null } & Omit<ReplyFate, 'seen'>;
-const replyOf = ({ read_to, seen, ...row }: ReplyRow): KeptReply & ReplyFate => ({ ...row, readTo: read_to, seen: seen === 1 });
+export interface ReplyFate { ref: string | null; undelivered: Undelivered['outcome'] | null; toldAt: number | null; seen: boolean }
+type ReplyRow = Omit<KeptReply, 'readTo'> & { read_to: number; told_at: number | null; seen: number | null } & Omit<ReplyFate, 'seen' | 'toldAt'>;
+const replyOf = ({ read_to, told_at, seen, ...row }: ReplyRow): KeptReply & ReplyFate => ({ ...row, readTo: read_to, toldAt: told_at, seen: seen === 1 });
 
 const KEPT_MS = 31 * 24 * 60 * 60_000; // a day past the journal's messages
 
@@ -33,7 +33,7 @@ export class ReplyStore {
   }
 
   all(): readonly (KeptReply & ReplyFate)[] {
-    return (this.kept ??= this.db.all<ReplyRow>('SELECT r.*, f.ref, f.undelivered, f.seen FROM message_replies r LEFT JOIN message_reply_fates f ON f.key = r.key ORDER BY r.at, r.rowid').map(replyOf));
+    return (this.kept ??= this.db.all<ReplyRow>('SELECT r.*, f.ref, f.undelivered, f.told_at, f.seen FROM message_replies r LEFT JOIN message_reply_fates f ON f.key = r.key ORDER BY r.at, r.rowid').map(replyOf));
   }
 
   add({ readTo, ...reply }: KeptReply): void {
@@ -59,8 +59,8 @@ export class ReplyStore {
   }
 
   /** It never reached its session. */
-  fail(key: string, undelivered: Undelivered['outcome']): void {
-    this.db.run('INSERT INTO message_reply_fates (key, undelivered, seen) VALUES (?, ?, 0) ON CONFLICT (key) DO UPDATE SET undelivered = excluded.undelivered', key, undelivered);
+  fail(key: string, undelivered: Undelivered['outcome'], at: number): void {
+    this.db.run('INSERT INTO message_reply_fates (key, undelivered, told_at, seen) VALUES (?, ?, ?, 0) ON CONFLICT (key) DO UPDATE SET undelivered = excluded.undelivered, told_at = excluded.told_at', key, undelivered, at);
     this.changed();
   }
 

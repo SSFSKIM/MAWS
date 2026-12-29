@@ -49,8 +49,8 @@ export interface MessagesInbox {
   now(): { mark: string; until: number; strangers: string[] };
   /** The same moment as the store's records. Of the person's replies, those made from `repliesFrom` on go with their words. */
   read(asked: { repliesFrom: number }): { mark: string; until: number; strangers: string[]; records: StoreRecord[] };
-  /** The person saw these. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. Answers those kept: not one of a message no longer here, or of a session with no record yet. */
-  saw(names: readonly string[]): string[];
+  /** The person saw these, `by` that time. Kept whatever the session's standing is now, so one put away does not show them unread again when it speaks. Answers those kept: not one of a message no longer here, or of a session with no record yet. */
+  saw(names: readonly string[], by?: number): string[];
   /** Tells of what may move `now`: `soon` for a message, an answer, a mark or a reply. */
   onMoved(listener: (soon: boolean) => void): () => void;
   /** Keeps a reply under its message as one sent from here is kept, once a key, and marks the message read; also where the message is not here yet (a new index). */
@@ -69,9 +69,9 @@ export interface MessagesDeps {
 // The Messages page asks one project at a time, and its answers do not name it
 const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void project, message);
 
-// `owed`: unread but for the session's having been put away. `failed`: the reply to it that never arrived, not yet shown
-// to the person, which makes it unread again wherever its session stands
-interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; failed?: string; place: string }
+// `owed`: unread but for the session's having been put away. `failed`: the replies to it that never arrived, by
+// key, of which the person was not shown yet: they make it unread again wherever its session stands
+interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; owed: boolean; failed: readonly (KeptReply & ReplyFate)[]; place: string }
 const FOLDER = 'folder:';
 // A message of no session MAWS has a record of is never among named ones
 const isWithin = (within: MessagesWithin | undefined): ((counted: Counted) => boolean) => {
@@ -139,11 +139,8 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     for (const entry of told) if (entry.kind === 'answered' && !answered.has(questionOf(entry))) answered.set(questionOf(entry), entry.id);
     const sessions = recordsBy();
     const replied = new Set(index.replies.all().flatMap(({ message, state }) => (state === 'sending' ? [] : [message]))); // answered, so read, wherever the session stands
-    const lastReply = new Map(index.replies.all().flatMap((reply) => (reply.state === 'sending' ? [] : [[reply.message, reply] as const])));
-    const failedOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string | undefined => {
-      const last = [lastReply.get(keyOf({ src, call })), lastReply.get(nameOf(src))].reduce((a, b) => (a === undefined || (b !== undefined && b.at > a.at) ? b : a));
-      return last !== undefined && last.undelivered !== null && !last.seen ? last.key : undefined;
-    };
+    const unshown = index.replies.all().filter(({ undelivered, seen }) => undelivered !== null && !seen);
+    const failedOf = (entry: Pick<ToldEntry, 'src' | 'call'>) => (unshown.length === 0 ? [] : unshown.filter(({ message }) => message === keyOf(entry) || message === nameOf(entry.src)));
     const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
     for (const entry of told) {
       const record = entry.kind === 'answered' ? null : sessions(entry);
@@ -155,14 +152,15 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     const entries = told.flatMap<Counted>((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
-      if (record === null) return [{ entry, record, unread: false, owed: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
+      const failed = failedOf(entry);
+      const again = failed.length > 0;
+      if (record === null) return [{ entry, record, unread: again, owed: again, failed, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
       const { away, owed: rule } = rules.get(record)!;
-      const failed = failedOf(entry);
-      const owed = failed !== undefined || (!replied.has(keyOf(entry)) && !replied.has(nameOf(entry.src)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }));
-      return [{ entry, record, place: placeOf(entry, record), unread: failed !== undefined || (owed && !away), owed, failed }];
+      const owed = again || (!replied.has(keyOf(entry)) && !replied.has(nameOf(entry.src)) && rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }));
+      return [{ entry, record, place: placeOf(entry, record), unread: again || (owed && !away), owed, failed }];
     });
-    const turns = Math.min(...entries.flatMap(({ record, unread }) => (unread && !record!.pinned ? [moved.get(record!)! + QUIET_MS] : [])));
+    const turns = Math.min(...entries.flatMap(({ record, unread }) => (unread && record?.pinned === false ? [moved.get(record!)! + QUIET_MS] : [])));
     return { told, entries, answered, turns };
   }
 
@@ -281,25 +279,26 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
   function unreadBySession(entries: readonly Counted[]): InboxOverview['sessions'] {
     const sessions = new Map<string, { app: string; project: string; unread: number; at: number }>();
     for (const { entry, record, unread, place } of entries) {
-      if (!unread) continue;
-      const key = `${record!.appId} ${place}`;
+      if (!unread || record === null) continue;
+      const key = `${record.appId} ${place}`;
       const kept = sessions.get(key);
-      sessions.set(key, { app: record!.appId, project: place, unread: (kept?.unread ?? 0) + 1, at: Math.max(entry.at, kept?.at ?? 0) });
+      sessions.set(key, { app: record.appId, project: place, unread: (kept?.unread ?? 0) + 1, at: Math.max(entry.at, kept?.at ?? 0) });
     }
     return [...sessions.values()].map(({ at, ...session }) => ({ ...session, through: new Date(at).toISOString() }));
   }
 
   // What the person read: `rule` picks a message's word on whether it still was unread
-  function markRead(entries: readonly Counted[], wanted: (counted: Counted) => boolean, rule: 'unread' | 'owed'): void {
+  // `by`: when the mark was made, where it can come late: it is of no reply learned since not to have arrived
+  function markRead(entries: readonly Counted[], wanted: (counted: Counted) => boolean, rule: 'unread' | 'owed', by = Number.POSITIVE_INFINITY): void {
     const read = new Map<SessionRecord, string[]>();
     const failed: string[] = [];
     for (const each of entries) {
       const { entry, record } = each;
-      if (!each[rule] || record === null || !wanted(each)) continue;
-      read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
-      if (each.failed !== undefined) failed.push(each.failed);
+      if (!each[rule] || !wanted(each)) continue;
+      failed.push(...each.failed.flatMap(({ key, toldAt }) => (toldAt! <= by ? [key] : [])));
+      if (record !== null) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
     }
-    if (read.size === 0) return;
+    if (read.size === 0 && failed.length === 0) return;
     const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
     const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread
     for (const each of entries) {
@@ -328,7 +327,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     });
     if (found.length === 0) return;
     index.transaction(() => {
-      for (const { reply, outcome } of found) index.replies.fail(reply.key, outcome);
+      for (const { reply, outcome } of found) index.replies.fail(reply.key, outcome, now());
     });
     marked?.();
   }
@@ -390,20 +389,20 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       const { entries, mark, until, strangers } = inboxEntries();
       return { mark, until, strangers, records: recordsOf(entries, repliesFrom) };
     },
-    saw(names) {
+    saw(names, by) {
       const { entries } = counted(); // the one count throughout: a minute later is another
-      const found = [...namedEntries(names, entries)].filter(([, { record }]) => record !== null);
+      const found = [...namedEntries(names, entries)].filter(([, { record, failed }]) => record !== null || failed.length > 0);
       const seen = new Set(found.map(([, each]) => each));
-      markRead(entries, (each) => seen.has(each), 'owed');
+      markRead(entries, (each) => seen.has(each), 'owed', by);
       return found.map(([name]) => name);
     },
     replied({ key, message, session, text, state, why }) {
+      if (index.replies.has(key)) return; // handed again: the message was marked read before the reply was kept
       const { entries } = counted();
       const found = namedEntries([message], entries).get(message);
       const record = found?.record ?? null;
       const readBefore = record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record)));
       if (found !== undefined) markRead(entries, (each) => each === found, 'owed');
-      if (index.replies.has(key)) return;
       index.replies.add({ key, message: found === undefined ? message : keyOf(found.entry), session, text: ownWords(text).trim(), at: now(), state, why, readTo: readBefore }); // now, not the press's time: what the session did since says whether a held one was given to it
       marked?.();
       tellGivenUp();

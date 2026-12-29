@@ -14,7 +14,7 @@ import { create, createStore, type StoreApi } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { bareOf, isAddress } from '@shared/machine/address';
-import { READ_MAX, type ToldReply, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark, type MessagesWithin } from '@shared/messages/model';
+import { markHere, READ_MAX, readHere, type ToldReply, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark, type MessagesWithin } from '@shared/messages/model';
 import { createReplyDesk, withReply } from '../messages/reply-desk';
 import { sameValue } from '../stores/same';
 import { useShownHolds } from '../triage/shown';
@@ -111,7 +111,7 @@ export function openMessages(ids: Ids, part: Part = null): MessageList {
     if (result == null || !result.ok) return null;
     inboxReplies.arrived(result.value.messages);
     const here = isOf(within); // as it is by now
-    return { ...result.value, messages: result.value.messages.flatMap((message) => (!here(message) ? [] : [marked.has(message.id) ? { ...message, unread: false } : message])) };
+    return { ...result.value, messages: result.value.messages.flatMap((message) => (!here(message) ? [] : [readHere(marked, message) ? { ...message, unread: false } : message])) };
   };
   /** The newest of them down to one the list had reached, or all of them, however many pages that is; with neither, the first page. */
   const reach = async (of: 'unread' | 'read', end: FiledMessage | 'all' | null): Promise<MessagesList | null> => {
@@ -209,7 +209,8 @@ export function openMessages(ids: Ids, part: Part = null): MessageList {
     },
     seen(seen) {
       const now = new Set(seen);
-      for (const id of seen) marked.add(id);
+      const { unread, read } = store.getState();
+      for (const message of [...(unread ?? []), ...(read ?? [])]) if (now.has(message.id)) markHere(marked, message);
       setRead((message) => now.has(message.id));
       controller?.owe(seen);
     },

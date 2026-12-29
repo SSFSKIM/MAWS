@@ -35,5 +35,9 @@ it('loads a released spine for one given up on since the daemon started, and for
   loaded.mockReturnValue(true);
   publish(entry({ id: '00000002', at: '2026-12-29T03:00:00.000Z' }));
   await vi.waitFor(() => expect(loaded).toHaveBeenCalledTimes(2));
+  const watch = stops[0] as ReturnType<typeof watchUndeliveredForSpine>;
   expect(load).toHaveBeenCalledTimes(1);
+  watch.spineReleased(); // which may have gone before it read that
+  watch.spineReleased();
+  expect(load).toHaveBeenCalledTimes(2);
 });

@@ -6,7 +6,7 @@
 // the project or its filter is chosen again. Marks go out together a moment after the reading, and those that did
 // not arrive go again before the overview is next read.
 import type { MessageFile, MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
-import { READ_MAX } from '@shared/messages/model';
+import { markHere, READ_MAX, readHere } from '@shared/messages/model';
 import type { Filter, MessagesActs, ShownProject } from '../../../../src/renderer/src/messages/MessagesView';
 import { createReplyDesk, withReply, type ReplyDesk } from '../../../../src/renderer/src/messages/reply-desk';
 import type { MessagesAnswer, MessagesApi } from '../api';
@@ -77,7 +77,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   };
-  const asRead = (page: MessagesPage): MessagesPage => ({ ...page, messages: page.messages.map((message) => (marked.has(message.id) ? { ...message, unread: false } : message)) });
+  const asRead = (page: MessagesPage): MessagesPage => ({ ...page, messages: page.messages.map((message) => (readHere(marked, message) ? { ...message, unread: false } : message)) });
   const trouble = (answer: Extract<MessagesAnswer<unknown>, { ok: false }>) => void (answer.why !== 'unproven' && set({ trouble: answer.why }));
   // One miss is no trouble: a request cut off as the tab came back, or as the daemon was restarted
   function missed(answer: Extract<MessagesAnswer<unknown>, { ok: false }>): void {
@@ -242,7 +242,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       const { shown } = state;
       if (shown?.messages == null || ids.length === 0) return;
       const now = new Set(ids);
-      for (const id of ids) marked.add(id);
+      for (const message of shown.messages) if (now.has(message.id)) markHere(marked, message);
       set({ shown: { ...shown, messages: shown.messages.map((message) => (now.has(message.id) ? { ...message, unread: false } : message)) } });
       owe(shown.id, ids);
     },
@@ -252,7 +252,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       if (!shown || project === undefined) return;
       const messages = shown.messages?.map((message) => {
         if (Date.parse(message.at) > Date.parse(project.lastAt)) return message; // came since the list was read
-        marked.add(message.id);
+        markHere(marked, message);
         return { ...message, unread: false };
       });
       set({ shown: { ...shown, messages: messages ?? null } });

@@ -14,8 +14,8 @@ export interface InboxSource {
   watch(changed: () => void): () => void;
   /** The records as they are now, and the mark they are of. `owner`: the machine's one owner, null where it has more, as nothing says who wrote a reply: its words go only where it was made while that owner was the only one. */
   read(asked: { owner: string | null }): Promise<{ mark: string; records: StoreRecord[] } | null>;
-  /** Marks the messages of these names read, where `holds` still says so in the step that writes; answers those it could mark. */
-  saw(names: readonly string[], holds: () => boolean): Promise<string[] | null>;
+  /** Marks the messages of these names read, as the person saw them `by` that time, where `holds` still says so in the step that writes; answers those it could mark. */
+  saw(names: readonly string[], holds: () => boolean, by: number): Promise<string[] | null>;
   /** Keeps the reply under its message, once a key, and marks that message read. */
   replied(reply: DoorReply): Promise<boolean>;
 }

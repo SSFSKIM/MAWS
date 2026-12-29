@@ -524,3 +524,17 @@ it('takes a reply sent again as the message’s answer, and one of the hosted pa
   expect(unread()).toBe(0);
   expect(page(false)[0]!.replies!.map(({ state, undelivered }) => [state, undelivered])).toEqual([['unsure', true], ['sent', undefined]]);
 });
+
+it('keeps a failure from a mark made before it was known, and from a reply handed over again', () => {
+  session(1);
+  said(1, -10);
+  const name = nameOf(index.channel.origins(NOW)[0]!.src);
+  service.inbox.replied(door(name));
+  later = 60_000;
+  service.undelivered([{ key: KEY, session: sessionIdFor(1), outcome: 'failed', at: at(1) }]);
+  service.inbox.saw([name], NOW + 30_000); // pressed on the hosted page while this Mac was away
+  service.inbox.replied(door(name));
+  expect(unread()).toBe(1);
+  service.inbox.saw([name], NOW + 90_000);
+  expect(unread()).toBe(0);
+});
