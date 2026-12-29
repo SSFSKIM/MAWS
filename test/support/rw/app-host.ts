@@ -103,7 +103,6 @@ export function appHost(scratch: string, claudeConfigDir: string): AppHost {
           if (existsSync(file+'.rw-held')) renameSync(file+'.rw-held',file);
         }
       }
-      if (/:B\/cold-long:/.test(barrier) && existsSync(join(scratch,'rw-all-reads'))) console.log('ALLREADS ' + readFileSync(join(scratch,'rw-all-reads'),'utf8').slice(-12_000)); // TEMP
       const report = join(scratch, 'rw-app-reads');
       if (!existsSync(report)) throw new Error('app host observer not installed');
       const reads = readFileSync(report, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line) as { barrier:string; range:unknown })
