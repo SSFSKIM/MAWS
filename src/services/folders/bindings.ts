@@ -127,7 +127,8 @@ export class FolderBindings {
     let repository: CheckedRepository | undefined;
     if (options.repository === true) {
       const now = await this.#repository(path, opened).catch(() => null);
-      if (binding.repository === undefined || now === null || !this.#sameRepository(binding.repository, now.placed)) return { refused: 'repository-replaced' };
+      if (binding.repository === undefined) return { refused: now === null ? 'no-repository' : 'repository-new' };
+      if (now === null || !this.#sameRepository(binding.repository, now.placed)) return { refused: 'repository-replaced' };
       repository = { ...now.placed, linked: now.said.linked };
     }
     const still = async () => {

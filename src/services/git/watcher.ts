@@ -235,6 +235,7 @@ export type WatchOwner = string;
 
 interface Root {
   root: string;
+  name: string; // RW9 F4: as the log says it; a folder no session is in isn't named there
   count: number;
   closed: boolean;
   handles: { close(): void }[];
@@ -266,6 +267,9 @@ interface Root {
   turnTimer: NodeJS.Timeout | null; // M19: the trailing read for turn ends within TURN_READ_MS of the last
   suspect: NodeJS.Timeout | null; // M19: a timed re-read found a change no event told; a miss unless an event comes within MISS_GRACE_MS
 }
+
+// what the log says of a failure; the words of one can name the folder
+const why = ({ name, root }: Pick<Root, 'name' | 'root'>, error: unknown): string => (name === root ? `: ${error instanceof Error ? error.message : String(error)}` : '');
 
 type Prune = (dir: string) => Promise<boolean>;
 
@@ -304,21 +308,22 @@ export class GitWatcher {
   // the status and holds nothing: its page is gone and could never unwatch.
   // The owner's release fence is taken at once, before the first await (registerGitHandlers relies on it).
   // M19: `shown`, whether the holder is shown (a request that says nothing is); a held root that becomes shown is read at once.
-  watch(directory: string, owner: WatchOwner = '', shown = true): Promise<GitStatus> {
+  // RW9 F4: `unnamed`, a watch for a folder no session is in: where it opens the root, no log says which.
+  watch(directory: string, owner: WatchOwner = '', shown = true, unnamed = false): Promise<GitStatus> {
     return this.releases.hold(owner, async (released) => {
       const status = await this.deps.status(directory);
       const [projection, nested] = await Promise.all([this.project(status, new Map()), this.nestedUnder(status)]);
       if (released()) return status;
-      this.adopt(directory, owner, status, projection, nested, shown);
+      this.adopt(directory, owner, status, projection, nested, shown, unnamed);
       return status;
     });
   }
 
-  private adopt(directory: string, owner: WatchOwner, status: GitStatus, projection: string, nested: string[], shown: boolean): void {
+  private adopt(directory: string, owner: WatchOwner, status: GitStatus, projection: string, nested: string[], shown: boolean, unnamed: boolean): void {
     let root = this.roots.get(status.repoRoot);
     const held = root !== undefined;
     if (!root) {
-      root = this.open(status, projection, nested);
+      root = this.open(status, projection, nested, unnamed);
       this.deps.emit({ repoRoot: root.root, status, reason: 'initial' });
     }
     root.count++;
@@ -410,12 +415,13 @@ export class GitWatcher {
     if (root) root.shown -= shown;
     if (!root || (root.count -= count) > 0) return;
     this.close(root);
-    this.deps.log?.(`[git] released ${root.root}`);
+    this.deps.log?.(`[git] released ${root.name}`);
   }
 
-  private open(status: GitStatus, projection: string, nested: string[]): Root {
+  private open(status: GitStatus, projection: string, nested: string[], unnamed: boolean): Root {
     const root: Root = {
       root: status.repoRoot,
+      name: unnamed ? 'a folder' : status.repoRoot,
       count: 0,
       closed: false,
       handles: [],
@@ -451,7 +457,7 @@ export class GitWatcher {
     const gitDirRel = inside !== '' && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(sep).join('/') : null;
     const onError = (error: Error) => {
       if (isExhaustion(error)) return this.poll(root, error.code);
-      console.warn(`[git] watch failed under ${root.root}: ${error.message}`);
+      console.warn(`[git] watch failed under ${root.name}${why(root, error)}`);
     };
     // A path in the git dir or the common dir, relative to it; `common`: the directory is the common dir, where the
     // linked worktrees are registered.
@@ -517,7 +523,7 @@ export class GitWatcher {
       throw error;
     }
     this.roots.set(root.root, root);
-    this.deps.log?.(`[git] watching ${root.root}`);
+    this.deps.log?.(`[git] watching ${root.name}`);
     this.armRecheck(RECHECK_TICK_MS);
     // FSEvents starts its stream asynchronously, and the status above was read before the watch opened: one pass after
     // the debounce closes both gaps (the store watcher's settle rescan, M2, for the same reason).
@@ -590,7 +596,7 @@ export class GitWatcher {
     if (root.closed || root.state === 'polling') return;
     root.state = 'polling';
     for (const handle of root.handles) handle.close();
-    console.warn(`[git] watch exhausted under ${root.root} (${code}): polling`);
+    console.warn(`[git] watch exhausted under ${root.name} (${code}): polling`);
     this.schedulePoll(root);
   }
 
@@ -763,7 +769,7 @@ export class GitWatcher {
     if (before === null || now - before >= MISS_WINDOW_MS) this.sweepSoon();
     const day = (time: number) => new Date(time).toISOString().slice(0, 10);
     if (before === null || day(before) !== day(now)) {
-      this.deps.log?.(`[git] missed a file event under ${root.root}: re-reading shown roots every ${RECHECK_MS / 1000} s and listed ones every ${LISTED_RECHECK_MS / 1000} s for ${MISS_WINDOW_MS / 3_600_000} h`);
+      this.deps.log?.(`[git] missed a file event under ${root.name}: re-reading shown roots every ${RECHECK_MS / 1000} s and listed ones every ${LISTED_RECHECK_MS / 1000} s for ${MISS_WINDOW_MS / 3_600_000} h`);
     }
   }
 
@@ -826,7 +832,7 @@ export class GitWatcher {
         root.retry = true;
         this.schedule(root);
       }
-      if (!root.failing) console.warn(`[git] status failed under ${root.root}${timedOut ? '; debouncing at 5 s until it succeeds' : ''}: ${error instanceof Error ? error.message : String(error)}`);
+      if (!root.failing) console.warn(`[git] status failed under ${root.name}${timedOut ? '; debouncing at 5 s until it succeeds' : ''}${why(root, error)}`);
       root.failing = true;
     } finally {
       root.inFlight = false;

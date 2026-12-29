@@ -573,7 +573,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
       // object opened there, before the last confirmation, so a swap while git runs refuses the listing as a swap after the reads does; no answer marks
       // nothing, and a name the answer holds that the listing does not carry is dropped
       await at('before-ignored', path);
-      const marked = ignored === undefined || isFolder(of) ? null : await ignored(real, entries.map((entry) => entry.name), stat);
+      const marked = ignored === undefined ? null : await ignored(real, entries.map((entry) => entry.name), stat);
       await confirmIn(of, path, roots, stat);
       await confirmSpelling(real, stat); // the spelling every read above, and git, was handed
       const root = roots.filter((candidate) => under(candidate, real)).sort((a, b) => b.length - a.length)[0] ?? null;

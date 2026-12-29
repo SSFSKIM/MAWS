@@ -10,6 +10,7 @@ import type { FolderAsk, FolderAsker, FolderChanged, FolderOpened } from '@share
 import { commands } from '@shared/ipc/schema/folder';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { createFilesService, type BoundaryPoint, type FilesService } from '../files/service';
+import { GitService } from '../git/service';
 import { FolderBindings } from './bindings';
 import { registerFolderHandlers } from './register';
 
@@ -35,7 +36,7 @@ const start = (platform: NodeJS.Platform = process.platform) => {
     hooks: { at: async (point) => points[point]?.() },
   });
   bindings = new FolderBindings({ machine: 'studio-machine-ref-1', where, homes: () => [home], projects: () => [], own: () => own });
-  registerFolderHandlers({ bus, bindings, files });
+  registerFolderHandlers({ bus, bindings, files, git: new GitService() });
 };
 const ask = async (command: FolderAsk, input: unknown, by = ME, client: ClientRef = channel()) => {
   const answer = await bus.main('folder.asked', { command, input, by }, client);
@@ -78,7 +79,7 @@ describe('a folder’s files', () => {
   it('are listed and read as a session’s are, and the folder itself with no path', async () => {
     const { binding } = await open('~/site');
     const listed = await ask('folder.list', { binding });
-    expect(listed).toEqual({ status: 'listed', ignoredUnknown: true, ...(await files.list({ appSessionId: 'A' as AppSessionId, path: site })) });
+    expect(listed).toEqual({ status: 'listed', ...(await files.list({ appSessionId: 'A' as AppSessionId, path: site })) });
     const read = await ask('folder.read', { binding, path: join(site, 'a.txt'), hash: true });
     const { version, status, ...rest } = read;
     expect({ version: typeof version, status, rest }).toEqual({ version: 'string', status: 'read', rest: await files.read({ appSessionId: 'A' as AppSessionId, path: join(site, 'a.txt'), hash: true }) });

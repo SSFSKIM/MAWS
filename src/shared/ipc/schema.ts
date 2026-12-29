@@ -363,6 +363,7 @@ export const MACHINE_EVENTS = [
   'peers.listingChanged', // the Peers spec's M1: a read of the machine's listing ended changed (the spine's listing service), main's alone
   'fleet.keptChanged', // the Fleet page: where the person put a session, or what was written for them (the spine's teams service)
   'folder.changed', // RW9 F1: a change in a folder another machine watches here (the checkouts', to the endpoint alone)
+  'folder.git.changed', // RW9 F4: and in its checkout
   'triage.changed', // the attention sidebar: what the person did with a session last (the spine's triage service)
   'attention.showAsked', // the Messages page: a session's name pressed there (the spine's messages service)
   'messages.changed', // the Inbox: messages marked read (the same service)

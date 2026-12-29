@@ -160,4 +160,6 @@ export const ENDPOINT_CAPABILITIES = [
   // in it, for the machine's member owners: `folder.open`, `folder.list`, `folder.read`, `folder.watch` and
   // `folder.unwatch`, and the machine's `folder` feed. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folders', // FOLDERS_CAPABILITY
+  // RW9 F4: and reads the checkout it is in: `folder.git.*`, whose changes come on the same feed.
+  'rl2.folders.git', // FOLDER_GIT_CAPABILITY
 ] as const;

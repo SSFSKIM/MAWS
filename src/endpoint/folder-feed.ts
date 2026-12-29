@@ -1,6 +1,7 @@
 // The machine's `folder` feed (RW9 F1, behind `rl2.folders`; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md,
 // "The wire"): the changes in one folder no session is in, which the sub names by its binding. The machine's services tell
-// `folder.changed` for each folder some caller watches, by the folder's id; a feed carries its own folder's.
+// `folder.changed` for each folder some caller watches, by the folder's id, and (RW9 F4) `folder.git.changed`, a new
+// status of the checkout it is in; a feed carries its own folder's.
 //
 // It is one of the machine's member owners' alone (authorize.ts), for a binding this machine made under the member's
 // enrollment as it stands. Whether the folder is still that one is the watch's question, asked at each change. When the
@@ -56,7 +57,7 @@ export class FolderFeeds {
   }
 
   event(owner: string, { name, payload }: { name: string; payload: unknown }): void {
-    if (owner !== 'machine' || name !== 'folder.changed' || !isObject(payload)) return;
+    if (owner !== 'machine' || (name !== 'folder.changed' && name !== 'folder.git.changed') || !isObject(payload)) return;
     for (const open of this.#open.values()) {
       if (open.id !== payload.id || !open.stands || open.sub.ended) continue;
       if (open.sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) open.sub.end('behind');

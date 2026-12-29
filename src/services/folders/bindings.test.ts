@@ -296,7 +296,7 @@ describe('its checkout', () => {
     const before = await opened(bindings, path);
     repo(path);
     expect(await refusal(bindings, before.binding)).toBeNull();
-    expect(await refusal(bindings, before.binding, ME, { repository: true })).toBe('repository-replaced');
+    expect(await refusal(bindings, before.binding, ME, { repository: true })).toBe('repository-new');
     const after = await opened(bindings, path);
     expect(after.id).toBe(before.id);
     expect(await refusal(bindings, after.binding, ME, { repository: true })).toBeNull();

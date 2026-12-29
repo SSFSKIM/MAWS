@@ -18,6 +18,7 @@ import { gitIgnored } from './ignored';
 import { parseBranches, parseCurrentUpstream, parseLog, parseNumstat, parseRevParse, parseStatus, upstreamRemote } from './porcelain';
 import { createGitReader, createGitRunner, GitCommandError, GitTimeoutError, type ExecFileFn, type GitRead, type GitRun } from './runner';
 import type { MissMemory } from './miss-memory';
+import { runningNothing, type Trusted } from './untrusted-reads';
 import { GitWatcher, type WatchFn, type WatchOwner } from './watcher';
 
 // The repository a directory lies in: its top level (the watcher's key for a root), git dir and common dir.
@@ -30,6 +31,7 @@ export interface GitServiceOptions {
   watch?: WatchFn;
   log?: (line: string) => void; // P5 O3-E: the watcher's root lines (GitWatcherDeps.log)
   misses?: MissMemory; // perf-under-load M19: when this Mac last missed a file event (GitWatcherDeps.misses)
+  trusted?: Trusted; // RW9 F4: elsewhere a read runs nothing the repository names; absent, every folder is taken as trusted
   countHooks?: CountHooks; // test-only: `changesSince`'s count of a new file, between its listing and its open (../fs/count-lines.ts)
 }
 
@@ -40,7 +42,8 @@ export class GitService {
   private readonly countHooks: CountHooks | undefined;
 
   constructor(options: GitServiceOptions = {}) {
-    this.run = createGitRunner({ env: options.env, execFile: options.execFile });
+    const run = createGitRunner({ env: options.env, execFile: options.execFile });
+    this.run = options.trusted === undefined ? run : runningNothing(run, options.trusted);
     this.read = createGitReader({ env: options.env });
     this.countHooks = options.countHooks;
     // P5 O3-E M1: the watcher's prune on Linux reads what git ignores through this runner (`ls-files`, `check-ignore`).
@@ -189,9 +192,10 @@ export class GitService {
 
   // Ref-counted per repository root and per owner (the requesting window); answers the directory's status.
   // perf-under-load M19: `shown`, whether the holder is shown (GitWatcher.watch).
-  watch(directory: string, owner?: WatchOwner, shown = true): Promise<GitStatus> {
+  // RW9 F4: `unnamed`, for a folder no session is in, which no log names.
+  watch(directory: string, owner?: WatchOwner, shown = true, unnamed = false): Promise<GitStatus> {
     requireAbsolute(directory);
-    return this.watcher.watch(directory, owner, shown);
+    return this.watcher.watch(directory, owner, shown, unnamed);
   }
 
   unwatch(directory: string, owner?: WatchOwner, shown = true): void {

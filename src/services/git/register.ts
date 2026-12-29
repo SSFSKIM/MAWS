@@ -35,7 +35,8 @@ export function registerGitHandlers(git: GitService, { register }: Pick<Services
   register('git.unwatch', ({ directory, shown }, { client }) => git.unwatch(directory, client.id, shown ?? true));
 }
 
-async function relay<T>(call: () => Promise<T>): Promise<T> {
+/** A read that ran out of time is said as that. */
+export async function relay<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (error) {

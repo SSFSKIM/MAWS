@@ -32,6 +32,7 @@ export interface GitRunOptions {
   timeoutMs?: number; // GIT_TIMEOUT_MS by default
   acceptExitCodes?: readonly number[]; // exit codes that resolve rather than throw (`diff --no-index` exits 1 for a difference)
   input?: string; // stdin (`check-ignore --stdin`)
+  config?: readonly (readonly [string, string])[]; // set over every config file for this read, by environment: a name may hold a '=' (./untrusted-reads.ts)
 }
 export type GitRun = (directory: string, args: string[], options?: GitRunOptions) => Promise<string>;
 // A read whose stdout is taken as git writes it, chunk by chunk, never held whole (P5 O3-E D21: the prune's listings, a
@@ -104,6 +105,13 @@ export function gitEnv(env: NodeJS.ProcessEnv, mode: GitMode = 'read', base?: Re
   };
 }
 
+function withConfig(env: NodeJS.ProcessEnv, config: NonNullable<GitRunOptions['config']>): NodeJS.ProcessEnv {
+  if (config.length === 0) return env;
+  const from = Number(env.GIT_CONFIG_COUNT ?? 0);
+  const more = config.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${from + i}`, key], [`GIT_CONFIG_VALUE_${from + i}`, value]]);
+  return { ...env, ...Object.fromEntries(more), GIT_CONFIG_COUNT: String(from + config.length) };
+}
+
 export interface SpawnGitInput {
   binary: string;
   directory: string; // passed as `-C`
@@ -163,11 +171,11 @@ export function createGitRunner(options: { env?: NodeJS.ProcessEnv; execFile?: E
   const env = options.env ?? process.env;
   const binary = gitBinary(env);
   const execFile = options.execFile ?? execGit;
-  return async (directory, args, { timeoutMs = GIT_TIMEOUT_MS, acceptExitCodes = [], input } = {}) => {
+  return async (directory, args, { timeoutMs = GIT_TIMEOUT_MS, acceptExitCodes = [], input, config = [] } = {}) => {
     // Only trusted worktree creation runs checkout hooks/filters. Read callers never acquire that privilege.
     const mode = args[0] === 'worktree' && args[1] === 'add' ? 'checkout' : 'read';
     try {
-      return (await spawnGit({ binary, directory, args, env: gitEnv(env, mode), timeoutMs, acceptExitCodes, execFile, input })).stdout;
+      return (await spawnGit({ binary, directory, args, env: withConfig(gitEnv(env, mode), config), timeoutMs, acceptExitCodes, execFile, input })).stdout;
     } catch (error) {
       if (error instanceof GitCommandError && /not a git repository/.test(error.stderr)) throw new NotARepositoryError();
       throw error;

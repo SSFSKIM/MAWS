@@ -1,0 +1,110 @@
+// The checkout a folder with no session is in, read as a session's is (RW9 F4; the wire: docs/protocol/folder-binding.md):
+// the one check for a repository, then the machine's one Git service over the checkout's top, then the check again. So an
+// answer is of the checkout that is bound, whatever was put in its place meanwhile. Reads change nothing, so they don't
+// start through `enter` (./enter.ts), which is for what must not land elsewhere.
+//
+// A folder's watch is one more hold on the checkout's one watch (../git/watcher.ts), beside a session's there. Each new
+// status goes to a folder only while its binding still holds; where it doesn't, that folder's watch ends and is said to.
+import type { ClientId, ClientRef } from '@shared/ipc/client';
+import type { CommandInput } from '@shared/ipc/schema';
+import type { FolderAsk, FolderAsker, FolderGitChanged, FolderRefused } from '@shared/ipc/schema/folder';
+import type { GitChanged } from '@shared/ipc/schema/git';
+import type { FolderReason } from '@shared/machine/folder-binding';
+import { decodeBinding, idOf } from '@shared/machine/folder-statement';
+import { relay } from '../git/register';
+import type { GitService } from '../git/service';
+import type { FolderBindings } from './bindings';
+
+export interface FolderGitDeps {
+  bindings: Pick<FolderBindings, 'check'>;
+  git: Pick<GitService, 'diff' | 'changesSince' | 'commitDiff' | 'branchCommits' | 'watch' | 'unwatch' | 'release'>;
+  emit(change: FolderGitChanged): void;
+}
+
+type Hold = { owner: string; client: ClientId; id: string; binding: string; by: FolderAsker; top: string; count: number };
+type GitAsk = Extract<FolderAsk, `folder.git.${string}`>;
+type ReadAsk = Exclude<GitAsk, 'folder.git.watch' | 'folder.git.unwatch'>;
+
+const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
+
+export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
+  const holds = new Map<string, Hold>(); // by owner
+  const telling = new Map<string, Promise<void>>(); // by folder: its statuses go in the order they were read
+  const ownerOf = (client: ClientId, id: string, binding: string) => `${client}\n${id}\n${binding}`;
+
+  function holdOf(client: ClientId, binding: string): Hold | undefined {
+    const stated = decodeBinding(binding);
+    return stated === null ? undefined : holds.get(ownerOf(client, idOf(stated), binding));
+  }
+
+  async function on<T>(binding: string, by: FolderAsker, read: (top: string, id: string) => Promise<T>): Promise<T | FolderRefused> {
+    const checked = await bindings.check(binding, by, { repository: true });
+    if ('refused' in checked) return refused(checked.refused);
+    const { id, repository } = checked.folder;
+    const [answer] = await Promise.allSettled([relay(() => read(repository!.top.path, id))]);
+    const now = await bindings.check(binding, by, { repository: true });
+    if ('refused' in now) return refused(now.refused);
+    if (answer.status === 'rejected') throw answer.reason;
+    return answer.value;
+  }
+
+  const read = <I extends { binding: string }, T>(run: (input: Omit<I, 'binding'> & { directory: string }) => Promise<T>) =>
+    ({ binding, ...input }: I, by: FolderAsker) =>
+      on(binding, by, async (top) => ({ status: 'read' as const, value: await run({ ...input, directory: top }) }));
+
+  function release(owner: string): void {
+    holds.delete(owner);
+    git.release(owner);
+  }
+
+  async function tell(id: string, { status, reason }: GitChanged): Promise<void> {
+    const mine = [...holds.values()].filter((hold) => hold.id === id);
+    let holding = false;
+    for (const hold of mine) {
+      if ('folder' in (await bindings.check(hold.binding, hold.by, { repository: true }))) holding = true;
+      else if (holds.get(hold.owner) === hold) release(hold.owner);
+    }
+    if (mine.length > 0) emit({ id, status: holding ? status : null, reason });
+  }
+
+  return {
+    'folder.git.diff': read<CommandInput<'folder.git.diff'>, Awaited<ReturnType<GitService['diff']>>>((input) => git.diff(input)),
+    'folder.git.changesSince': read<CommandInput<'folder.git.changesSince'>, Awaited<ReturnType<GitService['changesSince']>>>((input) => git.changesSince(input)),
+    'folder.git.commitDiff': read<CommandInput<'folder.git.commitDiff'>, Awaited<ReturnType<GitService['commitDiff']>>>((input) => git.commitDiff(input)),
+    'folder.git.branchCommits': read<CommandInput<'folder.git.branchCommits'>, Awaited<ReturnType<GitService['branchCommits']>>>((input) => git.branchCommits(input)),
+
+    async 'folder.git.watch'({ binding }: { binding: string }, by: FolderAsker, client: ClientRef, lives: () => boolean) {
+      const answer = await on(binding, by, async (top, id) => {
+        const owner = ownerOf(client.id, id, binding);
+        const value = await git.watch(top, owner, true, true);
+        const held = holds.get(owner);
+        if (held === undefined) holds.set(owner, { owner, client: client.id, id, binding, by, top, count: 1 });
+        else held.count += 1;
+        return { status: 'watching' as const, id, value };
+      });
+      const held = answer.status === 'refused' || !lives() ? holdOf(client.id, binding) : undefined;
+      if (held !== undefined) release(held.owner); // refused: none of the binding's holds stands any more
+      return answer;
+    },
+    // a hold is the client's own, so it is given back whatever became of the folder or of the person's rights
+    'folder.git.unwatch'({ binding }: { binding: string }, _by: FolderAsker, client: ClientRef): void {
+      const held = holdOf(client.id, binding);
+      if (held === undefined) return;
+      held.count -= 1;
+      if (held.count === 0) release(held.owner);
+    },
+
+    /** The Git service's `git.changed`, for each folder that watches its checkout. */
+    changed(change: GitChanged): void {
+      for (const id of new Set([...holds.values()].filter((hold) => hold.top === change.repoRoot).map((hold) => hold.id))) {
+        const next = (telling.get(id) ?? Promise.resolve()).then(() => tell(id, change)).catch(() => {});
+        telling.set(id, next);
+        void next.then(() => telling.get(id) === next && telling.delete(id));
+      }
+    },
+    /** Everything a client that ended still held. */
+    release(client: ClientId): void {
+      for (const hold of [...holds.values()]) if (hold.client === client) release(hold.owner);
+    },
+  } satisfies { [N in ReadAsk]: unknown } & Record<string, unknown>;
+}

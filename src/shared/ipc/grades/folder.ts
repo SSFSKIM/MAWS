@@ -9,5 +9,11 @@ export const grades = {
   'folder.read': 'list',
   'folder.watch': 'list',
   'folder.unwatch': 'list',
+  'folder.git.watch': 'list', // RW9 F4
+  'folder.git.unwatch': 'list',
+  'folder.git.diff': 'list',
+  'folder.git.changesSince': 'list',
+  'folder.git.commitDiff': 'list',
+  'folder.git.branchCommits': 'list',
   'folder.asked': 'internal', // the endpoint's, with who asks
 } as const satisfies CommandGrades<'folder'>;

@@ -11,6 +11,7 @@ import { FOLDER_ASKS } from '../../src/shared/ipc/schema/folder';
 import { createFilesService } from '../../src/services/files/service';
 import { FolderBindings } from '../../src/services/folders/bindings';
 import { registerFolderHandlers } from '../../src/services/folders/register';
+import { GitService } from '../../src/services/git/service';
 import { iso, successor } from './org-fixtures';
 import { act, evs, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
@@ -40,9 +41,10 @@ async function machine(options: Parameters<typeof startEndpoint>[2] = {}) {
     f.host.emitMachine('folder.changed', payload);
   };
   const files = createFilesService({ records: () => null, homes: () => [home], emitFolder: tell });
+  const git = new GitService();
   const bindings = new FolderBindings({ machine: f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
-  registerFolderHandlers({ bus: f.spine.bus as never, bindings, files });
-  ends.push(() => (files.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
+  registerFolderHandlers({ bus: { ...f.spine.bus, emit: (name: string, payload: unknown) => f.host.emitMachine(name, payload), onEmitted: () => () => undefined } as never, bindings, files, git });
+  ends.push(() => (files.dispose(), void git.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
   const asked = () => f.host.calls.filter((c) => c.name.startsWith('folder.'));
   return { f, home, site, documents, files, tell, asked };
 }
@@ -139,6 +141,19 @@ describe('the `folder` feed', () => {
     expect(files.watching().sort()).toEqual([documents, site].sort());
     a.channel.close('done');
     await waitForNone(() => files.watching());
+  });
+
+  it('carries what Git says changed there, and no other folder’s', async () => {
+    const { f, site, documents } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const { binding, id } = await output(a, 'folder.open', { path: site });
+    const other = await output(a, 'folder.open', { path: documents, open: true });
+    expect(await output(a, 'folder.git.watch', { binding })).toEqual({ status: 'refused', reason: 'no-repository' });
+    await feed(a, 'f', binding as string);
+    f.host.emitMachine('folder.git.changed', { id: other.id, status: null, reason: 'files' });
+    f.host.emitMachine('folder.git.changed', { id, status: null, reason: 'files' });
+    await waitFor(a, (m) => m.t === 'ev' && m.sub === 'f', 'the change');
+    expect(evs(a, 'f').map((e) => e.body)).toEqual([{ name: 'folder.git.changed', payload: { id, status: null, reason: 'files' } }]);
   });
 
   it('ends when its member no longer owns the machine, and nothing goes between', async () => {
