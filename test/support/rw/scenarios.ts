@@ -159,11 +159,21 @@ export const roster = catalog.flatMap(scene => {
 });
 export type Cell = typeof roster[number];
 
-// The small baseline (owner ruling 2026-12-22): these cells of X1 at half its attempts. A name of its
-// own, so nothing collected for it reads as, or joins, an rw-x1.1 run.
-export const smallVersion = 'rw-small.1';
-export const smallAttempts = 20;
+// The small baseline (owner ruling 2026-12-22): these cells at half the attempts. RW3 and RW8 measured them on one Mac,
+// and the two-Mac check takes the same ones.
+const smallAttempts = 20;
 const smallJourneys = ['cold-long', 'switch', 'send', 'stop', 'short-drop'];
 export const smallRoster: Cell[] = roster.filter(({ scene, path }) => (scene.owner === 'A' || scene.owner === 'B') &&
   smallJourneys.includes(scene.id.split('/')[1]) && ['macos/direct/quick', 'macos/relay/quick'].includes(path))
   .map(cell => ({ ...cell, count: smallAttempts }));
+
+// One attempt of every cell per round. The producer alternates and the route changes every other slot;
+// rotating the four pairs (mod 4) and the five journeys (mod 5) together puts each cell at each of the
+// round's 20 places exactly once over the 20 rounds, so drift on a machine is shared by every cell.
+export function smallSchedule() {
+  const journeys=[...new Set(smallRoster.map(c=>c.scene.id.split('/')[1]))];
+  const pairs=[['A','direct'],['B','relay'],['A','relay'],['B','direct']];
+  const turn=<T,>(list:T[],by:number)=>list.map((_,i)=>list[(i+by)%list.length]);
+  return Array.from({length:smallAttempts},(_,ordinal)=>turn(journeys,ordinal).flatMap(name=>
+    turn(pairs,ordinal).map(([owner,route])=>({key:`${owner}/${name}:macos/${route}/quick`,ordinal})))).flat();
+}

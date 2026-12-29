@@ -25,11 +25,10 @@ export async function enrollSilent(org: LocalOrg, scratch: string, buildRoot?: s
   }
 }
 
-export async function enroll(org: LocalOrg, host: ProfileDaemon, name: string, ref: MachineRef,
-  witness?: { posted(): void; listed(): void }) {
+async function enroll(org: LocalOrg, host: ProfileDaemon, name: string, ref: MachineRef) {
   const ran = await org.enroll(name, code => host.cli(
     ['enroll', '--name', name, '--wait', '60', '--json'], code + '\n',
-  ), witness).catch(() => { throw new Error('scratch enrollment failed'); });
+  )).catch(() => { throw new Error('scratch enrollment failed'); });
   const reported = JSON.parse(ran.stdout);
   if (reported.enrollment !== 'org-listed' || reported.name !== name || reported.ref !== ref)
     throw new Error('scratch enrollment did not attest the requested machine');

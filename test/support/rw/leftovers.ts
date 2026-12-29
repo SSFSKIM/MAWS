@@ -1,7 +1,7 @@
-// What a slot of the one-Mac run leaves running (README.md, "On one Mac"). The Mac is shared, and every e2e run on it
+// What an attempt of the two-Mac check (here a slot) leaves running (README.md, "Between two Macs"). The Mac is shared, and every e2e run on it
 // makes its scratch under the same /tmp prefixes, so a prefix proves nothing. A slot writes each scratch root down as it
 // makes it, and a process is the slot's only when its arguments, environment or working directory name one of those
-// exact roots, or it was started with the slot's own ledger. Nothing else is signalled; `strangers` reports it.
+// exact roots, or it was started with the slot's own ledger. Nothing else is signalled.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -9,11 +9,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { requireEvidence } from './evidence.ts';
 
 // `rw2-` is the producer's own (Python's mkdtemp): written down by the two-Mac host alone, which asks it for its directory.
-const shared=/\/tmp\/(?:(?:mrb|mws)-[A-Za-z0-9]{6}|rw2-[a-z0-9_]{8})(?![A-Za-z0-9])/;
-const root=new RegExp('^'+shared.source+'$');
+const root=/^\/tmp\/(?:(?:mrb|mws)-[A-Za-z0-9]{6}|rw2-[a-z0-9_]{8})$/;
 const plain=(path:string)=>path.replace(/^\/private(?=\/tmp\/)/,'');
 
-/** Writes down a scratch root just made, when a one-Mac slot is making it. */
+/** Writes down a scratch root just made, when a slot is making it. */
 export function own(path:string) {
   if (process.env.RW_LEDGER) appendFileSync(process.env.RW_LEDGER,plain(path)+'\n');
   return path;
@@ -56,20 +55,15 @@ function processes() {
   return now;
 }
 
-const label=({pid,text,cwd}:Running,named=shared)=>
+const label=({pid,text,cwd}:Running,named:RegExp)=>
   `${pid} ${basename(text.split(' ')[0]!)} ${(named.exec(text) ?? named.exec(cwd))?.[0] ?? ''}`.trim();
 
 export const startOf=(pid:number)=>table().get(pid)?.started;
 
-const note='beside ';
-/** The other runs' processes there when the slot began. In its environment, their roots would make it look like theirs. */
-export const beside=(ledger=process.env.RW_LEDGER):string[]=>
-  ledger ? JSON.parse(readFileSync(ledger,'utf8').split('\n').find(line=>line.startsWith(note))!.slice(note.length)) : [];
-
 /** Opens the ledger of the slot about to start. It has to be the only one: `clear` removes the last slot's. */
-export function begin(ledger:string,others:string[]=[]) {
+export function begin(ledger:string) {
   const self=read('ps',['-o','lstart=','-p',String(process.pid)]).trim();
-  writeFileSync(ledger,'runner '+process.pid+' '+self+'\n'+note+JSON.stringify(others)+'\n',{flag:'wx',mode:0o600});
+  writeFileSync(ledger,'runner '+process.pid+' '+self+'\n',{flag:'wx',mode:0o600});
 }
 
 /**
@@ -85,7 +79,7 @@ export async function clear(ledger:string,{graceMs=5_000,killMs=20_000,kill=(pid
   const from=performance.now();
   for (;;) {
     // Read again each time: a slot that outlived its runner may still be making scratch.
-    const roots=readFileSync(ledger,'utf8').split('\n').slice(1).filter(line=>line && !line.startsWith(note));
+    const roots=readFileSync(ledger,'utf8').split('\n').slice(1).filter(Boolean);
     requireEvidence(roots.every(path=>root.test(path)),'the ledger names something other than a scratch root');
     const named=roots.length ? new RegExp('(?:'+roots.join('|')+')(?![A-Za-z0-9])') : /(?!)/;
     const mine=processes().filter(p=>named.test(p.text) || named.test(p.cwd) || (p.text+' ').includes(' RW_LEDGER='+ledger+' '));
@@ -103,6 +97,3 @@ export async function clear(ledger:string,{graceMs=5_000,killMs=20_000,kill=(pid
     await wait(200);
   }
 }
-
-/** Other runs' processes on the same prefixes, for the record of the slot measured beside them. After `clear`, none is ours. */
-export const strangers=()=>processes().filter(p=>shared.test(p.text) || shared.test(p.cwd)).map(p=>label(p));
