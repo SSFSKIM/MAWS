@@ -184,8 +184,12 @@ describe('a lane A `full` subscription', () => {
     s.send(plane('snapshot', { rows: [{ uuid: 'r1', text: 'x'.repeat(900 * 1024) }], more: false, subagents: [], presence: null, streaming: [], host: [] }, { sub: up.sub as string, n: 0 }));
     await ask;
     await until(() => of(a, 's1').some((m) => m.t === 'snap'), 'the first page');
-    s.send(counter()(up.sub as string, 'row', { row: { uuid: 'later' } }));
-    await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the upstream started over');
+    const next = counter();
+    const over = () => s.received.some((x) => x.t === 'unsubscribe' && x.sub === up.sub);
+    await until(() => {
+      if (!over()) s.send(next(up.sub as string, 'row', { row: { uuid: 'later' } })); // the second page may still be packing at the first of them
+      return over();
+    }, 'the upstream started over');
   });
 
   it('ends when RL10 to sminos goes', async () => {
