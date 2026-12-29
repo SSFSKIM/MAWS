@@ -21,6 +21,7 @@ RW4 to RW7 were each proved alone. Here they are played together, as a person wo
 | "Nothing needs you right now." while a machine hadn't said anything | Silence was drawn as an all-clear. The Attention view now names who hasn't reported | #1350 |
 | A message left waiting for an away Mac went by itself after a restart of this app, with nothing on screen to say so or stop it | Its line was drawn only above a composer, and there was none | #1352 |
 | A session opened just as the other Mac's MAWS restarted, or its link was lost, named no folder and no branch until it was opened anew | The window asked for them once; a Mac that just started refuses until it can tell whose its sessions are, and nothing asked again | #1368 |
+| The Files of a session said "B is not reachable" for good, though B was back a moment later | The same refusal. #1368 was the third reader to learn to ask again, and every new one would have had to. Now the machine that just started holds a read or a subscription until it can tell, up to 5 s | the hold at the gate, after #1369 |
 | What was typed right after Send was lost, a Korean syllable too | The box took no key until the message was taken. It now empties at the press and takes them at once | #1366 |
 | Send showed nothing for up to 0.28 s | RW6 waits for the machine's word before it changes anything. The words are now muted in the frame of the press | #1355 |
 | (no one: a test) `e2e:remote-latency-check` was red on master since RW5 | It listened for something that no longer happens | #1349 |
