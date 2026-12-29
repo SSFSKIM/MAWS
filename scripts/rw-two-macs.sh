@@ -8,7 +8,8 @@
 #   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
 #
 # --keys adds four cells to the twenty: a remote terminal's key alone and beside large transfers (RW7's report).
-# A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results.
+# A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results;
+# the mini's part of it is removed there only once it is here whole.
 # `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
 set -euo pipefail
 umask 077
@@ -174,9 +175,12 @@ naming_root() { ps -axww -o pid=,command= | grep -F "$root/" | grep -vE '(^ *[0-
 undo_mini() {
   on_mini "$far_root" "$label" "$hub_port" <<'REMOTE'
 export PATH=$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+set -o pipefail
 root=$1 label=$2 port=$3 left=0
 case $root in "$HOME"/.local/share/rw-two-macs/rw[0-9a-f]*) ;; *) echo "  LEFT     refused to look in $root"; exit 1 ;; esac
 mine() { ps -p "$1" -o command= 2>/dev/null | grep -qF "$root/"; }
+scratch() { sed -n '/^\/tmp\//p' "$root/running" 2>/dev/null; }
+roots=$(scratch)
 pid=$(cat "$root/job.pid" 2>/dev/null)
 if [ -n "$pid" ] && mine "$pid"; then # the attempts: their own script ends what they started
   kill -TERM "$pid"
@@ -184,24 +188,43 @@ if [ -n "$pid" ] && mine "$pid"; then # the attempts: their own script ends what
 fi
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
 for _ in $(seq 95); do launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break; sleep 1; done
-roots=$(sed -n '/^\/tmp\//p' "$root/running" 2>/dev/null)
+roots="$roots $(scratch)" # it may have made more until it ended
 if [ -e "$root/running" ]; then
   node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-    "$root/tree/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /'
+    "$root/tree/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /' ||
+    { echo "  LEFT     its last attempt: clearing it up failed"; left=1; }
 fi
 gone() { if [ -z "$2" ]; then echo "  gone     $1"; else echo "  LEFT     $1: $2"; left=1; fi; }
 gone "the mini's job" "$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | head -1)"
 gone "its processes" "$(ps -axww -o pid=,command= | grep -F "$root/" | grep -vE 'grep |bash -s' | cut -c1-120 | tr '\n' ' ')"
 gone "its ports" "$(lsof -nP -iTCP:"$port" -iTCP:"$((port + 1))" -sTCP:LISTEN -t 2>/dev/null | tr '\n' ' ')"
 gone "its scratch in /tmp" "$(for d in $roots; do [ ! -e "$d" ] || echo "$d"; done | tr '\n' ' ')"
-# The files go last, and stay while something runs: they are what says whose it is.
+# The files go last, and stay while something runs: they are what says whose it is. The results wait for `drop_mini`.
 if [ "$left" = 0 ]; then
-  rm -rf "$root"
-  rmdir "$HOME/.local/share/rw-two-macs" 2>/dev/null
-  gone "its files" "$(ls -d "$root" 2>/dev/null)"
+  rm -rf "$root/tree" "$root/sminos"
+  gone "its copy of the build" "$(ls -d "$root/tree" "$root/sminos" 2>/dev/null | tr '\n' ' ')"
 fi
 exit "$left"
 REMOTE
+}
+drop_mini() { # after `undo_mini` and `fetch`
+  on_mini "$far_root" <<'REMOTE'
+rm -rf "$1"
+if [ -e "$1" ]; then echo "  LEFT     its files: $1"; exit 1; fi
+rmdir "$(dirname "$1")" 2>/dev/null
+echo "  gone     its files"
+REMOTE
+}
+# The mini's evidence and its log, brought into result/. It succeeds only when every file of the evidence is here as it is
+# there, or when there is none.
+fetch() {
+  local files='find evidence -type f -exec shasum -a 256 {} + | LC_ALL=C sort' ours theirs
+  theirs=$(on_mini "$far_root" <<<"set -o pipefail; cd \"\$1\" 2>/dev/null || exit 0; [ ! -e evidence ] || $files") || return 1
+  [[ -n $theirs ]] || return 0
+  mkdir -p "$root/result" || return 1
+  scp -q -r "${ssh_opts[@]}" "$mini:$far_root/evidence" "$mini:$far_root/job.log" "$root/result/" || return 1
+  ours=$(cd "$root/result" && eval "$files") || return 1
+  [[ $ours == "$theirs" ]]
 }
 
 undo() {
@@ -216,9 +239,11 @@ undo() {
   end_recorded host 90 # it ends its own daemon, hosts and producer
   end_recorded tunnel 5
   end_recorded awake 2
+  scratch+=" $(sed -n '/^\/tmp\//p' "$root/running" 2>/dev/null)" || true # it may have made more until it ended
   if [[ -e $root/running ]]; then
     "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-      "$here/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /' || true
+      "$here/test/support/rw/two-macs-run.ts" clear "$root/running" 2>&1 | sed 's/^/  /' ||
+      { echo "  LEFT     its last attempt: clearing it up failed"; left=1; }
   fi
   gone "the host" still_recorded host
   gone "the SSH connection" still_recorded tunnel
@@ -230,18 +255,28 @@ undo() {
   gone "a firewall entry of its own" eval "\"$firewall\" --listapps | grep -F \"$root\""
   if [[ $(recorded mini) == yes ]]; then
     echo "The mini"
-    undo_mini || left=1
+    local stopped=yes
+    undo_mini || stopped='' left=1
+    if [[ $(recorded results) != copied ]] && ! fetch; then
+      echo "  LEFT     its results, not copied whole: they stay on the mini in $far_root/evidence"
+      left=1
+    elif [[ -n $stopped ]]; then
+      record results=copied
+      drop_mini || left=1
+    fi
   fi
   if ((left)); then
     say "not all of it is gone. The records stay in $root; after a look: scripts/rw-two-macs.sh undo $1"
     return 1
   fi
   if [[ -d $root/result ]]; then
-    mkdir -p "$home/results"
-    mv "$root/result" "$home/results/$1"
+    if ! mkdir -p "$home/results" || [[ -e $home/results/$1 ]] || ! mv "$root/result" "$home/results/$1"; then
+      say "the result could not be moved to $home/results/$1: it stays in $root/result"
+      return 1
+    fi
     say "the result is in $home/results/$1"
   fi
-  rm -rf "$root"
+  if ! rm -rf "$root" || [[ -e $root ]]; then say "not all of $root could be removed"; return 1; fi
   say "undone: nothing of $1 is left on either Mac but its result"
 }
 
@@ -290,8 +325,9 @@ run() {
   trap finish EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
-  tmutil addexclusion "$root" >/dev/null 2>&1 || true # a mark on this folder that goes with it, so no backup takes it in
   say "run $id"
+  # a mark on this folder that goes with it, so no backup takes it in; the mini's gets one too, before it is filled
+  tmutil addexclusion "$root" >/dev/null || { say "Time Machine did not take $root as left out"; exit 1; }
 
   local pin head address=$address collection digest it
   pin=$(sminos_pin)
@@ -318,7 +354,7 @@ run() {
   say "copying the built tree to the mini (about 1.5 GB)"
   record mini=yes
   # shellcheck disable=SC2029 # the paths are this script's own
-  ssh "${ssh_opts[@]}" "$mini" "umask 077; mkdir -p '$far_home' && mkdir '$far_root' && { tmutil addexclusion '$far_root' >/dev/null 2>&1; nice -n 15 tar -xf - -C '$far_root'; }" \
+  ssh "${ssh_opts[@]}" "$mini" "umask 077; mkdir -p '$far_home' && mkdir '$far_root' && tmutil addexclusion '$far_root' >/dev/null && nice -n 15 tar -xf - -C '$far_root'" \
     < <(cd "$here" && pack "$root" ./node_modules ./out ./apps/*/node_modules)
   rm -rf "$root/tree"
   digest='import {outputDigest} from "./test/support/rw/paired.ts"; import {verifyPin} from "./test/support/rw/x2.ts"; verifyPin(process.cwd(),process.argv[1]); console.log(outputDigest(process.cwd()))'
@@ -407,7 +443,12 @@ REMOTE
 
   mkdir -p "$root/result"
   cp "$root/host.log" "$root/run.json" "$root/result/"
-  scp -q -r "${ssh_opts[@]}" "$mini:$far_root/evidence" "$mini:$far_root/job.log" "$root/result/" || say "the mini's evidence could not be fetched"
+  if ! fetch; then
+    say "the mini's evidence was not copied whole. The undo tries again; the report is then two-macs-run.ts report <the result>"
+    exit 1
+  fi
+  [[ $state != done* ]] || record results=copied # else its job may still be writing
+  [[ -d $root/result/evidence ]] || { say "the mini made no attempt"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
   (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
     test/support/rw/two-macs-run.ts report "$root/result" ${keys[@]+"${keys[@]}"} ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
   [[ $state == 'done 0' ]] || exit 1
