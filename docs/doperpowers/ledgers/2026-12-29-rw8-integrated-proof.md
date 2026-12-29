@@ -20,6 +20,7 @@ RW4 to RW7 were each proved alone. Here they are played together, as a person wo
 | After the other Mac's MAWS restarted, an open app session there stayed at "Catching up with B…" until this app was restarted | Two waits shared one timer (RW4), and a machine that just started answered "not yours to see" where it meant "not yet" | #1351 |
 | "Nothing needs you right now." while a machine hadn't said anything | Silence was drawn as an all-clear. The Attention view now names who hasn't reported | #1350 |
 | A message left waiting for an away Mac went by itself after a restart of this app, with nothing on screen to say so or stop it | Its line was drawn only above a composer, and there was none | #1352 |
+| A session opened just as the other Mac's MAWS restarted, or its link was lost, named no folder and no branch until it was opened anew | The window asked for them once; a Mac that just started refuses until it can tell whose its sessions are, and nothing asked again | #1368 |
 | What was typed right after Send was lost, a Korean syllable too | The box took no key until the message was taken. It now empties at the press and takes them at once | #1366 |
 | Send showed nothing for up to 0.28 s | RW6 waits for the machine's word before it changes anything. The words are now muted in the frame of the press | #1355 |
 | (no one: a test) `e2e:remote-latency-check` was red on master since RW5 | It listened for something that no longer happens | #1349 |
@@ -73,7 +74,17 @@ So the relay was measured again, with a record of every window the pacing sent (
 
 One play is about 40 steps: start the app, open, read back, send, Stop, answer, lose the link at each side of B's acceptance, leave and return during a 16 MB transfer, a request from a session nobody opened that a second device answers, B's MAWS restarted, the app killed, a message left waiting over a restart, eighteen other sessions opened and the first returned to, and the app started with B away. App and terminal sessions both. It counts what became of each act in B's history, and records what the window showed, frame by frame.
 
-@PLAYS@
+Played on master with the mends above, each setting on its own hosted Mac:
+
+| Setting | Whole play | What was not right |
+|---|---|---|
+| Direct | [52446195389](https://github.com/SSFSKIM/MAWS/actions/runs/52446195389), [52454110692](https://github.com/SSFSKIM/MAWS/actions/runs/52454110692) | A session opened as B's MAWS restarted got no branch back: mended in #1368, and right with it over both routes ([52474401331](https://github.com/SSFSKIM/MAWS/actions/runs/52474401331)). The first play also had three faults of the journey's own, mended |
+| Relay | [52449296934](https://github.com/SSFSKIM/MAWS/actions/runs/52449296934) | One fault of the journey's own, mended; the step is right since ([52452188913](https://github.com/SSFSKIM/MAWS/actions/runs/52452188913)) |
+| A slow link: 100 ms added each way, 10 Mbit/s | [52452177943](https://github.com/SSFSKIM/MAWS/actions/runs/52452177943) | Nothing |
+| Three busy programs beside it | [52470781795](https://github.com/SSFSKIM/MAWS/actions/runs/52470781795) | Nothing |
+| The other Mac on the build before RW4 | [52449296934](https://github.com/SSFSKIM/MAWS/actions/runs/52449296934) | The branch of a terminal session after that machine's MAWS restarts ("Left as it is") |
+
+In every play each message was once in B's conversation, each Stop reached B's engine once, each answer was taken once, and nothing that waited went without being asked where a turn had come between.
 
 How to play it: `test/support/rw/README.md`, "RW8's journey". **No part of it is a gate.** It takes about 20 minutes on a Mac, both machines share that Mac, and every fault it found now has a small test beside the code that had it.
 
@@ -81,11 +92,11 @@ How to play it: `test/support/rw/README.md`, "RW8's journey". **No part of it is
 
 From the plays on the direct route and over the relay. The window is read once a frame.
 
-- **Opening for the first time.** An app session's text came 669 ms after the click, a terminal's after 343 to 459 ms. Until then the pane says "Opening on B…" or "Reading the conversation"; no wait was without words.
+- **Opening for the first time.** An app session's text came 0.7 s after the click, a terminal's after 0.35 to 0.5 s; on the slowest Mac met, 2.6 s for the app session. Until then the pane says "Opening on B…" or "Reading the conversation"; no wait was without words.
 - **Going through eighteen other sessions**, each showed its text after 90 to 260 ms. Back in the first: 40 to 70 ms.
 - **Send** empties the box in the frame of the press, and what is typed next stays.
 - **The link is lost.** "Catching up with B…" stands about a second after the cut, then "Reconnecting to B…". The text stays. The line comes in above the text; a person at the end stays at the end, one reading further up stays at their row.
-- **Leaving and returning during a 16 MB transfer:** text after 55 to 150 ms, at the place that was left.
+- **Leaving and returning during a 16 MB transfer:** text after 55 to 150 ms (up to 0.5 s on the slowest Mac), at the place that was left.
 - **A request from a session nobody opened** was in A's list after 0.12 to 0.26 s. When the second device had answered, it left that list 0.4 to 2.1 s after the click on that device, whose own page is part of that time. The session was never opened here, and the machine that never answered stayed named beside "nothing needs you".
 - **The app started again with B away:** the kept copy was there about 1.8 s after the start. After B's return its own text took over in 0.5 s and nothing moved.
 - **After a restart of the app** a pane can be empty for 0.3 to 0.6 s with no words. That is the app's own start.
@@ -114,6 +125,7 @@ The groups that RW4 to RW7 touch were run on master as merged, on hosted Macs. A
 
 ## Left as it is
 
+- **One unbroken paragraph of more than 20 KB, still being written, keeps the window busy**, since it is read anew at each piece. Under load it kept everything else waiting for a minute. Only the stand-in wrote that way; ordinary paragraphs at the same pace stay at 60 frames a second under the same load ([run 52465645471](https://github.com/SSFSKIM/MAWS/actions/runs/52465645471)).
 - **An older MAWS on the other Mac.** After it restarts, the branch and files of an open terminal session there don't come back until this app is restarted. The mend is in the newer MAWS on that Mac (#1351), so an update ends it. A copy isn't kept for such a machine either, by design (RW5); its terminal tab then says "Reading the conversation" beside "B doesn't answer".
 - **A connection that found the relay first stays there** though the direct route works (14 of 80 after a short drop). It was made so, and those attempts met the target too.
 - **After a kill, the place it brings a person back to can be up to a minute old**, since the copy is written once a minute.
