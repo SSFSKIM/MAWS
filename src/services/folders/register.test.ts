@@ -35,7 +35,7 @@ const start = (platform: NodeJS.Platform = process.platform) => {
     hooks: { at: async (point) => points[point]?.() },
   });
   bindings = new FolderBindings({ machine: 'studio-machine-ref-1', where, homes: () => [home], projects: () => [], own: () => own });
-  registerFolderHandlers({ bus, bindings, files, where });
+  registerFolderHandlers({ bus, bindings, files });
 };
 const ask = async (command: FolderAsk, input: unknown, by = ME, client: ClientRef = channel()) => {
   const answer = await bus.main('folder.asked', { command, input, by }, client);

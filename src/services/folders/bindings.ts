@@ -11,12 +11,13 @@
 // machine's own disk (another disk it would keep from ejecting). A folder without a birth time that this run of the host
 // hasn't opened for anyone is the same place and unproven: `unconfirmed`, until the person opens it again.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import type { FolderAsker, FolderRepository } from '@shared/ipc/schema/folder';
-import { BINDING_MAX, BINDING_PREFIX, BindingSchema, type Binding, type FolderReason, type Placed } from '@shared/machine/folder-binding';
+import type { Binding, FolderReason, Placed } from '@shared/machine/folder-binding';
+import { decodeBinding, digest, encodeBinding, idOf } from '@shared/machine/folder-statement';
 import { discoverRepo, GitLayoutError, guardedFiles, POINTER_MAX, SetupReadRefused, type GitFiles, type GitRepo } from '@shared/machine/git-reads';
 import { expandHome, isProtected, readableInside, walk, within, type Home } from '@shared/machine/home-folders';
 import { coversHome } from '@shared/machine/machine-home';
@@ -62,30 +63,16 @@ export type Refused = { refused: FolderReason };
 export type Checked = { folder: CheckedFolder } | Refused;
 export type Opened = { binding: string; id: string; path: string; name: string; repository: FolderRepository | null; tools: boolean };
 
-const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('base64url');
 const statOf = (path: string) => lstat(path, { bigint: true });
 const same = (a: Anchor, b: Anchor): boolean => a.dev === b.dev && a.ino === b.ino && a.birth === b.birth;
 /** The folders held open where there are no birth times, at most. */
 const HELD_MAX = 256;
 const INDEX_MAX = 64 * 1024 * 1024;
 
-export const encodeBinding = (binding: Binding): string => {
-  const { machine, enrollment, folder, mount, repository } = binding;
-  return BINDING_PREFIX + Buffer.from(JSON.stringify({ machine, enrollment, folder, mount, ...(repository && { repository }) })).toString('base64url');
-};
-export function decodeBinding(text: string): Binding | null {
-  if (!text.startsWith(BINDING_PREFIX) || text.length > BINDING_MAX) return null;
-  try {
-    return BindingSchema.safeParse(JSON.parse(Buffer.from(text.slice(BINDING_PREFIX.length), 'base64url').toString('utf8'))).data ?? null;
-  } catch {
-    return null;
-  }
-}
-/** What an event names the folder by. Its checkout is no part of it: `git init` in a folder doesn't make it another. */
-export const idOf = ({ machine, enrollment, folder, mount }: Binding): string => digest([machine, enrollment, folder.path, folder.anchor, mount]);
-
 export class FolderBindings {
   readonly #deps: FolderBindingsDeps;
+  /** The home by its real path, as every binding and every descriptor names it. */
+  readonly where: Home;
   readonly #anchor: (stat: Awaited<ReturnType<typeof statOf>>) => Anchor;
   /** The statements this run of the host made of folders with no birth time: the person isn't asked again in it. */
   readonly #made = new Set<string>();
@@ -93,6 +80,7 @@ export class FolderBindings {
 
   constructor(deps: FolderBindingsDeps) {
     this.#deps = deps;
+    this.where = { ...deps.where, home: realOf(deps.where.home) };
     this.#anchor = deps.anchor ?? anchorOf;
   }
 
@@ -100,7 +88,7 @@ export class FolderBindings {
   async open(path: string, by: FolderAsker, options: { open?: boolean } = {}): Promise<Opened | Refused> {
     const place = await this.#resolve(path, by, options.open === true);
     if ('refused' in place) return place;
-    const opened = (folder: string) => this.#openedBy(by, place.real)(folder);
+    const opened = this.openedBy(by, place.real);
     const at = await this.#at(place.real);
     if (typeof at === 'string') return { refused: at === 'nothing' ? 'no-folder' : at };
     let repository: { placed: NonNullable<Binding['repository']>; said: FolderRepository } | null;
@@ -112,7 +100,7 @@ export class FolderBindings {
     }
     const binding: Binding = { machine: this.#deps.machine, enrollment: by.enrollment, folder: { path: place.real, anchor: at }, mount: await mountOf(place.real), ...(repository && { repository: repository.placed }) };
     const text = encodeBinding(binding);
-    if (text.length > BINDING_MAX) return { refused: 'unreadable' };
+    if (text === null) return { refused: 'unreadable' };
     if (at.birth === '0') this.#made.add(digest(text));
     await this.#hold(binding.folder);
     return { binding: text, id: idOf(binding), path: place.real, name: basename(place.real) || place.real, repository: repository?.said ?? null, tools: !(await this.#outOfReach(place.real, opened)) };
@@ -160,9 +148,9 @@ export class FolderBindings {
     const binding = decodeBinding(text);
     if (binding === null || binding.machine !== this.#deps.machine || binding.enrollment !== by.enrollment) return { refused: 'enrollment' };
     const { path, anchor } = binding.folder;
-    const opened = this.#openedBy(by);
+    const opened = this.openedBy(by);
     if (!this.#allowed(path)) return { refused: 'outside-home' };
-    if (!readableInside(path, this.#deps.where, opened)) return { refused: 'protected' };
+    if (!readableInside(path, this.where, opened)) return { refused: 'protected' };
     const at = await this.#at(path);
     if (typeof at === 'string') return { refused: at === 'nothing' && (await this.#unmounted(binding)) ? 'unreadable' : at === 'nothing' ? 'gone' : at };
     const found = { binding, path, anchor: at, id: idOf(binding), opened };
@@ -193,13 +181,13 @@ export class FolderBindings {
 
   /** A folder under the home, or a registered project's own. */
   #allowed(path: string): boolean {
-    return within(path, this.#deps.where.home) || this.#deps.projects().includes(path);
+    return within(path, this.where.home) || this.#deps.projects().includes(path);
   }
 
   async #resolve(path: string, by: FolderAsker, open: boolean): Promise<Refused | { real: string }> {
-    const named = expandHome(path, this.#deps.where.home);
+    const named = this.#named(expandHome(path, this.where.home));
     if (named === null) return { refused: 'outside-home' };
-    const resolved = await walk(named, this.#deps.where, { opened: this.#openedBy(by), open });
+    const resolved = await walk(named, this.where, { opened: this.openedBy(by), open });
     if (resolved.ok) return { real: resolved.real };
     if (resolved.reason !== 'outside-home' || !this.#deps.projects().includes(named)) return { refused: resolved.reason };
     const real = await realpath(named).catch(() => null);
@@ -207,8 +195,15 @@ export class FolderBindings {
   }
 
   /** The protected folders this person may read in: those they opened, and those `chosen` (just resolved for them) is in. */
-  #openedBy(by: FolderAsker, chosen?: string): (folder: string) => boolean {
-    return (folder) => (chosen !== undefined && within(chosen, folder)) || by.opened.some((listed) => within(listed, folder));
+  openedBy(by: FolderAsker, chosen?: string): (folder: string) => boolean {
+    const listed = by.opened.map((folder) => this.#named(folder)!);
+    return (folder) => (chosen !== undefined && within(chosen, folder)) || listed.some((at) => within(at, folder));
+  }
+
+  /** A path given by the home's own name (the folder browser's), which may be a link, by its real one. */
+  #named(path: string | null): string | null {
+    const { home } = this.#deps.where;
+    return path !== null && home !== this.where.home && within(path, home) ? join(this.where.home, path.slice(home.length)) : path;
   }
 
   /**
@@ -224,7 +219,7 @@ export class FolderBindings {
   }
 
   #files(opened: (folder: string) => boolean): GitFiles {
-    return guardedFiles(this.#deps.where, opened);
+    return guardedFiles(this.where, opened);
   }
 
   async #repository(path: string, opened: (folder: string) => boolean): Promise<{ placed: NonNullable<Binding['repository']>; said: FolderRepository } | null> {
@@ -256,7 +251,7 @@ export class FolderBindings {
   }
 
   #homeDevice(): Promise<string | null> {
-    return statOf(this.#deps.where.home).then((stat) => String(stat.dev), () => null);
+    return statOf(this.where.home).then((stat) => String(stat.dev), () => null);
   }
 
   async #hold({ path, anchor }: Placed): Promise<void> {
@@ -269,6 +264,14 @@ export class FolderBindings {
     this.#held.set(key, handle);
   }
 }
+
+const realOf = (path: string): string => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+};
 
 /** The highest folder above `path`, or itself, on the same device: where its disk is mounted. */
 async function mountOf(path: string): Promise<string> {

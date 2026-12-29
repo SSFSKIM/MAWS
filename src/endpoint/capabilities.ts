@@ -156,4 +156,8 @@ export const ENDPOINT_CAPABILITIES = [
   // sends (sealed-channel.ts), so that what is large holds back nothing small. This endpoint reads `as` on a `call` and a
   // `sub`: the class its answer or its state goes in.
   'rl2.paced', // PACED_CAPABILITY
+  // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): this endpoint opens a folder before any chat runs
+  // in it, for the machine's member owners: `folder.open`, `folder.list`, `folder.read`, `folder.watch` and
+  // `folder.unwatch`, and the machine's `folder` feed. A device sends a machine none of them unless its `h2` listed it.
+  'rl2.folders', // FOLDERS_CAPABILITY
 ] as const;

@@ -19,6 +19,7 @@
 // held, the rest refused as before, and a channel's end drops its own.
 import type { ActMessage, CallMessage, SubMessage } from 'org-protocol';
 import type { Reader } from '@shared/ipc/client';
+import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import type { ArtifactTarget, AuthorizeRequest, Decision, PastFloor, SetupTarget, Who } from './authorize';
 import { readBytes } from './bytes';
 import type { ChannelRoutes, RemoteChannel } from './channels';
@@ -32,7 +33,7 @@ import type { RecordSource, SessionTarget } from './sources';
  * arrival, from which an acquisition is bounded, acquire.ts); (P5 O8 M6a) `again`, a call decided once more through the
  * gate, for an executor that finds its decision moved before the machine heard it (absent on the call decided again).
  */
-export type Granted = { target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; missing?: true; reader?: Reader; stands?: () => boolean; askedAt?: number; again?: () => void };
+export type Granted = { target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; folder?: FolderAsker /* RW9 F1 */; opened?: string[]; missing?: true; reader?: Reader; stands?: () => boolean; askedAt?: number; again?: () => void };
 
 export type Executors = {
   call(channel: RemoteChannel, message: CallMessage, decision: Granted): void;
@@ -120,7 +121,7 @@ export class Gate {
           return;
         }
         if (!decision.ok && decision.settling === true && request.kind !== 'act' && this.#hold(channel, askedAt + HELD_MS, { decide, refuse: () => answer.refused(decision.reason, decision.pastFloor), over: answer.over ?? (() => false) })) return;
-        if (decision.ok) answer.granted({ ...(decision.target === undefined ? {} : { target: decision.target }), ...(decision.artifact === undefined ? {} : { artifact: decision.artifact }), ...(decision.setup === undefined ? {} : { setup: decision.setup }), ...(decision.opened === undefined ? {} : { opened: decision.opened }), ...(decision.missing === undefined ? {} : { missing: decision.missing }), ...(decision.reader === undefined ? {} : { reader: decision.reader }), ...(decision.stands === undefined ? {} : { stands: decision.stands }), askedAt });
+        if (decision.ok) answer.granted({ ...(decision.target === undefined ? {} : { target: decision.target }), ...(decision.artifact === undefined ? {} : { artifact: decision.artifact }), ...(decision.folder === undefined ? {} : { folder: decision.folder }), ...(decision.setup === undefined ? {} : { setup: decision.setup }), ...(decision.opened === undefined ? {} : { opened: decision.opened }), ...(decision.missing === undefined ? {} : { missing: decision.missing }), ...(decision.reader === undefined ? {} : { reader: decision.reader }), ...(decision.stands === undefined ? {} : { stands: decision.stands }), askedAt });
         else answer.refused(decision.reason, decision.pastFloor);
       })
       .catch((error: unknown) => {

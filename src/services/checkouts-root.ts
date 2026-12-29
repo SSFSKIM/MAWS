@@ -130,7 +130,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
   // members the endpoint judged; its files through the same service, over the folder the one check gave
   const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().map((row) => row.directory), own });
-  if (folders !== null && where !== undefined) registerFolderHandlers({ bus, bindings: folders, files, where });
+  if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files });
   const stopUploadSweep = uploadRoots ? scheduleUploadSweep(uploadRoots, { log: filesLog }) : () => {};
   // E6: source control over the session's checkout (reader R15); mutations through the mutating runner under the
   // login-shell capture, which is also the environment its trust gate reads (the engine's); after each mutation git's

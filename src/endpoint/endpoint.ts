@@ -69,7 +69,7 @@
 // `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { importSigningKey, isListingGone, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
+import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
 import type { MachineRef } from '@shared/machine/ref';
@@ -109,6 +109,7 @@ import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
 import { PeerRpc } from './peer-rpc';
@@ -872,7 +873,9 @@ export class Endpoint implements EndpointModule {
     const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
     const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
     const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
+    let folderAsker: (member: string) => Promise<FolderAsker | null> = () => Promise.resolve(null);
     this.authorizer = new Authorizer({
+      folderAsker: (member) => folderAsker(member).catch(() => null),
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
         const org = this.#org;
@@ -1077,6 +1080,14 @@ export class Endpoint implements EndpointModule {
       if (this.#state === null) throw new Error('the endpoint has not started');
       return this.#state.subdirectory('channel');
     });
+    // RW9 F1: a member owner as the services take them, and null for anyone else; the enrollments are `standings`' below
+    folderAsker = async (member) => {
+      const held = standings.org();
+      if (held === null) throw new Error('no org state is held');
+      const owners = await machineOwners(held.org.head().state, held.machine, held.org.certificates(), new Date(this.deps.now()));
+      if (owners === null || owners === 'org' || !owners.includes(member)) return null;
+      return { enrollment: await standings.enrollments.word(held.org, member, held.machine), opened: setup.openedBy(member) };
+    };
     const standings: StandingContext = {
       org: () => (this.#org?.ready && this.#services !== null ? { org: this.#org, machine: this.#services.machine.ref } : null),
       linked: () => authorization.records !== undefined || this.rl10.members.linked(),
@@ -1096,6 +1107,8 @@ export class Endpoint implements EndpointModule {
       artifacts: this.artifactRanks,
       leases: this.leases,
       browser: () => this.#services?.browser ?? null, // P5 O17 M9a: a session's `browser.inventory` feed
+      folderAsker,
+      machine: () => this.#services?.machine.ref ?? null,
       cursors: channelCursors, // P5 O8 M7b fix wave: its entries' cursors, history's too
       owners: () => this.#ownersRead(), // P5 O8 M6a: whose reading a `session.changed` carries as it is
       log,

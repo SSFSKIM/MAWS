@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FolderAsker } from '@shared/ipc/schema/folder';
 import type { FolderReason } from '@shared/machine/folder-binding';
+import { decodeBinding, encodeBinding } from '@shared/machine/folder-statement';
 import { anchorOf } from '../index/anchor';
-import { decodeBinding, encodeBinding, FolderBindings, type FolderBindingsDeps, type Opened } from './bindings';
+import { FolderBindings, type FolderBindingsDeps, type Opened } from './bindings';
 
 const MACHINE = 'studio-machine-ref-1';
 const ME: FolderAsker = { enrollment: 'word-1', opened: [] };
@@ -161,7 +162,7 @@ describe('a disk', () => {
   const edited = (binding: string, change: (stated: NonNullable<ReturnType<typeof decodeBinding>>) => void) => {
     const stated = decodeBinding(binding)!;
     change(stated);
-    return encodeBinding(stated);
+    return encodeBinding(stated)!;
   };
 
   it('with another number is the same one where the home is, and unproven elsewhere', async () => {
@@ -208,6 +209,17 @@ describe('where a folder may be', () => {
     expect(await bindings.open(join(outside, 'inner'), ME)).toEqual({ refused: 'outside-home' });
     projects.length = 0;
     expect(await refusal(bindings, binding)).toBe('outside-home');
+  });
+
+  it('is named by the home’s real path where the account’s home is a link', async () => {
+    const linked = join(base, 'account');
+    symlinkSync(home, linked);
+    const path = dir('Documents', 'site');
+    const bindings = host({ where: { home: linked, platform: 'darwin' } });
+    const by = { ...ME, opened: [join(linked, 'Documents')] };
+    const { binding } = await opened(bindings, join(linked, 'Documents', 'site'), by);
+    expect(await bindings.check(binding, by)).toMatchObject({ folder: { path } });
+    expect((await opened(bindings, '~/Documents/site', by)).binding).toBe(binding);
   });
 
   it('macOS’s protected folders wait for the person who asks to open them', async () => {

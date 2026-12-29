@@ -1,0 +1,161 @@
+// A folder no session is in, asked from another machine (RW9 F1; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md,
+// "Who"), through the real gate over the services' own handlers and real folders. It is a member owner's alone: anyone
+// else, an org-owned machine's administrator among them, hears `owners-only` whatever they name and whatever is there,
+// and nothing reaches the machine's services.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
+import { FOLDER_ASKS } from '../../src/shared/ipc/schema/folder';
+import { createFilesService } from '../../src/services/files/service';
+import { FolderBindings } from '../../src/services/folders/bindings';
+import { registerFolderHandlers } from '../../src/services/folders/register';
+import { iso, successor } from './org-fixtures';
+import { act, evs, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+
+let org: Org;
+const started: Fixture[] = [];
+const ends: (() => void)[] = [];
+beforeAll(async () => {
+  org = await makeOrg();
+});
+afterEach(async () => {
+  await stopAll(started);
+  for (const end of ends.splice(0)) end();
+});
+afterAll(() => stopAll(started));
+
+async function machine(options: Parameters<typeof startEndpoint>[2] = {}) {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'folder-rows-')));
+  const site = join(home, 'site');
+  const documents = join(home, 'Documents', 'notes');
+  for (const dir of [site, documents]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(site, 'a.txt'), 'hello');
+  const where = { home, platform: 'darwin' as const };
+  const f = await startEndpoint(org, started, { setup: where, ...options });
+  const emitted: { name: string; payload: unknown }[] = [];
+  const tell = (payload: unknown) => {
+    emitted.push({ name: 'folder.changed', payload });
+    f.host.emitMachine('folder.changed', payload);
+  };
+  const files = createFilesService({ records: () => null, homes: () => [home], emitFolder: tell });
+  const bindings = new FolderBindings({ machine: f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
+  registerFolderHandlers({ bus: f.spine.bus as never, bindings, files });
+  ends.push(() => (files.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
+  const asked = () => f.host.calls.filter((c) => c.name.startsWith('folder.'));
+  return { f, home, site, documents, files, tell, asked };
+}
+async function grant(f: Fixture, member: string, rights: Grant['rights']): Promise<void> {
+  const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member, rights, version: 1, issued: iso(Date.now()) };
+  await f.endpoint.cli('grant', ['-'], JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, body, org.a1.stepUp.privateKey, org.a1.stepUp.pub)));
+}
+async function call(r: Remote, name: string, input: unknown): Promise<Msg> {
+  const id = `c${r.inbox.length}-${Math.random().toString(36).slice(2, 8)}`;
+  await r.channel.send({ t: 'call', id, name, input });
+  return waitFor(r, (m) => m.t === 'result' && m.id === id, `the result of ${name}`);
+}
+const code = (m: Msg) => (m.ok === true ? 'ok' : (m.error as { code: string }).code);
+const output = async (r: Remote, name: string, input: unknown) => {
+  const answer = await call(r, name, input);
+  expect(answer.error).toBeUndefined();
+  return answer.output as Record<string, unknown>;
+};
+async function feed(r: Remote, sub: string, folder: string): Promise<Msg> {
+  const from = r.inbox.length;
+  await r.channel.send({ t: 'sub', sub, feed: 'folder', folder, cursor: null, credit: 1024 * 1024 });
+  return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to feed ${sub}`, from);
+}
+
+describe('who may open a folder', () => {
+  it('a member owner, and nobody else hears more than that', async () => {
+    const { f, site, asked } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const { binding } = await output(a, 'folder.open', { path: '~/site' });
+    expect(await output(a, 'folder.list', { binding })).toMatchObject({ status: 'listed', path: site, entries: [{ name: 'a.txt' }] });
+    expect(await output(a, 'folder.read', { binding, path: join(site, 'a.txt') })).toMatchObject({ status: 'read', content: 'hello' });
+    for (const holder of ['a member', 'a grant-holder']) {
+      if (holder === 'a grant-holder') await grant(f, org.B, ['spawn', 'shell', 'machine-admin']);
+      const before = asked().length;
+      for (const input of [{ path: site }, { path: '/no-such' }, { binding }, { binding: 'nonsense', path: site }, null]) for (const name of FOLDER_ASKS) expect([holder, name, code(await call(b, name, input))]).toEqual([holder, name, 'owners-only']);
+      expect(await feed(b, `feed-${holder}`, binding as string)).toMatchObject({ t: 'ended', reason: 'owners-only' });
+      expect(asked()).toHaveLength(before);
+    }
+    expect(await act(a, await a.device.stepUp(a.device.action({ machine: f.ref, action: 'folder.open', args: { path: site } })))).toBe('not-offered');
+    expect(code(await call(a, 'folder.asked', { command: 'folder.open', input: { path: site }, by: { enrollment: 'x', opened: [] } }))).toBe('not-offered');
+  });
+
+  it('nobody on an org-owned machine, its administrator as little as a member', async () => {
+    const { f, site, asked } = await machine({ owners: 'org' as never });
+    for (const r of [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B)]) {
+      expect(code(await call(r, 'folder.open', { path: site }))).toBe('owners-only');
+      expect(await feed(r, 'f', 'f1.x')).toMatchObject({ t: 'ended', reason: 'owners-only' });
+    }
+    expect(asked()).toEqual([]);
+    expect(code(await call(await openRemote(f, org.a1, org.A), 'machine.folders.list', {}))).not.toBe('owners-only'); // which that row still admits
+  });
+
+  it('each owner by their own statement, gone when they are enrolled again', async () => {
+    const { f, site } = await machine({ owners: [org.A, org.B] });
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    expect(await output(b, 'folder.open', { binding })).toEqual({ status: 'refused', reason: 'enrollment' });
+    expect(await feed(b, 'f', binding as string)).toMatchObject({ t: 'ended', reason: 'removed' });
+    f.chain.push(await successor(f.chain.at(-1)!, [org.a1], (s) => void (s.machines[0].owners = [org.A])));
+    const again = await openRemote(f, org.a1, org.A); // the machine's entry changed: another statement of the enrollment
+    expect(await output(again, 'folder.open', { binding })).toEqual({ status: 'refused', reason: 'enrollment' });
+  });
+});
+
+describe('a folder macOS protects', () => {
+  it('opens for the person who asked for it, and for no other owner', async () => {
+    const { f, documents } = await machine({ owners: [org.A, org.B] });
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    expect(await output(a, 'folder.open', { path: documents })).toEqual({ status: 'refused', reason: 'protected' });
+    const { binding } = await output(a, 'folder.open', { path: documents, open: true });
+    expect(await output(a, 'folder.list', { binding })).toMatchObject({ status: 'listed' });
+    expect(await output(b, 'folder.open', { path: documents })).toEqual({ status: 'refused', reason: 'protected' });
+  });
+});
+
+describe('the `folder` feed', () => {
+  it('carries its own folder’s changes, and the watches end with the channel', async () => {
+    const { f, site, documents, files } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const { binding, id } = await output(a, 'folder.open', { path: site });
+    const other = await output(a, 'folder.open', { path: documents, open: true });
+    expect(await feed(a, 'f', binding as string)).toMatchObject({ t: 'subbed', mode: 'snapshot', seq: 0 });
+    expect(await output(a, 'folder.watch', { binding, path: site })).toEqual({ status: 'watching' });
+    expect(await output(a, 'folder.watch', { binding: other.binding, path: documents })).toEqual({ status: 'watching' });
+    writeFileSync(join(documents, 'b.txt'), 'b');
+    writeFileSync(join(site, 'b.txt'), 'b');
+    await waitFor(a, (m) => m.t === 'ev' && m.sub === 'f', 'the change');
+    await sleep(600);
+    expect(evs(a, 'f').map((e) => e.body)).toContainEqual({ name: 'folder.changed', payload: { id, path: join(site, 'b.txt'), kind: 'created' } });
+    expect(JSON.stringify(evs(a, 'f'))).not.toContain('notes');
+    expect(files.watching().sort()).toEqual([documents, site].sort());
+    a.channel.close();
+    await waitForNone(() => files.watching());
+  });
+
+  it('ends when its member no longer owns the machine, and nothing goes between', async () => {
+    const { f, site, tell } = await machine({ owners: [org.A, org.B] });
+    const b = await openRemote(f, org.b1, org.B);
+    const { binding, id } = await output(b, 'folder.open', { path: site });
+    await feed(b, 'f', binding as string);
+    f.chain.push(await successor(f.chain.at(-1)!, [org.a1], (s) => void (s.machines[0].owners = [org.A])));
+    await openRemote(f, org.a1, org.A); // brings the head
+    tell({ id, path: site, kind: 'changed' });
+    expect(await waitFor(b, (m) => m.t === 'ended' && m.sub === 'f', 'the end')).toMatchObject({ reason: 'removed' });
+    expect(evs(b, 'f')).toEqual([]);
+    expect(code(await call(b, 'folder.list', { binding }))).toBe('owners-only');
+  });
+});
+
+async function waitForNone(read: () => readonly unknown[]): Promise<void> {
+  for (let i = 0; i < 100 && read().length > 0; i += 1) await sleep(20);
+  expect(read()).toEqual([]);
+}

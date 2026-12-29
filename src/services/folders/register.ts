@@ -10,23 +10,24 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import { commands, FOLDER_ASKS, type FolderAsk, type FolderAsker, type FolderRefused } from '@shared/ipc/schema/folder';
 import type { FolderReason } from '@shared/machine/folder-binding';
-import { readableInside, walk, within, type Home } from '@shared/machine/home-folders';
+import { decodeBinding, idOf } from '@shared/machine/folder-statement';
+import { readableInside, walk } from '@shared/machine/home-folders';
 import type { ServicesBus } from '@shared/spine/bus';
 import { FolderMoved, type FilesService } from '../files/service';
-import { decodeBinding, holdsProtected, idOf, type CheckedFolder, type FolderBindings, type Opened, type Refused } from './bindings';
+import { holdsProtected, type CheckedFolder, type FolderBindings, type Opened, type Refused } from './bindings';
 
 export interface FolderHandlerDeps {
   bus: Pick<ServicesBus, 'register'>;
   bindings: FolderBindings;
   files: Pick<FilesService, 'listIn' | 'readIn' | 'watchIn' | 'unwatchIn' | 'release'>;
-  where: Home;
 }
 
 const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
 const opened = (answer: Opened | Refused) => ('refused' in answer ? refused(answer.refused) : { status: 'open' as const, ...answer });
 const invalid = (message: string) => new HostCommandError(ipcError('invalid_input', message));
 
-export function registerFolderHandlers({ bus: { register }, bindings, files, where }: FolderHandlerDeps): void {
+export function registerFolderHandlers({ bus: { register }, bindings, files }: FolderHandlerDeps): void {
+  const { where } = bindings;
   // A client is followed from its first watch until it ends; a watch still being made when it ended is dropped.
   const followed = new Set<ClientId>();
   const follow = (client: ClientRef) => {
@@ -41,7 +42,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files, whe
   /** Whether `path` leads into a protected folder this person hasn't opened: only one that lies in `folder` can, since the check answered for those it is in. */
   async function guarded(folder: CheckedFolder, path: string, by: FolderAsker): Promise<boolean> {
     if (!holdsProtected(folder.path, where)) return false;
-    const mayRead = (at: string) => by.opened.some((listed) => within(listed, at));
+    const mayRead = bindings.openedBy(by);
     if (!readableInside(path, where, mayRead)) return true;
     const resolved = await walk(path, where, { opened: mayRead, file: true });
     return !resolved.ok && resolved.reason === 'protected';
