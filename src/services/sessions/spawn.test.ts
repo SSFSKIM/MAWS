@@ -26,7 +26,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { status } from '../../../test/support/builders';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { FakeSpineHost } from '../../../test/support/fake-spine-host';
-import { tempDir } from '../../../test/support/index-fixture';
+import { summary, tempDir } from '../../../test/support/index-fixture';
 import { OpLedger } from '@shared/host/op-ledger';
 import { Index } from '../index/index';
 import { openSpineData, startSpine, type SpineData, type SpineRoot } from '../spine-root';
@@ -570,6 +570,46 @@ describe('session.spawn on the spine', () => {
       }
       expect(await projects(bus)).toEqual(before);
       expect(sent).toEqual([]); // the first message comes by itself
+    });
+
+    // what a member who isn't the owner reads of a machine: its projects, which are its known checkouts too, and its sessions
+    it('leaves others what a chat started in the folder by hand leaves them, before its first message and after', async () => {
+      const { bus } = await composed(OPENED);
+      const index = new Index(join(profile, 'index.sqlite')); // the engine's transcripts, as the spine's own index takes them in
+      const read = async (path: string, id: AppSessionId) => {
+        const listed = await bus.invoke('session.projects.list', undefined);
+        const { projects: rows } = (listed as unknown as { value: { projects: Record<string, unknown>[] } }).value;
+        const its = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(path, '<folder>').replaceAll(path.split('/').at(-1)!, '<name>').replaceAll(id, '<id>')) as Record<string, unknown>;
+        const project = rows.find((row) => row.directory === path);
+        const row = its((await record(bus, id))!);
+        for (const at of [row, project === undefined ? {} : its(project)]) for (const key of Object.keys(at)) if (/At$/.test(key)) delete at[key];
+        const { projectId, engineSessionId: _engine, ...rest } = row;
+        void _engine;
+        return { rows: rows.length, project: project === undefined ? null : Object.keys(its(project)).sort(), known: project !== undefined, filed: projectId !== null, row: rest };
+      };
+      const seen: Record<string, unknown[]> = {};
+      for (const how of ['by-hand', 'from-elsewhere']) {
+        const path = folderIn(how);
+        trust(path);
+        let id: AppSessionId;
+        if (how === 'by-hand') {
+          const created = await bus.invoke('session.create', { projectId: null, location: { kind: 'directory', path } });
+          id = (created as unknown as { value: { appSessionId: AppSessionId } }).value.appSessionId;
+          await bus.invoke('session.intent.patch', { appSessionId: id, patch: { permissionMode: 'default' } });
+          expect(await bus.invoke('session.start', { appSessionId: id, message: null, options: {} })).toMatchObject({ value: { status: 'starting' } });
+          await expect.poll(async () => (await bus.invoke('session.intent.list', undefined)) as unknown).toEqual({ ok: true, value: { intents: [] } });
+        } else id = (await spawnIn(bus, path, await wordOf(bus, path)) as { appSessionId: AppSessionId }).appSessionId;
+        const before = await read(path, id);
+        // the first message: the engine writes the transcript
+        const sessionId = `0000000${how.length}-0000-4000-8000-000000000001` as SessionId;
+        index.sessions.bindEngineId(id, sessionId);
+        index.sessions.upsertFromSummary(summary({ sessionId, directory: path, transcriptPath: join(config, 'projects', `${how}.jsonl`) }));
+        seen[how] = [before, await read(path, id)];
+      }
+      index.close();
+      const [before, after] = seen['by-hand'] as { known: boolean; rows: number }[];
+      expect([before!.known, after!.known]).toEqual([false, true]); // its first message's transcript makes the folder one, as ever
+      expect(seen['from-elsewhere']!.map((at) => ({ ...(at as object), rows: 0 }))).toEqual(seen['by-hand']!.map((at) => ({ ...(at as object), rows: 0 })));
     });
 
     it('starts nothing in another folder put in its place before the start, or as the engine starts', async () => {
