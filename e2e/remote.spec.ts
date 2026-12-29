@@ -68,7 +68,7 @@ import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-sce
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
-import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
+import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, sideTabNames, surface, unfoldSessionCard } from './support/shell';
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { listHeading, newChatIn, openFolds, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
