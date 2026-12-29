@@ -504,13 +504,13 @@ test('RW8: the journey', async () => {
         await stage.linkUp();
         await current(terminal);
         s.note('current after ms', s.since());
-        await sleep(3_000);
         const said = () => stage.page.locator('body').innerText();
-        s.is('it is still this person’s to see', !/can’t see this session/i.test(await said()), true);
         // a machine before RW8 says "not yours" where it means "not yet": there the branch waits for the next lost link
         const branch = await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: setting.oldMachine ? 30_000 : 90_000, message: 'its branch' }).toBe(true).then(() => true, () => false);
-        s.note('its branch after ms', branch ? s.since() : 'never'); // asked for again after 2, 4, 8 s and so on: a slow machine is asked late
+        s.note('its branch after ms', branch ? s.since() : 'never'); // held by B for up to 5 s, then asked for again after 1, 2, 4 s and so on: a slow machine is asked late
         if (!setting.oldMachine) s.is('its branch is there again', branch, true);
+        await sleep(3_000);
+        s.is('it is still this person’s to see', !/can’t see this session/i.test(await said()), true);
       });
       for (const one of [other, terminal]) await step('B’s MAWS restarts, the session’s files on screen', one.lane, async (s) => {
         // the terminal's Files are opened while B is away, the app session's stood before; each asks once as B is back
