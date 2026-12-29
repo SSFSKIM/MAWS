@@ -73,6 +73,13 @@ export function entryOf(s: Pick<GitStore, 'entries'>, machine: MachineRef, direc
   return directory ? s.entries.get(checkoutKey(machine, directory)) : undefined;
 }
 
+const watchedAgain = new Set<(machine: MachineRef, directory: string) => void>();
+/** RW9 F4: told of each folder's checkout whose watch its machine let go (`applyFolder`), once it is watched again. */
+export function onWatchedAgain(tell: (machine: MachineRef, directory: string) => void): () => void {
+  watchedAgain.add(tell);
+  return () => void watchedAgain.delete(tell);
+}
+
 const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
 export const GIT_DIFF_DELAY_MS = 250; // trailing debounce of the diffs git.changed schedules
 
@@ -232,6 +239,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
         }
+        if (again) for (const tell of [...watchedAgain]) tell(w.machine, w.directory);
         // RW8: asked again while another hold's status stood, and overtaken by a `git.changed`
         const held = get().entries.get(key)?.status;
         if (held && !kept.has(key) && result.value.checkedAt < held.checkedAt) return;

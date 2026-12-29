@@ -51,7 +51,7 @@ import { connectChosenFolders } from '../sessions/chosen-folder';
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { checkoutsOf } from './git-at';
-import { entryOf, useGit } from '../stores/git';
+import { entryOf, onWatchedAgain, useGit } from '../stores/git';
 import { queryClient } from './query';
 import type { ScmStatus } from '@shared/ipc/schema/scm';
 import { workingFolder } from '@shared/sessions/working-folder';
@@ -609,9 +609,11 @@ export function connectPanelEvents(client: MawsBridge = ipc): () => void {
     client.on('folder.git.changed', ({ id, status, reason }, { machine }) => {
       for (const directory of checkoutsOf(id)) {
         useGit.getState().applyFolder(machine, directory, status);
-        if (status === null || reason === 'head' || reason === 'refs') useBranchReads.getState().changed(machine, directory);
+        if (status !== null && (reason === 'head' || reason === 'refs')) useBranchReads.getState().changed(machine, directory);
       }
     }),
+    // and its commits, once it is watched again after its machine let the watch go: read before that, a commit made between the two would be told by nothing
+    onWatchedAgain((machine, directory) => useBranchReads.getState().changed(machine, directory)),
     // P5 O3-E: a machine's host heard again (main's host.status, emitted after it re-reads the daemon at each ready of
     // the machine host): the git watches it could not answer are asked again (stores/git.ts)
     client.on('host.status', (_status, { machine }) => useGit.getState().retryUnanswered(machine)),

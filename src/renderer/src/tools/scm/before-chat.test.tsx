@@ -164,6 +164,8 @@ describe('Source control of a folder before its chat', () => {
     await waitFor(() => expect(main.callsOf('folder.git.watch')).toHaveLength(2));
     await waitFor(() => expect(main.callsOf('folder.git.diff')).toHaveLength(2));
     expect(standing()).toBeNull();
+    const last = (name: string) => main.calls.map((c) => c.name).lastIndexOf(name);
+    await waitFor(() => expect(last('folder.git.branchCommits')).toBeGreaterThan(last('folder.git.watch'))); // not before: a commit between the two would show nowhere
   });
 
   it('says a plain folder is no repository, and that one became one', async () => {
