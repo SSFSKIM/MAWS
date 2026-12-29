@@ -9,7 +9,7 @@ import type { SetupIntent } from '@shared/sessions/intent';
 import { plainTextOf } from '../composer/editor/serialize';
 import type { ComposerDoc } from '../composer/editor/doc';
 import { readable, useWhileShown } from '../app/shown';
-import { sessionRow, useUnstartedRevision, workOf } from '../keymap/actions-runtime';
+import { sessionRow, useUnstartedRevision, hasBeside } from '../keymap/actions-runtime';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { elsewhereFor } from '../ipc/place'; // RW9 F2
@@ -72,7 +72,7 @@ function draftsOf(intents: ReadonlyMap<AppSessionId, SetupIntent>, records: Read
 export function useDrafts(): readonly DraftAt[] {
   const intents = useSetup((s) => s.intents);
   const records = useWhileShown(sessionsStore, selectRowRecords); // which session has a record, which no append moves
-  const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && workOf(intent.appSessionId, s).length > 0 ? [intent.appSessionId] : [])).join('\n'));
+  const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && hasBeside(intent.appSessionId, s) ? [intent.appSessionId] : [])).join('\n'));
   const projects = useWhileShown(sessionsStore, (s) => s.projects);
   const registry = useWhileShown(sessionsStore, (s) => s.registry);
   const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);

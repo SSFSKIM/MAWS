@@ -28,10 +28,10 @@ const TAKES_THE_PATH: ReadonlySet<string> = new Set<FolderReason>(['enrollment',
 // What may have passed since: asked after again as the person comes back.
 const MAY_BE_BACK: ReadonlySet<string> = new Set<FolderReason>(['gone', 'unreadable', 'no-folder']);
 
-/** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody pressed, so nobody is told that it is asked, and no other folder is taken for the one it holds. */
-export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { open?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<void> {
+/** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody pressed, so nobody is told that it is asked, and no other folder is taken for the one it holds. False: no answer came. */
+export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { open?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<boolean> {
   const target = elsewhereFor(tab);
-  if (target === null || target.checkout === null || target.checkout === HOME_CHECKOUT) return;
+  if (target === null || target.checkout === null || target.checkout === HOME_CHECKOUT) return true;
   const was = folderStandingOf(tab);
   const { folder, checkout } = target;
   const same = folder !== undefined && (quiet === true || !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason))); // it asks after the folder it holds
@@ -41,11 +41,20 @@ export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { o
   // a protected folder is opened by its path alone; another one there now is said by the one it holds, and not taken
   if (same && how.open === true && result?.ok === true && result.value.status === 'open' && result.value.id !== folder.id) result = await ask({ binding: folder.binding });
   const now = useRemoteSpawn.getState().chosen.get(tab);
-  if (now === undefined || !samePlace(now, target)) return; // chosen again meanwhile
-  if (result === null || !result.ok) return quiet === true ? undefined : sayFolder(tab, target, { at: 'unreached' });
+  if (now === undefined || !samePlace(now, target)) return true; // chosen again meanwhile
+  if (now.folder?.binding !== folder?.binding) {
+    // the folder there now was taken meanwhile: what is said of the one before it is no word on that
+    if (quiet !== true && folderStandingOf(tab)?.at === 'opening') sayFolder(tab, now, null);
+    return true;
+  }
+  if (result === null || !result.ok) {
+    if (quiet !== true) sayFolder(tab, target, { at: 'unreached' });
+    return false;
+  }
   if (result.value.status === 'refused') {
     const { reason, path } = result.value;
-    return sayFolder(tab, target, { at: 'refused', reason: reasonOf(reason), ...(path !== undefined && { path }) });
+    sayFolder(tab, target, { at: 'refused', reason: reasonOf(reason), ...(path !== undefined && { path }) });
+    return true;
   }
   const { path, id, binding, tools } = result.value;
   sayFolder(tab, target, null);
@@ -55,6 +64,7 @@ export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { o
     useRemoteSpawn.getState().choose(tab, { ...place, ...(trust !== undefined && (now.folder === undefined || now.folder.id === id) && { trust }), folder: { path, id, binding } });
   }
   if (!tools) sayNoTools(tab, now, folder === undefined);
+  return true;
 }
 
 /** A folder a chat can start in and whose files its machine doesn't give; `chosen`: the person just chose it, so it is said whatever tool is open. */
@@ -102,8 +112,11 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
   let was: ReadonlyMap<AppSessionId, SpawnTarget> = new Map();
   const asked = new Map<AppSessionId, number>(); // over which link's generation each chat's folder was last asked for or after
 
+  const unanswered = new Set<AppSessionId>(); // asked after quietly over a link that is up, and nothing came
+
   const askAfter = async (tab: AppSessionId) => {
-    await openChosenFolder(tab, { quiet: true }, client);
+    unanswered.delete(tab);
+    if (!(await openChosenFolder(tab, { quiet: true }, client))) return void unanswered.add(tab);
     if (folderStandingOf(tab) === null && elsewhereFor(tab)?.folder !== undefined) hooks.returned?.(tab);
   };
   const sweep = () => {
@@ -113,7 +126,7 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
       was = chosen;
       // a place chosen anew is asked anew, whatever was said when it was chosen before
       for (const [tab, target] of before) if (chosen.get(tab) !== target && chosen.get(tab)?.folder === undefined) sayFolder(tab, target, null);
-      for (const tab of asked.keys()) if (!chosen.has(tab)) asked.delete(tab);
+      for (const tab of asked.keys()) if (!chosen.has(tab)) (asked.delete(tab), unanswered.delete(tab));
     }
     const { machines } = useMachines.getState();
     const nowUp = new Map([...machines.values()].filter((m) => m.state === 'up').map((m) => [m.ref, m.generation]));
@@ -141,7 +154,7 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
     for (const tab of tabs) {
       const said = folderStandingOf(tab);
       const target = elsewhereFor(tab);
-      if (said?.at === 'refused' && MAY_BE_BACK.has(said.reason) && target !== null && up(target.machine)) void askAfter(tab);
+      if ((unanswered.has(tab) || (said?.at === 'refused' && MAY_BE_BACK.has(said.reason))) && target !== null && up(target.machine)) void askAfter(tab);
     }
   };
   const focused = () => lookAgain(useRemoteSpawn.getState().chosen.keys());

@@ -10,7 +10,7 @@ import type { Location } from '@shared/sessions/intent';
 import { record } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { forgetFolders, sayFolder } from '../ipc/place';
-import { discardChat, registerEmptyChats, registerSessionCreator, registerCloseGuard, workOf } from '../keymap/actions-runtime';
+import { chatAlone, discardChat, newChat, registerEmptyChats, registerSessionCreator, registerCloseGuard, registerUnstartedTitle, workOf } from '../keymap/actions-runtime';
 import { registerPanelTool } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
@@ -22,6 +22,7 @@ import { intent, putIntent, resetSetupStore } from '../test-support/setup-intent
 import { resetShellStores } from '../test-support/shell-stores';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { fileOfTab } from '../tools/code/files/tabs';
+import { unstartedTitle } from './connect';
 import { closeDialog, useDialogs } from './dialogs';
 import { goToFolder, moveFiles, openFolder, openIn, whyNotOpen } from './open-folder';
 import { runningWords } from './folder-words';
@@ -239,5 +240,50 @@ describe('the line’s press', () => {
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Discard' })));
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
     expect(useSessions.getState().unstarted.has(ONE)).toBe(false);
+  });
+});
+
+describe('what the review found', () => {
+  it('another folder at the path of one a chat holds is not that one', () => {
+    hold(ONE, THERE);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas', id: 'another' })).toBeNull();
+    hold(TWO, { ...THERE, folder: undefined }); // not opened yet: its path is all there is
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas', id: 'another' })).toBe(TWO);
+  });
+
+  it('a file in a tab of its own moves along too, and one that another space shows stays', () => {
+    hold(ONE, THERE);
+    const tab = (path: string) => ({ kind: 'file', path, line: null, appSessionId: ONE, machine: OTHER_MACHINE }) as const;
+    act(() => useLayout.getState().goTo(ONE));
+    act(() => void useLayout.getState().openTab(tab('/home/dana/code/atlas/a.ts')));
+    act(() => void useLayout.getState().openTab(tab('/home/dana/code/atlas/b.ts')));
+    hold(TWO, null);
+    act(() => useLayout.getState().goTo(TWO));
+    act(() => void useLayout.getState().openTab({ ...tab('/home/dana/code/atlas/b.ts'), appSessionId: TWO }));
+    act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
+    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
+    const paths = (id: AppSessionId) => workOf(id).flatMap((one) => (one.kind === 'file' ? [one.path] : []));
+    expect([paths(ONE), paths(TWO)]).toEqual([['/home/dana/work/atlas/a.ts', '/home/dana/code/atlas/b.ts'], ['/home/dana/code/atlas/b.ts']]);
+  });
+
+  it('a folder there stays open where Files is shown in every session, and is no New chat for this Mac', async () => {
+    putIntent(intent({ appSessionId: ONE, location: null, elsewhere: THERE } as never));
+    useSessions.getState().addUnstarted(ONE, { projectId: null, createdAt: '2026-12-30T00:00:00.000Z' });
+    act(() => useLayout.getState().goTo(ONE));
+    expect(chatAlone(ONE)).toBe(true);
+    act(() => goToFolder(ONE));
+    act(() => useLayout.getState().closeTab(workOf(ONE)[0]!.id));
+    act(() => useLayout.setState({ panelPinned: [{ kind: 'tool', toolId: 'files' }] } as never));
+    expect([workOf(ONE), chatAlone(ONE)]).toEqual([[], false]);
+    act(() => putIntent(intent({ appSessionId: ONE, location: null, elsewhere: { ...THERE, checkout: null } } as never))); // the machine alone
+    expect(chatAlone(ONE)).toBe(true);
+  });
+
+  it('New chat makes one of its own where the empty one is for a folder on another machine', async () => {
+    offs.push(registerUnstartedTitle(unstartedTitle));
+    putIntent(intent({ appSessionId: TWO, location: null, elsewhere: THERE } as never));
+    useSessions.getState().addUnstarted(TWO, { projectId: null, createdAt: '2026-12-30T00:00:00.000Z' });
+    act(() => useLayout.getState().goTo(TWO));
+    expect(await act(() => newChat({ row: null }))).toBe(ONE);
   });
 });

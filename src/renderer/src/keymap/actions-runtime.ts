@@ -28,7 +28,9 @@ import { machineKey } from '@shared/machine/org-key';
 import { newChatElsewhere, registrySpawnTarget } from '../sidebar/registry-new-chat'; // U13a: New chat's place elsewhere
 import { ipc } from '../ipc/client';
 import { create } from 'zustand';
-import { workTabs } from '../sessions/place-work'; // RW9 F2
+import { HOME_CHECKOUT } from '@shared/ipc/schema/session'; // RW9 F2
+import { workTabs } from '../sessions/place-work';
+import { useSetup } from '../sessions/store';
 import { createHandlerRegistry } from './registry';
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -151,7 +153,7 @@ function placeOf(row: RowKey | null): Place {
 function isFor(appSessionId: AppSessionId, place: Place): boolean {
   const { projectId, there } = unstartedTitleOf(appSessionId);
   if (place.kind === 'here') return projectId === place.projectId;
-  if (projectId !== null) return false;
+  if (projectId !== null || (place.kind === 'none' && there != null && there.path !== null)) return false;
   const registry = there !== undefined ? there.registry : useSessions.getState().unstarted.get(appSessionId)?.registry;
   return place.kind === 'elsewhere' ? registry === place.target.registry : registry === undefined;
 }
@@ -162,8 +164,17 @@ export function workOf(session: AppSessionId, state: Held = useLayout.getState()
   return heldTabs(state).flatMap(({ space, tab }) => (space !== session || isOwnChat(space, tab) || everywhere.has(tab.id) ? [] : [tab]));
 }
 const isGuest = (session: AppSessionId, state: Held): boolean => heldTabs(state).some(({ space, tab }) => space !== session && tab.kind === 'session' && tab.appSessionId === session);
+// RW9 F2: a folder on another machine is open beside a chat set to it where Files is shown in every session, as by a Files
+// of the chat's own. Read from the intent, which a relaunch has before anything else knows of the choice.
+function showsFolderThere(session: AppSessionId, state: Held): boolean {
+  if (![...state.panelPinned, ...state.mainPins].some((ref) => ref.kind === 'tool' && ref.toolId === 'files')) return false;
+  const checkout = useSetup.getState().intents.get(session)?.elsewhere?.checkout;
+  return checkout != null && checkout !== HOME_CHECKOUT;
+}
+/** Whether something stands beside the chat that is its own: a tab, or its folder on another machine. */
+export const hasBeside = (session: AppSessionId, state: Held = useLayout.getState()): boolean => workOf(session, state).length > 0 || showsFolderThere(session, state);
 /** Nothing goes with the chat when it goes. */
-export const chatAlone = (session: AppSessionId, state: Held = useLayout.getState()): boolean => workOf(session, state).length === 0 && !isGuest(session, state);
+export const chatAlone = (session: AppSessionId, state: Held = useLayout.getState()): boolean => !hasBeside(session, state) && !isGuest(session, state);
 
 // Every space's, shown or not. A chat with a terminal or a page beside it is somebody's work, however little was typed.
 function emptyChatsKept(): AppSessionId[] {

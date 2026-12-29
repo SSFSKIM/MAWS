@@ -29,7 +29,7 @@ import { isEmptyChat } from './setup-actions';
 import { useRemoteSpawn } from './spawn-target';
 import { useSetup } from './store';
 import { toast } from '../stores/notices';
-import { fileKey, fileOfTab } from '../tools/code/files/tabs';
+import { fileKey, fileOfTab, heldFiles } from '../tools/code/files/tabs';
 import { useViewer } from '../tools/code/viewer/viewer-store';
 
 /** A folder as a surface names it. */
@@ -60,8 +60,9 @@ export function openIn({ machine, path, id }: { machine: MachineRef; path: strin
     if (chat === except || intent.kind !== 'create' || intent.lineage !== undefined || intent.launchedBy !== undefined || records.has(chat)) continue;
     const target = elsewhereFor(chat);
     const here = target === null ? machine === ipc.localMachine && pathHere(intent) : null;
-    const there = target !== null && target.machine === machine && ((id !== undefined && target.folder?.id === id) || placedAt(target));
-    if (here === clean(path) || there === true || there === clean(path)) found.push({ chat, at: chat === shown ? Infinity : Date.parse(intent.updatedAt) });
+    // where both say which folder it is that decides: another one may stand at that path now
+    const there = target !== null && target.machine === machine && (id !== undefined && target.folder !== undefined ? target.folder.id === id : placedAt(target) === clean(path));
+    if (here === clean(path) || there) found.push({ chat, at: chat === shown ? Infinity : Date.parse(intent.updatedAt) });
   }
   return found.sort((a, b) => b.at - a.at)[0]?.chat ?? null;
 }
@@ -142,18 +143,25 @@ export async function chooseAnother(chat: AppSessionId): Promise<void> {
 
 /**
  * The person says where a folder that is gone went: the files open beside the chat are the ones there of the same place in
- * it. One with unsaved text stays with the folder it was begun in.
+ * it. One with unsaved text stays with the folder it was begun in, and so does a tab another chat has of the file too.
  */
 export function moveFiles(chat: AppSessionId, to: string): void {
   const said = folderStandingOf(chat);
   const target = elsewhereFor(chat);
   const from = target === null ? null : placedAt(target);
-  if (said?.at !== 'refused' || said.reason !== 'gone' || from === null || from === to) return;
+  if (target === null || said?.at !== 'refused' || said.reason !== 'gone' || from === null || from === to) return;
+  const { machine } = target;
+  const moved = (at: MachineRef | null | undefined, file: string): string | null =>
+    at === machine && file.startsWith(`${from}/`) && useViewer.getState().entries.get(fileKey(machine, file))?.dirty !== true ? `${to}${file.slice(from.length)}` : null;
   for (const tab of workOf(chat)) {
-    if (tab.kind !== 'tool' || tab.toolId !== FILES) continue;
-    const held = fileOfTab(useLayout.getState().panelParams[tab.id]);
-    if (held === null || held.machine !== target!.machine || !held.file.startsWith(`${from}/`)) continue;
-    if (useViewer.getState().entries.get(fileKey(held.machine, held.file))?.dirty === true) continue;
-    useLayout.getState().setPanelParams(tab.id, { ...held, file: `${to}${held.file.slice(from.length)}` });
+    const layout = useLayout.getState();
+    if (tab.kind === 'file') {
+      const path = tab.appSessionId === chat ? moved(tab.machine, tab.path) : null;
+      if (path !== null && !heldFiles(layout).some((held) => held.tabId === tab.id && held.space !== chat)) layout.retargetTab(tab.id, { kind: 'file', path, line: tab.line, appSessionId: chat, machine });
+    } else if (tab.kind === 'tool' && tab.toolId === FILES) {
+      const held = fileOfTab(layout.panelParams[tab.id]);
+      const file = held === null ? null : moved(held.machine, held.file);
+      if (file !== null) layout.setPanelParams(tab.id, { ...held, file });
+    }
   }
 }

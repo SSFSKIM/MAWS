@@ -185,3 +185,31 @@ it('an answer that comes once another place is chosen says nothing of either', a
   expect(asked().map((call) => call.path)).toEqual(['/r/atlas', '/r/notes']);
   expect(useRemoteSpawn.getState().chosen.get(CHAT)?.checkout).toBe('/r/notes');
 });
+
+describe('answers out of their time', () => {
+  it('one about the folder held before says nothing of the one taken since', async () => {
+    choose(OPENED);
+    roster(machine());
+    start();
+    await settle();
+    there.is = null;
+    const late = openChosenFolder(CHAT, { quiet: true });
+    choose({ ...PICKED, folder: { path: '/r/atlas', id: 'id-two', binding: 'f1.two' } });
+    await act(() => late.then(() => undefined));
+    expect([folder()?.id, folderStandingOf(CHAT)]).toEqual(['id-two', null]);
+  });
+
+  it('none at all: nothing is taken for confirmed, and it is asked again as the person comes back', async () => {
+    choose(OPENED);
+    roster(machine());
+    main = installFakeMain(() => { throw new Error('timed out'); });
+    start();
+    await settle();
+    expect(hooks.returned).not.toHaveBeenCalled();
+    main = installFakeMain(() => ok({ status: 'open', binding: 'f1.one', id: 'id-one', path: '/r/atlas', name: 'atlas', repository: null, tools: true }));
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await settle();
+    expect(asked()).toEqual([{ binding: 'f1.one' }]);
+    expect(hooks.returned).toHaveBeenCalledExactlyOnceWith(CHAT);
+  });
+});
