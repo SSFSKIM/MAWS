@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { readBoundedFile } from '../fs/bounded-file';
 import { watchListing } from '../sheet/held';
+import type { UndeliveredEnd } from './replies';
 
 const MAX_BYTES = 1024 * 1024;
 const EntrySchema = z.object({
   key: z.string().optional(),
   id: z.string().optional(),
   session: z.string().min(1),
-  outcome: z.enum(['failed', 'ended', 'expired', 'refused']).catch('failed'), // one a later sminos adds is a failure all the same
+  outcome: z.enum(['failed', 'ended', 'expired', 'refused'] satisfies UndeliveredEnd[]).catch('failed'), // one a later sminos adds is a failure all the same
   at: z.string(),
 });
 const ListingSchema = z.object({ v: z.literal(1), undelivered: z.array(EntrySchema) });

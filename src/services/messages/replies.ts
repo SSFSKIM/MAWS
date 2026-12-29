@@ -2,7 +2,6 @@
 // 2026-12-24-messages-page-design.md, "Replying"): what stands under a message as answered, what makes one press one
 // message: its key, kept before anything is sent.
 import type { Db } from '../index/db';
-import type { Undelivered } from './undelivered';
 
 export interface KeptReply {
   key: string;
@@ -14,8 +13,10 @@ export interface KeptReply {
   why: string | null;
   readTo: number; // when the person was last known to have had the session itself in front of them; 0 for never
 }
+/** How a reply that never reached its session ended (./undelivered.ts): given up on, its session gone first, waited too long, or refused here. */
+export type UndeliveredEnd = 'failed' | 'ended' | 'expired' | 'refused';
 /** `ref`: sminos's id of one sent from here. `undelivered`: it never reached its session, and `seen`: the person was shown so. */
-export interface ReplyFate { ref: string | null; undelivered: Undelivered['outcome'] | null; toldAt: number | null; seen: boolean }
+export interface ReplyFate { ref: string | null; undelivered: UndeliveredEnd | null; toldAt: number | null; seen: boolean }
 type ReplyRow = Omit<KeptReply, 'readTo'> & { read_to: number; told_at: number | null; seen: number | null } & Omit<ReplyFate, 'seen' | 'toldAt'>;
 const replyOf = ({ read_to, told_at, seen, ...row }: ReplyRow): KeptReply & ReplyFate => ({ ...row, readTo: read_to, toldAt: told_at, seen: seen === 1 });
 
@@ -59,7 +60,7 @@ export class ReplyStore {
   }
 
   /** It never reached its session. */
-  fail(key: string, undelivered: Undelivered['outcome'], at: number): void {
+  fail(key: string, undelivered: UndeliveredEnd, at: number): void {
     this.db.run('INSERT INTO message_reply_fates (key, undelivered, told_at, seen) VALUES (?, ?, ?, 0) ON CONFLICT (key) DO UPDATE SET undelivered = excluded.undelivered, told_at = excluded.told_at', key, undelivered, at);
     this.changed();
   }

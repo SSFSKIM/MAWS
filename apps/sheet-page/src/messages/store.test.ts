@@ -25,7 +25,7 @@ it('a lost read is made again a second later, and said only when that one is los
   expect(store.state().trouble).toBeNull();
 });
 
-// doperpowers#1050: the message was read here before its reply was known never to have arrived
+// The message was read here before its reply was known never to have arrived
 it('shows a message read here unread again once a reply to it never arrived, until that is seen too', async () => {
   const at = '2026-12-29T03:00:00.000Z';
   const message = { id: '7', kind: 'message', session: { id: 's', app: null, title: '' }, at, text: 'Ship it?', choices: [], unread: true, answer: null, open: null };

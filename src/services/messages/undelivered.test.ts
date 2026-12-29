@@ -7,6 +7,7 @@ import { tempDir } from '../../../test/support/index-fixture';
 import { followUndelivered, type Undelivered } from './undelivered';
 
 const SESSION = '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d';
+const PRESS = '5eed0000-0000-4000-8000-0000000000f1';
 const entry = (over: object = {}) => ({ id: '9c0d1e2f', session: SESSION, outcome: 'ended', why: 'the session\u2019s thread ended before it could be delivered', at: '2026-12-29T01:02:03.004Z', ...over });
 
 let home: ReturnType<typeof tempDir>;
@@ -30,6 +31,6 @@ it('tells the listing as it comes, one of an outcome it does not know included',
   await vi.waitFor(() => expect(told).toEqual([[]]));
   publish(entry());
   await vi.waitFor(() => expect(told.at(-1)).toMatchObject([{ id: '9c0d1e2f', session: SESSION, outcome: 'ended' }]));
-  publish(entry(), entry({ id: undefined, key: '5b1f7c2e-0d4a-4c6b-9e3f-2a7d8c9b0e1f', outcome: 'lost' }));
-  await vi.waitFor(() => expect(told.at(-1)).toMatchObject([{ id: '9c0d1e2f' }, { key: '5b1f7c2e-0d4a-4c6b-9e3f-2a7d8c9b0e1f', outcome: 'failed' }]));
+  publish(entry(), entry({ id: undefined, key: PRESS, outcome: 'lost' }));
+  await vi.waitFor(() => expect(told.at(-1)).toMatchObject([{ id: '9c0d1e2f' }, { key: PRESS, outcome: 'failed' }]));
 });
