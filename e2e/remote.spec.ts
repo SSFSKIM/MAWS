@@ -2883,6 +2883,12 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect(composerOf(s.page), 'and in the box no more').not.toContainText('Go on after');
         expect(await s.written(app)).toHaveLength(1);
         await expect(unsent()).toHaveCount(0);
+        await isOver();
+      };
+      /** The words are the chat's for good, so nothing is kept of the start, and the New chat is gone. */
+      const isOver = async () => {
+        await quoting(expect.poll(() => invoke<{ starts: unknown[] }>(s.page, 'intent.starts', undefined).then(({ starts }) => starts), { timeout: 60_000, message: 'the start is over' }).toEqual([]), said);
+        await quoting(expect.poll(() => invoke<{ intents: unknown[] }>(s.page, 'session.intent.list', undefined).then(({ intents }) => JSON.stringify(intents)), { timeout: 30_000, message: 'and so is the New chat' }).not.toContain('Go on after'), said);
       };
       /** The words and the file are in the chat's box, a line says so, and one press sends them. */
       const inTheBox = async (i: number, app: string) => {
@@ -2932,7 +2938,22 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.launch();
         const app = await s.session(2);
         await s.moved(app);
-        await inTheBox(2, app);
+        await quoting(expect(unsent()).toContainText('your message wasn’t sent', { timeout: 60_000 }), said);
+        await expect(composerOf(s.page)).toContainText(`Go on after ${names[2]}.`);
+        await s.shot(`7-unsent-${names[2]}`);
+        await isOver();
+        // quit once more: they are the chat's own now, once, the file too
+        await held.a!.cleanup();
+        held.a = null;
+        await s.launch();
+        await s.moved(app);
+        await quoting(expect(composerOf(s.page)).toContainText(`Go on after ${names[2]}.`, { timeout: 60_000 }), said);
+        expect((await composerOf(s.page).innerText()).split('Go on after').length - 1).toBe(1);
+        await expect(main(s.page).getByRole('list', { name: 'attachments' }).getByText(START_DROP.name)).toHaveCount(1);
+        expect(await s.written(app), 'not sent by itself').toHaveLength(0);
+        await composerOf(s.page).click();
+        await s.page.keyboard.press('Enter');
+        await inTheChat(2, app);
         await oneChat(3);
       });
 
