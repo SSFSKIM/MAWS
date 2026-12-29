@@ -12,11 +12,12 @@
 // rulings that rest on a drawn width (S4, S6; Decision Log 30, 31 and 44): a line gives way by words measured in the page
 // (a span that draws its text by `::before`), which only a real layout makes as wide as the words they stand for.
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { launchMaws, test, type MawsLaunch } from './support/launch';
+import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { buildScmScratch, prepareScm, type ScmScratch } from './support/scm-scratch';
-import { sidebarRow } from './support/sidebar';
+import { newChatIn, sidebarRow } from './support/sidebar';
 import { cardFold, cardHeading, mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_SCM_E2E !== '1', 'the source control e2e runs under pnpm e2e:scm (MAWS_SCM_E2E=1)');
@@ -310,5 +311,27 @@ test('the page: Where, Uncommitted, Commits and Pull request over the scratch; a
     expect(heading.review, 'no "Review ›" without a base').toBe(false);
     expect(drawnWhole(heading.latest!) && inside(heading.latest!, heading.line), '"· latest" whole inside the heading').toBe(true);
     await expectMeasuredRulings(p, 'at 280 px, on a long branch');
+  });
+});
+
+// RW9 F4: the folder a New chat is set to on this Mac has the same page and Review as a session's, before anything is sent
+// (on another machine: e2e/remote.spec.ts, "Git in a folder first").
+test('a chat that has not started shows its folder’s Git', async () => {
+  await withScm(featureBranch, async (p) => {
+    await newChatIn(p.page, 'repo');
+    await openPage(p);
+    await expect(where(p).locator('[data-scm-where-branch]')).toHaveText('⎇ feature/page', { timeout: 20_000 });
+    await expect(commitRows(p)).toHaveCount(3, { timeout: 20_000 });
+    await expect(part(p, 'pr'), 'a pull request is a session’s to ask for').toHaveCount(0);
+    const third = noteCommit(p.scratch, 2);
+    await expect(commitRows(p).first()).toHaveAccessibleName(`Open commit ${third.slice(0, 7)} in Review`, { timeout: 20_000 });
+    const shots = join(REPO_ROOT, 'test-results', 'rw9-f4');
+    mkdirSync(shots, { recursive: true });
+    await p.page.screenshot({ path: join(shots, 'this-mac-source-control.png') });
+    await openSurface(p.page, 'Review');
+    const review = surface(p.page, 'review');
+    await expect(review.locator('[data-review-file="src/app.ts"]')).toBeVisible({ timeout: 20_000 });
+    await expect(review.locator('[data-chip="turn"]')).toHaveCount(0);
+    await p.page.screenshot({ path: join(shots, 'this-mac-review.png') });
   });
 });
