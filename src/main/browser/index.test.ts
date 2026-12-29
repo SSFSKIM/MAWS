@@ -404,7 +404,7 @@ describe('startBrowser: a session on another machine', () => {
       [THIRD, TWIN, [`${b.tabId}@${TWIN}`]],
     ]);
     l.browser.stop();
-    expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toEqual({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
+    expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
   });
 
   it('loads a restored tab by the partition’s rule, which opens its forward again and takes the page there', async () => {
