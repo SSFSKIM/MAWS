@@ -48,10 +48,11 @@ Git there, on a host that lists `rl2.folders.git`. Reads only: nothing stages, c
 // folder.git.watch
 { "binding": "f1.…" }
 // →
-{ "status": "watching", "id": "KY0XkZR8…", "value": { "repoRoot": "/Users/alice/studio", "branch": "main", "files": [ … ], … } }  // git.status's answer
+{ "status": "watching", "id": "pVn3dQ1c…",               // what events call this checkout: not the folder's id
+  "value": { "repoRoot": "/Users/alice/studio", "branch": "main", "files": [ … ], … } }  // git.status's answer
 // and on the same feed, until folder.git.unwatch or the link ends, for anything that changes the status (a commit made in a terminal too):
-{ "id": "KY0XkZR8…", "status": { … }, "reason": "head" }
-{ "id": "KY0XkZR8…", "status": null, "reason": "worktree" }  // this watch has ended: ask again, and hear why
+{ "id": "pVn3dQ1c…", "status": { … }, "reason": "head" }
+{ "id": "pVn3dQ1c…", "status": null, "reason": "worktree" }  // this watch has ended: ask again, and hear why
 
 // folder.git.diff, folder.git.changesSince, folder.git.commitDiff, folder.git.branchCommits:
 // the input of `git.diff` and the others, with `binding` in the place of `directory`
@@ -61,6 +62,10 @@ Git there, on a host that lists `rl2.folders.git`. Reads only: nothing stages, c
 ```
 
 Git speaks for the whole repository, also when the folder is one inside it. A file outside the folder is in a diff, and `folder.read` refuses it.
+
+With another repository put in the same folder, `folder.list` still lists it, marks nothing as ignored and says `"ignoredUnknown": true`.
+
+The host's git must be 2.31 or later; an older one is refused in words ([`oldest.ts`](../../src/services/git/oldest.ts)).
 
 The folder is moved away and another put at its path, with the same files and the same remote:
 

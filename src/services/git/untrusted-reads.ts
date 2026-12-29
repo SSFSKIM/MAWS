@@ -9,6 +9,7 @@
 //   submodule's config. It isn't looked into; another commit checked out in it still shows.
 // So such a read can say that a filtered file changed when only its time did. Where the folder is trusted the read is the
 // one it always was, argument for argument.
+import { oldEnough } from './oldest';
 import { gitSubcommand, type GitRun } from './runner';
 
 /** Whether the engine has recorded that the person trusts the repository `directory` is in (../machine/trusted.ts). */
@@ -19,9 +20,11 @@ const COMPARES_FILES: ReadonlySet<string> = new Set(['status', 'diff']);
 const THEIRS: ReadonlySet<string> = new Set(['system', 'global', 'command']);
 
 export function runningNothing(run: GitRun, trusted: Trusted): GitRun {
+  const taken = oldEnough(run); // an older git would run the filters set to nothing here
   return async (directory, args, options) => {
     const subcommand = gitSubcommand(args);
     if (!COMPARES_FILES.has(subcommand) || (await trusted(directory))) return run(directory, args, options);
+    await taken(directory);
     const at = args.indexOf(subcommand) + 1;
     const spared = [...args.slice(0, at), '--ignore-submodules=dirty', ...(subcommand === 'diff' ? ['--submodule=short'] : []), ...args.slice(at)];
     const filters = filtersOf(await run(directory, ['config', '--show-scope', '-z', '--get-regexp', '^filter\\.'], { acceptExitCodes: [1] }));

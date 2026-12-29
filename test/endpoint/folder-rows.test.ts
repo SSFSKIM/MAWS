@@ -5,7 +5,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { checkoutIdOf, decodeBinding } from '@shared/machine/folder-statement';
+import { runGit } from '../support/git-fixture';
 import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
 import { FOLDER_ASKS } from '../../src/shared/ipc/schema/folder';
 import { createFilesService } from '../../src/services/files/service';
@@ -46,7 +48,7 @@ async function machine(options: Parameters<typeof startEndpoint>[2] = {}) {
   registerFolderHandlers({ bus: { ...f.spine.bus, emit: (name: string, payload: unknown) => f.host.emitMachine(name, payload), onEmitted: () => () => undefined } as never, bindings, files, git });
   ends.push(() => (files.dispose(), void git.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
   const asked = () => f.host.calls.filter((c) => c.name.startsWith('folder.'));
-  return { f, home, site, documents, files, tell, asked };
+  return { f, home, site, documents, files, git, tell, asked };
 }
 async function grant(f: Fixture, member: string, rights: Grant['rights']): Promise<void> {
   const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member, rights, version: 1, issued: iso(Date.now()) };
@@ -150,10 +152,25 @@ describe('the `folder` feed', () => {
     const other = await output(a, 'folder.open', { path: documents, open: true });
     expect(await output(a, 'folder.git.watch', { binding })).toEqual({ status: 'refused', reason: 'no-repository' });
     await feed(a, 'f', binding as string);
-    f.host.emitMachine('folder.git.changed', { id: other.id, status: null, reason: 'initial' });
-    f.host.emitMachine('folder.git.changed', { id, status: null, reason: 'initial' });
+    const checkout = checkoutIdOf(decodeBinding(binding as string)!); // what the watch's answer calls it
+    for (const told of [checkoutIdOf(decodeBinding(other.binding as string)!), id, checkout]) f.host.emitMachine('folder.git.changed', { id: told, status: null, reason: 'initial' });
     await waitFor(a, (m) => m.t === 'ev' && m.sub === 'f', 'the change');
-    expect(evs(a, 'f').map((e) => e.body)).toEqual([{ name: 'folder.git.changed', payload: { id, status: null, reason: 'initial' } }]);
+    expect(evs(a, 'f').map((e) => e.body)).toEqual([{ name: 'folder.git.changed', payload: { id: checkout, status: null, reason: 'initial' } }]);
+  });
+
+  it('a checkout’s watch whose answer the channel can’t carry is given back', async () => {
+    const { f, site, git } = await machine();
+    await runGit(site, ['init', '-q', '-b', 'main']);
+    const watch = git.watch.bind(git);
+    vi.spyOn(git, 'watch').mockImplementation(async (...args) => {
+      const status = await watch(...args);
+      return { ...status, files: Array.from({ length: 40_000 }, (_, i) => ({ path: `${'x'.repeat(100)}${i}`, oldPath: null, index: '.', worktree: 'M', untracked: false })) };
+    });
+    const release = vi.spyOn(git, 'release');
+    const a = await openRemote(f, org.a1, org.A);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    expect(code(await call(a, 'folder.git.watch', { binding }))).toBe('too-large');
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
   });
 
   it('ends when its member no longer owns the machine, and nothing goes between', async () => {

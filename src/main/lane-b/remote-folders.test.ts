@@ -253,6 +253,40 @@ describe('the watch of a folder’s checkout', () => {
     expect(l.sent()).toEqual(['folder.git.watch']);
   });
 
+  it('answers with what was told while its answer was on the way', async () => {
+    const l = checkout();
+    const later = { ...STATUS, head: 'b', checkedAt: '2026-12-30T00:00:01.000Z' };
+    const tells: unknown[] = [{ id: 'another', status: null, reason: 'initial' }, { id: 'site', status: later, reason: 'head' }];
+    l.link.answers.set('folder.git.watch', () => {
+      for (const payload of tells) l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { name: 'folder.git.changed', payload });
+      return { ok: true, output: { status: 'watching', id: 'site', value: STATUS } };
+    });
+    const made = l.ask('folder.git.watch');
+    await flush();
+    l.subbed();
+    expect(await made).toMatchObject({ ok: true, value: { value: { head: 'b' } } });
+    // told as ended before it was here: asked again, and held once
+    const ends = [{ id: 'site', status: null, reason: 'initial' }];
+    l.link.answers.set('folder.git.watch', () => {
+      for (const payload of ends.splice(0)) l.feed()!.sink.event({ epoch: 'folder:boot', seq: 2 }, { name: 'folder.git.changed', payload });
+      return { ok: true, output: { status: 'watching', id: 'site', value: later } };
+    });
+    expect(await l.ask('folder.git.watch')).toMatchObject({ ok: true, value: { status: 'watching' } });
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.watch', 'folder.git.unwatch', 'folder.git.watch']);
+    await l.ask('folder.git.unwatch');
+    await flush();
+    expect(l.feed()).toBeUndefined();
+  });
+
+  it('is told as ended by a status larger than the channel carries', async () => {
+    const l = checkout();
+    await watched(l);
+    l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { omitted: 'too-large', bytes: 5_000_000 });
+    await flush();
+    expect(l.told).toEqual([{ name: 'folder.git.changed', id: 'site', status: null, reason: 'initial' }]);
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.unwatch']);
+  });
+
   it('is made again by its window after a new channel or a feed that ended', async () => {
     const l = checkout();
     await watched(l);

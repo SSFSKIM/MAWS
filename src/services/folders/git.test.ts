@@ -176,6 +176,22 @@ describe('a checkout watched', { timeout: 20_000 }, () => {
     expect(told()).toEqual([]);
   });
 
+  it('is another watch than the folder’s opened again with another repository in it, and each hears of its own', async () => {
+    const first = await open(site);
+    const { id } = await watch(first, page(1));
+    renameSync(join(site, '.git'), join(site, '.git-was'));
+    cpSync(join(site, '.git-was'), join(site, '.git'), { recursive: true });
+    const second = await open(site);
+    bus.emitted.splice(0);
+    const now = await watch(second, page(2));
+    expect(now.id).not.toBe(id);
+    appendFileSync(join(site, 'a.txt'), 'more\n');
+    git.refresh(site);
+    await vi.waitFor(() => expect(told()).toContainEqual({ id, status: null, reason: expect.any(String) }), 10_000);
+    await vi.waitFor(() => expect(told()).toContainEqual({ id: now.id, status: expect.objectContaining({ dirty: true }), reason: expect.any(String) }), 10_000);
+    expect(told().filter((change) => change.id === id && change.status !== null)).toEqual([]);
+  });
+
   it('is held as often as it was asked for, by each client for itself', async () => {
     const binding = await open(site);
     const [a, b] = [page(1), page(2)];
@@ -217,4 +233,15 @@ it('a listing marks what Git ignores there, trusted or not', async () => {
   const listed = (await ask('folder.list', { binding: await open(site) })) as unknown as { entries: { name: string; ignored?: true }[] };
   expect(listed.entries.filter((entry) => entry.ignored).map((entry) => entry.name)).toEqual(['dist']);
   expect(listed).not.toHaveProperty('ignoredUnknown');
+});
+
+it('a listing says nothing of what another repository put there ignores, and is still the folder’s', async () => {
+  const binding = await open(site);
+  writeFileSync(join(site, '.gitignore'), 'a.txt\n');
+  renameSync(join(site, '.git'), join(site, '.git-was'));
+  await runGit(site, ['init', '-q']);
+  const listed = (await ask('folder.list', { binding })) as unknown as { status: string; entries: { name: string; ignored?: true }[]; ignoredUnknown?: true };
+  expect(listed).toMatchObject({ status: 'listed', ignoredUnknown: true });
+  expect(listed.entries.map((entry) => entry.name)).toContain('a.txt');
+  expect(listed.entries.filter((entry) => entry.ignored)).toEqual([]);
 });

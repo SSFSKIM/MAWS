@@ -25,6 +25,7 @@ export interface FolderHandlerDeps {
   git: FolderGitDeps['git'] & Pick<GitService, 'onPass'>;
 }
 
+const OF_ANOTHER: ReadonlySet<FolderReason> = new Set(['repository-replaced', 'repository-new']);
 const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
 const opened = (answer: Opened | Refused) => ('refused' in answer ? refused(answer.refused) : { status: 'open' as const, ...answer });
 const invalid = (message: string) => new HostCommandError(ipcError('invalid_input', message));
@@ -77,7 +78,14 @@ export function registerFolderHandlers({ bus, bindings, files, git: service }: F
       if (path !== undefined && binding === undefined) return opened(await bindings.open(path, by, { open }));
       throw invalid('folder.open: a path or a binding');
     },
-    'folder.list': ({ binding, path }, by) => on(binding, path, by, async (folder) => ({ status: 'listed' as const, ...(await files.listIn(folder, path)) })),
+    'folder.list': ({ binding, path }, by) =>
+      on(binding, path, by, async (folder) => {
+        const listing = { status: 'listed' as const, ...(await files.listIn(folder, path)) };
+        const now = await bindings.check(binding, by, { repository: true });
+        if (!('refused' in now) || !OF_ANOTHER.has(now.refused)) return listing;
+        // RW9 F4: another repository is there: the folder's files are listed, and what that repository ignores isn't said of them
+        return { ...listing, entries: listing.entries.map(({ ignored: _, ...entry }) => entry), ignoredUnknown: true as const };
+      }),
     'folder.read': ({ binding, ...asked }, by) => on(binding, asked.path, by, async (folder) => ({ status: 'read' as const, ...(await files.readIn(folder, asked)) })),
     'folder.watch': ({ binding, path }, by, client) =>
       on(binding, path, by, async (folder) => {

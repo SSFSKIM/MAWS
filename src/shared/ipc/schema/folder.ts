@@ -106,7 +106,7 @@ export type FolderAsk = (typeof FOLDER_ASKS)[number];
 export const FolderChangedSchema = z.strictObject({ id: z.string(), path: z.string(), kind: FilesChangedSchema.shape.kind });
 export type FolderChanged = z.infer<typeof FolderChangedSchema>;
 
-/** RW9 F4: a new status of the checkout the folder `id` is in, as `git.changed`; null: the watch has ended, watch again. */
+/** RW9 F4: a new status of the checkout `id` (its watch's answer names it; not the folder's `id`), as `git.changed`; null: the watch has ended, watch again. */
 export const FolderGitChangedSchema = z.strictObject({ id: z.string(), status: GitStatusSchema.nullable(), reason: GitChangeReasonSchema });
 export type FolderGitChanged = z.infer<typeof FolderGitChangedSchema>;
 

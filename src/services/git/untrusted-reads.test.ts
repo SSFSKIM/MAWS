@@ -1,6 +1,6 @@
 // RW9 F4: what a repository names isn't run by a read in a folder nobody has trusted, and a trusted folder's reads are
 // the ones they always were. Real repositories, whose filters and submodule leave a mark when they run.
-import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -140,6 +140,11 @@ describe('trust', { timeout: 20_000 }, () => {
     store({ [repo.root]: TRUSTED, [repo.home]: TRUSTED });
     for (const at of [repo.root, inside, wt]) expect(await trusted(at)).toBe(true);
     expect(await trusted(sub.root)).toBe(false);
+    // a worktree of another repository at the path of one of this: the kept yes was this repository's
+    renameSync(wt, `${wt}-was`);
+    await runGit(sub.root, ['worktree', 'add', '-q', '--detach', wt]);
+    expect(await trusted(wt)).toBe(false);
+    expect(await trusted(repo.root)).toBe(true);
     store({});
     now = 60_001;
     expect(await trusted(repo.root)).toBe(false);

@@ -5,13 +5,15 @@
 //
 // A folder's watch is one more hold on the checkout's one watch (../git/watcher.ts), beside a session's there. Each new
 // status goes to a folder only while its binding still holds; where it doesn't, that folder's watch ends and is said to.
-// That is asked at every read the watch makes (`passed`): the same content in another checkout changes no status.
+// That is asked at every read the watch makes (`passed`): the same content in another checkout changes no status. What
+// tells of it names the checkout the folder was bound to (`checkoutIdOf`), not the folder alone, which another window may
+// have opened again since with another repository in it.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import type { CommandInput } from '@shared/ipc/schema';
 import type { FolderAsk, FolderAsker, FolderGitChanged, FolderRefused } from '@shared/ipc/schema/folder';
 import type { GitChanged } from '@shared/ipc/schema/git';
 import type { FolderReason } from '@shared/machine/folder-binding';
-import { decodeBinding, idOf } from '@shared/machine/folder-statement';
+import { checkoutIdOf, decodeBinding } from '@shared/machine/folder-statement';
 import { relay } from '../git/register';
 import type { GitService } from '../git/service';
 import type { FolderBindings } from './bindings';
@@ -22,7 +24,7 @@ export interface FolderGitDeps {
   emit(change: FolderGitChanged): void;
 }
 
-type Hold = { owner: string; client: ClientId; id: string; binding: string; by: FolderAsker; top: string; count: number };
+type Hold = { owner: string; client: ClientId; id: string /* its checkout's */; binding: string; by: FolderAsker; top: string; count: number };
 type GitAsk = Extract<FolderAsk, `folder.git.${string}`>;
 type ReadAsk = Exclude<GitAsk, 'folder.git.watch' | 'folder.git.unwatch'>;
 
@@ -30,19 +32,15 @@ const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', r
 
 export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
   const holds = new Map<string, Hold>(); // by owner
-  const telling = new Map<string, Promise<void>>(); // by folder: its statuses go in the order they were read
-  const ownerOf = (client: ClientId, id: string, binding: string) => `${client}\n${id}\n${binding}`;
+  const telling = new Map<string, Promise<void>>(); // by checkout: its statuses go in the order they were read
+  const ownerOf = (client: ClientId, binding: string) => `${client}\n${binding}`;
+  const holdOf = (client: ClientId, binding: string): Hold | undefined => holds.get(ownerOf(client, binding));
 
-  function holdOf(client: ClientId, binding: string): Hold | undefined {
-    const stated = decodeBinding(binding);
-    return stated === null ? undefined : holds.get(ownerOf(client, idOf(stated), binding));
-  }
-
-  async function on<T>(binding: string, by: FolderAsker, read: (top: string, id: string) => Promise<T>): Promise<T | FolderRefused> {
+  async function on<T>(binding: string, by: FolderAsker, read: (top: string) => Promise<T>): Promise<T | FolderRefused> {
     const checked = await bindings.check(binding, by, { repository: true });
     if ('refused' in checked) return refused(checked.refused);
-    const { id, repository } = checked.folder;
-    const [answer] = await Promise.allSettled([relay(() => read(repository!.top.path, id))]);
+    const { top } = checked.folder.repository!;
+    const [answer] = await Promise.allSettled([relay(() => read(top.path))]);
     const now = await bindings.check(binding, by, { repository: true });
     if ('refused' in now) return refused(now.refused);
     if (answer.status === 'rejected') throw answer.reason;
@@ -58,17 +56,17 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     git.release(owner);
   }
 
-  /** `change` null: only whether the folder's checkout still stands. */
+  /** `change` null: only whether the checkout still stands. Told as ended, it ends for each that holds it: whoever still may asks again. */
   async function tell(id: string, change: GitChanged | null): Promise<void> {
     const mine = [...holds.values()].filter((hold) => hold.id === id);
-    let holding = false;
-    for (const hold of mine) {
-      if ('folder' in (await bindings.check(hold.binding, hold.by, { repository: true }))) holding = true;
-      else if (holds.get(hold.owner) === hold) release(hold.owner);
-    }
     if (mine.length === 0) return;
-    if (!holding) emit({ id, status: null, reason: change?.reason ?? 'worktree' });
-    else if (change !== null) emit({ id, status: change.status, reason: change.reason });
+    const stand = await Promise.all(mine.map(async (hold) => 'folder' in (await bindings.check(hold.binding, hold.by, { repository: true }))));
+    if (stand.every(Boolean)) {
+      if (change !== null) emit({ id, status: change.status, reason: change.reason });
+      return;
+    }
+    for (const hold of [...holds.values()]) if (hold.id === id) release(hold.owner);
+    emit({ id, status: null, reason: change?.reason ?? 'worktree' });
   }
   function each(root: string, change: GitChanged | null): void {
     for (const id of new Set([...holds.values()].filter((hold) => hold.top === root).map((hold) => hold.id))) {
@@ -85,8 +83,8 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     'folder.git.branchCommits': read<CommandInput<'folder.git.branchCommits'>, Awaited<ReturnType<GitService['branchCommits']>>>((input) => git.branchCommits(input)),
 
     async 'folder.git.watch'({ binding }: { binding: string }, by: FolderAsker, client: ClientRef, lives: () => boolean) {
-      const answer = await on(binding, by, async (top, id) => {
-        const owner = ownerOf(client.id, id, binding);
+      const answer = await on(binding, by, async (top) => {
+        const [owner, id] = [ownerOf(client.id, binding), checkoutIdOf(decodeBinding(binding)!)];
         const value = await git.watch(top, owner, true, true);
         const held = holds.get(owner);
         if (held === undefined) holds.set(owner, { owner, client: client.id, id, binding, by, top, count: 1 });

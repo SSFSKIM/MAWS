@@ -50,7 +50,7 @@ import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
-import { checkoutsOfFolder } from './git-at';
+import { checkoutsOf } from './git-at';
 import { entryOf, useGit } from '../stores/git';
 import { queryClient } from './query';
 import type { ScmStatus } from '@shared/ipc/schema/scm';
@@ -605,9 +605,9 @@ export function connectPanelEvents(client: MawsBridge = ipc): () => void {
       if (event.reason === 'head' || event.reason === 'refs') invalidateScmQueries((appSessionId) => machineOf(appSessionId) === machine && repoRootOf(appSessionId) === event.repoRoot);
       if (event.reason === 'head' || event.reason === 'refs') useBranchReads.getState().changed(machine, event.repoRoot); // UX wave U5b-2 (§E): the branch read, if held
     }),
-    // RW9 F4: the same for the checkout of a folder with no session, told by the folder's id
+    // RW9 F4: the same for the checkout of a folder with no session, told by the checkout's id
     client.on('folder.git.changed', ({ id, status, reason }, { machine }) => {
-      for (const directory of checkoutsOfFolder(machine, id)) {
+      for (const directory of checkoutsOf(id)) {
         useGit.getState().applyFolder(machine, directory, status);
         if (status === null || reason === 'head' || reason === 'refs') useBranchReads.getState().changed(machine, directory);
       }

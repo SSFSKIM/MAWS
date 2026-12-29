@@ -126,10 +126,10 @@ export class FolderBindings {
     if (await this.#outOfReach(path, opened)) return { refused: 'out-of-reach' };
     let repository: CheckedRepository | undefined;
     if (options.repository === true) {
-      const now = await this.#repository(path, opened).catch(() => null);
+      const now = await this.#placed(path, opened).catch(() => null);
       if (binding.repository === undefined) return { refused: now === null ? 'no-repository' : 'repository-new' };
       if (now === null || !this.#sameRepository(binding.repository, now.placed)) return { refused: 'repository-replaced' };
-      repository = { ...now.placed, linked: now.said.linked };
+      repository = { ...now.placed, linked: now.repo.gitDir !== now.repo.commonDir };
     }
     const still = async () => {
       const at = await this.#at(path);
@@ -224,8 +224,13 @@ export class FolderBindings {
   }
 
   async #repository(path: string, opened: (folder: string) => boolean): Promise<{ placed: NonNullable<Binding['repository']>; said: FolderRepository } | null> {
-    const files = this.#files(opened);
-    const repo = await discoverRepo(path, files);
+    const found = await this.#placed(path, opened);
+    return found && { placed: found.placed, said: await repositorySaid(found.repo, found.placed.top.path, this.#files(opened)) };
+  }
+
+  /** Which checkout `path` is in. It reads none of its branch, commit or index (up to 64 MB): `check` asks before and after every read. */
+  async #placed(path: string, opened: (folder: string) => boolean): Promise<{ repo: GitRepo; placed: NonNullable<Binding['repository']> } | null> {
+    const repo = await discoverRepo(path, this.#files(opened));
     if (repo === null || repo.workTree === null) return null; // none, or a bare one: nothing is checked out
     const placed = async (at: string): Promise<Placed> => {
       const anchor = await this.#at(at);
@@ -233,7 +238,7 @@ export class FolderBindings {
       return { path: at, anchor };
     };
     const [top, gitDir, commonDir] = await Promise.all([placed(repo.workTree), placed(repo.gitDir), placed(repo.commonDir)]);
-    return { placed: { top, gitDir, commonDir }, said: await repositorySaid(repo, repo.workTree, files) };
+    return { repo, placed: { top, gitDir, commonDir } };
   }
 
   /** Whether a checkout is the one it was: each folder by its path and its device, inode and birth time, as the folder itself. */

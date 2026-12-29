@@ -22,3 +22,5 @@ export function decodeBinding(text: string): Binding | null {
 
 /** What an event names the folder by. Its checkout is no part of it: `git init` in a folder doesn't make it another. */
 export const idOf = ({ machine, enrollment, folder, mount }: Binding): string => digest([machine, enrollment, folder.path, folder.anchor, mount]);
+/** What an event names the checkout by that the folder was bound to (RW9 F4): the same folder with another repository in it is another. */
+export const checkoutIdOf = (binding: Binding): string => digest([idOf(binding), binding.repository ?? null]);

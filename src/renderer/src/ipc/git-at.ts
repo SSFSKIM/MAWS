@@ -15,7 +15,7 @@ import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema
 import type { ChosenFolder, FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
 import { NOT_A_REPOSITORY } from '../sessions/branch-label';
-import { hearFolder, placeOf, reasonOf, refusal, tabsOfFolder } from './place';
+import { hearFolder, placeOf, reasonOf, refusal } from './place';
 
 const FOLDER = 'folder:'; // no path begins so: a session's working folder is absolute
 export const folderCheckout = (folder: Pick<ChosenFolder, 'binding'>): string => `${FOLDER}${folder.binding}`;
@@ -62,6 +62,7 @@ export async function gitAt<N extends GitRead>(client: MawsBridge, name: N, inpu
   if (!result.ok) return result as CommandResult<N>;
   if (name === 'git.unwatch') return result as unknown as CommandResult<N>;
   const answer = result.value;
+  if (answer.status === 'watching') checkoutIds.set(directory, (answer as { id: string }).id);
   const place = placeOf(tab ?? null);
   const current = tab !== undefined && place.at === 'folder' && place.machine === machine && place.folder.binding === binding;
   if (answer.status !== 'refused') {
@@ -80,10 +81,7 @@ export async function gitAt<N extends GitRead>(client: MawsBridge, name: N, inpu
   return refusal(reason);
 }
 
-/** The stores' keys of the checkouts a machine's event names by a folder's `id`. */
-export function checkoutsOfFolder(machine: MachineRef, id: string): Set<string> {
-  return new Set(tabsOfFolder(machine, id).flatMap((tab) => {
-    const place = placeOf(tab);
-    return place.at === 'folder' ? [folderCheckout(place.folder)] : [];
-  }));
-}
+/** What each folder's checkout is called in its machine's events, as the answer of its watch said. */
+const checkoutIds = new Map<string, string>();
+/** The stores' keys of the checkouts a machine's event names by `id`. */
+export const checkoutsOf = (id: string): string[] => [...checkoutIds].flatMap(([directory, said]) => (said === id ? [directory] : []));
