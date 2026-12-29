@@ -105,9 +105,11 @@ test('RW8: the journey', async () => {
       return launched;
     };
     const open = async (s: Session, act: () => void = () => undefined) => {
-      const row = await stage.row(s);
-      act();
-      await row.click();
+      for (let left = 5; ; left -= 1) { // a row found by its name leaves the search as the session is named
+        const row = await stage.row(s);
+        act();
+        if (await row.click({ timeout: left > 0 ? 5_000 : 60_000 }).then(() => true, (error) => { if (left === 0) throw error; return false; })) break;
+      }
       await stage.rest();
     };
     /** The session on screen, its newest work read, its controls right and no word of a lost link. */
@@ -116,6 +118,12 @@ test('RW8: the journey', async () => {
       await expect(main(page).locator('[data-link-phase]:visible')).toHaveCount(0);
       await expect(message(page)).toBeEditable();
       await expect(primary(page)).toHaveAttribute('data-submit-state', /send|stop/);
+    };
+    /** The conversation on screen, read down to its end. */
+    const toEnd = async () => {
+      const scroller = main(stage.page).locator('[data-transcript-scroller]:visible').first();
+      await scroller.hover();
+      for (let i = 0; i < 12; i += 1) { await stage.page.mouse.wheel(0, 900); await sleep(80); }
     };
     const write = async (s: Session, text: string) => {
       stage.expects(s, stage.words(s, text));
@@ -181,7 +189,7 @@ test('RW8: the journey', async () => {
           for (let i = 0; i < 6; i += 1) { await stage.page.mouse.wheel(0, -500); await sleep(120); }
           await sleep(1_500);
           s.is('it stayed where the wheel left it', await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200), true);
-          for (let i = 0; i < 12; i += 1) { await stage.page.mouse.wheel(0, 900); await sleep(80); }
+          await toEnd();
           await expect(main(stage.page).getByText(stage.lastRow(one)).last()).toBeVisible();
         });
 
@@ -392,6 +400,7 @@ test('RW8: the journey', async () => {
       await step('B’s MAWS restarts while its turn runs', 'app', async (s) => {
         await open(app);
         await current(app);
+        await toEnd(); // an earlier step left it where it had read back to
         await stage.tidy();
         await stage.work(app);
         await expect(primary(stage.page)).toHaveText('Stop');
