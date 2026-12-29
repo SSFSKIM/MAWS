@@ -41,7 +41,7 @@ export interface BrowserForwards {
 
 type Failed = NonNullable<BrowserTab['failed']>;
 type Answer = CallbackResponse | undefined;
-type Asked = Pick<OnBeforeRequestListenerDetails, 'id' | 'url' | 'resourceType' | 'webContents'> & { referrer?: string };
+type Asked = Pick<OnBeforeRequestListenerDetails, 'id' | 'url' | 'resourceType' | 'webContents' | 'initiatorOrigin'> & { referrer?: string };
 
 export interface ForwardedTabs {
   opened(tab: BrowserTab): void;
@@ -202,20 +202,22 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
     return live === null || read !== url ? { cancel: true } : { redirectURL: onPort(url, live) }; // Chromium follows no redirect of a socket
   }
 
-  /** The first address of each fetch with no tab behind it: one seen again under its number was redirected. */
-  const fetches = new Map<number, string>();
-  function tabless({ id, url, referrer }: Asked): Answer {
-    const first = fetches.get(id);
-    if (first === undefined) {
-      fetches.set(id, url);
+  /** Each fetch with no tab behind it, by its number: the page or the address it is out of, and the listener that is on. Seen again, it was redirected. */
+  const fetches = new Map<number, { loopback: boolean; localPort: number | null; owner: { machine: MachineRef; port: number } | null }>();
+  function tabless({ id, url, referrer, initiatorOrigin }: Asked): Answer {
+    let from = fetches.get(id);
+    const redirected = from !== undefined;
+    if (from === undefined) {
+      const base = initiatorOrigin !== undefined && initiatorOrigin !== 'null' ? initiatorOrigin : referrer || url;
+      const localPort = localPortOf(base);
+      fetches.set(id, (from = { loopback: isLoopbackLink(base), localPort, owner: localPort === null ? null : (ownerOf(localPort) ?? gone.get(localPort) ?? null) }));
       if (fetches.size > 256) fetches.delete(fetches.keys().next().value!);
     }
     if (!isLoopbackLink(url)) return undefined;
-    const from = first ?? referrer ?? '';
-    const localPort = localPortOf(from);
-    const onListener = localPort !== null && (forwards.at(localPort) !== null || gone.has(localPort));
-    const astray = onListener ? localPort !== localPortOf(url) : first !== undefined && !isLoopbackLink(first);
-    return astray ? { cancel: true } : undefined;
+    const { loopback, localPort, owner } = from;
+    if (owner === null) return redirected && !loopback ? { cancel: true } : undefined;
+    const now = localPortOf(url) === localPort ? forwards.at(localPort!) : null;
+    return now?.machine === owner.machine && now.port === owner.port ? undefined : { cancel: true };
   }
 
   return {

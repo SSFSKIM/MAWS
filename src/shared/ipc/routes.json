@@ -46,6 +46,7 @@
   "browser.tabs.list",
   "browser.tabs.navigate",
   "browser.tabs.open",
+  "browser.tabs.openExternal",
   "browser.tabs.revealDownload",
   "browser.tabs.select",
   "browser.tabs.setMachine",

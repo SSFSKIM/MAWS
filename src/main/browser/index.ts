@@ -199,6 +199,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     bookmarks: data.bookmarks, bar, windowOf, favicons, avatars: new ProfileAvatars(userData), // cua #90
     ...(machines && { sessions: machines }), // P5 O7 M3
     ...(forwarded && { forwarded }),
+    openExternal: seam.openExternal,
     // U12a: Copy screenshot's write, as a PNG (Electron 44's clipboard is the W3C-modelled one: `write` of items by type)
     writeImage: (image) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]),
   });

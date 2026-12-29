@@ -37,7 +37,7 @@ const S = addressOf(OTHER_MACHINE, 'session-new' as AppSessionId);
 function studio() {
   type Pty = { ptyId: string; label: string; chat: string; appSessionId: string | null; pid: number; cwd: string; alive: boolean; process: string; idle: boolean };
   const said = {
-    now: 'one', away: false, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, ptys: [] as Pty[], asked: [] as string[],
+    now: 'one', away: false, held: null as Promise<void> | null /* a start’s answer waits on it */, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, ptys: [] as Pty[], asked: [] as string[],
     answer(name: string, input: Record<string, unknown>) {
       said.asked.push(name);
       if (name === 'pty.hostState') return ok({ state: said.away ? 'starting' : 'ready', pid: null, restarts: 0, revision: said.asked.length });
@@ -48,6 +48,7 @@ function studio() {
         if (said.ptys.some((pty) => pty.alive && pty.label === input.label)) return fail('already has a live pty');
         const pty = { ptyId: `pty-${said.ptys.length + 1}`, label: String(input.label), chat: String(input.chat), appSessionId: null, pid: 900 + said.ptys.length, cwd: input.binding === 'f1.home' ? '/Users/alice' : '/r', alive: true, process: 'zsh', idle: true };
         said.ptys.push(pty);
+        if (said.held !== null) return said.held.then(() => ok({ status: 'started', ptyId: pty.ptyId, pid: pty.pid, cwd: pty.cwd }));
         if (said.unheard > 0) {
           said.unheard--;
           return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
@@ -56,7 +57,7 @@ function studio() {
       }
       const whole = ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle, shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
       if (name === 'pty.listBefore') return ok({ ptys: said.ptys.filter((pty) => pty.chat === input.chat).map(whole) });
-      if (name === 'pty.listFor') return ok({ ptys: said.ptys.filter((pty) => pty.appSessionId === input.appSessionId).map(whole) });
+      if (name === 'pty.listFor') return ok({ ptys: said.ptys.filter((pty) => pty.appSessionId === input.appSessionId).map(whole).map(({ chat: _chat, process: _process, idle: _idle, ...info }) => (void [_chat, _process, _idle], info)) });
       if (name === 'pty.attach' && !said.attaches) return fail('the link went');
       if (name === 'pty.endBefore') {
         for (const pty of said.ptys) if (pty.chat === input.chat && pty.appSessionId === null && !(input.keep as string[]).includes(pty.label)) pty.alive = false;
@@ -235,6 +236,43 @@ describe('the same tab in an app started anew', () => {
     off();
   });
 
+  it('closed, and opened again before its machine could end the shell: the old one ends, and only that one', async () => {
+    runs('terminal:kept');
+    choose(TARGET);
+    const off = connectOwedEnds();
+    const state = restored('terminal:kept', PARAMS);
+    await waitFor(() => expect(infoOf('terminal:kept')?.status).toBe('running'));
+    there.away = true;
+    roster('down');
+    state.ui.setState({ confirmed: true });
+    expect(await terminalTool.beforeClose!(state)).toBe(true);
+    act(() => terminalTool.dispose!(state));
+    there.away = false; // its machine answers again, and the roster hasn't said so yet
+    const again = terminalTool.createState({ appSessionId: A, session: null, instanceId: 'terminal:kept', params: PARAMS, restored: true } as never);
+    await waitFor(() => expect(again.terminalId).not.toBeNull());
+    expect(there.ptys.map(({ alive }) => alive)).toEqual([false]); // before another is asked for
+    runs('terminal:kept');
+    roster('up');
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    expect(there.ptys.map(({ alive }) => alive)).toEqual([false, true]);
+    off();
+  });
+
+  it('closed while its shell is starting: the end is owed from then on, and done by the answer or in the next run', async () => {
+    let answer!: () => void;
+    there.held = new Promise((resolve) => (answer = resolve));
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(asked('pty.spawnIn')).toBe(1));
+    const state = instanceOf(tab)!.state as TerminalTabState;
+    expect(await terminalTool.beforeClose!(state)).toBe(true);
+    expect(localStorage.getItem('maws.terminals.owed-ends')).toContain(tab);
+    expect(there.ptys[0]!.alive).toBe(true);
+    answer();
+    await waitFor(() => expect(there.ptys[0]!.alive).toBe(false));
+    await waitFor(() => expect(localStorage.getItem('maws.terminals.owed-ends')).toBeNull());
+  });
+
   it('says that the shell ended while the app was away, and starts another in the folder', async () => {
     choose(TARGET);
     restored('terminal:kept', PARAMS);
@@ -291,9 +329,41 @@ describe('the chat’s end and its start', () => {
     useLayout.setState({ panelPinned: [ref], panelBySession: new Map([[A, { tabs: [], activeTabId: next }]]), panelParams: { [next]: params } } as never);
     render(<TestHost />);
     act(() => ensureShownInstances([ref], addressOf(OTHER_MACHINE, 'another-session' as AppSessionId)));
-    await waitFor(() => expect(infoOf(next)).toMatchObject({ status: 'running', chat: CHAT }));
+    await waitFor(() => expect(infoOf(next)).toMatchObject({ status: 'running', chat: CHAT, appSessionId: A }));
     expect(asked('pty.handOver')).toBe(0);
     expect(there.ptys[0]).toMatchObject({ appSessionId: null, alive: true });
+  });
+
+  it('a pinned one is its session’s in the next run too, whatever it is shown beside', async () => {
+    const tab = await running();
+    act(() => togglePinned(tab));
+    expect(await handOver(A, S)).toBe(true);
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ there: { machine: OTHER_MACHINE, chat: CHAT, session: S } });
+    const params = useLayout.getState().panelParams[tab];
+    terminals.release(infoOf(tab)!.id);
+    cleanup();
+    forgetBecame();
+    const ref = { id: 'terminal:pinned-session', toolId: 'terminal', pinned: true };
+    there.ptys[0]!.label = ref.id;
+    useLayout.setState({ panelPinned: [ref], panelBySession: new Map([[A, { tabs: [], activeTabId: ref.id }]]), panelParams: { [ref.id]: params } } as never);
+    render(<TestHost />);
+    act(() => ensureShownInstances([ref], addressOf(TEST_MACHINE, 'another-session' as AppSessionId)));
+    await waitFor(() => expect(infoOf(ref.id)).toMatchObject({ status: 'running', appSessionId: S, machine: OTHER_MACHINE }));
+    expect(there.ptys).toHaveLength(1);
+    expect(useLayout.getState().panelParams[ref.id]).toMatchObject({ there: { session: S } });
+  });
+
+  it('asks before it closes one that may run where the start wasn’t answered', async () => {
+    there.unheard = 1;
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'exited' }));
+    const state = instanceOf(tab)!.state as TerminalTabState;
+    expect(await terminalTool.beforeClose!(state)).toBe(false);
+    expect(state.ui.getState().confirmClose).toBe(true);
+    there.ptys[0]!.alive = false; // it ended by itself: nothing to ask about
+    state.ui.setState({ confirmClose: false });
+    expect(await terminalTool.beforeClose!(state)).toBe(true);
   });
 
   it('a start whose answer was lost can be tried again, however often its shell can’t be reached', async () => {

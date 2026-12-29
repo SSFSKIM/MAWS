@@ -15,9 +15,9 @@ import type { PanelTool, PanelToolInit } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
 import { placeOf } from '../../ipc/place';
 import { nowOf } from '../../sessions/became';
-import { holderThere, newHolder, settle, thereOf, type TerminalsThere } from '../../terminal/before-chat';
+import { holderThere, newHolder, outlivesItsChat, settle, thereOf, type TerminalsThere } from '../../terminal/before-chat';
 import { sessionHolder, type Holder } from '../../terminal/machine';
-import { endThere } from '../../terminal/owed-ends';
+import { endedBefore, endThere } from '../../terminal/owed-ends';
 import { terminals, type Adopting, type TerminalId, type TerminalInfo } from '../../terminal/registry';
 import { TerminalIcon, TerminalView } from './TerminalView';
 
@@ -211,14 +211,20 @@ function adoptRemote(state: TerminalTabState, holder: Holder): RemoteAdoption {
     console.error(`[terminal] re-adoption of ${label} failed`, error);
     heard([], false);
   };
-  const adopt = (from: Holder) => void terminals.adopt((info) => info.label === label, heard, from).catch(failed);
+  // a tab opened again has the label of the one closed, whose shell may still have to end there
+  const adopt = (from: Holder): void => {
+    const look = () => void terminals.adopt((info) => info.label === label, heard, from).catch(failed);
+    const before = endedBefore(from.machine, label);
+    if (before === null) look();
+    else void before.then((ended) => (ended ? look() : heard([], false)));
+  };
   // the chat became a session there, which its machine may not have been told (terminal/before-chat.ts)
   const { there } = state.params;
   if (there !== undefined && holder.start === undefined)
     void settle(there, holder.appSessionId).then((told) => {
       if (!told) return heard([], false);
       if (sessionHolder(holder.appSessionId, ipc.localMachine).machine !== there.machine) return adopt(holder);
-      state.params = { ...state.params, there: undefined };
+      if (!outlivesItsChat(label)) state.params = { ...state.params, there: undefined };
       adopt(sessionHolder(holder.appSessionId, ipc.localMachine));
     });
   else adopt(holder);
@@ -317,7 +323,7 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   let lostAtQuit = false;
   if (!terminalId && owner && cwd) {
     const { command } = state.params;
-    terminalId = terminals.open({ appSessionId: owner, ...(holder !== null && holder.chat !== null && { holder }), label: state.instanceId, cwd, ...(command ? { command } : {}) });
+    terminalId = terminals.open({ appSessionId: holder?.appSessionId ?? owner, ...(holder !== null && holder.chat !== null && { holder }), label: state.instanceId, cwd, ...(command ? { command } : {}) });
     // E10, §Design 5; P5 O7 M3: another machine's shell is gone when its machine listed none under the label
     lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && !remote.listedOwn;
   }
@@ -326,7 +332,10 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   // RW9 F5: and, while no session has it, where it runs and under which word.
   const kept = state.params.there ?? (holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : undefined);
   keep(state, adopted?.cwd ?? cwd, kept);
-  terminals.keepWith(terminalId, ({ machine, chat, cwd: now }) => keep(state, now, chat === null ? undefined : { machine, chat }));
+  terminals.keepWith(terminalId, ({ machine, chat, cwd: now }) => {
+    const { there } = state.params;
+    keep(state, now, chat !== null ? { machine, chat } : there?.session !== undefined && outlivesItsChat(state.instanceId) ? { ...there, machine } : undefined);
+  });
   state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
@@ -396,7 +405,12 @@ async function mayClose(state: TerminalTabState): Promise<boolean> {
     state.ui.setState({ confirmClose: true, process: null, closeError: null });
     return false;
   }
-  if (!terminalId || confirmed || terminals.get(terminalId)?.info.status !== 'running') return true;
+  if (!terminalId || confirmed) return true;
+  if (terminals.get(terminalId)?.info.status !== 'running') {
+    const runsOn = await terminals.mayRun(terminalId);
+    if (runsOn) state.ui.setState({ confirmClose: true, process: null, closeError: null });
+    return !runsOn;
+  }
   let foreground: { process: string | null; busy: boolean };
   try {
     foreground = await terminals.foreground(terminalId);

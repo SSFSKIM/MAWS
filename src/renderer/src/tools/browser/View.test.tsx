@@ -9,6 +9,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import userEvent from '@testing-library/user-event';
 import { browserTab, T1 } from '../../test-support/browser';
 import { installFakeMain, ok } from '../../test-support/code';
+import { openTab, setMachine } from './actions';
 import { BROWSER_COPY } from './copy';
 import { resetCovering } from './covering';
 import { connectBrowser, resetBrowser } from './store';
@@ -64,7 +65,7 @@ describe('the chrome’s tips', () => {
 describe('a chat not started that is set to another machine', () => {
   const list = (over: object) =>
     installFakeMain((name) => {
-      if (name === 'browser.tabs.list') return ok({ tabs: [browserTab(T1, MAIN_A, over)], selected: { [MAIN_A]: T1 } });
+      if (name === 'browser.tabs.list') return ok({ tabs: [browserTab(T1, MAIN_A, over)], selected: { [MAIN_A]: (over as { tabId?: string }).tabId ?? T1 } });
       if (name === 'session.capabilities') return ok({ browser: { available: false, reason: 'no engine here' } });
       return name === 'browser.tabs.open' ? ok({ tab: browserTab(T1, MAIN_A), reused: false }) : ok({ accepted: true });
     });
@@ -102,19 +103,27 @@ describe('a chat not started that is set to another machine', () => {
     expect(main.callsOf('browser.tabs.setMachine')).toEqual([{ tabId: T1, machine: OTHER_MACHINE }]);
   });
 
-  it('takes an address typed in an empty tab to the machine the chat is set to, unless the person said which, and leaves a used tab’s as it was', async () => {
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    await shown({ url: '', machine: undefined });
-    await user.click(screen.getByRole('combobox', { name: BROWSER_COPY.address }));
-    await user.keyboard('localhost:3000{Enter}');
-    expect(main.callsOf('browser.tabs.navigate')).toEqual([{ tabId: T1, to: { url: 'http://localhost:3000/', typed: true, machine: OTHER_MACHINE } }]);
-    for (const tab of [{ url: '', machine: TEST_MACHINE }, { url: 'https://example.com/' }]) {
+  it('sets an empty tab to the machine the chat is set to before anything is opened in it, unless the person said which, and leaves a used tab as it was', async () => {
+    const tab = { tabId: 'b_00000000000b', url: '', machine: undefined };
+    await shown(tab);
+    const set = () => main.callsOf('browser.tabs.setMachine');
+    expect(set()).toEqual([{ tabId: tab.tabId, machine: OTHER_MACHINE }]);
+    for (const over of [{ ...tab, machine: OTHER_MACHINE }, { url: 'https://example.com/' }]) {
       cleanup();
       resetBrowser();
-      await shown(tab);
-      await user.click(screen.getByRole('combobox', { name: BROWSER_COPY.address }));
-      await user.keyboard('localhost:3000{Enter}');
-      expect(main.callsOf('browser.tabs.navigate').at(-1)).toEqual({ tabId: T1, to: { url: 'http://localhost:3000/', typed: true } });
+      await shown(over);
+      expect(set()).toEqual([]);
     }
+    setMachine(tab.tabId, TEST_MACHINE);
+    cleanup();
+    resetBrowser();
+    await shown({ ...tab, machine: TEST_MACHINE });
+    expect(set()).toEqual([]);
+  });
+
+  it('opens a new tab for the machine the chat is set to, with no page yet too', async () => {
+    main = list({});
+    await openTab(A, null);
+    expect(main.callsOf('browser.tabs.open')).toMatchObject([{ url: null, machine: OTHER_MACHINE }]);
   });
 });
