@@ -429,6 +429,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
   let problem: Problem = null;
   let hubAccess: HubAccessState = 'connecting';
   let feedOpen = false;
+  /** The hub's chain was read since the feed last opened: the held head is the org's own, not the last one this Mac heard of. */
+  let followed = false;
   let refused: OrgRefusal | undefined;
   let registering: Registering | null = null;
   let signingIn = false;
@@ -600,6 +602,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       stepUpKid: facts.stepUpKid,
       due: c?.weekly.due() ?? false,
       ageDays: Math.floor((now() - Date.parse(head.issued)) / DAY_MS),
+      warning: c?.weekly.warning() ?? null,
       pending: slot === null ? null : { version: slot.version, hash: slot.hash, fork: slot.fork, exposed: slot.exposed, refused: slot.refused, delegation: slotDelegation(slot.unsent, file, head), held: slot.unsent !== null },
       offer,
       owing: c?.deliveries.owing() ?? [],
@@ -775,6 +778,10 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       if (!read.ok) return hubFailed(read);
     }
     await adopt(view, read.value);
+    if (feedOpen && credential === cred && held === view && !followed) {
+      followed = true;
+      changed();
+    }
   }
 
   async function refreshCertificates(): Promise<void> {
@@ -810,6 +817,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     const offs = [
       feed.onOpen(() => {
         feedOpen = true;
+        followed = false;
         if (hubAccess === 'unreachable' || hubAccess === 'connecting') hubAccess = 'connecting';
         changed();
         background('following the hub', sync);
@@ -990,7 +998,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
         log,
       });
       const weekly = startWeekly({
-        signer: { maySign: () => maySign(signer), pending: () => signer.pending(), sign: (edit, options) => signer.sign(edit, options), onChanged: (listener) => signer.onChanged(listener) },
+        signer: { isRoot: () => signer.isRoot(), maySign: () => maySign(signer), pending: () => signer.pending(), sign: (edit, options) => signer.sign(edit, options), onChanged: (listener) => signer.onChanged(listener) },
+        hub: () => (registration?.signedOut === true || credential === null || hubAccess === 'expired' ? 'ended' : feedOpen && followed && problem === null && answering() ? 'following' : 'away'),
         head: () => heldView()?.head() ?? null,
         store,
         focused: s.focused,

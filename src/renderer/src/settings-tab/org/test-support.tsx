@@ -49,6 +49,7 @@ export const SIGNER: Signer = {
   stepUpKid: 'stepUpKid0001',
   due: false,
   ageDays: 3,
+  warning: null,
   pending: null,
   offer: null,
   owing: [],

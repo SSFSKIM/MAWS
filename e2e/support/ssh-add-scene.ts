@@ -222,7 +222,7 @@ export function sceneOrg(options: { local: string; admin?: boolean; buildBox?: b
     hubAccess: 'connected',
     head: { version: view.version, issued },
     problem: null,
-    signer: { root: admin, maySign: admin, fingerprint: device.fingerprint, stepUpKid: 'stepupkid0000000000001', due: false, ageDays: 1, pending: null, offer: null, owing: [], abandoned: [], rekey: null, rekeying: null, oldDevice: null },
+    signer: { root: admin, maySign: admin, fingerprint: device.fingerprint, stepUpKid: 'stepupkid0000000000001', due: false, ageDays: 1, warning: null, pending: null, offer: null, owing: [], abandoned: [], rekey: null, rekeying: null, oldDevice: null },
     pairing: null,
     enrolling: null,
     hubRowsLeft: [],
