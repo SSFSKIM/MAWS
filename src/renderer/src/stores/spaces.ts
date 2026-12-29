@@ -596,9 +596,11 @@ function withFilesThere<S extends Held>(state: S, from: AppSessionId, to: AppSes
     if (own === tab || own.kind !== 'file') continue;
     next = place === 'main' ? writeMain(next, space, (main) => model.openTab(main, own, { activate: false })) : withSideTab(next, space, own);
   }
+  // a closed one that names no machine was of the chat's own, which its space's id says no more
+  const closed = (params: unknown): unknown => (there(params) ? unnamed(params) : model.paramsHoldFile(params) && (params as { machine?: unknown }).machine === undefined ? { ...(params as object), machine: machineOf(from) } : params);
   for (const key of spaceKeys(next)) {
-    if (!stripOfSpace(next, key)?.closedTabs.some(({ tab, params }) => its(tab) !== tab || (key === from && there(params)))) continue;
-    next = writeMain(next, key, (main) => ({ ...main, closedTabs: main.closedTabs.map((entry) => ({ ...entry, tab: its(entry.tab), ...(key === from && there(entry.params) && { params: unnamed(entry.params) }) })) }));
+    if (!stripOfSpace(next, key)?.closedTabs.some(({ tab, params }) => its(tab) !== tab || (key === from && closed(params) !== params))) continue;
+    next = writeMain(next, key, (main) => ({ ...main, closedTabs: main.closedTabs.map((entry) => ({ ...entry, tab: its(entry.tab), ...(key === from && closed(entry.params) !== entry.params && { params: closed(entry.params) }) })) }));
   }
   return { ...next, panelParams };
 }

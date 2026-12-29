@@ -43,7 +43,11 @@ export async function openChosenFolder(tab: AppSessionId, how: { open?: true; ta
   const { path, id, binding, tools } = result.value;
   forgetRepository(tab);
   sayFolder(tab, target, null);
-  if (now.folder?.binding !== binding) useRemoteSpawn.getState().choose(tab, { ...now, folder: { path, id, binding } });
+  if (now.folder?.binding !== binding) {
+    const { trust, ...place } = now;
+    // what the person trusted was the folder there before: another one's settings are shown to them first
+    useRemoteSpawn.getState().choose(tab, { ...place, ...(trust !== undefined && (now.folder === undefined || now.folder.id === id) && { trust }), folder: { path, id, binding } });
+  }
   if (!tools) sayNoTools(tab, now, folder === undefined);
 }
 
@@ -59,7 +63,13 @@ export type StartCheck = { ok: true; linked: boolean } | { ok: false; words: str
 export async function checkToStart(tab: AppSessionId, target: SpawnTarget, client: MawsBridge = ipc): Promise<StartCheck> {
   const { folder } = target;
   if (folder === undefined) return { ok: true, linked: false };
-  const result = await client.invoke('folder.open', { binding: folder.binding }, { machine: target.machine }).catch(() => null);
+  const ask = (input: CommandInput<'folder.open'>) => client.invoke('folder.open', input, { machine: target.machine }).catch(() => null);
+  let result = await ask({ binding: folder.binding });
+  // the start names the path that was chosen, which may be a link: it has to lead to that folder still
+  if (target.checkout !== null && target.checkout !== folder.path && result?.ok === true && result.value.status === 'open') {
+    const led = await ask({ path: target.checkout });
+    result = led?.ok === true && led.value.status === 'open' && led.value.id !== folder.id ? { ok: true, value: { status: 'refused', reason: 'replaced' } } : led;
+  }
   const now = useRemoteSpawn.getState().chosen.get(tab);
   if (now === undefined || !samePlace(now, target) || now.folder?.binding !== folder.binding) return 'changed'; // set elsewhere meanwhile
   if (result === null || !result.ok) return { ok: false, words: folderNotice('unreached', target.name).title, retry: true };

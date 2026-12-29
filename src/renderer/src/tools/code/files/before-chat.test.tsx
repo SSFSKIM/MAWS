@@ -17,6 +17,7 @@ import { panelHost, registerPanelTool } from '../../../panel/host';
 import { forgetMachineContent, forgetUnsent } from '../../../lane-b/access-forget';
 import { OPEN_IN_COPY } from '../../../open-in/copy';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
+import { checkToStart } from '../../../sessions/chosen-folder';
 import { dropTarget, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
 import { useSetup } from '../../../sessions/store';
 import { useAttention } from '../../../stores/attention';
@@ -47,10 +48,11 @@ const text = (content: string) => ({ mime: 'text/plain', encoding: 'utf8', bytes
 
 /** Studio, with one folder at /r; `now` is which one stands there, and `known` which bindings it still takes. */
 function studio() {
-  const said = { now: 'one', refuse: null as string | null, content: 'studio\n', names: ['there.txt'], tools: true, holds: null as Promise<void> | null };
+  const said = { now: 'one', refuse: null as string | null, content: 'studio\n', names: ['there.txt'], tools: true, holds: null as Promise<void> | null, link: 'one' /* which folder `/link` leads to */ };
   const refusedFor = (binding: unknown) => said.refuse ?? (binding === `f1.${said.now}` ? null : 'replaced');
   return Object.assign(said, {
     answer(name: string, input: Record<string, unknown>) {
+      if (name === 'folder.open' && input.path === '/link') return ok({ status: 'open', binding: `f1.${said.link}`, id: `id-${said.link}`, path: '/r', name: 'r', repository: null, tools: true });
       if (name === 'folder.open') {
         const reason = input.binding === undefined ? (said.refuse === 'gone' ? 'no-folder' : said.refuse === 'protected' && input.open !== true ? 'protected' : null) : refusedFor(input.binding);
         if (reason !== null) return ok({ status: 'refused', reason });
@@ -152,6 +154,26 @@ describe('a chat set to another machine before it starts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open this one' }));
     await waitFor(() => expect(items()).toEqual(['r', 'planted.txt']));
     expect(main.callsOf('folder.open').at(-1)).toEqual({ path: '/r' });
+  });
+
+  it('takes no trust given to the folder before it', async () => {
+    choose({ ...STUDIO_TARGET, trust: 'accepted' });
+    open();
+    await waitFor(() => expect(items()).toEqual(['r', 'there.txt']));
+    expect(useRemoteSpawn.getState().chosen.get(A)?.trust).toBe('accepted');
+    there.now = 'two';
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open this one' }));
+    await waitFor(() => expect(useRemoteSpawn.getState().chosen.get(A)?.folder?.id).toBe('id-two'));
+    expect(useRemoteSpawn.getState().chosen.get(A)).not.toHaveProperty('trust');
+  });
+
+  it('lets no start go by a path that leads to another folder now', async () => {
+    const target = { ...STUDIO_TARGET, checkout: '/link', folder: { path: '/r', id: 'id-one', binding: 'f1.one' } };
+    choose(target);
+    expect(await checkToStart(A, target)).toEqual({ ok: true, linked: false });
+    there.link = 'three';
+    expect(await checkToStart(A, target)).toMatchObject({ ok: false, words: folderNotice('replaced', 'studio').title });
   });
 
   it.each(['enrollment', 'unconfirmed'] as const)('asks once after %s, and goes on in the folder', async (reason) => {

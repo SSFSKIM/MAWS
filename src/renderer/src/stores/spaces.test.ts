@@ -476,6 +476,10 @@ describe('a space that becomes another session’s', () => {
     expect(next.panelParams.s1).toEqual({ file: '/r/a.ts', line: 4 });
     expect(heldTabs(next).filter(({ tab }) => tab.kind === 'file').map(({ tab }) => tab)).toEqual(expect.arrayContaining([expect.objectContaining(there('/r/m.ts', R)), file('/r/here.ts', A), file('/r/b.ts', A)]));
     expect(heldTabs(next).filter(({ tab }) => tab.kind === 'file')).toHaveLength(3);
+    // and one closed before the chat left this Mac is opened again as this Mac's
+    const closed = { tab: { id: 'c1', kind: 'tool', toolId: 'files', pinned: false }, params: { file: '/r/c.ts', line: null } } as unknown as Held['main']['closedTabs'][number];
+    const reopened = handedOver({ ...state, main: { ...state.main, closedTabs: [closed] } }, A, R);
+    expect(reopened.main.closedTabs.map((entry) => entry.params)).toEqual([{ file: '/r/c.ts', line: null, machine: M }]);
   });
 });
 

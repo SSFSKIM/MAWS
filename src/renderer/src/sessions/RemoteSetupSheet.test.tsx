@@ -202,9 +202,10 @@ describe('a folder opened on another machine', () => {
   });
 
   it('says at Send that the folder becomes a project others can see, and adds it on that answer alone', async () => {
-    install({ 'session.trust.check': trustOf(), 'session.projects.addFolder': registered(APP) });
+    install({ 'session.trust.check': trustOf(), 'session.projects.addFolder': registered(APP), 'folder.open': opened });
     const then = vi.fn();
     const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
     act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then } }));
     const sheet = screen.getByRole('dialog', { name: BEFORE_CHAT.start('mini') });
     expect(sheet.textContent).toContain(BEFORE_CHAT.adds('mini'));
@@ -219,7 +220,7 @@ describe('a folder opened on another machine', () => {
   });
 
   it('starts nothing where the machine files the folder under another project', async () => {
-    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'session.projects.addFolder': registered('/srv/main') });
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'session.projects.addFolder': registered('/srv/main'), 'folder.open': opened });
     const then = vi.fn();
     const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
     act(() => useRemoteSpawn.getState().choose(TAB, target));
@@ -230,6 +231,18 @@ describe('a folder opened on another machine', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(BEFORE_CHAT.filedElsewhere('mini', '/srv/main'));
     expect(then).not.toHaveBeenCalled();
     expect(spawnTargetOf(TAB, null)).toEqual(target);
+  });
+
+  it('adds nothing once another folder is there', async () => {
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'folder.open': { status: 'refused', reason: 'replaced' } });
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then: vi.fn() } }));
+    const add = await screen.findByRole('button', { name: BEFORE_CHAT.addAndStart });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    expect((await screen.findByRole('alert')).textContent).toBe(folderNotice('replaced', 'mini').title);
+    expect(fake.invoked('session.projects.addFolder')).toEqual([]);
   });
 
   it('says a folder has no tools as it is chosen', async () => {

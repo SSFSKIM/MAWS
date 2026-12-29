@@ -12,8 +12,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
+import { sayFolder } from '../ipc/place';
 import { closeDialog, useDialogs } from './dialogs';
-import { sayNoTools } from './chosen-folder';
+import { checkToStart, sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { BEFORE_CHAT } from './folder-words';
 import { checkTrust, listFolders, openFolderThere, registerFolder, SETUP_WORDS, type FolderPage, type SetupRequest } from './remote-setup';
@@ -119,6 +120,11 @@ function AddSetup({ request }: { request: Extract<SetupRequest, { kind: 'add' }>
   const add = async (accepted: boolean) => {
     setBusy(true);
     setError(null);
+    // the folder may be another since the sheet opened, and that one is nobody's to add
+    const check = await checkToStart(tab, target);
+    if (!showing(request)) return;
+    if (check === 'changed') return closeDialog();
+    if (!check.ok) return (setBusy(false), setError(check.words));
     const added = await registerFolder(machine, name, checkout!);
     if (!showing(request)) return;
     setBusy(false);
@@ -205,6 +211,7 @@ function FolderSetup({ request }: { request: FolderRequest }) {
       if (!showing(request)) return;
       if (!opening.ok) return fail(opening.words);
       useRemoteSpawn.getState().choose(request.tab, opening.target);
+      sayFolder(request.tab, opening.target, null); // what was said of a folder at that path before
       if (!opening.tools) sayNoTools(request.tab, opening.target, true);
       return closeDialog();
     }
