@@ -10,13 +10,14 @@
 //
 // RW_PROOF_SETTING names the network, the other machine's build and the load beside it (SETTINGS). Each step is one
 // `RWPROOF {json}` line of the log; the whole account, with pictures, goes to the output directory.
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { accountOf, firstWhen, tell, type Frame } from '../test/support/rw/saw';
 import { beginTransfers } from '../test/support/rw/route-transfer';
+import { hideSideColumn, openSurface } from './support/shell';
 import { waitingRow } from './support/sidebar';
 import { approve, card, main, message, primary } from './support/rw/app-session';
 import { drain, watch } from './support/rw/saw';
@@ -510,6 +511,33 @@ test('RW8: the journey', async () => {
         const branch = await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: setting.oldMachine ? 30_000 : 90_000, message: 'its branch' }).toBe(true).then(() => true, () => false);
         s.note('its branch after ms', branch ? s.since() : 'never'); // asked for again after 2, 4, 8 s and so on: a slow machine is asked late
         if (!setting.oldMachine) s.is('its branch is there again', branch, true);
+      });
+      for (const one of [other, terminal]) await step('B’s MAWS restarts, the session’s files on screen', one.lane, async (s) => {
+        // the terminal's Files are opened while B is away, the app session's stood before; each asks once as B is back
+        const files = stage.page.locator('[data-region="panel"]:not([inert]) [data-surface="files"]');
+        const row = (name: string) => files.locator(`[role="treeitem"][data-kind][data-path$="/${name}"]`);
+        const made = `made-while-away-${one.lane}.txt`;
+        await open(one);
+        await current(one);
+        await stage.tidy();
+        if (one === other) {
+          await openSurface(stage.page, 'Files');
+          await expect(files.locator('[role="treeitem"][data-kind]').nth(1), 'its folder’s files').toBeVisible();
+        }
+        await stage.b.restart({ between: async () => {
+          writeFileSync(join(stage.producer.cwd, made), 'made while B’s MAWS was away\n');
+          if (one === terminal) await openSurface(stage.page, 'Files');
+          await sleep(1_500);
+          await picture(`${one.lane}-files-away`);
+        } });
+        await stage.linkUp();
+        s.did();
+        const shown = await expect(row(made)).toBeVisible({ timeout: 45_000 }).then(() => true, () => false);
+        s.note('the new file listed after the link’s return, ms', shown ? s.since() : 'never');
+        s.is('the file made while B was away is listed', shown, true);
+        await picture(`${one.lane}-files-back`);
+        await current(one);
+        await hideSideColumn(stage.page);
       });
       for (const one of both) {
         await step('after B’s restart, send', one.lane, async (s) => {
