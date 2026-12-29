@@ -4,14 +4,14 @@ import { test } from '@playwright/test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { phases } from '../test/support/rw/collection';
 import { readAttempt } from '../test/support/rw/evidence';
-import { attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
+import { ATTEMPT_MINUTES, attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
 import { journeys } from './support/rw/journeys';
 import { runNative } from './support/rw/rig';
 import { beginLoad, NotQuiet } from './support/rw/route';
 import { otherMac } from './support/rw/two-macs';
 
 test('two-Mac attempt', async () => {
-  test.setTimeout(900_000);
+  test.setTimeout((ATTEMPT_MINUTES - 2) * 60_000);
   const { RW_PAIR, RW_OUTPUT, RW_KEY, RW_ORDINAL } = process.env;
   const run = runFile.parse(JSON.parse(readFileSync(RW_PAIR!, 'utf8')));
   const ordinal = Number(RW_ORDINAL);

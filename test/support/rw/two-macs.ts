@@ -21,6 +21,9 @@ export type RunFile = z.infer<typeof runFile>;
 
 export const ROUNDS = 2;
 export const MOST = 4; // attempts of one cell, void ones included
+/** What an attempt may take: 1 to 2 as a rule, near 7 with every wait of it run out. Its test ends itself two minutes
+ * earlier, Playwright is killed one earlier, and the rest is for clearing up. None starts with less left. */
+export const ATTEMPT_MINUTES = 8;
 
 const keyJourneys = ['A/terminal', 'A/terminal-bulk'];
 /** The small baseline's twenty cells; with `keys`, a remote terminal's key alone and beside RW7's large transfers. */
@@ -71,9 +74,6 @@ export function target(journey: string, mark: string, rtt: number): number | nul
 }
 const journeyOf = (key: string) => key.split(':')[0]!.split('/')[1]!;
 
-/** An attempt in which nothing can be read: it never started, or the app's Mac was busy. A failure is not one. */
-export const isVoid = (a: PairAttempt) => a.attempt === null ? !a.started : a.attempt.outcome === 'ok' && a.load?.valid !== true;
-
 /** A short drop on the direct way whose session came back over the relay, and how soon. The baseline refuses such an attempt, as
  * not its cell's route, and blanks its time. To the person who waits it is the same return, so here it is read as one. */
 export function otherWay({ key, route, attempt, error, phases }: PairAttempt): number | null {
@@ -81,16 +81,26 @@ export function otherWay({ key, route, attempt, error, phases }: PairAttempt): n
     attempt.violations.length === 0 && error === undefined ? phases.measurementMs ?? null : null;
 }
 
+/** An attempt's times where it did what was asked, by either way; null for one that did not. */
+function timesOf(a: PairAttempt): Record<string, number> | null {
+  const other = otherWay(a);
+  return other !== null ? { controllable: other } : a.attempt?.outcome === 'ok' ? a.attempt.elapsed : null;
+}
+/** An attempt in which nothing can be read: it never started, or its times were taken on a busy Mac. A failure is not one. */
+export const isVoid = (a: PairAttempt) => a.attempt === null ? !a.started : timesOf(a) !== null && a.load?.valid !== true;
+
+/** What the app did wrong, however fast. Every send of the simulated runs has a `text-loss` too: the composer trims a final
+ * line break, on purpose. */
+const violated = (a: PairAttempt): string[] => a.attempt?.violations.filter((v) => v !== 'text-loss') ?? [];
+
 /** What a person would have noticed in one attempt, each in a few words; none for an attempt that went as it should. */
 export function noticed(a: PairAttempt): string[] {
   if (a.attempt === null) return a.started ? ['acted, and no outcome was seen: ' + (a.error ?? 'unknown')] : [];
-  const { outcome, rtt, violations } = a.attempt;
-  const other = otherWay(a), elapsed = other === null ? a.attempt.elapsed : { controllable: other };
-  if (other === null && outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '') + (a.refused ? ': ' + a.refused : '')];
-  // Every send of the simulated runs has it too: the composer trims a final line break, on purpose.
-  const wrong: string[] = violations.filter((v) => v !== 'text-loss');
-  for (const [mark, ms] of Object.entries(elapsed)) {
-    const limit = target(journeyOf(a.key), mark, rtt);
+  const times = timesOf(a);
+  if (times === null) return [a.attempt.outcome + (a.route ? ' (' + a.route + ')' : '') + (a.refused ? ': ' + a.refused : '')];
+  const wrong = violated(a);
+  for (const [mark, ms] of Object.entries(times)) {
+    const limit = target(journeyOf(a.key), mark, a.attempt.rtt);
     if (limit !== null && ms > limit + DRIVER_MS) wrong.push(`${mark} ${ms} ms, target ${limit}`);
   }
   return wrong;
@@ -123,7 +133,7 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
   const cells = pairCells(keys).map((cell) => {
     const made = attempts.filter((a) => a.key === cell.key);
     const seen = made.filter((a) => !isVoid(a));
-    const good = seen.flatMap((a) => a.attempt?.outcome === 'ok' ? [a.attempt] : []);
+    const good = seen.flatMap((a) => { const times = timesOf(a); return times && a.attempt ? [{ ...a.attempt, elapsed: times }] : []; });
     const rtt = middle(good.map((a) => a.rtt));
     const reference = simulated?.cells.find((c) => c.key === cell.key);
     const marks = cell.scene.marks.map((name) => {
@@ -135,8 +145,9 @@ export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.inf
       return { name, took, simulated: sim, slower };
     });
     const troubles = seen.map(noticed).filter((words) => words.length > 0);
-    // One bad attempt out of three is this network's jitter until it is seen twice; a journey that failed counts at once.
-    const failed = seen.some((a) => a.attempt?.outcome !== 'ok' && otherWay(a) === null);
+    // One late attempt out of three is this network's jitter until it is seen twice. A journey that failed, or that lost,
+    // doubled or moved something, counts at once.
+    const failed = seen.some((a) => timesOf(a) === null || violated(a).length > 0);
     const verdict = seen.length < ROUNDS ? 'not enough read' as const
       : failed || troubles.length > 1 || marks.some((m) => m.slower) ? 'differs' as const : 'nothing to notice' as const;
     // On the host's own clock, from the request's arrival to its last stage: a slow attempt with a quick host is the link's

@@ -533,7 +533,7 @@ RW8's one real check, for the owner to approve: [the proposal](../../../docs/dop
 plays both on one hosted Mac, for the harness alone. The slot is the one-Mac one with B's daemon
 and producer on the other Mac ([rig](../../../e2e/support/rw/two-macs.ts), [its host](two-macs-host.ts)) and routes that
 add nothing. It makes two to four attempts of a cell and gives no percentile, so its records are its own and join no
-collection.
+collection. An attempt has 8 minutes and none starts with less left; the run exits 4 when that left any out.
 
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
 with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh

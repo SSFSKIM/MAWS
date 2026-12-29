@@ -8,9 +8,10 @@ import { Duplex, PassThrough } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
-import { attemptFile, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
+import { ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
-import { endOf } from './two-macs-run';
+import { runSlots } from './small-run';
+import { endOf, exitAfter } from './two-macs-run';
 
 const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick', cold = 'A/cold-long:macos/relay/quick';
 function made(key: string, ordinal: number, elapsed: Record<string, number>, more: Partial<PairAttempt> & { outcome?: string; rtt?: number; violations?: string[] } = {}): PairAttempt {
@@ -18,6 +19,9 @@ function made(key: string, ordinal: number, elapsed: Record<string, number>, mor
   return { key, ordinal, started: true, quiet: true, route: null, load: { valid: true }, hostLoad: [21], phases: {},
     attempt: { outcome, elapsed, host: { snapshot: 5 }, rtt, violations } as PairAttempt['attempt'], ...rest };
 }
+const direct = 'A/short-drop:macos/direct/quick';
+/** A drop on the direct way that came back over the relay after `ms`, as the baseline records it. */
+const over = (ms: number, ordinal = 0) => made(direct, ordinal, { controllable: 60_000 }, { outcome: 'failed', route: 'carrier switched', phases: { measurementMs: ms } });
 const good = (ordinal: number) => made(send, ordinal, { feedback: 60, receipt: 80, displayed: 90 });
 
 test('two rounds take each of the twenty cells once, in the simulated runs\' order, and the keys only when asked', () => {
@@ -36,7 +40,6 @@ test('an attempt is judged by the owner\'s targets on its own round trip, past w
   expect(noticed(made(send, 0, { feedback: 90, receipt: 90, displayed: 9_000 }, { violations: ['text-loss'] }))).toEqual([]);
   expect(noticed(made(send, 0, { feedback: 90, receipt: 90, displayed: 95 }, { violations: ['duplicate'] }))).toEqual(['duplicate']);
   expect(noticed(made(drop, 0, { controllable: 60_000 }, { outcome: 'failed', route: 'link down' }))).toEqual(['failed (link down)']);
-  const over = (ms: number) => made('A/short-drop:macos/direct/quick', 0, { controllable: 60_000 }, { outcome: 'failed', route: 'carrier switched', phases: { measurementMs: ms } });
   expect(noticed(over(422))).toEqual([]); // back over the relay, which the person does not see
   expect(noticed(over(1300))).toEqual(['controllable 1300 ms, target 1000']);
   expect(noticed({ ...over(422), error: 'the page went' })).toEqual(['failed (carrier switched)']);
@@ -72,6 +75,49 @@ test('the report says which cells differ, from the targets and from the simulate
   const text = reportText(report(opens(400, 900, 910), false));
   expect(text).toContain('1 of 20 cells differ, 19 could not be read, 3 attempts.');
   expect(text).toContain('| A/cold-long:macos/relay/quick | differs | 3 of 3 | 10 | cold 400 900 910 | cold 900 ms, target 310; cold 910 ms, target 310; host took 5 5 5; host load 21 21 21 |');
+});
+
+test('one wrong outcome makes a cell differ, where one late mark does not', () => {
+  const verdict = (attempts: PairAttempt[]) => report(attempts, false).cells.find((c) => c.key === attempts[0]!.key)!.verdict;
+  const wrong = (ordinal: number, violation: string) => made(send, ordinal, { feedback: 60, receipt: 80, displayed: 90 }, { violations: [violation] });
+  for (const violation of ['lost-draft', 'jump', 'duplicate']) expect(verdict([good(0), wrong(1, violation), good(2)])).toBe('differs');
+  expect(verdict([good(0), wrong(1, 'text-loss')])).toBe('nothing to notice');
+  expect(verdict([good(0), made(send, 1, { feedback: 600, receipt: 610, displayed: 620 }), good(2)])).toBe('nothing to notice');
+});
+
+test('a drop that came back over the other way is timed as any other, and says which way it took', () => {
+  const cell = (attempts: PairAttempt[], simulated?: number) => report(attempts, false, simulated === undefined ? undefined : {
+    header: { maws: 'x' }, cells: [{ key: direct, rtt: { p50: 10 }, metrics: { controllable: { p50: simulated } } }],
+  }).cells.find((c) => c.key === direct)!;
+  const back = made(direct, 1, { controllable: 500 });
+  expect(cell([over(700), back], 550)).toMatchObject({ verdict: 'nothing to notice', read: 2, rtt: 10, otherWay: [700], marks: [{ took: [700, 500], slower: false }] });
+  expect(cell([over(700), back], 450)).toMatchObject({ verdict: 'differs', marks: [{ slower: true }] }); // 600 in the middle
+  expect(cell([over(1300), back, over(1400, 2)]).verdict).toBe('differs');
+  expect(reportText(report([over(700), back], false))).toContain('controllable 700 500 | back over the relay in 700 ms');
+  // its time was taken on a busy Mac, so it is no time either
+  const busy = { ...over(700), load: { valid: false } };
+  expect(isVoid(busy)).toBe(true);
+  expect(endOf(busy)).toMatchObject({ fault: false, load: true });
+  expect(cell([busy, back])).toMatchObject({ verdict: 'not enough read', read: 1, otherWay: [] });
+});
+
+test('a run ends with its reason, on a round\'s last attempt too, and goes on past one fault', async () => {
+  const call = async (ends: { fault?: boolean; cleanup?: boolean }[], minutes = 600) => {
+    let now = 0, ran = 0;
+    const outcome = await runSlots(ends.map((_, ordinal) => ({ key: send, ordinal })), {
+      minutes, slot: ATTEMPT_MINUTES, now: () => now, sleep: async (ms) => { now += ms; }, load: () => 0, say: () => {}, clear: async () => ({ ended: [], left: [] }),
+      run: async () => { now += 70_000; return { line: '', fault: false, refused: false, load: false, cleanup: false, ...ends[ran++] }; },
+    });
+    return { exit: exitAfter(outcome), ran };
+  };
+  expect(await call([{}, {}])).toEqual({ exit: null, ran: 2 });
+  expect(await call([{}, { fault: true }])).toEqual({ exit: null, ran: 2 });
+  expect(await call([{ fault: true }, { fault: true }])).toEqual({ exit: 1, ran: 2 });
+  expect(await call([{}, { cleanup: true }])).toEqual({ exit: 1, ran: 2 });
+  expect(exitAfter({ exit: 3, stop: 'the Mac stayed loaded' })).toBe(3);
+  // of the 57 minutes the script gives it, 49 for starting: the whole of the owner's run where an attempt takes 70 s
+  expect(await call(Array.from({ length: 40 }, () => ({})), 57)).toEqual({ exit: null, ran: 40 });
+  expect(await call([{}, {}, {}], ATTEMPT_MINUTES + 2)).toEqual({ exit: 4, ran: 2 });
 });
 
 test('attempts are read back from their directory, and a dead one ends the run as the harness\'s fault', () => {
