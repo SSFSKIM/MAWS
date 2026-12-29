@@ -264,6 +264,38 @@ test('RW8: the journey', async () => {
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
           s.is('and once on screen', await inConversation(stage.words(one, text).slice(0, 60)).last().isVisible(), true);
         });
+        // a terminal session shows Stop only once its turn runs: it has no such moment
+        if (lane === 'app') await step('Stop in the first frame that offers it, right after Send', lane, async (s) => {
+          const text = 'rw work'; // a turn that runs until it is stopped
+          const stops = stage.reached(one, 'stop');
+          await expect(primary(stage.page)).toHaveAttribute('data-submit-state', 'send');
+          await message(stage.page).click();
+          await stage.page.keyboard.insertText(text);
+          const had = stage.entered(one, text);
+          const pressed = primary(stage.page).evaluate((first) => new Promise<number>((done) => {
+            const from = performance.now();
+            const region = first.closest('[data-region="main"]')!;
+            const look = () => {
+              const button = Array.from(region.querySelectorAll<HTMLElement>('[data-submit-state="stop"]')).find((b) => b.offsetParent !== null && b.innerText.trim() === 'Stop');
+              if (button === undefined) return void requestAnimationFrame(look);
+              button.click();
+              done(Math.round(performance.now() - from));
+            };
+            look();
+          }));
+          s.did();
+          await stage.page.keyboard.press('Enter');
+          s.note('pressed after ms', await pressed);
+          await expect.poll(() => stage.reached(one, 'stop') - stops, { timeout: 10_000, intervals: [50], message: 'the Stop at B’s engine' }).toBe(1);
+          s.note('B stopped after ms', s.since());
+          await stage.atRest(one);
+          await sleep(2_000);
+          await expect(primary(stage.page)).toHaveAttribute('data-submit-state', 'send');
+          s.is('in B’s conversation', stage.entered(one, text) - had, 1);
+          s.is('Stops that reached B’s engine', stage.reached(one, 'stop') - stops, 1);
+          s.is('B’s turn runs', await stage.running(one), false);
+          await current(one);
+        });
         await step('Stop, and the link is lost before B’s answer comes', lane, async (s) => {
           await stage.work(one);
           await expect(primary(stage.page)).toHaveText('Stop');
