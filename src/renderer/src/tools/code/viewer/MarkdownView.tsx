@@ -9,8 +9,7 @@
 // artifact's view, and a tab with no session, follow nothing.
 import { useLayoutEffect, useRef } from 'react';
 import { Markdown } from '../../../transcript';
-import { isAddress, machineOf } from '@shared/machine/address';
-import { ipc } from '../../../ipc/client';
+import { placeOf } from '../../../ipc/place';
 import { TranscriptActionsProvider, useActions } from '../../../transcript/view/context';
 import { openFile } from '../open-file';
 import { dirname } from '../files/tree';
@@ -21,7 +20,7 @@ export function MarkdownView({ entry, artifactView = false }: { entry: ViewerEnt
   const { tabId } = entry;
   const openTab = useActions().openArtifactTab;
   const from = !artifactView && entry.appSessionId !== null ? { from: { file: entry.path } } : {}; // U6b-4c
-  const source = entry.artifact ? entry.artifact.machine : entry.appSessionId !== null && isAddress(entry.appSessionId) ? machineOf(entry.appSessionId) : ipc.localMachine;
+  const source = entry.artifact ? entry.artifact.machine : placeOf(entry.appSessionId).machine;
   useLayoutEffect(() => {
     const el = scroller.current!;
     const saved = viewState(tabId);

@@ -20,9 +20,9 @@ import { commentOnCursorLine } from '../anchor/anchor'; // E11
 import { connectOpenFile } from '../files/open-chosen'; // UX wave U6e: File › Open File… (⌘O)
 import { connectGoToFile } from '../files/finder'; // UX wave U6b-3b: Go › Go to file (⌘P)
 import { documentOf, fileKey, heldFiles, shownElsewhere, type SideFilesViewer } from '../files/tabs';
-import { keyOfDocument } from '../files/documents';
+import { keyOfDocument, showWaiting } from '../files/documents';
 import { registerRemovalAsk, type RemovalAnswer } from '../../../shell/removal';
-import { sessionOfSpace, shownKey, sideInView } from '../../../stores/spaces';
+import { HOME, sessionOfSpace, shownKey, sideInView } from '../../../stores/spaces';
 import { useViewer } from '../viewer/viewer-store';
 import { askClose } from './EditorDialogs';
 
@@ -66,11 +66,12 @@ export async function closeGuardOf(key: string, site: CloseSite = mainTabSite(ke
 }
 
 // Another tab that shows the file, in this space or another, keeps the same document: this one closes unasked.
-function guardFileClose(ref: TabRef): Promise<boolean> {
-  if (ref.kind !== 'file') return Promise.resolve(true);
+async function guardFileClose(ref: TabRef): Promise<boolean> {
+  if (ref.kind !== 'file') return true;
   const space = shownKey(useLayout.getState());
   const key = documentOf(sessionOfSpace(space), ref.id);
-  return shownElsewhere(key, { space, tabId: ref.id }) ? Promise.resolve(true) : closeGuardOf(key, mainTabSite(ref.id));
+  if (!shownElsewhere(key, { space, tabId: ref.id }) && !(await closeGuardOf(key, mainTabSite(ref.id)))) return false;
+  return space !== HOME || !showWaiting(ref.id); // another session's text of the path is still to be settled: the tab shows it
 }
 
 // R4: the file whose viewer holds the keyboard (a file beside the chat while its tab is visible, registered by its body;

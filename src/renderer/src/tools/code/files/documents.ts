@@ -5,7 +5,10 @@
 // checkout). A chat keeps the document it showed, and with it the unsaved text, whoever showed the path since.
 //
 // What a tab, the keyboard and the layout name is the key. What the viewer, a save and the close question name is the
-// document. A document's id is the key, or for a second one the key behind `@<chat>|`.
+// document. The home space keeps the unsaved text of sessions that are gone, and has one tab of a path: a second text of it
+// waits behind the first and is shown once that one is saved or let go (`waiting`).
+//
+// A document's id is the key, or for a second one the key behind `@<chat>|`.
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 
@@ -37,6 +40,8 @@ export function showDocument(chat: Chat, id: string): void {
   const place = at(chat, keyOfDocument(id));
   if (useDocuments.getState().shown.get(place) !== id) write((next) => next.set(place, id));
 }
+/** What the home space's tab of the file shows, if it showed one. */
+export const shownAtHome = (key: string): string | undefined => useDocuments.getState().shown.get(at(null, key));
 /** Two documents were one file: whoever showed `from` shows `to`. */
 export const joinDocuments = (from: string, to: string): void => write((next) => [...next].forEach(([place, id]) => id === from && next.set(place, to)));
 /** A chat goes on under another id: it keeps its documents. */
@@ -58,4 +63,25 @@ export function keepDocuments(held: Iterable<{ chat: Chat; key: string }>, drawn
   const gone = [...shown].filter(([place, id]) => !open.has(place) && !drawn(id)).map(([place]) => place);
   if (gone.length > 0) write((next) => gone.forEach((place) => next.delete(place)));
 }
-export const forgetDocuments = (): void => useDocuments.setState({ shown: new Map() });
+
+const behind = new Map<string, string[]>(); // by key: the home space's documents its one tab doesn't show yet
+/** A document whose session is gone goes to the home space: `front`, the unsaved one its tab shows, keeps the tab. */
+export function bringHome(id: string, front: boolean): void {
+  const key = keyOfDocument(id);
+  if (front) behind.set(key, [...(behind.get(key) ?? []), id]);
+  else showDocument(null, id);
+}
+/** The home space's tab of the file shows the next text that waits; false when none does. */
+export function showWaiting(key: string): boolean {
+  const [next, ...rest] = behind.get(key) ?? [];
+  if (next === undefined) return false;
+  if (rest.length > 0) behind.set(key, rest);
+  else behind.delete(key);
+  showDocument(null, next);
+  return true;
+}
+export const waiting = (): string[] => [...behind.values()].flat();
+export function forgetDocuments(): void {
+  behind.clear();
+  useDocuments.setState({ shown: new Map() });
+}

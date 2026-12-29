@@ -106,7 +106,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { openedThere, outsideUnavailable, ownersOnly, takesRemoteRoute } from '../files/elsewhere'; // UX wave U6f
 import { useFiles, type WatchHold } from '../files/store';
-import { chooseDocuments, documentOf as documentFor, forgetDocuments, joinDocuments, keepDocuments, keyOfDocument, ownDocument, showDocument, useDocuments } from '../files/documents';
+import { bringHome, chooseDocuments, documentOf as documentFor, forgetDocuments, joinDocuments, keepDocuments, keyOfDocument, ownDocument, showDocument, shownAtHome, useDocuments, waiting } from '../files/documents';
 import { changingHolders, heldFiles, machineOfFileKey } from '../files/tabs';
 import { sessionOfSpace } from '../../../stores/spaces';
 import { dirname, sameFile } from '../files/tree';
@@ -686,7 +686,7 @@ export function createViewerStore(client: MawsBridge) {
       const layout = useLayout.getState();
       const held = heldFiles(layout);
       keepDocuments(held.map(({ space, file }) => ({ chat: sessionOfSpace(space), key: file })), (id) => (mounted.get(id) ?? 0) > 0);
-      const open = new Set(held.map((file) => file.key));
+      const open = new Set([...held.map((file) => file.key), ...waiting()]);
       for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId)) remove(tabId);
       for (const tabId of views.keys()) if (!get().entries.has(tabId)) views.delete(tabId);
       const idle = [...get().entries.values()]
@@ -1635,7 +1635,11 @@ export function createViewerStore(client: MawsBridge) {
         for (const map of [holds, readsAfter, givenBack, stale, owed]) map.delete(tabId);
         rewatched.delete(tabId);
         supersede(tabId);
-        if (to === null) showDocument(null, tabId); // RW9 F3: its tab in the home space shows this document
+        // RW9 F3: its tab in the home space shows this document, or keeps the unsaved one it shows
+        if (to === null) {
+          const front = get().entries.get(shownAtHome(keyOfDocument(tabId)) ?? '');
+          bringHome(tabId, front !== undefined && front.tabId !== tabId && !clean(front));
+        }
         const standing = { agent: false, retrying: false, loadingMore: false };
         if (to !== null) {
           givenBack.set(tabId, NO_WATCH); // its folder is watched and the file read as it is next shown

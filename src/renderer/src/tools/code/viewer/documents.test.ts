@@ -8,6 +8,7 @@ import { FILES_MOVED } from '@shared/ipc/schema/files';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
+import { requestCloseTab } from '../../../keymap/actions-runtime';
 import { folderNotice } from '../../../sessions/folder-words';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
 import { useLayout } from '../../../stores/layout';
@@ -21,7 +22,8 @@ import { EDITOR_COPY } from '../copy';
 import { documentOf, handOverDocuments } from '../files/documents';
 import { useFiles } from '../files/store';
 import { connectSideFiles, fileKey, inOneChange, shownElsewhere } from '../files/tabs';
-import { sideFilesViewer } from '../editor/register';
+import { registerEditor, sideFilesViewer } from '../editor/register';
+import { useEditorDialog } from '../editor/EditorDialogs';
 import { anotherFolder, useViewer, viewState } from './viewer-store';
 
 const S1 = addressOf(OTHER_MACHINE, 's1') as AppSessionId;
@@ -357,5 +359,20 @@ describe('unsaved text and the chat it was typed beside', () => {
     expect(heldTabs(useLayout.getState()).filter(({ space }) => space === HOME).map(({ tab }) => tab.id)).toEqual([KEY]);
     expect(entry(null)).toMatchObject({ appSessionId: null, dirty: true });
     expect([textOf(null), textOf(A)]).toEqual(['in the second\n', 'in the first folder\n']);
+
+    // a second text of the path waits behind the first, and is shown once that one is let go
+    act(() => useLayout.getState().dropSession(A));
+    act(() => useViewer.getState().prune());
+    expect(textOf(null)).toBe('in the second\n');
+    offs.push(registerEditor());
+    act(() => useLayout.getState().goTo(null));
+    const close = act(async () => requestCloseTab(KEY));
+    await waitFor(() => expect(useEditorDialog.getState().open).not.toBeNull());
+    const { open } = useEditorDialog.getState();
+    act(() => open?.kind === 'close' && open.answer('discard'));
+    await close;
+    await waitFor(() => expect(textOf(null)).toBe('in the first folder\n'));
+    expect(entry(null)).toMatchObject({ dirty: true });
+    expect(heldTabs(useLayout.getState()).filter(({ space }) => space === HOME).map(({ tab }) => tab.id)).toEqual([KEY]);
   });
 });
