@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The app Mac's half of RW8's check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md).
 # scripts/rw-two-macs.sh puts it here with the built tree and starts it in this Mac's queue:
-#   mini-run --name "<session>: two-Mac check" --limit <min> --alone -- /bin/bash rw-two-macs-mini.sh <root> <min> [--keys]
+#   mini-run --name "<session>: two-Mac check" --limit <min> --alone -- /bin/bash rw-two-macs-mini.sh <root> <min>
 # When its turn comes it says so (<root>/turn) and waits for the other Mac (<root>/go) before anything runs. Everything
 # it writes is under <root>, or in a /tmp directory whose name is in <root>/running until it is gone.
 set -euo pipefail

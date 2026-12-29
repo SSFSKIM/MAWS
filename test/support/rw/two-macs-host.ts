@@ -57,7 +57,7 @@ const boot = z.strictObject({ key: z.string(), ordinal: z.int().nonnegative(), c
 async function start(config: HostFile, payload: unknown, add: Add, python: string) {
   const { run, tree, sminos } = config;
   const { key, ordinal, collection } = boot.parse(payload);
-  const cell = pairCells(true).find((c) => c.key === key);
+  const cell = pairCells().find((c) => c.key === key);
   check(cell && ordinal < cell.count && collection === run.collection);
   const barrier = collection + ':' + key + '#' + ordinal;
 

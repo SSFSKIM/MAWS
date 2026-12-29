@@ -15,7 +15,7 @@ test('two-Mac attempt', async () => {
   const { RW_PAIR, RW_OUTPUT, RW_KEY, RW_ORDINAL } = process.env;
   const run = runFile.parse(JSON.parse(readFileSync(RW_PAIR!, 'utf8')));
   const ordinal = Number(RW_ORDINAL);
-  const found = pairCells(true).find((c) => c.key === RW_KEY);
+  const found = pairCells().find((c) => c.key === RW_KEY);
   if (!found || !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= found.count) throw new Error('not an attempt of this check');
   const cell = { ...found, unshaped: true as const };
   const file = attemptFile(RW_OUTPUT!, cell.key, ordinal);

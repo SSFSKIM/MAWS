@@ -24,13 +24,13 @@ const direct = 'A/short-drop:macos/direct/quick';
 const over = (ms: number, ordinal = 0) => made(direct, ordinal, { controllable: 60_000 }, { outcome: 'failed', route: 'carrier switched', phases: { measurementMs: ms } });
 const good = (ordinal: number) => made(send, ordinal, { feedback: 60, receipt: 80, displayed: 90 });
 
-test('two rounds take each of the twenty cells once, in the simulated runs\' order, and the keys only when asked', () => {
-  const first = round(0, false);
+test('two rounds take each of the twenty cells once, in the simulated runs\' order', () => {
+  const first = round(0);
   expect(first).toHaveLength(20);
-  expect(new Set(first.map((w) => w.key))).toEqual(new Set(pairCells(false).map((c) => c.key)));
+  expect(new Set(first.map((w) => w.key))).toEqual(new Set(pairCells().map((c) => c.key)));
   expect(new Set(first.map((w) => w.key.split('/')[1]!.split(':')[0]))).toEqual(new Set(['cold-long', 'switch', 'send', 'stop', 'short-drop']));
-  expect(round(1, true).slice(20).map((w) => w.key)).toEqual(['A/terminal:macos/direct/quick', 'A/terminal:macos/relay/quick',
-    'A/terminal-bulk:macos/direct/quick', 'A/terminal-bulk:macos/relay/quick']);
+  expect(round(3)).toHaveLength(20); // a short run takes its cells from each of four rounds
+  expect(pairCells('A/cold-long').map((c) => c.key)).toEqual(['A/cold-long:macos/direct/quick', 'A/cold-long:macos/relay/quick']);
 });
 
 test('an attempt is judged by the owner\'s targets on its own round trip, past what the driver adds', () => {
@@ -47,7 +47,7 @@ test('an attempt is judged by the owner\'s targets on its own round trip, past w
 });
 
 test('a third attempt is made only where the first two leave a question, and never more than four', () => {
-  const of = (...attempts: PairAttempt[]) => owed(attempts, false).find((w) => w.key === attempts[0]!.key);
+  const of = (...attempts: PairAttempt[]) => owed(attempts).find((w) => w.key === attempts[0]!.key);
   const slow = (ordinal: number) => made(send, ordinal, { feedback: 600, receipt: 610, displayed: 620 });
   const busy = (ordinal: number): PairAttempt => ({ ...good(ordinal), load: { valid: false } });
   expect(of(good(0))).toEqual({ key: send, ordinal: 1 });
@@ -61,7 +61,7 @@ test('a third attempt is made only where the first two leave a question, and nev
 });
 
 test('the report says which cells differ, from the targets and from the simulated runs', () => {
-  const verdict = (attempts: PairAttempt[], simulated?: number) => report(attempts, false, simulated === undefined ? undefined : {
+  const verdict = (attempts: PairAttempt[], simulated?: number) => report(attempts, undefined, simulated === undefined ? undefined : {
     header: { maws: 'x' }, cells: [{ key: cold, rtt: { p50: 45 }, metrics: { cold: { p50: simulated } } }],
   }).cells.find((c) => c.key === attempts[0]!.key)!.verdict;
   const opens = (...ms: number[]) => ms.map((cold_, i) => made(cold, i, { cold: cold_ }));
@@ -72,13 +72,13 @@ test('the report says which cells differ, from the targets and from the simulate
   expect(verdict(opens(400, 900, 410))).toBe('nothing to notice'); // once in three, this network's jitter
   expect(verdict(opens(400, 900, 910))).toBe('differs');
   expect(verdict([...opens(400, 420), made(cold, 2, { cold: 60_000 }, { outcome: 'timeout' })])).toBe('differs');
-  const text = reportText(report(opens(400, 900, 910), false));
+  const text = reportText(report(opens(400, 900, 910)));
   expect(text).toContain('1 of 20 cells differ, 19 could not be read, 3 attempts.');
   expect(text).toContain('| A/cold-long:macos/relay/quick | differs | 3 of 3 | 10 | cold 400 900 910 | cold 900 ms, target 310; cold 910 ms, target 310; host took 5 5 5; host load 21 21 21 |');
 });
 
 test('one wrong outcome makes a cell differ, where one late mark does not', () => {
-  const verdict = (attempts: PairAttempt[]) => report(attempts, false).cells.find((c) => c.key === attempts[0]!.key)!.verdict;
+  const verdict = (attempts: PairAttempt[]) => report(attempts).cells.find((c) => c.key === attempts[0]!.key)!.verdict;
   const wrong = (ordinal: number, violation: string) => made(send, ordinal, { feedback: 60, receipt: 80, displayed: 90 }, { violations: [violation] });
   for (const violation of ['lost-draft', 'jump', 'duplicate']) expect(verdict([good(0), wrong(1, violation), good(2)])).toBe('differs');
   expect(verdict([good(0), wrong(1, 'text-loss')])).toBe('nothing to notice');
@@ -86,14 +86,14 @@ test('one wrong outcome makes a cell differ, where one late mark does not', () =
 });
 
 test('a drop that came back over the other way is timed as any other, and says which way it took', () => {
-  const cell = (attempts: PairAttempt[], simulated?: number) => report(attempts, false, simulated === undefined ? undefined : {
+  const cell = (attempts: PairAttempt[], simulated?: number) => report(attempts, undefined, simulated === undefined ? undefined : {
     header: { maws: 'x' }, cells: [{ key: direct, rtt: { p50: 10 }, metrics: { controllable: { p50: simulated } } }],
   }).cells.find((c) => c.key === direct)!;
   const back = made(direct, 1, { controllable: 500 });
   expect(cell([over(700), back], 550)).toMatchObject({ verdict: 'nothing to notice', read: 2, rtt: 10, otherWay: [700], marks: [{ took: [700, 500], slower: false }] });
   expect(cell([over(700), back], 450)).toMatchObject({ verdict: 'differs', marks: [{ slower: true }] }); // 600 in the middle
   expect(cell([over(1300), back, over(1400, 2)]).verdict).toBe('differs');
-  expect(reportText(report([over(700), back], false))).toContain('controllable 700 500 | back over the relay in 700 ms');
+  expect(reportText(report([over(700), back]))).toContain('controllable 700 500 | back over the relay in 700 ms');
   // its time was taken on a busy Mac, so it is no time either
   const busy = { ...over(700), load: { valid: false } };
   expect(isVoid(busy)).toBe(true);
@@ -125,7 +125,7 @@ test('attempts are read back from their directory, and a dead one ends the run a
   try {
     writeFileSync(attemptFile(dir, send, 0), JSON.stringify(good(0)));
     writeFileSync(attemptFile(dir, send, 1), JSON.stringify({ ...good(1), attempt: null, started: false }));
-    expect(readAttempts(dir, false).map((a) => a.ordinal)).toEqual([0, 1]);
+    expect(readAttempts(dir).map((a) => a.ordinal)).toEqual([0, 1]);
   } finally { rmSync(dir, { recursive: true }); }
   expect(endOf(null)).toMatchObject({ fault: true, refused: true });
   expect(endOf({ ...good(0), attempt: null, started: false, load: null })).toMatchObject({ fault: true, refused: false, load: false });

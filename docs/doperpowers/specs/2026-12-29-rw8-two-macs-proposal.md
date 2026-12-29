@@ -1,6 +1,6 @@
 # One real check between two Macs
 
-> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** approved by the owner on 29 December 2026 ("Yes, run it with the test hub on the mini."), rehearsed whole on one hosted Mac, not yet run on the owner's two.
+> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** approved by the owner on 29 December 2026 ("Yes, run it with the test hub on the mini."), run on the owner's two Macs on 30 December: every journey once and right, one of them slow. The numbers are in [RW8's report](../ledgers/2026-12-29-rw8-integrated-proof.md), "Between two real Macs".
 
 ## For the owner
 
@@ -49,7 +49,9 @@ The first costs far more, and what it adds is a wait nobody here can change: Clo
 5. **Report.** Each time is held against the owner's target, plus 200 ms for the driver's own delay, and against the simulated run's median (`--simulated`, the report of RW8's one-Mac run). A cell *differs* when an attempt failed or lost, doubled or moved something, when two attempts miss a target, or when the median is more than 100 ms slower than simulated.
 6. **Undo,** always. `scripts/rw-two-macs.sh undo` does it alone from the records, if this MacBook crashed meanwhile.
 
-**The keys beside a large transfer** (RW7's request) can ride along with `--keys`: a terminal's key alone, and beside an upload, a diff and a forwarded port at once, on both routes. That is 8 attempts and about 8 minutes more. It is one key an attempt, not RW7's table: that harness was on throwaway branches, and 24 keys for each of seven loads would be a check of its own. I would take the short one. On a fast network the transfer may be over before the key is pressed; such an attempt counts as a fault, and two in a row end the run, so the keys come last in each round.
+**Typing beside a large transfer** (RW7's request) was tried as an extra and is taken out: the terminal opened on the other Mac, but this check's own look at it there never found it, so nothing was timed. RW7 measured it on one Mac.
+
+**A short run of chosen cells:** `--only 'A/cold-long'` makes four attempts of each cell the pattern names, about ten minutes for two.
 
 ## What it touches
 
@@ -106,7 +108,13 @@ If nothing differs, RW9 to RW11 can start on the simulated numbers.
 | An app session's Stop was pressed between the message's going and its turn's beginning, where another machine refuses it | The shared rig's | The driver waits for a turn that shows, and a refused act now ends the attempt at once with the reason |
 | The first attempt can stay on the relay while the hub is still starting | The app's rule: the way that answered first stays | Void, and made again by the run itself |
 
-## What only a run will show
+## What the runs met
+
+**The first start, 29 December, measured nothing.** This MacBook's tree had been installed without its packages' own install scripts, so the copy had no Electron. It ended after two attempts and undid itself in 8 s. The plan now refuses such a tree, and Electron is started once on the mini before the job lines up.
+
+**The second, 30 December, 16:11 to 16:36 UTC,** made one whole round of twenty attempts and stopped in the typing extra, where two faults in a row end a run. So the second round is missing. Everything it had started was gone from both Macs within 15 s, looked at by hand too.
+
+## What only a run would show, as written before
 
 | Not yet seen | If it goes wrong |
 |---|---|

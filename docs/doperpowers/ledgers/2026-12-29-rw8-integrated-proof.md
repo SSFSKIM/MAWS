@@ -21,7 +21,7 @@ RW4 to RW7 were each proved alone. Here they are played together, as a person wo
 | "Nothing needs you right now." while a machine hadn't said anything | Silence was drawn as an all-clear. The Attention view now names who hasn't reported | #1350 |
 | A message left waiting for an away Mac went by itself after a restart of this app, with nothing on screen to say so or stop it | Its line was drawn only above a composer, and there was none | #1352 |
 | A session opened just as the other Mac's MAWS restarted, or its link was lost, named no folder and no branch until it was opened anew | The window asked for them once; a Mac that just started refuses until it can tell whose its sessions are, and nothing asked again | #1368 |
-| The Files of a session said "B is not reachable" for good, though B was back a moment later | The same refusal. #1368 was the third reader to learn to ask again, and every new one would have had to. Now the machine that just started holds a read or a subscription until it can tell, up to 5 s | the hold at the gate, after #1369 |
+| The Files of a session said "B is not reachable" for good, though B was back a moment later | The same refusal. #1368 was the third reader to learn to ask again, and every new one would have had to. Now the machine that just started holds a read or a subscription until it can tell, up to 5 s | #1370 |
 | What was typed right after Send was lost, a Korean syllable too | The box took no key until the message was taken. It now empties at the press and takes them at once | #1366 |
 | Send showed nothing for up to 0.28 s | RW6 waits for the machine's word before it changes anything. The words are now muted in the frame of the press | #1355 |
 | (no one: a test) `e2e:remote-latency-check` was red on master since RW5 | It listened for something that no longer happens | #1349 |
@@ -61,7 +61,7 @@ So the relay was measured again, with a record of every window the pacing sent (
 
 | Target (95th percentile) | Result |
 |---|---|
-| A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68, and what makes the slow ones slow wasn't looked into |
+| A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68. On a calmer Mac it was met; see "Why two targets are missed" |
 | An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct; over the relay the median is 337 and the second worst of 24 is 490, over by 135 |
 | An unopened session's request seen in a round trip + 250 ms (about 305) | Met in the journey: 268 ms. One sight of it in a play, not a percentile |
 | After a wake, who needs you within 2 s of the link's return | Met in the journey for a lost link: 899 ms. A Mac's real sleep wasn't tried here |
@@ -70,6 +70,46 @@ So the relay was measured again, with a record of every window the pacing sent (
 | Current and controllable 1 s after a short drop | Met in all four (474 to 770) |
 | Typing, editing, previews under a transfer | Not measured here. RW7 measured its own part |
 | Ten times less avoidable delay on the slow paths | Not reached. Short drop: 3 to 4 times. An app session's cold open: 4.5 times |
+
+## Between two real Macs
+
+On 30 December 2026 the same journeys were played between the owner's two Macs: the app and a test hub on the mini, the sessions' host on the MacBook at its ordinary load (3 to 8), both on the home Wi-Fi. Commit `2c40c30d52`. **Each was played once,** since the run ended before its second round. So these are single sights, not percentiles, and nothing here says how often.
+
+**All twenty did what was asked.** Nothing was lost, doubled or done to the wrong session. The round trip was 8 to 19 ms, with single ones of 34, 86 and 92.
+
+The test says a time up to 200 ms after the frame that shows it. A miss by less than that isn't shown to be the app's.
+
+| Milliseconds | Target | Terminal, direct | Terminal, relay | App, direct | App, relay | |
+|---|---|---|---|---|---|---|
+| Open cold, long | round trip + 300, about 310 | 465 | **924** | 316 | 336 | App: met or within a few ms. Terminal over the relay: missed |
+| Switch back, readable | 100 | 147 | 110 | 103 | 70 | Within the test's own lag |
+| Switch back, current again | none was set | 217 | 180 | 273 | **473** | On hosted Macs 98 to 195 in the middle and at most 252 at the 95th percentile, so the last is slow |
+| Send, first sign | 100 | 196 | 82 | 189 | 122 | Within the test's own lag |
+| Send, the machine's receipt | round trip + 100 | 230 | 121 | 223 | 153 | Within it; the other Mac itself took 1 to 8 |
+| Stop, first sign | 100 | 89 | 84 | 82 | 89 | Met |
+| Stop, the machine's receipt | round trip + 100 | 145 | 170 | 150 | 206 | Within it |
+| Short drop, current and controllable | 1,000 | 270 | 386 | 258 | 491 | Met |
+
+**What stands out most is a long terminal session's first opening over the relay, 924 ms.** The MacBook had its answer ready after 259 ms, most of it reading the session, and the direct opening with the same reading took 465. So about 450 ms are the way or the window's. One sight can't tell a swing of the Wi-Fi from a rule of ours. On hosted Macs the same opening took 337 in the middle and 508 at the 95th percentile.
+
+**The other slow one is an app session's return over the relay: readable after 70 ms, current after 473.** The MacBook answered within 1 ms, so here too the time went to the way or the window. A person sees the text at once and what is new in it half a second later. Again one sight.
+
+**Where those two times went can't be told from this run.** It kept the MacBook's own stages and the totals, nothing between.
+
+**Typing in a remote terminal wasn't timed.** The terminal opened on the MacBook and showed its prompt; the test's own look at it there never found it. RW7 measured typing on one Mac.
+
+## Why two targets are missed
+
+Looked at on master `d355abd646`, with a record of each frame and a processor profile of each attempt ([run 52492952768](https://github.com/SSFSKIM/MAWS/actions/runs/52492952768), [run 52499355515](https://github.com/SSFSKIM/MAWS/actions/runs/52499355515)). Nothing was changed.
+
+**Returning to a session.** All of it is the window's own drawing; nothing is asked of the other Mac first. A slow return does the same work as a usual one, only slower (69 against 48 ms under the profile), and no function stands out. The slow ones came in one round, a hosted Mac's first minutes: 126 ms at the 95th percentile there, 67 to 72 in the four other rounds, on either route. Over both runs it was 113 (72 returns) and 72 (48). So this is the shared hosted Mac and not something to mend; the two-Mac check says how it is on a real one.
+
+**An app session's first opening over the relay.** Median 334 and 281 ms, 95th percentile 478 and 554. Two parts of about the same size:
+
+- *Until this Mac has the text:* about 180 ms, of which 60 to 75 are the other Mac's reading and one round trip is 55. In the slow ones the other Mac took 145 to 190.
+- *Drawing it:* about 140 ms of the window's own work, first the pane, then the conversation in a second pass. In the slowest this takes two to three times as long, again spread over everything.
+
+Here too, two machines share one processor of three cores. A mend would be to draw pane and conversation in one pass when the text is already there, which could save perhaps 30 to 60 ms of each opening. It changes how a pane is put together, so it is work of its own and not a small mend.
 
 ## The journey
 
@@ -131,4 +171,3 @@ The groups that RW4 to RW7 touch were run on master as merged, on hosted Macs. A
 - **A connection that found the relay first stays there** though the direct route works (14 of 80 after a short drop). It was made so, and those attempts met the target too.
 - **After a kill, the place it brings a person back to can be up to a minute old**, since the copy is written once a minute.
 - **The other machine takes a message 15 to 20 ms later than before.** It first writes down that it has it, which is what makes a lost answer safe.
-- **The slowest twentieth of returns to a session is 114 to 134 ms**, over the target of 100. What makes those slow wasn't looked into.

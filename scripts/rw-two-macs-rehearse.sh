@@ -116,7 +116,7 @@ probe=$!
 (while sleep 15; do keep whole || true; done) 2>/dev/null &
 keeper=$!
 status=0
-scripts/rw-two-macs.sh run --approved-by-owner 2>&1 | tee "$out/whole.log" || status=$?
+scripts/rw-two-macs.sh run --approved-by-owner ${RW_REHEARSAL_CELLS:+--only "$RW_REHEARSAL_CELLS"} 2>&1 | tee "$out/whole.log" || status=$?
 kill "$keeper" "$probe" 2>/dev/null || true
 expect "it ended well" test "$status" = 0
 # Times are not judged: a loaded hosted Mac misses targets, and that is no fault of the harness
@@ -134,7 +134,7 @@ expect "nothing is left of it" nothing_left
 cp -R "$home/results" "$out/" 2>/dev/null || true
 
 echo "== a run killed in the middle of an attempt, then undo alone"
-scripts/rw-two-macs.sh run --approved-by-owner >"$out/killed.log" 2>&1 &
+scripts/rw-two-macs.sh run --approved-by-owner ${RW_REHEARSAL_CELLS:+--only "$RW_REHEARSAL_CELLS"} >"$out/killed.log" 2>&1 &
 run=$!
 for _ in $(seq 120); do
   [[ -z $(sed -n '/^\/tmp\/rw2-/p' "$home"/rw[0-9a-f]*/running 2>/dev/null) ]] || break # the host has a producer: an attempt is on

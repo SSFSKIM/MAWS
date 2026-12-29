@@ -4,10 +4,10 @@
 # sessions' host.
 #
 #   scripts/rw-two-macs.sh [plan]                         says what it would do and checks what it needs; changes nothing
-#   scripts/rw-two-macs.sh run --approved-by-owner [--keys] [--simulated <small-report.json>] [--wait-hours <n>]
+#   scripts/rw-two-macs.sh run --approved-by-owner [--only <cells>] [--simulated <small-report.json>] [--wait-hours <n>]
 #   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
 #
-# --keys adds four cells to the twenty: a remote terminal's key alone and beside large transfers (RW7's report).
+# --only makes a short run of the cells a pattern names, four attempts each ('A/cold-long', a terminal session's opening).
 # A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results;
 # the mini's part of it is removed there only once it is here whole.
 # `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
@@ -61,6 +61,8 @@ want() { # want <what> <command...>: one line, and a problem when the command fa
 at_least() { [[ ${1:-0} -ge $2 ]]; }
 is_free() { [[ -z $(listening "$1") ]]; }
 is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
+# What the install's own scripts bring, which an install without them leaves out unsaid
+has_programs() { [[ -f $1/node_modules/electron/path.txt && -x $1/node_modules/electron/dist/$(<"$1/node_modules/electron/path.txt") && -x $1/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ]]; }
 firewall_lets_in() {
   local entry
   entry=$("$firewall" --listapps | grep -F -A1 " $node ") || true
@@ -110,6 +112,7 @@ TEXT
   want "a clean checkout" is_clean
   want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
+  want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
   want "the pin of the terminal producer" test -n "$pin"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
   want "Node for the host, one the firewall already lets in" firewall_lets_in
@@ -301,11 +304,11 @@ finish() {
 }
 
 run() {
-  local approved='' simulated='' hours=16 keys=()
+  local approved='' simulated='' hours=16 only=''
   while (($#)); do
     case $1 in
       --approved-by-owner) approved=yes ;;
-      --keys) keys=(--keys) ;;
+      --only) only=$2; shift ;;
       --simulated) simulated=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2"); shift ;;
       --wait-hours) hours=$2; shift ;;
       *) echo "unknown: $1" >&2; exit 2 ;;
@@ -315,6 +318,8 @@ run() {
   [[ $approved == yes ]] || { echo "This starts programs on two Macs. It needs the owner's approval, given as --approved-by-owner." >&2; exit 2; }
   [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
+  [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
+  [[ -z $only || -n ${RW_REHEARSAL:-} ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
@@ -337,7 +342,7 @@ run() {
   mkdir "$root/far"
   for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
     printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
-      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
+      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
   done
 
   say "the terminal producer and a one-commit copy of the checkout"
@@ -366,9 +371,12 @@ REMOTE
   )
   [[ -n $ours && $ours == "$theirs" ]] || { say "the build on the mini is not this one"; exit 1; }
   say "the same build on both: ${ours:0:12}"
+  on_mini "$far_root" <<'REMOTE' || { say "Electron does not start on the mini"; exit 1; }
+cd "$1/tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat electron/path.txt)" -e '' && [ -x node-pty/prebuilds/darwin-arm64/spawn-helper ]
+REMOTE
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
-  on_mini "$far_root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
+  on_mini "$far_root" "$label" "$limit" <<'REMOTE'
 set -eu
 root=$1 label=$2 limit=$3
 shift 3
@@ -450,7 +458,7 @@ REMOTE
   [[ $state != done* ]] || record results=copied # else its job may still be writing
   [[ -d $root/result/evidence ]] || { say "the mini made no attempt"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
   (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-    test/support/rw/two-macs-run.ts report "$root/result" ${keys[@]+"${keys[@]}"} ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
+    test/support/rw/two-macs-run.ts report "$root/result" ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
   [[ $state == 'done 0' ]] || exit 1
 }
 
