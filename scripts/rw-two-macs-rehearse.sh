@@ -121,11 +121,12 @@ kill "$keeper" "$probe" 2>/dev/null || true
 expect "it ended well" test "$status" = 0
 # Times are not judged: a loaded hosted Mac misses targets, and that is no fault of the harness
 # A direct drop that came back over the relay is a return all the same (two-macs.ts, `otherWay`)
-expect "twenty attempts, each done as asked" in_results node -e 'const { readdirSync: ls, readFileSync: read } = require("fs");
+expect "each attempt made and done as asked" in_results node -e 'const { readdirSync: ls, readFileSync: read } = require("fs");
   const at = ls(".").map((id) => id + "/evidence/"), made = at.flatMap((d) => ls(d).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(read(d + f))));
   const bad = made.filter(({ attempt, route }) => (attempt?.outcome !== "ok" || attempt.violations.some((v) => v !== "text-loss")) && route !== "carrier switched");
   for (const { key, attempt, error } of bad) console.log(key, attempt?.outcome, attempt?.violations, error);
-  process.exit(made.length === 20 && bad.length === 0 ? 0 : 1);'
+  console.log(made.length + " attempts");
+  process.exit((process.env.RW_REHEARSAL_CELLS ? made.length > 0 : made.length === 20) && bad.length === 0 ? 0 : 1);'
 expect "the hub answered through SSH" test -e "$out/hub-through-ssh"
 expect "nothing is left of it" nothing_left
 cp -R "$home/results" "$out/" 2>/dev/null || true

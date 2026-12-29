@@ -32,7 +32,10 @@ test('two-Mac attempt', async () => {
   try {
     await runNative({
       cell, ordinal, collection: run.collection, other, timing,
-      diagnostics(fact) { if (fact.reader) record.reader = fact.reader; },
+      diagnostics(fact) {
+        if (fact.reader) record.reader = fact.reader;
+        if (fact.refused) record.refused = fact.refused.slice(0, 300);
+      },
       async admit() {
         // This Mac has to be quiet, as in the simulated runs. The other one's load is what it is there, and written down.
         record.quiet = false;
