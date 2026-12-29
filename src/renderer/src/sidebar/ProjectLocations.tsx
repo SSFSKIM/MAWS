@@ -30,7 +30,7 @@ export function ProjectLocations({ project, view }: { project: RegistryProject; 
       <h4 className="m-0 mb-1 text-ui-sm font-medium text-fg-muted">{REGISTRY.locations}</h4>
       <ul aria-label={REGISTRY.locations} className="m-0 flex max-h-56 list-none flex-col gap-1.5 overflow-y-auto p-0 [scrollbar-width:thin]">
         {lines.map((line) => (
-          <Location key={line.address} line={line} project={project.id} label={project.name} />
+          <Location key={line.address} line={line} project={project} />
         ))}
         {held.map((removal) => (
           <Pending key={removal.id} removal={removal} view={view} />
@@ -40,7 +40,8 @@ export function ProjectLocations({ project, view }: { project: RegistryProject; 
   );
 }
 
-function Location({ line, project, label }: { line: LocationLine; project: string; label: string }) {
+function Location({ line, project: registered }: { line: LocationLine; project: RegistryProject }) {
+  const project = registered.id;
   const [busy, setBusy] = useState(false);
   const { location, address, machine, state, suggestion } = line;
   // the location as this card shows it, which an act on another machine expects (panel 1, A2)
@@ -62,7 +63,7 @@ function Location({ line, project, label }: { line: LocationLine; project: strin
           {formatCwd(location.path)}
         </span>
         {opens && (
-          <button type="button" aria-label={`${PLACE.openFolder}, ${formatCwd(location.path)} on ${machine}`} className={`${QUIET} -my-1 ml-auto shrink-0`} onClick={() => void openFolder(folderOf(location, label))}>
+          <button type="button" aria-label={`${PLACE.openFolder}, ${formatCwd(location.path)} on ${machine}`} className={`${QUIET} -my-1 ml-auto shrink-0`} onClick={() => void openFolder(folderOf(location, registered))}>
             {PLACE.openFolder}
           </button>
         )}

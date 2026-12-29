@@ -62,6 +62,7 @@ import { useTranscriptStore } from '../stores/transcript'; // UX wave U2b
 import { builder } from '../transcript/model/test-events'; // UX wave U2b
 import { resetShellStores } from '../test-support/shell-stores';
 import { resetCatalogStore } from '../stores/catalog';
+import { sayFolder } from '../ipc/place'; // RW9 F2
 import { Composer, FILES_FOR_ANOTHER_MACHINE } from './Composer';
 import { ComposerAppKeys } from './ComposerAppKeys';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
@@ -1128,6 +1129,36 @@ describe('a New chat tab started on another machine', () => {
     act(() => useDialogs.setState({ open: null }));
     await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' })); // settled, so nothing is left starting
     await waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
+  });
+
+  // RW9 F2: the chat's middle says what became of the folder; nothing starts in another one of its name meanwhile
+  it('sends nothing into a folder that isn’t the one opened, or whose machine left, keeps what is typed, and sends once it is right', async () => {
+    const stub = stubIntent({}, {}, chosen);
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null, label: 'site', folder: { path: '/srv/site', id: 'i', binding: 'f1.x' } };
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    const send = () => primary();
+    const held = async (words: string) => {
+      expect(send().getAttribute('aria-disabled')).toBe('true');
+      expect(accessibleDescription(send())).toContain(words);
+      await key(editorOf(), { key: 'Enter' });
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+      expect([invoked('session.spawn'), invoked('session.projects.list'), stub.start.mock.calls]).toEqual([[], [], []]);
+      expect(editorOf().editor.getText()).toBe('build it');
+    };
+    act(() => sayFolder(A, target, { at: 'refused', reason: 'replaced' }));
+    await held('Another folder is at /srv/site now');
+    act(() => sayFolder(A, target, null));
+    act(() => useMachines.getState().applyRoster([]));
+    await held('mini is no longer one of your machines');
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 2, carrier: 'relay' }]));
+    expect(send().getAttribute('aria-disabled')).not.toBe('true');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
+    await act(() => fake.reply('session.projects.list', { projects: [], revision: 1 }));
+    await waitFor(() => expect(useDialogs.getState().open).not.toBeNull());
+    act(() => useDialogs.setState({ open: null }));
   });
 
   // Board ticket 421 (D11): `session.spawn` carries no set, so a chat that will start on another machine offers no Tools

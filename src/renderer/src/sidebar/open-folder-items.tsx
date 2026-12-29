@@ -16,13 +16,18 @@ const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline
 const THIS_MAC = 'This Mac';
 
 /** A registry project's location as a folder to open. */
-export const folderOf = (location: OrgProjectLocation, label: string): FolderAt => ({ machine: location.machine, path: location.path, label, ...(location.machine === ipc.localMachine && { projectId: locationAddress(location) }) });
+export const folderOf = (location: OrgProjectLocation, { id, name }: Pick<RegistryProject, 'id' | 'name'>): FolderAt => ({
+  machine: location.machine,
+  path: location.path,
+  label: name,
+  ...(location.machine === ipc.localMachine ? { projectId: locationAddress(location) } : { registry: id }),
+});
 
 /** The folders a project's row stands for, this Mac's first: the registry's locations on machines you own, else the project's own. */
 export function foldersOf(project: ProjectRecord, registered: RegistryProject | undefined): FolderAt[] {
   const own: FolderAt = { machine: machineOf(project.id), path: project.directory, label: project.name, ...(machineOf(project.id) === ipc.localMachine && { projectId: project.id }) };
   if (registered === undefined) return [own];
-  const there = registered.locations.filter((l) => l.acts && l.state === undefined && l.machine !== ipc.localMachine).map((l) => ({ ...folderOf(l, registered.name), registry: registered.id }));
+  const there = registered.locations.filter((l) => l.acts && l.state === undefined && l.machine !== ipc.localMachine).map((l) => folderOf(l, registered));
   return own.machine === ipc.localMachine ? [own, ...there] : there;
 }
 
