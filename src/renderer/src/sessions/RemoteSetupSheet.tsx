@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
 import { closeDialog, useDialogs } from './dialogs';
+import { sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { BEFORE_CHAT } from './folder-words';
 import { checkTrust, listFolders, openFolderThere, registerFolder, SETUP_WORDS, type FolderPage, type SetupRequest } from './remote-setup';
@@ -122,6 +123,7 @@ function AddSetup({ request }: { request: Extract<SetupRequest, { kind: 'add' }>
     if (!showing(request)) return;
     setBusy(false);
     if (!added.ok) return setError(added.words);
+    if (added.checkout !== checkout) return setError(BEFORE_CHAT.filedElsewhere(name, added.checkout)); // the start would go there and not to the folder
     useRemoteSpawn.getState().choose(tab, { ...target, checkout: added.checkout, label: added.label, ...(accepted && { trust: 'accepted' as const }) });
     closeDialog();
     request.then();
@@ -203,6 +205,7 @@ function FolderSetup({ request }: { request: FolderRequest }) {
       if (!showing(request)) return;
       if (!opening.ok) return fail(opening.words);
       useRemoteSpawn.getState().choose(request.tab, opening.target);
+      if (!opening.tools) sayNoTools(request.tab, opening.target, true);
       return closeDialog();
     }
     setStep({ kind: 'busy', words: SETUP_WORDS.checking(name), quiet: true });

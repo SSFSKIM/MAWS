@@ -4,13 +4,15 @@
 // (../ipc/place.ts). `connectChosenFolders` asks for every chat set to a path of a machine that is up and opens folders;
 // what it refuses is asked again by the person's press alone, and what never answered when the machine is up again.
 import type { AppSessionId } from '@shared/graph/ids';
-import type { MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, MawsBridge } from '@shared/ipc/schema';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, folderStandingOf, forgetFolders, opensFolders, reasonOf, sayFolder, type FolderStanding } from '../ipc/place';
 import { useMachines } from '../stores/machines';
+import { toast } from '../stores/notices';
+import { folderNotice } from './folder-words';
 import { samePlace, useRemoteSpawn, type SpawnTarget } from './spawn-target';
 
 // The refusals a press answers by taking the folder at that path as it is now. Any other press asks after the same folder:
@@ -23,9 +25,12 @@ export async function openChosenFolder(tab: AppSessionId, how: { open?: true } =
   if (target === null || target.checkout === null || target.checkout === HOME_CHECKOUT) return;
   const was = folderStandingOf(tab);
   const { folder, checkout } = target;
-  const asked = folder !== undefined && !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason)) ? { binding: folder.binding } : { path: folder?.path ?? checkout };
+  const same = folder !== undefined && !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason)); // it asks after the folder it holds
   sayFolder(tab, target, { at: 'opening' });
-  const result = await client.invoke('folder.open', { ...asked, ...how }, { machine: target.machine }).catch(() => null);
+  const ask = (input: CommandInput<'folder.open'>) => client.invoke('folder.open', input, { machine: target.machine }).catch(() => null);
+  let result = await ask(same && how.open !== true ? { binding: folder.binding } : { path: folder?.path ?? checkout, ...how });
+  // a protected folder is opened by its path alone; another one there now is said by the one it holds, and not taken
+  if (same && how.open === true && result?.ok === true && result.value.status === 'open' && result.value.id !== folder.id) result = await ask({ binding: folder.binding });
   const now = useRemoteSpawn.getState().chosen.get(tab);
   if (now === undefined || !samePlace(now, target)) return; // chosen again meanwhile
   if (result === null || !result.ok) return sayFolder(tab, target, { at: 'unreached' });
@@ -33,9 +38,34 @@ export async function openChosenFolder(tab: AppSessionId, how: { open?: true } =
     const { reason, path } = result.value;
     return sayFolder(tab, target, { at: 'refused', reason: reasonOf(reason), ...(path !== undefined && { path }) });
   }
-  const { path, id, binding } = result.value;
+  const { path, id, binding, tools } = result.value;
   sayFolder(tab, target, null);
   if (now.folder?.binding !== binding) useRemoteSpawn.getState().choose(tab, { ...now, folder: { path, id, binding } });
+  if (!tools) sayNoTools(tab, now, folder === undefined);
+}
+
+/** A folder a chat can start in and whose files its machine doesn't give; `chosen`: the person just chose it, so it is said whatever tool is open. */
+export function sayNoTools(tab: AppSessionId, target: SpawnTarget, chosen: boolean): void {
+  sayFolder(tab, target, { at: 'refused', reason: 'out-of-reach' });
+  const { title, detail } = folderNotice('out-of-reach', target.name);
+  if (chosen) toast({ level: 'info', text: `${title}. ${detail}`, actions: [], dismissible: true });
+}
+
+/** Whether a new start in the chat's folder may be asked for: its machine is asked now if the folder is still the one that was opened. `linked`: it is in a linked worktree. */
+export type StartCheck = { ok: true; linked: boolean } | { ok: false; words: string; retry: boolean } | 'changed';
+export async function checkToStart(tab: AppSessionId, target: SpawnTarget, client: MawsBridge = ipc): Promise<StartCheck> {
+  const { folder } = target;
+  if (folder === undefined) return { ok: true, linked: false };
+  const result = await client.invoke('folder.open', { binding: folder.binding }, { machine: target.machine }).catch(() => null);
+  const now = useRemoteSpawn.getState().chosen.get(tab);
+  if (now === undefined || !samePlace(now, target) || now.folder?.binding !== folder.binding) return 'changed'; // set elsewhere meanwhile
+  if (result === null || !result.ok) return { ok: false, words: folderNotice('unreached', target.name).title, retry: true };
+  if (result.value.status === 'refused') {
+    const reason = reasonOf(result.value.reason);
+    sayFolder(tab, target, { at: 'refused', reason });
+    return { ok: false, words: folderNotice(reason, target.name).title, retry: false };
+  }
+  return { ok: true, linked: result.value.repository?.linked === true };
 }
 
 const up = (machine: MachineRef): boolean => useMachines.getState().machines.get(machine)?.state === 'up';

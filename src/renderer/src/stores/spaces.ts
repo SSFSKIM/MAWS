@@ -16,6 +16,7 @@ import { HOME, RECENT_MAX, sessionOfSpace, spaceKeyOf, toMain, toSide, type Spac
 import {
   EMPTY_STRIP, LAYOUT_DEFAULTS, tabId as idOf, type ClosedTab, type LayoutRegions, type MainTabRef, type PanelTabRef, type PanelWidths, type Strip, type TabRef, type TabTarget,
 } from '@shared/ipc/schema/layout';
+import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { groupOf, sideGroups, surfaceRefs, surfaceScope, surfaceTabs, valuesOf, type ScopeValues, type SideGroup, type SideGroupName, type SideGroups } from '../panel/surface-model';
 import * as model from './layout-model';
@@ -547,7 +548,7 @@ export const retargetedAll = <S extends Held>(state: S, id: string, target: TabT
  * asked of the files alone.
  */
 export function handedOver<S extends Held>(state: S, from: AppSessionId, to: AppSessionId, keep: (tab: TabRef) => TabRef | null = () => null): S {
-  let next = machineOf(from) === machineOf(to) ? state : withOwnFiles(state, from, keep);
+  let next = machineOf(from) === machineOf(to) ? state : withFilesThere(withOwnFiles(state, from, machineOf(to), keep), from, to);
   for (const key of spaceKeys(next)) {
     next = retargeted(next, key, chatId(from), { kind: 'session', appSessionId: to });
     if (stripOfSpace(next, key)?.closedTabs.some(({ tab }) => tab.id === chatId(from))) {
@@ -576,20 +577,48 @@ export function handedOver<S extends Held>(state: S, from: AppSessionId, to: App
   });
 }
 
+// RW9 F1: the files a space shows of the machine its chat has started on, which was set to that machine before (`machine` in a
+// tool's params): they are the session's now, in their tabs. Its id names their machine, so a tool's params no longer do.
+function withFilesThere<S extends Held>(state: S, from: AppSessionId, to: AppSessionId): S {
+  const machine = machineOf(to);
+  const its = (tab: TabRef): TabRef => (tab.kind === 'file' && tab.appSessionId === from && tab.machine === machine ? { ...tab, appSessionId: to } : tab);
+  const there = (params: unknown): boolean => model.paramsHoldFile(params) && (params as { machine?: unknown }).machine === machine;
+  const unnamed = (params: unknown) => {
+    const { machine: _machine, ...held } = params as { machine?: unknown };
+    void _machine;
+    return held;
+  };
+  const panelParams = { ...state.panelParams };
+  let next = state;
+  for (const { space, place, tab } of heldTabs(state)) {
+    if (space === from && tab.kind === 'tool' && !tab.pinned && there(panelParams[tab.id])) panelParams[tab.id] = unnamed(panelParams[tab.id]);
+    const own = its(tab);
+    if (own === tab || own.kind !== 'file') continue;
+    next = place === 'main' ? writeMain(next, space, (main) => model.openTab(main, own, { activate: false })) : withSideTab(next, space, own);
+  }
+  for (const key of spaceKeys(next)) {
+    if (!stripOfSpace(next, key)?.closedTabs.some(({ tab, params }) => its(tab) !== tab || (key === from && there(params)))) continue;
+    next = writeMain(next, key, (main) => ({ ...main, closedTabs: main.closedTabs.map((entry) => ({ ...entry, tab: its(entry.tab), ...(key === from && there(entry.params) && { params: unnamed(entry.params) }) })) }));
+  }
+  return { ...next, panelParams };
+}
+
 // The files a space shows, before it becomes another machine's session's. A tool's tab that holds one reads it on its space's
 // machine, so it becomes a tab of the file itself, which names its machine; and one with unsaved edits is what `keep`, which
-// answers for the session going, makes of it.
-function withOwnFiles<S extends Held>(state: S, session: AppSessionId, keep: (tab: TabRef) => TabRef | null): S {
+// answers for the session going, makes of it. Those of the machine it goes to (`to`) stand.
+function withOwnFiles<S extends Held>(state: S, session: AppSessionId, to: MachineRef, keep: (tab: TabRef) => TabRef | null): S {
   return heldTabs(state).reduce<S>((next, { space, place, tab }) => {
     const params = tab.kind === 'tool' && !tab.pinned ? state.panelParams[tab.id] : undefined;
     if (space !== session || (tab.kind !== 'file' && !model.paramsHoldFile(params))) return next;
+    const machine = tab.kind === 'file' ? tab.machine : ((params as { machine?: MachineRef }).machine ?? machineOf(session));
+    if (machine === to) return next; // `withFilesThere`'s
     const kept = keep(tab);
     if (tab.kind === 'file') {
       if (kept?.kind !== 'file') return next;
       return place === 'main' ? writeMain(next, session, (main) => model.openTab(main, kept, { activate: false })) : withSideTab(next, session, kept);
     }
     const { file, line } = params as { file: string; line?: unknown };
-    const own = { kind: 'file', path: normalizeLexically(file), line: typeof line === 'number' ? line : null, appSessionId: session, machine: machineOf(session) } as const;
+    const own = { kind: 'file', path: normalizeLexically(file), line: typeof line === 'number' ? line : null, appSessionId: session, machine } as const;
     return retargeted(next, session, tab.id, kept?.kind === 'file' ? kept : own);
   }, state);
 }

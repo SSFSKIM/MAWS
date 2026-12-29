@@ -8,20 +8,30 @@
 // itself as the link's source (`from`, where U6b-4b gives `base`), so the daemon is asked to find the link in it; an
 // artifact's view, and a tab with no session, follow nothing.
 import { useLayoutEffect, useRef } from 'react';
-import { Markdown } from '../../../transcript';
+import { Markdown, type TranscriptActions } from '../../../transcript';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { ipc } from '../../../ipc/client';
+import { placeOf } from '../../../ipc/place';
+import { toast } from '../../../stores/notices';
 import { TranscriptActionsProvider, useActions } from '../../../transcript/view/context';
 import { openFile } from '../open-file';
+import { machineOfFileKey } from '../files/tabs';
 import { dirname } from '../files/tree';
-import { existingViewState, viewState, type ViewerEntry } from './viewer-store';
+import { existingViewState, strayed, viewState, type ViewerEntry } from './viewer-store';
 
 export function MarkdownView({ entry, artifactView = false }: { entry: ViewerEntry; artifactView?: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   const { tabId } = entry;
   const openTab = useActions().openArtifactTab;
-  const from = !artifactView && entry.appSessionId !== null ? { from: { file: entry.path } } : {}; // U6b-4c
-  const source = entry.artifact ? entry.artifact.machine : entry.appSessionId !== null && isAddress(entry.appSessionId) ? machineOf(entry.appSessionId) : ipc.localMachine;
+  // RW9 F1: a file's link opens where the file is: nowhere while its chat is set to another machine. In a folder no chat has
+  // started in, it opens there, and no daemon is asked to find it in the file (U6b-4c), which is a session's to ask
+  const open: TranscriptActions['openFile'] = (path, line, _session, options) => {
+    const stray = artifactView ? null : strayed(entry);
+    if (stray !== null) return void toast({ level: 'warning', text: stray, actions: [], dismissible: true });
+    const from = !artifactView && entry.appSessionId !== null && placeOf(entry.appSessionId).at === 'session' ? { from: { file: entry.path } } : {};
+    void openFile(entry.appSessionId, path, line, { main: options?.main === true, base: artifactView ? null : dirname(entry.path), ...from });
+  };
+  const source = entry.artifact ? entry.artifact.machine : (machineOfFileKey(tabId) ?? (entry.appSessionId !== null && isAddress(entry.appSessionId) ? machineOf(entry.appSessionId) : ipc.localMachine));
   useLayoutEffect(() => {
     const el = scroller.current!;
     const saved = viewState(tabId);
@@ -36,7 +46,7 @@ export function MarkdownView({ entry, artifactView = false }: { entry: ViewerEnt
   return (
     <div ref={scroller} data-markdown-view className="h-full min-h-0 overflow-auto px-6 py-4">
       <div className="mx-auto max-w-[var(--measure)]">
-        <TranscriptActionsProvider actions={{ openFile: (path, line, _session, options) => void openFile(entry.appSessionId, path, line, { main: options?.main === true, base: artifactView ? null : dirname(entry.path), ...from }), ...(openTab && { openArtifactTab: (artifactId, location) => openTab(artifactId, location, source) }) }}>
+        <TranscriptActionsProvider actions={{ openFile: open, ...(openTab && { openArtifactTab: (artifactId, location) => openTab(artifactId, location, source) }) }}>
           <Markdown markdown={entry.text} live={false} />
         </TranscriptActionsProvider>
       </div>

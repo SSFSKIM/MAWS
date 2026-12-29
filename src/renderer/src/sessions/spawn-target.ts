@@ -156,6 +156,12 @@ export function restoreHeldAttempts(): void {
   useRemoteSpawn.setState((s) => ({ chosen: new Map([...s.chosen, ...heldTargets()]) }));
 }
 
+/** Whether a start there is out already, taken and not confirmed: the tab's next Send checks on it, and starts nothing. */
+export function startIsOut(tab: AppSessionId, target: SpawnTarget): boolean {
+  const held = unconfirmed.get(tab);
+  return held !== null && held.open && held.left !== true && samePlace(held.target, target);
+}
+
 export const targetFor = (chosen: ReadonlyMap<AppSessionId, SpawnTarget>, tab: AppSessionId, key: string | null): SpawnTarget | null => {
   const target = chosen.get(tab);
   return target !== undefined && (target.key === null || target.key === key) ? target : null;
