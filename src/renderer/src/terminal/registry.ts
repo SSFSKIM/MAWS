@@ -1132,5 +1132,5 @@ export const terminals = new TerminalRegistry({
   createRenderer: (opts) => createRenderer('xterm', opts),
   readTheme: readDocumentTheme,
   readFont: readDocumentFont,
-  runAction,
+  runAction: (id) => runAction(id), // read at the press: the actions may still be loading here (load-order.test.ts)
 });
