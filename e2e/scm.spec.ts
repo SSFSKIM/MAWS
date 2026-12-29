@@ -17,7 +17,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { buildScmScratch, prepareScm, type ScmScratch } from './support/scm-scratch';
-import { newChatIn, sidebarRow } from './support/sidebar';
+import { sidebarOf, sidebarRow } from './support/sidebar';
 import { cardFold, cardHeading, mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_SCM_E2E !== '1', 'the source control e2e runs under pnpm e2e:scm (MAWS_SCM_E2E=1)');
@@ -318,7 +318,14 @@ test('the page: Where, Uncommitted, Commits and Pull request over the scratch; a
 // (on another machine: e2e/remote.spec.ts, "Git in a folder first").
 test('a chat that has not started shows its folder’s Git', async () => {
   await withScm(featureBranch, async (p) => {
-    await newChatIn(p.page, 'repo');
+    await sidebarOf(p.page).getByRole('button', { name: 'New chat', exact: true }).click();
+    const place = p.page.locator('[data-region="main"] [data-project-row]').getByRole('button', { name: /^(Choose a project|Project .+)$/ });
+    await expect(place).toBeVisible({ timeout: 20_000 });
+    if ((await place.getAttribute('aria-label')) !== 'Project repo') {
+      await place.click();
+      await p.page.getByRole('dialog', { name: 'Choose a project' }).getByRole('option').filter({ hasText: 'repo' }).first().click();
+    }
+    await expect(place).toHaveAccessibleName('Project repo', { timeout: 20_000 });
     await openPage(p);
     await expect(where(p).locator('[data-scm-where-branch]')).toHaveText('⎇ feature/page', { timeout: 20_000 });
     await expect(commitRows(p)).toHaveCount(3, { timeout: 20_000 });
