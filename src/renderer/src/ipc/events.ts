@@ -652,7 +652,20 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
     useFiles.getState().placeMoved(appSessionId);
     useViewer.getState().placeMoved(appSessionId);
   });
-  const offChosen = [connectElsewhere(), connectChosenFolders(client), connectOwedEnds()];
+  // RW9 F2: read again where a read failed while the machine was away; a tree still drawn is told by its own watch
+  const failed = (appSessionId: AppSessionId) =>
+    [...useFiles.getState().listings].some(([key, { status }]) => status === 'error' && key.startsWith(`${appSessionId}\n`)) || [...useViewer.getState().entries.values()].some((entry) => entry.appSessionId === appSessionId && entry.status === 'error');
+  const offChosen = [
+    connectElsewhere(),
+    connectChosenFolders(client, {
+      returned(appSessionId) {
+        if (!failed(appSessionId)) return;
+        useFiles.getState().placeMoved(appSessionId);
+        useViewer.getState().placeMoved(appSessionId);
+      },
+    }),
+    connectOwedEnds(),
+  ];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
   // read for one of its file frames' tokens failed
   const offFrames = client.on('layout.frameFailed', ({ token }) => useViewer.getState().frameFailed(token));

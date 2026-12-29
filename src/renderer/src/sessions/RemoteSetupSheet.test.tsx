@@ -7,19 +7,26 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge, ProjectRecord } from '@shared/ipc/schema';
-import { addressOf } from '@shared/machine/address';
+import { addressOf, bareOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
 import type { TrustState } from '@shared/sessions/trust';
 import { project } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { registerCloseGuard, workOf } from '../keymap/actions-runtime';
+import { panelHost, registerPanelTool } from '../panel/host';
+import { useLayout } from '../stores/layout';
+import { intent, MESSAGE, putIntent } from '../test-support/setup-intents';
+import { filesTool } from '../tools/code/files/FilesTool';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
-import { folderStandingOf } from '../ipc/place';
+import { folderStandingOf, sayFolder } from '../ipc/place';
 import { useNotices } from '../stores/notices';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from './remote-spawn';
 import { BEFORE_CHAT, folderNotice } from './folder-words';
 import { isProjectThere, SETUP_WORDS } from './remote-setup';
 import { SessionDialogs } from './SessionDialogs';
+import { beforeCloseUnstarted } from './setup-actions';
+import { useSetup } from './store';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
 const KEY = 'repo:github.com/acme/app' as OrgKey;
@@ -173,6 +180,13 @@ describe('setting a project up on another machine', () => {
 
 // RW9 F1: a folder there for one chat, and what a start in it adds
 describe('a folder opened on another machine', () => {
+  const offs: (() => void)[] = [];
+  // RW9 F2: Open shows its files, and lets an empty chat go
+  beforeEach(() => void offs.push(registerPanelTool(filesTool), registerCloseGuard('session', async (ref) => ref.kind === 'session' && (await beforeCloseUnstarted(ref.appSessionId)) === 'closed')));
+  afterEach(() => {
+    offs.splice(0).forEach((off) => off());
+    useSetup.setState({ intents: new Map() });
+  });
   const opened = { status: 'open', binding: 'f1.app', id: 'id-app', path: APP, name: 'app', repository: null, tools: true };
   const folder = { path: APP, id: 'id-app', binding: 'f1.app' };
   const openSheet = () =>
@@ -189,6 +203,57 @@ describe('a folder opened on another machine', () => {
     expect([fake.invoked('folder.open'), fake.machines('folder.open')]).toEqual([[{ path: APP }], [OTHER_MACHINE]]);
     expect(spawnTargetOf(TAB, null)).toEqual({ machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder });
     expect([fake.invoked('session.trust.check'), fake.invoked('session.projects.addFolder')]).toEqual([[], []]);
+  });
+
+  // RW9 F2
+  it('is gone to where it is open already, whatever its path is written as there, and the empty chat that asked goes', async () => {
+    const OPEN = addressOf(TEST_MACHINE, 'new-2' as AppSessionId);
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': opened, 'session.intent.discard': { leftover: null } });
+    for (const [appSessionId, location] of [[TAB, null], [OPEN, null]] as const) putIntent(intent({ appSessionId, location }));
+    act(() => useRemoteSpawn.getState().choose(OPEN, { machine: OTHER_MACHINE, name: 'mini', checkout: `${HOME}/link`, key: null, folder: { ...folder, path: `${HOME}/link` } }));
+    const go = async () => {
+      openSheet();
+      fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+      await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+      await waitFor(() => expect(useDialogs.getState().open).toBeNull());
+    };
+    await go();
+    expect(useLayout.getState().shown).toBe(OPEN);
+    await waitFor(() => expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: bareOf(TAB) }]));
+    expect(spawnTargetOf(TAB, null)).toBeNull();
+    // one whose folder couldn't be opened has it now
+    putIntent(intent({ appSessionId: TAB, location: null }));
+    act(() => useRemoteSpawn.getState().choose(OPEN, { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null }));
+    act(() => sayFolder(OPEN, spawnTargetOf(OPEN, null)!, { at: 'unreached' }));
+    await go();
+    expect([spawnTargetOf(OPEN, null)?.folder, folderStandingOf(OPEN)]).toEqual([folder, null]);
+    await waitFor(() => expect(fake.invoked('session.intent.discard')).toHaveLength(2));
+    // one with something typed in it was meant for the folder: it stays, and the folder is open in both
+    putIntent(intent({ appSessionId: TAB, location: null, message: MESSAGE }));
+    await go();
+    expect(spawnTargetOf(TAB, null)).toMatchObject({ checkout: APP, folder });
+    expect(fake.invoked('session.intent.discard')).toHaveLength(2);
+  });
+
+  it('where a folder that moved is now: the file open beside the chat is the one there, and stays in front', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': opened });
+    putIntent(intent({ appSessionId: TAB, location: null, message: MESSAGE }));
+    act(() => useLayout.setState({ hydrated: true }));
+    act(() => useLayout.getState().goTo(TAB));
+    const was = { machine: OTHER_MACHINE, name: 'mini', checkout: `${HOME}/before`, key: null, folder: { ...folder, path: `${HOME}/before` } };
+    act(() => useRemoteSpawn.getState().choose(TAB, was));
+    let held = '';
+    act(() => void (held = panelHost.addTool('files', { appSessionId: TAB, params: { file: `${HOME}/before/a.ts`, line: null, machine: OTHER_MACHINE } })));
+    act(() => sayFolder(TAB, was, { at: 'refused', reason: 'gone' }));
+    openSheet();
+    fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+    await waitFor(() => expect(useDialogs.getState().open).toBeNull());
+    expect(spawnTargetOf(TAB, null)).toMatchObject({ checkout: APP });
+    expect(workOf(TAB).map(({ id }) => id)).toEqual([held]);
+    expect(useLayout.getState().panelParams[held]).toMatchObject({ file: `${APP}/a.ts` });
   });
 
   it('says why a folder isn’t opened, and stays', async () => {

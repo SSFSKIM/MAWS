@@ -1,6 +1,6 @@
 // Once started the session target is fixed. Its scope control still exposes the full path and granted directories.
 import { Popover } from 'radix-ui';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BranchIcon, CheckIcon, ChevronDownIcon, CopyIcon, FolderIcon } from '../../ui/icons';
 import { NamedGlyph } from '../../ui/glyph';
 import { Tip } from '../../ui/tip';
@@ -14,6 +14,7 @@ export interface LocationChipProps {
   directories: readonly string[];
   dirty: boolean;
   onOpen?(): void; // the popover lists the engine's directories: read them when it opens
+  open?(close: () => void): ReactNode; // RW9 F2: Open folder, under the path
 }
 
 // macOS homes live under /Users/<name>; the renderer is told no home directory, and needs none for this (W2: moved here
@@ -24,7 +25,7 @@ export const directoryName = (path: string): string => formatCwd(path).split('/'
 
 const GLYPH = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
-export function LocationChip({ location, directories, dirty, onOpen }: LocationChipProps) {
+export function LocationChip({ location, directories, dirty, onOpen, open: openFolder }: LocationChipProps) {
   const [open, setOpen] = useOpenWhileShown();
   const [copied, setCopied] = useState<string | null>(null);
   const { path, branch, note } = location;
@@ -61,6 +62,7 @@ export function LocationChip({ location, directories, dirty, onOpen }: LocationC
         <Popover.Content aria-label="Location" side="top" align="start" sideOffset={6} collisionPadding={8} onOpenAutoFocus={focusPopoverItself} className={`${POPOVER} flex w-80 flex-col gap-1`}>
           <p className="px-2 pt-1 font-mono text-ui-sm break-all">{path}</p>
           {note !== null && <p className={NOTE}>{note}</p>}
+          {openFolder?.(() => setOpen(false))}
           {directories.length > 0 && (
             <>
               <div className="my-1 h-px bg-border" />

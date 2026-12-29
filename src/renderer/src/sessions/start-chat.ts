@@ -40,6 +40,7 @@ import { applyStart, followStarts, forgetStart, holdsWords, startOf, useStarts }
 import { useTranscriptStore } from '../stores/transcript';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { moveToSession } from './move-to-session';
+import { holdsSend, placeStateOf } from './place-state';
 import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here';
 import { samePlace, useRemoteSpawn, type SpawnTarget } from './spawn-target';
@@ -248,6 +249,15 @@ function hold(before: ReadonlyMap<string, ChatStart>, now: ReadonlyMap<string, C
   for (const tab of new Set([...before.keys(), ...now.keys()])) if (holdsWords(before.get(tab)) !== holdsWords(now.get(tab))) setStarting(tab as AppSessionId, holdsWords(now.get(tab)));
 }
 
+/** A start refused for its folder: the folder's own word is every tool's of the chat, and where that closes Send, it is all there is to say. */
+function sayPlace(start: ChatStart, client: MawsBridge): void {
+  const tab = start.tab as AppSessionId;
+  const target = elsewhereFor(tab);
+  if (start.stands !== 'not-started' || start.why?.from !== 'folder' || target === null || target.machine !== start.machine) return;
+  if (placeOf(tab).at === 'folder') sayFolder(tab, target, { at: 'refused', reason: reasonOf(start.why.reason) });
+  if (holdsSend(placeStateOf(tab))) letGo(tab, client);
+}
+
 export function connectStarts(client: MawsBridge = ipc): () => void {
   const look = (now: ReadonlyMap<string, ChatStart>, before: ReadonlyMap<string, ChatStart>) => {
     hold(before, now);
@@ -261,9 +271,7 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
       }
       if (before.get(tab) === start || start.stands !== 'not-started') continue;
       pressed.delete(tab);
-      const target = elsewhereFor(tab);
-      // the folder's own word is every tool's of the chat
-      if (start.why?.from === 'folder' && target !== null && target.machine === start.machine && placeOf(tab).at === 'folder') sayFolder(tab, target, { at: 'refused', reason: reasonOf(start.why.reason) });
+      sayPlace(start, client);
     }
   };
   let was = useRemoteSpawn.getState().chosen;
@@ -278,6 +286,7 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
         if (then === now || then === undefined || then.machine !== machine || (now !== undefined && samePlace(now, then))) continue;
         if (stands === 'not-started' || stands === 'unknown' || (stands === 'going' && cut)) letGo(tab as AppSessionId, client);
       }
+      for (const start of useStarts.getState().starts.values()) sayPlace(start, client); // one of the last run, its chat's place told only now
     }),
     // the person sent it, or something else: the line has nothing more to say
     useIntents.subscribe(() => {

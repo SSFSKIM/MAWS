@@ -3,17 +3,16 @@
 // without its first message, that it wasn't sent.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ChatStart } from '@shared/ipc/schema/intent';
-import { elsewhereFor, folderStandingOf, reasonOf } from '../ipc/place';
+import { elsewhereFor, reasonOf } from '../ipc/place';
 import { useChatStart } from '../stores/starts';
 import { CloseIcon } from '../ui/icons';
-import { openChosenFolder } from './chosen-folder';
 import { openDialog } from './dialogs';
 import { folderNotice } from './folder-words';
 import { refusedWords, SPAWN_WORDS, spawnErrorWords } from './remote-spawn';
-import { dropUnsent, letGo, startsAtHome, useUnsent } from './start-chat';
+import { dropUnsent, startsAtHome, useUnsent } from './start-chat';
 
 export const START_WORDS = {
-  away: (machine: string) => `${machine} can’t be reached, so it isn’t known yet whether the chat started. If it did, your message waits for your Send`,
+  away: (machine: string) => `It isn’t known yet whether the chat started on ${machine}. If it did, your message waits for your Send`,
   unreached: (machine: string) => `Not started: ${machine} can’t be reached`,
   folder: (title: string, detail?: string) => `Not started. ${title}${/[?.]$/.test(title) ? '' : '.'}${detail === undefined ? '' : ` ${detail}`}`,
   unknown: (machine: string) => `Couldn’t find out whether the chat started on ${machine}. Look there first: starting another may leave two`,
@@ -31,12 +30,9 @@ function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () =
   if (why === null) return null;
   const { from, reason } = why;
   if (from === 'folder') {
-    const { title, detail, again } = folderNotice(reasonOf(reason), name);
-    const open = async () => {
-      await openChosenFolder(tab, again?.open === true ? { open: true } : {});
-      if (folderStandingOf(tab) === null) letGo(tab);
-    };
-    return { words: START_WORDS.folder(title, detail), ...(again !== undefined && { act: { label: again.label, run: () => void open() } }) };
+    // one that keeps Send closed is the place's line to say (./start-chat.ts, `connectStarts`)
+    const { title, detail } = folderNotice(reasonOf(reason), name);
+    return { words: START_WORDS.folder(title, detail), act: { label: START_WORDS.again, run: retry } };
   }
   const home = startsAtHome(tab);
   if (from === 'machine' && reason === 'untrusted') {

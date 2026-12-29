@@ -68,9 +68,9 @@ import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-sce
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
-import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openSurface, showSessionCards, sideColumn, sideGroup, surface, unfoldSessionCard } from './support/shell';
+import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, sideTabNames, surface, unfoldSessionCard } from './support/shell';
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
-import { listHeading, newChatIn, openFolds, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
+import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
@@ -1352,7 +1352,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // of its own: a New chat tab, B chosen; "New project" on B walks B's home to a folder that no git repository holds, B's
 // trust card for it, Trust and the registration, and the brief's Send starts the session there (B's trust bootstrap, then
 // the session); then a second New chat tab, B and "Don't work in a project": the first Send is refused
-// untrusted (B's home is trusted nowhere) and the tab keeps its text, the toast's Review trust… shows B's trust card for
+// untrusted (B's home is trusted nowhere) and the tab keeps its text, the Review trust… of the line above its box shows B's trust card for
 // its home, Trust and start sends again, and B starts the session in its home with no project. Claude Code never saves
 // trust for a home folder, so that start runs no bootstrap (services/sessions/launch-mapping.ts, `trustMapping`: each
 // launch attests it), and B's replay list holds none before the home session's journal.
@@ -1521,9 +1521,9 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       await page.keyboard.type(MF_HOME_BRIEF);
       await page.keyboard.press('Enter');
       // B's home is trusted nowhere: B refuses the start (`untrusted`), launching nothing, and the tab keeps its text; the
-      // toast offers the trust card (read before the card's sheet hides the composer, and clicked while the toast lasts)
-      const review = page.locator('[data-toast-viewport]').getByRole('button', { name: 'Review trust…', exact: true });
-      await quoting(expect(review, 'the refusal’s toast offers B’s trust card').toBeVisible({ timeout: 120_000 }), async () => `${await paneSaid(page)}\n${mainSaid(page)}\n${await bSaid()}`);
+      // line above the box offers the trust card (read before the card's sheet hides the composer)
+      const review = page.getByRole('status', { name: 'Starting', exact: true }).getByRole('button', { name: 'Review trust…', exact: true });
+      await quoting(expect(review, 'the refusal’s line offers B’s trust card').toBeVisible({ timeout: 120_000 }), async () => `${await paneSaid(page)}\n${mainSaid(page)}\n${await bSaid()}`);
       expect(await enginesOnB(), 'nothing started on B').not.toContain(MF_HOME_SESSION);
       await expect(composerOf(page), 'the refused Send kept the brief').toContainText(MF_HOME_BRIEF);
       await review.click();
@@ -1551,8 +1551,8 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
 
 // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder of B's in a New chat tab that has no
 // session yet. Files shows it over the link; another folder in its place is refused, before and after B restarts, though
-// its bytes and remote are the same; B restarted under the same folder asks nothing; and Send adds the folder on B, saying
-// so first. `[rw9-f1]` lines: the first tree and file against the same of a session in the same folder on B.
+// its bytes and remote are the same; B restarted under the same folder asks nothing; and Send starts the
+// chat in it (F6's scenes have the rest of that). `[rw9-f1]` lines: the first tree and file against the same of a session in the same folder on B.
 const OF_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d1';
 const OF_FOLDER = 'studio-repo';
 const OF_BRIEF = 'Start in the folder I looked at.';
@@ -1560,7 +1560,7 @@ const OF_REPLY = 'Started in the folder on B.';
 const OF_FILE = 'notes.txt';
 const OF_TEXT = 'Read on A before any chat.';
 
-test('a folder first: Files shows a folder on B before a chat starts there, tells another folder in its place from it, and Send adds it on B', async () => {
+test('a folder first: Files shows a folder on B before a chat starts there, tells another folder in its place from it, and Send starts the chat in it', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-of-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-of-'));
   const journals = join(root, 'journals');
@@ -1691,17 +1691,11 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
       await openThis();
     });
 
-    await test.step('Send says it adds the folder on B, and then starts the chat in it', async () => {
+    await test.step('Send starts the chat in it, and adds nothing first', async () => {
       await composerOf(page).click();
       await page.keyboard.type(OF_BRIEF);
+      expect(await projectsOnB(), 'nothing registered before Send').not.toContain(folder);
       await page.keyboard.press('Enter');
-      const sheet = page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` });
-      await quoting(expect(sheet).toBeVisible({ timeout: 60_000 }), async () => `${await paneSaid(page)}\n${await said()}`);
-      await expect(sheet).toContainText(folder);
-      await expect(sheet).toContainText(`adds the folder as a project on ${B_NAME}`);
-      await page.screenshot({ path: join(shots, 'start-in-this-folder-light.png') });
-      expect(await projectsOnB(), 'nothing registered before the answer').not.toContain(folder);
-      await sheet.getByRole('button', { name: 'Add and start', exact: true }).click();
       type Live = { appSessionId: string; engineSessionId: string | null };
       let app = '';
       await quoting(expect.poll(async () => (app = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === OF_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), async () => `${await paneSaid(page)}\n${await said()}`);
@@ -1742,6 +1736,202 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// RW9 F2 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F2): a folder on another machine is a place
+// to leave, find and come back to, in a chat that isn't started. Both routes to the machine. The machine runs on this Mac,
+// so the folder's path is a folder here too: what is shown while the way there is cut could only be this Mac's.
+const CB_NAME = 'studio';
+const CB_FILE = 'README.md';
+const CB_TEXT = 'Atlas keeps the maps in step.';
+const CB_AWAY = `${CB_NAME} doesn’t answer`;
+type HeldChat = { appSessionId: string; elsewhere?: { checkout: string | null; folder?: { path: string } } };
+
+for (const direct of [false, true]) {
+  test(`coming back to a folder on another machine, ${direct ? 'straight to it' : 'through the hub'}: found from its project, there after a restart before its machine answers, still while it is away, and told apart when it moved or another took its place`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-cb-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-cb-'));
+    const bHome = join(root, 'b-home');
+    const folder = join(bHome, 'code', 'atlas');
+    // a repository with a remote, which is what makes a folder a project of its own in the other machines' lists
+    const makeFolder = (at: string, name = 'atlas') => {
+      mkdirSync(join(at, 'src'), { recursive: true });
+      writeFileSync(join(at, CB_FILE), `${CB_TEXT}\n`);
+      writeFileSync(join(at, 'src', 'index.ts'), 'export const zoom = 4;\n');
+      git(at, 'init', '-q', '-b', 'main');
+      git(at, 'remote', 'add', 'origin', `https://example.invalid/dana/${name}.git`);
+      git(at, 'add', '.');
+      git(at, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--date', '2026-12-30T00:00:00Z', '-m', 'first');
+    };
+    makeFolder(folder);
+    const site = join(root, 'site'); // this Mac's own
+    makeFolder(site, 'site');
+    let scene: RemoteScene | null = null;
+    let a = null as MawsLaunch | null; // set in `launch`, which a narrowing doesn't see
+    try {
+      scene = await startRemoteScene({
+        scratch: join(root, 'scene'),
+        aUserData,
+        directPipe: direct,
+        b: { name: CB_NAME, env: { HOME: bHome, DISABLE_AUTOUPDATER: '1' } },
+      });
+      const { b, aHub, aDirect } = scene;
+      const cut = () => (aHub.cut(), aDirect?.cut());
+      const restore = () => (aHub.restore(), aDirect?.restore());
+      const launch = async () => {
+        a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+        keepMainLines(a);
+        return a.page;
+      };
+      let page = await launch();
+      const files = () => surface(page, 'files');
+      const line = () => main(page).locator('[data-place-line]');
+      const said = async () => `the line: ${await line().innerText({ timeout: 1_000 }).catch(() => 'none')}\nFiles: ${(await files().innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 800)}\nthe sidebar: ${(await sidebarOf(page).innerText({ timeout: 1_000 }).catch(() => '')).slice(0, 800)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((l) => /folder|bind|refus|endpoint/i.test(l)).slice(-25).join('\n')}`;
+      const linkUp = () => expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 90_000, message: `A's link to B is up\n${mainSaid(page)}` }).toBe('up');
+      await linkUp();
+      const treeRow = (path: string) => files().locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
+      const listed = async (at: string, what: string) => {
+        await quoting(expect(treeRow(at), what).toBeVisible({ timeout: 60_000 }), said);
+        await expect(async () => {
+          if ((await treeRow(at).getAttribute('aria-expanded')) !== 'true') await treeRow(at).click();
+          await expect(treeRow(join(at, CB_FILE))).toBeVisible({ timeout: 2_000 });
+        }, what).toPass({ timeout: 30_000 });
+      };
+      const viewer = (at: string) => page.locator(`[data-file-viewer][data-path="${join(at, CB_FILE)}"]`);
+      const says = (state: string, what: string) => quoting(expect(line(), what).toHaveAttribute('data-place-line', state, { timeout: 90_000 }), said);
+      const chatsThere = async () => (await invoke<{ intents: HeldChat[] }>(page, 'session.intent.list', undefined)).intents.filter((i) => i.elsewhere != null);
+      const row = () => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^atlas on ${CB_NAME}`) });
+      const away = async () => { // somewhere else in the app, with no chat made for it
+        await openAppDestination(page, 'Customize');
+      };
+      const openMenu = async (project: string, item: string) => {
+        await showProjectList(page);
+        await quoting(expect(projectRow(page, project)).toBeVisible({ timeout: 60_000 }), said);
+        await projectLine(projectRow(page, project)).click({ button: 'right' });
+        await page.getByRole('menu').getByRole('menuitem', { name: item, exact: true }).click();
+      };
+
+      await test.step('Open folder in the project’s menu shows the folder, and asked again goes to where it is open', async () => {
+        await b.request('session.projects.addFolder', { directory: folder });
+        await openMenu('atlas', `Open folder on ${CB_NAME}`);
+        await listed(folder, 'the folder’s tree');
+        await says('here', 'the chat says where it is');
+        await treeRow(join(folder, CB_FILE)).click();
+        await quoting(expect(viewer(folder).getByText(CB_TEXT)).toBeVisible({ timeout: 30_000 }), said);
+        await away();
+        await openMenu('atlas', `Open folder on ${CB_NAME}`);
+        await expect(viewer(folder).getByText(CB_TEXT), 'as it was left').toBeVisible({ timeout: 30_000 });
+        expect(await chatsThere()).toHaveLength(1);
+      });
+
+      await test.step('its row is named after the folder and its machine, in its project’s list', async () => {
+        await expandSidebarRow(page, projectRow(page, 'atlas'));
+        await quoting(expect(projectRow(page, 'atlas').locator('[role="treeitem"]').filter({ hasText: CB_NAME })).toHaveCount(1), said);
+        await expect(row()).toBeVisible();
+      });
+
+      await test.step('MAWS started again with the way there cut: the row and its tabs are there, nothing of this Mac’s folder of that path is, and it says so once it is past a moment', async () => {
+        cut();
+        await a!.cleanup();
+        page = await launch();
+        await showView(page, 'Attention');
+        await openEveryList(page);
+        await quoting(expect(row(), 'before its machine answered').toBeVisible({ timeout: 30_000 }), said);
+        await row().click();
+        await expect(files()).toBeVisible({ timeout: 30_000 });
+        await expect(line()).toBeVisible();
+        await expect(line(), 'nothing claimed').not.toContainText(/isn’t|another|Choose/);
+        await says('away', 'it is said');
+        await expect(line()).toContainText(CB_AWAY);
+        await expect(page.getByText(CB_TEXT), 'this Mac’s file of that path').toHaveCount(0);
+        await expect(treeRow(join(folder, CB_FILE)), 'this Mac’s tree of that path').toHaveCount(0);
+        await expect(line().getByRole('button'), 'waiting is what helps').toHaveCount(0);
+      });
+
+      await test.step('and by itself as it was once the machine answers', async () => {
+        restore();
+        await says('here', 'the machine is back');
+        await quoting(expect(viewer(folder).getByText(CB_TEXT), 'the file that was open').toBeVisible({ timeout: 60_000 }), said);
+        await listed(folder, 'and the tree');
+      });
+
+      await test.step('cut while it is shown: what is drawn stays where it is, and what is typed too', async () => {
+        await composerOf(page).click();
+        await page.keyboard.type('Redraw the coast');
+        const box = async () => [await composerOf(page).boundingBox(), await main(page).getByRole('heading', { level: 1 }).boundingBox(), await treeRow(join(folder, CB_FILE)).boundingBox()];
+        const before = await box();
+        cut();
+        await says('away', 'the machine is away');
+        expect(await box()).toEqual(before);
+        await expect(viewer(folder).getByText(CB_TEXT)).toBeVisible();
+        await expect(composerOf(page)).toContainText('Redraw the coast');
+        await expect(main(page).locator('[data-submit-state]'), 'nothing is sent there meanwhile').toHaveAttribute('aria-disabled', 'true');
+        restore();
+        await says('here', 'back');
+        expect(await box()).toEqual(before);
+      });
+
+      const another = join(root, 'atlas-before');
+      await test.step('another folder in its place is told, and opened by one press', async () => {
+        renameSync(folder, another);
+        makeFolder(folder);
+        writeFileSync(join(folder, CB_FILE), 'Someone else’s.\n');
+        await says('replaced', 'another folder is there');
+        await expect(page.getByText('Someone else’s.')).toHaveCount(0);
+        await files().getByRole('button', { name: 'Open this one', exact: true }).click();
+        await says('here', 'the one that is there now');
+        await listed(folder, 'its tree');
+      });
+
+      const moved = join(bHome, 'work', 'atlas');
+      await test.step('a folder that moved: gone, back as the person comes back to it, and gone on with where they say it is', async () => {
+        mkdirSync(join(bHome, 'work'));
+        await treeRow(join(folder, CB_FILE)).click();
+        await expect(viewer(folder).getByText('Someone else’s.')).toBeVisible({ timeout: 30_000 });
+        renameSync(folder, moved);
+        await says('gone', 'it is not there');
+        renameSync(moved, folder);
+        await away();
+        await row().click();
+        await says('here', 'it is there again');
+        renameSync(folder, moved);
+        await says('gone', 'and not again');
+        await files().getByRole('button', { name: 'Choose another…', exact: true }).click();
+        const sheet = page.getByRole('dialog', { name: `Open a folder on ${CB_NAME}` });
+        for (const name of ['work', 'atlas']) await sheet.getByRole('list', { name: `Folders on ${CB_NAME}` }).getByRole('button', { name, exact: true }).click();
+        await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        await says('here', 'the folder where it is now');
+        await listed(moved, 'its tree');
+        await quoting(expect(viewer(moved).getByText('Someone else’s.'), 'the file that was open, there').toBeVisible({ timeout: 30_000 }), said);
+        await expect(composerOf(page), 'what was typed').toContainText('Redraw the coast');
+        expect(await chatsThere()).toHaveLength(1);
+      });
+
+      await test.step('Discard says what goes and that the folder stays', async () => {
+        await row().hover();
+        await row().getByRole('button', { name: 'Discard', exact: true }).click();
+        const ask = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: `Discard this chat in atlas on ${CB_NAME}?` });
+        await expect(ask).toContainText(`What you wrote is lost. The folder on ${CB_NAME} stays as it is.`);
+        await ask.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(row()).toHaveCount(0);
+        expect(existsSync(join(moved, CB_FILE))).toBe(true);
+        expect(await chatsThere()).toEqual([]);
+      });
+
+      await test.step('a folder on this Mac opens the same way', async () => {
+        await invoke(page, 'session.projects.addFolder', { directory: site });
+        await openMenu('site', 'Open folder');
+        await listed(site, 'this Mac’s tree');
+        await expect(line(), 'no other machine is named').toHaveCount(0);
+        expect(await b.request<unknown[]>('engine.sessions'), 'no session was made for any of it').toEqual([]);
+      });
+    } finally {
+      await a?.cleanup();
+      await scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 // RW9 F3 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F3): a file of a folder of B's, edited and
 // saved from a New chat tab with no session. The save keeps what in-place writing keeps; the text outlives a cut link, a
@@ -1972,7 +2162,6 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       await composerOf(page).click();
       await page.keyboard.type('Start here.');
       await page.keyboard.press('Enter');
-      await page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` }).getByRole('button', { name: 'Add and start', exact: true }).click({ timeout: 60_000 });
       type Live = { appSessionId: string; engineSessionId: string | null };
       await quoting(expect.poll(async () => (session = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === ED_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), said);
       await scene!.sminos.list({ engine: ED_SESSION, app: session, owners: [scene!.member], project: 'e2e-remote-ed', title: 'B’s session in the folder', cwd: folder });
@@ -2023,6 +2212,8 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       await timing(a.page, 'direct');
     });
   } finally {
+    // a step that failed leaves unsaved text, and the quit it asks about would be kept waiting for good
+    await a?.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
     await a?.cleanup();
     await scene?.stop();
     rmSync(aUserData, { recursive: true, force: true });
@@ -2311,9 +2502,6 @@ for (const carrier of ['relay', 'direct'] as const) {
         await composerOf(page).click();
         await page.keyboard.type(OT_BRIEF);
         await page.keyboard.press('Enter');
-        const sheet = page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` });
-        await quoting(expect(sheet).toBeVisible({ timeout: 60_000 }), async () => `${await paneSaid(page)}\n${await said()}`);
-        await sheet.getByRole('button', { name: 'Add and start', exact: true }).click();
         type Live = { appSessionId: string; engineSessionId: string | null };
         let app = '';
         await quoting(expect.poll(async () => (app = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === OT_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), async () => `${await paneSaid(page)}\n${await said()}`);
@@ -2351,6 +2539,464 @@ for (const carrier of ['relay', 'direct'] as const) {
   });
 }
 
+// RW9 F6: from a folder on B to the chat in it (docs/protocol/folder-binding.md, "A chat's start"). The first message starts
+// one chat in exactly the folder that is open and is written to it once, whatever comes between: a second press, a cut
+// link, either side started again, another folder in its place. B's engine is the replay, which `enter`s nothing: that the
+// engine itself is in the folder is src/services/folders/enter.test.ts's. `[rw9-f6]` lines: the times of a start.
+const START_ANY = 'b0c0d0e0-0000-4000-8000-0000000006';
+const START_REPO = 'start-repo';
+const START_FILE = 'notes.txt';
+const START_DROP = { name: 'plan.txt', content: 'A file dropped on A before the chat.\n' };
+type StartJournal = { folder: string; reply: string; trust?: true };
+
+/** B with `folders` in its home and one replay a start, in turn, and A over `carrier`. */
+async function startScene(carrier: 'relay' | 'direct', made: (bHome: string) => StartJournal[], held: Held, opts: { root: string; aUserData: string; env?: Record<string, string>; untrusted?: string }) {
+  const bHome = join(opts.root, 'b-home');
+  const journals = join(opts.root, 'journals');
+  mkdirSync(journals);
+  const repo = join(bHome, START_REPO);
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  writeFileSync(join(repo, START_FILE), 'first line\n');
+  writeFileSync(join(repo, 'src', 'main.ts'), 'export const here = true;\n');
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'add', '.');
+  git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'first');
+  const starts = made(bHome);
+  const engines = starts.map((_, i) => `${START_ANY}${String(i).padStart(2, '0')}`);
+  const fixtures = starts.flatMap(({ folder, reply, trust }, i) => {
+    const journal = new SideJournal(engines[i]!, folder, [{ label: 'Login', value: B_LOGIN }, { label: 'Organization', value: B_ORGANIZATION }]);
+    journal.turn(reply);
+    return [...(trust ? [TRUST_BOOTSTRAP] : []), journal.write(journals, `b-start-${i}`)];
+  });
+  const scene = (held.scene = await startRemoteScene({
+    scratch: join(opts.root, 'scene'),
+    aUserData: opts.aUserData,
+    directPipe: true,
+    b: {
+      root: '/tmp',
+      env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixtures.join(','), HOME: bHome, DISABLE_AUTOUPDATER: '1', ...opts.env },
+      prepare: ({ claudeConfigDir }) => {
+        const trusted = [...new Set(starts.map((s) => s.folder))].filter((folder) => folder !== opts.untrusted);
+        writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: Object.fromEntries(trusted.map((folder) => [folder, { hasTrustDialogAccepted: true }])) }));
+        writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+      },
+    },
+  }));
+  const { b } = scene;
+  const ways = [scene.aHub, scene.aDirect!];
+  let page!: Page;
+  const linkIs = (state: 'up' | 'not up') =>
+    expect.poll(async () => { const link = await machineOf(page, b.ref); return state === 'up' ? `${link?.state} ${link?.carrier}` : link?.state === 'up' ? 'up' : 'not up'; }, { timeout: 90_000, intervals: [100], message: `A's link to B is ${state}\n${mainSaid(page)}` }).toBe(state === 'up' ? `up ${carrier}` : 'not up');
+  const launch = async () => {
+    const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } }));
+    keepMainLines(a);
+    page = a.page;
+    await linkIs('up');
+    return page;
+  };
+  await launch();
+  type Live = { appSessionId: string; engineSessionId: string | null };
+  const running = async () => (await b.request<Live[]>('engine.sessions')).map((s) => s.engineSessionId);
+  const said = async () =>
+    `${await paneSaid(page)}\nthe box: ${(await composerOf(page).innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 300)}\nmain's starts: ${JSON.stringify(await invoke(page, 'intent.starts', undefined).catch(String))}\nB's engine sessions: ${JSON.stringify(await b.request('engine.sessions').catch(String))}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((line) => /folder|spawn|session\.|trust|refus|replay|endpoint/i.test(line)).slice(-40).join('\n')}`;
+  const shots = join(REPO_ROOT, 'test-results', 'rw9-f6');
+  mkdirSync(shots, { recursive: true });
+  return {
+    b, bHome, repo, ways, launch, linkIs, said, running,
+    /** B's MAWS started again after `begun` starts: its replays are counted by a run of it, so it is given those left. */
+    restartB: (begun: number, between?: () => void) => b.restart({ ...(between && { between }), env: { MAWS_E2E_REPLAY_FIXTURES: fixtures.slice(begun).join(',') } }),
+    get page() { return page; },
+    /** Both looks of what is on screen, or one where the state passes. */
+    shot: async (name: string, themes: readonly ('dark' | 'light')[] = ['dark', 'light']) => {
+      if (carrier === 'direct') return; // once is enough
+      for (const theme of themes) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+      }
+    },
+    /** A New chat with a folder of B's home open in it. */
+    openFolder: async (name: string) => {
+      await newChatInNoProject(page);
+      await chooseMachine(page, B_NAME);
+      await openSurface(page, 'Files');
+      await projectChip(page, null).click();
+      await placeItem(page, 'Open folder').click();
+      const sheet = page.getByRole('dialog', { name: `Open a folder on ${B_NAME}` });
+      await quoting(sheet.getByRole('list', { name: `Folders on ${B_NAME}` }).getByRole('button', { name, exact: true }).click({ timeout: 60_000 }), said);
+      await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+      await quoting(expect(surface(page, 'files').locator(`[role="treeitem"][data-path="${join(bHome, name)}"]`), 'the folder in Files').toBeVisible({ timeout: 60_000 }), said);
+    },
+    write: async (text: string) => {
+      await composerOf(page).click();
+      await page.keyboard.type(text);
+    },
+    starting: () => page.getByRole('status', { name: 'Starting', exact: true }),
+    /** The session B runs start `i` in, listed there as its sminos does. */
+    session: async (i: number): Promise<string> => {
+      let app = '';
+      await quoting(expect.poll(async () => (app = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === engines[i])?.appSessionId ?? ''), { timeout: 120_000, intervals: [100], message: `B runs start ${i}` }).not.toBe(''), said);
+      await scene.sminos.list({ engine: engines[i]!, app, owners: [scene.member], project: `e2e-remote-start-${i}`, title: `Start ${i}`, cwd: starts[i]!.folder });
+      return app;
+    },
+    /** The tab on screen becomes `app`'s. */
+    moved: async (app: string) => {
+      await quoting(expect(main(page).locator(`[data-composer="${addressOf(b.ref, app)}"]:visible`), 'the tab is the chat B started').toBeVisible({ timeout: 120_000 }), said);
+    },
+    directory: async (app: string) => (await b.request<{ directory: string } | null>('session.get', { appSessionId: app }))?.directory,
+    /** What the person wrote to the chat, as B has it. */
+    written: async (app: string) => (await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: app, afterSeq: null, limit: null })).events.flatMap((e) => (e.kind === 'user.message' && !e.isReplay ? [JSON.stringify(e.content)] : [])),
+    projects: async () => (await b.request<{ projects: { directory: string }[] }>('session.projects.list')).projects.map((p) => p.directory),
+  };
+}
+
+/** Each frame from the press on, as the page draws it: the first word of the start, and whether the words and Files were there in every one. */
+async function watchPress(page: Page, text: string, root: string): Promise<() => Promise<{ sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; noTree: number }>> {
+  await page.evaluate(([words, tree]) => {
+    const seen = { sign: null as number | null, moved: null as number | null, sent: null as number | null, frames: 0, noWords: 0, noTree: 0, on: true };
+    (window as unknown as { __press: typeof seen }).__press = seen;
+    const region = document.querySelector('[data-region="main"]')!;
+    const box = () => region.querySelector('[data-composer]')?.getAttribute('data-composer') ?? null;
+    addEventListener('keydown', function press(event) {
+      if (event.key !== 'Enter') return;
+      removeEventListener('keydown', press, true);
+      const at = performance.now();
+      const was = box();
+      const frame = () => {
+        if (!seen.on) return;
+        const now = Math.round(performance.now() - at);
+        seen.frames += 1;
+        if (seen.sign === null && region.querySelector('[role="status"][aria-label="Starting"]')) seen.sign = now;
+        if (seen.moved === null && box() !== null && box() !== was) seen.moved = now;
+        if (seen.sent === null && region.querySelector('[data-transcript-scroller]')?.textContent?.includes(words!)) seen.sent = now;
+        if (!region.textContent?.includes(words!)) seen.noWords += 1;
+        const row = document.querySelector<HTMLElement>(`[data-surface="files"] [role="treeitem"][data-path="${tree}"]`);
+        if (row === null || row.getClientRects().length === 0) seen.noTree += 1;
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, true);
+  }, [text, root] as const);
+  return () => page.evaluate(() => {
+    const seen = (window as unknown as { __press: { on: boolean; sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; noTree: number } }).__press;
+    seen.on = false;
+    const { sign, moved, sent, frames, noWords, noTree } = seen;
+    return { sign, moved, sent, frames, noWords, noTree };
+  });
+}
+
+for (const carrier of ['relay', 'direct'] as const) {
+  test(`F6: the first message starts one chat in the folder that is open, over the ${carrier} route, and what was opened beside it stays; a linked worktree, a folder that is no project, and another folder in its place`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-st-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-st-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const s = await startScene(carrier, (bHome) => {
+        git(join(bHome, START_REPO), 'worktree', 'add', '-q', '-b', 'side', join(bHome, 'start-side'));
+        for (const name of ['start-loose', 'start-swap']) {
+          mkdirSync(join(bHome, name));
+          writeFileSync(join(bHome, name, START_FILE), `${name}\n`);
+        }
+        return [
+          { folder: join(bHome, START_REPO), reply: 'Started in the repository.' },
+          { folder: join(bHome, 'start-side'), reply: 'Started in the linked worktree.' },
+          { folder: join(bHome, 'start-loose'), reply: 'Started in no project.', trust: true },
+          { folder: join(bHome, 'start-swap'), reply: 'Started in the folder there now.' },
+        ];
+      }, held, { root, aUserData, untrusted: join(root, 'b-home', 'start-loose') });
+      const { b, bHome, repo, said } = s;
+      const page = s.page;
+      const files = surface(page, 'files');
+      const viewer = page.locator(`[data-file-viewer][data-path="${join(repo, START_FILE)}"]:visible`).first();
+      const ticks = join(root, 'ticks.log');
+      const ticked = () => (existsSync(ticks) ? readFileSync(ticks, 'utf8').split('\n').filter(Boolean) : []);
+
+      let app = '';
+      await test.step('Send, pressed twice, with a running command, an open file with unsaved text and a dropped file: one chat, the message once, and all of it stays', async () => {
+        const text = 'Go on from what is open here.';
+        await s.openFolder(START_REPO);
+        await openSurface(page, 'Terminal');
+        const terminal = await shownTerminal(page);
+        await quoting(expect.poll(async () => (await terminalRows(page, terminal)).some((row) => row.trim() !== ''), { timeout: 60_000 }).toBe(true), said);
+        await typeInTerminal(page, terminal, `echo $$ >> '${ticks}'; while :; do echo tick >> '${ticks}'; sleep 0.2; done`);
+        await expect.poll(() => ticked().length, { timeout: 30_000, message: 'the command runs' }).toBeGreaterThan(2);
+        await openSurface(page, 'Files');
+        const tree = (name: string) => files.locator(`[role="treeitem"][data-path="${join(repo, name)}"]`);
+        await expect(async () => {
+          if (!(await tree('src').isVisible())) await files.locator(`[role="treeitem"][data-path="${repo}"]`).click();
+          await expect(tree('src')).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
+        await page.mouse.move(300, 200); // the folder's own tooltip lies over its first row, for as long as the row has the focus
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-radix-popper-content-wrapper]')).toHaveCount(0);
+        await tree('src').click();
+        await expect(tree('src/main.ts')).toBeVisible({ timeout: 30_000 });
+        await tree(START_FILE).click();
+        await quoting(expect(viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 }), said);
+        await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
+        await page.keyboard.press('Meta+ArrowLeft');
+        await page.keyboard.type('typed before the chat');
+        await page.keyboard.press('Enter');
+        await expect(viewer).toHaveAttribute('data-dirty', 'true');
+        await page.waitForTimeout(500);
+        const tabs = await sideTabNames(page, 'upper');
+        await composerOf(page).click();
+        await dropTextFile(page, START_DROP);
+        await s.write(text);
+        await s.shot('1-before-send');
+        expect(await s.projects(), 'nothing registered on B so far').not.toContain(repo);
+        const pressed = await watchPress(page, text, repo);
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        app = await s.session(0);
+        await s.moved(app);
+        await quoting(expect(chatText(page, 'Started in the repository.').first()).toBeVisible({ timeout: 60_000 }), said);
+        await page.waitForTimeout(1_000);
+        const saw = await pressed();
+        console.log(`[rw9-f6] ${carrier}, from the press, ms: ${JSON.stringify(saw)}`);
+        expect(saw.sign, 'the first sign of the press').toBeLessThan(250); // 100 ms is the bar on a person's Mac; the line above has the time
+        expect(saw.noTree, `of ${saw.frames} frames, those without Files' tree`).toBe(0);
+        expect(saw.noWords, `of ${saw.frames} frames, those without the words: the tab's own change to the chat, too short to see`).toBeLessThanOrEqual(4);
+        expect((await s.running()).filter(Boolean), 'one chat').toHaveLength(1);
+        expect(await s.directory(app)).toBe(repo);
+        const written = await s.written(app);
+        expect(written, 'one message').toHaveLength(1);
+        expect(written[0]).toContain(text);
+        expect(readFileSync(join(repo, uploadMention(written, app)!), 'utf8')).toBe(START_DROP.content);
+        expect(uploadedFiles(repo, app)).toHaveLength(1);
+        await expect(tree('src/main.ts'), 'the open part of the tree').toBeVisible();
+        expect(await sideTabNames(page, 'upper'), 'the tabs, in their order').toEqual(tabs);
+        await expect(viewer).toHaveAttribute('data-dirty', 'true');
+        await s.shot('2-the-chat-with-what-was-open');
+        await viewer.locator('[data-editor-controls]').getByRole('button', { name: 'Save', exact: true }).click({ timeout: 60_000 });
+        await quoting(expect.poll(() => readFileSync(join(repo, START_FILE), 'utf8'), { timeout: 60_000, message: 'the text is saved in the folder on B' }).toBe('typed before the chat\nfirst line\n'), said);
+        const count = ticked().length;
+        await expect.poll(() => ticked().length, { timeout: 30_000, message: 'the command still runs' }).toBeGreaterThan(count);
+        const ptys = (await b.request<{ ptys: { appSessionId: string; pid: number }[] }>('pty.list')).ptys;
+        expect(ptys.filter((pty) => pty.appSessionId === app).map((pty) => String(pty.pid)), 'B holds the same shell for the session').toEqual([ticked()[0]]);
+        await expect.poll(s.projects, { timeout: 60_000, message: 'its project, as of a chat started there by hand' }).toContain(repo);
+      });
+
+      const side = join(bHome, 'start-side');
+      await test.step('a linked worktree, and another chat brought to the front at once: it starts in the worktree and has its message', async () => {
+        const text = 'Go on in the linked worktree.';
+        await s.openFolder('start-side');
+        await s.write(text);
+        await page.keyboard.press('Enter');
+        await newChatInNoProject(page);
+        const there = await s.session(1);
+        await quoting(expect.poll(() => s.written(there), { timeout: 60_000, message: 'its first message' }).toHaveLength(1), said);
+        expect((await s.written(there))[0]).toContain(text);
+        expect(await s.directory(there)).toBe(side);
+        expect(await s.projects(), 'the worktree is no project').not.toContain(side);
+      });
+
+      await test.step('a folder that is no project and isn’t trusted: nothing starts until the person trusts it there, and the words stay', async () => {
+        const text = 'Go on in no project.';
+        const loose = join(bHome, 'start-loose');
+        await s.openFolder('start-loose');
+        await s.write(text);
+        await page.keyboard.press('Enter');
+        const review = s.starting().getByRole('button', { name: 'Review trust…', exact: true });
+        await quoting(expect(review).toBeVisible({ timeout: 60_000 }), said);
+        await expect(composerOf(page)).toContainText(text);
+        expect((await s.running()).filter(Boolean)).toHaveLength(2);
+        await s.shot('3-not-trusted');
+        await review.click();
+        const card = page.getByRole('dialog', { name: `Trust this folder on ${B_NAME}?` });
+        await quoting(expect(card).toContainText(loose, { timeout: 60_000 }), said);
+        await card.getByRole('button', { name: 'Trust and start', exact: true }).click();
+        const there = await s.session(2);
+        await s.moved(there);
+        await quoting(expect(chatText(page, 'Started in no project.').first()).toBeVisible({ timeout: 60_000 }), said);
+        expect(await s.directory(there)).toBe(loose);
+        expect(await s.written(there)).toHaveLength(1);
+      });
+
+      await test.step('another folder in its place at the press: nothing starts there until the person opens it', async () => {
+        const text = 'Go on in the folder I opened.';
+        const swap = join(bHome, 'start-swap');
+        await s.openFolder('start-swap');
+        await s.write(text);
+        renameSync(swap, join(root, 'was'));
+        mkdirSync(swap);
+        writeFileSync(join(swap, START_FILE), 'another folder’s\n');
+        await page.keyboard.press('Enter');
+        await quoting(expect(main(page).locator('[data-place-line="replaced"]')).toBeVisible({ timeout: 60_000 }), said);
+        await expect(s.starting(), 'said once, where the place is').toHaveCount(0);
+        await expect(composerOf(page)).toContainText(text);
+        expect((await s.running()).filter(Boolean)).toHaveLength(3);
+        await s.shot('4-another-folder-at-send');
+        await page.getByRole('button', { name: 'Open this one', exact: true }).first().click();
+        await quoting(expect(main(page).locator('[data-place-line="here"]')).toBeVisible({ timeout: 60_000 }), said);
+        await composerOf(page).click();
+        await page.keyboard.press('Enter');
+        const there = await s.session(3);
+        await s.moved(there);
+        await quoting(expect(chatText(page, 'Started in the folder there now.').first()).toBeVisible({ timeout: 60_000 }), said);
+        const written = await s.written(there);
+        expect(written).toHaveLength(1);
+        expect(written[0]).toContain(text);
+      });
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // B's engine takes its time to be ready (each of the replay's rows waits), so what comes between has the time to.
+  test(`F6: what comes between a chat’s start and its first message, over the ${carrier} route: a short cut, a long one, either side started again; one chat each time, and the message once or in the person’s hands`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sb-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sb-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const names = ['short-cut', 'long-cut', 'a-again', 'b-again', 'no-ledger'] as const;
+      const s = await startScene(carrier, (bHome) => names.map((name) => {
+        mkdirSync(join(bHome, name));
+        writeFileSync(join(bHome, name, START_FILE), `${name}\n`);
+        return { folder: join(bHome, name), reply: `Answered in ${name}.` };
+      }), held, { root, aUserData, env: { MAWS_E2E_REPLAY_ROW_MS: '2500' } });
+      const { b, said, ways } = s;
+      const cut = () => ways.forEach((way) => way.cut());
+      const restore = () => ways.forEach((way) => way.restore());
+      const unsent = () => main(s.page).getByRole('status', { name: 'Your message', exact: true });
+      /** Pressed, and the start is B's to make. */
+      const press = async (i: number) => {
+        await s.openFolder(names[i]!);
+        await composerOf(s.page).click();
+        await dropTextFile(s.page, { name: START_DROP.name, content: names[i]! });
+        await s.write(`Go on after ${names[i]}.`);
+        await s.page.keyboard.press('Enter');
+        await quoting(expect(s.starting()).toContainText(`Starting on ${B_NAME}`), said);
+        const at = join(s.bHome, names[i]!);
+        await quoting(expect.poll(async () => JSON.stringify((await b.request<{ intents: { location: unknown }[] }>('session.intent.list')).intents.map((intent) => intent.location)), { timeout: 30_000, intervals: [50], message: 'B has the start' }).toContain(at), said);
+      };
+      /** The message is in the chat once, with its file. */
+      const inTheChat = async (i: number, app: string) => {
+        await quoting(expect.poll(() => s.written(app), { timeout: 60_000, message: 'the message in the chat' }).toHaveLength(1), said);
+        const written = await s.written(app);
+        expect(written[0]).toContain(`Go on after ${names[i]}.`);
+        expect(readFileSync(join(s.bHome, names[i]!, uploadMention(written, app)!), 'utf8')).toBe(names[i]);
+        await quoting(expect(chatText(s.page, `Answered in ${names[i]}.`).first()).toBeVisible({ timeout: 90_000 }), said);
+        await expect(composerOf(s.page), 'and in the box no more').not.toContainText('Go on after');
+        expect(await s.written(app)).toHaveLength(1);
+        await expect(unsent()).toHaveCount(0);
+      };
+      /** The words and the file are in the chat's box, a line says so, and one press sends them. */
+      const inTheBox = async (i: number, app: string) => {
+        await quoting(expect(unsent()).toContainText(`The chat started on ${B_NAME}, and your message wasn’t sent`, { timeout: 60_000 }), said);
+        await expect(composerOf(s.page)).toContainText(`Go on after ${names[i]}.`);
+        await expect(main(s.page).getByRole('list', { name: 'attachments' }).getByText(START_DROP.name)).toBeVisible();
+        await s.page.waitForTimeout(3_000);
+        expect(await s.written(app), 'not sent by itself').toHaveLength(0);
+        await s.shot(`7-unsent-${names[i]}`);
+        await composerOf(s.page).click();
+        await s.page.keyboard.press('Enter');
+        await inTheChat(i, app);
+      };
+      const oneChat = async (count: number) => expect((await s.running()).filter(Boolean), 'one chat a start').toHaveLength(count);
+
+      await test.step('the link cut for a moment: the message goes by itself', async () => {
+        await press(0);
+        await s.shot('5-starting');
+        const from = Date.now();
+        cut();
+        await s.linkIs('not up');
+        restore();
+        await s.linkIs('up');
+        console.log(`[rw9-f6] ${carrier}: the short cut took ${Date.now() - from} ms`);
+        const app = await s.session(0);
+        await s.moved(app);
+        await inTheChat(0, app);
+        await oneChat(1);
+      });
+
+      await test.step('the link gone for longer: the chat is found again, and the message waits in its box', async () => {
+        await press(1);
+        cut();
+        await quoting(expect(s.starting()).toContainText(`It isn’t known yet whether the chat started on ${B_NAME}`, { timeout: 30_000 }), said);
+        await s.shot('6-away');
+        restore();
+        const app = await s.session(1);
+        await s.moved(app);
+        await inTheBox(1, app);
+        await oneChat(2);
+      });
+
+      await test.step('MAWS quit on A between the two: the next run has the chat, and the message in its box', async () => {
+        await press(2);
+        await held.a!.cleanup();
+        held.a = null;
+        await s.launch();
+        const app = await s.session(2);
+        await s.moved(app);
+        await inTheBox(2, app);
+        await oneChat(3);
+      });
+
+      await test.step('B’s MAWS started again between the two: one chat, and the message once', async () => {
+        await press(3);
+        await s.restartB(4);
+        await s.linkIs('up');
+        const app = await s.session(3);
+        await s.moved(app);
+        await quoting(expect.poll(async () => (await s.written(app)).length === 1 || (await unsent().count()) === 1, { timeout: 60_000 }).toBe(true), said);
+        await ((await unsent().count()) === 1 ? inTheBox(3, app) : inTheChat(3, app));
+        await oneChat(4);
+      });
+
+      await test.step('B lost its record of what it was asked: A says it can’t find out, and starts nothing by itself', async () => {
+        await press(4);
+        await s.restartB(5, () => rmSync(join(b.userData, 'spine-ops.jsonl')));
+        await s.linkIs('up');
+        await quoting(expect(s.starting()).toContainText(`Couldn’t find out whether the chat started on ${B_NAME}`, { timeout: 90_000 }), said);
+        await expect(composerOf(s.page)).toContainText('Go on after no-ledger.');
+        await s.shot('8-not-known');
+        await s.page.waitForTimeout(3_000);
+        expect((await s.running()).filter(Boolean).length, 'no second chat').toBeLessThanOrEqual(5);
+      });
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('F6: a B from before a folder’s start: Send asks to add the folder, as it did, and the chat has its message once', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-so-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-so-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const s = await startScene('relay', (bHome) => [{ folder: join(bHome, START_REPO), reply: 'Started as before.' }], held, { root, aUserData, env: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.folders.start' } });
+    const text = 'Go on as before.';
+    await s.openFolder(START_REPO);
+    await s.write(text);
+    await s.page.keyboard.press('Enter');
+    const sheet = s.page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` });
+    await quoting(expect(sheet).toContainText(`adds the folder as a project on ${B_NAME}`, { timeout: 60_000 }), s.said);
+    expect(await s.projects()).not.toContain(s.repo);
+    const from = Date.now();
+    await sheet.getByRole('button', { name: 'Add and start', exact: true }).click();
+    const app = await s.session(0);
+    await s.moved(app);
+    const moved = Date.now() - from;
+    await quoting(expect(chatText(s.page, text).first()).toBeVisible({ timeout: 60_000 }), s.said);
+    console.log(`[rw9-f6] as before, relay, ms from Add and start: ${JSON.stringify({ moved, sent: Date.now() - from })}`);
+    await quoting(expect(chatText(s.page, 'Started as before.').first()).toBeVisible({ timeout: 60_000 }), s.said);
+    expect(await s.directory(app)).toBe(s.repo);
+    expect(await s.written(app)).toHaveLength(1);
+    expect(await s.projects(), 'added, as the sheet said').toContain(s.repo);
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 /** What a scene's helper has started, held as each is acquired: the caller's `finally` stops them, A first, whatever failed. */
 type Held = { scene: RemoteScene | null; a: MawsLaunch | null; transcript?: () => void };
 

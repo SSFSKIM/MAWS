@@ -37,7 +37,7 @@ import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
 import { readerRowsOf, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
-import { folderStandingOf } from '../ipc/place'; // RW9 F1
+import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place'; // RW9
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
 import type { ChatStart } from '@shared/ipc/schema/intent'; // RW9 F6
 import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -1110,6 +1110,7 @@ describe('a New chat tab started on another machine', () => {
   const chosen = { projectId: P, label: 'app', path: '/repo', branch: null, worktree: null, choose: async () => ({ ok: true }) as const, newProject: async () => ({ ok: true }) as const, setWorktree: async () => ({ ok: true }) as const };
   beforeEach(() => {
     resetRemoteSpawn();
+    forgetFolders();
     useSessions.setState({ projects: new Map(useSessions.getState().projects).set(P, project(P, 0, { name: 'app', directory: '/repo', org: { key: KEY, name: 'app', source: 'remote', smnsId: null } })) });
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
   });
@@ -1142,6 +1143,7 @@ describe('a New chat tab started on another machine', () => {
     expect([invoked('session.spawn'), editorOf().editor.getText()]).toEqual([[], 'build it']);
     // no answer is no proof either
     await notStarting();
+    act(() => sayFolder(A, target, null)); // RW9 F2: Send waits for the folder till then
     await key(editorOf(), { key: 'Enter' });
     await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
     await waitFor(() => expect(fake.pending('folder.open')).toBe(1));
@@ -1234,8 +1236,8 @@ describe('a New chat tab started on another machine', () => {
 
     it('says why nothing was started, with the one press that helps, and gives the box back', async () => {
       await type('build it');
-      says({ stands: 'not-started', why: { from: 'folder', reason: 'replaced' } });
-      expect(line()?.textContent).toBe('Not started. Another folder is here now. The one you opened was moved or deleted, and this one has its name.Open this one');
+      says({ stands: 'not-started', why: { from: 'folder', reason: 'repository-replaced' } });
+      expect(line()?.textContent).toContain('Not started. ');
       says({ stands: 'not-started', why: { from: 'link', reason: 'not-sent', words: 'Not sent: mini never received it' } });
       expect(line()?.textContent).toBe('Not started: mini can’t be reachedTry again');
       expect(editorOf().editor.isEditable).toBe(true);
@@ -1243,7 +1245,10 @@ describe('a New chat tab started on another machine', () => {
       await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
       expect(line()?.textContent).toBe('Starting on mini…');
       await act(() => fake.reply('folder.entry', { status: 'refused', reason: 'gone' }));
-      await waitFor(() => expect(line()?.textContent).toContain('This folder isn’t on mini any more'));
+      // the folder's word is the place's to say, and closes Send; no second line says it
+      await waitFor(() => expect(line()).toBeNull());
+      expect([folderStandingOf(A), greyed(primary())]).toEqual([{ at: 'refused', reason: 'gone' }, true]);
+      expect(editorOf().editor.getText()).toBe('build it');
     });
 
     it('asks for the trust first, then starts by the same Send', async () => {
@@ -1277,12 +1282,41 @@ describe('a New chat tab started on another machine', () => {
     it('gives the box back while the machine is away for long, and its Send still starts no second', async () => {
       await type('build it');
       says({ asking: true, cut: true });
-      expect(line()?.textContent).toContain('mini can’t be reached');
+      expect(line()?.textContent).toContain('It isn’t known yet whether the chat started on mini');
       await type(' now');
       expect(editorOf().editor.getText()).toContain('now');
       await key(editorOf(), { key: 'Enter' });
       expect(invoked('folder.entry')).toEqual([]);
     });
+  });
+
+  // RW9 F2: the chat's middle says what became of the folder; nothing starts in another one of its name meanwhile
+  it('sends nothing into a folder that isn’t the one opened, or whose machine left, keeps what is typed, and sends once it is right', async () => {
+    const stub = stubIntent({}, {}, chosen);
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    const send = () => primary();
+    const held = async (words: string) => {
+      expect(send().getAttribute('aria-disabled')).toBe('true');
+      expect(accessibleDescription(send())).toContain(words);
+      await key(editorOf(), { key: 'Enter' });
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+      expect([invoked('session.spawn'), invoked('session.projects.list'), stub.start.mock.calls]).toEqual([[], [], []]);
+      expect(editorOf().editor.getText()).toBe('build it');
+    };
+    act(() => sayFolder(A, target, { at: 'refused', reason: 'replaced' }));
+    await held('Another folder is in its place now');
+    act(() => sayFolder(A, target, null));
+    act(() => useMachines.getState().applyRoster([]));
+    await held('mini is no longer one of your machines');
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 2, carrier: 'relay' }]));
+    expect(send().getAttribute('aria-disabled')).not.toBe('true');
+    await key(editorOf(), { key: 'Enter' });
+    await answerProjects([]);
+    await answerFolder(standing());
+    await waitFor(() => expect(useDialogs.getState().open).not.toBeNull());
+    act(() => useDialogs.setState({ open: null }));
   });
 
   // Board ticket 421 (D11): `session.spawn` carries no set, so a chat that will start on another machine offers no Tools

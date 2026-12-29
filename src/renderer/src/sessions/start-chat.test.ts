@@ -133,7 +133,7 @@ describe('the press', () => {
   it('starts nothing where another folder is by now, and every tool of the chat hears which', async () => {
     main.answers['folder.entry'] = () => ({ status: 'refused', reason: 'replaced' });
     await press();
-    expect(startOf(TAB)).toMatchObject({ stands: 'not-started', why: { from: 'folder', reason: 'replaced' } });
+    expect(startOf(TAB)).toBeUndefined(); // the place's line says it, and closes Send
     expect(folderStandingOf(TAB)).toEqual({ at: 'refused', reason: 'replaced' });
     expect([fake.invoked('intent.startChat'), isStarting(useComposerStore.getState(), TAB), shows(TAB)]).toEqual([[], false, true]);
   });
