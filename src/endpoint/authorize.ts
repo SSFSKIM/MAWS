@@ -539,6 +539,10 @@ export class Authorizer {
     if (row.owners === true && !(await reads.owners()).includes(who.member)) return no('owners-only');
     if (row.owners === 'member' && !(await reads.memberOwners()).includes(who.member)) return no('owners-only'); // RW9 F1
 
+    // RW9 F6: a start in a certain folder is a member owner's, whatever right to spawn a grant gives
+    const intoFolder = name === 'session.spawn' && typeof input === 'object' && input !== null && (input as { folder?: unknown }).folder !== undefined;
+    if (intoFolder && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');
+
     // 2. A grade, and an input its command takes.
     const spec = this.#gradeOf(name, row);
     if (spec === undefined) return no('ungraded');
@@ -625,7 +629,7 @@ export class Authorizer {
     if (grade === 'spawn' && row.target === 'machine') {
       // P5 O7 M9: a trust card's answer is a current owner's alone to give; 2026-11-06: so is a chat in the home
       const ownerSpawn = name === 'session.spawn' && owners.includes(who.member);
-      const refusal = spawnRefusal(input as Readonly<Record<string, unknown>>, policy, () => reads.settingsMode(), this.ctx.checkouts, ownerSpawn);
+      const refusal = spawnRefusal(input as Readonly<Record<string, unknown>>, policy, () => reads.settingsMode(), this.ctx.checkouts, ownerSpawn, name === 'session.spawn');
       if (refusal !== null) return no(refusal);
     }
     // The owner's observation set 4 (2026-11-27): every launch admits Bypass permissions later (engine-host/launch.ts), so
@@ -640,7 +644,7 @@ export class Authorizer {
 
     // RW9 F1: who asks for a folder, as the machine's services judge the folder by it
     let folder: FolderAsker | undefined;
-    if (row.owners === 'member') {
+    if (row.owners === 'member' || intoFolder) {
       folder = (await this.ctx.folderAsker?.(who.member)) ?? undefined;
       if (folder === undefined) return no('unavailable');
     }

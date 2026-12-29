@@ -56,6 +56,7 @@ import { AcquireOutcomeSchema, SetupEventSchema, SetupResourcesSchema, StartOutc
 import { TrustStateSchema } from '../../sessions/trust';
 // C10 end
 import { SetupOpenedSchema, type CommandSpec } from './common';
+import { FolderAskerSchema } from './folder'; // RW9 F6
 import { SendUploadsSchema } from './files'; // P5 O7 M8: a send's uploads
 import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded for the address codec (loose, so its JSON Schema is the plain string's)
 // P2-C start (2026-10-09)
@@ -1024,12 +1025,19 @@ export const SessionSpawnInputSchema = z.strictObject({
   // P5 O7 M9 (Interfaces §U): the asker accepted the checkout's trust card, so the machine runs the attested bootstrap the
   // local start runs; the endpoint admits it for a machine owner only (src/endpoint/policy.ts' `spawnRefusal`)
   trust: z.literal('accepted').optional(),
+  // RW9 F6 (docs/protocol/folder-binding.md, "A chat's start"), only to an endpoint that lists `rl2.folders.start`.
+  // `folder`: the word the host gave for the folder at `checkout` (`folder.entry`). The chat starts in that folder or not
+  // at all, whether or not a project is registered there, and nothing is registered; a member owner's alone.
+  folder: z.string().min(1).max(128).optional(),
+  // `ready`: answered once the engine is, or with the start taken back; absent, at `launching`.
+  until: z.literal('ready').optional(),
+  by: FolderAskerSchema.optional(), // the endpoint's, beside `folder`; never a caller's (policy.ts)
 });
 export type SessionSpawnInput = z.infer<typeof SessionSpawnInputSchema>;
 export const SPAWN_REFUSALS = ['untrusted', 'unknown-checkout', 'worktree-exists'] as const; // the reasons a caller words; any other is a sentence
 export const SessionSpawnOutputSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ok'), appSessionId: AppSessionIdSchema }),
-  z.strictObject({ status: z.literal('refused'), reason: z.string() }),
+  z.strictObject({ status: z.literal('refused'), reason: z.string(), folder: z.literal(true).optional() /* RW9 F6: `reason` is a FolderReason */ }),
 ]);
 export type SessionSpawnOutput = z.infer<typeof SessionSpawnOutputSchema>;
 const o7Commands = {

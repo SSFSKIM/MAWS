@@ -41,11 +41,17 @@ const tellsBirth = ({ path, anchor }: Pick<CheckedFolder, 'path' | 'anchor'>): P
   return births;
 };
 
+/** `entering`, before the program and its arguments. */
+export async function enter(folder: Pick<CheckedFolder, 'path' | 'anchor' | 'repository'>, file: string, args: readonly string[]): Promise<Entered> {
+  const before = await entering(folder);
+  return { ...before, args: [...before.args, file, ...args] };
+}
+
 /**
- * What to start so that `file` runs in `folder`, or not at all. With the check's repository it runs at the checkout's
+ * What to start so that the program whose words follow runs in `folder`, or not at all. With the check's repository it runs at the checkout's
  * top, with Git's directories named.
  */
-export async function enter(folder: Pick<CheckedFolder, 'path' | 'anchor' | 'repository'>, file: string, args: readonly string[]): Promise<Entered> {
+export async function entering(folder: Pick<CheckedFolder, 'path' | 'anchor' | 'repository'>): Promise<Entered> {
   const tells = await tellsBirth(folder);
   const repo = folder.repository;
   const places = repo === undefined ? [{ path: '.', anchor: folder.anchor }] : [{ path: '.', anchor: repo.top.anchor }, repo.gitDir, repo.commonDir, ...(folder.path === repo.top.path ? [] : [{ path: folder.path, anchor: folder.anchor }])];
@@ -55,7 +61,7 @@ export async function enter(folder: Pick<CheckedFolder, 'path' | 'anchor' | 'rep
   });
   return {
     file: '/bin/sh',
-    args: ['-c', SCRIPT, 'enter', String(compared.length), ...compared.flat(), file, ...args],
+    args: ['-c', SCRIPT, 'enter', String(compared.length), ...compared.flat()],
     cwd: repo?.top.path ?? folder.path,
     env: repo === undefined ? {} : { GIT_DIR: repo.gitDir.path, GIT_COMMON_DIR: repo.commonDir.path, GIT_WORK_TREE: '.' },
   };

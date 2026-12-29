@@ -11,6 +11,12 @@
 // `machineHome`, `os.homedir()`'s realpath read once (`$HOME`, else the account's), the home the trust card's `~` read and
 // the folder list read too, and one the home-root rule drops (it drops the account's home beside it: machineHomes); a
 // worktree needs a project's checkout.
+//
+// RW9 F6 (docs/protocol/folder-binding.md, "A chat's start"): `folder`, the word this machine gave for the folder at
+// `checkout`: the chat starts in that folder or not at all (./start-folder.ts), a known checkout or not, and nothing is
+// registered. `until: 'ready'`, which `folder` implies: answered once the engine is ready or the start taken back, and one
+// taken back leaves nothing here but a worktree it couldn't remove. Its first message then comes as any message does, so
+// a start and its message are two answers.
 import type { ProjectId } from '@shared/graph/ids';
 import type { LaunchedBy } from '@shared/graph/session';
 import { PermissionModeSchema } from '@shared/graph/enums';
@@ -19,10 +25,12 @@ import { asTyped } from '@shared/engine/grant';
 import type { HandlerContext } from '@shared/ipc/client';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { Location, SetupIntentPatch } from '@shared/sessions/intent';
-import type { StartOutcome } from '@shared/sessions/setup';
+import type { AcquireOutcome, StartOutcome } from '@shared/sessions/setup';
+import type { FolderReason } from '@shared/machine/folder-binding';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { machineHome } from '@shared/machine/machine-home';
 import type { ServicesBus } from '@shared/spine/bus';
+import type { FolderBindings } from '../folders/bindings';
 import { IntentRefused, type SessionService } from './service';
 import { untilLaunching } from './until-launching';
 
@@ -30,7 +38,8 @@ type SpawnInput = CommandInput<'session.spawn'>;
 type SpawnOutput = CommandOutput<'session.spawn'>;
 
 export interface SpawnDeps {
-  sessions: Pick<SessionService, 'create' | 'patch' | 'startSession' | 'discard'>;
+  sessions: Pick<SessionService, 'create' | 'patch' | 'startSession' | 'startEnd' | 'discard'>;
+  folders?(): Pick<FolderBindings, 'standing'> | null; // RW9 F6
   // the machine's projects, hidden ones included: a checkout is known when a row's directory is exactly it, as the
   // endpoint's checkout source reads them (src/mawsd/daemon.ts)
   projects(): ReadonlyArray<{ id: string; directory: string }>;
@@ -41,6 +50,7 @@ export interface SpawnDeps {
 const WORKTREE_EXISTS = new Set(['worktree path exists', 'branch exists']);
 
 const refused = (reason: string): SpawnOutput => ({ status: 'refused', reason });
+const folderRefused = (reason: FolderReason): SpawnOutput => ({ status: 'refused', reason, folder: true });
 
 export function registerSpawn(bus: Pick<ServicesBus, 'register' | 'onEmitted'>, deps: SpawnDeps): void {
   bus.register('session.spawn', (input, context) => spawn(bus, deps, input, context));
@@ -53,7 +63,17 @@ async function spawn(bus: Pick<ServicesBus, 'onEmitted'>, deps: SpawnDeps, input
   if (effort !== null && !effort.success) return refused(`effort: ${input.effort} is not an effort level`);
   const home = input.checkout === HOME_CHECKOUT;
   if (home && input.worktree !== undefined) return refused('worktree: a new worktree needs a project’s checkout');
-  const project = home ? null : deps.projects().find((row) => row.directory === input.checkout);
+  // RW9 F6: the folder, found as it stands now for the member the endpoint judged
+  const standing = async () => {
+    const folders = deps.folders?.() ?? null;
+    if (input.folder === undefined) return null;
+    return folders === null || input.by === undefined ? { refused: 'unreadable' as const } : folders.standing(input.folder, input.checkout, input.by);
+  };
+  const found = await standing();
+  if (found !== null && 'refused' in found) return folderRefused(found.refused);
+  const within = found?.folder;
+  const known = home ? null : deps.projects().find((row) => row.directory === input.checkout);
+  const project = within === undefined ? known : (known ?? null);
   if (project === undefined) return refused('unknown-checkout');
 
   const location: Location =
@@ -81,14 +101,37 @@ async function spawn(bus: Pick<ServicesBus, 'onEmitted'>, deps: SpawnDeps, input
     throw error;
   }
 
+  // UX wave U1c (the review round's R3): the display, and so the title, as typed; the brief goes as it came
+  const message = input.brief === undefined ? null : { content: input.brief, display: asTyped(input.brief) };
+  // P5 O7 M9: the trust card answered on the asking device (an owner's alone, the endpoint's policy) runs the attested
+  // bootstrap the local start runs for an accepted card; MAWS writes no trust itself
+  const start = { message, options: input.trust === 'accepted' ? { trust: 'accepted' as const } : {} };
+  if (within !== undefined || input.until === 'ready') {
+    let ended: AcquireOutcome;
+    try {
+      const starting = deps.sessions.startSession(appSessionId, { ...start, ...(within !== undefined && { within }) });
+      const end = deps.sessions.startEnd(appSessionId)!; // in the tick it was started in
+      const outcome = await starting;
+      if (outcome.status !== 'starting') return abandon(startRefusal(outcome));
+      ended = await end;
+    } catch (error) {
+      if (error instanceof IntentRefused) return abandon(error.message);
+      throw error;
+    }
+    if (ended.status === 'ready') return { status: 'ok', appSessionId };
+    // A start that failed with a conversation begun keeps its session (setup.ts' rollback), so it did start.
+    if (ended.status === 'failed' && ended.resources.record === 'kept') return { status: 'ok', appSessionId };
+    // A worktree it couldn't remove stays, with the intent by which this machine's own card resolves it.
+    const clean = input.worktree === undefined || (ended.status === 'failed' && (ended.resources.worktree?.state ?? 'removed') === 'removed');
+    if (clean) await deps.sessions.discard(appSessionId);
+    const now = await standing();
+    return now !== null && 'refused' in now ? folderRefused(now.refused) : refused(endReason(ended));
+  }
+
   const launching = untilLaunching((listener) => bus.onEmitted('session.setup', listener), appSessionId); // tapped before the start: its setup's events may precede its answer
   let outcome: StartOutcome;
   try {
-    // UX wave U1c (the review round's R3): the display, and so the title, as typed; the brief goes as it came
-    const message = input.brief === undefined ? null : { content: input.brief, display: asTyped(input.brief) };
-    // P5 O7 M9: the trust card answered on the asking device (an owner's alone, the endpoint's policy) runs the attested
-    // bootstrap the local start runs for an accepted card; MAWS writes no trust itself
-    outcome = await deps.sessions.startSession(appSessionId, { message, options: input.trust === 'accepted' ? { trust: 'accepted' } : {} });
+    outcome = await deps.sessions.startSession(appSessionId, start);
   } catch (error) {
     launching.cancel();
     if (error instanceof IntentRefused) return abandon(error.message);
@@ -102,6 +145,12 @@ async function spawn(bus: Pick<ServicesBus, 'onEmitted'>, deps: SpawnDeps, input
   // retained worktree), and the asker hears the setup's own error.
   const failure = await launching.done;
   return failure === null ? { status: 'ok', appSessionId } : refused(failure);
+}
+
+function endReason(end: Exclude<AcquireOutcome, { status: 'ready' }>): string {
+  if (end.status === 'failed') return end.message;
+  if (end.status === 'held') return 'another process holds the session';
+  return startRefusal(end);
 }
 
 // What a start's guards answered instead of `starting`, as the spawn's refusal reason.

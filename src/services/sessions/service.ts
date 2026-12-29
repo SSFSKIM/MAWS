@@ -32,6 +32,7 @@ import { checkAdditionalDirectories, checkLocation, sessionDirectoryOf, trustDir
 import { mawsToolsOf, readSettings, routeOfSettings, seedPermissionMode } from './launch-mapping'; // board ticket 421: mawsToolsOf
 import { archiveRecord, deleteRecord, forkIntentOf, previewDeletion, renameRecord, revealablePath } from './record-actions';
 import type { BootstrapNote } from './intents';
+import type { StandingFolder } from '../folders/bindings'; // RW9 F6
 import { awaitsReady, liveRows, markInterrupted, reconcileIntent, type LiveRows } from './recovery';
 import { removeCreatedWorktree, retainedWorktree, type Setup } from './setup';
 import { forkRefusal, guardIntentStart, guardResumeStart, sideThreadRefusal, type GuardContext, type Guarded } from './start-guards';
@@ -814,12 +815,17 @@ export class SessionService {
   // P2-A: registered in the caller's tick when nothing is in flight (before readiness, as an acquisition registers), so
   // an acquisition arriving after it joins this start; its end is the setup's own `ready` or `failed`. With a run in
   // flight the join is decided once ready, when the intents are loaded.
-  startSession(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions }): Promise<StartOutcome> {
+  startSession(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions; within?: StandingFolder /* RW9 F6: an intent's start is in this folder or none */ }): Promise<StartOutcome> {
     const early = this.inflight.has(appSessionId) ? null : this.inflight.open(appSessionId, this.deps.intents.get(appSessionId) !== null ? 'setup' : 'record-start', args.options);
     return this.startWhenReady(appSessionId, args, early);
   }
 
-  private async startWhenReady(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions }, early: Registration | null): Promise<StartOutcome> {
+  /** RW9 F6: how the start of `appSessionId` in flight ends, asked in the tick it was started in; null: none is. */
+  startEnd(appSessionId: AppSessionId): Promise<AcquireOutcome> | null {
+    return this.inflight.get(appSessionId)?.done ?? null;
+  }
+
+  private async startWhenReady(appSessionId: AppSessionId, args: { message: FirstMessage | null; options: StartOptions; within?: StandingFolder }, early: Registration | null): Promise<StartOutcome> {
     try {
       await this.ready();
     } catch (error) {
@@ -936,7 +942,7 @@ export class SessionService {
 
   // The start guards (start-guards.ts). One that could not answer (the relay check, a fail-closed holder read, a git
   // failure) hands the message back as a rejection does, then fails the command with its error.
-  private async guardIntent(s: Setup, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions }): Promise<Guarded> {
+  private async guardIntent(s: Setup, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions; within?: StandingFolder }): Promise<Guarded> {
     try {
       return await guardIntentStart(s, this.guardContext, intentIn, args);
     } catch (error) {

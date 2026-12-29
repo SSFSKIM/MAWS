@@ -81,6 +81,7 @@ export interface CheckoutsDeps {
 
 export interface CheckoutsRoot extends Settling {
   readonly files: Pick<FilesService, 'readResolved'>; // files.readResolved's handler: library.read's reach in process (P5 O4 M3, src/services/library/files.ts)
+  readonly folders: FolderBindings | null; // RW9 F6: a chat's start in a folder opened from another machine; null in a run that has none
   stop(): void;
 }
 
@@ -157,6 +158,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   registerScmHandlers(scm, bus);
   return {
     files,
+    folders, // RW9 F6: a chat's start in one
     busy: () => scm.runs.busy(),
     settled: () => scm.runs.settled(),
     // each part stopped whatever an earlier one threw (D21)

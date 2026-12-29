@@ -79,6 +79,10 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
         if (!followed.has(client.id)) await files.unwatchIn(folder, path, client.id);
         return { status: 'watching' as const, id: folder.id };
       }),
+    'folder.entry': async ({ binding }, by) => {
+      const answer = await bindings.entry(binding, by);
+      return 'refused' in answer ? refused(answer.refused) : { status: 'stands', word: answer.word };
+    },
     // a hold is the client's own, so it is given back whatever became of the folder or of the person's rights
     'folder.unwatch': async ({ binding, path }, _by, client) => {
       const stated = decodeBinding(binding);

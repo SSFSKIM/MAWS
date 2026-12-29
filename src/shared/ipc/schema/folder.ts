@@ -69,11 +69,14 @@ export const FolderWriteOutputSchema = z.discriminatedUnion('status', [...FilesW
 /** RW9 F5: the folder as it was found just now, for a terminal's start in it (`pty.spawnIn`). */
 export const FolderPlaceOutputSchema = z.discriminatedUnion('status', [PlacedSchema.extend({ status: z.literal('placed') }), RefusedSchema]);
 
+/** RW9 F6: the word a chat's start in the folder names it by (`session.spawn`'s `folder`): a hash, since a start's proof is shown to others. */
+export const FolderEntryOutputSchema = z.discriminatedUnion('status', [z.strictObject({ status: z.literal('stands'), word: z.string() }), RefusedSchema]);
+
 /** Who asks, as the endpoint judged: the word for their enrollment and the machine's, and the protected folders they opened. */
 export const FolderAskerSchema = z.strictObject({ enrollment: z.string().min(1), opened: z.array(z.string()).max(64) });
 export type FolderAsker = z.infer<typeof FolderAskerSchema>;
 
-type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | void;
+type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | z.infer<typeof FolderEntryOutputSchema> | void;
 type ActAnswer = z.infer<typeof FolderWriteOutputSchema>;
 
 export const commands = {
@@ -82,6 +85,7 @@ export const commands = {
   'folder.read': { input: FolderReadInputSchema, output: FolderReadOutputSchema, owner: 'machine' },
   'folder.watch': { input: FolderPathSchema, output: FolderWatchOutputSchema, owner: 'machine' },
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
+  'folder.entry': { input: z.strictObject({ binding: BindingString }), output: FolderEntryOutputSchema, owner: 'machine' }, // RW9 F6
   'folder.write': { input: FolderWriteInputSchema, output: FolderWriteOutputSchema, owner: 'machine' }, // RW9 F3
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
   // command's own schema; the answer is that command's too, and is read by it in the app that asked. On the wire it is
@@ -93,7 +97,7 @@ export const commands = {
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */
-export const FOLDER_ASKS = ['folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch'] as const;
+export const FOLDER_ASKS = ['folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.entry'] as const;
 export type FolderAsk = (typeof FOLDER_ASKS)[number];
 /** What `folder.acted` may be asked: what changes something there. */
 export const FOLDER_ACTS = ['folder.write'] as const;

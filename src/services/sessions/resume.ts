@@ -31,6 +31,16 @@ const NO_OUTPUT = 'no_output';
 export const RETRY_REASON = 'The engine gave no output for 30 s.';
 export const RETRY_DETAIL = 'No output from the engine for 30 s · trying once more';
 
+/**
+ * RW9 F6: a chat that was started and never got a message: its engine was ready and ended before one came. The engine
+ * writes a transcript with the first message, so there is none to `--resume`, which would fail for good; it starts anew
+ * under the id it has.
+ */
+async function isBlank(s: Setup, record: SessionRecord): Promise<boolean> {
+  if (record.engineSessionId === null || s.sessions.summaryOf(record.appId) !== null) return false;
+  return !(await pathExists(await transcriptPathOf(s.env, record.directory, record.engineSessionId)));
+}
+
 export async function runResume(
   s: Setup,
   record: SessionRecord,
@@ -83,7 +93,7 @@ export async function runResume(
     // P5 O12 M11: the record's spawner, as at its start; the bootstrap above named none
     const proofFile = s.spawnerProofs.pathOf(appSessionId);
     const ceiling = launchCeiling(s, appSessionId, record.launchedBy); // observation set 4's review
-    const decided = await ownerChannelLaunch(s, resumeLaunchSpec(record, input.options, { trust: attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), proofFile, mawsTools: served.set /* board ticket 421 */, ceiling, sminosHome /* the question sheet's C5 */ }, s.settings()), { kind: 'resume', transcriptOf: appSessionId });
+    const decided = await ownerChannelLaunch(s, resumeLaunchSpec(record, input.options, { trust: attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), proofFile, mawsTools: served.set /* board ticket 421 */, ceiling, sminosHome /* the question sheet's C5 */, blank: await isBlank(s, record) /* RW9 F6 */ }, s.settings()), { kind: 'resume', transcriptOf: appSessionId });
     let spec = decided.spec;
     // P2-C end
     let end: LaunchEnd;

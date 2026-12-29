@@ -101,7 +101,11 @@ export interface LaunchPlan {
   // Board ticket 421 (Interfaces §C): the set of MAWS's tools this launch serves (the spec's, else the full set); the
   // spawn row records it, from which an adopter takes it
   mawsTools: MawsToolSet;
+  enter?: string[]; // RW9 F6: the spec's, before `bin` as the process starts (`argvOf`)
 }
+
+/** The words a plan's process is started with. `bin` and `args` stay what the engine itself is run as, once `enter` became it. */
+export const argvOf = (plan: Pick<LaunchPlan, 'bin' | 'args' | 'enter'>): string[] => [...(plan.enter ?? []), plan.bin, ...plan.args];
 
 // An `extraSettings` (or spec field) that would displace something X6 guarantees. `session.launch` answers
 // `refused { reason: 'settings_conflict' }` without spawning (M5).
@@ -367,6 +371,7 @@ export function buildLaunch(
     ...(readRoute(spec) === 'machine' && { route: 'machine' as const }), // P5 O7 M9
     engineVersion: opts.engineVersion,
     mawsTools,
+    ...(spec.enter !== undefined && { enter: spec.enter }),
   };
 }
 

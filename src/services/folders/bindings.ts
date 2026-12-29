@@ -10,7 +10,7 @@
 // this process has held the folder open that can't be, since an inode in use isn't used again; it holds those on the
 // machine's own disk (another disk it would keep from ejecting). A folder without a birth time that this run of the host
 // hasn't opened for anyone is the same place and unproven: `unconfirmed`, until the person opens it again.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -59,6 +59,9 @@ export interface CheckedFolder {
   readonly repository?: CheckedRepository;
 }
 
+/** What a start needs of one: nothing of its files is read. */
+export type StandingFolder = Pick<CheckedFolder, 'path' | 'anchor' | 'still'>;
+
 export type Refused = { refused: FolderReason };
 export type Checked = { folder: CheckedFolder } | Refused;
 export type Opened = { binding: string; id: string; path: string; name: string; repository: FolderRepository | null; tools: boolean };
@@ -77,6 +80,8 @@ export class FolderBindings {
   /** The statements this run of the host made of folders with no birth time: the person isn't asked again in it. */
   readonly #made = new Set<string>();
   readonly #held = new Map<string, FileHandle>();
+  /** Stands in a start's word for a birth time that isn't there: what this run found, it alone can find again. */
+  readonly #run = randomUUID();
 
   constructor(deps: FolderBindingsDeps) {
     this.#deps = deps;
@@ -130,12 +135,44 @@ export class FolderBindings {
       if (binding.repository === undefined || now === null || !this.#sameRepository(binding.repository, now.placed)) return { refused: 'repository-replaced' };
       repository = { ...now.placed, linked: now.said.linked };
     }
-    const still = async () => {
-      const at = await this.#at(path);
-      return typeof at !== 'string' && same(at, anchor);
-    };
-    return { folder: { id, path, anchor, still, ...(repository && { repository }) } };
+    return { folder: { id, path, anchor, still: this.#still(path, anchor), ...(repository && { repository }) } };
   }
+
+  /**
+   * The word a chat's start in `text`'s folder names it by (RW9 F6). The start is an act the caller signs, and what is
+   * signed is shown to others as the proof of who started the chat, so it carries this and no binding: a hash, which says
+   * nothing of the folder and which `standing` alone compares, with the folder that is there.
+   */
+  async entry(text: string, by: FolderAsker): Promise<{ word: string } | Refused> {
+    const checked = await this.check(text, by, { start: true });
+    return 'refused' in checked ? checked : { word: await this.#word(checked.folder.path, checked.folder.anchor, by) };
+  }
+
+  /** The folder at `path`, where it is the one `word` was given for: what `check` answers, for a start. */
+  async standing(word: string, path: string, by: FolderAsker): Promise<{ folder: StandingFolder } | Refused> {
+    if (!word.startsWith(`${this.#who(by)}.`)) return { refused: 'enrollment' };
+    if (!this.#allowed(path)) return { refused: 'outside-home' };
+    if (!readableInside(path, this.where, this.openedBy(by))) return { refused: 'protected' };
+    const at = await this.#at(path);
+    if (typeof at === 'string') return { refused: at === 'nothing' ? 'gone' : at };
+    if (word !== (await this.#word(path, at, by))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
+    return { folder: { path, anchor: at, still: this.#still(path, at) } };
+  }
+
+  /** Of a disk other than the home's its number too: another disk may be mounted in its place. */
+  async #word(path: string, { dev, ino, birth }: Anchor, by: FolderAsker): Promise<string> {
+    const disk = dev === (await this.#homeDevice()) ? 'home' : dev;
+    return `${this.#who(by)}.${digest([path, disk, ino, birth === '0' ? this.#run : birth])}`;
+  }
+
+  #who(by: FolderAsker): string {
+    return digest([this.#deps.machine, by.enrollment]).slice(0, 16);
+  }
+
+  #still = (path: string, anchor: Anchor) => async (): Promise<boolean> => {
+    const at = await this.#at(path);
+    return typeof at !== 'string' && same(at, anchor);
+  };
 
   async dispose(): Promise<void> {
     const held = [...this.#held.values()];

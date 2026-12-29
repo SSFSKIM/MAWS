@@ -24,7 +24,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { makePrivateDirectory } from '@shared/host/private-listen';
 import type { StdinFrame } from '@shared/wire/frames';
-import type { LaunchPlan } from '../launch';
+import { argvOf, type LaunchPlan } from '../launch';
 import { signalOrphan, SWEEP_GRACE_MS } from '../live-ledger';
 import { isAlive, procStartOf } from '../supervisor-files';
 import { AsyncQueue, cleanLine, parseStdoutLine, NotWritten, TransportClosed, type EngineTransport, type Promotion, type StderrItem, type TransportItem } from '../transport';
@@ -349,7 +349,7 @@ class HostedTransport {
   }
 
   private launchLine(plan: LaunchPlan): ClientMessage {
-    return { t: 'launch', appSessionId: this.o.appSessionId, engineSessionId: plan.sessionId, argv: [plan.bin, ...plan.args], cwd: plan.cwd, env: plan.env, ...(this.o.prestart === true && { prestart: true as const }) };
+    return { t: 'launch', appSessionId: this.o.appSessionId, engineSessionId: plan.sessionId, argv: argvOf(plan), cwd: plan.cwd, env: plan.env, ...(this.o.prestart === true && { prestart: true as const }) };
   }
 
   private attachListeners(connection: HostConnection): void {

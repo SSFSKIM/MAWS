@@ -39,7 +39,7 @@ import type { MachineSettingsService } from '@shared/spine/machine-settings';
 import type { SpineView } from '@shared/spine/view';
 import { startArtifactDefaults } from './artifacts/defaults';
 import { startCatalogMachine } from './catalog/machine';
-import { startCheckouts } from './checkouts-root';
+import { startCheckouts, type CheckoutsRoot } from './checkouts-root';
 import { fileMisses, GIT_MISS_FILE } from './git/miss-memory'; // perf-under-load M19
 import { DAEMON_FILES } from '@shared/daemon/files'; // perf-under-load M19
 import { startConnectors } from './connectors';
@@ -629,6 +629,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const sessionsDir = join(profile, 'sessions');
   const intents = new FileIntentStore(join(sessionsDir, 'intents'));
   let sessionService: SessionService | null = null;
+  let checkoutsRoot: CheckoutsRoot | null = null; // RW9 F6: made after the services that ask it for a folder
   // The view (Interfaces §B; D9, D10): what the renderer is told, backed by the parts above; its `acquire` the session
   // service's, below, which a refused run does not start
   const spineView = createSpineView({
@@ -768,7 +769,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       }),
     });
     const unintercept = registerSessionServiceHandlers(service, bus, sessions.mode); // P5 O3-D M4: the rewind repair's intercepts in launch mode index only
-    registerSpawn(bus, { sessions: service, projects: () => index.projects.list({ includeHidden: true }) }); // P5 O7 M4: a spawn from another device
+    registerSpawn(bus, { sessions: service, projects: () => index.projects.list({ includeHidden: true }), folders: () => checkoutsRoot?.folders ?? null }); // P5 O7 M4: a spawn from another device
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;
     settling.push(service.work);
@@ -1011,7 +1012,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       } catch {
         return null; // an index this run cannot read says nothing: the spawn stays unknown
       }
-      return launched === null ? null : { ok: true, value: { status: 'ok', appSessionId: launched.appId } };
+      // RW9 F6: the record is written before the engine is started, so with none nothing runs, and nothing will: a start is
+      // never taken up again without its caller
+      return { ok: true, value: launched === null ? { status: 'refused', reason: 'the start was cut off as the machine’s MAWS ended' } : { status: 'ok', appSessionId: launched.appId } };
     });
   }
 
@@ -1074,6 +1077,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // perf-under-load M19: the last missed file event, in mawsd's own directory, so a restart remembers it
     gitMisses: fileMisses(join(profile, DAEMON_FILES.dir, GIT_MISS_FILE)),
   });
+  checkoutsRoot = checkouts;
   parts.push(['checkouts', () => checkouts.stop()]);
   settling.push(checkouts);
 

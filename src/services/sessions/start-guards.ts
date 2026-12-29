@@ -13,6 +13,7 @@ import type { FirstMessage, SetupIntent } from '@shared/sessions/intent';
 import type { StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import type { StartOptions } from '@shared/ipc/schema/session';
+import type { StandingFolder } from '../folders/bindings'; // RW9 F6
 import { attachCommand } from '@shared/sessions/attach';
 import { hostCall, isDirectory, pathExists, realOrSelf, reservationOf, transcriptPathOf } from './context';
 import { holderAuthority, type PausedHolder } from './holders';
@@ -38,7 +39,7 @@ export interface GuardContext {
   adopting?(appSessionId: AppSessionId): boolean; // ticket 851: whether this spine asked a prestart for the intent (taken once)
 }
 
-export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions }): Promise<Guarded> {
+export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: SetupIntent, args: { message: FirstMessage | null; options: StartOptions; within?: StandingFolder }): Promise<Guarded> {
   const appSessionId = intentIn.appSessionId;
   // P3-H (Decision Log 88): a start that must run no turn, refused before anything is written while a message would go
   if (args.options.requireEmptyMessage && (args.message !== null || intentIn.message !== null)) return [pendingMessageRefusal(appSessionId), null];
@@ -85,7 +86,7 @@ export async function guardIntentStart(s: Setup, ctx: GuardContext, intentIn: Se
   if (progress !== intent.progress) await ctx.putIntent({ ...intent, progress, updatedAt: s.now() });
   // ticket 851 (D4): an intent whose prestart this spine asked offers the host its engine
   const adopt = ctx.adopting?.(appSessionId) === true;
-  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }), ...(madeFolder !== undefined && { madeFolder }) })];
+  return [{ status: 'starting', appSessionId }, () => runIntentSetup(s, appSessionId, { route, directFallback, ...(adopt && { adopt }), ...(madeFolder !== undefined && { madeFolder }), ...(args.within !== undefined && { within: args.within }) })];
 }
 
 // What an intent's start guards answer of the intent as the start has written it, writing nothing: a rule's rejection

@@ -162,6 +162,8 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folders', // FOLDERS_CAPABILITY
   // RW9 F3: a file in such a folder saved (`folder.write`), an act of the machine's member owners.
   'rl2.folders.write', // FOLDER_WRITES_CAPABILITY
+  // RW9 F6: a chat started in such a folder: `folder.entry`, and `session.spawn`'s `folder` and `until`.
+  'rl2.folders.start', // FOLDER_STARTS_CAPABILITY
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
