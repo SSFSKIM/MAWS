@@ -67,7 +67,7 @@ import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
 import { useTabOnScreen } from './place';
-import { elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
+import { beforeChatWords, elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
 import { Tip } from '../../../ui/tip';
@@ -135,14 +135,14 @@ function outsideOf(entry: ViewerEntry | null): string | null {
 // person save there, with the window's helper's sentence and no Open File…
 // UX wave U6b-4c (Q2): and `linked`, a file opened through a link in a Markdown file that is itself read-only for the
 // session, with Open File… as for `result` and `added`
-type LabelledReason = 'maws' | 'elsewhere' | 'added' | 'result' | 'linked' | 'outside';
+type LabelledReason = 'before-chat' | 'maws' | 'elsewhere' | 'added' | 'result' | 'linked' | 'outside';
 const labelled = (reason: ReadOnlyReason | null): reason is LabelledReason =>
-  reason === 'maws' || reason === 'elsewhere' || reason === 'added' || reason === 'result' || reason === 'linked' || reason === 'outside';
+  reason === 'before-chat' || reason === 'maws' || reason === 'elsewhere' || reason === 'added' || reason === 'result' || reason === 'linked' || reason === 'outside';
 
 // The word cut (N16 to N20): the panel's sentence and the button's description, without "Read-only: ", which the button
 // says, nor the Open File… step its button under the sentence says; another machine's is the standing's sentence.
 const panelWords = (reason: LabelledReason, entry: ViewerEntry, standing: Parameters<typeof elsewhereWords>[1]): string =>
-  reason === 'elsewhere' ? elsewhereWords(entry, standing)! : EDITOR_COPY.readOnlyPanel[reason];
+  reason === 'before-chat' ? beforeChatWords(entry) : reason === 'elsewhere' ? elsewhereWords(entry, standing)! : EDITOR_COPY.readOnlyPanel[reason];
 
 // UX wave U6e (§D, K2, K5, K8, K10, K11, K13): "Read-only", in the normal text colour, a button whose accessible
 // description is the reason's sentence; a press (Enter or Space with the keyboard on it) opens the panel under it with the

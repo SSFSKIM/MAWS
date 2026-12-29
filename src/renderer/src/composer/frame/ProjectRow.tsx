@@ -28,14 +28,17 @@ import { useMemo, useRef, useState } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
+import { disabledWords } from '@shared/ipc/remote-unavailable';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { machineOf } from '@shared/machine/address';
 import { ipc } from '../../ipc/client';
 import { openDialog } from '../../sessions/dialogs';
+import { BEFORE_CHAT } from '../../sessions/folder-words';
 import { useRemoteSpawn, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
 import { knownCheckouts, suggestionsFor, tabProject, useRemotePlaces } from '../../sessions/remote-setup';
 import { projectsByRecency } from '../../sidebar/derive';
 import { projectSuffixes } from '../../sidebar/project-labels';
+import { useMachines } from '../../stores/machines';
 import { selectProjectOrder, useSessions } from '../../stores/sessions';
 import type { HookResult } from '../setup-intent';
 import type { ProjectRowBinding } from './bindings';
@@ -131,16 +134,19 @@ function RemoteMenu({ appSessionId, target, projectId, projectKey, disabled, onD
   const ordered = useMemo(() => recentProjects({ records, digests, projects: places.projects ?? [] }), [records, digests, places.projects]);
   const shown = ordered.filter((p) => matchesProject(p, query));
   const details = useMemo(() => rowDetails(ordered), [ordered]);
+  const capabilities = useMachines((s) => s.machines.get(machine)?.capabilities);
+  const olderHere = disabledWords('folder.open', { machine: name, phase: 'up', capabilities: capabilities ?? null, owner: null }, BEFORE_CHAT.openAct);
   const choose = (place: Pick<SpawnTarget, 'checkout' | 'label'>) => {
     useRemoteSpawn.getState().choose(appSessionId, { machine, name, key: null, ...place });
     onDone();
   };
-  const newProject = () => {
+  // `opens` (RW9 F1): a folder opened for this chat, registered as nothing
+  const browse = (opens: boolean) => {
     const first = folders?.first;
     if (first == null) return;
     onDone();
     const home = folders?.home ?? null;
-    openDialog({ kind: 'remoteSetup', request: { kind: 'folder', tab: appSessionId, machine, name, key: projectKey, home, first, suggestions: suggestionsFor(knownCheckouts(tabProject(projectId, useSessions.getState().unstarted.get(appSessionId)?.registry ?? null)), home) } });
+    openDialog({ kind: 'remoteSetup', request: { kind: 'folder', ...(opens && { opens: true as const }), tab: appSessionId, machine, name, key: projectKey, home, first, suggestions: suggestionsFor(knownCheckouts(tabProject(projectId, useSessions.getState().unstarted.get(appSessionId)?.registry ?? null)), home) } });
   };
   return (
     <Command label={`Projects on ${name}`} shouldFilter={false} loop>
@@ -174,7 +180,8 @@ function RemoteMenu({ appSessionId, target, projectId, projectKey, disabled, onD
         </Command.Group>
         <Command.Separator alwaysRender className="border-t border-border" />
         <Command.Group className="py-1">
-          <ActionItem value="new-project" label={NEW_PROJECT} why={folders?.newProject ?? null} disabled={disabled || folders?.first == null} onSelect={newProject} />
+          <ActionItem value="open-folder" label={BEFORE_CHAT.openFolder} why={folders?.newProject ?? olderHere} disabled={disabled || folders?.first == null} onSelect={() => browse(true)} />
+          <ActionItem value="new-project" label={NEW_PROJECT} why={folders?.newProject ?? null} disabled={disabled || folders?.first == null} onSelect={() => browse(false)} />
           {target.checkout !== HOME_CHECKOUT && (
             <ActionItem value="no-project" label={NO_PROJECT} why={folders?.noProject ?? null} disabled={disabled || folders === null} onSelect={() => choose({ checkout: HOME_CHECKOUT, label: NO_PROJECT_LABEL })} />
           )}

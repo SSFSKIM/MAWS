@@ -137,7 +137,7 @@ describe('the `folder` feed', () => {
     expect(evs(a, 'f').map((e) => e.body)).toContainEqual({ name: 'folder.changed', payload: { id, path: join(site, 'b.txt'), kind: 'created' } });
     expect(JSON.stringify(evs(a, 'f'))).not.toContain('notes');
     expect(files.watching().sort()).toEqual([documents, site].sort());
-    a.channel.close();
+    a.channel.close('done');
     await waitForNone(() => files.watching());
   });
 

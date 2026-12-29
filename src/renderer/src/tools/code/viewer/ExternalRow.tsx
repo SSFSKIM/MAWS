@@ -23,6 +23,7 @@ import { framedKindOf } from '@shared/files/framed';
 import { opensExternally } from '@shared/ipc/schema/files';
 import { ipc } from '../../../ipc/client';
 import { machineFor } from '../../../ipc/machine';
+import { usePlace } from '../../../ipc/place'; // RW9 F1
 import { COPY_WORDS, openSessionFile } from '../../../lane-b/open-copy';
 import { ELSEWHERE_WORDS, useElsewhereMachine } from '../../../lane-b/remote-session';
 import { formatSize, VIEWER_COPY } from '../copy';
@@ -30,7 +31,8 @@ import { externalKindOf } from './kinds';
 import { classifyFailure, failureOf, type FileFailure } from './notice';
 import { useNoticePlace } from './notice-place';
 import { opens, type ViewerEntry } from './viewer-store';
-import { Tip } from '../../../ui/tip';
+import { Tip, UnavailableButton } from '../../../ui/tip';
+import { BEFORE_CHAT } from '../../../sessions/folder-words';
 
 // The row's button shape, which the framed file's failure body takes too (UX wave U6b-2, M5 decision 3).
 export const rowButton = 'rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg hover:bg-bg-hover';
@@ -41,12 +43,22 @@ export function OpenExternally({ appSessionId, path, agent = false }: { appSessi
   const [problem, setProblem] = useState<{ failure: FileFailure } | { said: string } | null>(null);
   const elsewhere = useElsewhereMachine(appSessionId);
   const place = useNoticePlace(appSessionId);
+  const works = usePlace(appSessionId);
   const open = async () => {
     const result = machineFor(appSessionId) === ipc.localMachine ? await ipc.invoke('files.openExternal', { appSessionId, path, named: true, ...(agent ? { agent: true as const } : {}) }) : await openSessionFile(appSessionId, path, ipc, opens({ appSessionId, path }));
     if (!result.ok) setProblem({ failure: failureOf(result.error) });
     else setProblem(result.value.opened ? null : { said: VIEWER_COPY.notOpened(result.value.message ?? '') });
   };
   const words = problem === null ? null : 'said' in problem ? problem.said : classifyFailure(problem.failure, { ...place, subject: 'file' }).lines[0];
+  // RW9 F1: a copy is made through the session, and there is none yet
+  if (works.at !== 'session')
+    return (
+      <UnavailableButton reason={BEFORE_CHAT.act(works.name)}>
+        <button type="button" className={rowButton}>
+          {VIEWER_COPY.openExternally}
+        </button>
+      </UnavailableButton>
+    );
   return (
     <span className="inline-flex items-center gap-2">
       {/* board ticket 815: where the copy comes from, a tip the keyboard reaches and the button's description */}

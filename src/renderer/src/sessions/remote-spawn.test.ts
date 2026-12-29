@@ -285,7 +285,7 @@ describe('a spawn on another machine', () => {
     expect(spawnTargetOf(LOCAL_TAB, null)).toBeNull();
     useRemoteSpawn.getState().choose(LOCAL_TAB, notes);
     const next = ask(notes, 'go to the notes');
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve)); // the choice is on its way to the chat's intent first (RW9 F1)
     expect(fake.invoked('session.spawn').at(-1)).toEqual({ checkout: '/Users/mini/notes', permission_mode: 'default', brief: 'go to the notes' }); // a new start there
     // the final review: under the next attempt key, never the left one's, which main still answers with the home's attempt
     expect(fake.sessions('session.spawn')).toEqual([LOCAL_TAB, addressOf(TEST_MACHINE, 'new-1~1' as AppSessionId)]);

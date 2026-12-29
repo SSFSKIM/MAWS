@@ -42,6 +42,8 @@ export function fileOfTab(params: unknown): FilesTabParams | null {
 
 // The id a main tab of the file has (`file:<machine>:<path>`), which is also the viewer's key for the file beside the chat.
 export const fileKey = (machine: MachineRef, path: string): string => tabId({ kind: 'file', path, line: null, appSessionId: null, machine });
+/** The machine a file's key names; null for a key that is no file's. */
+export const machineOfFileKey = (key: string): MachineRef | null => (/^file:([^:]+):/.exec(key)?.[1] as MachineRef | undefined) ?? null;
 
 // The strip's pin glyph: never on a tab that holds a file (Decision 16).
 export const pinnableTab = (params: unknown): boolean => !paramsHoldFile(params);

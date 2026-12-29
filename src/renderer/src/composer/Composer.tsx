@@ -68,6 +68,7 @@ import { draftState, serializeDraft, type Serialized } from './editor/serialize'
 import { plainWaitedText } from '@shared/sessions/waited'; // RW6
 import { acquireBeforeMode, precheck, submitMessage, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
+import { isProjectThere } from '../sessions/remote-setup';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { startNoticeId } from '../sessions/store'; // P2-A
@@ -463,6 +464,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           const fresh = startAnew.current; // the person's "Start a new session"
           startAnew.current = false;
+          // RW9 F1: a folder opened there that is no project of that machine is added as one first, the person told
+          if (!(await isProjectThere(at, client))) {
+            openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: appSessionId, target: at, then: retry } });
+            return false;
+          }
           const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', fresh }, client);
           if (spawned.started && spawned.note !== undefined) toast({ level: 'info', text: spawned.note, actions: [], dismissible: true });
           if (spawned.started) return true;

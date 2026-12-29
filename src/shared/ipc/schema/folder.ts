@@ -75,7 +75,7 @@ export const commands = {
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
   // command's own schema; the answer is that command's
-  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown(), owner: 'machine' },
+  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.union([FolderOpenOutputSchema, FolderListOutputSchema, FolderReadOutputSchema, FolderWatchOutputSchema, z.void()]), owner: 'machine' },
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */

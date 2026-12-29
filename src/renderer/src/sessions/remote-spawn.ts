@@ -22,13 +22,11 @@
 //   Send again on the session that started).
 // - A spawn answered `timeout` (the machine took it, no outcome yet) is asked again, by Retry or Send, with the same input,
 //   whatever the text became: main's adapter answers it from the act it still queries, so it starts one session.
-import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import { HOME_CHECKOUT, type SessionSpawnInput } from '@shared/ipc/schema/session';
-import type { MachineRef } from '@shared/machine/ref';
 import type { Location } from '@shared/sessions/intent';
 import { carryArtifactStates } from '../artifacts/registry';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
@@ -38,114 +36,18 @@ import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
+import { dropTarget, resetSpawnTargets, restoreHeldAttempts, samePlace, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
 import { useSetup } from './store';
 
-/** A machine a New chat tab can start its session on, with the place there it starts in once one is chosen. */
-export interface SpawnTarget {
-  machine: MachineRef;
-  name: string;
-  // the directory of that machine's project (of the same org project, with `key`), HOME_CHECKOUT for its home with no
-  // project, or null while no place there is chosen ("Choose a project" on that machine)
-  checkout: string | null;
-  key: string | null; // the org project of the tab's local project it was chosen for; null: a place chosen on the machine
-  label?: string; // the place's words on the project chip when `key` is null: that machine's project's name, or "No project"
-  // the project registry's M11: the registry project the place is a location of, for a New chat in a project with no folder
-  // on this Mac (its machine menu offers the project's other locations from it)
-  registry?: string;
-  // P5 O7 M9 ("Remote setup"): the person accepted that machine's trust card for the checkout, so the spawn carries
-  // `trust: 'accepted'` and the machine runs the attested bootstrap (MAWS never writes trust)
-  trust?: 'accepted';
-}
-
-export interface RemoteSpawnStore {
-  chosen: ReadonlyMap<AppSessionId, SpawnTarget>; // by New chat tab; absent: this Mac
-  spawning: ReadonlyMap<AppSessionId, string>; // the tabs whose spawn is on its way, with the words that say so
-  choose(tab: AppSessionId, target: SpawnTarget | null): void;
-}
+export { chooseSpawnTarget, restoreHeldAttempts, spawnTargetOf, useRemoteSpawn, useSpawnTarget };
+export type { RemoteSpawnStore, SpawnTarget };
 
 const firstSends = new Set<AppSessionId>(); // the spawned sessions whose composer sends the handed document once
-// A New chat tab's spawn attempt, in the window's session storage (it outlives a reload of the page, as main's attempt
-// does), written before the spawn is asked: the machine it starts on (restored on a reload, so the tab's next Send goes
-// there, never to this Mac), the input sent, and the attempt key's number (0: the tab's own id; n: `<tab>~n`, after the
-// person chose "Start a new session"), kept until the tab moves to its new session or the person chooses another machine,
-// never because a request failed. `open`: main may hold the attempt (out, or answered `timeout` or `unknown`), so the
-// tab's next ask is a check on it under the same key, with the input first sent; a definitive refusal closes it, and the
-// next Send is a new start under the same key. `unknown`: its last answer was unknown (main keeps it unresolved).
-const UNCONFIRMED = 'maws.spawn.unconfirmed:';
-// `left` (the final review): the person chose another place (or machine) while it was held: the attempt is theirs no more
-// (no reload restores its place, no Send asks after it), but its number is kept, so the next start takes the next key and
-// main, which answers a key it still holds with that key's own attempt, never takes it for the old one.
-type Unconfirmed = { target: SpawnTarget; input: SessionSpawnInput; attempt: number; open: boolean; unknown: boolean; left?: true };
-const unconfirmed = {
-  get(tab: AppSessionId): Unconfirmed | null {
-    const kept = sessionStorage.getItem(UNCONFIRMED + tab);
-    return kept === null ? null : (JSON.parse(kept) as Unconfirmed);
-  },
-  set: (tab: AppSessionId, value: Unconfirmed) => sessionStorage.setItem(UNCONFIRMED + tab, JSON.stringify(value)),
-  delete: (tab: AppSessionId) => sessionStorage.removeItem(UNCONFIRMED + tab),
-  clear() {
-    for (const key of Object.keys(sessionStorage)) if (key.startsWith(UNCONFIRMED)) sessionStorage.removeItem(key);
-  },
-};
-
-// The machines the tabs were starting on when the page was loaded: a held attempt's (an ordinary choice is memory only).
-const heldTargets = (): Map<AppSessionId, SpawnTarget> => {
-  const chosen = new Map<AppSessionId, SpawnTarget>();
-  for (const key of Object.keys(sessionStorage)) {
-    if (!key.startsWith(UNCONFIRMED)) continue;
-    const tab = key.slice(UNCONFIRMED.length) as AppSessionId;
-    const held = unconfirmed.get(tab);
-    if (held !== null && held.left !== true) chosen.set(tab, held.target);
-  }
-  return chosen;
-};
-
-/** Whether two targets name one place: the same machine and the same checkout there. */
-const samePlace = (a: SpawnTarget, b: SpawnTarget | null): boolean => b !== null && a.machine === b.machine && a.checkout === b.checkout;
-
-export const useRemoteSpawn = create<RemoteSpawnStore>()((set) => ({
-  chosen: heldTargets(),
-  spawning: new Map(),
-  choose(tab, target) {
-    // another machine chosen (or this Mac), or 2026-11-06 another place there: the held attempt is the person's to leave,
-    // so a reload restores, and the next Send asks after, only the place the chip names
-    const held = unconfirmed.get(tab);
-    if (held !== null && held.left !== true && !samePlace(held.target, target)) unconfirmed.set(tab, { ...held, open: false, left: true });
-    set((s) => {
-      const chosen = new Map(s.chosen);
-      if (target === null) chosen.delete(tab);
-      else chosen.set(tab, target);
-      return { chosen };
-    });
-  },
-}));
-
-/** The machines of the attempts still held, chosen again (what loading the page does; tests: a reload). */
-export function restoreHeldAttempts(): void {
-  useRemoteSpawn.setState((s) => ({ chosen: new Map([...s.chosen, ...heldTargets()]) }));
-}
-
 export function resetRemoteSpawn(): void {
   firstSends.clear();
-  unconfirmed.clear();
-  useRemoteSpawn.setState({ chosen: new Map(), spawning: new Map() });
+  resetSpawnTargets();
 }
 
-const targetFor = (chosen: ReadonlyMap<AppSessionId, SpawnTarget>, tab: AppSessionId, key: string | null): SpawnTarget | null => {
-  const target = chosen.get(tab);
-  return target !== undefined && (target.key === null || target.key === key) ? target : null;
-};
-/** The machine the tab starts on, its local project's org project being `key`; null: this Mac. */
-export const spawnTargetOf = (tab: AppSessionId, key: string | null): SpawnTarget | null => targetFor(useRemoteSpawn.getState().chosen, tab, key);
-/**
- * A machine chosen for a tab as the machine menu chooses it: the machine already chosen, chosen again, keeps its place
- * there and what its setup answered (an accepted trust card). The menu and Add machine…'s picker (A4) both choose here.
- */
-export function chooseSpawnTarget(tab: AppSessionId, key: string | null, target: SpawnTarget | null): void {
-  const chosen = spawnTargetOf(tab, key);
-  useRemoteSpawn.getState().choose(tab, target !== null && chosen?.machine === target.machine ? chosen : target);
-}
-export const useSpawnTarget = (tab: AppSessionId | undefined, key: string | null): SpawnTarget | null => useRemoteSpawn((s) => (tab === undefined ? null : targetFor(s.chosen, tab, key)));
 export const useSpawning = (tab: AppSessionId): string | null => useRemoteSpawn((s) => s.spawning.get(tab) ?? null);
 /** Whether the tab's last spawn was taken but not confirmed: its next try checks on that start. */
 export const spawnUnconfirmed = (tab: AppSessionId): boolean => unconfirmed.get(tab)?.open === true;
@@ -337,7 +239,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
   carryArtifactStates(from, spawned, () => useLayout.getState().handOver(from, spawned));
-  useRemoteSpawn.getState().choose(from, null);
+  dropTarget(from);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);
   });
