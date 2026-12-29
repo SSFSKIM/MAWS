@@ -257,7 +257,11 @@ function command(frame) {
     if (instruction === 'work') {
       delta('RW working');
       let next = 0;
-      work = setInterval(() => delta(streamText(0, next++)), 10);
+      // `rw work 1` writes prose at an answer's own pace. The other's digits make one unbroken paragraph, which the window
+      // reads anew at each piece: past 20 KB that alone keeps a busy Mac's window from everything else
+      const words = ['the ', 'work ', 'goes ', 'on, ', 'and ', 'each ', 'part ', 'is ', 'read ', 'as ', 'it ', 'comes. '];
+      const piece = ordinal === 1 ? (i) => (i % 80 === 79 ? '\n\n' : words[i % words.length]) : (i) => streamText(0, i);
+      work = setInterval(() => delta(piece(next++)), 10);
     } else {
       pendingStream = { number: ordinal, barriers: armed().markers };
       stream();

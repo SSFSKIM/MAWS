@@ -181,7 +181,7 @@ export class TwoMachines {
   async work(s: Session): Promise<void> {
     if (s.lane === 'terminal') return this.producer.stream(s.engine);
     await this.atRest(s);
-    const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: 'rw work' });
+    const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: 'rw work 1' });
     if (sent.disposition !== 'sent') throw new Error(`B did not begin: ${sent.disposition}`);
   }
   /** A request for approval, raised on B. */

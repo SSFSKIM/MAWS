@@ -293,7 +293,7 @@ test('RW8: the journey', async () => {
         });
         // a terminal session shows Stop only once its turn runs: it has no such moment
         if (lane === 'app') await step('Stop in the first frame that offers it, right after Send', lane, async (s) => {
-          const text = 'rw work'; // a turn that runs until it is stopped
+          const text = 'rw work 1'; // a turn that runs until it is stopped
           const stops = stage.reached(one, 'stop');
           await expect(primary(stage.page)).toHaveAttribute('data-submit-state', 'send');
           await message(stage.page).click();
