@@ -16,10 +16,11 @@ RW4 to RW7 were each proved alone. Here they are played together, as a person wo
 | What a person met | Cause | Mended in |
 |---|---|---|
 | A long terminal session on another machine opened about twice as slowly as before RW7 | Its first state, 560 KB, went as it was, and RW7 paces what is large in several windows. It now goes deflated | #1357 |
-| Stop pressed right after Send stopped nothing: "no turn had started" while the turn went on to run | The button reads Stop a moment before the turn opens, and the Stop named no turn. It now names the message, and stops the turn that message opens | @STOP@ |
+| Stop pressed right after Send stopped nothing: "no turn had started" while the turn went on to run | The button reads Stop a moment before the turn opens, and the Stop named no turn. It now names the message, and stops the turn that message opens | #1361 |
 | After the other Mac's MAWS restarted, an open app session there stayed at "Catching up with B…" until this app was restarted | Two waits shared one timer (RW4), and a machine that just started answered "not yours to see" where it meant "not yet" | #1351 |
 | "Nothing needs you right now." while a machine hadn't said anything | Silence was drawn as an all-clear. The Attention view now names who hasn't reported | #1350 |
 | A message left waiting for an away Mac went by itself after a restart of this app, with nothing on screen to say so or stop it | Its line was drawn only above a composer, and there was none | #1352 |
+| What was typed right after Send was lost, a Korean syllable too | The box took no key until the message was taken. It now empties at the press and takes them at once | #1366 |
 | Send showed nothing for up to 0.28 s | RW6 waits for the machine's word before it changes anything. The words are now muted in the frame of the press | #1355 |
 | (no one: a test) `e2e:remote-latency-check` was red on master since RW5 | It listened for something that no longer happens | #1349 |
 
@@ -38,23 +39,29 @@ Milliseconds from the action to what the person waits for, median / 95th percent
 | | the turn is over | 91 / 225 → 116 / 184 | 98 / 194 → 120 / 212 | 111 / 192 → 121 / 192 | 146 / 220 → 154 / 214 |
 | Short drop | current and controllable | 1,342 / 1,652 → 321 / 474 | 1,367 / 1,742 → 375 / 575 | 1,316 / 1,784 → 404 / 540 | 1,433 / 1,866 → 535 / 770 |
 
-**No attempt failed in what it did.** In the first run the *measuring* of a terminal's cold open failed in 8 of 20 attempts on both builds: it looked for a row that wasn't the last. That was corrected and the cell measured again, so its first figures are left out. A second relay run was planned and not made.
+**No attempt failed in what it did.** In the first run the *measuring* of a terminal's cold open failed in 8 of 20 attempts on both builds: the sidebar's hover card covered the row the observer looked for. That was mended and the cell measured again, so its first figures are left out. A second relay run was planned and not made.
 
 **With the slow opening mended** (before, master, mended; first openings of a terminal session whose text deflates as real text does):
 
-@MEASURE@
+| Median / worst, 12 a cell | Before | Master `97541d4d2c` | With #1357 |
+|---|---|---|---|
+| Direct | 267 / 370 | 380 / 594 | 276 / 422 |
+| Relay | 284 / 340 | 427 / 1,054 | 432 / 548 |
+| KB received | 548 | 565 | 136 |
 
-**With the first sign of a Send mended**: @SEND@
+On the direct route it is as fast as before again. Over the relay the slow openings are halved, but the median gained nothing and is still about 150 ms behind. @PACER@
+
+**With the first sign of a Send mended** (#1355), on master `97541d4d2c`, 12 a cell, median / worst: 12 / 20 and 12 / 23 for a terminal session (direct, relay), 13 / 20 and 11 / 20 for an app session.
 
 ## Against the owner's targets
 
 | Target (95th percentile) | Result |
 |---|---|
 | A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68, and what makes the slow ones slow wasn't looked into |
-| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: @TERMINAL@ |
+| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct and by 190 ms over the relay |
 | An unopened session's request seen in a round trip + 250 ms (about 305) | Met in the journey: 268 ms. One sight of it in a play, not a percentile |
 | After a wake, who needs you within 2 s of the link's return | Met in the journey for a lost link: 899 ms. A Mac's real sleep wasn't tried here |
-| First sign of Send and Stop in 100 ms | Stop: met (25 to 39). Send: @SENDTARGET@ |
+| First sign of Send and Stop in 100 ms | Stop: met (25 to 39). Send: missed by 72 to 177 ms as RW4 to RW7 left it, met since #1355 (worst 23) |
 | The machine's receipt in a round trip + 100 ms (about 155) | Met but for two cells, missed by 1 ms (Send, app, relay) and 8 ms (Stop, app, relay) |
 | Current and controllable 1 s after a short drop | Met in all four (474 to 770) |
 | Typing, editing, previews under a transfer | Not measured here. RW7 measured its own part |
