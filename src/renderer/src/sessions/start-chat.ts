@@ -131,7 +131,9 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   if (pressed.get(from)?.message === message) pressed.delete(from);
   const all = await client.invoke('intent.starts', undefined);
   const theirs = all.ok ? all.value.starts.find((one) => one.tab === tab) : undefined;
-  if (mine()) theirs === undefined ? forgetStart(tab) : applyStart(theirs);
+  if (!mine()) return;
+  if (theirs === undefined) forgetStart(tab);
+  else applyStart(theirs);
 }
 
 /** The person lets go of what is said of the chat's start. */

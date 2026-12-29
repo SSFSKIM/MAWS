@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
+import type { ChatStartInput } from '@shared/ipc/schema/intent';
 import type { MainHandler } from '../ipc/router';
 import { STILL_WAITS_WORDS } from '@shared/intent/words';
 import { hasEnded, IntentBook, type Won } from './book';
@@ -89,7 +90,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; starting():
   register('intent.seen', ({ id }) => book.seen(id));
   register('intent.words', ({ id, ...words }) => book.words(id, words));
   register('intent.list', async () => (await ready, { intents: book.list() }));
-  register('intent.startChat', async (input, { client }) => (await begun, starts.begin(input, client)));
+  register('intent.startChat', async (input, { client }) => (await begun, starts.begin(input as ChatStartInput, client)));
   register('intent.startTake', async ({ tab }, { client }) => (await begun, starts.take(tab, client)));
   register('intent.startOver', async ({ tab }) => (await begun, starts.over(tab)));
   register('intent.starts', async () => (await begun, { starts: starts.list() }));

@@ -3,6 +3,7 @@
 // where the person's words are after each way it can end.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName } from '@shared/ipc/schema';
 import type { ChatStart, ChatStartInput } from '@shared/ipc/schema/intent';
 import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -10,7 +11,6 @@ import { tabId } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { sessionRecord } from '../../../../test/support/board-waker';
 import { docOf, paragraph, textNode, type Attachment, type ComposerDoc } from '../composer/editor/doc';
 import { draftOf, registerLiveDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { forgetSubmissions } from '../composer/editor/controller';
@@ -83,7 +83,7 @@ const reply = async (name: CommandName, value: unknown) => {
   void fake.reply(name, value);
   await pass();
 };
-const hasRecord = () => useSessions.setState((s) => ({ records: new Map(s.records).set(CHAT, sessionRecord(CHAT, 'e-1')), listedMachines: new Set(s.listedMachines).add(OTHER_MACHINE) }));
+const hasRecord = () => useSessions.setState((s) => ({ records: new Map(s.records).set(CHAT, { appId: CHAT, engineSessionId: 'e-1', directory: '/srv/site', worktree: null, archived: false, holder: { kind: 'self' } } as unknown as SessionRecord), listedMachines: new Set(s.listedMachines).add(OTHER_MACHINE) }));
 const kept: unknown[] = [];
 const press = (over: Partial<Parameters<typeof startChat>[0]> = {}) => startChat({ from: TAB, target, doc: doc('build it'), intent: { model: null, effort: null, location: null }, mode: 'default', keep: async (draft) => kept.push(draft), ...over }, fake.client);
 const shows = (id: AppSessionId) => JSON.stringify(useLayout.getState().main).includes(tabId({ kind: 'session', appSessionId: id }));

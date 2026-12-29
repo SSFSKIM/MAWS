@@ -42,6 +42,8 @@ type Rec = ChatStart & {
   off: () => void;
 };
 
+type End = Pick<Rec, 'stands'> & Partial<Pick<Rec, 'session' | 'why'>>;
+
 const saidOf = ({ op: _op, page: _page, taker: _taker, off: _off, ...said }: Rec): ChatStart => (void [_op, _page, _taker, _off], said);
 const keptOf = (rec: Rec): KeptStart[] => {
   if (rec.op === null) return [];
@@ -137,7 +139,7 @@ export class ChatStarts {
     if (this.#recs.get(rec.tab) === rec) this.deps.changed(saidOf(rec));
   }
 
-  #end(rec: Rec, to: Pick<Rec, 'stands'> & Partial<Pick<Rec, 'session' | 'why'>>): void {
+  #end(rec: Rec, to: End): void {
     if (this.#recs.get(rec.tab) !== rec) return;
     Object.assign(rec, { asking: false, ...to });
     if (rec.op !== null) void this.#save().catch((error: Error) => this.deps.log(`the end of a chat's start could not be written down: ${error.message}`));
@@ -231,7 +233,7 @@ export class ChatStarts {
     return said.ok ? '' : said.error.message;
   }
 
-  #endOf(rec: Rec, outcome: ActOutcome): Parameters<ChatStarts['#end']>[1] {
+  #endOf(rec: Rec, outcome: ActOutcome): End {
     switch (outcome.state) {
       case 'done': {
         const said = outcome.result as CommandOutput<'session.spawn'>;
