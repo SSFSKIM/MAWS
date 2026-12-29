@@ -171,7 +171,7 @@ import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b
 import { createRenderHandle, loadRenderChunk, type RenderChunk } from './render-handle'; // P5 O5 M4
 import { readRenderRuntime, renderCacheRoot, watchRenderCache } from './render-runtime'; // P5 O5 M6: the Linux render runtime, read at each check
 import type { RenderChild, RenderRuntime, RenderService } from './render-seam'; // types alone: the chunk loads at the first request
-import { DEPARTURE_BOUND_MS, Relay, type RelayApp, type RelayRequest } from './relay';
+import { DEPARTURE_BOUND_MS, Relay, type RelayRequest } from './relay';
 import { createLazySpine, loadServicesEntry, SpineUnavailable, type SpineEntry, type SpineTiming } from './spine-seam';
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
@@ -1074,7 +1074,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // the host's watermark for good.
   let credit: 'daemon' | 'app' = 'daemon';
   const elsewhere = new Set<string>(); // the ptys another machine started, as the pty host last said
-  const appReads = new Map<string, RelayApp>(); // the ptys the app attached to, and which app that was
+  const appReads = new Map<string, Set<object>>(); // the ptys this app attached to, by each attach that took credit
   const creditHere = (ptyId: string) => credit === 'daemon' || (elsewhere.has(ptyId) && !appReads.has(ptyId));
   let ptyCheck = 0; // a check in flight is stale once this moved
   let ptyRequests = 0; // the endpoint's requests to the pty host in flight: no park under them
@@ -1101,14 +1101,16 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     log: (line) => log(`pty-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(paths.ptyHost, pid),
     refuseHello: (peer, appPid) => refuseConnectorless('pty-host.sock', peer, appPid), // P5 O4 M4 (D45): no socket for a refused app
-    intercept: (request, app) => {
-      const { ptyId } = (request.input ?? {}) as { ptyId?: unknown };
-      if (request.name !== 'pty.attach' || typeof ptyId !== 'string') return null;
-      appReads.set(ptyId, app); // before the host's answer: its stream is the app's from there
+    intercept: (request) => {
+      const { ptyId, credit: takes } = (request.input ?? {}) as { ptyId?: unknown; credit?: unknown };
+      if (request.name !== 'pty.attach' || typeof ptyId !== 'string' || takes === false) return null;
+      const attach = {};
+      const reads = appReads.get(ptyId) ?? new Set();
+      appReads.set(ptyId, reads.add(attach)); // before the host's answer: its stream is the app's from there
       const answer = hosts.forward('pty-host', { name: request.name, input: request.input, ...(request.client !== undefined && { client: request.client }) });
       void answer.then((result) => {
-        if (result.ok || appReads.get(ptyId) !== app) return;
-        appReads.delete(ptyId);
+        if (result.ok || !reads.delete(attach) || reads.size > 0) return;
+        if (appReads.get(ptyId) === reads) appReads.delete(ptyId);
         void settleCredit();
       });
       return answer;
@@ -1120,7 +1122,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     attached: () => {
       credit = 'app'; // before anything is forwarded: the renderer's pty.attach takes the credit back (stepFlow's attach)
-      void settleCredit(); // a check in flight is stale now
+      appReads.clear(); // an app may come in place of another, with no departure between
+      ptyCheck += 1;
+      void settleCredit(); // what the app before it was reading, when it takes its place
       clientsChanged();
       // the pty host outlives every app: a fresh login-shell capture per attachment (M8's login-shell decision)
       void hosts.dispatch('pty-host', 'pty.recaptureEnv', undefined).then((result) => {

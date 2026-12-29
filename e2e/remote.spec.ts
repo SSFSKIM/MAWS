@@ -2293,10 +2293,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await picture('7-another-folder-here');
         renameSync(folder, join(root, 'another'));
         renameSync(join(root, 'was'), folder);
-        await openSurface(page, 'Files');
-        await quoting(expect(surface(page, 'files').locator(`[role="treeitem"][data-path="${folder}"]`), 'the chat’s folder is back').toBeVisible({ timeout: 60_000 }), said);
-        await openSurface(page, 'Terminal');
-        await tool().getByRole('button', { name: 'New terminal', exact: true }).click({ timeout: 5_000 }).catch(() => {}); // it starts by itself once the folder is back
+        await tool().getByRole('button', { name: 'Open this one', exact: true }).click(); // the one there now is the chat’s own again
         terminal = await shownTerminal(page);
         await prompted(terminal);
         const next = await pidOf(terminal);
