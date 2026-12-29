@@ -57,6 +57,7 @@ import { placeKey, usePlace } from '../../../ipc/place'; // RW9 F1
 import { openChosenFolder } from '../../../sessions/chosen-folder';
 import { BEFORE_CHAT, folderNotice, PLACE } from '../../../sessions/folder-words';
 import { chooseAnother } from '../../../sessions/open-folder'; // RW9 F2
+import { useOffersBeside } from '../../../sessions/offered-beside';
 import { usePlaceState } from '../../../sessions/place-state';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
@@ -82,6 +83,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
+import { useDocument } from '../viewer/viewer-store';
 import { fileKey, fileOfTab, FILES_TOOL_ID, keep, machineOfHeld, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -166,6 +168,12 @@ const keyboardAsked = new WeakMap<FilesState, number>();
 
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
 
+function Unlisted({ appSessionId, state }: { appSessionId: AppSessionId; state: StandingState }) {
+  const shown = useShown();
+  useOffersBeside(appSessionId, shown && 'act' in state && state.act !== undefined); // RW9 F2
+  return <Standing state={state} />;
+}
+
 // The right sidebar's five states (2026-12-23): the sessions whose folders are not asked for, since no answer could list
 // them: one whose record names no folder, one a terminal runs on another machine until that machine gave its record, and
 // one whose machine is away before its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
@@ -211,6 +219,7 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
 function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabId: string; appSessionId: AppSessionId; session: SessionRecord | null; held: FilesTabParams | null; visible: boolean; focus: { request: number; of: FilesState } }) {
   const machine = held ? machineOfHeld(held, appSessionId) : machineFor(appSessionId);
   const key = held ? fileKey(machine, held.file) : null;
+  const doc = useDocument(appSessionId, key);
   const [tabWidth, measure] = useWidth();
   const [fileColumn, setFileColumn] = useState<HTMLDivElement | null>(null);
   useEffect(() => void useTreeState.getState().load(), []);
@@ -229,7 +238,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
   const roomy = tabWidth >= treeWidth + FILE_WIDTH_MIN;
   const finding = tree.finding === tabId; // U6b-3b (decision 9): Go to file chose this tab
   const place = treePlace({ holdsFile: held !== null, tabWidth, treeWidth, folded: tree.folded, shown: shown.file === file && shown.on, finding });
-  useEffect(() => (visible && key !== null && fileColumn && place !== 'instead' ? registerSideFile(fileColumn, key) : undefined), [visible, key, fileColumn, place]);
+  useEffect(() => (visible && doc !== null && fileColumn && place !== 'instead' ? registerSideFile(fileColumn, doc) : undefined), [visible, doc, fileColumn, place]);
   const inView = visible && place !== 'instead'; // UX wave U6b-2 (Decision Log 29)
   // The button: with room for both it folds the tree for the session (stored); too narrow, it shows the tree in the file's
   // place in this tab, until a file is chosen or it is pressed again. U6b-3b (M1 decision 6): it ends finding first, then
@@ -279,7 +288,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
   const listed = useMemo(() => (session === null || offeredPath === null ? session : { ...session, directory: offeredPath, worktree: null, launchFolder: undefined, agentFolder: undefined }), [session, offeredPath]);
   // U6b-3b: the field above the tree, outside its menu, and while it holds text the list in the tree's place
   const column = unlisted !== null ? (
-    <Standing state={unlisted} />
+    <Unlisted appSessionId={appSessionId} state={unlisted} />
   ) : gone !== null && offered === null ? (
     <GoneNotice appSessionId={appSessionId} gone={gone} />
   ) : (

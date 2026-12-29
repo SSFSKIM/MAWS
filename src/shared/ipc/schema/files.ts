@@ -71,6 +71,9 @@ export type FilesListOutput = z.infer<typeof FilesListOutputSchema>;
 // E5: a file's SHA-256 as lowercase hex, computed by main from the bytes it read or wrote through the descriptor, never
 // by the renderer.
 const HashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+// RW9 F3 (contract X7): a word for the checkout a file is in (src/services/files/checkout.ts), compared and shown back,
+// never read. Two readings of one path that say the same word are of one file.
+const CheckoutWordSchema = z.string().min(1).max(128);
 
 export const FilesReadInputSchema = z.strictObject({
   appSessionId: AppSessionIdSchema,
@@ -139,6 +142,11 @@ export const FilesReadOutputSchema = z.strictObject({
   // the opened descriptor knows them); present exactly in the answer to a raw read, so two raw reads that answer the same
   // identity read the same version, and a read whose file changed while it was read is refused instead
   identity: z.string().min(1).optional(),
+  // RW9 F3: which checkout the file is in; absent for a file outside the folders, and from a peer of before it
+  checkout: CheckoutWordSchema.optional(),
+  // RW9 F3: the version of the file this page is of, the same on every page of an unchanged one; absent from a peer of
+  // before it, except in `folder.read`'s answer
+  version: z.string().optional(),
 });
 export type FilesReadOutput = z.infer<typeof FilesReadOutputSchema>;
 
@@ -151,6 +159,9 @@ export const FilesWriteInputSchema = z.strictObject({
   path: z.string(),
   content: z.string().max(FILES_WRITE_MAX_BYTES),
   expectedHash: HashSchema,
+  // RW9 F3: the checkout the text was begun on, as its read said it (`checkout`): in another one at the same path the
+  // save is refused with FILES_MOVED. A peer that doesn't know the key drops it and compares the content alone.
+  checkout: CheckoutWordSchema.optional(),
 });
 export type FilesWriteInput = z.infer<typeof FilesWriteInputSchema>;
 

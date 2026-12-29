@@ -315,7 +315,7 @@ describe('editor', () => {
       await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
       disk.files[APP] = 'const a = 3;\n'; // no event yet
       fireEvent.click(saveButton()!);
-      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: null }));
+      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: null, checkout: null }));
       await act(async () => read.release());
       await settle();
       expect(entry()).toMatchObject({ theirs: { hash: fakeHash('const a = 3;\n'), view: 'merge' }, saving: false, dirty: true });
@@ -329,7 +329,7 @@ describe('editor', () => {
       type('// mine\n');
       disk.files[APP] = 'const a = 2;\n';
       changed(disk);
-      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'notice', real: null }));
+      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'notice', real: null, checkout: null }));
       const write = disk.hold('files.write');
       fireEvent.click(saveButton()!); // sent with the baseline's hash: the disk answers conflict(2), held
       await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
@@ -393,7 +393,7 @@ describe('editor', () => {
       await act(async () => write.release());
       await waitFor(() => expect(entry().saving).toBe(false));
       expect(entry()).toMatchObject({ named: true, pin: APP, locked: null, editable: true, dirty: true });
-      expect(entry().theirs).toEqual({ text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: APP });
+      expect(entry().theirs).toEqual({ text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: APP, checkout: null });
       fireEvent.click(saveButton()!);
       await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
       expect(disk.callsOf('files.writeOutside')).toEqual([{ appSessionId: MAIN_A, path: APP, content: '// mine\nconst a = 1;\n', expectedHash: fakeHash('const a = 3;\n'), real: APP }]);

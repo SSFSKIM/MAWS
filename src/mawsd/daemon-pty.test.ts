@@ -222,6 +222,18 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     expect(calls.filter((call) => call.name === 'pty.attach')).toEqual([]); // the ledger's attach never reaches the crediting one
   });
 
+  it('a terminal another machine started flows on while this Mac’s own app is attached, which has never read it', async () => {
+    const endpoint = new SeamEndpoint();
+    await scene.start({ endpoint });
+    const app = await scene.app('pty-host');
+    app.ready();
+    const flood = { appSessionId: 'app-session-remote', label: 'flooding', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', `head -c ${FLOOD} /dev/zero | tr '\\0' x; echo flood-over; exec cat`] };
+    const started = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', flood)));
+    const { ptyId } = started.result!.value as { ptyId: string };
+    await until(() => written(ptyId) >= FLOOD + 'flood-over'.length, WAIT_MS, 'the flood and its end');
+    expect(table().inspect(ptyId).flow.mode).toBe('flowing');
+  });
+
   it('a kill in flight across mawsd’s restart completes in the adopted pty host: its query goes in-progress to done with the original binding, once, no host replaced', async () => {
     let open!: () => void;
     killGate = new Promise((resolve) => (open = resolve));

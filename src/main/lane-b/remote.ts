@@ -604,7 +604,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     log: deps.log,
   });
   const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
-  const folders = createRemoteFolders({ remote: deps.remote, emit: deps.emit, log: deps.log, feedRetryMs: timing.feedRetryMs }); // RW9 F1
+  const folders = createRemoteFolders({ save: (link, fields) => save(link, 'folder.write', fields), remote: deps.remote, emit: deps.emit, log: deps.log, feedRetryMs: timing.feedRetryMs }); // RW9 F1
   const checkout = createRemoteCheckout({
     remote: deps.remote,
     emit: deps.emit,
@@ -704,7 +704,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   // the UX wave (U6f): a file outside a session's folders, read, listed, chosen and saved there
   const outside = createRemoteOutsideFiles({
     call: (link, name, fields, { label, boundTo }) => readInPages(link, name, fields, deps.log, label, boundTo !== undefined ? { boundTo } : {}),
-    act: (link, name, fields, { oneChannel, deadline }) => machineAct(link, name, fields, deadline, oneChannel ? { oneChannel: true } : {}),
+    act: (link, name, fields, { oneChannel, deadline }) => name === 'files.writeOutside' ? save(link, name, fields) : machineAct(link, name, fields, deadline, oneChannel ? { oneChannel: true } : {}),
     isAppPage: deps.isAppPage ?? (() => false),
     owns: deps.owns ?? (() => null),
     now,
@@ -730,6 +730,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     openPath: deps.openPath ?? (async () => 'opening a copy is not wired in this process'),
     ...(deps.tempDir !== undefined && { tempDir: deps.tempDir }),
     env: deps.env ?? {},
+    readFolderFile: (link, fields) => folders.readFile(link, fields), // RW9 F3
     readSessionFile: (link, fields, client, options) => outside.read(link, fields, client, { ...options, copy: true }), // the UX wave (U6f): a copy's read
     now,
     log: deps.log,
@@ -936,10 +937,17 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return outcomeAsResult(name, link.name, await handle.outcome);
   }
 
-  // RW6: the ends of the sends and Stops answered pending, by the name each answer gave; a window asks at once, so only the last ones are kept
+  // RW6: the ends of the sends, Stops and (RW9 F3) saves answered pending, by the name each answer gave; a window asks at once, so only the last ones are kept
   const ends = new Map<string, Promise<CommandResult<CommandName>>>();
 
-  /** A send or a Stop answered at its end, or at the pending bound with the name its end is asked by (`outcome`). */
+  /**
+   * RW9 F3: a file's save: one operation, asked about until its end is known, so a lost answer is never a second save. It
+   * goes on the channel it was pressed on or not at all: the person may let the text go before there is another.
+   */
+  const save = (link: RemoteLink, name: 'files.write' | 'files.writeOutside' | 'folder.write', fields: Fields) =>
+    answered(link, name, (pending) => machineAct(link, name, fields, now() + timing.sendPendingMs, { pending, atOnce: true }));
+
+  /** A send, a Stop or a save answered at its end, or at the pending bound with the name its end is asked by (`outcome`). */
   function answered(link: RemoteLink, name: CommandName, act: (pending: () => void) => Promise<CommandResult<CommandName>>): Promise<CommandResult<CommandName>> {
     return new Promise((resolve) => {
       const end: Promise<CommandResult<CommandName>> = act(() => {
@@ -967,11 +975,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       executor: 'machine',
       sendBy: options.sendBy ?? deadline,
       ...(options.oneChannel === true ? { oneChannel: true as const } : {}),
+      ...(options.atOnce === true ? { atOnce: true as const } : {}),
       ...(STEPPED_UP.has(name) ? { stepUp: 'required' as const } : {}),
       ...(requiredBy(name, fields) === undefined ? {} : { requires: requiredBy(name, fields) }), // judged at each transmission
     });
     options.onHandle?.(handle);
-    const result = await settle(link, name, handle, deadline + (options.answerMs ?? 0), String(fields.appSessionId ?? fields.artifactId ?? ''));
+    const result = await settle(link, name, handle, deadline + (options.answerMs ?? 0), String(fields.appSessionId ?? fields.artifactId ?? ''), options.pending);
     if (name === 'session.acquire' && result.ok && record(result.value)?.status === 'ready') machines.get(link.machine)?.lanes.get(String(fields.appSessionId))?.session.kick();
     return result;
   }
@@ -1531,6 +1540,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
+    if (name === 'files.write') return save(link, name, fields);
     if (MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
@@ -1590,7 +1600,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       files: (machine) => artifacts.files(machine),
       scheme: artifacts.scheme,
       assets: (machine) => artifacts.assets(machine),
-      copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
+      copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, 'binding' in source ? source : { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
     },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits) },
     sheetWords: { names: (machine, session) => sheets.names(machine, session), words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },

@@ -248,6 +248,11 @@ export const EDITOR_COPY = {
   sessionGone: 'Its session was removed, so it can’t be saved in place',
   saveAs: 'Save as…', copyText: 'Copy text', savedTo: (path: string) => `Saved to ${path}`,
   saveFailed: (message: string) => `Could not save: ${message}`,
+  // RW9 F3: a save nobody could tell the end of, once the file was looked at; one refused for the chat's folder; and the
+  // folder at the path being another than the text was begun in
+  notSaved: 'Not saved. The file is as it was',
+  notSavedFor: (why: string) => `Not saved: ${why}`,
+  otherFolder: 'Another folder is here now',
   changedOnDisk: 'Changed on disk', reload: 'Reload', keepMine: 'Keep mine', compare: 'Compare',
   conflictOnSave: 'Changed on disk since you opened it',
   // E11 W-D: the disk's version under unsaved edits that cannot be shown as theirs, by why

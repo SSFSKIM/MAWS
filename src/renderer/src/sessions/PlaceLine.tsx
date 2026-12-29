@@ -6,12 +6,14 @@ import { discardChat } from '../keymap/actions-runtime';
 import { openChosenFolder } from './chosen-folder';
 import { placeWords } from './folder-words';
 import { chooseAnother } from './open-folder';
+import { useOfferedBeside } from './offered-beside';
 import { usePlaceState } from './place-state';
 
 const PRESS = 'shrink-0 rounded-sm text-fg underline decoration-border-strong underline-offset-3 outline-accent hover:decoration-fg focus-visible:outline-2';
 
 export function PlaceLine({ appSessionId }: { appSessionId: AppSessionId }) {
   const state = usePlaceState(appSessionId);
+  const beside = useOfferedBeside(appSessionId);
   if (state === null) return null;
   const { words, act } = placeWords(state);
   const quiet = state.is === 'here' || state.is === 'waiting';
@@ -23,7 +25,7 @@ export function PlaceLine({ appSessionId }: { appSessionId: AppSessionId }) {
   return (
     <p role="status" data-place-line={state.is === 'no' ? state.what : state.is} className="m-0 flex min-h-5 min-w-0 items-baseline gap-2 px-1 pb-3 text-ui text-fg-muted">
       <span title={quiet ? (state.path ?? undefined) : undefined} className={quiet ? 'truncate' : 'min-w-0'}>{words}</span>
-      {act !== null && (
+      {act !== null && (act.does === 'discard' || !beside) && (
         <button type="button" onClick={run} className={PRESS}>
           {act.label}
         </button>
