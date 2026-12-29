@@ -45,7 +45,7 @@ import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's l
 import type { RekeyOf } from '../stores/layout-model';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { ipc } from './client';
-import { askUntilAnswered } from './until-answered';
+import { askUntilAnswered, onMachineHeard } from './until-answered';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
 import { queryClient } from './query';
@@ -601,9 +601,8 @@ export function connectPanelEvents(client: MawsBridge = ipc): () => void {
       if (event.reason === 'head' || event.reason === 'refs') invalidateScmQueries((appSessionId) => machineOf(appSessionId) === machine && repoRootOf(appSessionId) === event.repoRoot);
       if (event.reason === 'head' || event.reason === 'refs') useBranchReads.getState().changed(machine, event.repoRoot); // UX wave U5b-2 (§E): the branch read, if held
     }),
-    // P5 O3-E: a machine's host heard again (main's host.status, emitted after it re-reads the daemon at each ready of
-    // the machine host): the git watches it could not answer are asked again (stores/git.ts)
-    client.on('host.status', (_status, { machine }) => useGit.getState().retryUnanswered(machine)),
+    // P5 O3-E: a machine heard again: the git watches it could not answer are asked again (stores/git.ts)
+    onMachineHeard(client, (machine) => useGit.getState().retryUnanswered(machine)),
     client.on('session.setup', () => invalidateScmQueries(() => true, [SCM_STATUS_QUERIES])),
     client.on('fs.workflowChanged', ({ appSessionId }) => void queryClient.invalidateQueries({ queryKey: ['maws', 'fs.workflows', { appSessionId }] })),
     client.on('session.status', ({ appSessionId, status }) => {

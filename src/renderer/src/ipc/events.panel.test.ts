@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { PR_STATE_POLL, prStateKey } from '../tools/scm/queries';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -25,6 +26,24 @@ describe('panel events', () => {
     disconnect();
     fake.event('host.status', {});
     expect(retryUnanswered).toHaveBeenCalledTimes(1);
+    useGit.setState({ retryUnanswered: original });
+  });
+
+  // RW8: no link carries another machine's host.status. Its watches are asked again as a session there is current
+  it('has the git store re-ask another machine’s unanswered watches once the view of a session there is its own now', () => {
+    const fake = fakeClient();
+    const retryUnanswered = vi.fn();
+    const original = useGit.getState().retryUnanswered;
+    useGit.setState({ retryUnanswered });
+    const disconnect = connectPanelEvents(fake.client);
+    const appSessionId = addressOf(OTHER_MACHINE, 'app-2' as AppSessionId);
+    for (const state of ['last-known', 'catching-up'] as const) fake.event('remote.view', { appSessionId, view: { state, reason: null, missing: [], verifies: true } });
+    fake.event('remote.view', { appSessionId, view: null });
+    expect(retryUnanswered).not.toHaveBeenCalled();
+    fake.event('remote.view', { appSessionId, view: { state: 'current', reason: null, missing: [], verifies: true } });
+    fake.event('remote.view', { appSessionId, view: { state: 'unverified', reason: null, missing: [], verifies: false } });
+    expect(retryUnanswered.mock.calls).toEqual([[OTHER_MACHINE], [OTHER_MACHINE]]);
+    disconnect();
     useGit.setState({ retryUnanswered: original });
   });
 

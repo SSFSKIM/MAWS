@@ -8,6 +8,8 @@
 // as unanswered. The returned function stops the asking; an ask already out still settles, so `ask` guards what it
 // applies.
 import type { MawsBridge } from '@shared/ipc/schema';
+import { machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 
 export function askUntilAnswered(client: MawsBridge, ask: () => Promise<boolean>): () => void {
   let live = true;
@@ -35,4 +37,20 @@ export function askUntilAnswered(client: MawsBridge, ask: () => Promise<boolean>
   };
   run();
   return stop;
+}
+
+/**
+ * Told of each machine heard again, so that what it could not answer is asked again: this one's host by `host.status`,
+ * which no link carries; another's by the view of a session there being that machine's now (`remote.view`). A machine whose
+ * MAWS just started comes back before it can tell whose its sessions are, and refuses a read until it can: the view is
+ * current only after that.
+ */
+export function onMachineHeard(client: MawsBridge, heard: (machine: MachineRef) => void): () => void {
+  const offs = [
+    client.on('host.status', (_status, { machine }) => heard(machine)),
+    client.on('remote.view', ({ appSessionId, view }) => {
+      if (view?.state === 'current' || view?.state === 'unverified') heard(machineOf(appSessionId));
+    }),
+  ];
+  return () => offs.forEach((off) => off());
 }

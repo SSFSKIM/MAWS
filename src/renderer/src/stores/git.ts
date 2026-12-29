@@ -9,9 +9,9 @@
 // the directories of the machine it came from.
 // P5 O3-E (the final review of docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, D25): on the daemon shape main's
 // watch replay answers a git.watch `host_unavailable` while the machine host is crashed and `timeout` at the command's
-// budget, rather than holding it until the host comes back. Such a watch is asked again whenever that machine's
-// `host.status` is heard (main emits one after re-reading the daemon at each ready of the machine host), so the
-// Environment row recovers with the host's restart; a re-ask while the host is still down is answered at once.
+// budget, rather than holding it until the host comes back; one of another machine's is, while its link or its MAWS is
+// away. Such a watch is asked again whenever that machine is heard (`onMachineHeard`, ../ipc/until-answered.ts), so the
+// Environment row recovers with it; a re-ask while the host is still down is answered at once.
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The checkout rule and its boundary"): a watch is
 // made from a session when a panel has one, by which another machine bounds the checkout read. Main gives a remote
 // session's watches back by the session whose feed reopened (src/main/lane-b/remote-checkout.ts), so each session holds
@@ -54,7 +54,7 @@ export interface GitStore {
   // been taken); at once when nothing watches it. A surface shown again waits on it to read once, after the watch's answer
   answered(machine: MachineRef, directory: string): Promise<void>;
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
-  retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
+  retryUnanswered(machine: MachineRef): void; // that machine was heard again: its watches it could not answer are asked again
   reset(): void; // tests: forget every entry, hold and release still finishing, without unwatching
 }
 
@@ -92,7 +92,7 @@ const holdKey = (session: AppSessionId | undefined) => session ?? '';
 const readerOf = (w: Watched): AppSessionId | undefined => w.holds.values().next().value?.session;
 
 const EMPTY: GitEntry = { root: null, status: null, uncommitted: null, error: null };
-const UNANSWERED: ReadonlySet<string> = new Set(['host_unavailable', 'timeout']); // the machine could not answer: ask again when it is heard
+export const UNANSWERED: ReadonlySet<string> = new Set(['host_unavailable', 'timeout']); // the machine could not answer: ask again when it is heard
 
 // A bridge that throws (not a command's failure answer) is a failure too, with its message, so nothing stays in flight
 // and nothing escapes as an unhandled rejection.
