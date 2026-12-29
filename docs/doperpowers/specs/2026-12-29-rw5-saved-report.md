@@ -129,6 +129,21 @@ X that states nothing gives no `under`: no copy. An app put back to RW6's versio
 - **The session cards stand beside a copy.** They open for any session this window knows, and a conversation gives way to them by up to 136 px. Without them the text went sideways as X answered. The Environment card says which machine it is and that the details come with it.
 - **No hub, wire or RL2 change.** What X says of whose a session is came with RW6.
 
+## Measured
+
+On a hosted Mac at a load near 14, with a session of 3 MB and a quick way to X (40 ms there and back), 12 starts each. Milliseconds from the window's first frame to the first readable rows of the restored tab, the median and the range:
+
+| | X there | X away |
+| --- | --- | --- |
+| Master ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52382789704)) | 551 (411 to 649) | never |
+| With a copy ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52373230041)) | 349 (254 to 613) | 310 (275 to 405) |
+| A session of this Mac's own, on master, at half the load | 400 (333 to 501) | |
+
+- **The 100 ms are not met, by a copy or by any tab.** What is left is the window's own start: its first frame is an empty shell, and the lists, the layout and the transcript's code come after it. Main answers the ask for a copy in 16 to 42 ms. A tab from another machine is now as quick after a start as one of this Mac's own, or quicker.
+- With X there, two of the 12 starts had X's own rows before a copy was read, and drew none.
+- The age stands in the same frame as the rows. An earlier build had it 100 to 190 ms before them.
+- **The change to X's own rows**, frame by frame in the end-to-end scene: the reader's row stands at one height in every frame, and no frame is without rows. The line above goes as X answers, as it does for a view kept in memory.
+
 ## Reviews
 
 The page had one adversarial read before the build. The whole branch went through the panel (`xhigh`), which returned 35 findings; the fixes through two reviews at `high`, each on its own range. What they found came from three places:
@@ -136,3 +151,9 @@ The page had one adversarial read before the build. The whole branch went throug
 - **What may be kept, seen from one side only.** The mark says whose a session is, and the machines' lists say it too, with others on it. Both are asked now, and the lists' "no" is acted on as they were when they said it.
 - **The moment of the change.** The first build didn't carry the place at all, because views that withhold acts keep none; nor did it load the view that takes over before letting go of the one there. An end-to-end scene now looks at every frame.
 - **Words that are not the person's.** Approvals quote the call they allow, relays and hand-backs carry another session's text, and a message can hold a tag inside another. The person's own part is taken out by the readers that draw those rows, not by a second set of rules.
+
+## Friction
+
+- Macs on the hosted runners were waited for by the hour, so the end-to-end scene's faults were found one a run.
+- ci-gate refused a push over an "open ci-kit alert" once. The cause was a probe of mine, a group named without its script, and naming it cleared the refusal.
+- A scroll set from a test is undone while a reader's place is held. The scene turns the wheel, as a person does.
