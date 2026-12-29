@@ -153,6 +153,7 @@ interface Invocation {
   seen: boolean;
   returned: boolean;
   admitted: boolean;
+  refused?: string; // what the command said, where it did not do it
   release: () => void;
 }
 interface GateGlobal { __rwGate: Invocation }
@@ -160,7 +161,7 @@ interface GateGlobal { __rwGate: Invocation }
 export async function commandGate(n: Native, s: Subject, command: string, mode: 'observe' | 'hold' | 'lose') {
   const electron = n.app.app;
   await electron.evaluate(({ ipcMain }, { command, id, address, mode }) => {
-    type Response = { ok: boolean; value?: { disposition?: string; outcome?: string } };
+    type Response = { ok: boolean; value?: { disposition?: string; outcome?: string; reason?: string }; error?: { message?: string } };
     type Input = {appSessionId?:string; name?:string; input?:{appSessionId?:string}};
     type Handler = (event: unknown, input: Input, ...args: unknown[]) => Promise<Response>;
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
@@ -185,13 +186,14 @@ export async function commandGate(n: Native, s: Subject, command: string, mode: 
       const result = message && answer.ok ? answer.value as unknown as Response : answer;
       gate.admitted = result.ok && (command === 'answer' ? result.value?.outcome === 'delivered' :
         command === 'send' ? result.value?.disposition === 'sent' : true);
+      if (!gate.admitted) gate.refused = result.ok ? JSON.stringify(result.value) : result.error?.message;
       return answer;
     });
   }, { command, id: s.id, address:s.address, mode });
   return {
     read: () => electron.evaluate(() => {
-      const { seen, returned, admitted } = (globalThis as unknown as GateGlobal).__rwGate;
-      return { seen, returned, admitted };
+      const { seen, returned, admitted, refused } = (globalThis as unknown as GateGlobal).__rwGate;
+      return { seen, returned, admitted, refused };
     }),
     release: () => electron.evaluate(() => (globalThis as unknown as GateGlobal).__rwGate.release()),
   };

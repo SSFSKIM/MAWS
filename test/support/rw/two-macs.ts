@@ -15,7 +15,7 @@ export const runFile = z.strictObject({
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
-  rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of the cells this names
+  rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of every cell ('.') or MOST of the cells this names
 });
 export type RunFile = z.infer<typeof runFile>;
 
@@ -45,6 +45,7 @@ export interface PairAttempt extends Work {
   hostLoad: number[]; // the other Mac's one-minute load, just before the action
   phases: Record<string, number | undefined>;
   reader?: 'attached' | 'detached'; // whether a switch came back to a reader the app had kept
+  refused?: string; // what the app said where it did not take the act
   error?: string;
 }
 export const attemptFile = (dir: string, key: string, ordinal: number) => join(dir, key.replace(/[/:]/g, '-') + '-' + ordinal + '.json');
@@ -85,7 +86,7 @@ export function noticed(a: PairAttempt): string[] {
   if (a.attempt === null) return a.started ? ['acted, and no outcome was seen: ' + (a.error ?? 'unknown')] : [];
   const { outcome, rtt, violations } = a.attempt;
   const other = otherWay(a), elapsed = other === null ? a.attempt.elapsed : { controllable: other };
-  if (other === null && outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '')];
+  if (other === null && outcome !== 'ok') return [outcome + (a.route ? ' (' + a.route + ')' : '') + (a.refused ? ': ' + a.refused : '')];
   // Every send of the simulated runs has it too: the composer trims a final line break, on purpose.
   const wrong: string[] = violations.filter((v) => v !== 'text-loss');
   for (const [mark, ms] of Object.entries(elapsed)) {
