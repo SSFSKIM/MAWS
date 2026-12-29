@@ -13,7 +13,7 @@ import * as z from 'zod';
 import { BINDING_MAX } from '../../machine/folder-binding';
 import type { CommandSpec } from './common';
 import { GitBranchCommitsInputSchema, GitBranchCommitsSchema, GitChangeReasonSchema, GitChangesSinceInputSchema, GitChangesSinceSchema, GitCommitDiffInputSchema, GitCommitDiffSchema, GitDiffInputSchema, GitDiffSchema, GitStatusSchema } from './git';
-import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema } from './files';
+import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema, FilesWriteInputSchema, FilesWriteOutputSchema } from './files';
 
 const BindingString = z.string().min(1).max(BINDING_MAX);
 const RefusedSchema = z.strictObject({ status: z.literal('refused'), reason: z.string(), path: z.string().optional() });
@@ -64,6 +64,9 @@ export const FolderReadOutputSchema = z.discriminatedUnion('status', [FilesReadO
 const FolderPathSchema = z.strictObject({ binding: BindingString, path: z.string() });
 export const FolderWatchOutputSchema = z.discriminatedUnion('status', [z.strictObject({ status: z.literal('watching'), id: z.string() /* what its changes are told by */ }), RefusedSchema]);
 
+/** RW9 F3: `files.write` in the folder. Another checkout inside it than the text was begun on fails with FILES_MOVED. */
+export const FolderWriteInputSchema = FilesWriteInputSchema.omit({ appSessionId: true }).extend({ binding: BindingString });
+export const FolderWriteOutputSchema = z.discriminatedUnion('status', [...FilesWriteOutputSchema.options, RefusedSchema]);
 /** RW9 F4: a read of the checkout the folder is in: `git.*`'s input with the binding for its directory, and its answer. */
 const ofGit = <T extends z.ZodType>(value: T) => z.discriminatedUnion('status', [z.strictObject({ status: z.literal('read'), value }), RefusedSchema]);
 const Checkout = z.strictObject({ binding: BindingString });
@@ -84,6 +87,7 @@ const gitCommands = {
 type FolderGitAnswer = z.infer<(typeof gitCommands)[keyof typeof gitCommands]['output']>;
 
 type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | FolderGitAnswer | void;
+type ActAnswer = z.infer<typeof FolderWriteOutputSchema>;
 
 export const commands = {
   'folder.open': { input: FolderOpenInputSchema, output: FolderOpenOutputSchema, owner: 'machine' },
@@ -91,16 +95,22 @@ export const commands = {
   'folder.read': { input: FolderReadInputSchema, output: FolderReadOutputSchema, owner: 'machine' },
   'folder.watch': { input: FolderPathSchema, output: FolderWatchOutputSchema, owner: 'machine' },
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
+  'folder.write': { input: FolderWriteInputSchema, output: FolderWriteOutputSchema, owner: 'machine' }, // RW9 F3
   ...gitCommands, // RW9 F4
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
   // command's own schema; the answer is that command's too, and is read by it in the app that asked. On the wire it is
   // anything: named one by one here, each new ask would change what an older reader takes (docs/protocol/folder-binding.md)
   'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<AskAnswer>, owner: 'machine' },
+  // RW9 F3: the same for an act (`FOLDER_ACTS`), which `machine.op` alone runs: under its operation, kept and asked about
+  'folder.acted': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<ActAnswer>, owner: 'machine' },
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */
 export const FOLDER_ASKS = ['folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.git.watch', 'folder.git.unwatch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits'] as const;
 export type FolderAsk = (typeof FOLDER_ASKS)[number];
+/** What `folder.acted` may be asked: what changes something there. */
+export const FOLDER_ACTS = ['folder.write'] as const;
+export type FolderAct = (typeof FOLDER_ACTS)[number];
 
 /** A change in a watched directory of the folder `id`; `invalidated`: the watch has ended, list and watch again. */
 export const FolderChangedSchema = z.strictObject({ id: z.string(), path: z.string(), kind: FilesChangedSchema.shape.kind });

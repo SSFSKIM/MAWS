@@ -1,6 +1,6 @@
 # A folder on another machine, before a chat runs in it
 
-Contract X7: `rl2.folders`, IPC 119, RL2 1.28; its Git, `rl2.folders.git`, IPC 120, RL2 1.29. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
+Contract X7: `rl2.folders`, IPC 119, RL2 1.28; its Git, `rl2.folders.git`, IPC 121, RL2 1.30. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
 
 ## In one exchange
 
@@ -134,6 +134,8 @@ It begins as a two-line shell that compares where it stands with the folder that
 A new ask is one more entry in `commands` of `schema/folder.ts`, with an input and output of its own, and changes nothing that is there. It takes the next IPC minor and `pnpm wire:manifest`. `folder.asked` takes any name, input and answer on the wire for that reason: the handler reads the input by the ask's own schema, and the asking app reads the answer by it. TypeScript keeps what the handlers return to the asks listed in `AskAnswer`, so add yours there.
 
 What does break the wire, and takes a major: another member in an ask's output union, another value in an enum (`folder.changed`'s `kind`), another required field in `by`. Give a new answer to a new ask, and a new reason to `refused`, whose `reason` is a string.
+
+What changes something there is an **act**: a name in `FOLDER_ACTS` (and its output in `ActAnswer`), a grade that isn't `list` or `view`, and main sends it as an act (`machineAct` in `src/main/lane-b/remote.ts`), not a call. It reaches the same handlers as `folder.acted { command, input, by }`, under the services' ledger: a copy of it runs nothing, and an answer that was lost is asked about by the operation's name. An act whose input is somebody's text goes in `KEPT_WITHOUT_ACTION` (`src/endpoint/actions.ts`), or the ledger keeps it.
 
 An older host doesn't know the ask. Give it a capability of its own (`src/endpoint/capabilities.ts`, with the next RL2 minor) and ask only a machine that lists it.
 

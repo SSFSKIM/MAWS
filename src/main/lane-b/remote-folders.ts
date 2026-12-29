@@ -6,6 +6,7 @@
 //   the caller isn't one of the machine's owners is a fact about the folder to the window, so it is answered as the
 //   machine's other refusals are. A read past what the channel carries goes in pages (./remote-files-read.ts), and pages
 //   of two versions of a file are never put together.
+// - A save (RW9 F3) is an act, under the machine's own ledger: ./remote.ts makes it and asks about it.
 // - The watches. The machine counts them for this Mac's channel and drops them with it, and says a change once on the
 //   folder's feed. So main keeps which page watches what, opens the folder's feed before its first watch and waits until
 //   it is open (a change between the two would go unsaid), and closes it after the last. A feed that opened again, or
@@ -16,9 +17,9 @@
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
-import { folderNeeds } from '@shared/ipc/remote-unavailable';
+import { folderNeeds, FOLDER_WRITES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import { FOLDER_ASKS } from '@shared/ipc/schema/folder';
+import { FOLDER_ACTS, FOLDER_ASKS } from '@shared/ipc/schema/folder';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
@@ -32,6 +33,8 @@ type Result = CommandResult<CommandName>;
 type Fields = Record<string, unknown>;
 
 export interface RemoteFoldersDeps {
+  /** RW9 F3: `folder.write` as the act it is: one operation, asked about until its end is known (./remote.ts). */
+  save(link: RemoteLink, fields: Fields): Promise<Result>;
   /** The link a page's watches are given back over when it ends. */
   remote(machine: MachineRef): RemoteLink | null;
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
@@ -44,13 +47,15 @@ export interface RemoteFoldersDeps {
 export interface RemoteFolders {
   handles(name: CommandName): boolean;
   dispatch(link: RemoteLink, name: CommandName, input: Fields, client: ClientRef): Promise<Result>;
+  /** RW9 F3: `folder.read` as a read that answers or fails, for a file frame's copy: the folder's refusal is the failure's `issues.folder`. */
+  readFile(link: RemoteLink, input: Fields): Promise<Result>;
   stop(): void;
 }
 
 type Hold = { client: ClientId; path: string | null /* the checkout */; id: string; count: number };
 type Feed = { link: RemoteLink; binding: string; sub: Subscription | null; open: boolean; again: Retry; holds: Hold[]; meanwhile: EventPayload<'folder.git.changed'> | null /* the last its checkout was told while a watch of it was asked */; waiting: ((opened: true | string) => void)[]; queue: Promise<unknown> };
 
-const HANDLED: ReadonlySet<string> = new Set(FOLDER_ASKS);
+const HANDLED: ReadonlySet<string> = new Set([...FOLDER_ASKS, ...FOLDER_ACTS]);
 const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
 const pathOf = (name: CommandName, input: Fields) => (name.startsWith('folder.git.') ? null : String(input.path));
@@ -72,6 +77,14 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     return refusalOf(result) === 'owners-only' ? refused('owners-only') : result;
   }
 
+  /** RW9 F3. A build that opens folders and doesn't save in them yet says so; nothing goes to it. */
+  async function save(link: RemoteLink, fields: Fields): Promise<Result> {
+    const peers = link.peerCapabilities();
+    if (peers !== null && !peers.includes(FOLDER_WRITES_CAPABILITY)) return refusalResult('folder.write', link.name, 'not-offered');
+    const result = await deps.save(link, fields);
+    return refusalOf(result) === 'owners-only' ? refused('owners-only') : result;
+  }
+
   async function read(link: RemoteLink, fields: Fields): Promise<Result> {
     const whole = await ask(link, 'folder.read', fields);
     if (refusalOf(whole) !== 'too-large') return whole;
@@ -84,6 +97,13 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     };
     const all = await readPages(link, 'folder.read', fields, deps.log, { page, pageBytes: REMOTE_READ_PAGE_BYTES, label: 'a file' });
     return said ?? all;
+  }
+
+  async function readFile(link: RemoteLink, fields: Fields): Promise<Result> {
+    const answer = await read(link, fields);
+    if (statusOf(answer) !== 'refused') return answer;
+    const { reason } = (answer as { value: { reason: string } }).value;
+    return { ok: false, error: { ...ipcError('internal', `the folder: ${reason}`), issues: { folder: reason } } };
   }
 
   // ---- The watches ---------------------------------------------------------------------------------------------------
@@ -282,12 +302,14 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
 
   return {
     handles: (name) => HANDLED.has(name),
+    readFile,
     dispatch(link, name, input, client) {
       if (name === 'folder.watch' || name === 'folder.git.watch') {
         const peers = link.peerCapabilities();
         return peers === null || !peers.includes(folderNeeds(name)) ? ask(link, name, input) : watch(link, name, input, client);
       }
       if (name === 'folder.unwatch' || name === 'folder.git.unwatch') return unwatch(link, name, input, client);
+      if (name === 'folder.write') return save(link, input);
       return name === 'folder.read' ? read(link, input) : ask(link, name, input);
     },
     stop() {

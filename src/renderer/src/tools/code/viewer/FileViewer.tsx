@@ -67,7 +67,7 @@ import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
 import { useTabOnScreen } from './place';
-import { beforeChatWords, elsewhereWords, readOnlyReason, useActRefusal, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
+import { beforeChatWords, elsewhereWords, readOnlyReason, useActRefusal, useDocument, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
 import { Tip } from '../../../ui/tip';
@@ -239,7 +239,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
       controls={(entry) => (
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
-          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} refused={refused} />
+          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(entry.tabId)} outside={entry.named} refused={refused} />
           {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
           {entry.status === 'ready' && entry.complete && entry.encoding === 'utf8' && !entry.removed && entry.theirs?.view !== 'merge' &&
             (entry.kind === 'code' || entry.kind === 'markdown' || hasSource(entry)) && <CopyFileContents entry={entry} />}
@@ -258,7 +258,8 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
 // session's tab of it may have opened it, which reads and saves it; one whose session was removed with edits in it is kept
 // here to be saved as a new file or copied.
 function HomeFile({ tab, start, end, host, inView = true }: { tab: FileTab; start?: ReactNode; end?: ReactNode; host?: 'side' | 'main'; inView?: boolean }) {
-  const held = useViewer((s) => s.entries.get(tab.id));
+  const doc = useDocument(null, tab.id); // RW9 F3
+  const held = useViewer((s) => s.entries.get(doc));
   const onScreen = useTabOnScreen(tab.id);
   if (held === undefined) return <NoSession path={tab.path} />;
   if (held.appSessionId !== null) return <FileViewer tab={{ ...tab, appSessionId: held.appSessionId }} start={start} end={end} host={host} inView={inView} />;
@@ -514,7 +515,8 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
     },
     [take, takesKeyboard],
   );
-  const found = useViewer((s) => s.entries.get(tabId));
+  const doc = useDocument(appSessionId, tabId); // RW9 F3: the chat's document of the tab's file
+  const found = useViewer((s) => s.entries.get(doc));
   const wrap = useViewer((s) => s.wrap);
   const zoom = useMediaZoom(`${tabId}\n${path}`);
   const artifactId = artifact?.artifactId;
@@ -522,12 +524,12 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
   const artifactMachine = artifact?.machine;
   useEffect(
     () => useViewer.getState().mount(tabId, { appSessionId, path, line, readOnly, agent, ...(artifactId !== undefined && revision !== undefined && artifactMachine !== undefined && { artifact: { artifactId, revision, machine: artifactMachine } }) }),
-    [tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
+    [doc, tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
   );
   // perf-under-load M7 (board 951): a body kept mounted out of view, under a page or in a hidden window gives its folder's
   // watch back, and reads once when shown again
   const showing = useShown() && inView;
-  useEffect(() => (showing ? undefined : useViewer.getState().hide(tabId)), [showing, tabId]);
+  useEffect(() => (showing ? undefined : useViewer.getState().hide(doc)), [showing, doc]);
   const entry = found && found.appSessionId === appSessionId && found.path === path ? found : null;
   // Decision Log 18 and 19: the bound on the request, from the moment the view is ready, again each time it is
   const needsEditor = entry !== null && entry.status === 'ready' && entry.kind !== 'frame' && showsCode(entry);
@@ -606,13 +608,24 @@ const showsImage = (entry: ViewerEntry) => entry.kind === 'image' && !showsCode(
 
 function Body({ entry, wrap, zoom, host, inView, artifactView, onEditor }: { entry: ViewerEntry; wrap: boolean; zoom: MediaZoom; host: 'side' | 'main'; inView: boolean; artifactView: boolean; onEditor?(focus: (() => void) | null): void }) {
   if (entry.status === 'loading') return <Waiting />;
-  if (entry.status === 'error') return <Refused entry={entry} />;
+  // RW9 F3: unsaved text stays in view and can be typed on: the refusal stands above it, not in its place
+  const over = entry.status === 'error' && entry.dirty;
+  if (entry.status === 'error' && !over) return <Refused entry={entry} />;
   if (entry.kind === 'frame') return <FrameBody entry={entry} host={host} inView={inView} />;
-  if (showsCode(entry)) {
+  if (over || showsCode(entry)) {
     return (
-      <Suspense fallback={<Waiting />}>
-        <CodeView entry={entry} wrap={wrap} onEditor={onEditor} />
-      </Suspense>
+      <div className="flex h-full min-h-0 flex-col">
+        {over ? (
+          <div data-over-unsaved className="flex max-h-[45%] shrink-0 flex-col border-b border-border">
+            <Refused entry={entry} />
+          </div>
+        ) : null}
+        <div className="relative min-h-0 flex-1">
+          <Suspense fallback={<Waiting />}>
+            <CodeView entry={entry} wrap={wrap} onEditor={onEditor} />
+          </Suspense>
+        </div>
+      </div>
     );
   }
   if (entry.kind === 'markdown') return <MarkdownView entry={entry} artifactView={artifactView} />;

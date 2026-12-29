@@ -63,7 +63,7 @@ export const BEFORE_CHAT = {
   updateFor: (tool: string, machine: string) => `Update MAWS on ${machine} to use ${tool} in a folder there before a chat starts.`,
   /** `repository`: the name of the folder the repository's top is. */
   wholeRepository: (repository: string) => `All of ${repository}, the Git repository this folder is in`,
-  save: (machine: string) => `Files on ${machine} can’t be saved before the chat starts yet`,
+  save: (machine: string) => `Update MAWS on ${machine} to save files there before a chat starts`,
   act: (machine: string) => `Not on ${machine} before the chat starts yet`,
   elsewhereNow: (file: string, now: string) => `This file is on ${file}, and this chat is set to ${now} now`,
   openFolder: 'Open folder…',

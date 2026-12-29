@@ -49,7 +49,7 @@
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -197,7 +197,7 @@ const mainLines = new WeakMap<Page, string[]>();
 function keepMainLines(launch: MawsLaunch): void {
   const lines: string[] = [];
   mainLines.set(launch.page, lines);
-  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]/.test(line)));
+  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|^quit-guard: /.test(line)));
   launch.app.process().stdout?.on('data', keep);
   launch.app.process().stderr?.on('data', keep);
 }
@@ -1624,7 +1624,7 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
     const shots = join(REPO_ROOT, 'test-results', 'rw9-f1');
     mkdirSync(shots, { recursive: true });
 
-    await test.step('Open folder… on B: the folder is in the chat, Files shows its tree, and a file opens beside the chat, read-only', async () => {
+    await test.step('Open folder… on B: the folder is in the chat, Files shows its tree, and a file opens beside the chat', async () => {
       await newChatInNoProject(page);
       await chooseMachine(page, B_NAME);
       await openSurface(page, 'Files');
@@ -1643,7 +1643,7 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
       await treeRow(OF_FILE).click();
       const viewer = page.locator(`[data-file-viewer][data-path="${join(folder, OF_FILE)}"]`);
       took.folderFile = await shown(read, quoting(expect(viewer.getByText(OF_TEXT)).toBeVisible({ timeout: 30_000 }), said));
-      await expect(viewer, 'nothing can be saved there yet').not.toHaveAttribute('data-editable', 'true');
+      await expect(viewer, 'and can be edited').toHaveAttribute('data-editable', 'true', { timeout: 60_000 }); // RW9 F3
       expect(await projectsOnB(), 'opening registered nothing on B').not.toContain(folder);
       for (const theme of ['dark', 'light'] as const) {
         await invoke(page, 'settings.set', { theme });
@@ -1735,6 +1735,293 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
       const median = (all: number[]) => [...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!;
       for (const [label, all] of Object.entries(reads)) took[label] = Number(median(all).toFixed(1));
       console.log(`[rw9-f1] ms: ${JSON.stringify(took)}`);
+    });
+  } finally {
+    await a?.cleanup();
+    await scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// RW9 F3 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F3): a file of a folder of B's, edited and
+// saved from a New chat tab with no session. The save keeps what in-place writing keeps; the text outlives a cut link, a
+// change by another program on B, another folder in the folder's place, and the chat's start; and it is never written into
+// a folder the person didn't choose. Once over the relay, and the save again over the direct link. `[rw9-f3]` lines: a
+// save in the folder against the same save in a session there.
+const ED_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000f3';
+const ED_FOLDER = 'edit-repo';
+const ED_REPLY = 'Started where the text is.';
+const ED_FILE = 'notes.txt';
+const ED_PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n';
+
+test('F3: a file in a folder on B is edited and saved before a chat starts there, and nobody’s text is lost: over a cut link, a change on B, another folder in its place, and the chat’s start', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-ed-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-ed-'));
+  const journals = join(root, 'journals');
+  const bHome = join(root, 'b-home');
+  const folder = join(bHome, ED_FOLDER);
+  const at = (name: string) => join(folder, name);
+  mkdirSync(journals);
+  const makeFolder = (text: string) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(at(ED_FILE), text);
+    writeFileSync(at('page.html'), '<!doctype html><meta charset="utf-8"><title>Plan</title><h1 id="plan">The plan on B</h1>\n');
+    writeFileSync(at('sheet.pdf'), ED_PDF);
+    git(folder, 'init', '-q', '-b', 'main');
+    git(folder, 'add', '.');
+    git(folder, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'first');
+  };
+  makeFolder('first line\n');
+  chmodSync(at(ED_FILE), 0o640);
+  linkSync(at(ED_FILE), join(root, 'second-name.txt')); // a hard link: written in place, both names hold what is saved
+  const onB = () => readFileSync(at(ED_FILE), 'utf8');
+  let scene: RemoteScene | null = null;
+  let a: MawsLaunch | null = null;
+  try {
+    const journal = new SideJournal(ED_SESSION, folder, [{ label: 'Login', value: B_LOGIN }, { label: 'Organization', value: B_ORGANIZATION }]);
+    journal.turn(ED_REPLY);
+    scene = await startRemoteScene({
+      scratch: join(root, 'scene'),
+      aUserData,
+      b: {
+        root: '/tmp', // as machine first's
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(journals, 'b-ed'), HOME: bHome, DISABLE_AUTOUPDATER: '1' },
+        prepare: ({ claudeConfigDir }) => {
+          writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [folder]: { hasTrustDialogAccepted: true } } }));
+          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        },
+      },
+    });
+    const { b } = scene;
+    const shots = join(REPO_ROOT, 'test-results', 'rw9-f3');
+    mkdirSync(shots, { recursive: true });
+    const launch = async (direct: boolean) => {
+      const next = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+      keepMainLines(next);
+      return next;
+    };
+    const quitAnswer = (app: ElectronApplication, answer: 'cancel' | 'quit') => app.evaluate((_electron, value) => void (process.env.MAWS_E2E_QUIT_ANSWER = value), answer);
+    a = await launch(false);
+    const seen = (page: Page) => {
+      const files = surface(page, 'files');
+      const viewer = page.locator(`[data-file-viewer][data-path="${at(ED_FILE)}"]:visible`).first();
+      const controls = viewer.locator('[data-editor-controls]');
+      const said = async () => `Files: ${(await files.innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 1_000)}\nThe file: ${(await viewer.innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 600)}\nOn B: ${JSON.stringify(existsSync(at(ED_FILE)) ? onB() : null)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((line) => /folder|save|refus|endpoint/i.test(line)).slice(-30).join('\n')}`;
+      const treeRow = (name: string) => files.locator(`[role="treeitem"][data-kind][data-path="${name === '' ? folder : at(name)}"]`);
+      return {
+        files, viewer, controls, said, treeRow,
+        link: (state: string) => expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 120_000, message: `A's link to B is ${state}\n${mainSaid(page)}` }).toBe(state),
+        listed: async () => {
+          await quoting(expect(treeRow(''), 'B’s folder in Files').toBeVisible({ timeout: 60_000 }), said);
+          await expect(async () => {
+            if ((await treeRow('').getAttribute('aria-expanded')) !== 'true') await treeRow('').click();
+            await expect(treeRow(ED_FILE)).toBeVisible({ timeout: 2_000 });
+          }).toPass({ timeout: 30_000 });
+        },
+        /** A line typed above the first. */
+        typed: async (line: string) => {
+          await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
+          await page.keyboard.press('Meta+ArrowLeft');
+          await page.keyboard.type(line);
+          await page.keyboard.press('Enter');
+          await expect(viewer).toHaveAttribute('data-dirty', 'true');
+        },
+        save: () => controls.getByRole('button', { name: 'Save', exact: true }).click(),
+        saved: (text: string) => quoting((async () => {
+          await expect.poll(onB, { timeout: 60_000, message: 'the text is on B' }).toBe(text);
+          await expect(viewer).toHaveAttribute('data-dirty', 'false', { timeout: 30_000 });
+        })(), said),
+        shot: async (name: string) => {
+          for (const theme of ['dark', 'light'] as const) {
+            await invoke(page, 'settings.set', { theme });
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+            await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+          }
+        },
+      };
+    };
+    const openFolder = async (page: Page) => {
+      await newChatInNoProject(page);
+      await chooseMachine(page, B_NAME);
+      await openSurface(page, 'Files');
+      await projectChip(page, null).click();
+      await placeItem(page, 'Open folder').click();
+      const sheet = page.getByRole('dialog', { name: `Open a folder on ${B_NAME}` });
+      await sheet.getByRole('list', { name: `Folders on ${B_NAME}` }).getByRole('button', { name: ED_FOLDER, exact: true }).click({ timeout: 30_000 });
+      await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+    };
+
+    const { page, app } = a;
+    const { files, viewer, controls, said, treeRow, link, listed, typed, save, saved, shot } = seen(page);
+    await link('up');
+
+    await test.step('a file in the folder is edited and saved, with its mode and its other name kept', async () => {
+      await openFolder(page);
+      await listed();
+      await treeRow(ED_FILE).click();
+      await quoting(expect(viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 }), said);
+      const was = statSync(at(ED_FILE));
+      await typed('typed on A');
+      await shot('unsaved');
+      expect(onB(), 'nothing is on B’s disk before Save').toBe('first line\n');
+      await save();
+      await saved('typed on A\nfirst line\n');
+      const now = statSync(at(ED_FILE));
+      expect([now.ino, now.mode, now.nlink]).toEqual([was.ino, was.mode, 2]);
+      expect(readFileSync(join(root, 'second-name.txt'), 'utf8')).toBe('typed on A\nfirst line\n');
+      await shot('saved');
+    });
+
+    await test.step('a page and a PDF in the folder are drawn', async () => {
+      await treeRow('page.html').click();
+      const html = page.locator(`[data-file-viewer][data-path="${at('page.html')}"]:visible`).first();
+      await quoting(expect(html).toHaveAttribute('data-frame', 'html', { timeout: 60_000 }), said);
+      await expect(html.frameLocator('iframe').locator('#plan')).toHaveText('The plan on B', { timeout: 30_000 });
+      await shot('page-in-folder');
+      await treeRow('sheet.pdf').click();
+      await quoting(expect(page.locator(`[data-file-viewer][data-path="${at('sheet.pdf')}"]:visible`).first()).toHaveAttribute('data-frame', 'pdf', { timeout: 60_000 }), said);
+      await treeRow(ED_FILE).click();
+      await expect(viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 });
+    });
+
+    await test.step('changed on B meanwhile: the person’s text stays, B’s isn’t written over, and Keep mine and Save write theirs', async () => {
+      await typed('mine');
+      writeFileSync(at(ED_FILE), 'written on B\n');
+      await quoting(expect(controls.locator('[data-theirs-notice]')).toHaveText('Changed on disk', { timeout: 60_000 }), said);
+      await shot('changed-on-disk');
+      await save(); // from the notice: the change was not looked at
+      await quoting(expect(viewer).toHaveAttribute('data-theirs', 'merge', { timeout: 60_000 }), said);
+      expect(onB()).toBe('written on B\n');
+      await shot('merge');
+      await controls.getByRole('button', { name: 'Keep mine', exact: true }).click();
+      await save();
+      await saved('mine\ntyped on A\nfirst line\n');
+    });
+
+    await test.step('over a cut link: the text stays and is typed on, a save says so, and after the link is back it is saved once', async () => {
+      await typed('before the cut');
+      scene!.aHub.cut();
+      await link('down');
+      await typed('while away');
+      await save();
+      await quoting(expect(viewer.getByRole('alert')).toBeVisible({ timeout: 90_000 }), said);
+      await shot('save-while-away');
+      expect(onB()).toBe('mine\ntyped on A\nfirst line\n');
+      scene!.aHub.restore();
+      await link('up');
+      await expect(viewer).toHaveAttribute('data-dirty', 'true');
+      await quoting(expect(controls.getByRole('button', { name: 'Save', exact: true })).toBeEnabled({ timeout: 90_000 }), said);
+      await save();
+      await saved('while away\nbefore the cut\nmine\ntyped on A\nfirst line\n');
+    });
+
+    await test.step('the answer lost on its way: the save is asked about, and told as saved', async () => {
+      await typed('answer lost');
+      const mtime = statSync(at(ED_FILE)).mtimeMs;
+      await save();
+      await expect.poll(() => statSync(at(ED_FILE)).mtimeMs, { timeout: 60_000, intervals: [1] }).not.toBe(mtime);
+      scene!.aHub.cut(); // the write is on B; whether its answer came back first is the network's
+      await link('down');
+      scene!.aHub.restore();
+      await link('up');
+      const once = statSync(at(ED_FILE)).mtimeMs;
+      await saved('answer lost\nwhile away\nbefore the cut\nmine\ntyped on A\nfirst line\n');
+      expect(statSync(at(ED_FILE)).mtimeMs, 'written once').toBe(once);
+    });
+
+    await test.step('closing the window with unsaved text asks', async () => {
+      await typed('unsaved');
+      await quitAnswer(app, 'cancel');
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.isVisible() || win.webContents.getURL().includes('index.html'))!.close());
+      await page.waitForTimeout(500);
+      await expect(viewer, 'Cancel keeps the window and the text').toHaveAttribute('data-dirty', 'true');
+      await expect.poll(() => mainSaid(page)).toContain('quit-guard: 1 unsaved file, auto-answered cancel');
+      await quitAnswer(app, 'quit'); // or a failure below could not end this launch
+    });
+
+    await test.step('and so does closing its tab', async () => {
+      await page.getByRole('button', { name: `Close ${ED_FILE}`, exact: true }).first().click();
+      const question = page.getByRole('dialog', { name: `Save changes to ${ED_FILE}?` });
+      await expect(question).toBeVisible();
+      await shot('closing-the-tab');
+      await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(viewer).toHaveAttribute('data-dirty', 'true');
+    });
+
+    await test.step('another folder in its place: the text isn’t written there; opened, the file says so', async () => {
+      const text = `${'unsaved'}\n${onB()}`;
+      renameSync(folder, join(root, 'was'));
+      makeFolder('another folder’s\n');
+      await quoting(expect(files.getByText('Another folder is here now').first()).toBeVisible({ timeout: 60_000 }), said);
+      await expect(viewer.locator('.cm-content .cm-line').first(), 'the text stays in view').toHaveText('unsaved');
+      await shot('folder-replaced');
+      await files.getByRole('button', { name: 'Open this one', exact: true }).first().click();
+      await quoting(expect(controls.locator('[data-theirs-notice]')).toHaveText('Another folder is here now', { timeout: 60_000 }), said);
+      await shot('text-of-another-folder');
+      await save();
+      await quoting(expect(viewer).toHaveAttribute('data-theirs', 'merge', { timeout: 60_000 }), said);
+      expect(onB(), 'nothing written into it').toBe('another folder’s\n');
+      await controls.getByRole('button', { name: 'Keep mine', exact: true }).click();
+      await save();
+      await saved(text);
+    });
+
+    let session = '';
+    await test.step('the chat starts in the folder with text unsaved beside it, and the session saves it', async () => {
+      await typed('typed before the chat');
+      await composerOf(page).click();
+      await page.keyboard.type('Start here.');
+      await page.keyboard.press('Enter');
+      await page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` }).getByRole('button', { name: 'Add and start', exact: true }).click({ timeout: 60_000 });
+      type Live = { appSessionId: string; engineSessionId: string | null };
+      await quoting(expect.poll(async () => (session = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === ED_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), said);
+      await scene!.sminos.list({ engine: ED_SESSION, app: session, owners: [scene!.member], project: 'e2e-remote-ed', title: 'B’s session in the folder', cwd: folder });
+      await movedTo(page, b.ref, null, said);
+      await expect(chatText(page, ED_REPLY).first()).toBeVisible({ timeout: 60_000 });
+      await quoting(expect(viewer, 'the file is beside the session, its text unsaved').toHaveAttribute('data-dirty', 'true', { timeout: 60_000 }), said);
+      await expect(viewer.locator('.cm-content .cm-line').first()).toHaveText('typed before the chat');
+      const before = onB();
+      await quoting(expect(controls.getByRole('button', { name: 'Save', exact: true })).toBeEnabled({ timeout: 60_000 }), said);
+      await save();
+      await saved(`typed before the chat\n${before}`);
+    });
+
+    // the same save by each name, the link and B warm, in turn: medians of 25
+    const timing = async (on: Page, route: string) => {
+      const opened = await invoke<{ status: string; binding: string }>(on, 'folder.open', { path: folder }, b.ref);
+      const reads = await invoke<{ hash: string; checkout: string }>(on, 'folder.read', { binding: opened.binding, path: at('time.txt'), hash: true }, b.ref);
+      let hash = reads.hash;
+      const took: Record<string, number[]> = { 'folder.write': [], 'files.write': [] };
+      for (let i = 0; i < 25; i++)
+        for (const [name, of] of [['folder.write', { binding: opened.binding }], ['files.write', { appSessionId: session }]] as const) {
+          const begun = performance.now();
+          const done = await invoke<{ status: string; hash: string }>(on, name, { ...of, path: at('time.txt'), content: `${name} ${i}\n`.repeat(200), expectedHash: hash, checkout: reads.checkout }, b.ref);
+          took[name]!.push(performance.now() - begun);
+          expect(done.status).toBe('ok');
+          hash = done.hash;
+        }
+      const median = (all: number[]) => Number([...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!.toFixed(1));
+      console.log(`[rw9-f3] ${route}, a save in ms: ${JSON.stringify(Object.fromEntries(Object.entries(took).map(([name, all]) => [name, median(all)])))}`);
+    };
+    writeFileSync(at('time.txt'), 'time\n');
+    await timing(page, 'relay');
+    await a.cleanup();
+    a = null;
+
+    await test.step('and over the direct link', async () => {
+      a = await launch(true);
+      const direct = seen(a.page);
+      await expect.poll(async () => (await machineOf(a!.page, b.ref))?.carrier ?? null, { timeout: 60_000, message: mainSaid(a.page) }).toBe('direct');
+      await openFolder(a.page);
+      await direct.listed();
+      await direct.treeRow(ED_FILE).click();
+      await quoting(expect(direct.viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 }), direct.said);
+      const before = onB();
+      await direct.typed('over the direct link');
+      await direct.save();
+      await direct.saved(`over the direct link\n${before}`);
+      await timing(a.page, 'direct');
     });
   } finally {
     await a?.cleanup();

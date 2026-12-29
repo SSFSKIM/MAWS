@@ -23,7 +23,7 @@ import { chatId, frontIn, mainInView, moveRefusal, placeOfTab, shownKey, sideInV
 import type { ArtifactsHandle } from '../tools/artifacts/ArtifactsTool';
 import { withdrawVersionRequest } from '../tools/artifacts/viewers/requests'; // P4-B4: a stale main ask goes with a hand-over
 import { holdCover } from '../tools/browser/covering';
-import { keep, sideFileOf } from '../tools/code/files/tabs';
+import { documentOf, keep, sideFileOf } from '../tools/code/files/tabs';
 import { personsOpenBeside } from '../tools/code/open-file'; // UX wave U6e (decision 19): a person's move is the person's open of the file
 import { useViewer } from '../tools/code/viewer/viewer-store';
 import { groupOf, sideGroups } from '../panel/surface-model';
@@ -57,10 +57,10 @@ export function openedByPerson(tab: TabRef, inView: boolean): void {
   if (tab.kind === 'tool') keep(tab.id);
   else if (tab.kind !== 'file') return;
   const side = tab.kind === 'tool' ? sideFileOf(tab.id) : null;
-  const key = tab.kind === 'file' ? tab.id : side?.key;
+  const key = tab.kind === 'file' ? documentOf(tab.appSessionId, tab.id) : side?.key;
   const entry = key === undefined ? undefined : useViewer.getState().entries.get(key);
   if (inView && entry?.agent === false && side?.held.agent !== true) return;
-  if (tab.kind === 'file') useViewer.getState().revisit(tab.id, tab.appSessionId);
+  if (tab.kind === 'file') useViewer.getState().revisit(key!, tab.appSessionId);
   else personsOpenBeside(tab.id);
 }
 

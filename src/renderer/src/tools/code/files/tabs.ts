@@ -1,9 +1,9 @@
 // A file in the Files tool (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces
 // §A and §B; session tabs, 2026-12-22): a file opens as a tab of Files in its session's space, its path among the tab's
 // params (`panelTools.params`, under `file`), and a tab of Files that holds no file is the tree alone. The params are the
-// one source of what a tab holds, wherever it stands. One document per file in the window (Decision 3): `fileKey` keys a
-// file for the viewer, whichever space, place or kind of tab shows it, so two spaces with one file open edit one document
-// and each closes its own tab of it. A file's tab is its session's and never shown in every session (Decision 16; the
+// one source of what a tab holds, wherever it stands. One document per file in the window (Decision 3): `fileKey` names a
+// path on a machine, whichever space, place or kind of tab shows it, and ./documents.ts the document each space has of it
+// (RW9 F3), so two spaces with one file open edit one document and each closes its own tab of it. A file's tab is its session's and never shown in every session (Decision 16; the
 // store's gate reads `paramsHoldFile`). Pure but for `keep`, `showFiles` and `connectSideFiles`, which write through the
 // layout store and the panel host.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -17,8 +17,10 @@ import { groupForOpen, sideGroups } from '../../../panel/surface-model';
 import { registerUnsaved, useLayout, type LayoutState } from '../../../stores/layout';
 import { paramsHoldFile, repairFileTabs, toRef } from '../../../stores/layout-model';
 import { letGo } from '../../../shell/removal';
+import { documentOf, keyOfDocument } from './documents';
 import { heldTabs, placeOfTab, sessionOfSpace, stripOfSpace, toolRefs, type SpaceKey } from '../../../stores/spaces';
 
+export { documentOf } from './documents';
 export const FILES_TOOL_ID = 'files';
 
 export interface FilesTabParams {
@@ -50,24 +52,28 @@ export function fileOfTab(params: unknown): FilesTabParams | null {
 
 // The id a main tab of the file has (`file:<machine>:<path>`), which is also the viewer's key for the file beside the chat.
 export const fileKey = (machine: MachineRef, path: string): string => tabId({ kind: 'file', path, line: null, appSessionId: null, machine });
-/** The machine a file's key names; null for a key that is no file's. */
-export const machineOfFileKey = (key: string): MachineRef | null => (/^file:([^:]+):/.exec(key)?.[1] as MachineRef | undefined) ?? null;
+/** The machine a file's key, or its document's id, names; null for one that is no file's. */
+export const machineOfFileKey = (key: string): MachineRef | null => (/^file:([^:]+):/.exec(keyOfDocument(key))?.[1] as MachineRef | undefined) ?? null;
 
 // The strip's pin glyph: never on a tab that holds a file (Decision 16).
 export const pinnableTab = (params: unknown): boolean => !paramsHoldFile(params);
 
-export interface HeldFile { space: SpaceKey; tabId: string; key: string; files: FilesTabParams | null }
+/** `file`: the tab's path on its machine; `key`: the document its space has of it. */
+export interface HeldFile { space: SpaceKey; tabId: string; file: string; key: string; files: FilesTabParams | null }
 
 // Every tab some space keeps that shows a file, shown or not: a `file` tab, or one of Files (`files`: what it holds).
 export function heldFiles(state: LayoutState): HeldFile[] {
   return heldTabs(state).flatMap(({ space, tab }): HeldFile[] => {
-    if (tab.kind === 'file') return [{ space, tabId: tab.id, key: tab.id, files: null }];
+    const chat = sessionOfSpace(space);
+    if (tab.kind === 'file') return [{ space, tabId: tab.id, file: tab.id, key: documentOf(chat, tab.id), files: null }];
     const files = tab.kind === 'tool' && tab.toolId === FILES_TOOL_ID ? fileOfTab(state.panelParams[tab.id]) : null;
-    return files === null ? [] : [{ space, tabId: tab.id, key: fileKey(machineOfHeld(files, sessionOfSpace(space)), files.file), files }];
+    if (files === null) return [];
+    const file = fileKey(machineOfHeld(files, chat), files.file);
+    return [{ space, tabId: tab.id, file, key: documentOf(chat, file), files }];
   });
 }
 
-/** Whether another tab than this one shows the file: closing this one then loses nothing of it. */
+/** Whether another tab than this one shows the document: closing this one then loses nothing of it. */
 export const shownElsewhere = (key: string, tab: { space: SpaceKey; tabId: string }, state: LayoutState = useLayout.getState()): boolean =>
   heldFiles(state).some((held) => held.key === key && (held.tabId !== tab.tabId || held.space !== tab.space));
 

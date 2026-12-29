@@ -133,6 +133,8 @@ const TAGGED = ['artifacts.', 'library.', 'pty.'];
 export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(name) || TAGGED.some((namespace) => name.startsWith(namespace));
 /** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
 export const FOLDERS_CAPABILITY = 'rl2.folders';
+/** RW9 F3: and once a file in one can be saved there. */
+export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
 export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
@@ -174,6 +176,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
 };
 
 /**
@@ -203,6 +206,9 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // UX wave U6f (decision 12, §D): a file outside a session's folders opened, saved, chosen with Open File… and listed
   'files.readOutside': { act: 'open this file', done: 'opened', noun: 'Opening this file' },
   'files.writeOutside': { act: 'save this file', done: 'saved', noun: 'Saving this file' },
+  // RW9 F3: a session's file, and one in a folder no session is in
+  'files.write': { act: 'save this file', done: 'saved', noun: 'Saving this file' },
+  'folder.write': { act: 'save this file', done: 'saved', noun: 'Saving this file' },
   'files.chooseOutside': { act: 'open a file', done: 'opened', noun: 'Open File', closes: true },
   'files.listOutside': { act: 'list a folder', done: 'listed', noun: 'Listing a folder' },
 };

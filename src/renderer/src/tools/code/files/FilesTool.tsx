@@ -81,6 +81,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
+import { useDocument } from '../viewer/viewer-store';
 import { fileKey, fileOfTab, FILES_TOOL_ID, keep, machineOfHeld, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -192,6 +193,7 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
 function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabId: string; appSessionId: AppSessionId; session: SessionRecord | null; held: FilesTabParams | null; visible: boolean; focus: { request: number; of: FilesState } }) {
   const machine = held ? machineOfHeld(held, appSessionId) : machineFor(appSessionId);
   const key = held ? fileKey(machine, held.file) : null;
+  const doc = useDocument(appSessionId, key);
   const [tabWidth, measure] = useWidth();
   const [fileColumn, setFileColumn] = useState<HTMLDivElement | null>(null);
   useEffect(() => void useTreeState.getState().load(), []);
@@ -210,7 +212,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
   const roomy = tabWidth >= treeWidth + FILE_WIDTH_MIN;
   const finding = tree.finding === tabId; // U6b-3b (decision 9): Go to file chose this tab
   const place = treePlace({ holdsFile: held !== null, tabWidth, treeWidth, folded: tree.folded, shown: shown.file === file && shown.on, finding });
-  useEffect(() => (visible && key !== null && fileColumn && place !== 'instead' ? registerSideFile(fileColumn, key) : undefined), [visible, key, fileColumn, place]);
+  useEffect(() => (visible && doc !== null && fileColumn && place !== 'instead' ? registerSideFile(fileColumn, doc) : undefined), [visible, doc, fileColumn, place]);
   const inView = visible && place !== 'instead'; // UX wave U6b-2 (Decision Log 29)
   // The button: with room for both it folds the tree for the session (stored); too narrow, it shows the tree in the file's
   // place in this tab, until a file is chosen or it is pressed again. U6b-3b (M1 decision 6): it ends finding first, then

@@ -93,7 +93,7 @@ export function registerFilesHandlers(records: (appSessionId: AppSessionId) => A
   };
   register('files.list', ({ appSessionId, path }, context?: HandlerContext) => files.list({ appSessionId: session(appSessionId), path }, remote(context)));
   register('files.read', (input, context?: HandlerContext) => files.read({ ...input, appSessionId: session(input.appSessionId) }, callerOf(context), endOf(input.named, context)));
-  register('files.write', (input, context?: HandlerContext) => files.write({ ...input, appSessionId: session(input.appSessionId) }, remote(context))); // E5
+  register('files.write', (input, context?: HandlerContext) => files.write({ ...input, appSessionId: session(input.appSessionId) }, remote(context), context?.op?.opId)); // E5
   // UX wave U6e (§B, Wiring): the save outside the folders asks by name, so it waits for the transcript as long as its
   // client lives; the grant is main's alone (main-only), refused for a caller from another machine. U6f: the save from
   // another machine runs under its claim, and the channel's end refuses it nothing: the act is the link's, and its answer

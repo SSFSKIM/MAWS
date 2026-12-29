@@ -32,7 +32,7 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: electron.app, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle: vi.fn() } })); // C12: the sessions feed's imports
 
 const { fakeSpineView } = await import('../../../test/support/fake-spine-view');
-const { askToLoseWords, askToQuit, busyReport, installQuitGuard, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
+const { askToLoseWords, askToQuit, busyReport, guardWindowClose, installQuitGuard, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const FIRST = { round: 0, reasons: new Map() }; // E5: a flight's first question, no Save all before it
@@ -336,6 +336,45 @@ describe('the unsaved files each window pushes', () => {
 // E5 end
 
 // RW6: words the app alone holds go with it, so a quit asks; Cancel keeps the app and them
+// RW9 F3: the red button leaves the app running and takes the page, and with it what was typed and not saved
+describe('a window with unsaved files', () => {
+  function window(files: string[], answers: boolean[], quitting = false) {
+    const win = Object.assign(new EventEmitter(), { closed: false, isDestroyed: () => win.closed, close: () => {
+      const event = { prevented: false, preventDefault: () => void (event.prevented = true) };
+      win.emit('close', event);
+      if (!event.prevented) win.closed = true;
+    } });
+    const mayLeave = vi.fn(async () => answers.shift() ?? false);
+    guardWindowClose(win as never, { unsavedFiles: () => files, quitting: () => quitting, mayLeave });
+    return { win, mayLeave };
+  }
+
+  it('asks before it closes: Cancel keeps it, and the next close asks again', async () => {
+    const { win, mayLeave } = window(['/r/a.ts'], [false, true]);
+    win.close();
+    win.close(); // while the question is open
+    await settle();
+    expect([win.closed, mayLeave.mock.calls.length]).toEqual([false, 1]);
+    win.close();
+    await settle();
+    expect([win.closed, mayLeave.mock.calls.length]).toEqual([true, 2]);
+  });
+
+  it('closes unasked with nothing unsaved, and in a quit, which asked', () => {
+    for (const [files, quitting] of [[[], false], [['/r/a.ts'], true]] as const) {
+      const { win, mayLeave } = window([...files], [], quitting);
+      win.close();
+      expect([win.closed, mayLeave.mock.calls.length]).toEqual([true, 0]);
+    }
+  });
+
+  it('is asked about in its own words', async () => {
+    const show = vi.fn(async () => ({ response: 1 }));
+    expect(await askToQuit(['/r/a.ts'], { env: {}, show }, FIRST, 'Close')).toBe('quit');
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ message: '1 unsaved file', buttons: ['Save all', 'Close anyway', 'Cancel'] }));
+  });
+});
+
 describe('words a quit would lose', () => {
   const none = { messages: 0, drafts: 0 };
 

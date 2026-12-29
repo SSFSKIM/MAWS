@@ -19,7 +19,10 @@ function lab() {
   link.answers.set('folder.unwatch', () => ({ ok: true, output: undefined }));
   const told: { path: string; kind: string }[] = [];
   const logs: string[] = [];
+  const saves: unknown[] = [];
+  let saved: unknown = { ok: true, value: { status: 'ok', hash: 'h' } };
   const folders = createRemoteFolders({
+    save: async (_link, fields) => (saves.push(fields), saved as never),
     remote: (machine) => (machine === MINI ? link : null),
     emit: (machine, name, payload) => {
       expect(machine).toBe(MINI);
@@ -30,6 +33,7 @@ function lab() {
   const page = endableClientRef('page-1');
   const feed = () => link.open().find((sub) => sub.request.feed === 'folder');
   return {
+    saves, saveAs: (answer: unknown) => void (saved = answer),
     link, folders, told, logs, page, feed,
     subbed: () => feed()!.sink.subbed('snapshot', { epoch: 'folder:boot', seq: 0 }),
     ask: (name: string, input: Record<string, unknown> = {}, client: EndableClientRef = page) => folders.dispatch(link, name as CommandName, { binding: BINDING, ...input }, client),
@@ -52,6 +56,19 @@ describe('a call', () => {
     const l = lab();
     l.link.answers.set('folder.list', () => ({ ok: false, error: { code: 'owners-only' } }));
     expect(await l.ask('folder.list')).toEqual({ ok: true, value: { status: 'refused', reason: 'owners-only' } });
+  });
+
+  it('a save goes as an act to a machine that saves in folders, and to no other', async () => {
+    const l = lab();
+    const input = { path: `${DIR}/a.txt`, content: 'mine', expectedHash: 'a'.repeat(64) };
+    expect(await l.ask('folder.write', input)).toMatchObject({ ok: false, error: { message: 'Not saved: update MAWS on mini and try again', issues: { refusal: 'not-offered' } } });
+    expect(l.saves).toEqual([]);
+    l.link.peers = [...l.link.peers!, 'rl2.folders.write'];
+    expect(await l.ask('folder.write', input)).toMatchObject({ ok: true, value: { status: 'ok' } });
+    expect(l.saves).toMatchObject([input]);
+    l.saveAs({ ok: false, error: { code: 'internal', message: '', issues: { refusal: 'owners-only' } } });
+    expect(await l.ask('folder.write', input)).toEqual({ ok: true, value: { status: 'refused', reason: 'owners-only' } });
+    expect(l.sent()).toEqual([]);
   });
 
   it('past the channel is read in pages of one version', async () => {
@@ -77,6 +94,9 @@ describe('a call', () => {
     const answer = l.link.answers.get('folder.read')!;
     l.link.answers.set('folder.read', (input) => (calls === 2 ? { ok: true, output: { status: 'refused', reason: 'replaced' } } : answer(input)));
     expect(await l.ask('folder.read', { path: `${DIR}/a.txt`, length: text.length })).toEqual({ ok: true, value: { status: 'refused', reason: 'replaced' } });
+    // a file frame's copy hears it as a failure that says it is the folder's (RW9 F3)
+    calls = 0;
+    expect(await l.folders.readFile(l.link as never, { binding: 'b', path: `${DIR}/a.txt`, length: text.length })).toMatchObject({ ok: false, error: { issues: { folder: 'replaced' } } });
   });
 });
 

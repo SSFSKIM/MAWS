@@ -1,11 +1,13 @@
 // `folder.*` as the endpoint asks it (RW9 F1; ./register.ts), over the real files service and real folders. The swaps run
 // at the boundary's named points, so each race is made on purpose.
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef } from '@shared/ipc/client';
+import { FILES_MOVED } from '@shared/ipc/schema/files';
 import type { FolderAsk, FolderAsker, FolderChanged, FolderOpened } from '@shared/ipc/schema/folder';
 import { commands } from '@shared/ipc/schema/folder';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
@@ -81,8 +83,8 @@ describe('a folder’s files', () => {
     const listed = await ask('folder.list', { binding });
     expect(listed).toEqual({ status: 'listed', ...(await files.list({ appSessionId: 'A' as AppSessionId, path: site })) });
     const read = await ask('folder.read', { binding, path: join(site, 'a.txt'), hash: true });
-    const { version, status, ...rest } = read;
-    expect({ version: typeof version, status, rest }).toEqual({ version: 'string', status: 'read', rest: await files.read({ appSessionId: 'A' as AppSessionId, path: join(site, 'a.txt'), hash: true }) });
+    const { status, ...rest } = read;
+    expect({ status, rest }).toEqual({ status: 'read', rest: await files.read({ appSessionId: 'A' as AppSessionId, path: join(site, 'a.txt'), hash: true }) });
   });
 
   it('a page says which version of the file it is of', async () => {
@@ -154,6 +156,73 @@ describe('the folder replaced', () => {
     points['after-watch-install'] = swap;
     expect(await ask('folder.watch', { binding, path: site })).toEqual(replaced);
     expect(files.watching()).toEqual([]);
+  });
+});
+
+describe('a save', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const at = () => join(site, 'a.txt');
+  const save = async (input: Record<string, unknown>, by = ME) => {
+    const op = { opId: 'op', opCreated: '', member: 'm', device: 'd', fingerprint: 'f' };
+    const answer = await bus.main('folder.acted', { command: 'folder.write', input: { path: at(), content: 'mine\n', expectedHash: sha('hello\n'), ...input }, by }, { client: channel(), op });
+    if (!answer.ok) throw new Error(answer.error.message);
+    return commands['folder.write'].output.parse(answer.value);
+  };
+
+  it('replaces the content it names, and no other', async () => {
+    const { binding } = await open(site);
+    const { checkout } = await ask('folder.read', { binding, path: at(), hash: true });
+    expect(await save({ binding, checkout })).toEqual({ status: 'ok', hash: sha('mine\n') });
+    expect(readFileSync(at(), 'utf8')).toBe('mine\n');
+    expect(await save({ binding, checkout, content: 'again\n' })).toEqual({ status: 'conflict', hash: sha('mine\n') });
+    expect(readFileSync(at(), 'utf8')).toBe('mine\n');
+  });
+
+  for (const point of ['before-open', 'after-open', 'before-still', 'before-write', 'after-write'] as const) {
+    it(`never lands in another folder with the same bytes, put there meanwhile (${point})`, async () => {
+      const { binding } = await open(site);
+      cpSync(site, `${site}.other`, { recursive: true });
+      points[point] = () => {
+        points = {};
+        swap();
+      };
+      expect(await save({ binding })).toEqual({ status: 'refused', reason: 'replaced' });
+      expect(readFileSync(at(), 'utf8')).toBe('hello\n');
+      expect(readFileSync(join(`${site}.was`, 'a.txt'), 'utf8')).toBe('hello\n');
+    });
+  }
+
+  it('is refused before it starts for a folder replaced, another’s statement, and a place tools don’t reach', async () => {
+    const { binding } = await open(site);
+    expect(await save({ binding }, { ...ME, enrollment: 'another' })).toEqual({ status: 'refused', reason: 'enrollment' });
+    swap();
+    expect(await save({ binding })).toEqual({ status: 'refused', reason: 'replaced' });
+    swap();
+    own.push(site);
+    expect(await save({ binding })).toEqual({ status: 'refused', reason: 'out-of-reach' });
+    expect(readFileSync(at(), 'utf8')).toBe('hello\n');
+  });
+
+  it('into a repository in the folder that was replaced there fails as moved', async () => {
+    const repo = join(site, 'src');
+    mkdirSync(join(repo, '.git'));
+    writeFileSync(join(repo, 'b.txt'), 'b');
+    const { binding } = await open(site);
+    const { checkout } = await ask('folder.read', { binding, path: join(repo, 'b.txt'), hash: true });
+    cpSync(repo, `${repo}.other`, { recursive: true });
+    renameSync(repo, `${repo}.was`);
+    renameSync(`${repo}.other`, repo);
+    await expect(save({ binding, checkout, path: join(repo, 'b.txt'), expectedHash: sha('b') })).rejects.toThrow(FILES_MOVED);
+    expect(readFileSync(join(repo, 'b.txt'), 'utf8')).toBe('b');
+  });
+
+  it('is an operation’s alone, and a read asks no write', async () => {
+    const { binding } = await open(site);
+    const input = { binding, path: at(), content: 'mine\n', expectedHash: sha('hello\n') };
+    expect(await bus.main('folder.acted', { command: 'folder.write', input, by: ME })).toMatchObject({ ok: false });
+    expect(await bus.main('folder.asked', { command: 'folder.write', input, by: ME })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await bus.invoke('folder.write', input)).toMatchObject({ ok: false, error: { message: 'folder.write is asked of another machine' } });
+    expect(readFileSync(at(), 'utf8')).toBe('hello\n');
   });
 });
 

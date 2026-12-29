@@ -2,20 +2,21 @@
 // "Who"), through the real gate over the services' own handlers and real folders. It is a member owner's alone: anyone
 // else, an org-owned machine's administrator among them, hears `owners-only` whatever they name and whatever is there,
 // and nothing reaches the machine's services.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkoutIdOf, decodeBinding } from '@shared/machine/folder-statement';
 import { runGit } from '../support/git-fixture';
 import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
-import { FOLDER_ASKS } from '../../src/shared/ipc/schema/folder';
+import { FOLDER_ACTS, FOLDER_ASKS } from '../../src/shared/ipc/schema/folder';
 import { createFilesService } from '../../src/services/files/service';
 import { FolderBindings } from '../../src/services/folders/bindings';
 import { registerFolderHandlers } from '../../src/services/folders/register';
 import { GitService } from '../../src/services/git/service';
 import { iso, successor } from './org-fixtures';
-import { act, evs, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { act, done, evs, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -184,6 +185,45 @@ describe('the `folder` feed', () => {
     expect(await waitFor(b, (m) => m.t === 'ended' && m.sub === 'f', 'the end')).toMatchObject({ reason: 'removed' });
     expect(evs(b, 'f')).toEqual([]);
     expect(code(await call(b, 'folder.list', { binding }))).toBe('owners-only');
+  });
+});
+
+describe('a save in a folder', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const write = (f: Fixture, r: Remote, input: Record<string, unknown>) => r.device.action({ machine: f.ref, action: 'folder.write', args: { content: 'mine', expectedHash: sha('hello'), ...input } });
+
+  it('is an owner’s act: once under its operation, asked about by its name, its text kept in no ledger', async () => {
+    const { f, site } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    const path = join(site, 'a.txt');
+    const action = await write(f, a, { binding, path });
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action)).toEqual({ state: 'done', result: { status: 'ok', hash: sha('mine') } });
+    // the same operation again, as after a lost answer: it runs nothing, though the file holds what it names once more
+    writeFileSync(path, 'hello');
+    expect(await act(a, action)).toBe('replayed');
+    expect(readFileSync(path, 'utf8')).toBe('hello');
+    await a.channel.send({ t: 'query', opId: action.opId, opCreated: action.opCreated, executor: 'machine' });
+    expect(await waitFor(a, (m) => m.t === 'queried' && m.opId === action.opId, 'the answer')).toMatchObject({ state: 'done', outcome: { state: 'done', result: { status: 'ok' } } });
+    const ops = f.host.calls.filter((c) => c.name === 'machine.op').map((c) => c.input as Record<string, unknown>);
+    expect(ops.length).toBeGreaterThan(0);
+    for (const op of ops) expect(op).not.toHaveProperty('action');
+  });
+
+  it('is nobody else’s, whatever they name, no call, and not a read-only machine’s', async () => {
+    const { f, site } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    const path = join(site, 'a.txt');
+    await grant(f, org.B, ['spawn', 'shell', 'machine-admin']);
+    for (const input of [{ binding, path }, { binding: 'nonsense', path }, { path: 1 }]) expect(await act(b, await write(f, b, input))).toBe('owners-only');
+    for (const name of FOLDER_ACTS) expect(code(await call(a, name, { binding, path, content: 'mine', expectedHash: sha('hello') }))).toBe('act-required');
+    expect(await act(a, await a.device.action({ machine: f.ref, action: 'folder.acted', args: { command: 'folder.write', input: {}, by: { enrollment: 'x', opened: [] } } }))).toBe('not-offered');
+    f.endpoint.policy.set({ read_only: true });
+    expect(await act(a, await write(f, a, { binding, path }))).toBe('read-only');
+    expect(readFileSync(path, 'utf8')).toBe('hello');
   });
 });
 
