@@ -14,6 +14,7 @@ import { decodeBinding, idOf } from '@shared/machine/folder-statement';
 import { readableInside, walk } from '@shared/machine/home-folders';
 import type { ServicesBus } from '@shared/spine/bus';
 import { FolderMoved, type FilesService } from '../files/service';
+import type { GitService } from '../git/service';
 import { createFolderGit, type FolderGitDeps } from './git';
 import { holdsProtected, type CheckedFolder, type FolderBindings, type Opened, type Refused } from './bindings';
 
@@ -21,7 +22,7 @@ export interface FolderHandlerDeps {
   bus: Pick<ServicesBus, 'register' | 'emit' | 'onEmitted'>;
   bindings: FolderBindings;
   files: Pick<FilesService, 'listIn' | 'readIn' | 'watchIn' | 'unwatchIn' | 'release'>;
-  git: FolderGitDeps['git'];
+  git: FolderGitDeps['git'] & Pick<GitService, 'onPass'>;
 }
 
 const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
@@ -32,6 +33,7 @@ export function registerFolderHandlers({ bus, bindings, files, git: service }: F
   const { register } = bus;
   const git = createFolderGit({ bindings, git: service, emit: (change) => void bus.emit('folder.git.changed', change) }); // RW9 F4
   bus.onEmitted('git.changed', (change) => git.changed(change));
+  service.onPass((root) => git.passed(root));
   const { where } = bindings;
   // A client is followed from its first watch until it ends; a watch still being made when it ended is dropped.
   const followed = new Set<ClientId>();

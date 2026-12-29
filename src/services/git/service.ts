@@ -40,6 +40,7 @@ export class GitService {
   private readonly read: GitRead; // the prune's listings, streamed (D21)
   private readonly watcher: GitWatcher;
   private readonly countHooks: CountHooks | undefined;
+  private readonly passed = new Set<(root: string) => void>();
 
   constructor(options: GitServiceOptions = {}) {
     const run = createGitRunner({ env: options.env, execFile: options.execFile });
@@ -47,7 +48,12 @@ export class GitService {
     this.read = createGitReader({ env: options.env });
     this.countHooks = options.countHooks;
     // P5 O3-E M1: the watcher's prune on Linux reads what git ignores through this runner (`ls-files`, `check-ignore`).
-    this.watcher = new GitWatcher({ status: (directory) => this.status(directory), emit: options.emit ?? (() => {}), watch: options.watch, ignored: (root) => gitIgnored(this.run, root, this.read), log: options.log, misses: options.misses });
+    this.watcher = new GitWatcher({ status: (directory) => this.status(directory).finally(() => this.passed.forEach((tell) => tell(directory))), emit: options.emit ?? (() => {}), watch: options.watch, ignored: (root) => gitIgnored(this.run, root, this.read), log: options.log, misses: options.misses });
+  }
+
+  /** RW9 F4: tells of each read of a watched root, whatever it found and also where it failed: one put in its place with the same content changes no status. */
+  onPass(tell: (root: string) => void): void {
+    this.passed.add(tell);
   }
 
   async status(directory: string): Promise<GitStatus> {

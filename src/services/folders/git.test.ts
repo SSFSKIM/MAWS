@@ -167,11 +167,10 @@ describe('a checkout watched', { timeout: 20_000 }, () => {
     await git.watch(site, 'a session’s');
     bus.emitted.splice(0);
     swap();
-    appendFileSync(join(site, 'a.txt'), 'more\n'); // the first thing Git can tell apart there
-    git.refresh(site);
+    git.refresh(site); // as the watch does by itself; what is there has the same content, so no status changed
     await vi.waitFor(() => expect(told()).toEqual([{ id, status: null, reason: expect.any(String) }]), 10_000);
     bus.emitted.splice(0);
-    writeFileSync(join(site, 'new.txt'), 'new\n');
+    appendFileSync(join(site, 'a.txt'), 'more\n');
     git.refresh(site);
     await vi.waitFor(() => expect(bus.emittedOf('git.changed')).not.toEqual([]), 10_000);
     expect(told()).toEqual([]);

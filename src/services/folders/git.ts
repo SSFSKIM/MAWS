@@ -5,6 +5,7 @@
 //
 // A folder's watch is one more hold on the checkout's one watch (../git/watcher.ts), beside a session's there. Each new
 // status goes to a folder only while its binding still holds; where it doesn't, that folder's watch ends and is said to.
+// That is asked at every read the watch makes (`passed`): the same content in another checkout changes no status.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import type { CommandInput } from '@shared/ipc/schema';
 import type { FolderAsk, FolderAsker, FolderGitChanged, FolderRefused } from '@shared/ipc/schema/folder';
@@ -57,14 +58,24 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     git.release(owner);
   }
 
-  async function tell(id: string, { status, reason }: GitChanged): Promise<void> {
+  /** `change` null: only whether the folder's checkout still stands. */
+  async function tell(id: string, change: GitChanged | null): Promise<void> {
     const mine = [...holds.values()].filter((hold) => hold.id === id);
     let holding = false;
     for (const hold of mine) {
       if ('folder' in (await bindings.check(hold.binding, hold.by, { repository: true }))) holding = true;
       else if (holds.get(hold.owner) === hold) release(hold.owner);
     }
-    if (mine.length > 0) emit({ id, status: holding ? status : null, reason });
+    if (mine.length === 0) return;
+    if (!holding) emit({ id, status: null, reason: change?.reason ?? 'worktree' });
+    else if (change !== null) emit({ id, status: change.status, reason: change.reason });
+  }
+  function each(root: string, change: GitChanged | null): void {
+    for (const id of new Set([...holds.values()].filter((hold) => hold.top === root).map((hold) => hold.id))) {
+      const next = (telling.get(id) ?? Promise.resolve()).then(() => tell(id, change)).catch(() => {});
+      telling.set(id, next);
+      void next.then(() => telling.get(id) === next && telling.delete(id));
+    }
   }
 
   return {
@@ -95,13 +106,9 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     },
 
     /** The Git service's `git.changed`, for each folder that watches its checkout. */
-    changed(change: GitChanged): void {
-      for (const id of new Set([...holds.values()].filter((hold) => hold.top === change.repoRoot).map((hold) => hold.id))) {
-        const next = (telling.get(id) ?? Promise.resolve()).then(() => tell(id, change)).catch(() => {});
-        telling.set(id, next);
-        void next.then(() => telling.get(id) === next && telling.delete(id));
-      }
-    },
+    changed: (change: GitChanged): void => each(change.repoRoot, change),
+    /** The watch read the checkout at `root`, whatever it found. */
+    passed: (root: string): void => each(root, null),
     /** Everything a client that ended still held. */
     release(client: ClientId): void {
       for (const hold of [...holds.values()]) if (hold.client === client) release(hold.owner);
