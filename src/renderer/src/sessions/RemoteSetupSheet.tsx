@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
-import { sayFolder } from '../ipc/place';
+import { elsewhereFor, sayFolder } from '../ipc/place';
 import { closeDialog, useDialogs } from './dialogs';
 import { checkToStart, sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
@@ -217,6 +217,12 @@ function FolderSetup({ request }: { request: FolderRequest }) {
       const open = holdsNothing(request.tab) ? openIn({ machine, path: checkout!, id: folder!.id }, request.tab) : null;
       closeDialog();
       if (open !== null) {
+        const held = elsewhereFor(open);
+        if (held !== null && held.folder === undefined) {
+          // it couldn't be opened there: it is now
+          useRemoteSpawn.getState().choose(open, { ...held, folder: folder! });
+          sayFolder(open, held, null);
+        }
         goToFolder(open);
         return void discardChat(request.tab);
       }

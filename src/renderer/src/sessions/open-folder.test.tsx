@@ -251,6 +251,12 @@ describe('what the review found', () => {
     expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas', id: 'another' })).toBe(TWO);
   });
 
+  it('a chat that starts in a worktree not made yet isn’t in the folder the worktree is made from', () => {
+    putIntent(intent({ appSessionId: ONE, projectId: 'p-1' as never, location: { kind: 'newWorktree', repoRoot: '/r/atlas', name: 'fix', base: null } as never }));
+    act(() => useRemoteSpawn.getState().choose(ONE, { ...THERE, key: 'k-atlas' as never }));
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas' })).toBeNull();
+  });
+
   it('a file in a tab of its own moves along too, and one that another space shows stays', () => {
     hold(ONE, THERE);
     const tab = (path: string) => ({ kind: 'file', path, line: null, appSessionId: ONE, machine: OTHER_MACHINE }) as const;
@@ -273,7 +279,7 @@ describe('what the review found', () => {
     expect(chatAlone(ONE)).toBe(true);
     act(() => goToFolder(ONE));
     act(() => useLayout.getState().closeTab(workOf(ONE)[0]!.id));
-    act(() => useLayout.setState({ panelPinned: [{ kind: 'tool', toolId: 'files' }] } as never));
+    act(() => useLayout.setState({ panelPinned: [{ id: 'files', toolId: 'files', pinned: true }] }));
     expect([workOf(ONE), chatAlone(ONE)]).toEqual([[], false]);
     act(() => putIntent(intent({ appSessionId: ONE, location: null, elsewhere: { ...THERE, checkout: null } } as never))); // the machine alone
     expect(chatAlone(ONE)).toBe(true);

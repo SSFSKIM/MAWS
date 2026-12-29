@@ -197,6 +197,7 @@ describe('answers out of their time', () => {
     choose({ ...PICKED, folder: { path: '/r/atlas', id: 'id-two', binding: 'f1.two' } });
     await act(() => late.then(() => undefined));
     expect([folder()?.id, folderStandingOf(CHAT)]).toEqual(['id-two', null]);
+    expect(await late).toBe('passed');
   });
 
   it('none at all: nothing is taken for confirmed, and it is asked again as the person comes back', async () => {

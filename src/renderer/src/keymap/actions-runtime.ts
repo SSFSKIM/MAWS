@@ -167,7 +167,7 @@ const isGuest = (session: AppSessionId, state: Held): boolean => heldTabs(state)
 // RW9 F2: a folder on another machine is open beside a chat set to it where Files is shown in every session, as by a Files
 // of the chat's own. Read from the intent, which a relaunch has before anything else knows of the choice.
 function showsFolderThere(session: AppSessionId, state: Held): boolean {
-  if (![...state.panelPinned, ...state.mainPins].some((ref) => ref.kind === 'tool' && ref.toolId === 'files')) return false;
+  if (![...state.panelPinned, ...state.mainPins].some((ref) => ref.toolId === 'files')) return false;
   const checkout = useSetup.getState().intents.get(session)?.elsewhere?.checkout;
   return checkout != null && checkout !== HOME_CHECKOUT;
 }

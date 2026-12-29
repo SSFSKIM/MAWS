@@ -61,7 +61,8 @@ export function openIn({ machine, path, id }: { machine: MachineRef; path: strin
     const target = elsewhereFor(chat);
     const here = target === null ? machine === ipc.localMachine && pathHere(intent) : null;
     // where both say which folder it is that decides: another one may stand at that path now
-    const there = target !== null && target.machine === machine && (id !== undefined && target.folder !== undefined ? target.folder.id === id : placedAt(target) === clean(path));
+    const plain = target !== null && target.machine === machine && (target.key === null || intent.location?.kind !== 'newWorktree'); // not a worktree that isn't made yet
+    const there = plain && (id !== undefined && target.folder !== undefined ? target.folder.id === id : placedAt(target) === clean(path));
     if (here === clean(path) || there) found.push({ chat, at: chat === shown ? Infinity : Date.parse(intent.updatedAt) });
   }
   return found.sort((a, b) => b.at - a.at)[0]?.chat ?? null;

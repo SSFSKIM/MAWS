@@ -19,7 +19,7 @@ import { useLayout } from '../stores/layout';
 import { intent, MESSAGE, putIntent } from '../test-support/setup-intents';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
-import { folderStandingOf } from '../ipc/place';
+import { folderStandingOf, sayFolder } from '../ipc/place';
 import { useNotices } from '../stores/notices';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from './remote-spawn';
 import { BEFORE_CHAT, folderNotice } from './folder-words';
@@ -222,11 +222,18 @@ describe('a folder opened on another machine', () => {
     expect(useLayout.getState().shown).toBe(OPEN);
     await waitFor(() => expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: bareOf(TAB) }]));
     expect(spawnTargetOf(TAB, null)).toBeNull();
+    // one whose folder couldn't be opened has it now
+    putIntent(intent({ appSessionId: TAB, location: null }));
+    act(() => useRemoteSpawn.getState().choose(OPEN, { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null }));
+    act(() => sayFolder(OPEN, spawnTargetOf(OPEN, null)!, { at: 'unreached' }));
+    await go();
+    expect([spawnTargetOf(OPEN, null)?.folder, folderStandingOf(OPEN)]).toEqual([folder, null]);
+    await waitFor(() => expect(fake.invoked('session.intent.discard')).toHaveLength(2));
     // one with something typed in it was meant for the folder: it stays, and the folder is open in both
     putIntent(intent({ appSessionId: TAB, location: null, message: MESSAGE }));
     await go();
     expect(spawnTargetOf(TAB, null)).toMatchObject({ checkout: APP, folder });
-    expect(fake.invoked('session.intent.discard')).toHaveLength(1);
+    expect(fake.invoked('session.intent.discard')).toHaveLength(2);
   });
 
   it('says why a folder isn’t opened, and stays', async () => {
