@@ -4,7 +4,8 @@
 // so here and the deployment admin's `refresh` can stop.
 //
 // - Due: this device may sign (a root, its keys marked, signing.json readable: the signer's `maySign`), no state is
-//   pending, and the held head was issued at least WEEKLY_DUE_DAYS ago.
+//   pending, this Mac's hub sign-in holds (what it signed otherwise would only wait), and the held head was issued at
+//   least WEEKLY_DUE_DAYS ago.
 // - Asking: at a window's focus while due, if `lastAsked` is not within ASK_GAP_MS, the signer signs the no-change
 //   successor. Its settle, the hub's chain and the checks come first, so the moment Touch ID would ask can be well after
 //   the focus: the signer calls a gate right before it (`beforePrompt`), which asks only while a window is still in
@@ -16,10 +17,16 @@
 // - Notifying: every WEEKLY_CHECK_MS, while due and no window is focused, if `lastNotified` is not within ASK_GAP_MS,
 //   `lastNotified` is written first, then one notification. Touch ID is never asked from the timer: a fingerprint is
 //   asked for only with a window in front.
+// - Warning (board ticket 1331): what stands between a head past WEEKLY_DUE_DAYS and its renewal when no Touch ID will
+//   settle it: the signing Mac's hub sign-in ended, a signed state still unsent an hour after a check saw it, or, whatever
+//   the cause, HEAD_WARN_DAYS gone by. The sidebar draws it, and it takes the due notification's place. A Mac that
+//   doesn't sign warns by age alone, and only while it follows the hub: the head it holds is otherwise no news.
 //
 // Both dates live in signing.json, written through the one signing store, so neither replaces the pending slot or a
 // delivery's acknowledgement with an older snapshot. Electron-free: focus, the focused window and `notify` are injected.
 import type { SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
+import { ORG_HEAD_BACKSTOP_DAYS, type OrgHeadWarning } from '@shared/ipc/schema/org';
+import { headWarningText } from '@shared/org/head-warning';
 import { noChangeEdit, type OrgSigner, type SignOutcome } from './signer';
 import type { SigningFile, SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
@@ -31,16 +38,20 @@ export interface Weekly {
   due(): boolean;
   /** The held head's age in whole days, or null with no head. */
   ageDays(): number | null;
+  /** Why the held head won't be renewed by the weekly asking, and when the machines stop on it; null while nothing is wrong. */
+  warning(): OrgHeadWarning | null;
   /** "Re-sign now": the no-change successor signed at once (Touch ID asks). */
   resign(): Promise<SignOutcome>;
-  /** `due()` or `ageDays()` changed (read at each focus, each check and each change of the signer). */
+  /** `due()`, `ageDays()` or `warning()` changed (read at each focus, each check and each change of the signer). */
   onChanged(listener: () => void): () => void;
   /** Stops asking and notifying. Resolves once an ask or a check in flight has ended. */
   close(): Promise<void>;
 }
 
 export type WeeklyDeps = {
-  signer: Pick<OrgSigner, 'maySign' | 'pending' | 'sign' | 'onChanged'>;
+  signer: Pick<OrgSigner, 'isRoot' | 'maySign' | 'pending' | 'sign' | 'onChanged'>;
+  /** This Mac's hub sign-in: `ended` (expired, or signed out: only signing in again brings it back), `away` (the hub not reached, or refusing the member), else `live`. */
+  hub(): 'live' | 'away' | 'ended';
   /** The held head, or null while none is held. */
   head: () => SignedOrgState | null;
   store: SigningStore;
@@ -70,7 +81,25 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
 
   function due(): boolean {
     const age = ageMs();
-    return age !== null && age >= timing.WEEKLY_DUE_DAYS * DAY_MS && deps.signer.maySign() && deps.signer.pending() === null;
+    return age !== null && age >= timing.WEEKLY_DUE_DAYS * DAY_MS && deps.signer.maySign() && deps.signer.pending() === null && deps.hub() !== 'ended';
+  }
+
+  /** The pending state two checks in a row found, by its hash: a state on its way is sent within seconds, not an hour. */
+  let seen: string | null = null;
+  let stuck: string | null = null;
+
+  function warning(): OrgHeadWarning | null {
+    const head = deps.head();
+    const age = ageMs();
+    if (head === null || age === null || age < timing.WEEKLY_DUE_DAYS * DAY_MS) return null;
+    const said = (why: OrgHeadWarning['why']): OrgHeadWarning => ({ why, stops: new Date(Date.parse(head.state.issued) + ORG_HEAD_BACKSTOP_DAYS * DAY_MS).toISOString() });
+    const old = age >= timing.HEAD_WARN_DAYS * DAY_MS;
+    const hub = deps.hub();
+    if (!deps.signer.isRoot()) return old && hub === 'live' ? said('elsewhere') : null;
+    if (hub === 'ended') return said('sign-in');
+    const slot = deps.signer.pending();
+    if (slot !== null && slot.hash === stuck && hub === 'live') return said('unsent');
+    return old ? said('unsigned') : null;
   }
 
   function ageDays(): number | null {
@@ -80,7 +109,7 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
 
   let shown = '';
   function changed(): void {
-    const next = JSON.stringify([due(), ageDays()]);
+    const next = JSON.stringify([due(), ageDays(), warning()]);
     if (next === shown) return;
     const first = shown === '';
     shown = next;
@@ -158,11 +187,16 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
   }
 
   async function check(): Promise<void> {
+    const slot = deps.signer.pending()?.hash ?? null;
+    stuck = slot === seen ? slot : null;
+    seen = slot;
     changed();
-    if (closed || !due() || deps.focused()) return;
+    if (closed || deps.focused()) return;
+    const warned = warning();
+    if (warned === null && !due()) return;
     try {
       if ((await claim('lastNotified')) === null || closed) return;
-      deps.notify(`The org state is ${ageDays()} days old. MAWS will ask for Touch ID when you next open it.`);
+      deps.notify(warned !== null ? headWarningText(warned, now()) : `The org state is ${ageDays()} days old. MAWS will ask for Touch ID when you next open it.`);
     } catch (error) {
       log(`the notification failed: ${(error as Error).message}`);
     }
@@ -188,6 +222,7 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
   return {
     due,
     ageDays,
+    warning,
     resign: () => deps.signer.sign(noChangeEdit()),
     onChanged(listener) {
       listeners.add(listener);

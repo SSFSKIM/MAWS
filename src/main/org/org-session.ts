@@ -600,6 +600,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       stepUpKid: facts.stepUpKid,
       due: c?.weekly.due() ?? false,
       ageDays: Math.floor((now() - Date.parse(head.issued)) / DAY_MS),
+      warning: c?.weekly.warning() ?? null,
       pending: slot === null ? null : { version: slot.version, hash: slot.hash, fork: slot.fork, exposed: slot.exposed, refused: slot.refused, delegation: slotDelegation(slot.unsent, file, head), held: slot.unsent !== null },
       offer,
       owing: c?.deliveries.owing() ?? [],
@@ -990,7 +991,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
         log,
       });
       const weekly = startWeekly({
-        signer: { maySign: () => maySign(signer), pending: () => signer.pending(), sign: (edit, options) => signer.sign(edit, options), onChanged: (listener) => signer.onChanged(listener) },
+        signer: { isRoot: () => signer.isRoot(), maySign: () => maySign(signer), pending: () => signer.pending(), sign: (edit, options) => signer.sign(edit, options), onChanged: (listener) => signer.onChanged(listener) },
+        hub: () => (registration?.signedOut === true || credential === null || hubAccess === 'expired' ? 'ended' : hubAccess === 'denied' || hubAccess === 'unreachable' ? 'away' : 'live'),
         head: () => heldView()?.head() ?? null,
         store,
         focused: s.focused,

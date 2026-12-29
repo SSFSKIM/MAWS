@@ -87,6 +87,8 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
     notes,
     focused: false,
     maySign: true,
+    root: true,
+    hub: 'live' as 'live' | 'away' | 'ended',
     pending: null as ReturnType<OrgSigner['pending']>,
     answer: { ok: false, reason: 'cancelled' } as SignOutcome,
     /** Runs while the person is asked, before the answer. */
@@ -98,7 +100,8 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
     ended: 0,
     focus: () => [...focus].forEach((listener) => listener()),
   };
-  const signer: Pick<OrgSigner, 'maySign' | 'pending' | 'sign' | 'onChanged'> = {
+  const signer: Pick<OrgSigner, 'isRoot' | 'maySign' | 'pending' | 'sign' | 'onChanged'> = {
+    isRoot: () => t.root,
     maySign: () => t.maySign,
     pending: () => t.pending,
     // As the signer does: everything before Touch ID, then the caller's gate right before it; a closed gate asks nothing.
@@ -121,6 +124,7 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
   };
   const weekly = startWeekly({
     signer,
+    hub: () => t.hub,
     head: () => ({ state: { version: 4, issued: head.issued } }) as unknown as SignedOrgState,
     store,
     focused: () => t.focused,
@@ -302,10 +306,58 @@ describe('the notification', () => {
   it('is not sent while not due', async () => {
     const h = await harness({ headAgeDays: 6 });
     await settle();
-    h.head.issued = iso(START - 9 * DAY);
-    h.t.pending = { version: 5, exposed: false, fork: false, hash: 'pending-5', refused: null, unsent: null };
-    await settle();
     expect(h.notes).toEqual([]);
+  });
+});
+
+// Board ticket 1331: a sign-in that lapsed stopped the re-sign with no word, and every remote act 30 days later.
+describe('the warning', () => {
+  const STOPS = iso(START + 21 * DAY); // a head nine days old, and the 30-day backstop
+  const waiting = { version: 5, exposed: true, fork: false, hash: 'pending-5', refused: null, unsent: null };
+
+  it('a lapsed sign-in on the Mac that signs: no Touch ID for a state that could not be sent, and the notification names it', async () => {
+    const h = await harness({ headAgeDays: 9 });
+    h.t.hub = 'ended';
+    expect(h.weekly.warning()).toEqual({ why: 'sign-in', stops: STOPS });
+    expect(h.weekly.due()).toBe(false);
+    await until(() => h.notes.length === 1, 'the notification');
+    expect(h.notes[0].text).toBe('Your org sign-in expired. Remote requests stop on Nov 18.');
+    h.t.focused = true;
+    h.focus();
+    await settle();
+    expect(h.asked).toEqual([]);
+
+    // Signed in again: the weekly asking goes on by itself, and nothing more is said.
+    h.t.hub = 'live';
+    expect(h.weekly.warning()).toBeNull();
+    h.focus();
+    await until(() => h.asked.length === 1, 'the ask');
+  });
+
+  it('a signed state on its way is not reported; one two checks found is', async () => {
+    const h = await harness({ headAgeDays: 9 });
+    h.t.focused = true;
+    h.t.pending = waiting;
+    expect(h.weekly.warning()).toBeNull();
+    await until(() => h.weekly.warning() !== null, 'the warning');
+    expect(h.weekly.warning()).toEqual({ why: 'unsent', stops: STOPS });
+    h.t.pending = null;
+    expect(h.weekly.warning()).toBeNull();
+  });
+
+  it('says nothing while the weekly re-sign works, and after three weeks warns whatever the cause, on a Mac that does not sign too', async () => {
+    const h = await harness({ headAgeDays: 6 });
+    h.t.hub = 'ended';
+    expect(h.weekly.warning()).toBeNull();
+    h.t.hub = 'live';
+    h.head.issued = iso(START - 20 * DAY);
+    expect(h.weekly.warning()).toBeNull();
+    h.head.issued = iso(START - 21 * DAY);
+    expect(h.weekly.warning()?.why).toBe('unsigned');
+    h.t.root = false;
+    expect(h.weekly.warning()?.why).toBe('elsewhere');
+    h.t.hub = 'ended'; // the head it holds is no longer the org's news
+    expect(h.weekly.warning()).toBeNull();
   });
 });
 

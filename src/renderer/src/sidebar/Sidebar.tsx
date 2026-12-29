@@ -61,6 +61,7 @@ import { foldTeam, useFleetView } from '../fleet-page/view';
 import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
+import { OrgWarning } from './OrgWarning'; // board ticket 1331
 import { SidebarInteractionContext } from './interaction';
 import { menuTargetOf, SidebarMenuContent, type MenuTarget } from './menus';
 import { ProjectFilter } from './ProjectFilter';
@@ -591,6 +592,7 @@ function SidebarBody() {
         </SidebarDestinations>
         {!searching && <ViewSwitch view={left.view} onChange={(next) => view().show(next)} />}
         <HubNotice /* P5 O7 M2 (A2): once, while the hub can't be reached and another machine still is */ />
+        <OrgWarning /* board ticket 1331: the org state nears the age at which every Mac refuses remote requests */ />
         <ContextMenu.Root modal={false} onOpenChange={(isOpen) => !isOpen && setMenuTarget(null)}>
           <ContextMenu.Trigger asChild>
             <div
