@@ -58,7 +58,7 @@ export async function gitAt<N extends GitRead>(client: MawsBridge, name: N, inpu
   if (!isFolderCheckout(directory)) return client.invoke(name, input, target);
   const binding = directory.slice(FOLDER.length);
   const { machine, session: tab } = target;
-  const result = await client.invoke(`folder.${name}` as 'folder.git.diff', { ...rest, binding } as CommandInput<'folder.git.diff'>, { machine });
+  const result = await client.invoke(`folder.${name}` as 'folder.git.diff', { ...rest, binding } as unknown as CommandInput<'folder.git.diff'>, { machine });
   if (!result.ok) return result as CommandResult<N>;
   if (name === 'git.unwatch') return result as unknown as CommandResult<N>;
   const answer = result.value;

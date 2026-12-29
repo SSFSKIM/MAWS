@@ -14,7 +14,7 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { FolderRefused } from '@shared/ipc/schema/folder';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -166,12 +166,12 @@ export function tabsOfFolder(machine: MachineRef, id: string): AppSessionId[] {
 // ---- its files -------------------------------------------------------------------------------------------------
 
 type ReadInput = Omit<CommandInput<'files.read'>, 'appSessionId'>;
-type Listing = Extract<CommandResult<'files.list'>, { ok: true }>['value'] & { ignoredUnknown?: true /* its machine didn't ask Git which entries it ignores */ };
+type Listing = CommandOutput<'files.list'> & { ignoredUnknown?: true /* its machine didn't ask Git which entries it ignores */ };
 /** The files of one place: the calls of a session's files, asked where the place is. */
 export interface PlaceFiles {
   readonly place: Place;
   /** null: the roots, a folder's being the folder itself. */
-  list(path: string | null): Promise<{ ok: true; value: Listing } | Extract<CommandResult<'files.list'>, { ok: false }>>;
+  list(path: string | null): Promise<{ ok: true; value: Listing } | { ok: false; error: IpcError }>;
   read(input: ReadInput): Promise<CommandResult<'files.read'>>;
   watch(path: string): Promise<CommandResult<'files.watch'>>;
   unwatch(path: string): Promise<CommandResult<'files.unwatch'>>;
