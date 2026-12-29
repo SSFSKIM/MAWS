@@ -4,12 +4,11 @@ import type { ComponentType, Ref } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MainTabRef, PanelTabRef, TabRef } from '@shared/ipc/schema/layout';
 import { toSide } from '@shared/layout/spaces';
-import { machineOf } from '@shared/machine/address';
 import { FileIcon } from '../app/IconButton';
-import { selectShownOffline, usePhaseClock } from '../app/machine-mark'; // the UX wave, U9
+import { useShownOffline } from '../app/machine-mark'; // the UX wave, U9
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { BRIDGED_LINE, calmWaiting, heldLine, isActionable, type WaitingTone } from '../attention/derive'; // P5 O9
-import { glyphFor, listedGlyph, MESSAGE_BACK, withBack, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, MESSAGE_BACK, outOfReach, withBack, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { useChannelTitle } from '../channel/title'; // P5 O8 M7a
 import { ipc } from '../ipc/client';
@@ -25,7 +24,6 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents'; // RW6
 import { useLayout } from '../stores/layout';
 import { paramsHoldFile } from '../stores/layout-model';
-import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { shownKey, toolRefs } from '../stores/spaces';
 import { BROWSER_COPY } from '../tools/browser/copy';
@@ -74,7 +72,8 @@ function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLab
   const back = useMessageBack(appSessionId);
   const waiting = !record?.archived && (live.some(isActionable) || (!greyed && remote === 'waiting'));
   const glyph = record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null;
-  const shown = glyph === null ? null : withBack(glyph, back);
+  const away = useShownOffline(appSessionId === '' ? null : appSessionId);
+  const shown = glyph === null ? null : withBack(away ? outOfReach(glyph) : glyph, back);
   return {
     title: record ? displayTitle(record) : listing?.title.trim() || fallback,
     secondary: null,
@@ -167,8 +166,7 @@ export function useHolderMark(tab: TabRef): { text: string; title: string } | nu
 
 export function useSessionOffline(tab: TabRef): boolean {
   const appSessionId = tab.kind === 'session' || tab.kind === 'agent' ? tab.appSessionId : null;
-  const now = usePhaseClock(); // the UX wave, U9 (O-39): greyed only in the offline and removed phases
-  return useMachines((s) => appSessionId !== null && selectShownOffline(s, machineOf(appSessionId), now));
+  return useShownOffline(appSessionId);
 }
 
 /** A tab's full name, its accessible name and tooltip: the title, then its secondary mark (an agent's, a tool's own word). */

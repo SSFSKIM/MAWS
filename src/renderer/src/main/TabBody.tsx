@@ -162,7 +162,7 @@ export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind
   }
   const page = waits?.page === true;
   return (
-    <div data-view={view?.state} className="flex h-full min-h-0 flex-col">
+    <div data-view={view?.state} data-pane-top className="flex h-full min-h-0 flex-col">
       {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
       {page && !inCard && <LinesAtFoot appSessionId={tab.appSessionId} />}

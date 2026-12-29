@@ -15,6 +15,7 @@
 // fact; with nothing known they say what was tried.
 import { useSyncExternalStore } from 'react';
 import { formatAgo } from '@shared/app/date-format';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -122,6 +123,12 @@ function subscribe(reader: () => void): () => void {
 
 /** The phase clock, for a render that reads phases from the roster itself (`selectShownOffline`). */
 export const usePhaseClock = (): number => useSyncExternalStore(subscribe, () => clock);
+
+/** Whether a session's machine is out of reach, as its rows and tabs are greyed by. */
+export function useShownOffline(appSessionId: AppSessionId | null): boolean {
+  const now = usePhaseClock(); // the UX wave, U9 (O-39): greyed only in the offline and removed phases
+  return useMachines((s) => appSessionId !== null && selectShownOffline(s, machineOf(appSessionId), now));
+}
 
 /** The machine's phase, followed in a render. */
 export function useLinkPhase(machine: MachineRef): LinkPhase {
