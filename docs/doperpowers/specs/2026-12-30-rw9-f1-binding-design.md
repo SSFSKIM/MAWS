@@ -120,4 +120,10 @@ F1's in the parent, and the brief's list. Identity, refusals and reach: unit sui
 
 ## Outcomes & Retrospective
 
-Pending.
+Built 2026-12-30. What it is now is above; this is what the work taught.
+
+- **It holds.** Opened, replaced by a folder of the same bytes and remote, the machine restarted under it, replaced while the machine was down, and sent: end to end between two machines' daemons on a hosted Mac (`e2e/remote.spec.ts`, "a folder first"). The folder swapped there and back about 10,000 times in 8 seconds beside each kind of act: no file, listing or process reached the other one. Git got through that too seldom to say more than that it refused.
+- **It is as quick as a session.** The first tree came 0.2 s after Open, a session's own in 0.5 s. A read takes 18 ms against 12, a listing 17 ms against 118 (a session's asks Git what is ignored).
+- **The app's half was the harder one.** A chat's id names this Mac until it starts, and every place that read the machine from the id was one more way to show or save this Mac's file of the same path. The review found most of its serious ones there: a file still loading when the chat moved, a chat's hand-over to its session, content left when the machine goes. Later tools should take the machine from the place or from the file, never from the chat's id.
+- **Send still names a path.** Until F6 starts a chat from the binding, Send asks the machine about the folder just before it starts. Between the two it can still be swapped, as every start by a path can today. A linked worktree that isn't a project there can't be started in yet, since registering it files it under its main checkout.
+- **Not proven:** a disk other than the home's with no birth times. A folder removed and made again there while the host runs may get its number, and is taken for the same one. Holding it open would keep the disk from ejecting.
