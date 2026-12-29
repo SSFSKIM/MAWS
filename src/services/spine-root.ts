@@ -770,7 +770,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       }),
     });
     const unintercept = registerSessionServiceHandlers(service, bus, sessions.mode); // P5 O3-D M4: the rewind repair's intercepts in launch mode index only
-    registerSpawn(bus, { sessions: service, projects: () => index.projects.list({ includeHidden: true }), folders: () => checkoutsRoot?.folders ?? null }); // P5 O7 M4: a spawn from another device
+    registerSpawn(bus, { sessions: service, recorded: (id) => index.sessions.get(id) !== null, projects: () => index.projects.list({ includeHidden: true }), folders: () => checkoutsRoot?.folders ?? null }); // P5 O7 M4: a spawn from another device
     registerSetupTrust(bus.register, service, setupGuard); // P5 O7 M9: a remote setup's trust read, guarded
     sessionService = service;
     settling.push(service.work);

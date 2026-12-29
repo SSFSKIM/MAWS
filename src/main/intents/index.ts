@@ -39,6 +39,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; starting():
     store,
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
     ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local, now }) }),
+    pinned: (id) => starts.names(id), // RW9 F6
     changed: (intent) => {
       const { id, doc } = intent;
       const sameDoc = docs.has(id) && docs.get(id) === doc;
@@ -64,9 +65,10 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; starting():
       deps.startsChanged?.(); // the chat's stream is opened before a page hears of the chat
       deps.emit('intent.startChanged', { start });
     },
-    gone: (tab) => {
+    gone: (tab, message) => {
       deps.startsChanged?.();
       deps.emit('intent.startGone', { tab });
+      book.unpinned(message);
     },
     log: deps.log,
   });

@@ -12,10 +12,11 @@ import { tabId } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { docOf, paragraph, textNode, type Attachment, type ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, docOf, paragraph, textNode, type Attachment, type ComposerDoc } from '../composer/editor/doc';
 import { draftOf, registerLiveDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { forgetSubmissions, STORED_LOOK_MS } from '../composer/editor/controller';
 import { folderStandingOf } from '../ipc/place';
+import { unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
@@ -140,6 +141,12 @@ describe('the press', () => {
     expect(main.input!.spawn.checkout).toBe('/srv/site');
   });
 
+  it('starts nothing where another window discarded the chat meanwhile', async () => {
+    main.answers['folder.entry'] = () => (resetSetupStore(), { status: 'stands', word: 'w.w' });
+    await press();
+    expect([fake.invoked('intent.startChat'), startOf(TAB)]).toEqual([[], undefined]);
+  });
+
   it('starts nothing where the words can’t be stored first', async () => {
     await press({ keep: async () => ({ ok: false }) });
     expect(startOf(TAB)).toMatchObject({ stands: 'not-started', why: { words: UNSAVED_WORDS } });
@@ -223,6 +230,14 @@ describe('the chat is there', () => {
     expect([main.start !== null, main.order.includes('discard')]).toEqual([true, false]);
     await reply('session.drafts.set', undefined);
     expect([main.start, main.order.includes('discard')]).toEqual([null, true]);
+  });
+
+  it('leaves alone what another device wrote to the chat before the message’s words were stored', async () => {
+    await started();
+    await pass(400);
+    await reply('session.drafts.get', draftOf(doc('from another device'), 'theirs'));
+    expect(fake.invoked('session.drafts.set')).toEqual([]);
+    expect(main.start).not.toBeNull();
   });
 
   it('keeps the New chat closed until its tab is the chat’s', async () => {
@@ -346,7 +361,42 @@ describe('after a quit', () => {
     await load();
     await reply('session.drafts.get', draftOf(doc('build it'), 'v2'));
     await reply('session.drafts.get', draftOf(doc('build it'), 'v2'));
-    expect(JSON.stringify(fake.invoked('session.drafts.set'))).toContain('spec.pdf');
+    const { doc: there } = (fake.invoked('session.drafts.set') as { draft: { doc: ComposerDoc } }[]).at(-1)!.draft;
+    expect([there.content, attachmentsOf(there).map(({ name }) => name)]).toEqual([doc('build it').content, ['spec.pdf']]); // each once
+  });
+
+  it('keeps the New chat while a file has no room in the chat’s stored draft, and lets it go once the person has sent it', async () => {
+    const big = { ...pdf, bytes: 6 * 1024 * 1024, data: 'A'.repeat(8 * 1024 * 1024) };
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('build it', [big]), 'v1', { whole: true }) }));
+    await load();
+    await reply('session.drafts.get', null);
+    await reply('session.drafts.get', null);
+    await reply('session.drafts.set', undefined);
+    await pass(5_000);
+    expect([main.start !== null, main.order.includes('discard')]).toEqual([true, false]);
+    const here = unsavedRemoteDraft(CHAT)!.doc as ComposerDoc;
+    expect(attachmentsOf(here)).toEqual([big]); // and the next box has it
+  });
+
+  it('takes the stored words, whatever this window’s own box of the New chat still shows', async () => {
+    const off = registerLiveDraft(TAB, () => docOf([paragraph()]));
+    await load();
+    await reply('session.drafts.get', null);
+    await reply('session.drafts.get', null);
+    expect(saved()[0]).toContain('build it');
+    off();
+  });
+
+  it('lets go of the New chat first, and asks again where that failed', async () => {
+    let refuse = true;
+    const { invoke } = fake.client;
+    fake.client.invoke = ((name: CommandName, ...rest: [never]) => (refuse && name === 'session.intent.discard' ? Promise.resolve({ ok: false, error: { code: 'host_unavailable', message: 'away' } }) : invoke(name, ...rest))) as typeof invoke;
+    await load();
+    await reply('session.drafts.get', draftOf(doc('build it'), 'v2'));
+    expect(main.start).not.toBeNull();
+    refuse = false;
+    await pass(3_000);
+    expect(main.start).toBeNull();
   });
 
   it('holds on to them while the chat’s store can’t be read', async () => {
@@ -375,14 +425,19 @@ describe('after a quit', () => {
     expect([main.start, main.order.includes('discard')]).toEqual([null, true]);
   });
 
-  it('leaves the New chat the person’s where its machine has no such chat any more', async () => {
+  it('leaves the New chat the person’s where its machine says it has no such chat, and only then', async () => {
+    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
     offs.forEach((off) => off());
     resetStarts();
-    main.start = left;
-    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+    main.start = left; // its record isn’t here yet, which says nothing
     offs = [followIntents(fake.client), connectStarts(fake.client)];
     await pass(5_000);
-    expect([shows(TAB), main.start, main.order.includes('discard')]).toEqual([true, null, false]);
+    expect(main.start).not.toBeNull();
+    for (let i = 0; i < 3; i++) {
+      void fake.fail('session.drafts.get', 'unknown app session: app-9');
+      await pass(2_100);
+    }
+    expect([main.start, main.order.includes('discard'), useUnsent.getState().unsent.size]).toEqual([null, false, 0]);
     expect(isStarting(useComposerStore.getState(), TAB)).toBe(false);
   });
 

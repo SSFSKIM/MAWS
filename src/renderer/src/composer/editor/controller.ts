@@ -14,7 +14,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
-import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
@@ -29,7 +29,7 @@ import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attac
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
 import { clearLineDraft } from './line-draft'; // RW6
-import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
+import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { awaitStored, boxTook, forgetReaders, forgetWords, holdsWordsHere, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
@@ -265,9 +265,9 @@ export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, do
 }
 /** RW9 F6: how often it is looked whether a session's words are stored. */
 export const STORED_LOOK_MS = 250;
-/** RW9 F6: settles once the session's store has answered that it has all that stands in its box, or was given back to it. */
+/** RW9 F6: settles once the session's store has answered that it has all that stands in its box, or was given back to it, every file too. */
 export async function untilStored(appSessionId: AppSessionId): Promise<void> {
-  const stored = () => (boxes.get(appSessionId)?.handedOver() ?? !holdsWordsHere(appSessionId)) && !draftUnanswered(appSessionId);
+  const stored = () => (boxes.get(appSessionId)?.handedOver() ?? !holdsWordsHere(appSessionId)) && !draftUnanswered(appSessionId) && !keepsFilesHere(appSessionId);
   while (!stored()) await new Promise((resolve) => setTimeout(resolve, STORED_LOOK_MS));
 }
 /** Another person is signed in: what was given back for these sessions and is in no box yet is not theirs. */
@@ -453,11 +453,11 @@ export class EditorController {
     if (!this.takenIn && returned.draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
     this.takeReturned();
   }
-  /** RW9 F6: hands what stands in the box to its store now; false: it can't take it yet. */
+  /** RW9 F6: hands what stands in the box to its store now; false: it can't take it yet, or not all of it. */
   handedOver(): boolean {
     if (!this.takenIn || this.busy || this.returning.length > 0) return false;
     this.writer.flush();
-    return true;
+    return this.editor === null || markPersisted(attachmentsOf(this.editor.getJSON())).every(({ persisted }) => persisted); // what a draft has no room for stays in the box alone
   }
   dropReturned(): void {
     this.returning = [];
@@ -509,8 +509,9 @@ export class EditorController {
   // before the words typed, the caret staying in them, and no step of the person's to undo
   private insertBefore(editor: TiptapEditor, doc: ComposerDoc): void {
     const attachments = [...attachmentsOf(doc), ...attachmentsOf(editor.getJSON())];
+    const words = hasWords(doc) ? (doc.content ?? []) : []; // RW9 F6: files alone bring no empty line with them
     this.byApp(() =>
-      editor.chain().insertContentAt(0, doc.content ?? [], { updateSelection: false })
+      editor.chain().command(({ commands }) => words.length === 0 || commands.insertContentAt(0, words, { updateSelection: false }))
         .command(({ tr }) => Boolean(tr.setDocAttribute('attachments', attachments).setMeta('addToHistory', false)))
         .run(),
     );

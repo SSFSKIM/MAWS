@@ -32,6 +32,7 @@ import { Index } from '../index/index';
 import { openSpineData, startSpine, type SpineData, type SpineRoot } from '../spine-root';
 import { buildEnvironment } from '../../engine-host/launch';
 import { transcriptPathOf } from './context';
+import { registerSpawn } from './spawn';
 import type { AutoFallback } from '@shared/ipc/schema/settings';
 import { knownShell } from '../../../test/support/known-shell';
 
@@ -701,6 +702,21 @@ describe('session.spawn on the spine', () => {
     host.answer('session.launch', () => ({ status: 'refused', reason: 'settings_conflict', message: 'no' }) as never);
     expect(await bus.invoke('session.spawn', { checkout, permission_mode: 'default', until: 'ready' })).toEqual({ ok: true, value: { status: 'refused', reason: 'settings_conflict: no' } });
     expect(await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
+  });
+
+  // RW9 F6: the rollback's own failure says `kept` of a session nobody has looked for
+  it('says a start is there only where its session is, when its rollback failed', async () => {
+    const id = 'app-x' as AppSessionId;
+    for (const there of [true, false]) {
+      let handler!: (input: unknown, context: unknown) => Promise<unknown>;
+      const ended = { status: 'failed', appSessionId: id, message: 'rollback failed', resources: { worktree: null, record: 'kept', transcript: 'none' } };
+      registerSpawn({ register: ((_: string, run: typeof handler) => void (handler = run)) as never, onEmitted: (() => () => {}) as never }, {
+        recorded: () => there,
+        projects: () => [{ id: 'p', directory: checkout }],
+        sessions: { create: async () => ({ appSessionId: id }), patch: async () => ({}), startSession: async () => ({ status: 'starting' }), startEnd: () => Promise.resolve(ended), discard: async () => ({ leftover: null }) } as never,
+      });
+      expect(await handler({ checkout, permission_mode: 'default', until: 'ready' }, {})).toEqual(there ? { status: 'ok', appSessionId: id } : { status: 'refused', reason: 'rollback failed' });
+    }
   });
 
   // RW9 F6: started, its engine gone before the first message came: there is no conversation for the engine to resume.

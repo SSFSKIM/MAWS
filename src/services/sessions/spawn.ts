@@ -17,7 +17,7 @@
 // registered. `until: 'ready'`, which `folder` implies: answered once the engine is ready or the start taken back, and one
 // taken back leaves nothing here but a worktree it couldn't remove. Its first message then comes as any message does, so
 // a start and its message are two answers.
-import type { ProjectId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { LaunchedBy } from '@shared/graph/session';
 import { PermissionModeSchema } from '@shared/graph/enums';
 import { EffortSchema } from '@shared/engine/launch-spec';
@@ -38,6 +38,7 @@ type SpawnInput = CommandInput<'session.spawn'>;
 type SpawnOutput = CommandOutput<'session.spawn'>;
 
 export interface SpawnDeps {
+  recorded(appSessionId: AppSessionId): boolean; // RW9 F6: whether the machine's index has the session
   sessions: Pick<SessionService, 'create' | 'patch' | 'startSession' | 'startEnd' | 'discard'>;
   folders?(): Pick<FolderBindings, 'standing'> | null; // RW9 F6
   // the machine's projects, hidden ones included: a checkout is known when a row's directory is exactly it, as the
@@ -119,8 +120,9 @@ async function spawn(bus: Pick<ServicesBus, 'onEmitted'>, deps: SpawnDeps, input
       throw error;
     }
     if (ended.status === 'ready') return { status: 'ok', appSessionId };
-    // A start that failed with a conversation begun keeps its session (setup.ts' rollback), so it did start.
-    if (ended.status === 'failed' && ended.resources.record === 'kept') return { status: 'ok', appSessionId };
+    // A start that failed with a conversation begun keeps its session (setup.ts' rollback), so it did start; one whose
+    // rollback failed says the same of a session that may be gone.
+    if (ended.status === 'failed' && ended.resources.record === 'kept' && deps.recorded(appSessionId)) return { status: 'ok', appSessionId };
     // A worktree it couldn't remove stays, with the intent by which this machine's own card resolves it.
     const clean = input.worktree === undefined || (ended.status === 'failed' && (ended.resources.worktree?.state ?? 'removed') === 'removed');
     if (clean) await deps.sessions.discard(appSessionId);

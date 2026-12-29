@@ -156,7 +156,8 @@ function useDraftPort(appSessionId: AppSessionId, hook: SetupIntentHook | null, 
       save: async (draft: Draft | null, replaces?: string | null) => {
         const intent = current.current;
         if (!intent) return drafts.save(draft, replaces);
-        if (holdsWords(startOf(appSessionId))) return true; // RW9 F6: the start stored them, files and all, and nobody changes them until it is over
+        const start = startOf(appSessionId);
+        if (holdsWords(start) && !start!.cut) return true; // RW9 F6: the start stored them, files and all, and nobody has changed them since
         const result = await intent.patch({ draft });
         if (!result.ok) console.warn('[composer] the unstarted session kept no draft', result.error);
         return result.ok;

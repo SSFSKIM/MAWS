@@ -13,7 +13,7 @@
 //
 // The New chat's own intent has the words until they are the chat's for good, whatever ends meanwhile: the session has
 // the message, or its store has the words, as the message's (RW6: the stored draft its record names) or as its box's.
-// Only then is the start over, and the New chat after it. A run that finds the start with its message on record has
+// Only then does the New chat go, and the start's record after it. A run that finds the start with its message on record has
 // nothing to send: it gives that message its words back, which no disk of main's has, and what becomes of it is RW6's.
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -26,9 +26,9 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { takeWithheld } from '@shared/sessions/draft-fit';
 import type { Location } from '@shared/sessions/intent';
-import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, docOf, paragraph, type ComposerDoc } from '../composer/editor/doc';
 import { docOfDraft, draftOf, isEmptyDoc, liveDraftDoc } from '../composer/editor/drafts';
-import { boxOf, giveBackWords, untilStored } from '../composer/editor/controller';
+import { boxOf, giveBackWords, untilStored, watchAcceptedSends } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { boxWords, withoutFiles } from '../intents/box-words';
@@ -36,7 +36,7 @@ import { press } from '../intents/press';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { isRemoteLaneB, useRemoteLaneB } from '../lane-b/remote-session';
-import { keepsFilesHere, readRemoteDraft, saveRemoteDraft, whenKept } from '../lane-b/remote-drafts';
+import { draftHeldAs, keepsFilesHere, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
 import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
@@ -59,9 +59,9 @@ export const TAKES_WAIT_MS = 10_000;
 /** A window that doesn't show the New chat lets one that does have its words first. */
 export const SHOWN_FIRST_MS = 1_000;
 
-/** A chat's stored draft that couldn't be read is read again this long after. */
-const REREAD_MS = 2_000;
-/** Its machine being there, a read refused so often says nothing of what is kept. */
+/** What couldn't be read, or let go, is tried again this long after. */
+const AGAIN_MS = 2_000;
+/** Its machine being there, a chat whose draft is refused so often is none of this person's. */
 const REFUSED_READS = 3;
 /** The files the New chat's intent keeps with a message on its way, at most: one request to this Mac's services has room for no more. */
 const WHOLE_MAX_BYTES = 32 * 1024 * 1024;
@@ -114,6 +114,7 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   const message = crypto.randomUUID();
   const start: ChatStart = { tab: from, machine, name, message, pressedAt: Date.now(), stands: 'going', asking: false, cut: false, session: null, why: null };
   const mine = () => startOf(from)?.message === message;
+  const was = useSetup.getState().intents.has(from);
   const ended = (why: ChatStart['why']) => mine() && applyStart({ ...start, stands: 'not-started', why });
   const version = new Date().toISOString();
   pressed.set(from, { message, doc, version });
@@ -121,8 +122,8 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   const whole = attachmentsOf(doc).reduce((sum, { bytes }) => sum + bytes, 0) <= WHOLE_MAX_BYTES;
   const kept = keep(draftOf(doc, version, { whole })).catch(() => ({ ok: false }));
   if (writingIntent(from)) await intentWritesSettled(from);
-  const settled = useSetup.getState().intents.get(from);
-  const intent = settled ?? drawn;
+  const stored = useSetup.getState().intents.get(from);
+  const intent = stored ?? drawn;
   let word: string | undefined;
   if (folder !== undefined) {
     const asked = await client.invoke('folder.entry', { binding: folder.binding }, { machine }).catch(() => null);
@@ -131,9 +132,10 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
     word = asked.value.word;
   }
   if (!(await kept).ok) return void ended({ from: 'link', reason: 'unsaid', words: UNSAVED_WORDS });
+  if (was && !useSetup.getState().intents.has(from)) return void (pressed.delete(from), forgetStart(from)); // discarded in another window meanwhile
   const spawn: SessionSpawnInput = {
     checkout: folder?.path ?? checkout, // the real path, which its machine compares; the other may be a link's
-    permission_mode: (settled?.permissionMode ?? mode) as SessionSpawnInput['permission_mode'],
+    permission_mode: (stored?.permissionMode ?? mode) as SessionSpawnInput['permission_mode'],
     ...(intent.model !== null && { model: intent.model }),
     ...(intent.effort !== null && { effort: intent.effort }),
     // the Worktree box is the local project's: it goes with that project's checkout there alone
@@ -172,12 +174,6 @@ function until(is: () => boolean, stores: readonly Store[], ms?: number): Promis
   });
 }
 
-/** Whether the person has sent the chat something since then: what its box had is a message's by now. */
-const writtenSince = (to: string, at: number): boolean => [...useIntents.getState().intents.values()].some((one) => one.kind === 'message' && one.to === to && one.pressedAt > at);
-
-/** A chat of an earlier run's start that its machine lists no more, or not to this person. */
-const isGone = ({ machine, session }: ChatStart): boolean => useSessions.getState().listedMachines.has(machine as MachineRef) && !useSessions.getState().records.has(session as AppSessionId);
-
 async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   const from = start.tab as AppSessionId;
   const to = start.session as AppSessionId;
@@ -189,13 +185,13 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   if (mine !== null) await until(() => cut() || takes(), [useSessions, useRemoteLaneB, useStarts], TAKES_WAIT_MS);
   else {
     await until(() => useSetup.getState().loaded, [useSetup]);
-    if (cut() && liveDraftDoc(from) === undefined) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
+    // the window that was pressed in first, if it is there; and what was changed here since the cut is stored by then
+    if (cut()) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
   }
   await intentsListed(client);
-  const shown = liveDraftDoc(from); // before the tab moves
+  const shown = mine === null ? undefined : liveDraftDoc(from); // before the tab moves; another window's box may never have shown these words
   const taken = await client.invoke('intent.startTake', { tab: from });
   if (!taken.ok || !taken.value.won) return moveToSession(from, to, client);
-  if (mine === null && isGone(start)) return over(from, client); // the New chat is the person's again, words and all
   markSpawnedHere(to);
   let landed: string | null = null;
   const left = intentOf(message) !== undefined;
@@ -204,13 +200,21 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
     const doc = shown ?? (await wordsOf(from, mine));
     const kept = left ? asMessage(client, to, message, doc, false) : doc === null || isEmptyDoc(doc) ? null : giveBack(client, to, doc, start.name, null, mine === null);
     moveToSession(from, to, client);
-    await kept;
+    if ((await kept) === 'no chat') {
+      dropUnsent(to);
+      return over(from, client); // the New chat is the person's again, words and all
+    }
+  }
+  if (landed !== null) draftGone(client, to, landed);
+  pressed.delete(from);
+  // the New chat first: a run that finds the start without it has nothing left to do
+  for (;;) {
+    const discarded = await client.invoke('session.intent.discard', { appSessionId: from });
+    if (discarded.ok) break;
+    console.warn('[sessions] the New chat was not discarded after its start', discarded.error.message);
+    await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
   }
   await over(from, client);
-  if (landed !== null) draftGone(client, to, landed); // its record may go only now: a start with none is of a message that never left
-  pressed.delete(from);
-  const discarded = await client.invoke('session.intent.discard', { appSessionId: from });
-  if (!discarded.ok) console.warn('[sessions] the New chat was not discarded after its start', discarded.error.message);
 }
 
 async function over(tab: string, client: MawsBridge): Promise<void> {
@@ -226,36 +230,53 @@ async function wordsOf(from: AppSessionId, mine: Pressed | null): Promise<Compos
   return docOfDraft(intent?.draft ?? null);
 }
 
-/** Whether a run before this one put them there, files too, and ended before it could say so: known once the chat's store can be read. */
-async function holdsAlready(client: MawsBridge, to: AppSessionId, doc: ComposerDoc): Promise<boolean> {
+/**
+ * What of the words and files the chat's stored draft lacks, once it can be read: a run before this one may have put them
+ * there, and ended before it could say so. `no chat`: its machine is there and has none for this person.
+ */
+async function lacking(client: MawsBridge, to: AppSessionId, doc: ComposerDoc): Promise<ComposerDoc | null | 'no chat'> {
   for (let refused = 0; refused < REFUSED_READS; ) {
     const read = await readRemoteDraft(client, to);
     if (read.ok) {
-      if (read.value === null) return false;
-      const { draft, withheld } = takeWithheld(read.value);
+      const { draft, withheld } = read.value === null ? { draft: null, withheld: [] } : takeWithheld(read.value);
       const there = docOfDraft(draft);
-      if (there === null) return false;
-      const files = new Set([...attachmentsOf(there), ...withheld].map(({ id }) => id));
       const words = doc.content ?? [];
-      return JSON.stringify((there.content ?? []).slice(0, words.length)) === JSON.stringify(words) && attachmentsOf(doc).every(({ id }) => files.has(id));
+      if (there === null || JSON.stringify((there.content ?? []).slice(0, words.length)) !== JSON.stringify(words)) return doc;
+      const files = new Set([...attachmentsOf(there), ...withheld].map(({ id }) => id));
+      const rest = attachmentsOf(doc).filter(({ id }) => !files.has(id));
+      return rest.length === 0 ? null : docOf([paragraph()], rest);
     }
-    if (useMachines.getState().machines.get(machineOf(to))?.state === 'up') refused += 1;
-    await new Promise((resolve) => setTimeout(resolve, REREAD_MS));
+    if (read.error.code !== 'timeout' && read.error.code !== 'host_unavailable' && useMachines.getState().machines.get(machineOf(to))?.state === 'up') refused += 1;
+    await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
   }
-  return false;
+  return 'no chat';
 }
 
-/** Into the chat's box, unsent: settles once its store has them, or the person has sent them. */
-async function giveBack(client: MawsBridge, to: AppSessionId, doc: ComposerDoc, machine: string, why: string | null, again: boolean): Promise<void> {
+/** Into the chat's box, unsent: settles once they are there for good. */
+async function giveBack(client: MawsBridge, to: AppSessionId, doc: ComposerDoc, machine: string, why: string | null, again: boolean): Promise<void | 'no chat'> {
   useUnsent.setState((s) => ({ unsent: new Map(s.unsent).set(to, { machine, why, at: Date.now() }) }));
-  if (again && (await holdsAlready(client, to, doc))) return;
-  await boxHas(client, to, doc);
+  const left = again ? await lacking(client, to, doc) : doc;
+  if (left === 'no chat') return left;
+  if (left !== null) await boxHas(client, to, left);
 }
+/** Settles once the chat's store has all that is in its box, or the person has sent it and that message is on its own. */
 async function boxHas(client: MawsBridge, to: AppSessionId, doc: ComposerDoc): Promise<void> {
-  let shown = Infinity;
-  void giveBackWords(client, to, doc, null).then(() => (shown = Date.now()));
-  await Promise.race([untilStored(to), until(() => writtenSince(to, shown), [useIntents])]);
+  let shown = false;
+  let off = () => {};
+  const sent = new Promise<void>((resolve) => (off = watchAcceptedSends(to, () => shown && resolve()))).then(() => {
+    const last = [...useIntents.getState().intents.values()].filter((one) => one.kind === 'message' && one.to === to).sort((a, b) => b.pressedAt - a.pressedAt)[0];
+    return last && until(() => settled(last.id) || intentOf(last.id)?.stands === 'waits', [useIntents]);
+  });
+  void giveBackWords(client, to, doc, null).then(() => (shown = true));
+  await Promise.race([untilStored(to), sent]);
+  off();
 }
+
+/** Nothing of that message is this window's to keep: the session has it, or the person let it go. */
+const settled = (id: string): boolean => {
+  const now = intentOf(id);
+  return now === undefined || now.stands === 'landed' || now.hidden;
+};
 
 /**
  * The first message has its record, and is as any other (RW6): settles once the session has it, the person let it go, or
@@ -263,18 +284,15 @@ async function boxHas(client: MawsBridge, to: AppSessionId, doc: ComposerDoc): P
  * run doesn't, for the box may have had other words since.
  */
 async function asMessage(client: MawsBridge, to: AppSessionId, id: string, doc: ComposerDoc | null, store: boolean): Promise<void> {
-  const done = () => {
-    const now = intentOf(id);
-    return now === undefined || now.stands === 'landed' || now.hidden;
-  };
   const record = intentOf(id);
-  const ends = [until(done, [useIntents])];
-  if (record !== undefined && doc !== null && !done()) {
+  const ends = [until(() => settled(id), [useIntents])];
+  if (record !== undefined && doc !== null && !settled(id)) {
     const words = record.less ? withoutFiles(doc) : doc;
     if (record.text === null) void tellWords(client, id, boxWords(words));
     const { draft } = record;
     if (draft !== null) {
       ends.push(new Promise((resolve) => whenKept(to, draft, () => !keepsFilesHere(to) && resolve())));
+      if (store && draftHeldAs(to) === undefined) tookRemoteDraft(to, null); // the chat had no draft when it was sent: one from another device since stays, and is said
       if (store) void saveRemoteDraft(client, to, draftOf(words, draft, { whole: true }), () => {});
     }
   }

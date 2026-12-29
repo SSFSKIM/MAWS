@@ -10,9 +10,9 @@
 //   that page or this app ended, or the machine was out of reach for longer than a message waits for it (GRACE_MS). A cut
 //   one brings its words to the chat's box, and the person sends them.
 // - One page moves the words into the chat (`take`), and the record goes when it says that they are there for good
-//   (`over`): the New chat, whose intent has them until then, is discarded after it. A run that ends before that leaves
-//   both to the next. Whether the message had left by then is told by its own record, which was on the disk before it
-//   did, in the same file: with one it is asked about, never sent again.
+//   (`over`), the New chat, whose intent has them until then, being discarded first. A run that ends before that leaves
+//   it to the next. Whether the message had left by then is told by its own record, which was on the disk before it did,
+//   in the same file, and stays there while the start does (`names`): with one it is asked about, never sent again.
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandOutput } from '@shared/ipc/schema';
@@ -31,7 +31,7 @@ import { horizonOf, linkBy, reachOf, type RemoteWayDeps } from './ways';
 export interface StartsDeps extends Pick<RemoteWayDeps, 'remote' | 'onRemote' | 'now'> {
   store: { starts(): Promise<KeptStart[]>; saveStarts(now: () => KeptStart[]): Promise<void> };
   changed(start: ChatStart): void;
-  gone(tab: string): void;
+  gone(tab: string, message: string): void;
   log(line: string): void;
 }
 
@@ -82,6 +82,11 @@ export class ChatStarts {
     return [...this.#recs.values()].flatMap(({ session }) => (session === null ? [] : [session]));
   }
 
+  /** Whether a start's message is that one: what became of it is the start's to know, for as long as it stands. */
+  names(message: string): boolean {
+    return [...this.#recs.values()].some((rec) => rec.message === message);
+  }
+
   /** The press. `joined`: the tab has a start already, and nothing is made; one that came to nothing makes way. */
   begin(input: ChatStartInput, page: ClientRef): { joined: boolean } {
     const { spawn, ...asked } = input;
@@ -125,7 +130,7 @@ export class ChatStarts {
     if (this.#recs.get(rec.tab) !== rec) return;
     rec.off();
     this.#recs.delete(rec.tab);
-    this.deps.gone(rec.tab);
+    this.deps.gone(rec.tab, rec.message);
   }
 
   #save(): Promise<void> {

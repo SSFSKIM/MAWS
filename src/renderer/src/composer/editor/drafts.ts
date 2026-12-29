@@ -22,6 +22,9 @@ export function isEmptyDoc(doc: ComposerDoc): boolean {
   return attachmentsOf(doc).length === 0 && nodesOf(doc).every((node) => node.type === 'hardBreak' || (node.type === 'text' && (node.text ?? '').trim() === ''));
 }
 
+/** Whether anything is written in it, whatever is attached. */
+export const hasWords = (doc: ComposerDoc): boolean => !isEmptyDoc({ ...doc, attrs: { ...doc.attrs, attachments: [] } });
+
 // UX wave U4a (decision 13): a take-back's stage keeps every attachment's bytes (`whole`); the draft's budget is the
 // editor's writer's.
 export function draftOf(doc: ComposerDoc, updatedAt: string, options: { whole?: boolean } = {}): Draft | null {

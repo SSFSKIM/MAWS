@@ -20,7 +20,7 @@ const fail = (code: string, issues?: unknown) => ({ ok: false, error: { code, me
 beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-12-27T14:05:00.000Z') }));
 afterEach(() => void vi.useRealTimers());
 
-function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown>) => CommandResult<CommandName> | Promise<CommandResult<CommandName>>>>, options: { context?: null | (() => { launchId: string; engineSessionId: string } | null); conversation?: () => string | null; saved?: () => Promise<void>; disk?: KeptIntent[]; claims?: boolean } = {}) {
+function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown>) => CommandResult<CommandName> | Promise<CommandResult<CommandName>>>>, options: { context?: null | (() => { launchId: string; engineSessionId: string } | null); conversation?: () => string | null; saved?: () => Promise<void>; pinned?: () => boolean; disk?: KeptIntent[]; claims?: boolean } = {}) {
   const asked: CommandName[] = [];
   const inputs: Record<string, unknown>[] = [];
   let disk = JSON.stringify(options.disk ?? []);
@@ -44,6 +44,7 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
   const book = new IntentBook({
     store: { load: async () => JSON.parse(disk) as KeptIntent[], save: async (now) => (await options.saved?.(), void (disk = JSON.stringify(now()))), waits: () => false },
     way: (to) => localWay(deps, ledgers, to),
+    pinned: () => options.pinned?.() ?? false,
     changed: (intent) => void said.set(intent.id, intent),
     gone: (id) => void said.delete(id),
     now: () => Date.now(),
@@ -70,6 +71,21 @@ function lab(answers: Partial<Record<CommandName, (input: Record<string, unknown
 }
 
 describe('a message to a session MAWS runs on this Mac', () => {
+  // RW9 F6: a start of a next run would else take one that is gone for one that never left, and give its words back
+  it('that a chat’s start goes by stays once it has landed and is seen, on the disk too, until the start is over', async () => {
+    let pinned = true;
+    const l = lab({ 'host.op': () => ok({ state: 'done', result: { ok: true, value: SENT } }) }, { pinned: () => pinned });
+    await (await l.send()).result;
+    l.book.seen(ID);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(l.stands()).toBe('landed');
+    expect(l.kept()).toEqual([expect.objectContaining({ id: ID, stands: 'landed' })]);
+    pinned = false;
+    l.book.unpinned(ID);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([l.said(), l.kept()]).toEqual([undefined, []]);
+  });
+
   it('goes as an operation its host claims, written down first', async () => {
     let written: KeptIntent[] = [];
     const l = lab({ 'host.op': () => ((written = l.kept()), ok({ state: 'done', result: { ok: true, value: SENT } })) });
