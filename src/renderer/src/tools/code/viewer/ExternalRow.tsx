@@ -29,13 +29,13 @@ import { formatSize, VIEWER_COPY } from '../copy';
 import { externalKindOf } from './kinds';
 import { classifyFailure, failureOf, type FileFailure } from './notice';
 import { useNoticePlace } from './notice-place';
-import { opens, type ViewerEntry } from './viewer-store';
-import { Tip } from '../../../ui/tip';
+import { opens, useActRefusal, type ViewerEntry } from './viewer-store';
+import { Tip, UnavailableButton } from '../../../ui/tip';
 
 // The row's button shape, which the framed file's failure body takes too (UX wave U6b-2, M5 decision 3).
 export const rowButton = 'rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg hover:bg-bg-hover';
 
-export function OpenExternally({ appSessionId, path, agent = false }: { appSessionId: AppSessionId; path: string; agent?: boolean }) {
+export function OpenExternally({ appSessionId, path, agent = false, refused = null }: { appSessionId: AppSessionId; path: string; agent?: boolean; refused?: string | null /* RW9 F1: why the chat can't open this file (`useActRefusal`) */ }) {
   // Fix wave 1 (review, Minor b): a refused open is kept as its failure and worded as it is drawn, so a roster or a listing
   // that arrives later words it again, as the viewer's notice does; an open that did nothing keeps its sentence
   const [problem, setProblem] = useState<{ failure: FileFailure } | { said: string } | null>(null);
@@ -47,6 +47,14 @@ export function OpenExternally({ appSessionId, path, agent = false }: { appSessi
     else setProblem(result.value.opened ? null : { said: VIEWER_COPY.notOpened(result.value.message ?? '') });
   };
   const words = problem === null ? null : 'said' in problem ? problem.said : classifyFailure(problem.failure, { ...place, subject: 'file' }).lines[0];
+  if (refused !== null)
+    return (
+      <UnavailableButton reason={refused}>
+        <button type="button" className={rowButton}>
+          {VIEWER_COPY.openExternally}
+        </button>
+      </UnavailableButton>
+    );
   return (
     <span className="inline-flex items-center gap-2">
       {/* board ticket 815: where the copy comes from, a tip the keyboard reaches and the button's description */}
@@ -81,13 +89,14 @@ export function rowWords(entry: ViewerEntry): { sentence: string; open: boolean 
 
 export function ExternalRow({ entry }: { entry: ViewerEntry }) {
   const { sentence, open } = rowWords(entry);
+  const refused = useActRefusal(entry);
   const sized = entry.frame?.status === 'row'; // a framed file's row: its sentence, then its size; any other's holds it
   return (
     <div data-external-row className="flex h-full items-center justify-center p-6">
       <div className="flex flex-col items-center gap-2 text-center">
         <p className="text-ui text-fg">{sentence}</p>
         {sized ? <p className="text-ui-sm text-fg-muted">{formatSize(entry.bytes)}</p> : null}
-        {open && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} /> : null /* P3-L: none for a file read by its artifact (its header opens it) */}
+        {open && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} refused={refused} /> : null /* P3-L: none for a file read by its artifact (its header opens it) */}
       </div>
     </div>
   );

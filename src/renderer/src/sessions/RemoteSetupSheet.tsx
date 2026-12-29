@@ -12,9 +12,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
+import { sayFolder } from '../ipc/place';
 import { closeDialog, useDialogs } from './dialogs';
+import { checkToStart, sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
-import { checkTrust, listFolders, registerFolder, SETUP_WORDS, type FolderPage, type SetupRequest } from './remote-setup';
+import { BEFORE_CHAT } from './folder-words';
+import { checkTrust, listFolders, openFolderThere, registerFolder, SETUP_WORDS, type FolderPage, type SetupRequest } from './remote-setup';
 import { QuietSpinner } from '../ui/spinner';
 import { Sheet } from './Sheet';
 import { TrustCard } from './TrustCard';
@@ -42,6 +45,7 @@ const showing = (request: SetupRequest) => {
 const ROW = 'flex h-7 w-full cursor-default items-center gap-2 rounded-sm px-2 text-left text-ui outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
 export function RemoteSetupSheet({ request }: { request: SetupRequest }) {
+  if (request.kind === 'add') return <AddSetup request={request} />;
   return request.kind === 'folder' ? <FolderSetup request={request} /> : <TrustSetup request={request} />;
 }
 
@@ -94,6 +98,71 @@ function TrustSetup({ request }: { request: Extract<SetupRequest, { kind: 'trust
   );
 }
 
+// RW9 F1: a chat's Send in an opened folder that is no project there yet. What starting adds there is said first, since
+// others can see it; then the machine's trust card where the folder isn't trusted, then Touch ID, then the Send again.
+function AddSetup({ request }: { request: Extract<SetupRequest, { kind: 'add' }> }) {
+  const { target, tab } = request;
+  const { machine, name, checkout } = target;
+  const [trust, setTrust] = useState<TrustState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void checkTrust(machine, name, checkout!).then((read) => {
+      if (!live) return;
+      if (read.ok) setTrust(read.trust);
+      else setError(read.words);
+    });
+    return () => {
+      live = false;
+    };
+  }, [machine, name, checkout]);
+  const add = async (accepted: boolean) => {
+    setBusy(true);
+    setError(null);
+    // the folder may be another since the sheet opened, and that one is nobody's to add
+    const check = await checkToStart(tab, target);
+    if (!showing(request)) return;
+    if (check === 'changed') return closeDialog();
+    if (!check.ok) return (setBusy(false), setError(check.words));
+    const added = await registerFolder(machine, name, checkout!);
+    if (!showing(request)) return;
+    setBusy(false);
+    if (!added.ok) return setError(added.words);
+    if (added.checkout !== checkout) return setError(BEFORE_CHAT.filedElsewhere(name, added.checkout)); // the start would go there and not to the folder
+    useRemoteSpawn.getState().choose(tab, { ...target, checkout: added.checkout, label: added.label, ...(accepted && { trust: 'accepted' as const }) });
+    closeDialog();
+    request.then();
+  };
+  return (
+    <Sheet title={BEFORE_CHAT.start(name)} width="w-[min(480px,90vw)]">
+      <div className="flex flex-col gap-3">
+        <p className="m-0 font-mono text-ui-sm break-all text-fg-muted">{checkout}</p>
+        <p className="m-0">{BEFORE_CHAT.adds(name)}</p>
+        {trust !== null && !trust.trusted ? (
+          <TrustCard trust={trust} busy={busy} acceptLabel={SETUP_WORDS.trustAndStart} onAccept={() => void add(true)} onDecline={closeDialog} />
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            {trust === null && error === null && <QuietSpinner label={SETUP_WORDS.checking(name)} />}
+            <button type="button" className={SECONDARY} onClick={closeDialog}>
+              Cancel
+            </button>
+            <button type="button" className={PRIMARY} disabled={trust === null || busy} onClick={() => void add(false)}>
+              {BEFORE_CHAT.addAndStart}
+            </button>
+          </div>
+        )}
+        {busy && (
+          <p role="status" className="m-0 text-ui-sm text-fg-muted">
+            {SETUP_WORDS.registering(name)}
+          </p>
+        )}
+        {error !== null && <Alert words={error} />}
+      </div>
+    </Sheet>
+  );
+}
+
 function FolderSetup({ request }: { request: FolderRequest }) {
   const { machine, name, home } = request;
   const [path, setPath] = useState<string | null>(null); // the folder shown; null: the home
@@ -136,6 +205,16 @@ function FolderSetup({ request }: { request: FolderRequest }) {
   // the chosen folder: its trust read there, its card when it isn't trusted, then registered
   const use = async (directory: string) => {
     setError(null);
+    if (request.opens === true) {
+      setStep({ kind: 'busy', words: SETUP_WORDS.opening, quiet: true });
+      const opening = await openFolderThere(machine, name, directory, opened.some((root) => within(directory, root)));
+      if (!showing(request)) return;
+      if (!opening.ok) return fail(opening.words);
+      useRemoteSpawn.getState().choose(request.tab, opening.target);
+      sayFolder(request.tab, opening.target, null); // what was said of a folder at that path before
+      if (!opening.tools) sayNoTools(request.tab, opening.target, true);
+      return closeDialog();
+    }
     setStep({ kind: 'busy', words: SETUP_WORDS.checking(name), quiet: true });
     const read = await checkTrust(machine, name, directory);
     if (!showing(request)) return;
@@ -167,7 +246,7 @@ function FolderSetup({ request }: { request: FolderRequest }) {
     );
   }
   return (
-    <Sheet title={SETUP_WORDS.title(name)} width="w-[min(480px,90vw)]">
+    <Sheet title={request.opens === true ? BEFORE_CHAT.openTitle(name) : SETUP_WORDS.title(name)} width="w-[min(480px,90vw)]">
       <div className="flex flex-col gap-3">
         {step.kind === 'confirmOpen' ? (
           <>
@@ -237,9 +316,9 @@ function FolderSetup({ request }: { request: FolderRequest }) {
                 Cancel
               </button>
               {/* board ticket 815: greyed until a folder is open, its reason the tip the keyboard reaches */}
-              <UnavailableButton reason={path === null ? SETUP_WORDS.useHint : null}>
+              <UnavailableButton reason={path !== null ? null : request.opens === true ? BEFORE_CHAT.openHint : SETUP_WORDS.useHint}>
                 <button type="button" className={`${PRIMARY} ${PRIMARY_UNAVAILABLE}`} disabled={path !== null && step.kind === 'busy'} onClick={() => path !== null && void use(path)}>
-                  {SETUP_WORDS.use}
+                  {request.opens === true ? BEFORE_CHAT.open : SETUP_WORDS.use}
                 </button>
               </UnavailableButton>
             </div>

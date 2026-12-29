@@ -3,12 +3,14 @@
 // library stays this machine's until its child spans machines.
 import type { AppSessionId } from '@shared/graph/ids';
 import { WITHHELD_SESSION } from 'org-protocol';
-import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, bareOf, isAddress } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from './client';
+import { placeOf } from './place';
 
+// RW9 F1: a chat not started yet that is set to another machine is about that one (./place.ts), whatever its id says.
 export function machineFor(appSessionId: AppSessionId | null): MachineRef {
-  return appSessionId === null ? ipc.localMachine : machineOf(appSessionId);
+  return placeOf(appSessionId).machine;
 }
 
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The checkout rule and its boundary"): a path

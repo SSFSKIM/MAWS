@@ -102,7 +102,8 @@
 // share, an id the resolver places nowhere after the owners read C6.1 put there), so no refusal's reason or path differs
 // for it by anything but ownership; the policy's refusals and the assertion's `step-up` are an owner's alone. A refusal
 // reached past the floor carries `own` (`PastFloor`), so its executor judges ownership again as it sends it.
-import { isMachineFeedSub, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
+import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
+import { isMachineFeedSub, machineOwners, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act, placed by its record
 import type { ClientRef, Reader } from '@shared/ipc/client';
 import { gradeOf as declaredGrade, type Grade, type GradeSpec, type MachineGrade, type SessionRank } from '@shared/ipc/grades';
@@ -138,7 +139,7 @@ export type Who = { member: string; device: string; clientClass: DeviceClass; cl
 const ROW_FOLDER_ACTS: ReadonlySet<string> = new Set(['session.projects.link', 'session.projects.remove']);
 // `opened` (M9's review 1, Fix 1c): the asking member's opens for an act that reads in a folder it names by its row, not
 // by a directory the setup policy checks (`session.projects.link`, `remove`)
-export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; missing?: true /* the session's own folder, which is not there (`withinCheckout`) */; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor; settling?: true /* RW8: `unavailable` for that alone (`#noStanding`), and only until sminos has said whose the sessions are: the gate holds a read for it */ };
+export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; folder?: FolderAsker /* RW9 F1 */; opened?: string[]; missing?: true /* the session's own folder, which is not there (`withinCheckout`) */; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor; settling?: true /* RW8: `unavailable` for that alone (`#noStanding`), and only until sminos has said whose the sessions are: the gate holds a read for it */ };
 /**
  * The question sheet's C6.1: a sheet row's refusal reached past the floor (the policy's `read-only`, and any later): the
  * session and the rank the request had passed, on the placement the decision read. That placement can be stale by the
@@ -219,6 +220,8 @@ export type AuthorizeContext = {
   leases?: { lease(client: ClientRef, leaseId: string): string | null; run(client: ClientRef, runId: string): string | null };
   /** P5 O7 M9: the setup policy's home and the folders each member opened (policy.ts); absent, this process's home. */
   setup?: MachineSetup;
+  /** RW9 F1: a member owner's enrollment word and opened folders, as the services take them; null while they can't be told. */
+  folderAsker?(member: string): Promise<FolderAsker | null>;
   /**
    * P5 O8 M6b: what the connected sminos's RL10 hello advertised, null while none is connected (`OfferRow.sminos`); absent,
    * none is.
@@ -365,6 +368,12 @@ class Reads implements EffectReads {
     const placed = await this.artifact(artifactId);
     if (placed.kind === 'refused') throw new Refused(placed.reason);
     return placed.kind === 'artifact' && (await this.holdsArtifact(placed, grade));
+  }
+
+  /** RW9 F1: the members who own the machine themselves: none of an org-owned one, whose administrators `owners` gives. */
+  async memberOwners(): Promise<readonly string[]> {
+    const owners = await machineOwners(this.org.head, this.ref, this.org.certificates, this.now);
+    return owners === null || owners === 'org' ? [] : owners;
   }
 
   /** The machine's owners as members. */
@@ -528,6 +537,7 @@ export class Authorizer {
     const input = request.input;
     // P5 O7 M9: the setup rows, the machine's owners' alone, whatever right a grant gives.
     if (row.owners === true && !(await reads.owners()).includes(who.member)) return no('owners-only');
+    if (row.owners === 'member' && !(await reads.memberOwners()).includes(who.member)) return no('owners-only'); // RW9 F1
 
     // 2. A grade, and an input its command takes.
     const spec = this.#gradeOf(name, row);
@@ -628,6 +638,13 @@ export class Authorizer {
       setup = { directory: checked.directory, opened: this.#setup.openedBy(who.member) };
     }
 
+    // RW9 F1: who asks for a folder, as the machine's services judge the folder by it
+    let folder: FolderAsker | undefined;
+    if (row.owners === 'member') {
+      folder = (await this.ctx.folderAsker?.(who.member)) ?? undefined;
+      if (folder === undefined) return no('unavailable');
+    }
+
     // 7. A web-cards answer on its member's own session, taking or refusing only what is pending. C6.3: a sheet row's
     // ownership stood at step 4, and its lines are the machine side's to bind (Y4): nothing more here.
     if (webCards && name !== 'endpoint.listings' && !ownFloor) {
@@ -639,7 +656,7 @@ export class Authorizer {
     const placed: Decision = artifact !== undefined ? { ok: true, artifact: { artifactId: artifact.artifactId } } : target === undefined ? { ok: true } : { ok: true, target };
     // P5 O8 M6a: whose reading its `machine` requests read and write, by the owners this decision read (readers.ts)
     const opened = ROW_FOLDER_ACTS.has(name) ? { opened: this.#setup.openedBy(who.member) } : {};
-    const granted: Decision = { ...placed, ...(setup === undefined ? {} : { setup }), ...opened, ...(checkout === 'missing' ? { missing: true as const } : {}), reader: readerOf(who.member, owners) };
+    const granted: Decision = { ...placed, ...(setup === undefined ? {} : { setup }), ...(folder === undefined ? {} : { folder }), ...opened, ...(checkout === 'missing' ? { missing: true as const } : {}), reader: readerOf(who.member, owners) };
     if (kind !== 'act' && kind !== 'stream') return decided(granted);
     const device = deviceOf(org.head, who.member, who.device);
     if (device === undefined) return no('removed');
@@ -731,6 +748,7 @@ export class Authorizer {
     if (isMachineFeedSub(message)) {
       if (!this.#offers.feeds.includes(message.feed)) return refuse('not-offered');
       if (who.clientClass === 'web-cards') return refuse('class');
+      if (message.feed === 'folder' && !(await reads.memberOwners()).includes(who.member)) return refuse('owners-only'); // RW9 F1
       return { ok: true };
     }
     const feed = message.feed;

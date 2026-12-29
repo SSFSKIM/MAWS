@@ -34,6 +34,10 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
     commands: ['session.start', 'session.intent.patch', 'session.intent.release', 'session.intent.resolveWorktree', 'session.intent.discard'],
     guard: 'acts on intents of useSetup, which come from session.create and session.intent.list, both this Mac’s',
   },
+  'sessions/spawn-target.ts': {
+    commands: ['session.intent.patch'],
+    guard: 'writes where an unstarted chat of useSetup is to start (RW9 F1), an intent this Mac’s own daemon keeps',
+  },
   'sessions/prestart.ts': {
     commands: ['session.intent.prestart', 'session.intent.prestart.withdraw'],
     guard: 'the composer asks only for an unstarted New chat of useSetup (a create intent, this Mac’s) with no spawn target, and withdraws when the tab takes one (ticket 851)',

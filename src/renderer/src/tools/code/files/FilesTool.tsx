@@ -48,10 +48,14 @@ import { Resizer } from '../../../app/Resizer';
 import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
 import { available } from '../../../keymap/shell-navigation'; // UX wave U6b-5a
+import { addressOf } from '@shared/machine/address';
 import { SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
+import { placeKey, useFolderStanding, usePlace } from '../../../ipc/place'; // RW9 F1
+import { openChosenFolder } from '../../../sessions/chosen-folder';
+import { folderNotice } from '../../../sessions/folder-words';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -76,7 +80,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
-import { fileKey, fileOfTab, FILES_TOOL_ID, keep, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
+import { fileKey, fileOfTab, FILES_TOOL_ID, keep, machineOfHeld, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
 import { useSetup } from '../../../sessions/store'; // E11
@@ -164,9 +168,22 @@ const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-bord
 // them: one whose record names no folder, one a terminal runs on another machine until that machine gave its record, and
 // one whose machine is away before its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
 // without a record here: main and the other machine know the folders by their own, and a new chat's by its setup.
+// RW9 F1: and a chat set to another machine that has no folder open there, each with why and, where one press helps, that press.
 function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null): StandingState | null {
   const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
   const owed = useRecordOwed(appSessionId);
+  const place = usePlace(appSessionId);
+  const folder = useFolderStanding(appSessionId);
+  const mark = useMachineMark(addressOf(place.machine, 'none'));
+  if (place.at !== 'session') {
+    const what = folder?.at === 'refused' ? folder.reason : folder !== null ? folder.at : place.at === 'none' ? place.why : null;
+    if (what === null) return null;
+    if (mark.offline && what !== 'choose' && what !== 'home') return { kind: 'away', machine: place.name, since: mark.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) };
+    const { title, detail, again } = folderNotice(what, place.name);
+    const run = () => void openChosenFolder(appSessionId, again?.open === true ? { open: true } : {});
+    if (what === 'opening') return { kind: 'reading', what: title, retry: run };
+    return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(again !== undefined && { act: { label: again.label, run } }) };
+  }
   if (standing === null) return null;
   if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
   return owed !== null || standing.kind === 'away' ? standing : null;
@@ -181,7 +198,7 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
 // UX wave U6b-2 (Decision Log 29): while the tree stands in the file's place or the panel is not on screen, the file is
 // not in view, and a framed file's element is not in the document.
 function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabId: string; appSessionId: AppSessionId; session: SessionRecord | null; held: FilesTabParams | null; visible: boolean; focus: { request: number; of: FilesState } }) {
-  const machine = machineFor(appSessionId);
+  const machine = held ? machineOfHeld(held, appSessionId) : machineFor(appSessionId);
   const key = held ? fileKey(machine, held.file) : null;
   const [tabWidth, measure] = useWidth();
   const [fileColumn, setFileColumn] = useState<HTMLDivElement | null>(null);
@@ -262,7 +279,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
         tabId={tabId}
         visible={visible}
         clicked={chosenFile}
-        tree={(searching) => (loaded ? <SessionTree key={`${appSessionId}\0${offeredPath ?? ''}`} tabId={tabId} appSessionId={appSessionId} session={listed} marked={file} chosen={() => setShown({ file, on: false })} searching={searching} /> : null)}
+        tree={(searching) => (loaded ? <SessionTree key={`${appSessionId}\0${offeredPath ?? ''}`} tabId={tabId} appSessionId={appSessionId} session={listed} marked={machine === machineFor(appSessionId) ? file : null} chosen={() => setShown({ file, on: false })} searching={searching} /> : null)}
       />
     </OfferedFolder>
   );
@@ -426,7 +443,9 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // The roots, again whenever the record changes the directories the session may read; before the session starts, its
   // setup intent's location, which main lists until the record exists (E11), so a project chosen after the pane opened
   // is listed then.
-  const unstarted = useSetup((s) => (session ? '' : unstartedRootsKey(s.intents.get(appSessionId))));
+  // RW9 F1: or its folder on another machine, whose files these are (`placeMoved` keeps what is drawn to that)
+  const place = usePlace(appSessionId);
+  const unstarted = useSetup((s) => (session ? '' : place.at === 'session' ? unstartedRootsKey(s.intents.get(appSessionId)) : placeKey(place)));
   const declared = session ? [...rootsFor(session).map((c) => c.path), folder?.launch, folder?.path].join('\0') : unstarted; // U8c-2: and when the launch or the working folder changes
   // perf-under-load M7, Landing 2 confirming review (board 951): only while the tree is shown; a change made while it is
   // hidden is listed once when it is shown again
@@ -439,7 +458,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     useFiles.getState().list(appSessionId, null);
   }, [appSessionId, declared, onScreen]);
   // its machine away, the roots cannot be asked for; they are asked for again when it is back
-  const mark = useMachineMark(appSessionId);
+  const mark = useMachineMark(place.at === 'session' ? appSessionId : addressOf(place.machine, 'none'));
   const offline = !mark.local && mark.offline;
   useEffect(() => {
     if (!offline && onScreen && useFiles.getState().listing(appSessionId, null)?.status === 'error') useFiles.getState().list(appSessionId, null);
@@ -576,6 +595,9 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
             ? { kind: 'nothing', title: FILES_COPY.noFiles }
             : { kind: 'reading', what: FILES_COPY.reading, retry: refresh };
 
+  // RW9 F1: a folder before a chat is listed without asking Git what it ignores, and says so rather than drawing an ignored
+  // file as any other
+  const ignoredUnknown = place.at === 'folder' && listed;
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>
@@ -590,6 +612,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
           )}
           <TreeList rows={listRows} selected={marked ?? view.selected} activate={activate} keepRow={keepRow} appSessionId={appSessionId} refresh={refresh} changed={changed} tabId={tabId} settled={roots !== undefined && roots.status !== 'loading'} />
         </div>
+        {ignoredUnknown && <p className="m-0 shrink-0 border-t border-border px-3 py-1.5 text-ui-sm text-fg-muted">{FILES_COPY.ignoredUnknown}</p>}
       </div>
     </FilesMenu>
   );

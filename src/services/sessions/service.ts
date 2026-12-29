@@ -581,11 +581,21 @@ export class SessionService {
       // board ticket 421 (D1, D3): a fork's tools are its source's; a create intent keeps a set only when it is not the full
       // set, so a draft at the full set stays readable to a build that predates the choice
       if (patch.mawsTools !== undefined && intent.kind !== 'create') throw new IntentRefused('invalid', 'mawsTools: a fork keeps the tools of the session it forks', 'mawsTools');
-      let next: SetupIntent = { ...intent, ...patch, ...routePatch(intent, patch), updatedAt: this.now() };
+      const { elsewhere, ...rest } = patch;
+      let next: SetupIntent = { ...intent, ...rest, ...(elsewhere != null && { elsewhere }), ...routePatch(intent, patch), updatedAt: this.now() };
       if (patch.mawsTools !== undefined) {
         const { mawsTools: _set, ...rest } = next;
         void _set;
         next = { ...rest, ...mawsToolsOf(patch.mawsTools) };
+      }
+      // RW9 F1: where the chat runs. A place chosen on another machine for the chat's project goes with that project;
+      // `null` is never kept, so an intent on this machine reads as it always did
+      if (patch.elsewhere != null && intent.kind !== 'create') throw new IntentRefused('invalid', 'elsewhere: a fork runs where the session it forks does', 'elsewhere');
+      const left = patch.elsewhere === undefined && intent.elsewhere?.key != null && patch.projectId !== undefined && patch.projectId !== intent.projectId;
+      if (patch.elsewhere === null || left) {
+        const { elsewhere: _left, ...here } = next;
+        void _left;
+        next = here;
       }
       if (patch.location !== undefined) {
         if (!awaitsChatFolder(next.location)) this.rule(await checkLocation(s, next, { forStart: false }));

@@ -24,6 +24,7 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
+import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
 const NOT_YET = 'Not on another machine yet';
@@ -130,6 +131,8 @@ const BY_RECORD: ReadonlySet<string> = new Set<string>([...TERMINAL_RECORD_COMMA
 const TAGGED = ['artifacts.', 'library.', 'pty.'];
 /** Whether another machine knows a terminal session by its record's app session id in `name`'s input and answer. */
 export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(name) || TAGGED.some((namespace) => name.startsWith(namespace));
+/** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
+export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 
@@ -166,6 +169,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.body': SHEET_CAPABILITY,
   'sheet.put': SHEET_CAPABILITY,
   'sheet.list': SHEET_CAPABILITY,
+  // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
+  ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, FOLDERS_CAPABILITY])) as Record<FolderAsk, string>),
 };
 
 /**

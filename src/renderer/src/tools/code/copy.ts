@@ -23,6 +23,7 @@ export const FILES_COPY = {
   // why the tab has no folder to list (the right sidebar's five states, 2026-12-23)
   standing: { subject: 'Files', open: 'Open a session to see its files', none: 'Without one there are no files to show.' }, // StandingWords
   reading: 'Reading the files of this session',
+  ignoredUnknown: 'Files Git ignores aren’t marked before the chat starts.', // RW9 F1: a folder on another machine
   noFolderYet: 'No folder yet', // a new chat whose setup names no project
   noFolderYetDetail: 'Choose a project for this session to see its files.',
   noFiles: 'No files to show',

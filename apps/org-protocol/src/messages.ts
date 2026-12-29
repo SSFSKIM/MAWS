@@ -62,8 +62,11 @@ export type SessionFeed = 'checkout' | 'browser.inventory';
  * member views and each change of them, which names none; a device sends it only to an endpoint that listed the
  * capability, since an older one reads it `malformed` and closes.
  */
-export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet';
-const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet'] satisfies readonly MachineFeed[];
+/* RW9 F1 (behind `rl2.folders`; RL2_PROTOCOL 1.28; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): `folder`,
+ * the changes in a folder no session is in, which names it (`folder`) by the binding the machine gave the device and is
+ * the only feed that does; sent only to an endpoint that listed the capability. */
+export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet' | 'folder';
+const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet', 'folder'] satisfies readonly MachineFeed[];
 const SESSION_FEEDS: readonly string[] = ['checkout', 'browser.inventory'] satisfies readonly SessionFeed[];
 const FEEDS: readonly string[] = [...SESSION_FEEDS, ...MACHINE_FEEDS];
 /** Whether `feed` is one of the machine's own feeds, which name no session. */
@@ -80,7 +83,7 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  */
 export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; light?: true; cursor: Cursor | null; credit: number; as?: SendClass };
 /** One of the machine's own feeds (M6's `attention`, M5a's `artifacts`), which name no session; `channel`'s its `project`. */
-export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; cursor: Cursor | null; credit: number; as?: SendClass };
+export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; folder?: string; cursor: Cursor | null; credit: number; as?: SendClass };
 export type SubMessage = SessionSubMessage | MachineFeedSubMessage;
 /** Whether `m` subscribes to one of the machine's own feeds (no session). */
 export const isMachineFeedSub = (m: SubMessage): m is MachineFeedSubMessage => isMachineFeed(m.feed);
@@ -336,7 +339,8 @@ const FROM_DEVICE: Record<string, (m: Fields) => boolean> = {
         // the machine's none.
         FEEDS.includes(m.feed as string) && m.view === undefined && m.agentId === undefined && m.light === undefined && isCursor(m.cursor, 'A') && (isMachineFeed(m.feed) ? m.session === undefined : isSessionRef(m.session))) &&
     // P5 O8 M7b: `channel` names its project, and no other sub names one.
-    (m.feed === 'channel' ? isText(m.project, 512) : m.project === undefined),
+    (m.feed === 'channel' ? isText(m.project, 512) : m.project === undefined) &&
+    (m.feed === 'folder' ? isText(m.folder, 16_384) : m.folder === undefined), // RW9 F1
   credit: (m) => isText(m.sub, 128) && isPositive(m.bytes, SUB_CREDIT_MAX),
   unsub: (m) => isText(m.sub, 128),
   ...STREAM_EITHER,

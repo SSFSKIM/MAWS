@@ -3,6 +3,8 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { BEFORE_CHAT } from '../../sessions/folder-words';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { project, record } from '../../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
@@ -166,7 +168,7 @@ describe('the project row on another machine', () => {
       if (name === 'machine.folders.list') return { ok: true, value: HOME_PAGE };
       return { ok: false, error: { code: 'internal', message: `unexpected ${name}` } };
     }) as never);
-  const MINI: MachineState = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-11-06T00:00:00Z', generation: 1, carrier: 'relay', capabilities: [SPAWN_HOME_CAPABILITY] };
+  const MINI: MachineState = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-11-06T00:00:00Z', generation: 1, carrier: 'relay', capabilities: [SPAWN_HOME_CAPABILITY, FOLDERS_CAPABILITY] };
   const roster = () => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-06T00:00:00Z', generation: 0 }, MINI]);
   afterEach(() => {
     resetRemoteSpawn();
@@ -190,10 +192,10 @@ describe('the project row on another machine', () => {
     render(<ProjectRow binding={binding()} appSessionId={TAB} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Choose a project' }));
-    await vi.waitFor(() => expect(rows()).toEqual(['notes', 'New project', NO_PROJECT]));
-    expect(within(menu()).getAllByRole('option').slice(1).map((o) => o.getAttribute('aria-disabled'))).toEqual(['true', 'true']);
+    await vi.waitFor(() => expect(rows()).toEqual(['notes', BEFORE_CHAT.openFolder, 'New project', NO_PROJECT]));
+    expect(within(menu()).getAllByRole('option').slice(1).map((o) => o.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
     await act(async () => folders({ ok: true, value: HOME_PAGE }));
-    await vi.waitFor(() => expect(within(menu()).getAllByRole('option').slice(1).map((o) => o.getAttribute('aria-disabled'))).toEqual(['false', 'false']));
+    await vi.waitFor(() => expect(within(menu()).getAllByRole('option').slice(1).map((o) => o.getAttribute('aria-disabled'))).toEqual(['false', 'false', 'false']));
   });
 
   it('reads Choose a project there, lists that machine’s projects newest first, and a choice is the place there, no branch or Worktree box', async () => {
@@ -207,7 +209,7 @@ describe('the project row on another machine', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
     const user = userEvent.setup();
     await user.click(chip);
-    await vi.waitFor(() => expect(rows()).toEqual(['app', 'notes', 'New project', NO_PROJECT])); // app's sessions none here: by when each was added
+    await vi.waitFor(() => expect(rows()).toEqual(['app', 'notes', BEFORE_CHAT.openFolder, 'New project', NO_PROJECT])); // app's sessions none here: by when each was added
     expect(invoke).toHaveBeenCalledWith('session.projects.list', undefined, { machine: OTHER_MACHINE });
     expect(invoke).toHaveBeenCalledWith('machine.folders.list', {}, { machine: OTHER_MACHINE });
     await user.click(within(menu()).getByRole('option', { name: 'notes' }));
@@ -233,6 +235,23 @@ describe('the project row on another machine', () => {
     expect(useDialogs.getState().open).toEqual({ kind: 'remoteSetup', request: { kind: 'folder', tab: TAB, machine: OTHER_MACHINE, name: 'mini', key: null, home: '/Users/mini', first: HOME_PAGE, suggestions: [] } });
   });
 
+  // RW9 F1: a folder opened for this chat alone, by the same sheet; nothing is asked of a machine that opens none
+  it('opens the folder sheet for Open folder…, greyed with why on a machine whose MAWS opens none', async () => {
+    roster();
+    answer();
+    onMini();
+    render(<ProjectRow binding={binding()} appSessionId={TAB} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Choose a project' }));
+    const open = () => within(menu()).getByRole('option', { name: /^Open folder/ });
+    await vi.waitFor(() => expect(open().getAttribute('aria-disabled')).toBe('false'));
+    act(() => useMachines.getState().applyRoster([{ ...MINI, capabilities: [SPAWN_HOME_CAPABILITY] }]));
+    expect([open().getAttribute('aria-disabled'), open().textContent]).toEqual(['true', 'Open folder…Can’t open a folder on mini yet. Update MAWS on mini and try again.']);
+    act(() => roster());
+    await user.click(open());
+    expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: TAB, machine: OTHER_MACHINE, first: HOME_PAGE } });
+  });
+
   it('keeps the local project’s words, branch and Worktree box for its checkout there, the menu that machine’s, the checkout marked', async () => {
     const KEY = 'repo:github.com/acme/app' as OrgKey;
     useSessions.setState({ projects: new Map(useSessions.getState().projects).set(ALPHA, project(ALPHA, 0, { name: 'Alpha', directory: '/work/alpha', org: { key: KEY, name: 'app', source: 'remote', smnsId: null } })) });
@@ -243,6 +262,6 @@ describe('the project row on another machine', () => {
     expect(screen.getByLabelText('Branch main')).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Worktree' })).toBeTruthy();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Project Alpha' }));
-    await vi.waitFor(() => expect(rows()).toEqual(['app✓', 'notes', 'New project', NO_PROJECT]));
+    await vi.waitFor(() => expect(rows()).toEqual(['app✓', 'notes', BEFORE_CHAT.openFolder, 'New project', NO_PROJECT]));
   });
 });

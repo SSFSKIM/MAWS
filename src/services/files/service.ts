@@ -107,6 +107,7 @@ import {
   type FilesAdmitInput, // U6b-4a
   type FilesAdmitOutput, // U6b-4a
 } from '@shared/ipc/schema/files';
+import type { FolderChanged } from '@shared/ipc/schema/folder';
 import { isMarkdownName, MARKDOWN_RENDER_CAP } from '@shared/files/markdown'; // U6b-4c
 import { clickTarget, fileLinkSteps, linkNamesPath, PAUSE } from '@shared/files/named'; // U6b-4c
 import { HostCommandError } from '@shared/host/runtime';
@@ -121,9 +122,9 @@ import type { FileLinks, LinkWhy } from './links';
 import { fileMime, isTextMime } from './mime';
 import { NAMED_PATH_MAX, NAMED_WAIT_MS, type AgentOf, type Naming } from './named';
 import { listOutsideFolder, refused as refusedListing, walkOutside } from './outside-list';
-import { sameIdentity, WatchTable, type Identity, type Installation } from './watch';
+import { sameIdentity, WatchTable, type Holder, type Identity, type Installation } from './watch';
 
-export type BoundaryPoint = 'before-open' | 'after-walk' /* Linux: between the ancestors' walk and the open */ | 'after-open' | 'after-readdir' | 'after-watch-install' | 'before-batch' | 'before-named' /* U6c: before the transcript is asked */ | 'after-read' /* U6b-2: between a raw read's bytes and its second look at the descriptor */ | 'after-outside-walk' /* U6f: between an outside walk and the step that takes its real path */ | 'before-ignored' /* U6b-3a: between a listing's entries' reads and its ignore check */ | 'after-follow-read' /* U6b-4c: between a followed Markdown file's read and its links' scan */ | 'before-follow-turn' /* U6b-4c: before a follow's Markdown proof takes its place in the line */ | 'before-follow-record' /* U6b-4c: between a follow's proof and the target's last resolution */;
+export type BoundaryPoint = 'before-open' | 'after-walk' /* Linux: between the ancestors' walk and the open */ | 'after-open' | 'before-still' /* RW9 F1: before a folder's path is asked whether it holds that folder */ | 'after-readdir' | 'after-watch-install' | 'before-batch' | 'before-named' /* U6c: before the transcript is asked */ | 'after-read' /* U6b-2: between a raw read's bytes and its second look at the descriptor */ | 'after-outside-walk' /* U6f: between an outside walk and the step that takes its real path */ | 'before-ignored' /* U6b-3a: between a listing's entries' reads and its ignore check */ | 'after-follow-read' /* U6b-4c: between a followed Markdown file's read and its links' scan */ | 'before-follow-turn' /* U6b-4c: before a follow's Markdown proof takes its place in the line */ | 'before-follow-record' /* U6b-4c: between a follow's proof and the target's last resolution */;
 export interface BoundaryHooks {
   // Test-only: awaited at each named point, at most once per step, with the path as given (`before-batch` with the
   // watched realpath), so a test can substitute the tree there deterministically. Undefined in the product.
@@ -134,6 +135,7 @@ export interface FilesServiceOptions {
   records: (appSessionId: AppSessionId) => AllowlistRecord | null; // `SessionReadModel.record` in the product
   hooks?: BoundaryHooks;
   emit?: (payload: FilesChanged) => void; // files.changed
+  emitFolder?: (payload: FolderChanged) => void; // RW9 F1: folder.changed
   port?: Pick<ClientPort, 'openExternal' | 'reveal'>; // the client port (OX4): open a file in its viewer; E1: show it in Finder
   env?: NodeJS.ProcessEnv; // MAWS_E2E and MAWS_E2E_OPEN_LOG, the e2e's openExternal (and E1's reveal) seam
   // E2: whether the session's deliverable records name this realpath (main's `DeliverableReader.admitted`), consulted for
@@ -170,6 +172,17 @@ export interface FilesServiceOptions {
   agentNames?: (appSessionId: AppSessionId, agent: AgentOf, path: string, signal?: AbortSignal, located?: () => void) => Promise<Naming>;
   log?: (line: string) => void;
 }
+
+/**
+ * RW9 F1: a folder no session is in, as its check gave it (../folders/bindings.ts' `CheckedFolder`). It is its own only
+ * root, and nothing outside it is admitted. `still`, whether its path holds that folder now, is asked between a
+ * descriptor's open and the confirmation that the path names it, so what is read or written is that folder's.
+ */
+export type RootFolder = { readonly id: string; readonly path: string; still(): Promise<boolean>; /** Asked before each batch of a watch on it: the whole check again. */ stands?(): Promise<boolean> };
+/** Whose files: a session's, or a folder's. */
+export type FilesOf = AppSessionId | RootFolder;
+const isFolder = (of: FilesOf): of is RootFolder => typeof of !== 'string';
+const holdOf = (of: FilesOf): Holder['of'] => (isFolder(of) ? { folder: of.id } : { session: of });
 
 /** Who asks: this machine's own client; another machine's with no claim; another machine's under the claim `machine.op` made for the act it runs. */
 export type FilesCaller = { remote: false } | { remote: true; claim: null } | { remote: true; claim: { member: string; device: string; opId: string } };
@@ -222,6 +235,12 @@ const SAVES: ReadonlySet<Mark> = new Set(['chosen', 'linked', 'sent', 'named']);
 // roots leave out the machine's home and anything above it. U6f: where U6e took `remote`, `read`, `writeOutside` and
 // `grant` take the caller, absent this machine's own client.
 export interface FilesService {
+  // RW9 F1: the same boundary over a checked folder (`RootFolder`), for a caller on another machine alone. `readIn`
+  // answers the version of the file its bytes are of; a listing asks nothing of Git
+  listIn(folder: RootFolder, path?: string): Promise<FilesListOutput>;
+  readIn(folder: RootFolder, input: { path: string; offset?: number; length?: number; hash?: boolean }): Promise<FilesReadOutput & { version: string }>;
+  watchIn(folder: RootFolder, path: string, owner: string): Promise<void>;
+  unwatchIn(folder: Pick<RootFolder, 'id'>, path: string, owner: string): Promise<void>;
   list(input: { appSessionId: AppSessionId; path?: string }, remote?: boolean): Promise<FilesListOutput>;
   read(input: FilesReadInput, caller?: FilesCaller, signal?: AbortSignal): Promise<FilesReadOutput>; // U6c: `input.named`, answered with `named`; U6b-2: `input.raw`, answered with `identity`, for this machine's caller alone
   // P3-L (M6b fix wave 2): a file at a path main itself resolved (a File artifact's stored file, `library.read`), read as
@@ -276,6 +295,8 @@ class Refusal extends Error {
     super(FILES_REFUSAL);
   }
 }
+// RW9 F1: another folder stands where the checked one did
+export class FolderMoved extends Refusal {}
 // U6e (decision 8): a write that would reach one of MAWS's own folders; U6f: told apart from a file the daemon's user
 // may not write by the log's word alone, so it reads as the same message
 class OwnFolder extends Error {
@@ -294,11 +315,11 @@ interface Confirmed {
   mark: Mark | null; // U6e: what admitted it by the outside rule; null for a root's file and for a delivered one read without the key
 }
 
-export function createFilesService({ records, hooks, emit = () => {}, port, env = process.env, admitted /* E2 */, homes = machineHomes, named /* U6c */, grants, sent, own /* U6e */, ignored /* U6b-3a */, outsideLog, home = machineHome, platform = process.platform /* U6f */, links, agentNames, log /* U6b-4c */ }: FilesServiceOptions): FilesService {
+export function createFilesService({ records, hooks, emit = () => {}, emitFolder = () => {} /* RW9 F1 */, port, env = process.env, admitted /* E2 */, homes = machineHomes, named /* U6c */, grants, sent, own /* U6e */, ignored /* U6b-3a */, outsideLog, home = machineHome, platform = process.platform /* U6f */, links, agentNames, log /* U6b-4c */ }: FilesServiceOptions): FilesService {
   const at = async (point: BoundaryPoint, path: string) => {
     await hooks?.at?.(point, path);
   };
-  const watches = new WatchTable({ emit, beforeBatch: (real) => at('before-batch', real) });
+  const watches = new WatchTable({ emit, emitFolder, beforeBatch: (real) => at('before-batch', real) });
   // Per confirmed file identity (`dev:ino`), the tail of its writes' chain: two writes of one file (two tabs, two
   // sessions, a hard-link alias) compare and write one after the other. Removed when its chain drains.
   const writing = new Map<string, Promise<void>>();
@@ -467,10 +488,35 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     return handle;
   }
 
+  // RW9 F1: step 1 for a checked folder: the path as given, absolute and normal, resolved under the folder's own path. A
+  // link that leads out of it is refused as one that leads out of a session's roots.
+  async function precheckIn(folder: RootFolder, path: string): Promise<{ roots: string[]; real0: string; mark: null }> {
+    if (!isAbsolute(path)) throw new Error('path must be absolute');
+    if (normalize(path) !== path || (path !== sep && path.endsWith(sep)) || !under(folder.path, path)) throw new Refusal();
+    const roots = [folder.path];
+    let real0: string;
+    try {
+      real0 = await fs.promises.realpath(path);
+    } catch (error) {
+      throw await missing(path, roots, error);
+    }
+    if (!under(folder.path, real0) || (await fs.promises.lstat(path).catch(() => null))?.isSymbolicLink() !== false) throw new Refusal();
+    return { roots, real0, mark: null };
+  }
+  // Step 5, and the later confirmations: of a folder, that its path holds it, then that the path given names the object
+  // opened. Another folder there with the same bytes, put back in between, has to come and go between the two.
+  async function confirmIn(of: FilesOf, path: string, roots: readonly string[], opened: Identity, halt?: () => void): Promise<string> {
+    if (isFolder(of)) {
+      await at('before-still', path);
+      if (!(await of.still())) throw new FolderMoved();
+    }
+    return confirm(path, roots, opened, halt);
+  }
+
   // Steps 2 to 5b for a regular file (`read`; `write` opens it read-write) or a directory (`list`, `watch`). The caller
   // closes the handle.
-  async function openConfirmed(appSessionId: AppSessionId, path: string, kind: 'file' | 'write' | 'dir', purpose: Purpose = ROOTS_ONLY, caller: FilesCaller = THIS_MACHINE, asked: Asked = {}): Promise<Confirmed> {
-    const { roots, real0, mark } = await precheck(appSessionId, path, purpose, caller, asked);
+  async function openConfirmed(of: FilesOf, path: string, kind: 'file' | 'write' | 'dir', purpose: Purpose = ROOTS_ONLY, caller: FilesCaller = THIS_MACHINE, asked: Asked = {}): Promise<Confirmed> {
+    const { roots, real0, mark } = isFolder(of) ? await precheckIn(of, path) : await precheck(of, path, purpose, caller, asked);
     await at('before-open', path);
     // U6b-4c: an ended follow's open starts no further file system call (its refusal, which says nothing of the file)
     const halt = () => {
@@ -496,7 +542,7 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       const stat = await handle.stat({ bigint: true });
       await at('after-open', path);
       halt();
-      const real = await confirm(path, roots, stat, halt);
+      const real = await confirmIn(of, path, roots, stat, halt);
       halt();
       if (kind !== 'dir' && !stat.isFile()) throw new Error(`not a regular file: ${path}`);
       if (kind === 'dir' && !stat.isDirectory()) throw new Error(`not a directory: ${path}`);
@@ -509,7 +555,11 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
 
   async function list({ appSessionId, path }: { appSessionId: AppSessionId; path?: string }, remote = false): Promise<FilesListOutput> {
     if (path === undefined) return listRoots(appSessionId, remote);
-    const { handle, stat, real, roots } = await openConfirmed(appSessionId, path, 'dir', ROOTS_ONLY, callerOf(remote));
+    return listOf(appSessionId, path, callerOf(remote));
+  }
+
+  async function listOf(of: FilesOf, path: string, caller: FilesCaller): Promise<FilesListOutput> {
+    const { handle, stat, real, roots } = await openConfirmed(of, path, 'dir', ROOTS_ONLY, caller);
     try {
       const names = await fs.promises.readdir(real).catch(async () => {
         throw await afterConfirmed(path, roots);
@@ -523,8 +573,8 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       // object opened there, before the last confirmation, so a swap while git runs refuses the listing as a swap after the reads does; no answer marks
       // nothing, and a name the answer holds that the listing does not carry is dropped
       await at('before-ignored', path);
-      const marked = ignored === undefined ? null : await ignored(real, entries.map((entry) => entry.name), stat);
-      await confirm(path, roots, stat);
+      const marked = ignored === undefined || isFolder(of) ? null : await ignored(real, entries.map((entry) => entry.name), stat);
+      await confirmIn(of, path, roots, stat);
       await confirmSpelling(real, stat); // the spelling every read above, and git, was handed
       const root = roots.filter((candidate) => under(candidate, real)).sort((a, b) => b.length - a.length)[0] ?? null;
       return {
@@ -611,7 +661,7 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
   // with the descriptor's `identity`; the descriptor's state is read again after the bytes, and a read whose file
   // changed between the two is refused, so one answer never holds bytes of two versions. What passes is a write that
   // leaves all five values as they were (a file system whose times did not move between them).
-  async function readOpened(handle: FileHandle, stat: BigIntStats, real: string, offset: number, length: number, hash: boolean, raw: { path: string } | null = null): Promise<FilesReadOutput> {
+  async function readOpened(handle: FileHandle, stat: BigIntStats, real: string, offset: number, length: number, hash: boolean, raw: { path: string } | null = null, read: () => Promise<void> = async () => {}): Promise<FilesReadOutput> {
     try {
       // A hashed read is one read of the descriptor: the whole file into one buffer, hashed, and every byte answered
       // (the chunk, the sniffed head, the settle step's extra bytes, `bytes` itself) taken from that buffer, so the chunk
@@ -626,6 +676,7 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       const encoding = !raw && isTextMime(mime) ? 'utf8' : 'base64';
       if (encoding === 'utf8') chunk = await settleText(bytesAt, chunk, offset, size);
       const identity = raw ? await sameVersion(handle, stat, raw.path) : null;
+      await read(); // RW9 F1: while the descriptor is open
       return {
         encoding,
         content: chunk.toString(encoding),
@@ -1051,9 +1102,9 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     }
   }
 
-  async function watch(appSessionId: AppSessionId, path: string, owner: string, remote = false): Promise<void> {
-    const { handle, stat, real, roots } = await openConfirmed(appSessionId, path, 'dir', ROOTS_ONLY, callerOf(remote));
-    const holder = { owner, appSessionId, path };
+  async function watch(of: FilesOf, path: string, owner: string, remote = false): Promise<void> {
+    const { handle, stat, real, roots } = await openConfirmed(of, path, 'dir', ROOTS_ONLY, callerOf(remote));
+    const holder: Holder = { owner, of: holdOf(of), path, ...(isFolder(of) && { stands: () => (of.stands ? of.stands() : of.still()) }) };
     try {
       const identity: Identity = { dev: stat.dev, ino: stat.ino };
       const existing = watches.identityOf(real);
@@ -1070,7 +1121,7 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
       }
       try {
         await at('after-watch-install', path);
-        await confirm(path, roots, stat);
+        await confirmIn(of, path, roots, stat);
       } catch (error) {
         installation.close();
         throw error;
@@ -1129,6 +1180,23 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
   }
   // E1 end
 
+  function unwatch(of: Holder['of'], path: string, owner: string): Promise<void> {
+    return releases.hold(owner, async (released) => {
+      const real = isAbsolute(path) ? await fs.promises.realpath(path).catch(() => null) : null;
+      if (released()) return;
+      watches.unwatch({ owner, of, path }, real);
+    });
+  }
+
+  // RW9 F1: `version` is the descriptor's before the bytes and must be after them too, so each page says which version of
+  // the file it is of, and one page never holds two
+  async function readIn(folder: RootFolder, { path, offset = 0, length = FILES_READ_DEFAULT_LENGTH, hash = false }: { path: string; offset?: number; length?: number; hash?: boolean }): Promise<FilesReadOutput & { version: string }> {
+    const { handle, stat, real } = await openConfirmed(folder, path, 'file', ROOTS_ONLY, UNCLAIMED);
+    let version = '';
+    const answer = await readOpened(handle, stat, real, offset, length, hash, null, async () => void (version = await sameVersion(handle, stat, path)));
+    return { ...answer, ...(isOwn(real) ? { own: true as const } : {}), version };
+  }
+
   return {
     list,
     read,
@@ -1144,12 +1212,11 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     // the hold on the directory the path names now (the realpath a watch of it would be keyed by), else the first found;
     // a release of the window meanwhile (a navigation) took the page's holds, and a hold under the same key is the new
     // page's, so an unwatch that straddled it drops nothing
-    unwatch: (appSessionId, path, owner) =>
-      releases.hold(owner, async (released) => {
-        const real = isAbsolute(path) ? await fs.promises.realpath(path).catch(() => null) : null;
-        if (released()) return;
-        watches.unwatch({ owner, appSessionId, path }, real);
-      }),
+    unwatch: (appSessionId, path, owner) => unwatch({ session: appSessionId }, path, owner),
+    listIn: (folder, path = folder.path) => listOf(folder, path, UNCLAIMED),
+    readIn,
+    watchIn: (folder, path, owner) => watch(folder, path, owner, true),
+    unwatchIn: ({ id }, path, owner) => unwatch({ folder: id }, path, owner),
     openExternal,
     reveal, // E1
     release: (owner) => {

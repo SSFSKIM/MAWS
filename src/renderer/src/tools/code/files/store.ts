@@ -7,13 +7,19 @@
 // FSEvents replays and restarts around an install (M1 Surprises): a listing asked for while its directory's watch is
 // installing is issued once the watch has answered, and a listing held when a watch (re-)installs is issued again
 // then, so a change made in the restart window is not missed.
+//
+// RW9 F1: a chat's files are where its place is (../../../ipc/place.ts): a session's, or a folder's on another machine
+// before the chat starts. A listing or a watch goes to the place taken as it is asked, and a watch is given back there;
+// when the chat's place changes, nothing drawn of the old one stays (`placeMoved`).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
 import { WATCH_GRACE_MS } from '@shared/files/timing';
+import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
+import { filesAt, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
@@ -40,7 +46,8 @@ export interface FilesStore {
   holders(appSessionId: AppSessionId, path: string): number; // the holds on a directory now (diagnostics and tests)
   holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
   applyChanged(event: FilesChanged): void;
-  forget(of: (appSessionId: AppSessionId) => boolean): void; // RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
+  forget(of: (appSessionId: AppSessionId, machine: MachineRef) => boolean): void; // `machine`: where they were read (RW9 F1). RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
+  placeMoved(appSessionId: AppSessionId): void; // RW9 F1: the chat's files are somewhere else now: listed and watched there, by whoever draws them
   reset(): void; // tests: forget every listing and hold without unwatching
 }
 
@@ -53,6 +60,7 @@ interface Watched {
   grace: ReturnType<typeof setTimeout> | null;
   state: 'installing' | 'installed' | 'failed';
   ready: Promise<void>;
+  files: PlaceFiles; // RW9 F1: where its watch was asked, and is given back
   listAfter: boolean; // a listing was asked for while installing
   reinstall: boolean; // invalidated while installing: installed again once the in-flight install answers
   generation: number; // perf-under-load M7: this watch's number (`WatchHold.generation`)
@@ -119,7 +127,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
       const flight = { again: false };
       inflight.set(key, flight);
       const at = generation;
-      void settled(client.invoke('files.list', path === null ? { appSessionId } : { appSessionId, path })).then((result) => {
+      void settled(filesAt(appSessionId, client).list(path)).then((result) => {
         // The flight is the key's token: a key dropped meanwhile (its watch released after the grace, or invalidated) no
         // longer holds it, and its late answer is not put back.
         if (at !== generation || inflight.get(key) !== flight) return;
@@ -132,14 +140,15 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
     const install = (key: string, w: Watched) => {
       w.state = 'installing';
       const at = generation;
-      w.ready = settled(client.invoke('files.watch', { appSessionId: w.appSessionId, path: w.path })).then(async (result): Promise<void> => {
+      const files = (w.files = filesAt(w.appSessionId, client));
+      w.ready = settled(files.watch(w.path)).then(async (result): Promise<void> => {
         if (at !== generation) return;
         if (w.reinstall && watched.get(key) === w) {
           // Invalidated while this install was in flight: main may have counted it before dropping the watch, or dropped
           // an older one and kept it, so its hold is given back (a no-op for a hold main no longer has) before the
           // re-install; the holders' `ready` follows the re-install.
           w.reinstall = false;
-          if (result.ok) await settled(client.invoke('files.unwatch', { appSessionId: w.appSessionId, path: w.path }));
+          if (result.ok) await settled(files.unwatch(w.path));
           if (at !== generation || watched.get(key) !== w) return;
           install(key, w);
           return w.ready;
@@ -177,7 +186,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             list(appSessionId, path);
           }
         } else {
-          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, generation: ++generations, missed: false };
+          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), files: filesAt(appSessionId, client), listAfter: false, reinstall: false, generation: ++generations, missed: false };
           watched.set(key, w);
           install(key, w);
         }
@@ -216,7 +225,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
               if (keeping(key)) kept.add(key);
               else drop(key);
               void held.ready.then(() => {
-                if (held.state === 'installed') void settled(client.invoke('files.unwatch', { appSessionId, path }));
+                if (held.state === 'installed') void settled(held.files.unwatch(path));
               });
             }, graceMs);
           },
@@ -265,9 +274,41 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         for (const key of [...get().listings.keys()]) {
           const cut = key.indexOf('\n');
           const [appSessionId, path] = [key.slice(0, cut) as AppSessionId, key.slice(cut + 1)];
-          if (!of(appSessionId)) continue;
+          if (!of(appSessionId, watched.get(key)?.files.place.machine ?? placeOf(appSessionId).machine)) continue;
           inflight.delete(key); // a listing on its way lands nowhere
           if (!watched.has(key) && !kept.has(key) && path !== '') {
+            drop(key);
+            continue;
+          }
+          put(key, { status: 'loading' });
+          list(appSessionId, path === '' ? null : path);
+        }
+      },
+
+      placeMoved(appSessionId) {
+        for (const [key, w] of watched) {
+          if (w.appSessionId !== appSessionId) continue;
+          inflight.delete(key);
+          const { files } = w;
+          if (w.count === 0) {
+            if (w.grace !== null) clearTimeout(w.grace);
+            watched.delete(key);
+            drop(key);
+            void w.ready.then(() => { if (w.state === 'installed') void settled(files.unwatch(w.path)); });
+          } else if (w.state === 'installing') {
+            w.reinstall = true; // its answer gives the old watch back and installs it where the chat is now
+          } else {
+            if (w.state === 'installed') void settled(files.unwatch(w.path));
+            install(key, w);
+          }
+        }
+        for (const key of [...get().listings.keys()]) {
+          const cut = key.indexOf('\n');
+          if (key.slice(0, cut) !== appSessionId) continue;
+          const path = key.slice(cut + 1);
+          inflight.delete(key);
+          kept.delete(key);
+          if (path !== '' && !watched.has(key)) {
             drop(key);
             continue;
           }

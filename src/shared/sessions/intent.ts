@@ -13,6 +13,7 @@ import { AppSessionIdSchema, MessageUuidSchema, ProjectIdSchema, SessionIdSchema
 import { LaunchedBySchema, LineageSchema } from '../graph/session'; // E3; P5 O7 M4: LaunchedBySchema
 import { EffortSchema } from '../engine/launch-spec';
 import { RouteSchema } from '../engine/route';
+import { ElsewhereSchema } from '../machine/folder-binding'; // RW9 F1
 import { MawsToolSetSchema } from '../maws/tool-set'; // board ticket 421
 import { SETUP_PHASES, SetupResourcesSchema } from './setup';
 
@@ -83,6 +84,10 @@ export const SetupIntentSchema = z.strictObject({
   // is not, so a default draft stays readable to a build that predates it. A fork's intent has none (its source's record
   // holds it).
   mawsTools: MawsToolSetSchema.optional(),
+  // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): the chat is to run on another machine, there;
+  // absent, on this one. It has no folder here then, whatever `location` says. Kept in a file of its own
+  // (src/services/sessions/intents.ts), so a build that predates it still reads the intent and its draft.
+  elsewhere: ElsewhereSchema.optional(),
 });
 export type SetupIntent = z.infer<typeof SetupIntentSchema>;
 
@@ -101,7 +106,7 @@ export const SetupIntentPatchSchema = SetupIntentSchema.pick({
   mawsTools: true, // board ticket 421
   draft: true,
 })
-  .extend({ location: LocationSchema, projectId: ProjectIdSchema.nullable() })
+  .extend({ location: LocationSchema, projectId: ProjectIdSchema.nullable(), elsewhere: ElsewhereSchema.nullable() /* RW9 F1: null, on this machine again */ })
   .partial();
 export type SetupIntentPatch = z.infer<typeof SetupIntentPatchSchema>;
 

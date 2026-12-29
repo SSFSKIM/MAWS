@@ -42,6 +42,8 @@ import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { registryRecords, type OrgProjects, type RegistryProject } from '../stores/registry';
+import { reasonOf } from '../ipc/place';
+import { folderNotice } from './folder-words';
 import { SPAWN_WORDS, type SpawnTarget } from './remote-spawn';
 
 /**
@@ -50,8 +52,11 @@ import { SPAWN_WORDS, type SpawnTarget } from './remote-spawn';
  * Send it answers, asked again).
  */
 export type SetupRequest =
-  | { kind: 'folder'; tab: AppSessionId; machine: MachineRef; name: string; key: string | null; home: string | null; first: FolderPage; suggestions: string[] }
-  | { kind: 'trust'; tab: AppSessionId; target: SpawnTarget; then?: () => void };
+  // `opens` (RW9 F1): a folder opened for the chat, and registered as nothing
+  | { kind: 'folder'; opens?: true; tab: AppSessionId; machine: MachineRef; name: string; key: string | null; home: string | null; first: FolderPage; suggestions: string[] }
+  | { kind: 'trust'; tab: AppSessionId; target: SpawnTarget; then?: () => void }
+  // RW9 F1: Send in an opened folder that is no project there yet: a chat starts only in one, so it is added first, and the person is told
+  | { kind: 'add'; tab: AppSessionId; target: SpawnTarget; then: () => void };
 
 export interface FolderPage {
   entries: FolderEntry[];
@@ -76,6 +81,7 @@ export const SETUP_WORDS = {
   use: 'Use this folder',
   useHint: 'Open the folder that holds the project, then use it',
   checking: (machine: string) => `Reading its trust on ${machine}`, // the quiet spinner's name (N182)
+  opening: 'Opening the folder', // RW9 F1; the quiet spinner's name
   registering: (machine: string) => `Registering it on ${machine}; confirm with Touch ID…`,
   trustTitle: (machine: string) => `Trust this folder on ${machine}?`,
   trust: 'Trust',
@@ -300,8 +306,35 @@ export async function checkTrust(machine: MachineRef, name: string, directory: s
   return result.ok ? { ok: true, trust: result.value } : { ok: false, words: setupErrorWords(result.error, name) };
 }
 
+/**
+ * RW9 F1: whether a chat set to an opened folder can start there as it is: until a chat starts from the folder itself, a
+ * machine starts one only in a project of its own. Known without a read where the machine's list of this run, or the
+ * registry, names it; a list that can't be read holds nothing back, since the start answers for itself.
+ */
+export async function isProjectThere(target: SpawnTarget, client: MawsBridge = ipc): Promise<boolean> {
+  const { machine, checkout, folder } = target;
+  if (folder === undefined || checkout === null) return true;
+  const at = (projects: readonly ProjectRecord[]) => projects.some((p) => p.discovered !== true && (p.directory === checkout || p.directory === folder.path));
+  if (at(knownPlaces(machine, useSessions.getState().registry))) return true;
+  const listed = await client.invoke('session.projects.list', undefined, { machine }).catch(() => null);
+  return listed?.ok !== true || at(listed.value.projects);
+}
+
+/** RW9 F1: opens a folder there for the chat (the sheet's Open); in words where the machine refuses. */
+export async function openFolderThere(machine: MachineRef, name: string, path: string, open: boolean, client: MawsBridge = ipc): Promise<{ ok: true; target: SpawnTarget; tools: boolean } | { ok: false; words: string }> {
+  const result = await client.invoke('folder.open', { path, ...(open && { open: true as const }) }, { machine });
+  if (!result.ok) return { ok: false, words: setupErrorWords(result.error, name) };
+  if (result.value.status === 'refused') {
+    const { title, detail } = folderNotice(reasonOf(result.value.reason), name);
+    return { ok: false, words: detail === undefined ? title : `${title}. ${detail}` };
+  }
+  const { path: real, id, binding, name: label, tools } = result.value;
+  return { ok: true, tools, target: { machine, name, checkout: real, key: null, label, folder: { path: real, id, binding } } };
+}
+
 /** Registers the folder as a project there (the owners' act: main steps it up); its project's directory is the checkout, its name the chip's. */
 export async function registerFolder(machine: MachineRef, name: string, directory: string, client: MawsBridge = ipc): Promise<{ ok: true; checkout: string; label: string } | { ok: false; words: string }> {
   const result = await client.invoke('session.projects.addFolder', { directory }, { machine });
+  if (result.ok) lastListing.set(machine, [...(lastListing.get(machine) ?? []).filter((p) => p.id !== result.value.project.id), result.value.project]);
   return result.ok ? { ok: true, checkout: result.value.project.directory, label: result.value.project.name } : { ok: false, words: setupErrorWords(result.error, name) };
 }

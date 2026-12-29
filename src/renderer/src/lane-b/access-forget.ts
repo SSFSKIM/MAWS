@@ -7,8 +7,10 @@ import type { MachineRef } from '@shared/machine/ref';
 import { forgetGivenBack } from '../composer/editor/controller';
 import { resetRemoteDrafts } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
+import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place';
 import { queryClient } from '../ipc/query';
 import { forgetTerminalRecords } from '../lane-a/terminal-records';
+import { useRemoteSpawn } from '../sessions/spawn-target';
 import { forgetSideQuestions } from '../side/store';
 import { useAttention } from '../stores/attention';
 import { useCatalogStore } from '../stores/catalog';
@@ -31,15 +33,16 @@ interface Shell {
 }
 
 /** Lets go of everything this window read of the sessions `of` names, as `prefix` spells their address or machine, and `words` why. */
-function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessionId) => boolean, words: string, shell: Shell): void {
+// `there`: whether it goes with the machine it was read on, whatever the id says (a New chat's, of a folder on another machine: RW9 F1).
+function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessionId) => boolean, words: string, shell: Shell, there: (machine: MachineRef | null) => boolean = () => false): void {
   const transcripts = useTranscriptStore.getState();
   for (const key of Object.keys(transcripts.entries)) if (of(key.split(':')[0] as AppSessionId)) transcripts.drop(key); // a session's own, and its agents' (`<address>:<agent>`)
   forgetSavedCopies(of); // RW5
   shell.sessions.getState().forgetSessions(machine, of);
   shell.attention.getState().forgetSessions(of);
   forgetSideQuestions(of);
-  useViewer.getState().forget(of, words);
-  useFiles.getState().forget(of);
+  useViewer.getState().forget((id, at) => of(id) || there(at), words);
+  useFiles.getState().forget((id, at) => of(id) || there(at));
   const without = <T,>(map: ReadonlyMap<AppSessionId, T>): ReadonlyMap<AppSessionId, T> => new Map([...map].filter(([id]) => !of(id)));
   useQueueStore.setState((s) => ({ bySession: without(s.bySession) }));
   useCatalogStore.setState((s) => ({ bySession: without(s.bySession) }));
@@ -51,8 +54,11 @@ function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessi
 
 export const forgetSessionContent = (appSessionId: AppSessionId, shell: Shell): void => forget(`"${appSessionId}"`, machineOf(appSessionId), (id) => id === appSessionId, accessGone(appSessionId) ?? '', shell);
 
-export const forgetMachineContent = (machine: MachineRef, shell: Shell): void =>
-  forget(`"${machine}`, machine, (id) => isAddress(id) && machineOf(id) === machine, machineGone(useMachines.getState(), useHubAccess.getState().standing, machine) ?? '', shell);
+export function forgetMachineContent(machine: MachineRef, shell: Shell): void {
+  for (const [tab, target] of useRemoteSpawn.getState().chosen) if (target.machine === machine && target.folder !== undefined) sayFolder(tab, target, { at: 'unreached' }); // RW9 F1
+  const gone = machineGone(useMachines.getState(), useHubAccess.getState().standing, machine) ?? '';
+  forget(`"${machine}`, machine, (id) => isAddress(id) && machineOf(id) === machine, gone, shell, (at) => at === machine);
+}
 
 /** RW5: whose each session was that this window keeps something of, and of which lane, whose rows are not the other's, as the lists last said: they can lack one for a while. */
 let ownersOf = new Map<AppSessionId, string>();
@@ -87,5 +93,12 @@ export function forgetUnsent(): void {
   const here = <K extends string, T>(map: ReadonlyMap<K, T>, idOf: (key: K) => string = (key) => key): Map<K, T> => new Map([...map].filter(([key]) => !elsewhere(idOf(key))));
   useAttention.setState((s) => ({ textDrafts: here(s.textDrafts), elicitationDrafts: here(s.elicitationDrafts), questions: here(s.questions, (incarnation) => (JSON.parse(incarnation) as string[])[0]!) }));
   useSheets.setState((s) => ({ memories: here(s.memories) }));
-  useViewer.getState().forget(elsewhere, '', true);
+  // RW9 F1: and of a folder there a New chat of theirs is set to: what was read of it, and which it is. The chat stays set to
+  // that machine, with no place there: it is not to start on this Mac instead
+  const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
+  useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
+  useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
+  for (const [tab, { machine, name, folder }] of useRemoteSpawn.getState().chosen)
+    if (folder !== undefined || folderStandingOf(tab) !== null) useRemoteSpawn.getState().choose(tab, { machine, name, checkout: null, key: null });
+  forgetFolders();
 }
