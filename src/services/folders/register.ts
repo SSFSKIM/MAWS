@@ -84,7 +84,7 @@ export function registerFolderHandlers({ bus, bindings, files, git: service }: F
         const now = await bindings.check(binding, by, { repository: true });
         if (!('refused' in now) || !OF_ANOTHER.has(now.refused)) return listing;
         // RW9 F4: another repository is there: the folder's files are listed, and what that repository ignores isn't said of them
-        return { ...listing, entries: listing.entries.map(({ ignored: _, ...entry }) => entry), ignoredUnknown: true as const };
+        return { ...listing, entries: listing.entries.map((entry) => ({ ...entry, ignored: undefined })), ignoredUnknown: true as const };
       }),
     'folder.read': ({ binding, ...asked }, by) => on(binding, asked.path, by, async (folder) => ({ status: 'read' as const, ...(await files.readIn(folder, asked)) })),
     'folder.watch': ({ binding, path }, by, client) =>

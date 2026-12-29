@@ -43,7 +43,7 @@ export async function worktreeListed(run: GitRun, directory: string): Promise<st
   } catch (error) {
     if (!(error instanceof GitCommandError) || error.exitCode !== 129) throw error; // 129: git doesn't know the option
     const listed = byNul(await run(directory, BY_LINE));
-    if (listed === null) throw new Error('this machine’s Git is too old to list a worktree whose path has a line break: 2.36 or later is needed');
+    if (listed === null) throw new Error('this machine’s Git is too old to list a worktree whose path has a line break: 2.36 or later is needed', { cause: error });
     return listed;
   }
 }

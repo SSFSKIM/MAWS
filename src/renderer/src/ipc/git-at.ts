@@ -62,7 +62,7 @@ export async function gitAt<N extends GitRead>(client: MawsBridge, name: N, inpu
   if (!result.ok) return result as CommandResult<N>;
   if (name === 'git.unwatch') return result as unknown as CommandResult<N>;
   const answer = result.value;
-  if (answer.status === 'watching') checkoutIds.set(directory, (answer as { id: string }).id);
+  if ('id' in answer) checkoutIds.set(directory, answer.id as string);
   const place = placeOf(tab ?? null);
   const current = tab !== undefined && place.at === 'folder' && place.machine === machine && place.folder.binding === binding;
   if (answer.status !== 'refused') {
