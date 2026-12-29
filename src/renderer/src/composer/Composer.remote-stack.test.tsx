@@ -15,7 +15,7 @@ import { DRAFT_CLAIM, settles } from '@shared/ipc/schema/session';
 import { addressingOf, addressOf } from '@shared/machine/address';
 import { humanTurn, record, remoteRow, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { OTHER_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { connectKeys } from '../keymap/dispatcher';
 import { resetReaderRows } from '../lane-b/reader-rows';
 import { resetRemoteLaneBStore } from '../lane-b/remote-session';
@@ -117,11 +117,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const mount = () =>
+const mount = (appSessionId = R) =>
   render(
     <QueryClientProvider client={queryClient}>
       <section aria-label="pane 0">
-        <Composer appSessionId={R} paneIndex={0} />
+        <Composer appSessionId={appSessionId} paneIndex={0} />
       </section>
     </QueryClientProvider>,
   );
@@ -203,5 +203,40 @@ describe('↑ on the newest waiting row of a session on another machine', () => 
     await waitFor(() => expect(held()).toBe(false));
     expect(saved.filter((replaces) => replaces === DRAFT_CLAIM)).toHaveLength(1);
     expect(saved.filter((replaces) => replaces?.startsWith(settles('')))).toHaveLength(1);
+  });
+});
+
+// RW6, RW8: what is said of a message comes 300 ms after the press at the earliest, so the box itself says that it was
+// pressed: its words muted and Send dimmed for as long as they are on their way.
+describe('the press of a message', () => {
+  const leaving = () => pane().querySelector('[data-leaving]') !== null;
+  const typed = (words: string) => act(async () => void (editorOf() as unknown as { editor: { commands: { insertContent(text: string): void } } }).editor.commands.insertContent(words));
+  const idle = (id: AppSessionId, app: string) => useSessions.setState((s) => ({ engine: new Map(s.engine).set(id, { ...status(app, { engineState: 'idle', turn: null }), appSessionId: id }) }));
+
+  it('shows in the box at once on a session of another machine, until the message is taken', async () => {
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    expect(leaving()).toBe(false);
+    await key(editorOf(), { key: 'Enter' });
+    expect(leaving()).toBe(true);
+    expect(editorOf().textContent).toBe('go on');
+    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+    await remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' });
+    await waitFor(() => expect(editorOf().textContent).toBe(''));
+    expect(leaving()).toBe(false);
+  });
+
+  it('shows nothing new on a session of this machine', async () => {
+    const HERE = at('app-here' as AppSessionId);
+    useSessions.setState((s) => ({ records: new Map(s.records).set(HERE, { ...record('app-here'), appId: HERE }), recordsVersion: s.recordsVersion + 1 }));
+    idle(HERE, 'app-here');
+    mount(HERE);
+    await waitFor(() => expect(remote.pending('session.queue.list')).toBe(0));
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+    expect(editorOf().textContent).toBe('go on');
+    expect(leaving()).toBe(false);
   });
 });

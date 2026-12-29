@@ -59,6 +59,7 @@ export interface EditorProps {
   placeholder?: string | null; // UX wave U4a: the composer's words for the empty box while a turn runs; a suggestion wins
   searchesFiles?: boolean; // P5 O7 M4 (fix wave 1): false, the @-menu offers no files of this Mac
   uploadsTo?: string | null; // P5 O7 M4: the machine (by name) a lane B session on another machine runs on: its files go up there
+  marksPress?: boolean; // RW8: words on their way are drawn muted until they are taken or come back (Frame.tsx dims Send with them)
   tellsMods?: boolean; // mod client repair, U4: the session's message box, whose edits its mods hear
   handle?: Ref<EditorHandle>;
   client?: MawsBridge;
@@ -97,6 +98,7 @@ export function Editor(props: EditorProps) {
   const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0);
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
+  const leaving = busy && props.marksPress === true;
   const [historyLine, setHistory] = useState<string | null>(null); // UX wave U4a M6
   const [dragging, setDragging] = useState(0);
 
@@ -160,6 +162,7 @@ export function Editor(props: EditorProps) {
         data-key-sink="composer"
         data-mode={mode}
         aria-busy={busy || undefined}
+        data-leaving={leaving || undefined}
         className={`relative min-w-0 rounded-sm ${dragging > 0 ? 'ring-2 ring-accent' : ''}`}
         onDragEnter={(event) => {
           if (event.dataTransfer.types.includes('Files')) setDragging((n) => n + 1);
@@ -177,7 +180,7 @@ export function Editor(props: EditorProps) {
       >
         <ModeChrome appSessionId={appSessionId} mode={mode} />
         {/* W2 (C1, Codex's): the prose's size on a 20px line, growing to a quarter of the window before it scrolls */}
-        <EditorContent editor={editor} className={`max-h-[25vh] overflow-y-auto text-prose leading-5 text-fg ${mode === 'bash' ? 'font-mono' : ''} ${PLACEHOLDER}`} />
+        <EditorContent editor={editor} className={`max-h-[25vh] overflow-y-auto text-prose leading-5 ${leaving ? 'text-fg-muted' : 'text-fg'} ${mode === 'bash' ? 'font-mono' : ''} ${PLACEHOLDER}`} />
         {historyLine !== null && (
           <p role="status" aria-label="Prompt history" className="m-0 truncate px-1 text-ui-sm text-fg-muted">
             {historyLine}
