@@ -67,7 +67,7 @@ import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
 import { useTabOnScreen } from './place';
-import { beforeChatWords, elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
+import { useDocument, beforeChatWords, elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
 import { Tip } from '../../../ui/tip';
@@ -238,7 +238,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
       controls={(entry) => (
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
-          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} />
+          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(entry.tabId)} outside={entry.named} />
           {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
           {entry.status === 'ready' && entry.complete && entry.encoding === 'utf8' && !entry.removed && entry.theirs?.view !== 'merge' &&
             (entry.kind === 'code' || entry.kind === 'markdown' || hasSource(entry)) && <CopyFileContents entry={entry} />}
@@ -257,7 +257,8 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
 // session's tab of it may have opened it, which reads and saves it; one whose session was removed with edits in it is kept
 // here to be saved as a new file or copied.
 function HomeFile({ tab, start, end, host, inView = true }: { tab: FileTab; start?: ReactNode; end?: ReactNode; host?: 'side' | 'main'; inView?: boolean }) {
-  const held = useViewer((s) => s.entries.get(tab.id));
+  const doc = useDocument(null, tab.id); // RW9 F3
+  const held = useViewer((s) => s.entries.get(doc));
   const onScreen = useTabOnScreen(tab.id);
   if (held === undefined) return <NoSession path={tab.path} />;
   if (held.appSessionId !== null) return <FileViewer tab={{ ...tab, appSessionId: held.appSessionId }} start={start} end={end} host={host} inView={inView} />;
@@ -513,7 +514,8 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
     },
     [take, takesKeyboard],
   );
-  const found = useViewer((s) => s.entries.get(tabId));
+  const doc = useDocument(appSessionId, tabId); // RW9 F3: the chat's document of the tab's file
+  const found = useViewer((s) => s.entries.get(doc));
   const wrap = useViewer((s) => s.wrap);
   const zoom = useMediaZoom(`${tabId}\n${path}`);
   const artifactId = artifact?.artifactId;
@@ -521,12 +523,13 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
   const artifactMachine = artifact?.machine;
   useEffect(
     () => useViewer.getState().mount(tabId, { appSessionId, path, line, readOnly, agent, ...(artifactId !== undefined && revision !== undefined && artifactMachine !== undefined && { artifact: { artifactId, revision, machine: artifactMachine } }) }),
-    [tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `doc`: mounted again on the document it became
+    [doc, tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
   );
   // perf-under-load M7 (board 951): a body kept mounted out of view, under a page or in a hidden window gives its folder's
   // watch back, and reads once when shown again
   const showing = useShown() && inView;
-  useEffect(() => (showing ? undefined : useViewer.getState().hide(tabId)), [showing, tabId]);
+  useEffect(() => (showing ? undefined : useViewer.getState().hide(doc)), [showing, doc]);
   const entry = found && found.appSessionId === appSessionId && found.path === path ? found : null;
   // Decision Log 18 and 19: the bound on the request, from the moment the view is ready, again each time it is
   const needsEditor = entry !== null && entry.status === 'ready' && entry.kind !== 'frame' && showsCode(entry);

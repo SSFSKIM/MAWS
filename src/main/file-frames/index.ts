@@ -14,7 +14,7 @@
 //   UX wave U6f (decision 15): the copy is read for the page that asked, so a file outside the session's folders there is
 //   drawn for a page the outside acts are offered to, and for no other caller; the tab's mark and its `open` (Decision
 //   Log 26: the person opened the protected folder there) ride that act alone. Main adds no `open` of its own, and on
-//   this Mac a frame's reads carry none.
+//   this Mac a frame's reads carry none. RW9 F3: a file of a chat not started yet is copied by its folder (`binding`).
 // - A token is recorded only once the admission read or the copy has completed, in one step that first checks the asking
 //   page still lives (sequence 7). It is released by its page, at the page's end and at the app's quit; a copy's release
 //   closes its descriptor, which is the copy's end.
@@ -64,6 +64,8 @@ export const FRAME_COPIES_DIR = 'frame-copies';
 export const SEALED_FRAME_NAME = 'frame.html';
 export const SEALED_FRAME_TYPE = 'text/html; charset=utf-8';
 
+/** A session's file, or (RW9 F3) one of the folder a machine opened for a chat not started yet. */
+export type CopiedFile = { appSessionId: AppSessionId; path: string } | { binding: string; path: string };
 type Copied = { ok: true; value: { written: number } | 'too-large' } | { ok: false; error: IpcError };
 
 export interface FileFramesDeps {
@@ -71,7 +73,7 @@ export interface FileFramesDeps {
   read: RawRead; // invokeOwn('files.read', input, { client, target: local })
   // a session's file of `machine` paged into `sink` (remote lane B's `copyInto`, `fetchInto` beneath); null: no link reaches
   // it. UX wave U6f (decision 15): read for the page that asked (`client`), with the tab's `agent` mark
-  copy(machine: MachineRef, source: { appSessionId: AppSessionId; path: string }, sink: FileHandle, max: number, options: { label: string; seen(first: { mime: string; bytes: number }): void; client: ClientRef; agent?: true; open?: true }): Promise<Copied | null>;
+  copy(machine: MachineRef, source: CopiedFile, sink: FileHandle, max: number, options: { label: string; seen(first: { mime: string; bytes: number }): void; client: ClientRef; agent?: true; open?: true }): Promise<Copied | null>;
   page(client: ClientRef): { id: number; send(name: 'layout.frameFailed', payload: { token: string }): void } | null; // pageOf, emitTo
   userData(): string;
   register: typeof registerMainHandler;
@@ -123,7 +125,7 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
     if (identity === undefined || encoding !== 'base64') return { status: 'row', why: 'unserved' }; // a daemon that dropped `raw`
     const framed = framedKindOf(mime);
     if (framed === null) return { status: 'row', why: 'unframed' };
-    return issue(client, path, framed, fixedBy(framed, mime, Buffer.from(content, 'base64')), localSource(deps.read, client, { appSessionId, path }, ask));
+    return issue(client, path, framed, fixedBy(framed, mime, Buffer.from(content, 'base64')), localSource(deps.read, client, { appSessionId, path }, ask, identity));
   }
 
   // A sink for a copy: created exclusively, owner-only, in the profile's own folder, and its name removed at once.
@@ -142,16 +144,18 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
   }
 
   // On another machine: the file copied into a nameless descriptor, then served from it.
-  async function fromMachine(client: ClientRef, machine: MachineRef, appSessionId: AppSessionId, path: string, ask: FrameAsk, open: true | undefined): Promise<FrameAnswer> {
+  async function fromMachine(client: ClientRef, machine: MachineRef, source: CopiedFile, ask: FrameAsk, open: true | undefined): Promise<FrameAnswer> {
+    const { path } = source;
+    const of = 'binding' in source ? 'a folder' : source.appSessionId; // RW9 F3: nothing that names the folder is logged
     const sink = await namelessSink();
     let handedOn = false;
     try {
       let mime = '';
-      const copied = await deps.copy(machine, { appSessionId, path }, sink, REMOTE_COPY_MAX_BYTES, { label: `a file frame of ${appSessionId}`, seen: (first) => void (mime = first.mime), client, ...(ask.agent && { agent: ask.agent }), ...(open && { open }) });
+      const copied = await deps.copy(machine, source, sink, REMOTE_COPY_MAX_BYTES, { label: `a file frame of ${of}`, seen: (first) => void (mime = first.mime), client, ...(ask.agent && { agent: ask.agent }), ...(open && { open }) });
       if (copied === null) return fail('host_unavailable', `layout.frameFile: machine ${machine} is not connected`);
       if (!copied.ok) throw new HostCommandError(copied.error);
       if (copied.value === 'too-large') {
-        deps.log(`[file-frames] a file of ${appSessionId} on ${machine} is past the copy's bound`);
+        deps.log(`[file-frames] a file of ${of} on ${machine} is past the copy's bound`);
         return { status: 'row', why: 'too-large' };
       }
       const framed = framedKindOf(mime); // the type the pass that was written answered
@@ -170,10 +174,12 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
     }
   }
 
-  deps.register('layout.frameFile', ({ appSessionId, path, agent, open }, { client, target }) => {
+  deps.register('layout.frameFile', ({ appSessionId, path, agent, open, binding }, { client, target }) => {
+    // a folder is another machine's: on this Mac an unstarted chat's files are read as a session's
+    if (binding !== undefined) return target === deps.local ? fail('invalid_input', 'layout.frameFile: a folder of another machine') : fromMachine(client, target, { binding, path }, frameAskOf(agent), undefined);
     const session = appSessionId as AppSessionId; // the router validated it against AppSessionIdSchema
     // another machine's copy is read for this page since U6f, the tab's mark and its `open` riding the act alone
-    return target === deps.local ? onThisMac(client, session, path, frameAskOf(agent)) : fromMachine(client, target, session, path, frameAskOf(agent), open);
+    return target === deps.local ? onThisMac(client, session, path, frameAskOf(agent)) : fromMachine(client, target, { appSessionId: session, path }, frameAskOf(agent), open);
   });
   // The Task Board's B7: a sealed frame's document, held as the page handed it (the schema bounds it as UTF-8)
   deps.register('layout.sealedFrame', async ({ document: html }, { client }) => {

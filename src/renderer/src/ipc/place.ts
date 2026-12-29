@@ -13,8 +13,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
-import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import { FOLDERS_CAPABILITY, FOLDER_WRITES_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { CommandInput, CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { isFolderReason, type ChosenFolder, type FolderReason } from '@shared/machine/folder-binding';
@@ -113,6 +113,12 @@ export function opensFolders(machine: MachineRef): boolean | null {
   return capabilities === undefined ? null : capabilities.includes(FOLDERS_CAPABILITY);
 }
 
+/** Whether a file in a folder there can be saved before a chat starts (RW9 F3); null while the machine's link hasn't said. */
+export function savesInFolders(machine: MachineRef): boolean | null {
+  const capabilities = useMachines.getState().machines.get(machine)?.capabilities;
+  return capabilities === undefined ? null : capabilities.includes(FOLDER_WRITES_CAPABILITY);
+}
+
 /** Stands for the place: another after anything about it changed. */
 export function placeKey(place: Place): string {
   return [place.machine, place.at, place.at === 'folder' ? place.folder.binding : place.at === 'none' ? place.why : ''].join('\n');
@@ -165,12 +171,16 @@ export function tabsOfFolder(machine: MachineRef, id: string): AppSessionId[] {
 // ---- its files -------------------------------------------------------------------------------------------------
 
 type ReadInput = Omit<CommandInput<'files.read'>, 'appSessionId'>;
+type WriteInput = Omit<CommandInput<'files.write'>, 'appSessionId'>;
 /** The files of one place: the calls of a session's files, asked where the place is. */
 export interface PlaceFiles {
   readonly place: Place;
   /** null: the roots, a folder's being the folder itself. */
   list(path: string | null): Promise<CommandResult<'files.list'>>;
   read(input: ReadInput): Promise<CommandResult<'files.read'>>;
+  /** RW9 F3: its answer may name the save main is still asking about, as a session's does (../lane-b/late-outcome.ts); `saveEnd` reads that end. */
+  write(input: WriteInput): Promise<CommandResult<'files.write'>>;
+  saveEnd(result: CommandResult<CommandName>): CommandResult<'files.write'>;
   watch(path: string): Promise<CommandResult<'files.watch'>>;
   unwatch(path: string): Promise<CommandResult<'files.unwatch'>>;
 }
@@ -185,12 +195,15 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
       place,
       list: (path) => client.invoke('files.list', path === null ? { appSessionId } : { appSessionId, path }),
       read: (input) => client.invoke('files.read', { appSessionId, ...input }),
+      write: (input) => client.invoke('files.write', { appSessionId, ...input }),
+      saveEnd: (result) => result as CommandResult<'files.write'>,
       watch: (path) => client.invoke('files.watch', { appSessionId, path }),
       unwatch: (path) => client.invoke('files.unwatch', { appSessionId, path }),
     };
   if (place.at === 'none') {
-    const none = () => Promise.resolve(refusal(place.why));
-    return { place, list: none, read: none, watch: none, unwatch: none };
+    const refusedHere = () => refusal(place.why);
+    const none = () => Promise.resolve(refusedHere());
+    return { place, list: none, read: none, write: none, saveEnd: refusedHere, watch: none, unwatch: none };
   }
   const { machine, folder } = place;
   const { binding } = folder;
@@ -208,6 +221,11 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
     return false;
   };
   const reason = (answer: unknown) => refusal(reasonOf((answer as { reason: string }).reason));
+  const saveEnd = (result: CommandResult<CommandName>): CommandResult<'files.write'> => {
+    const said = result as CommandResult<'folder.write'>;
+    if (!said.ok) return said;
+    return heard<Extract<typeof said.value, { hash: string }>>(said.value) ? { ok: true, value: said.value } : reason(said.value);
+  };
   return {
     place,
     async list(path) {
@@ -225,10 +243,14 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
       if (!result.ok) return result;
       const { value } = result;
       if (!heard<Extract<typeof value, { status: 'read' }>>(value)) return reason(value);
-      const { status: _status, version: _version, ...read } = value;
-      void [_status, _version];
+      const { status: _status, ...read } = value;
+      void _status;
       return { ok: true, value: read };
     },
+    async write(input) {
+      return saveEnd(await client.invoke('folder.write', { binding, ...input }, { machine }));
+    },
+    saveEnd,
     async watch(path) {
       const result = await client.invoke('folder.watch', { binding, path }, { machine });
       if (!result.ok) return result;

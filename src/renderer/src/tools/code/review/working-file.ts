@@ -7,7 +7,7 @@ import { machineFor } from '../../../ipc/machine';
 import { panelHost } from '../../../panel/host';
 import { useLayout } from '../../../stores/layout';
 import { placeOfTab } from '../../../stores/spaces';
-import { fileKey, heldFiles } from '../files/tabs';
+import { documentOf, fileKey, heldFiles } from '../files/tabs';
 import { prepareFileOpen } from '../open-file';
 import { matchesWorkingFile, useViewer, type ViewerEntry } from '../viewer/viewer-store';
 import { firstChangedLine, type ReviewFile, type ReviewParams, type ReviewScope } from './review-model';
@@ -31,7 +31,7 @@ function remember(origin: Origin): void {
   useOrigins.setState((links) => new Map(links).set(keyOf(origin.session, origin.file), origin), true);
   unsubscribe ??= useLayout.subscribe((layout, previous) => {
     if (layout.main === previous.main && layout.spaces === previous.spaces && layout.panelBySession === previous.panelBySession && layout.panelParams === previous.panelParams) return;
-    const open = new Set(heldFiles(layout).map(({ space, key }) => `${space}|${key}`));
+    const open = new Set(heldFiles(layout).map(({ space, file }) => `${space}|${file}`));
     const links = useOrigins.getState();
     let next: Map<string, Origin> | undefined;
     for (const [key, { session, file }] of links) {
@@ -51,7 +51,7 @@ export function openWorkingFile(session: AppSessionId, hostId: string | undefine
   const { directory, scope, turnId, commit } = ui;
   if (!file.openPath || !scope || directory === null || session !== ui.session) return;
   const { path, open } = prepareFileOpen(session, file.openPath);
-  const entry = useViewer.getState().entries.get(fileKey(machineFor(session), path));
+  const entry = useViewer.getState().entries.get(documentOf(session, fileKey(machineFor(session), path)));
   // Only the working tree's new side has working-file coordinates, and even those may not describe the editor.
   const clean = !entry || matchesWorkingFile(entry);
   const added = clean && hunk ? /^\+(.*)$/m.exec(hunk) : null;

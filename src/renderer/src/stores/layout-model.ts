@@ -473,6 +473,11 @@ export function paramsHoldFile(params: unknown): boolean {
   const { file } = params as { file?: unknown };
   return typeof file === 'string' && file !== '';
 }
+/** The machine such params name, where they name one (tools/code/files/tabs.ts `FilesTabParams`). */
+export const machineOfParams = (params: unknown): MachineRef | null => {
+  const { machine } = (params ?? {}) as { machine?: unknown };
+  return typeof machine === 'string' ? (machine as MachineRef) : null;
+};
 
 // What hydration holds of the side column and the strip when it repairs the files beside the chat.
 export interface StoredSide {

@@ -41,7 +41,7 @@ import { useMachines } from '../../stores/machines';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
 import { readPicture } from './picture-file';
-import { fileKey, fileOfTab, FILES_TOOL_ID, heldMachine, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
+import { documentOf, fileKey, fileOfTab, FILES_TOOL_ID, heldMachine, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
 // `normalizeLexically` lives in the rule of a file the transcript names (UX wave U6c, U6b-4c: `src/shared/files/named.ts`),
@@ -172,6 +172,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
   const layout = useLayout.getState();
   const machine = machineFor(appSessionId);
   const key = fileKey(machine, path);
+  const doc = documentOf(appSessionId, key);
   const keeps = options.keep === true || options.apart === true; // the opener's own keep
   const placement = placeOpen(layout, { appSessionId, path, main: options.main ?? false, keep: keeps, apart: options.apart === true });
   const agent = options.asked === 'agent';
@@ -179,8 +180,8 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     layout.openTab({ kind: 'file', path, line, appSessionId, machine });
     // U6e (decision 19): the agent's show of a main tab of the file reads nothing new where it draws the tab again, and
     // where the view must read fresh bytes (no entry, or the tab now another session's) it reads them as the agent's
-    if (!agent) useViewer.getState().revisit(key, appSessionId);
-    else if (appSessionId !== null) useViewer.getState().agentShowed(key, appSessionId);
+    if (!agent) useViewer.getState().revisit(doc, appSessionId);
+    else if (appSessionId !== null) useViewer.getState().agentShowed(doc, appSessionId);
     return { surface: surfaceOf(appSessionId, key), tabId: key };
   }
   const session = appSessionId!;
@@ -188,7 +189,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
   // The branch review's fourth finding: a file whose one entry has unsaved edits or a save under way (made beside another
   // chat) opens kept, as its first edit keeps a preview: a preview of it could be replaced with no close question. U6e:
   // such a keep is no person's act, so it leaves the agent's mark; only the opener's own keep removes it
-  const entry = useViewer.getState().entries.get(key);
+  const entry = useViewer.getState().entries.get(doc);
   const kept = keeps || entry?.dirty === true || entry?.saving === true;
   let tabId: string;
   let mark = agent && !keeps; // the mark the tab holds after the open
@@ -206,11 +207,11 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     if (placement.how === 'move') layout.moveTo(tabId, { place: 'main' }, session);
     panelHost.selectTab(tabId); // in its session's space, which is not brought forward (Binding 6)
     if (agent && placement.how === 'select') {
-      useViewer.getState().agentShowed(key, session); // U6e: the tab the session has, read as it is; fresh bytes read as the agent's
+      useViewer.getState().agentShowed(doc, session); // U6e: the tab the session has, read as it is; fresh bytes read as the agent's
       return { surface: surfaceOf(session, tabId), tabId };
     }
   }
-  useViewer.getState().revisit(key, appSessionId, mark);
+  useViewer.getState().revisit(doc, appSessionId, mark);
   landedIn(session);
   return { surface: surfaceOf(session, tabId), tabId };
 }

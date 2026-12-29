@@ -45,6 +45,8 @@ export interface RemoteFoldersDeps {
 export interface RemoteFolders {
   handles(name: CommandName): boolean;
   dispatch(link: RemoteLink, name: CommandName, input: Fields, client: ClientRef): Promise<Result>;
+  /** RW9 F3: `folder.read` as a read that answers or fails, for a file frame's copy: the folder's refusal is the failure's `issues.folder`. */
+  readFile(link: RemoteLink, input: Fields): Promise<Result>;
   stop(): void;
 }
 
@@ -92,6 +94,13 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     };
     const all = await readPages(link, 'folder.read', fields, deps.log, { page, pageBytes: REMOTE_READ_PAGE_BYTES, label: 'a file' });
     return said ?? all;
+  }
+
+  async function readFile(link: RemoteLink, fields: Fields): Promise<Result> {
+    const answer = await read(link, fields);
+    if (statusOf(answer) !== 'refused') return answer;
+    const { reason } = (answer as { value: { reason: string } }).value;
+    return { ok: false, error: { ...ipcError('internal', `the folder: ${reason}`), issues: { folder: reason } } };
   }
 
   // ---- The watches ---------------------------------------------------------------------------------------------------
@@ -261,6 +270,7 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
 
   return {
     handles: (name) => HANDLED.has(name),
+    readFile,
     dispatch(link, name, input, client) {
       if (name === 'folder.watch') {
         const peers = link.peerCapabilities();

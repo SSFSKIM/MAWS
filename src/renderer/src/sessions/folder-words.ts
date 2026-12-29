@@ -56,7 +56,7 @@ export const BEFORE_CHAT = {
   /** A tool that has nothing to show of a folder on another machine until the chat starts. */
   tool: (tool: string, machine: string) => `${tool} isn’t here yet for a folder on ${machine}`,
   toolDetail: 'It opens once the chat starts.',
-  save: (machine: string) => `Files on ${machine} can’t be saved before the chat starts yet`,
+  save: (machine: string) => `Update MAWS on ${machine} to save files there before a chat starts`,
   act: (machine: string) => `Not on ${machine} before the chat starts yet`,
   elsewhereNow: (file: string, now: string) => `This file is on ${file}, and this chat is set to ${now} now`,
   openFolder: 'Open folder…',

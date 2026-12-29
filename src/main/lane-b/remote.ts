@@ -730,6 +730,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     openPath: deps.openPath ?? (async () => 'opening a copy is not wired in this process'),
     ...(deps.tempDir !== undefined && { tempDir: deps.tempDir }),
     env: deps.env ?? {},
+    readFolderFile: (link, fields) => folders.readFile(link, fields), // RW9 F3
     readSessionFile: (link, fields, client, options) => outside.read(link, fields, client, { ...options, copy: true }), // the UX wave (U6f): a copy's read
     now,
     log: deps.log,
@@ -1595,7 +1596,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       files: (machine) => artifacts.files(machine),
       scheme: artifacts.scheme,
       assets: (machine) => artifacts.assets(machine),
-      copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
+      copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, 'binding' in source ? source : { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
     },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits) },
     sheetWords: { names: (machine, session) => sheets.names(machine, session), words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },

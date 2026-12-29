@@ -94,6 +94,9 @@ describe('a call', () => {
     const answer = l.link.answers.get('folder.read')!;
     l.link.answers.set('folder.read', (input) => (calls === 2 ? { ok: true, output: { status: 'refused', reason: 'replaced' } } : answer(input)));
     expect(await l.ask('folder.read', { path: `${DIR}/a.txt`, length: text.length })).toEqual({ ok: true, value: { status: 'refused', reason: 'replaced' } });
+    // a file frame's copy hears it as a failure that says it is the folder's (RW9 F3)
+    calls = 0;
+    expect(await l.folders.readFile(l.link as never, { binding: 'b', path: `${DIR}/a.txt`, length: text.length })).toMatchObject({ ok: false, error: { issues: { folder: 'replaced' } } });
   });
 });
 

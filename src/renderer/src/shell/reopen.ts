@@ -17,7 +17,7 @@ export function reopenTab(): void {
   const key = closed.tab.kind === 'file' ? closed.tab.id : held === null ? null : fileKey(machineOfHeld(held, sessionOfSpace(space)), held.file);
   // one change: the text typed in it is held by the tab that goes, then by the one that returns, and between them by neither
   const back = inOneChange(() => {
-    for (const { space: where, key: file, tabId, files } of key === null ? [] : heldFiles(layout)) {
+    for (const { space: where, file, tabId, files } of key === null ? [] : heldFiles(layout)) {
       if (where !== space || file !== key || tabId === closed.tab.id) continue;
       if (files === null) layout.closeTab(tabId, { remember: false });
       else layout.removeTools(new Set([tabId]));

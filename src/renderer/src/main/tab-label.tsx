@@ -29,7 +29,7 @@ import { BROWSER_COPY } from '../tools/browser/copy';
 import { useBrowserTitle } from '../tools/browser/store';
 import { EDITOR_COPY } from '../tools/code/copy';
 import { fileKey, fileOfTab, FILES_TOOL_ID, machineOfHeld } from '../tools/code/files/tabs';
-import { useViewer } from '../tools/code/viewer/viewer-store';
+import { useDocument, useViewer } from '../tools/code/viewer/viewer-store';
 import { ArtifactsIcon, BrowserIcon, CardsIcon, ProjectsIcon, ReviewIcon, TasksIcon } from '../ui/workspace-icons';
 
 const attentionStore = readable(useAttention); // perf-under-load M7: the store as `useWhileShown` reads it
@@ -93,7 +93,8 @@ function useToolLabel(tab: PanelTabRef | null): TabLabel {
   const session = useLayout((s) => s.shown);
   const named = usePanelHost((s) => (tab === null ? undefined : s.names[tab.id]));
   const file = tab?.toolId === FILES_TOOL_ID ? fileOfTab(params) : null;
-  const dirty = useViewer((s) => file !== null && (s.entries.get(fileKey(machineOfHeld(file, session), file.file))?.dirty ?? false));
+  const doc = useDocument(session, file === null ? null : fileKey(machineOfHeld(file, session), file.file));
+  const dirty = useViewer((s) => doc !== null && (s.entries.get(doc)?.dirty ?? false));
   if (file !== null) return { title: basename(file.file), secondary: null, glyph: null, file: true, path: file.file, tool: true, preview: file.preview === true, dirty };
   if (named !== undefined) return { title: named.title, secondary: null, by: named.by, short: named.short, glyph: null, file: false, icon: named.icon ?? tool?.icon, tool: true };
   const title = tool?.title ?? tab?.toolId ?? '';
@@ -111,7 +112,8 @@ export function useTabLabel(ref: TabRef): TabLabel {
   const browserTitle = useBrowserTitle(tab?.kind === 'browser' ? tab.appSessionId : null, tab?.kind === 'browser' ? tab.browserTabId : null); // E4a
   const artifactTitle = useArtifactTitle(tab?.kind === 'artifact' ? tab.artifactId : null, tab?.kind === 'artifact' ? tab.machine : ipc.localMachine); // P3-L
   const channelTitle = useChannelTitle(tab?.kind === 'channel' ? tab.project : null); // P5 O8 M7a
-  const dirty = useViewer((s) => tab?.kind === 'file' && (s.entries.get(tab.id)?.dirty ?? false)); // E5: its unsaved edits, from the viewer store, which is already in the main chunk
+  const doc = useDocument(useLayout((s) => s.shown), tab?.kind === 'file' ? tab.id : null);
+  const dirty = useViewer((s) => doc !== null && (s.entries.get(doc)?.dirty ?? false)); // E5: its unsaved edits, from the viewer store, which is already in the main chunk
   const plain = (title: string, icon?: TabLabel['icon']): TabLabel => ({ title, secondary: null, glyph: null, file: false, icon, tool: true });
   if (tab === null) return tool;
   switch (tab.kind) {

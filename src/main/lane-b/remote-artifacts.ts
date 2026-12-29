@@ -50,6 +50,7 @@ import type { RemoteLibraryFiles } from '../library/files';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { createRemoteArtifactFeed } from './remote-artifact-feed';
+import type { CopiedFile } from '../file-frames';
 import { fetchInto, fetchToFile, openCopy, type ArtifactSource } from './remote-copy';
 import { readInPages } from './remote-files-read';
 import { outcomeAsResult, pendingResult, TOO_LARGE_WORDS } from './remote-outcomes';
@@ -101,6 +102,8 @@ export interface RemoteArtifactsDeps {
    * the adapter's outside-aware read (./remote-outside-files.ts); without it a copy reads by the plain call, as before.
    */
   readSessionFile?(link: RemoteLink, fields: Record<string, unknown>, client: ClientRef | null, options: { label?: string }): Promise<Result>;
+  /** RW9 F3: a file of a folder no chat has started in, read by its `binding` (./remote-folders.ts). */
+  readFolderFile?(link: RemoteLink, fields: Record<string, unknown>): Promise<Result>;
   now(): number;
   log(line: string): void;
 }
@@ -115,7 +118,7 @@ export interface RemoteArtifacts {
    * UX wave U6b-2: a session's file paged into `sink`, a descriptor with no name (`fetchInto`); null while no link reaches
    * the machine. UX wave U6f: read for `client` (absent: no page), with the tab's `agent` mark.
    */
-  copyInto(machine: MachineRef, source: { appSessionId: AppSessionId; path: string }, sink: FileHandle, max: number, options: CopyOptions): Promise<Awaited<ReturnType<typeof fetchInto>> | null>;
+  copyInto(machine: MachineRef, source: CopiedFile, sink: FileHandle, max: number, options: CopyOptions): Promise<Awaited<ReturnType<typeof fetchInto>> | null>;
   /** A remote artifact's stored files and exports, for Save As (../library/files.ts); null while no link reaches it. */
   files(machine: MachineRef): RemoteLibraryFiles | null;
   /** P5 O7 M5b: the scheme's remote responder, main's chain's second (../artifacts/index.ts). */
@@ -250,6 +253,8 @@ export function createRemoteArtifacts(deps: RemoteArtifactsDeps): RemoteArtifact
     async copyInto(machine, source, sink, max, { client, agent, open, ...options }) {
       const link = deps.remote(machine);
       if (link === null) return null;
+      const folder = deps.readFolderFile;
+      if ('binding' in source) return folder ? fetchInto(link, source, sink, max, deps.log, { ...options, readSessionFile: (fields) => folder(link, fields) }) : null;
       // UX wave U6f (decision 15; Decision Log 26, 27): the frame's copy is read for the page that asked, its log lines
       // naming the label; the tab's mark and its `open` ride the act on a file outside the folders alone
       const read = deps.readSessionFile;

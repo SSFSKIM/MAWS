@@ -30,6 +30,7 @@ import { FILES_READ_MAX_LENGTH, opensExternally, type FilesReadOutput } from '@s
 import type { RemoteCopySource } from '@shared/ipc/schema/remote';
 import { REMOTE_COPY_MAX_BYTES } from '@shared/ipc/schema/remote';
 import { artifactExportName } from '@shared/maws/tools';
+import type { CopiedFile } from '../file-frames';
 import { fileNameOf } from '../library/files';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { RemoteLink } from '../machines/remote/link';
@@ -103,9 +104,9 @@ interface FrameCopy {
  * - A pass that starts again truncates `sink` to nothing; there is no part file and no rename.
  * - Every page asks `hash` from the first (A2). Within the hashed read's cap (FILES_READ_MAX_LENGTH) every page answers
  *   the file's hash, a page whose hash or size differs makes the pass `changed`, and the digest of what was written is
- *   compared with it at the end: the copy is one version. Past the cap the machine answers no hash and only the size is
- *   compared, so an equal-size replacement during the copy can leave a copy of two versions until the next read copies
- *   it again (the tracker's row). Proving a text is apart from asking the hash: a text page whose answer carries a hash
+ *   compared with it at the end: the copy is one version. Past the cap the machine answers no hash; the pages of one
+ *   version say so (`version`, RW9 F3), and from a machine that says none only the size is compared, so an equal-size
+ *   replacement during the copy can leave a copy of two versions there until the next read copies it again. Proving a text is apart from asking the hash: a text page whose answer carries a hash
  *   is copied when it says the bytes are UTF-8, and one past the cap when it holds no replacement character; either
  *   refused is `notByteForByte`'s. (The hashed pass as it is refuses every text page with no hash, which would refuse
  *   every text file past the cap.)
@@ -122,7 +123,7 @@ interface FrameCopy {
  */
 export async function fetchInto(
   link: RemoteLink,
-  source: { appSessionId: AppSessionId; path: string },
+  source: CopiedFile,
   sink: FileHandle,
   max: number,
   log: (line: string) => void,
@@ -136,7 +137,7 @@ export async function fetchInto(
       options.seen(first);
     },
   };
-  const asked: RemoteCopySource = { appSessionId: source.appSessionId, path: source.path }; // these two keys and no other
+  const asked = 'binding' in source ? { binding: source.binding, path: source.path } : { appSessionId: source.appSessionId, path: source.path }; // these two keys and no other
   for (let tries = 1; ; ) {
     await sink.truncate(0);
     const pass = await readInto(link, 'files.read', asked, sink, max, true, log, frame, options.readSessionFile);
@@ -152,24 +153,26 @@ export async function fetchInto(
 // `frame`: a file frame's copy (`fetchInto`), which asks the hash on every page (`hashed` true) and proves a text page by
 // what its answer carries, not by the hashed pass's rule. `readSessionFile` (UX wave U6f): how a session source's chunks
 // are read, when given.
-async function readInto(link: RemoteLink, name: 'files.read' | 'library.read', source: RemoteCopySource, file: FileHandle, max: number, hashed: boolean, log: (line: string) => void, frame?: FrameCopy, readSessionFile?: SessionFileReader): Promise<Result<Pass>> {
+async function readInto(link: RemoteLink, name: 'files.read' | 'library.read', source: RemoteCopySource | CopiedFile, file: FileHandle, max: number, hashed: boolean, log: (line: string) => void, frame?: FrameCopy, readSessionFile?: SessionFileReader): Promise<Result<Pass>> {
   let size: number | null = null;
   let hash: string | null = null;
+  let version: string | undefined;
   const digest = createHash('sha256');
   let offset = 0;
   for (;;) {
     // the first chunk one answer the channel carries, to learn the size before reading more
     const length = size === null ? REMOTE_READ_PAGE_BYTES : Math.min(FILES_READ_MAX_LENGTH, size - offset);
     const chunk = { ...source, offset, length, ...(hashed && { hash: true }) };
-    const read = readSessionFile !== undefined && 'appSessionId' in source ? await readSessionFile(chunk) : await readInPages(link, name, chunk, log, frame?.label);
+    const read = readSessionFile !== undefined && ('appSessionId' in source || 'binding' in source) ? await readSessionFile(chunk) : await readInPages(link, name, chunk, log, frame?.label);
     if (!read.ok) return { ok: false, error: failed(read).error };
     const page = read.value as FilesReadOutput;
     if (size === null) {
       size = page.bytes;
       hash = page.hash;
+      version = page.version;
       frame?.seen({ mime: page.mime, bytes: page.bytes });
       if (size > max) return { ok: true, value: 'too-large' };
-    } else if (page.bytes !== size || page.hash !== hash) return { ok: true, value: 'changed' };
+    } else if (page.bytes !== size || page.hash !== hash || page.version !== version) return { ok: true, value: 'changed' };
     if (page.encoding === 'utf8' && frame) {
       // a frame's copy: the strict decode's word where the answer carries a hash, else no replacement character
       if (page.hash !== null ? page.utf8 !== true : page.content.includes('\uFFFD')) return { ok: true, value: 'inexact' };
