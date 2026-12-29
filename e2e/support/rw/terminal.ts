@@ -11,7 +11,7 @@ import { sessionRow } from './app-session';
 import { armWake, searchEarlier, wakeCoverage } from './app-view';
 import { linkOf } from '../remote-latency-page';
 import { armDisk } from '../../../test/support/rw/disk';
-import { painted, type Native } from './native';
+import { gone, painted, type Native } from './native';
 import { goAside, letGo, openWarm } from './warm';
 import { frameProof } from '../../../test/support/rw/paint';
 
@@ -58,8 +58,8 @@ async function selected(page:Page,s:Target) {
 async function interactive(p:Page,s:Target) {
   await selected(p,s);
   await painted(composer(p));
-  await expect(composer(p)).toBeEditable();
-  await expect(main(p).locator('[data-link-phase]:visible')).toHaveCount(0);
+  await expect.poll(()=>composer(p).isEditable(),within).toBe(true);
+  await gone(main(p).locator('[data-link-phase]:visible').first());
 }
 
 async function tail(p:Page, marker:string) {
@@ -424,7 +424,7 @@ async function supervise(n:Native,s:Target,kind:string) {
         o.start();
         await n.host.request('laneA.answer',{appSessionId:s.id,request,answer:{kind:'permission',decision:'allow',scope:'once'}});
       }
-      await notice.waitFor({state:'hidden'});
+      await gone(notice);
       await painted(sidebarOf(page));
       if (reaches && !await approval(page,request).isVisible()) {
         o.mark('removed');
@@ -523,8 +523,8 @@ async function command(n:Native,s:Target,kind:string) {
     else await page.keyboard.press('Enter');
     o.mark('callback');
     try {
-      if (answer) await approval(page,answer).waitFor({state:'hidden'});
-      else if (kind==='stop') await stop.waitFor({state:'hidden'});
+      if (answer) await gone(approval(page,answer));
+      else if (kind==='stop') await gone(stop);
       else await expect(composer(page)).toHaveText('',within);
       await painted(composer(page));
       o.mark('feedback');
