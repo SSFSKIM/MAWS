@@ -106,7 +106,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { openedThere, outsideUnavailable, ownersOnly, takesRemoteRoute } from '../files/elsewhere'; // UX wave U6f
 import { useFiles, type WatchHold } from '../files/store';
-import { bringHome, chooseDocuments, documentOf as documentFor, forgetDocuments, joinDocuments, keepDocuments, keyOfDocument, ownDocument, showDocument, shownAtHome, useDocuments, waiting } from '../files/documents';
+import { bringHome, chooseDocuments, documentOf as documentFor, forgetDocuments, joinDocuments, keepDocuments, keyOfDocument, onHandOver, ownDocument, showDocument, shownAtHome, useDocuments, waiting } from '../files/documents';
 import { changingHolders, heldFiles, machineOfFileKey } from '../files/tabs';
 import { sessionOfSpace } from '../../../stores/spaces';
 import { dirname, sameFile } from '../files/tree';
@@ -257,7 +257,7 @@ export interface ViewerStore {
   applyChanged(event: FilesChanged): void;
   reset(): void; // tests: forget every entry, release every hold
   // E5 start
-  save(tabId: string): Promise<SaveResult>;
+  save(tabId: string, kept?: string): Promise<SaveResult>;
   reload(tabId: string): void; // take theirs
   keepMine(tabId: string): void; // adopt theirs as the baseline, the document standing
   compare(tabId: string): void; // the notice becomes the merge view
@@ -722,6 +722,11 @@ export function createViewerStore(client: MawsBridge) {
       }
     };
     chooseDocuments(chosen);
+    // A chat started: a file of its behind another tab is saved under its session from now on, before it is shown again. One
+    // that is drawn moves as its view does (`mount`).
+    onHandOver((from, to) => {
+      for (const entry of [...get().entries.values()]) if (entry.appSessionId === from && !mounted.get(entry.tabId)) get().leaveSession(entry.tabId, from, to);
+    });
     // Two documents of one path whose texts are of one checkout are one file: the one with nothing unsaved in it goes, and
     // its chats show the other. Two with unsaved text each stay two, and the second to be saved meets the first's as a
     // conflict.
@@ -1531,7 +1536,8 @@ export function createViewerStore(client: MawsBridge) {
       // overwritten: the answer is `conflict`); from the merge view, the hash of what it shows. The answer lands only on
       // the entry incarnation that saved: a tab closed meanwhile (and perhaps reopened, a fresh entry loading) is left
       // alone, and the save answers 'noop', the entry it was for being gone.
-      async save(tabId) {
+      // `kept`: the text an earlier press asked to save, in place of the document as it is now.
+      async save(tabId, kept) {
         const entry = get().entries.get(tabId);
         if (entry && sessionless(entry)) return entry.saving || !unsaved(entry) ? 'noop' : saveAs(tabId, entry);
         const expectedHash = entry?.theirs?.view === 'merge' ? entry.theirs.hash : (entry?.hash ?? null);
@@ -1545,7 +1551,7 @@ export function createViewerStore(client: MawsBridge) {
           patch(tabId, { saveError: refused, saveSaid: true });
           return 'error';
         }
-        const content = documentOf(tabId);
+        const content = kept ?? documentOf(tabId);
         if (content === undefined) return 'noop';
         const incarnation = incarnations.get(tabId);
         const current = () => incarnations.get(tabId) === incarnation;
@@ -1585,8 +1591,8 @@ export function createViewerStore(client: MawsBridge) {
           // RW9 F3: also when another folder stands at the path (FILES_MOVED): its file is what the person is shown
           const waiting = unsure.has(tabId);
           if ((await conflicted(tabId, get().entries.get(tabId)!, current)) === null) return 'noop';
-          // what stood in the way was this text's own earlier save, unsure until now: the text typed since goes over it
-          if (waiting && !unsure.has(tabId)) return get().entries.get(tabId)!.dirty ? get().save(tabId) : 'ok';
+          // what stood in the way was this text's own earlier save, unsure until now: the text this press was for goes over it
+          if (waiting && !unsure.has(tabId)) return get().entries.get(tabId)!.dirty ? get().save(tabId, content) : 'ok';
           return 'conflict';
         }
         // U6b-4c (the branch panel): a load issued since the save began (the tab moved to another session, its read waiting on

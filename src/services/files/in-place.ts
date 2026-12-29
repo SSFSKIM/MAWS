@@ -24,13 +24,16 @@ const NAME = /^[0-9a-f-]{36}\.(save|back)$/;
 const BLOCK = 512;
 /** A cut write's file was last changed as it was written, right after its entry: by more than this, someone else wrote it. */
 const WRITTEN_WITHIN_MS = 5_000;
+/** Said in place of the text of a file that holds half of a save. */
+export const HALF_SAVED = 'A save of this file was cut off partway, and the file can’t be put right yet. It is tried again each time the file is opened.';
 /** An entry whose file can't be looked at (its disk is away) is kept so long, and no longer: it holds a file's bytes. */
 const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** `open` without a link at the end or a file made. */
 const FLAGS = fs.constants.O_RDWR | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW;
 
 type Head = { path: string; dev: string; ino: string; was: number; now: number; sum: string; op?: string };
-type Entry = { path: string; real: string; kept: number };
+/** `torn`: its file is known to hold half of it, and couldn't be mended yet. */
+type Entry = { path: string; real: string; kept: number; torn?: true };
 export type Saved = { status: 'ok' } | { status: 'changed' } | { status: 'displaced' };
 /** What a save cut off earlier came to: the file holds its text, or what it held before. */
 export type Ending = { op: string; saved: boolean; hash: string };
@@ -41,7 +44,7 @@ export interface InPlace {
    * what it held.
    */
   write(file: { handle: FileHandle; stat: BigIntStats; real: string }, was: Buffer, bytes: Buffer, here: () => Promise<boolean>, op?: string): Promise<Saved>;
-  /** Before the file at `real` is opened: settles once what a cut write left in it is mended, or can't be. */
+  /** Before the file at `real` is opened: settles once what a cut write left in it is mended. Rejects while the file is known to be half written and can't be. */
   ready(real: string): Promise<void>;
   dispose(): void;
 }
@@ -67,9 +70,9 @@ function put(fd: number, bytes: Buffer, over: number): void {
 /**
  * Whether `found` is what a write of `now` over `was` can leave: each block as it was, or as it was to be, or the one in
  * which it stopped, new up to there. Past the old end nothing was, which reads as zeros; past the new end the old bytes
- * stand until the length is set.
+ * stand until the length is set. `back`: also what putting `was` back over that can leave, where any byte is either's.
  */
-export function tornFrom(found: Buffer, was: Buffer, now: Buffer): boolean {
+export function tornFrom(found: Buffer, was: Buffer, now: Buffer, back = false): boolean {
   if (found.length < Math.min(was.length, now.length) || found.length > Math.max(was.length, now.length)) return false;
   for (let from = 0; from < found.length; from += BLOCK) {
     const block = found.subarray(from, from + BLOCK);
@@ -78,6 +81,7 @@ export function tornFrom(found: Buffer, was: Buffer, now: Buffer): boolean {
     if (block.equals(old)) continue;
     const fresh = Buffer.from(old);
     now.subarray(from).copy(fresh);
+    if (back && block.every((byte, i) => byte === old[i] || byte === fresh[i])) continue;
     let same = 0;
     while (same < block.length && block[same] === fresh[same]) same += 1;
     if (!block.subarray(same).equals(old.subarray(same))) return false;
@@ -165,10 +169,11 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
   }
 
   /** Whether the entry is done with. */
-  async function mend({ path, kept }: Entry): Promise<boolean> {
-    const entry = await readEntry(path);
-    if (entry === null) return true;
-    const { head, was, now } = entry;
+  async function mend(entry: Entry): Promise<boolean> {
+    const { path, kept } = entry;
+    const read = await readEntry(path);
+    if (read === null) return true;
+    const { head, was, now } = read;
     const handle = await open(head.path, FLAGS).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ELOOP') return null; // something else by now
       throw error; // not there: moved, or its disk is
@@ -177,13 +182,16 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
     try {
       const stat = await handle.stat({ bigint: true });
       if (!stat.isFile() || String(stat.dev) !== head.dev || String(stat.ino) !== head.ino) return true;
-      const found = readAll(handle.fd, Number(stat.size));
+      const size = Number(stat.size);
+      // another program's by its length alone, however long it has become since: not read
+      const found = size < Math.min(head.was, head.now) || size > Math.max(head.was, head.now) ? undefined : readAll(handle.fd, size);
       if (found === null) return false; // it is being written
       const goal = path.endsWith('.back') ? was : now;
       const told = (saved: boolean) => head.op !== undefined && ended({ op: head.op, saved, hash: hashOf(saved ? now : was) });
-      if (found.equals(now) || found.equals(was)) {
+      if (found !== undefined && (found.equals(now) || found.equals(was))) {
         told(found.equals(now));
-      } else if (Math.abs(Number(stat.mtimeMs) - kept) < WRITTEN_WITHIN_MS && tornFrom(found, was, now)) {
+      } else if (found !== undefined && (entry.torn === true || Math.abs(Number(stat.mtimeMs) - kept) < WRITTEN_WITHIN_MS) && tornFrom(found, was, now, goal === was)) {
+        entry.torn = true; // until the rest is on the disk
         put(handle.fd, goal, found.length);
         await handle.sync();
         told(goal === now);
@@ -200,7 +208,9 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
   return {
     async ready(real) {
       await listed;
-      if (held.has(real)) await mendAll(real);
+      if (!held.has(real)) return;
+      await mendAll(real);
+      if (held.get(real)?.some((entry) => entry.torn)) throw new Error(HALF_SAVED);
     },
     dispose() {
       for (const timer of timers) clearTimeout(timer);
@@ -216,8 +226,14 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
           await rename(entry.path, back);
           entry.path = back;
         }
-        put(handle.fd, was, fs.fstatSync(handle.fd).size);
-        await handle.sync();
+        // looked at again, with nothing awaited before the bytes go: what another program wrote meanwhile is not undone
+        const { size } = fs.fstatSync(handle.fd);
+        const found = size > Math.max(was.length, bytes.length) ? null : readAll(handle.fd, size);
+        if (found !== null && tornFrom(found, was, bytes)) {
+          if (entry !== null) entry.torn = true;
+          put(handle.fd, was, size);
+          await handle.sync();
+        }
         whole = true;
       };
       try {

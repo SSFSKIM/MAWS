@@ -943,9 +943,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   // RW6: the ends of the sends, Stops and (RW9 F3) saves answered pending, by the name each answer gave; a window asks at once, so only the last ones are kept
   const ends = new Map<string, Promise<CommandResult<CommandName>>>();
 
-  /** RW9 F3: a file's save: one operation, asked about until its end is known, so a lost answer is never a second save. */
+  /**
+   * RW9 F3: a file's save: one operation, asked about until its end is known, so a lost answer is never a second save. It
+   * goes on the channel it was pressed on or not at all: the person may let the text go before there is another.
+   */
   const save = (link: RemoteLink, name: 'files.write' | 'files.writeOutside' | 'folder.write', fields: Fields) =>
-    answered(link, name, (pending) => machineAct(link, name, fields, now() + timing.sendPendingMs, { pending }));
+    answered(link, name, (pending) => machineAct(link, name, fields, now() + timing.sendPendingMs, { pending, atOnce: true }));
 
   /** A send, a Stop or a save answered at its end, or at the pending bound with the name its end is asked by (`outcome`). */
   function answered(link: RemoteLink, name: CommandName, act: (pending: () => void) => Promise<CommandResult<CommandName>>): Promise<CommandResult<CommandName>> {
@@ -975,6 +978,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       executor: 'machine',
       sendBy: options.sendBy ?? deadline,
       ...(options.oneChannel === true ? { oneChannel: true as const } : {}),
+      ...(options.atOnce === true ? { atOnce: true as const } : {}),
       ...(STEPPED_UP.has(name) ? { stepUp: 'required' as const } : {}),
       ...(requiredBy(name, fields) === undefined ? {} : { requires: requiredBy(name, fields) }), // judged at each transmission
     });

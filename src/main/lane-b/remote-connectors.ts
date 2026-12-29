@@ -42,7 +42,7 @@ const LEASES: ReadonlySet<CommandName> = new Set<CommandName>(LEASE_COMMANDS);
 
 /** Options of the adapter's `machine` act (./remote.ts). */
 /** `sendBy` (RW6): when no copy goes any more, where that is before its bound. */
-export type MachineActOptions = { oneChannel?: true; answerMs?: number; sendBy?: number; onHandle?(handle: ActHandle): void; pending?(): void /* RW9 F3: at the bound, in place of an answer */ };
+export type MachineActOptions = { oneChannel?: true; atOnce?: true /* RW9 F3: ActRequest's */; answerMs?: number; sendBy?: number; onHandle?(handle: ActHandle): void; pending?(): void /* RW9 F3: at the bound, in place of an answer */ };
 
 export interface RemoteConnectorsDeps {
   remote(machine: MachineRef): RemoteLink | null;

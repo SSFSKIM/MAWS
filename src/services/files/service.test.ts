@@ -693,6 +693,18 @@ describe('files service write', () => {
       expect(kept()).toEqual([]);
     });
 
+    it('leaves what another program wrote while the failed write was on its way to the disk', async () => {
+      const write = fs.writeSync.bind(fs) as (fd: number, buffer: Buffer, offset: number, length: number, position: number) => number;
+      vi.spyOn(fs, 'writeSync').mockImplementationOnce(((fd: number, buffer: Buffer, offset: number, length: number, position: number) => {
+        write(fd, buffer, offset, 3, position);
+        writeFileSync(file(), 'another program’s\n');
+        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      }) as never);
+      await expect(save('a much longer text than the one before\n')).rejects.toThrow('EIO');
+      expect(readFileSync(file(), 'utf8')).toBe('another program’s\n');
+      expect(kept()).toEqual([]);
+    });
+
     it('writes nothing where the save can’t be written down first', async () => {
       writeFileSync(journal, 'a file where the folder should be');
       await expect(save('mine\n')).rejects.toThrow();
@@ -709,6 +721,24 @@ describe('files service write', () => {
       rmSync(root, { recursive: true });
       renameSync(`${root}.away`, root);
       expect(await save('mine\n', {}, checkout)).toMatchObject({ status: 'ok' });
+    });
+
+    it.each(['after-open', 'after-checkout'] as const)('gives a read’s text and its checkout’s word of one checkout, when a copy is put in its place (%s)', async (point) => {
+      mkdirSync(inRoot('.git'));
+      const files = service();
+      const before = (await files.read({ appSessionId: A, path: file(), hash: true })).checkout;
+      points[point] = () => {
+        delete points[point];
+        renameSync(root, `${root}.away`);
+        fs.cpSync(`${root}.away`, root, { recursive: true });
+        writeFileSync(file(), 'the copy’s\n');
+      };
+      const now = await files.read({ appSessionId: A, path: file(), hash: true }).catch((error: Error) => error);
+      // refused, as any swap at the open is; or the copy's text with the copy's word
+      if (!(now instanceof Error)) expect([now.content, now.checkout === before]).toEqual(['the copy’s\n', false]);
+      const later = await files.read({ appSessionId: A, path: file(), hash: true });
+      expect([later.content, later.checkout === before]).toEqual(['the copy’s\n', false]);
+      rmSync(`${root}.away`, { recursive: true });
     });
 
     it('says one checkout for a file read under its top and under a folder in it, and another for a repository inside', async () => {

@@ -20,7 +20,7 @@ import { commentOnCursorLine } from '../anchor/anchor'; // E11
 import { connectOpenFile } from '../files/open-chosen'; // UX wave U6e: File › Open File… (⌘O)
 import { connectGoToFile } from '../files/finder'; // UX wave U6b-3b: Go › Go to file (⌘P)
 import { documentOf, fileKey, heldFiles, shownElsewhere, type SideFilesViewer } from '../files/tabs';
-import { keyOfDocument, showWaiting } from '../files/documents';
+import { keyOfDocument, showWaiting, useDocuments } from '../files/documents';
 import { registerRemovalAsk, type RemovalAnswer } from '../../../shell/removal';
 import { HOME, sessionOfSpace, shownKey, sideInView } from '../../../stores/spaces';
 import { useViewer } from '../viewer/viewer-store';
@@ -111,7 +111,8 @@ function commentOnFocusedLine(): void {
 
 // What the side tabs' one subscriber (`files/tabs.ts`, sequence 6) asks of the viewer, which that module does not
 // import: the prune; whether a file is unsaved (edits not yet saved, or a save under way); and a file's first edit (its
-// entry turning dirty), which keeps the preview tab that holds it.
+// entry turning dirty), which keeps the preview tab that holds it. RW9 F3: a tab whose file turns out to be one with
+// unsaved text beside another chat shows that text from then on, and is kept as well.
 export const sideFilesViewer: SideFilesViewer = {
   prune: () => useViewer.getState().prune(),
   unsaved: (key) => {
@@ -119,11 +120,18 @@ export const sideFilesViewer: SideFilesViewer = {
     return entry !== undefined && (entry.dirty || entry.saving);
   },
   leaveSession: (key, from, to) => useViewer.getState().leaveSession(key, from, to),
-  edited: (listener) =>
-    useViewer.subscribe((state, previous) => {
-      if (state.entries === previous.entries) return;
-      for (const [key, entry] of state.entries) if (entry.dirty && !previous.entries.get(key)?.dirty) listener(key);
-    }),
+  edited: (listener) => {
+    const offs = [
+      useViewer.subscribe((state, previous) => {
+        if (state.entries === previous.entries) return;
+        for (const [key, entry] of state.entries) if (entry.dirty && !previous.entries.get(key)?.dirty) listener(key);
+      }),
+      useDocuments.subscribe(({ shown }, { shown: before }) => {
+        for (const id of new Set([...shown].filter(([place, id]) => before.get(place) !== id).map(([, id]) => id))) if (sideFilesViewer.unsaved(id)) listener(id);
+      }),
+    ];
+    return () => offs.forEach((off) => off());
+  },
 };
 
 // A file's edits before its session is removed, asked about as its tab's close asks, unless another space shows the file
