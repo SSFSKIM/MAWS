@@ -125,7 +125,7 @@ test('attempts are read back from their directory, and a dead one ends the run a
   try {
     writeFileSync(attemptFile(dir, send, 0), JSON.stringify(good(0)));
     writeFileSync(attemptFile(dir, send, 1), JSON.stringify({ ...good(1), attempt: null, started: false }));
-    expect(readAttempts(dir, false).map((a) => a.ordinal)).toEqual([0, 1]);
+    expect(readAttempts(dir).map((a) => a.ordinal)).toEqual([0, 1]);
   } finally { rmSync(dir, { recursive: true }); }
   expect(endOf(null)).toMatchObject({ fault: true, refused: true });
   expect(endOf({ ...good(0), attempt: null, started: false, load: null })).toMatchObject({ fault: true, refused: false, load: false });
