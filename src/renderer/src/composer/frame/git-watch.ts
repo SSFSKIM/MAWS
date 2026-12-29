@@ -13,7 +13,6 @@
 // is wanted is given back, unless it is of the wanted folder and none is installed: it holds the root until the wanted
 // one answers. A change of folder, or the unmount, gives the installed watch back. A session on another machine is
 // watched as shown, once: the flag never crosses a machine link (src/main/lane-b/remote-checkout.ts).
-// A watch its machine could not answer is asked again once that machine is heard, as the summary's is (stores/git.ts).
 import { useEffect, useRef, useState } from 'react';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -23,8 +22,6 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { pathTarget } from '../../ipc/machine';
-import { onMachineHeard } from '../../ipc/until-answered';
-import { UNANSWERED } from '../../stores/git';
 import { sameValue } from '../../stores/same';
 
 export type GitWatch = { status: GitStatus; error: null } | { status: null; error: string };
@@ -55,7 +52,6 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
   const root = useRef<{ machine: MachineRef; directory: string; repoRoot: string } | null>(null);
   const installed = useRef<Watch | null>(null); // the watch held for the composer, given back once replaced
   const wanted = useRef<Watch | null>(null); // the latest watch sent; null once none is (no folder, or unmounted)
-  const unanswered = useRef<(() => void) | null>(null); // asks for the wanted one again, where its machine could not answer
   const answered = (at: { machine: MachineRef; directory: string }, answer: GitWatch) => {
     const now = held.current;
     if (now !== null && now.drawn.machine === at.machine && now.drawn.directory === at.directory) {
@@ -81,9 +77,8 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
       giveBack(before);
     }
     wanted.current = mine;
-    unanswered.current = null;
     if (mine === null) return;
-    const ask = () => void client.invoke('git.watch', { directory: mine.directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
+    void client.invoke('git.watch', { directory: mine.directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
       const latest = wanted.current;
       const kept = installed.current;
       if (result.ok) {
@@ -96,20 +91,12 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
       }
       // M19 (finding 7): a refusal or a timeout holds nothing to give back
       if (latest !== mine || kept?.folder === mine.folder) return;
-      if (UNANSWERED.has(result.error.code)) unanswered.current = ask;
       answered({ machine, directory: mine.directory }, { status: null, error: result.error.message });
     });
-    ask();
   }, [machine, appSessionId, directory, client, shown]);
-  useEffect(() => onMachineHeard(client, (heard) => {
-    if (heard !== machine) return;
-    const ask = unanswered.current;
-    unanswered.current = null;
-    ask?.();
-  }), [machine, client]);
   useEffect(
     () => () => {
-      wanted.current = unanswered.current = null;
+      wanted.current = null;
       const given = installed.current;
       installed.current = null;
       if (given !== null) giveBack(given);

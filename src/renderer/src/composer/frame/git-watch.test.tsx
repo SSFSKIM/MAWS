@@ -174,30 +174,3 @@ it('keeps the newest read time of an answer it did not draw, so an older read do
   await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: '2026-10-02T00:00:02.000Z' })); // clean, read before it
   expect(result.current?.status?.dirty).toBe(true);
 });
-
-// RW8: opened as the other machine's MAWS restarted, its chip named no folder and no branch until the session was opened again
-it('asks a watch the machine could not answer again once a session there is current, and one refused otherwise never', async () => {
-  const fake = fakeClient({ 'git.unwatch': () => undefined });
-  const THERE = addressOf(OTHER_MACHINE, 'app-2' as AppSessionId);
-  const view = (state: string) => act(async () => fake.event('remote.view', { appSessionId: THERE, view: { state, reason: null, missing: [], verifies: true } }));
-  const { result, unmount } = renderHook(() => useGitWatch(THERE, '/repo', fake.client));
-  await act(async () => fake.fail('git.watch', 'machine B is unavailable', 'host_unavailable'));
-  expect(result.current?.error).toBe('machine B is unavailable');
-  await view('catching-up');
-  expect(fake.invoked('git.watch')).toHaveLength(1);
-  await view('current');
-  await view('current'); // said again while the ask is out: not doubled
-  expect(fake.invoked('git.watch')).toHaveLength(2);
-  await act(async () => fake.reply('git.watch', status('/repo')));
-  expect(result.current?.status?.branch).toBe('main');
-  await view('current');
-  expect(fake.invoked('git.watch')).toHaveLength(2);
-  unmount();
-  await act(async () => {});
-  expect(fake.invoked('git.unwatch')).toHaveLength(1);
-
-  renderHook(() => useGitWatch(THERE, '/plain', fake.client));
-  await act(async () => fake.fail('git.watch', 'not a git repository: /plain'));
-  await view('current');
-  expect(fake.invoked('git.watch')).toHaveLength(3);
-});
