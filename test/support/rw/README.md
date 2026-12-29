@@ -32,6 +32,17 @@ control. RW1 (native harness) and RW2 (Python) consume this same export. An inco
 scenario, semantics, scoring or fixture change takes a new version and corresponding reference.
 The shape alone isn't validity: the evaluator checks each packet against its row.
 
+## RW8's journey
+
+`RW_PROOF_SETTING=relay|direct|slow|load|old pnpm e2e:rw-proof` plays one journey between two machines on one Mac: the
+app, and another machine's MAWS with real sminos sessions beside its own, over a shaped link. It cuts the link at chosen
+points, restarts the other MAWS, kills the app, and lets a second device answer. `RW_PROOF_ONLY=<regexp>` plays the
+steps so named. A run by hand on a hosted Mac, about 20 minutes: no gate.
+
+Read `test-results/rw-proof-<setting>/journey.md`, not the exit code: beside what came of each step it says what the
+window showed on the way, frame by frame (`saw.ts`). The logs of both sides are kept next to it. On Linux the outcomes
+hold and the frames don't: the window draws about once a second there.
+
 ## Collection and exchange
 
 One UTF-8 JSON object per line. First the header, then one `{"key":…,"trials":[…]}` per roster
@@ -514,6 +525,15 @@ Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same 
   loaded: it did not get quiet in the call's time, or two slots were lost to load. Two faults, or two load voids, with no
   result between them end the call, as each uses up a slot. Each slot's Playwright output is in `evidence/logs`,
   private as the rest.
+
+#### Between two Macs
+
+RW8's one real check, for the owner to approve: [the proposal](../../../docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md).
+`scripts/rw-two-macs.sh` alone says what it would do and checks both Macs. `scripts/rw-two-macs-rehearse.sh`
+plays both on one hosted Mac, for the harness alone. The slot is the one-Mac one with B's daemon
+and producer on the other Mac ([rig](../../../e2e/support/rw/two-macs.ts), [its host](two-macs-host.ts)) and routes that
+add nothing. It makes two to four attempts of a cell and gives no percentile, so its records are its own and join no
+collection. An attempt has 8 minutes and none starts with less left; the run exits 4 when that left any out.
 
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
 with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh

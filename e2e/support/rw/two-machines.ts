@@ -1,0 +1,269 @@
+// RW8's stage: the app (A), a machine without an app (B) with sessions of both kinds, a second device of the same person
+// (C), and a machine enrolled and never heard from. Terminal sessions come from the real sminos daemon and bridge with a
+// stand-in for the terminal; app sessions from the real engine host with a stand-in engine. A reaches B through the
+// shaped pipe alone, so a cut is the network's. What B's sessions hold is read from B's own files.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { expect, type Page } from '@playwright/test';
+import { appTrace } from '../../../test/support/rw/app';
+import { prepareApp } from '../../../test/support/rw/app-host';
+import { record } from '../../../test/support/rw/observation';
+import { NativeRoute } from '../../../test/support/rw/route';
+import type { Producer } from '../../../test/support/rw/x2';
+import { launchMaws, type MawsLaunch } from '../launch';
+import { linkOf } from '../remote-latency-page';
+import { startRemoteScene, type RemoteScene } from '../remote-scene';
+import { showView } from '../sidebar';
+import { create, sessionRow, state } from './app-session';
+import { enrollSilent, silentName } from './machine-silent';
+import type { Native } from './native';
+import { scratchHome, type sources } from './source';
+import { target } from './terminal';
+
+export type Lane = 'app' | 'terminal';
+export interface Session { lane: Lane; id: string; engine: string; address: string; ordinal: number; size: number }
+export interface Setting {
+  name: string;
+  path: 'macos/direct/quick' | 'macos/relay/quick' | 'macos/direct/impaired' | 'macos/relay/impaired';
+  oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
+  load?: number; // this many busy processes beside everything
+}
+
+const APP_FILE = (scratch: string, engine: string, name: string) => join(scratch, `${engine}.${name}`);
+
+export class TwoMachines {
+  scene!: RemoteScene;
+  producer!: Producer;
+  route!: NativeRoute;
+  a!: MawsLaunch;
+  #second: MawsLaunch | null = null;
+  readonly #ended: MawsLaunch[] = [];
+  readonly #hogs: ChildProcess[] = [];
+  readonly #clientHome: string;
+  readonly #apps: string[] = [];
+  readonly silentName = silentName;
+
+  private constructor(readonly scratch: string, readonly setting: Setting, private readonly input: ReturnType<typeof sources>) {
+    this.#clientHome = join(scratch, 'client');
+  }
+
+  static async start(scratch: string, setting: Setting, input: ReturnType<typeof sources>): Promise<TwoMachines> {
+    const made = new TwoMachines(scratch, setting, input);
+    try {
+      await made.#start();
+      return made;
+    } catch (error) {
+      await made.stop().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async #start(): Promise<void> {
+    const { scratch, setting, input } = this;
+    if (setting.oldMachine && !input.oldRoot) throw new Error('name the older build: RW_OLD_ROOT and RW_OLD_PIN');
+    for (const name of ['p', 'second']) mkdirSync(join(scratch, name));
+    this.route = new NativeRoute(setting.path);
+    this.scene = await startRemoteScene({
+      scratch: join(scratch, 'scene'), aUserData: join(scratch, 'p'), secondUserData: join(scratch, 'second'),
+      route: this.route, silent: enrollSilent, attach: input.attach,
+      b: { root: '/tmp', buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env } },
+    });
+    this.route.bindTarget(this.scene.b.ref);
+    if (!this.scene.producer) throw new Error('no terminal producer');
+    this.producer = this.scene.producer;
+    writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
+    // B stops no idle session: there is no sminos command here to tell of it, so the session would leave B's listings. As
+    // B's own setting, since a restarted MAWS starts from that
+    await this.scene.b.request('machineSettings.set', { patch: { supervisor: { idleExitMinutes: null } } });
+    await this.scene.b.request('host.configure', { idleExitMs: null });
+    for (let i = 0; i < (setting.load ?? 0); i += 1) this.#hogs.push(spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }));
+  }
+
+  get b() { return this.scene.b; }
+  get page(): Page { return this.a.page; }
+
+  /** What the older helpers of this directory take for a scene. */
+  get native(): Native {
+    const app = () => this.a;
+    return {
+      cell: { scene: { id: 'B/send' } }, ordinal: 0, barrier: '', scratch: this.scratch, cwd: this.producer.cwd, project: this.producer.project,
+      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, get app() { return app(); },
+    } as unknown as Native;
+  }
+
+  async launch(which: 'first' | 'second' = 'first', hostReady = true): Promise<MawsLaunch> {
+    const second = which === 'second';
+    const launch = await launchMaws({
+      root: this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
+      requireFirst: join(__dirname, '../../../test/support/rw/watch-main.cjs'),
+      env: {
+        ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
+        MAWS_MACHINE_NAME: second ? 'C' : 'A',
+      },
+    });
+    launch.page.setDefaultTimeout(60_000);
+    this.#ended.push(launch);
+    if (second) this.#second = launch;
+    else this.a = launch;
+    return launch;
+  }
+  async second(): Promise<MawsLaunch> {
+    if (this.#second === null) {
+      await this.launch('second');
+      await this.linkUp(this.#second!);
+    }
+    return this.#second!;
+  }
+  /** The window closed as a person closes the app, or the process killed. */
+  async endApp(how: 'quit' | 'kill'): Promise<void> {
+    const { app } = this.a;
+    if (how === 'quit') return app.close();
+    const child = app.process();
+    const gone = new Promise<void>((done) => child.once('exit', () => done()));
+    child.kill('SIGKILL');
+    await gone;
+  }
+  async linkUp(launch = this.a, ms = 60_000): Promise<void> {
+    await expect.poll(async () => (await linkOf(launch.page, this.scene.b.ref))?.state ?? null, { timeout: ms, message: 'the link to B is up' }).toBe('up');
+  }
+
+  // ---- sessions ---------------------------------------------------------------------------------------------------
+
+  /** An app session of B's with `times` × 32 rows of work, at rest and listed. */
+  async appSession(ordinal: number, times = 1): Promise<Session> {
+    const made = await create(this.native, 32, ordinal);
+    const s: Session = { lane: 'app', id: made.id, engine: made.engine, address: made.address, ordinal, size: 32 * times };
+    for (let i = 1; i < times; i += 1) await this.onB(s, `rw seed ${ordinal} 32 ${i * 32}`);
+    this.#apps.push(s.id);
+    return s;
+  }
+  /** A terminal session of B's, listed. Its stand-in takes one text, `words(session)`. */
+  async terminal(ordinal: number): Promise<Session> {
+    const t = await this.producer.terminal(ordinal, 'small');
+    const s = await target(this.native, t, 32);
+    return { lane: 'terminal', id: s.id, engine: s.engine, address: s.address, ordinal, size: 32 };
+  }
+  /** What a person can write to it. An app session takes any words; a terminal's stand-in only its own. */
+  words(s: Session, text: string): string {
+    return s.lane === 'terminal' ? record(s.ordinal, 0).trim() : text;
+  }
+  lastRow(s: Session): string { return record(s.ordinal, s.size - 1).trim(); }
+
+  /** A turn on B that nobody on A asked for, over. */
+  async onB(s: Session, text: string): Promise<void> {
+    await this.atRest(s);
+    const had = this.entered(s, text);
+    const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: text });
+    // on a slow machine the engine can still be at the turn before: then it takes this one next
+    if (sent.disposition === 'queued') await expect.poll(() => this.entered(s, text), { timeout: 60_000, message: 'B took its own turn' }).toBeGreaterThan(had);
+    else if (sent.disposition !== 'sent') throw new Error(`B did not take its own turn: ${sent.disposition}`);
+    await this.atRest(s);
+  }
+  async atRest(s: Session): Promise<void> {
+    if (s.lane === 'terminal') return;
+    await expect.poll(async () => { const now = await state(this.native, s); return now.process === 'ready' && now.turn === null; }, { timeout: 60_000, message: 'B’s turn is over' }).toBe(true);
+  }
+  /** After a step that broke: no turn of B's app sessions left running or asking, which every later step would meet. */
+  async clear(): Promise<void> {
+    for (const id of this.#apps) {
+      if ((await state(this.native, { id })).turn !== null) await this.b.request('session.interrupt', { appSessionId: id, cancelEngineQueued: true });
+    }
+  }
+  /** The engine answers these words as ones it was waiting for. */
+  expects(s: Session, text: string): void {
+    if (s.lane === 'terminal') return;
+    const file = APP_FILE(this.scratch, s.engine, 'armed');
+    writeFileSync(`${file}.new`, JSON.stringify({ barrier: 'rw8', expected: text }));
+    renameSync(`${file}.new`, file);
+  }
+  /** Work that runs until it is stopped, begun on B. */
+  async work(s: Session): Promise<void> {
+    if (s.lane === 'terminal') return this.producer.stream(s.engine);
+    await this.atRest(s);
+    const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: 'rw work 1' });
+    if (sent.disposition !== 'sent') throw new Error(`B did not begin: ${sent.disposition}`);
+  }
+  /** A request for approval, raised on B. */
+  async ask(s: Session): Promise<void> {
+    if (s.lane === 'terminal') return void (await this.producer.request(s.engine));
+    await this.atRest(s);
+    const sent = await this.b.request<{ disposition: string }>('session.send', { appSessionId: s.id, content: `rw ask ${s.ordinal}` });
+    if (sent.disposition !== 'sent') throw new Error(`B did not ask: ${sent.disposition}`);
+  }
+
+  // ---- what B's own files and services say ------------------------------------------------------------------------
+
+  #transcript(s: Session): string {
+    const projects = join(this.b.claudeConfigDir, 'projects');
+    for (const slug of existsSync(projects) ? readdirSync(projects) : []) {
+      const file = join(projects, slug, `${s.engine}.jsonl`);
+      if (existsSync(file)) return readFileSync(file, 'utf8');
+    }
+    return '';
+  }
+  /** How often these words stand in B's conversation as a person's. */
+  entered(s: Session, text: string): number {
+    return this.#transcript(s).split('\n').slice(0, -1).map((line) => JSON.parse(line) as { type: string; message?: { content?: unknown } })
+      .filter((row) => row.type === 'user' && typeof row.message?.content === 'string' && row.message.content.trim() === text.trim()).length;
+  }
+  /** Interrupts and answers that reached the engine of an app session since it began. */
+  reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
+    return appTrace(this.scratch, s.engine).filter((event) => event.kind === kind).length;
+  }
+  async #terminalOnB(s: Session): Promise<{ turn: { running: boolean }; pending: unknown[]; settled: { outcome: string }[] }> {
+    const { sessions } = await this.b.request<{ sessions: { appId: string; engineSessionId: string | null }[] }>('session.list', {});
+    const id = sessions.find((held) => held.engineSessionId === s.engine)?.appId;
+    if (id === undefined) throw new Error('B holds no record of its terminal session');
+    return this.b.request('laneA.state', { appSessionId: id });
+  }
+  async running(s: Session): Promise<boolean> {
+    return s.lane === 'terminal' ? (await this.#terminalOnB(s)).turn.running : (await state(this.native, s)).turn !== null;
+  }
+  async waits(s: Session): Promise<number> {
+    if (s.lane === 'terminal') return (await this.#terminalOnB(s)).pending.length;
+    return (await this.b.request<{ appSessionId: string; state: string }[]>('attention.list')).filter((item) => item.appSessionId === s.id && item.state === 'pending').length;
+  }
+
+  /** What this machine's and B's programs wrote of the run, all of it synthetic, for whoever looks into a step. */
+  keepLogs(dir: string): void {
+    const kept: [string, string][] = [['a-main.log', join(this.scratch, 'p', 'logs', 'main.log')], ['b-host.log', join(this.b.userData, 'supervisor', 'host.log')], ['b-listings.json', join(this.b.userData, 'mawsd', 'endpoint', 'listings.json')]];
+    for (const name of readdirSync(this.scratch)) if (name.endsWith('.trace')) kept.push([`b-engine-${name}`, join(this.scratch, name)]);
+    for (const [name, from] of kept) if (existsSync(from)) copyFileSync(from, join(dir, name));
+    writeFileSync(join(dir, 'b-mawsd.log'), this.b.log());
+  }
+
+  // ---- A's window ---------------------------------------------------------------------------------------------------
+
+  /** The session's row, found as a person finds it: by the sidebar's search. */
+  row(s: Session, page = this.page) { return sessionRow(this.native, s, s.lane === 'app' ? 'B' : 'A', page); }
+  /** The search put away and the first view back, as the sidebar stands while a person works. */
+  async tidy(page = this.page): Promise<void> {
+    await showView(page, 'Attention');
+    await this.rest(page);
+  }
+  /** The pointer off the lists, which hold still under it. */
+  async rest(page = this.page): Promise<void> { await page.mouse.move(700, 20); }
+  /** Whether A's window ever put this session on screen: its layout keeps the last 64 shown. A reader opened without that is
+   * not seen here. */
+  async openInA(s: Session): Promise<boolean> {
+    const known = await this.page.evaluate(async () => {
+      const spaces = await window.maws.invoke('layout.get', { key: 'spaces' });
+      if (!spaces.ok || spaces.value.value === null) throw new Error('A does not say which sessions it has shown');
+      return JSON.stringify(spaces.value.value);
+    });
+    return known.includes(s.address);
+  }
+
+  async stop(): Promise<void> {
+    const errors: unknown[] = [];
+    const steps: (() => Promise<unknown> | void)[] = [
+      () => { for (const hog of this.#hogs) hog.kill('SIGKILL'); },
+      ...this.#ended.reverse().map((launch) => () => launch.cleanup()),
+      () => this.scene?.stop(),
+      () => rmSync(this.#clientHome, { recursive: true, force: true }),
+    ];
+    for (const step of steps) try { await step(); } catch (error) { errors.push(error); }
+    if (errors.length > 0) throw new AggregateError(errors, 'the stage did not come down cleanly');
+  }
+}

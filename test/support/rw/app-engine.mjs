@@ -143,7 +143,9 @@ function finish(text, interrupted = false) {
   if (stopCallback) write({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'hook_callback', callback_id: stopCallback,
     input: { hook_event_name: 'Stop', session_id: session, stop_hook_active: false, last_assistant_message: text, background_tasks: [], session_crons: [] } } });
   if (interrupted) {
-    write(emit(197));
+    const row = emit(197);
+    persist(row);
+    write(row);
     write(emit(198));
   } else {
     write({ ...emit(232), result: text });
@@ -195,6 +197,7 @@ function ask(ordinal,since) {
   const use = emit(47, 'permission-roundtrip');
   use.message.id = message;
   Object.assign(use.message.content[0], { id: tool, input });
+  persist(use); // as the engine: a call, its result and an interruption are rows of the conversation
   write(use);
   const prompt = get(49, 'permission-roundtrip');
   prompt.request_id = request;
@@ -254,7 +257,11 @@ function command(frame) {
     if (instruction === 'work') {
       delta('RW working');
       let next = 0;
-      work = setInterval(() => delta(streamText(0, next++)), 10);
+      // `rw work 1` writes prose at an answer's own pace. The other's digits make one unbroken paragraph, which the window
+      // reads anew at each piece: past 20 KB that alone keeps a busy Mac's window from everything else
+      const words = ['the ', 'work ', 'goes ', 'on, ', 'and ', 'each ', 'part ', 'is ', 'read ', 'as ', 'it ', 'comes. '];
+      const piece = ordinal === 1 ? (i) => (i % 80 === 79 ? '\n\n' : words[i % words.length]) : (i) => streamText(0, i);
+      work = setInterval(() => delta(piece(next++)), 10);
     } else {
       pendingStream = { number: ordinal, barriers: armed().markers };
       stream();
@@ -299,6 +306,7 @@ function input(frame) {
     trace('admit', { barrier });
     const result = emit(53, 'permission-roundtrip');
     Object.assign(result.message.content[0], { tool_use_id: tool, content: 'RW allowed' });
+    persist(result);
     write(result);
     trace('settled', { barrier });
     textBlock('RW settled');

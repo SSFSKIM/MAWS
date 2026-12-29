@@ -47,15 +47,16 @@ const answers = (port: number) =>
 
 /**
  * Starts the runner on a free port pair and waits (60 s at most) until the hub answers through its stand-in. `heartbeatMs`
- * is the machine stream's (the runner's own default, 2 s, unless given; the deployed hub's is 15 s).
+ * is the machine stream's (the runner's own default, 2 s, unless given; the deployed hub's is 15 s). `port` is the one
+ * to take, with the next, when a machine elsewhere reaches this hub by the same loopback URL through a tunnel.
  */
-export async function startLocalHub(options: { heartbeatMs?: number } = {}): Promise<LocalHub> {
+export async function startLocalHub(options: { heartbeatMs?: number; port?: number } = {}): Promise<LocalHub> {
   const state = fs.mkdtempSync(join(tmpdir(), 'endpoint-hub-'));
   let child: ChildProcess | null = null;
   let url = '';
   let output = '';
   for (let attempt = 0; attempt < 5 && child === null; attempt++) {
-    const port = 20_000 + 2 * Math.floor(Math.random() * 15_000);
+    const port = options.port ?? 20_000 + 2 * Math.floor(Math.random() * 15_000);
     if ((await answers(port)) || (await answers(port + 1))) continue;
     const started = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', RUNNER, '--port', String(port), '--state', state, ...(options.heartbeatMs === undefined ? [] : ['--heartbeat-ms', String(options.heartbeatMs)])], {
       stdio: ['ignore', 'pipe', 'pipe'],

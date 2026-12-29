@@ -33,7 +33,7 @@ export interface Native {
   depth?(op:DepthRequest): Promise<DepthReply>;
   defer?(step:()=>Promise<unknown>):void;
   saySide?():Promise<void>; // a B switch's reader, which the page is asked for once its action is over
-  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;wire?:{audit:number;drain:number;allPipes:number};automaticWake?:boolean;reader?:'attached'|'detached';entered?:number}):void;
+  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;wire?:{audit:number;drain:number;allPipes:number};automaticWake?:boolean;reader?:'attached'|'detached';entered?:number;refused?:string}):void;
   localScene?: RemoteScene;
   localHost?: ProfileDaemon;
   host: Pick<ProfileDaemon,'request' | 'claudeConfigDir'>;
