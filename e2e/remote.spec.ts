@@ -2396,7 +2396,7 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
       });
 
       await test.step('and another folder', async () => {
-        mkdirSync(join(root, 'next', basename(folder)), { recursive: true });
+        mkdirSync(join(root, 'next', 'app'), { recursive: true });
         renameSync(repo, join(root, 'was-studio'));
         renameSync(join(root, 'next'), repo); // at once, so nobody finds nothing there
         await quoting(expect(scm.getByText('Another folder is here now')).toBeVisible({ timeout: 90_000 }), said);
