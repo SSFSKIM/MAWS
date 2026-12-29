@@ -1463,6 +1463,21 @@ describe('M3: the signer composed over the session', () => {
     expect(signing.prompts).toHaveLength(1);
   });
 
+  // Board ticket 1331: the head a Mac held while away may be weeks old though the org was signed again since.
+  it('a Mac that does not sign warns by the head\'s age only once it has read the hub\'s, and not after the feed closes', async () => {
+    const { session } = await signedIn({ timing: { WEEKLY_DUE_DAYS: 0, HEAD_WARN_DAYS: 0 } });
+    await until(() => registered(session).signer !== null, 'the signer part');
+    const feed = fakeFeed();
+    session.attach(feed.hooks);
+    expect(signerOf(session).warning).toBeNull();
+    feed.open();
+    expect(signerOf(session).warning).toBeNull();
+    await until(() => signerOf(session).warning !== null, 'the warning');
+    expect(signerOf(session).warning).toMatchObject({ why: 'elsewhere' });
+    feed.close();
+    expect(signerOf(session).warning).toBeNull();
+  });
+
   it('a post Access answers ends the hub sign-in and leaves the state pending; signed in again, the feed\'s open settles it with the same bytes', async () => {
     const { session, feed } = await signingRoot({ timing: { WEEKLY_DUE_DAYS: 0 } });
     expect(signerOf(session).warning).toBeNull();

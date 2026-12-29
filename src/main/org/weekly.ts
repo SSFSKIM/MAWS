@@ -20,7 +20,7 @@
 // - Warning (board ticket 1331): what stands between a head past WEEKLY_DUE_DAYS and its renewal when no Touch ID will
 //   settle it: the signing Mac's hub sign-in ended, a signed state still unsent an hour after a check saw it, or, whatever
 //   the cause, HEAD_WARN_DAYS gone by. The sidebar draws it, and it takes the due notification's place. A Mac that
-//   doesn't sign warns by age alone, and only while it follows the hub: the head it holds is otherwise no news.
+//   doesn't sign warns by age alone, and only once it has read the hub's head: the one it holds is otherwise no news.
 //
 // Both dates live in signing.json, written through the one signing store, so neither replaces the pending slot or a
 // delivery's acknowledgement with an older snapshot. Electron-free: focus, the focused window and `notify` are injected.
@@ -50,8 +50,9 @@ export interface Weekly {
 
 export type WeeklyDeps = {
   signer: Pick<OrgSigner, 'isRoot' | 'maySign' | 'pending' | 'sign' | 'onChanged'>;
-  /** This Mac's hub sign-in: `ended` (expired, or signed out: only signing in again brings it back), `away` (the hub not reached, or refusing the member), else `live`. */
-  hub(): 'live' | 'away' | 'ended';
+  /** The hub to this Mac: `ended`, its sign-in is over (expired, or signed out) until the person signs in again;
+   * `following`, the held head is the one the hub serves now; `away`, anything between (not reached, or refusing). */
+  hub(): 'following' | 'away' | 'ended';
   /** The held head, or null while none is held. */
   head: () => SignedOrgState | null;
   store: SigningStore;
@@ -95,10 +96,10 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
     const said = (why: OrgHeadWarning['why']): OrgHeadWarning => ({ why, stops: new Date(Date.parse(head.state.issued) + ORG_HEAD_BACKSTOP_DAYS * DAY_MS).toISOString() });
     const old = age >= timing.HEAD_WARN_DAYS * DAY_MS;
     const hub = deps.hub();
-    if (!deps.signer.isRoot()) return old && hub === 'live' ? said('elsewhere') : null;
+    if (!deps.signer.isRoot()) return old && hub === 'following' ? said('elsewhere') : null;
     if (hub === 'ended') return said('sign-in');
     const slot = deps.signer.pending();
-    if (slot !== null && slot.hash === stuck && hub === 'live') return said('unsent');
+    if (slot !== null && slot.hash === stuck) return said('unsent');
     return old ? said('unsigned') : null;
   }
 
@@ -146,11 +147,12 @@ export function startWeekly(deps: WeeklyDeps): Weekly {
 
   /** The signer's gate, right before Touch ID: a window still in front, and `lastAsked` written while it is. */
   async function gate(): Promise<boolean> {
-    if (closed || !deps.focused() || !deps.signer.maySign()) return false;
+    // `due` again: the signer's own reads since the focus may have found the hub sign-in over.
+    if (closed || !deps.focused() || !due()) return false;
     const claimed = await claim('lastAsked');
     if (claimed === null) return false;
     // Touch ID follows synchronously, so nothing can take the focus between this check and the prompt.
-    if (!closed && deps.focused() && deps.signer.maySign()) return true;
+    if (!closed && deps.focused() && due()) return true;
     // Closed meanwhile: nothing more is written, and the day stays claimed, as after a crash.
     if (!closed) await unclaim(claimed);
     return false;

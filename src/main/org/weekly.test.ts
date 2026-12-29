@@ -15,6 +15,7 @@ import type { SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import { orgFiles, SIGNING_FILE, type OrgFiles, type SigningFile } from './files';
 import type { Edit, OrgSigner, SignOutcome } from './signer';
 import { createSigningStore, type SigningStore } from './signing-store';
+import { formatShortDate } from '@shared/app/date-format';
 import { startWeekly } from './weekly';
 
 const DAY = 86_400_000;
@@ -88,7 +89,7 @@ async function harness(options: { headAgeDays?: number; checkMs?: number } = {})
     focused: false,
     maySign: true,
     root: true,
-    hub: 'live' as 'live' | 'away' | 'ended',
+    hub: 'following' as 'following' | 'away' | 'ended',
     pending: null as ReturnType<OrgSigner['pending']>,
     answer: { ok: false, reason: 'cancelled' } as SignOutcome,
     /** Runs while the person is asked, before the answer. */
@@ -321,17 +322,27 @@ describe('the warning', () => {
     expect(h.weekly.warning()).toEqual({ why: 'sign-in', stops: STOPS });
     expect(h.weekly.due()).toBe(false);
     await until(() => h.notes.length === 1, 'the notification');
-    expect(h.notes[0].text).toBe('Your org sign-in expired. Remote requests stop on Nov 18.');
+    expect(h.notes[0].text).toBe(`Your org sign-in expired. Remote requests stop on ${formatShortDate(Date.parse(STOPS), START)}.`);
     h.t.focused = true;
     h.focus();
     await settle();
     expect(h.asked).toEqual([]);
 
     // Signed in again: the weekly asking goes on by itself, and nothing more is said.
-    h.t.hub = 'live';
+    h.t.hub = 'following';
     expect(h.weekly.warning()).toBeNull();
     h.focus();
     await until(() => h.asked.length === 1, 'the ask');
+  });
+
+  it('a sign-in found over by the signer\'s own reads asks for no fingerprint, and the day stays unspent', async () => {
+    const h = await harness({ headAgeDays: 9 });
+    h.t.focused = true;
+    h.t.before = async () => void (h.t.hub = 'ended');
+    h.focus();
+    await until(() => h.t.ended === 1, 'the ask to end');
+    expect(h.asked).toEqual([]);
+    expect(h.disk()?.lastAsked ?? null).toBeNull();
   });
 
   it('a signed state on its way is not reported; one two checks found is', async () => {
@@ -339,6 +350,7 @@ describe('the warning', () => {
     h.t.focused = true;
     h.t.pending = waiting;
     expect(h.weekly.warning()).toBeNull();
+    h.t.hub = 'away'; // the hub refusing this member, or not reached: the state is as unsent
     await until(() => h.weekly.warning() !== null, 'the warning');
     expect(h.weekly.warning()).toEqual({ why: 'unsent', stops: STOPS });
     h.t.pending = null;
@@ -349,14 +361,14 @@ describe('the warning', () => {
     const h = await harness({ headAgeDays: 6 });
     h.t.hub = 'ended';
     expect(h.weekly.warning()).toBeNull();
-    h.t.hub = 'live';
+    h.t.hub = 'following';
     h.head.issued = iso(START - 20 * DAY);
     expect(h.weekly.warning()).toBeNull();
     h.head.issued = iso(START - 21 * DAY);
     expect(h.weekly.warning()?.why).toBe('unsigned');
     h.t.root = false;
     expect(h.weekly.warning()?.why).toBe('elsewhere');
-    h.t.hub = 'ended'; // the head it holds is no longer the org's news
+    h.t.hub = 'away'; // the head it holds may no longer be the org's
     expect(h.weekly.warning()).toBeNull();
   });
 });
