@@ -12,7 +12,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import type { TrustState } from '@shared/sessions/trust';
+import { sayFolder } from '../ipc/place';
 import { closeDialog, useDialogs } from './dialogs';
+import { checkToStart, sayNoTools } from './chosen-folder';
 import { useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { discardChat } from '../keymap/actions-runtime'; // RW9 F2
 import { BEFORE_CHAT } from './folder-words';
@@ -120,10 +122,16 @@ function AddSetup({ request }: { request: Extract<SetupRequest, { kind: 'add' }>
   const add = async (accepted: boolean) => {
     setBusy(true);
     setError(null);
+    // the folder may be another since the sheet opened, and that one is nobody's to add
+    const check = await checkToStart(tab, target);
+    if (!showing(request)) return;
+    if (check === 'changed') return closeDialog();
+    if (!check.ok) return (setBusy(false), setError(check.words));
     const added = await registerFolder(machine, name, checkout!);
     if (!showing(request)) return;
     setBusy(false);
     if (!added.ok) return setError(added.words);
+    if (added.checkout !== checkout) return setError(BEFORE_CHAT.filedElsewhere(name, added.checkout)); // the start would go there and not to the folder
     useRemoteSpawn.getState().choose(tab, { ...target, checkout: added.checkout, label: added.label, ...(accepted && { trust: 'accepted' as const }) });
     closeDialog();
     request.then();
@@ -214,6 +222,8 @@ function FolderSetup({ request }: { request: FolderRequest }) {
       }
       moveFiles(request.tab, folder!.path);
       useRemoteSpawn.getState().choose(request.tab, opening.target);
+      sayFolder(request.tab, opening.target, null); // what was said of a folder at that path before
+      if (!opening.tools) return sayNoTools(request.tab, opening.target, true);
       return showFiles(request.tab);
     }
     setStep({ kind: 'busy', words: SETUP_WORDS.checking(name), quiet: true });

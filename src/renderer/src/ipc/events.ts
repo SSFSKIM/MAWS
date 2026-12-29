@@ -48,8 +48,6 @@ import { ipc } from './client';
 import { askUntilAnswered } from './until-answered';
 import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
-import { placeWords } from '../sessions/folder-words'; // RW9 F2
-import { placeStateOf } from '../sessions/place-state';
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
@@ -663,11 +661,6 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
         if (!failed(appSessionId)) return;
         useFiles.getState().placeMoved(appSessionId);
         useViewer.getState().placeMoved(appSessionId);
-      },
-      // as of a session whose machine left (../lane-b/access-forget.ts): an unsaved edit stays the person's
-      left(appSessionId) {
-        useFiles.getState().forget((id) => id === appSessionId);
-        useViewer.getState().forget((id) => id === appSessionId, placeWords(placeStateOf(appSessionId)!).words);
       },
     }),
   ];

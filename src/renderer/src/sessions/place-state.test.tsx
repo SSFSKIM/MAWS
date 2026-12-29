@@ -126,7 +126,6 @@ describe('a folder on another machine, before the chat starts', () => {
   });
 
   it.each<[NoFolder, Partial<SpawnTarget>, Partial<MachineState>, string, boolean]>([
-    ['choose', { checkout: null }, {}, '', false],
     ['home', { checkout: HOME_CHECKOUT }, {}, 'studio’s home folder', false],
     ['older', {}, { capabilities: [] }, 'Update MAWS on studio to work in this folder before the chat starts', false], // it starts there as before
   ])('%s: a chat can start there', (what, target, over, words, held) => {
@@ -134,6 +133,14 @@ describe('a folder on another machine, before the chat starts', () => {
     roster(machine(over));
     expect(placeStateOf(CHAT)).toMatchObject({ is: 'no', what });
     expect(said()).toEqual([words, null, held]);
+  });
+
+  it('a machine alone: asks for a folder there, where its MAWS opens one', () => {
+    choose({ machine: OTHER_MACHINE, name: 'studio', checkout: null, key: null }); // also what a member's change leaves of a chat that had a folder there
+    roster(machine());
+    expect(said()).toEqual(['No folder on studio yet', 'Open folder… (choose)', false]);
+    roster(machine({ capabilities: [] }));
+    expect(said()).toEqual(['No folder on studio yet', null, false]);
   });
 
   it('the line is there from the first moment, and says what the state says', () => {

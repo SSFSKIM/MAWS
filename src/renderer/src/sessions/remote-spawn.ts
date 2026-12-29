@@ -36,7 +36,7 @@ import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
-import { dropTarget, resetSpawnTargets, restoreHeldAttempts, samePlace, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
+import { dropTarget, resetSpawnTargets, restoreHeldAttempts, sameFolder, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
 import { useSetup } from './store';
 
 export { chooseSpawnTarget, restoreHeldAttempts, spawnTargetOf, useRemoteSpawn, useSpawnTarget };
@@ -189,7 +189,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   if (checkout === null) return { started: false, words: SPAWN_WORDS.noPlace(target.name), again: null }; // 2026-11-06
   const home = checkout === HOME_CHECKOUT;
   const held = unconfirmed.get(from);
-  const asked = held !== null && held.left !== true && samePlace(held.target, target) ? held : null;
+  const asked = held !== null && held.left !== true && sameFolder(held.target, target) ? held : null;
   // a check on the start the machine took, under its attempt key; "Start a new session", or an attempt the person left
   // for another place: the next key, a new start
   const attempt = request.fresh === true || held?.left === true ? (held?.attempt ?? 0) + 1 : (asked?.attempt ?? 0);

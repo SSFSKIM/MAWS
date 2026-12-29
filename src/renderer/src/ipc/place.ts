@@ -194,6 +194,11 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
   }
   const { machine, folder } = place;
   const { binding } = folder;
+  const against = folderStandingOf(appSessionId);
+  if (against?.at === 'refused' && against.reason === 'out-of-reach') {
+    const none = () => Promise.resolve(refusal('out-of-reach')); // a folder whose files its machine said it doesn't give
+    return { place, list: none, read: none, watch: none, unwatch: none };
+  }
   const target = elsewhereFor(appSessionId)!;
   // a refusal of the folder is the folder's and not this file's: every tool of the chat hears of it
   const heard = <T extends { status: string }>(answer: T | { status: 'refused'; reason: string; path?: string }): answer is T => {

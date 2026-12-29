@@ -465,6 +465,22 @@ describe('a space that becomes another session’s', () => {
     const here = sound(handedOver(state, A, C));
     expect(inSide(here, C)).toEqual(['s1', 'l1']);
   });
+
+  // RW9 F1: the chat was set to that machine before it started, and had its files open
+  it('a file of the session’s own machine is the session’s from now on', () => {
+    const there = (path: string, session: AppSessionId): TabRef => ({ ...file(path, session), id: `file:${OTHER_MACHINE}:${path}`, machine: OTHER_MACHINE } as TabRef);
+    const tabs = placed(placed(draft(), A, there('/r/m.ts', A), MAIN), A, file('/r/here.ts', A), SIDE);
+    const state = { ...tabs, panelParams: { s1: { file: '/r/a.ts', line: 4, machine: OTHER_MACHINE }, l1: { file: '/r/b.ts', line: null } } };
+    const next = sound(handedOver(state, A, R));
+    expect(inSide(next, R)).toContain('s1');
+    expect(next.panelParams.s1).toEqual({ file: '/r/a.ts', line: 4 });
+    expect(heldTabs(next).filter(({ tab }) => tab.kind === 'file').map(({ tab }) => tab)).toEqual(expect.arrayContaining([expect.objectContaining(there('/r/m.ts', R)), file('/r/here.ts', A), file('/r/b.ts', A)]));
+    expect(heldTabs(next).filter(({ tab }) => tab.kind === 'file')).toHaveLength(3);
+    // and one closed before the chat left this Mac is opened again as this Mac's
+    const closed = { tab: { id: 'c1', kind: 'tool', toolId: 'files', pinned: false }, params: { file: '/r/c.ts', line: null } } as unknown as Held['main']['closedTabs'][number];
+    const reopened = handedOver({ ...state, main: { ...state.main, closedTabs: [closed] } }, A, R);
+    expect(reopened.main.closedTabs.map((entry) => entry.params)).toEqual([{ file: '/r/c.ts', line: null, machine: M }]);
+  });
 });
 
 describe('a session removed', () => {

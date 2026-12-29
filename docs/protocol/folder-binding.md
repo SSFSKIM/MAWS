@@ -26,7 +26,7 @@ The app asks B, over the link it holds to B:
 { "status": "listed", "root": "/Users/alice/studio", "path": "/Users/alice/studio",
   "entries": [ { "name": "a.txt", "path": "/Users/alice/studio/a.txt", "kind": "file", "size": 6, "mtimeMs": 1798569645859.2854, "target": null } ],
   "truncated": false,
-  "ignoredUnknown": true }                                // Git wasn't asked: no entry is said to be ignored or not
+  "ignoredUnknown": true }                                // Git wasn't asked: no entry is said to be ignored or not. Absent once it is
 
 // folder.read
 { "binding": "f1.…", "path": "/Users/alice/studio/a.txt", "hash": true }

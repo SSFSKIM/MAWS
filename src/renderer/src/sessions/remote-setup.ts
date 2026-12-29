@@ -321,15 +321,15 @@ export async function isProjectThere(target: SpawnTarget, client: MawsBridge = i
 }
 
 /** RW9 F1: opens a folder there for the chat (the sheet's Open); in words where the machine refuses. */
-export async function openFolderThere(machine: MachineRef, name: string, path: string, open: boolean, client: MawsBridge = ipc): Promise<{ ok: true; target: SpawnTarget } | { ok: false; words: string }> {
+export async function openFolderThere(machine: MachineRef, name: string, path: string, open: boolean, client: MawsBridge = ipc): Promise<{ ok: true; target: SpawnTarget; tools: boolean } | { ok: false; words: string }> {
   const result = await client.invoke('folder.open', { path, ...(open && { open: true as const }) }, { machine });
   if (!result.ok) return { ok: false, words: setupErrorWords(result.error, name) };
   if (result.value.status === 'refused') {
     const { title, detail } = folderNotice(reasonOf(result.value.reason), name);
     return { ok: false, words: detail === undefined ? title : `${title}. ${detail}` };
   }
-  const { path: real, id, binding, name: label } = result.value;
-  return { ok: true, target: { machine, name, checkout: real, key: null, label, folder: { path: real, id, binding } } };
+  const { path: real, id, binding, name: label, tools } = result.value;
+  return { ok: true, tools, target: { machine, name, checkout: real, key: null, label, folder: { path: real, id, binding } } };
 }
 
 /** Registers the folder as a project there (the owners' act: main steps it up); its project's directory is the checkout, its name the chip's. */

@@ -68,9 +68,11 @@ import { draftState, serializeDraft, type Serialized } from './editor/serialize'
 import { plainWaitedText } from '@shared/sessions/waited'; // RW6
 import { acquireBeforeMode, precheck, submitMessage, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
-import { placeWords } from '../sessions/folder-words'; // RW9 F2
-import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state';
+import { checkToStart } from '../sessions/chosen-folder'; // RW9 F1
+import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
+import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
+import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { startNoticeId } from '../sessions/store'; // P2-A
@@ -470,10 +472,25 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           const fresh = startAnew.current; // the person's "Start a new session"
           startAnew.current = false;
-          // RW9 F1: a folder opened there that is no project of that machine is added as one first, the person told
-          if (!(await isProjectThere(at, client))) {
-            openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: appSessionId, target: at, then: retry } });
-            return false;
+          // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
+          // project of that machine is added as one first, the person told, and this Send comes again
+          if (at.folder !== undefined && (fresh || !startIsOut(appSessionId, at))) {
+            const again = () => ((startAnew.current = fresh), retry());
+            const known = await isProjectThere(at, client);
+            const check = await checkToStart(appSessionId, at, client);
+            if (check === 'changed') return false;
+            if (!check.ok) {
+              warn(check.words, check.retry ? again : undefined);
+              return false;
+            }
+            if (!known && check.linked) {
+              warn(BEFORE_CHAT.worktree(at.name));
+              return false;
+            }
+            if (!known) {
+              openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: appSessionId, target: at, then: again } });
+              return false;
+            }
           }
           const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', fresh }, client);
           if (spawned.started && spawned.note !== undefined) toast({ level: 'info', text: spawned.note, actions: [], dismissible: true });

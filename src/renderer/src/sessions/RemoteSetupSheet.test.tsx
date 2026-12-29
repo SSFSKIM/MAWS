@@ -19,7 +19,9 @@ import { useLayout } from '../stores/layout';
 import { intent, MESSAGE, putIntent } from '../test-support/setup-intents';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
-import { resetRemoteSpawn, spawnTargetOf } from './remote-spawn';
+import { folderStandingOf } from '../ipc/place';
+import { useNotices } from '../stores/notices';
+import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from './remote-spawn';
 import { BEFORE_CHAT, folderNotice } from './folder-words';
 import { isProjectThere, SETUP_WORDS } from './remote-setup';
 import { SessionDialogs } from './SessionDialogs';
@@ -239,9 +241,10 @@ describe('a folder opened on another machine', () => {
   });
 
   it('says at Send that the folder becomes a project others can see, and adds it on that answer alone', async () => {
-    install({ 'session.trust.check': trustOf(), 'session.projects.addFolder': registered(APP) });
+    install({ 'session.trust.check': trustOf(), 'session.projects.addFolder': registered(APP), 'folder.open': opened });
     const then = vi.fn();
     const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
     act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then } }));
     const sheet = screen.getByRole('dialog', { name: BEFORE_CHAT.start('mini') });
     expect(sheet.textContent).toContain(BEFORE_CHAT.adds('mini'));
@@ -253,5 +256,42 @@ describe('a folder opened on another machine', () => {
     expect(spawnTargetOf(TAB, null)).toEqual({ ...target, label: registered(APP).project.name, trust: 'accepted' });
     expect(await isProjectThere(spawnTargetOf(TAB, null)!, fake.client)).toBe(true); // the Send that follows asks nothing more
     expect(fake.invoked('session.projects.list')).toEqual([]);
+  });
+
+  it('starts nothing where the machine files the folder under another project', async () => {
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'session.projects.addFolder': registered('/srv/main'), 'folder.open': opened });
+    const then = vi.fn();
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then } }));
+    const add = await screen.findByRole('button', { name: BEFORE_CHAT.addAndStart });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    expect((await screen.findByRole('alert')).textContent).toBe(BEFORE_CHAT.filedElsewhere('mini', '/srv/main'));
+    expect(then).not.toHaveBeenCalled();
+    expect(spawnTargetOf(TAB, null)).toEqual(target);
+  });
+
+  it('adds nothing once another folder is there', async () => {
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'folder.open': { status: 'refused', reason: 'replaced' } });
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then: vi.fn() } }));
+    const add = await screen.findByRole('button', { name: BEFORE_CHAT.addAndStart });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    expect((await screen.findByRole('alert')).textContent).toBe(folderNotice('replaced', 'mini').title);
+    expect(fake.invoked('session.projects.addFolder')).toEqual([]);
+  });
+
+  it('says a folder has no tools as it is chosen', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': { ...opened, tools: false } });
+    openSheet();
+    fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+    const { title, detail } = folderNotice('out-of-reach', 'mini');
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContain(`${title}. ${detail}`));
+    expect(folderStandingOf(TAB)).toEqual({ at: 'refused', reason: 'out-of-reach' });
   });
 });

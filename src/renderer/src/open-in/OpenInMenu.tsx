@@ -9,6 +9,7 @@ import { ContextMenu, DropdownMenu } from 'radix-ui';
 import { useEffect } from 'react';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { QuietSpinner } from '../ui/spinner';
+import { UnavailableButton } from '../ui/tip';
 import { preserveSubmenuPointer } from '@artifacts/ui/menu-pointer';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { OpenInApp, OpenInAppId } from '@shared/ipc/schema/layout';
@@ -77,9 +78,17 @@ export function OpenInSubmenu({ appSessionId, menu }: { appSessionId: AppSession
 
 const BUTTON = 'rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-muted hover:bg-bg-hover hover:text-fg disabled:text-fg-faint disabled:hover:bg-transparent';
 
-/** A file's bar: the file, at the line `line` reads when a row is chosen, to an app. */
-export function OpenInButton({ appSessionId, path, line, outside = false }: { appSessionId: AppSessionId; path: string; line: () => number | null; outside?: boolean }) {
+/** A file's bar: the file, at the line `line` reads when a row is chosen, to an app. `refused`: why this file isn't handed to one (RW9 F1). */
+export function OpenInButton({ appSessionId, path, line, outside = false, refused = null }: { appSessionId: AppSessionId; path: string; line: () => number | null; outside?: boolean; refused?: string | null }) {
   const elsewhere = useOtherMachine(appSessionId);
+  if (refused !== null)
+    return (
+      <UnavailableButton reason={refused}>
+        <button type="button" className={BUTTON}>
+          {OPEN_IN_COPY.label}
+        </button>
+      </UnavailableButton>
+    );
   if (elsewhere !== null) {
     return <button type="button" disabled data-open-in-elsewhere className={BUTTON}>{OPEN_IN_COPY.elsewhere(elsewhere)}</button>;
   }

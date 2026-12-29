@@ -30,7 +30,7 @@ let there: { is: 'one' | 'two' | null; refuse: string | null };
 let main: ReturnType<typeof installFakeMain>;
 const asked = () => main.callsOf('folder.open');
 const offs: (() => void)[] = [];
-const hooks = { returned: vi.fn(), left: vi.fn() };
+const hooks = { returned: vi.fn() };
 
 beforeEach(() => {
   resetShellStores();
@@ -47,7 +47,6 @@ beforeEach(() => {
   });
   useMachines.setState({ machines: new Map(), roster: 'unread', left: new Map() });
   hooks.returned.mockClear();
-  hooks.left.mockClear();
 });
 afterEach(() => {
   offs.splice(0).forEach((off) => off());
@@ -163,7 +162,7 @@ describe('a folder that wasn’t there', () => {
 });
 
 describe('a machine that left', () => {
-  it('is told once, and another one of its name is asked for nothing', async () => {
+  it('is asked for nothing any more, nor is another one of its name', async () => {
     choose(OPENED);
     roster(machine());
     start();
@@ -172,16 +171,7 @@ describe('a machine that left', () => {
     roster(machine({ ref: 'mch_a_new_studio_0001' as MachineRef }));
     roster(machine({ ref: 'mch_a_new_studio_0001' as MachineRef, generation: 2 }));
     await settle();
-    expect(hooks.left).toHaveBeenCalledExactlyOnceWith(CHAT);
     expect(asked()).toEqual([]);
-  });
-
-  it('is told of one that removed this Mac', async () => {
-    choose(OPENED);
-    roster(machine());
-    start();
-    roster(machine({ state: 'down', refusal: 'removed' }));
-    expect(hooks.left).toHaveBeenCalledExactlyOnceWith(CHAT);
   });
 });
 

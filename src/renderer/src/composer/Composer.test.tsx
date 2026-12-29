@@ -37,6 +37,9 @@ import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
 import { readerRowsOf, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
+import { folderStandingOf } from '../ipc/place'; // RW9 F1
+import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
+import { unconfirmed } from '../sessions/spawn-target';
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
 import { resetPrestarts } from '../sessions/prestart'; // ticket 851, M3
 import { resetTypingResume } from '../sessions/typing-resume'; // board 951
@@ -1109,22 +1112,84 @@ describe('a New chat tab started on another machine', () => {
   });
 
   // RW9 F1: a folder opened there that is no project of that machine: the person is told what starting adds before it starts
-  it('asks before it starts in an opened folder that is no project there, and starts in one that is', async () => {
+  const target = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null, label: 'site', folder: { path: '/srv/site', id: 'i', binding: 'f1.x' } };
+  const standing = (over: object = {}) => ({ status: 'open', binding: 'f1.x', id: 'i', path: '/srv/site', name: 'site', repository: null, tools: true, ...over });
+  const answerFolder = async (answer: object) => {
+    await waitFor(() => expect(fake.pending('folder.open')).toBe(1));
+    await act(() => fake.reply('folder.open', answer));
+  };
+  const answerProjects = async (projects: object[]) => {
+    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
+    await act(() => fake.reply('session.projects.list', { projects, revision: 1 }));
+  };
+  const said = () => useNotices.getState().notices.map((n) => n.text);
+  const notStarting = () => waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
+
+  it('sends nothing once the opened folder is another, though it is a project there, and keeps the text', async () => {
     stubIntent({}, {}, chosen);
-    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null, label: 'site', folder: { path: '/srv/site', id: 'i', binding: 'f1.x' } };
     act(() => useRemoteSpawn.getState().choose(A, target));
     mount([{ index: 0, id: A }]);
     await type('build it');
     await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
-    await act(() => fake.reply('session.projects.list', { projects: [], revision: 1 }));
+    await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
+    await answerFolder({ status: 'refused', reason: 'replaced' });
+    await waitFor(() => expect(said()).toEqual([folderNotice('replaced', 'mini').title]));
+    expect([fake.invoked('folder.open'), fake.machines('folder.open')]).toEqual([[{ binding: 'f1.x' }], [OTHER_MACHINE]]);
+    expect(folderStandingOf(A)).toEqual({ at: 'refused', reason: 'replaced' }); // Files says it too
+    expect([invoked('session.spawn'), editorOf().editor.getText()]).toEqual([[], 'build it']);
+    // no answer is no proof either
+    await notStarting();
+    await key(editorOf(), { key: 'Enter' });
+    await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
+    await waitFor(() => expect(fake.pending('folder.open')).toBe(1));
+    await act(() => fake.fail('folder.open', 'folder.open: machine mini is not reachable', 'host_unavailable'));
+    await waitFor(() => expect(said()).toContain(folderNotice('unreached', 'mini').title));
+    expect(invoked('session.spawn')).toEqual([]);
+    await notStarting();
+  });
+
+  it('says a Git worktree there can’t be started in, before anything is added', async () => {
+    stubIntent({}, {}, chosen);
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await answerProjects([]);
+    await answerFolder(standing({ repository: { top: '/srv/site', branch: 'x', head: null, index: null, linked: true } }));
+    await waitFor(() => expect(said()).toEqual([BEFORE_CHAT.worktree('mini')]));
+    expect([useDialogs.getState().open, invoked('session.spawn')]).toEqual([null, []]);
+    await notStarting();
+  });
+
+  it('checks on a start already out without asking after the folder', async () => {
+    stubIntent({}, {}, chosen);
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    unconfirmed.set(A, { target, input: { checkout: '/srv/site', permission_mode: 'default', brief: 'build it' }, attempt: 0, open: true, unknown: false });
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
+    expect([invoked('folder.open'), invoked('session.projects.list')]).toEqual([[], []]);
+    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' }));
+    await notStarting();
+    unconfirmed.delete(A);
+  });
+
+  it('asks before it starts in an opened folder that is no project there, and starts in one that is', async () => {
+    stubIntent({}, {}, chosen);
+    act(() => useRemoteSpawn.getState().choose(A, target));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await answerProjects([]);
+    await answerFolder(standing());
     await waitFor(() => expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'add', tab: A, target } }));
     expect(invoked('session.spawn')).toEqual([]);
     expect(editorOf().editor.getText()).toBe('build it');
     const { open } = useDialogs.getState();
     if (open?.kind === 'remoteSetup' && open.request.kind === 'add') open.request.then();
-    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
-    await act(() => fake.reply('session.projects.list', { projects: [project(P, 0, { name: 'site', directory: '/srv/site' })], revision: 2 }));
+    await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
+    await answerFolder(standing()); // asked again, the sheet having stood open meanwhile
     await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
     act(() => useDialogs.setState({ open: null }));
     await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' })); // settled, so nothing is left starting

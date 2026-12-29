@@ -13,7 +13,7 @@ import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
 import { linkPhaseNow, linkWordsNow, useLinkPhase, useLinkWords } from '../app/machine-mark';
-import { elsewhereFor, folderStandingOf, placeOf, useFolderStanding, usePlace, type NoFolder } from '../ipc/place';
+import { elsewhereFor, folderStandingOf, opensFolders, placeOf, useFolderStanding, usePlace, type NoFolder } from '../ipc/place';
 import { GONE_WORDS } from '../lane-b/access';
 import { useHubAccess, type OrgStanding } from '../stores/hub-access';
 import { useMachines } from '../stores/machines';
@@ -23,7 +23,7 @@ export type PlaceState = { machine: MachineRef; name: string; path: string | nul
   | { is: 'waiting' }
   | { is: 'away'; words: string; since: string | null } // `words`: what is known to keep the link down
   | { is: 'left'; words: string; signIn: boolean } // no machine of this Mac's any more; `signIn`: signing in brings it back
-  | { is: 'no'; what: FolderReason | NoFolder }
+  | { is: 'no'; what: FolderReason | NoFolder; older?: true } // `older`: its MAWS opens no folder before a chat
 );
 
 /** A path as the person writes it, from the home it is under, of either system. */
@@ -57,9 +57,9 @@ function stateOf(tab: AppSessionId, roster: Roster, phase: ReturnType<typeof lin
   const base = { machine, name, path: target.checkout === null ? null : (target.folder?.path ?? target.checkout) };
   const left = leftOf(roster, standing, machine, name);
   if (left !== null) return { ...base, is: 'left', ...left };
-  if (target.checkout === null) return { ...base, is: 'no', what: 'choose' };
   if (phase === 'offline') return { ...base, is: 'away', words: linkWords ?? '', since: roster.machines.get(machine)?.since ?? null };
   if (phase !== 'up') return { ...base, is: 'waiting' };
+  if (target.checkout === null) return { ...base, is: 'no', what: 'choose', ...(opensFolders(machine) === false && { older: true as const }) };
   if (target.checkout === HOME_CHECKOUT) return { ...base, is: 'no', what: 'home' };
   const said = folderStandingOf(tab);
   if (said?.at === 'refused') return { ...base, is: 'no', what: said.reason };
