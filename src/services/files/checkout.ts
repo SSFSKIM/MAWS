@@ -4,9 +4,10 @@
 //
 // The checkout is the folder that holds the nearest `.git`, whatever that is (a linked worktree's and a submodule's is a
 // file). Where there is none it is the folder the file was reached in. It is told by its path and by what stands there,
-// so another folder put at the path is another checkout.
+// so another folder put at the path is another checkout. The file's place in it belongs to the word: a link on the path
+// that leads to another folder of the same checkout leads to another file.
 import { lstat } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { digest } from '@shared/machine/folder-statement';
 import { anchorOf } from '../index/anchor';
 import { under } from './allowlist';
@@ -19,7 +20,7 @@ export async function checkoutOf(real: string, roots: readonly string[]): Promis
   if (stat === null) return null;
   const { dev, ino, birth } = anchorOf(stat);
   // a disk mounted again may have another number, and a birth time is enough beside the inode
-  return digest([top, ino, birth === '0' ? dev : birth]);
+  return digest([top, ino, birth === '0' ? dev : birth, relative(top, real)]);
 }
 
 async function repositoryOf(real: string): Promise<string | null> {

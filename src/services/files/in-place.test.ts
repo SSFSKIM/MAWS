@@ -138,6 +138,23 @@ describe('a start after a save was cut off', () => {
     expect([readFileSync(file), kept()]).toEqual([text('n', 9000), []]);
   });
 
+  it('finishes it though the start that began to was cut off as well, long after the save', async () => {
+    const [now, torn] = [text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)])];
+    await cut(was, now, torn);
+    const long = new Date(Date.now() - 3_600_000);
+    for (const path of [file, join(dir, kept()[0]!)]) utimesSync(path, long, long);
+    const write = fs.writeSync.bind(fs) as (fd: number, buffer: Buffer, offset: number, length: number, position: number) => number;
+    let calls = 0;
+    const failing = vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: Buffer, _offset: number, _length: number, position: number) => {
+      if (++calls === 1) return write(fd, buffer, 0, 6000, position);
+      throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    }) as never);
+    await createInPlace({ dir }).ready(file).catch(() => {}); // and that process ends here
+    failing.mockRestore();
+    await start();
+    expect([readFileSync(file), kept()]).toEqual([now, []]);
+  });
+
   it('reads nothing of a file that has become longer than the save could make it', async () => {
     await cut(was, text('n', 9000), text('x', 200_000));
     const read = vi.spyOn(fs, 'readSync');

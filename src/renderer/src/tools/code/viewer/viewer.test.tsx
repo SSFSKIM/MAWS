@@ -1856,6 +1856,8 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
     await waitFor(() => expect(noticeCause()).toBe('unreachable'));
     expect(shown(CODE)).toMatchObject({ status: 'error', dirty: true });
     expect(existingViewState(tabOf(CODE).id)?.docOf?.()).toBe('mine one\n');
+    expect(view().state.doc.toString(), 'in view below the notice').toBe('mine one\n'); // RW9 F3
+    expect(view().state.facet(EditorView.editable)).toBe(true);
 
     // held: the notice stands and so does the edit
     main.answers.by = () => null;

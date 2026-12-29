@@ -196,7 +196,7 @@ const mainLines = new WeakMap<Page, string[]>();
 function keepMainLines(launch: MawsLaunch): void {
   const lines: string[] = [];
   mainLines.set(launch.page, lines);
-  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]/.test(line)));
+  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|^quit-guard: /.test(line)));
   launch.app.process().stdout?.on('data', keep);
   launch.app.process().stderr?.on('data', keep);
 }
@@ -1790,7 +1790,7 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
     const shots = join(REPO_ROOT, 'test-results', 'rw9-f3');
     mkdirSync(shots, { recursive: true });
     const launch = async (direct: boolean) => {
-      const next = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept', MAWS_E2E_QUIT_ANSWER: 'cancel' } });
+      const next = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
       keepMainLines(next);
       return next;
     };
@@ -1925,10 +1925,12 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
 
     await test.step('closing the window with unsaved text asks', async () => {
       await typed('unsaved');
+      await quitAnswer(app, 'cancel');
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.isVisible() || win.webContents.getURL().includes('index.html'))!.close());
       await page.waitForTimeout(500);
       await expect(viewer, 'Cancel keeps the window and the text').toHaveAttribute('data-dirty', 'true');
       await expect.poll(() => mainSaid(page)).toContain('quit-guard: 1 unsaved file, auto-answered cancel');
+      await quitAnswer(app, 'quit'); // or a failure below could not end this launch
     });
 
     await test.step('and so does closing its tab', async () => {
@@ -1945,6 +1947,7 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       renameSync(folder, join(root, 'was'));
       makeFolder('another folder’s\n');
       await quoting(expect(files.getByText('Another folder is here now').first()).toBeVisible({ timeout: 60_000 }), said);
+      await expect(viewer.locator('.cm-content .cm-line').first(), 'the text stays in view').toHaveText('unsaved');
       await shot('folder-replaced');
       await files.getByRole('button', { name: 'Open this one', exact: true }).first().click();
       await quoting(expect(controls.locator('[data-theirs-notice]')).toHaveText('Another folder is here now', { timeout: 60_000 }), said);
@@ -1995,7 +1998,6 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
     };
     writeFileSync(at('time.txt'), 'time\n');
     await timing(page, 'relay');
-    await quitAnswer(app, 'quit');
     await a.cleanup();
     a = null;
 
@@ -2012,7 +2014,6 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       await direct.save();
       await direct.saved(`over the direct link\n${before}`);
       await timing(a.page, 'direct');
-      await quitAnswer(a.app, 'quit');
     });
   } finally {
     // a step that failed leaves unsaved text, and the quit it asks about would be kept waiting for good

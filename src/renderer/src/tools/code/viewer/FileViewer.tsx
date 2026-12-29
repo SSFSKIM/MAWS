@@ -608,13 +608,24 @@ const showsImage = (entry: ViewerEntry) => entry.kind === 'image' && !showsCode(
 
 function Body({ entry, wrap, zoom, host, inView, artifactView, onEditor }: { entry: ViewerEntry; wrap: boolean; zoom: MediaZoom; host: 'side' | 'main'; inView: boolean; artifactView: boolean; onEditor?(focus: (() => void) | null): void }) {
   if (entry.status === 'loading') return <Waiting />;
-  if (entry.status === 'error') return <Refused entry={entry} />;
+  // RW9 F3: unsaved text stays in view and can be typed on: the refusal stands above it, not in its place
+  const over = entry.status === 'error' && entry.dirty;
+  if (entry.status === 'error' && !over) return <Refused entry={entry} />;
   if (entry.kind === 'frame') return <FrameBody entry={entry} host={host} inView={inView} />;
-  if (showsCode(entry)) {
+  if (over || showsCode(entry)) {
     return (
-      <Suspense fallback={<Waiting />}>
-        <CodeView entry={entry} wrap={wrap} onEditor={onEditor} />
-      </Suspense>
+      <div className="flex h-full min-h-0 flex-col">
+        {over ? (
+          <div data-over-unsaved className="flex max-h-[45%] shrink-0 flex-col border-b border-border">
+            <Refused entry={entry} />
+          </div>
+        ) : null}
+        <div className="relative min-h-0 flex-1">
+          <Suspense fallback={<Waiting />}>
+            <CodeView entry={entry} wrap={wrap} onEditor={onEditor} />
+          </Suspense>
+        </div>
+      </div>
     );
   }
   if (entry.kind === 'markdown') return <MarkdownView entry={entry} artifactView={artifactView} />;

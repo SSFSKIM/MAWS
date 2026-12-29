@@ -284,6 +284,43 @@ describe('a save whose answer was lost', () => {
     expect(there.writes).toHaveLength(1);
   });
 
+  it('and an edit taken back to the old text meanwhile stays unsaved, whatever is read before the end is known', async () => {
+    let end!: () => void;
+    const outcome = new Promise<void>((resolve) => (end = resolve));
+    show(S1);
+    await ready(S1);
+    typed(S1, 'mine\n');
+    onWrite = (_name, input) => (written(input), pending());
+    onOutcome = async () => (await outcome, ok({ ok: true, value: { status: 'ok', hash: fakeHash('mine\n') } }));
+    const saved = act(async () => useViewer.getState().save(doc(S1)));
+    await waitFor(() => expect(entry(S1)).toMatchObject({ saving: true, saveError: 'studio hasn’t confirmed this yet' }));
+    act(() => {
+      viewState(doc(S1)).docOf = () => 'one\n'; // undone: the code view finds the text it was read as
+      useViewer.getState().setDirty(doc(S1), false);
+    });
+    expect(entry(S1)!.dirty).toBe(true);
+    changed(S1);
+    await waitFor(() => expect(entry(S1)!.pending).toBe(0));
+    expect(entry(S1)).toMatchObject({ text: 'one\n', dirty: true });
+    end();
+    await saved;
+    expect(entry(S1)).toMatchObject({ text: 'mine\n', dirty: true, saving: false });
+    expect(textOf(S1)).toBe('one\n');
+  });
+
+  it('and one taken back while a save failed is unsaved no more', async () => {
+    show(S1);
+    await ready(S1);
+    typed(S1, 'mine\n');
+    onWrite = () => {
+      viewState(doc(S1)).docOf = () => 'one\n';
+      useViewer.getState().setDirty(doc(S1), false);
+      return fail('EIO');
+    };
+    expect(await save(S1)).toBe('error');
+    expect(entry(S1)).toMatchObject({ dirty: false, saving: false });
+  });
+
   it('and nobody can say: the file is looked at, and it was saved', async () => {
     show(S1);
     await ready(S1);
