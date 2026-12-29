@@ -14,6 +14,12 @@ describe('foreground detection', () => {
     await expect(foregroundOf({ ...IDLE_SH, process: 'sleep' }, runner({ ps: { code: 0, stdout: '4300\n' } }))).resolves.toEqual({ process: 'sleep', busy: true });
   });
 
+  it('knows an idle shell by the path Linux names it with', async () => {
+    const run = runner({ ps: { code: 0, stdout: ' 4242\n' } });
+    await expect(foregroundOf({ pid: 4242, shell: '/usr/bin/bash', process: '/bin/bash' }, run)).resolves.toEqual({ process: 'bash', busy: false });
+    await expect(foregroundOf({ pid: 4242, shell: '/bin/bash', process: '/usr/bin/python3' }, run)).resolves.toEqual({ process: 'python3', busy: true });
+  });
+
   it('reads an idle /bin/sh as idle when ps fails and the shell has no children', async () => {
     await expect(foregroundOf(IDLE_SH, runner({ ps: null, pgrep: { code: 1, stdout: '' } }))).resolves.toEqual({ process: 'bash', busy: false });
     await expect(foregroundOf({ ...IDLE_SH, process: '-zsh' }, runner({ ps: null, pgrep: { code: 1, stdout: '' } }))).resolves.toMatchObject({ busy: false });

@@ -6,7 +6,7 @@ import { basename } from 'node:path';
 export interface ForegroundTarget {
   pid: number; // the shell's pid
   shell: string;
-  process: string; // node-pty's foreground process name
+  process: string; // node-pty's foreground process name: on Linux the path it was started by, `/bin/bash`
 }
 
 export interface Foreground {
@@ -26,7 +26,7 @@ const SHELL_NAME = /^-?(ba|z|da|k|tc|fi)?sh$/;
 // children (a background job, a prompt's helper) or the childless pid runs something other than a shell, the name
 // rule, which errs toward asking before close.
 export async function foregroundOf(target: ForegroundTarget, run: ProbeRunner = runProbe): Promise<Foreground> {
-  const process = target.process || null;
+  const process = (target.process.startsWith('/') ? basename(target.process) : target.process) || null;
   const group = await foregroundGroup(target.pid, run);
   const shellNamed = process !== null && (process === basename(target.shell) || SHELL_NAME.test(process));
   if (group !== null) return { process, busy: group !== target.pid || !shellNamed };
