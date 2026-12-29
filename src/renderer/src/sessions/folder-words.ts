@@ -4,6 +4,7 @@ import type { FolderReason } from '@shared/machine/folder-binding';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { NoFolder } from '../ipc/place';
 import { fromHome, type PlaceState } from './place-state';
+import type { StillRunning } from './place-work';
 
 export interface FolderNotice {
   title: string;
@@ -100,6 +101,19 @@ export function placeWords(state: PlaceState): PlaceWords {
     default:
       return say(folderNotice(state.what, name).title);
   }
+}
+
+/** What Discard ends of what runs there, a sentence each. */
+export function runningWords({ running, unreached }: StillRunning): string[] {
+  const machines = [...new Set(running.map(({ machine }) => machine))];
+  const ends = machines.map((machine) => {
+    const there = running.filter((one) => one.machine === machine);
+    const [first, second] = there.map(({ program }) => program);
+    if (there.length === 1) return `${first ?? 'A program'} is still running in a terminal on ${machine}, and stops.`;
+    if (there.length === 2 && first !== null && second !== null && first !== second) return `${first} and ${second} are still running in terminals on ${machine}, and stop.`;
+    return `${there.length} programs are still running in terminals on ${machine}, and stop.`;
+  });
+  return [...ends, ...unreached.map((machine) => `${machine} doesn’t answer, so what runs in a terminal there may go on.`)];
 }
 const AWAY_RETURNS = 'This folder opens again when it’s back';
 

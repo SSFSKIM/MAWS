@@ -28,8 +28,8 @@ import { markSpawnedHere } from './spawned-here'; // P5 O7 M8
 import { failureOf, isStarting, startNoticeId, useSetup, type HeldMessage } from './store'; // P2-A: startNoticeId; P2-F: HeldMessage; U13a: failureOf
 import { machineOf } from '@shared/machine/address';
 import { elsewhereFor } from '../ipc/place'; // RW9 F2
-import { PLACE } from './folder-words';
-import { placeEnds } from './place-ends';
+import { PLACE, runningWords } from './folder-words';
+import { holdsWork, runningThere } from './place-work';
 import { folderNameOf } from './place-name';
 
 export type HookResult = { ok: true } | { ok: false; error: string };
@@ -310,6 +310,7 @@ export function isBlankChat(appSessionId: AppSessionId): boolean {
   const setup = useSetup.getState();
   const intent = setup.intents.get(appSessionId);
   if (useSessions.getState().records.has(appSessionId) || isStarting(setup, appSessionId)) return false;
+  if (holdsWork(appSessionId)) return false; // RW9 F2
   if (intent === undefined) return true;
   const liveDoc = liveDraftDoc(appSessionId);
   return (liveDoc === undefined ? isEmptyDraft(intent.draft) : isEmptyDoc(liveDoc)) && intent.message === null;
@@ -326,9 +327,8 @@ export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<
     toast({ level: 'info', text: 'Starting…', actions: [], dismissible: true });
     return 'kept';
   }
-  const ends = placeEnds(appSessionId);
-  if ((holdsWords(intent) || ends.length > 0) && !(await askDiscard(intent, ends.map(({ words }) => words)))) return 'kept';
-  for (const { end } of ends) if (!(await end())) return 'kept';
+  const ends = runningWords(await runningThere(appSessionId));
+  if ((holdsWords(intent) || ends.length > 0) && !(await askDiscard(intent, ends))) return 'kept';
   return (await discardIntent(intent)) ? 'closed' : 'kept';
 }
 
@@ -396,7 +396,7 @@ export function isEmptyChat(appSessionId: AppSessionId): boolean {
   if (intent === undefined || useSessions.getState().records.has(appSessionId) || !isEmptyIntent(intent)) return false;
   if (isStarting(setup, appSessionId) || setup.cards.has(appSessionId) || failureOf(setup, appSessionId) !== null) return false;
   const composer = useComposerStore.getState();
-  if (placeEnds(appSessionId).length > 0) return false; // RW9 F2: something still runs in its folder
+  if (holdsWork(appSessionId)) return false; // RW9 F2: a terminal in its folder, which may run something
   if (writingIntent(appSessionId) || composer.prefills.has(appSessionId) || (composer.attachmentQueue.get(appSessionId)?.length ?? 0) > 0) return false;
   const liveDoc = liveDraftDoc(appSessionId);
   return liveDoc === undefined || isEmptyDoc(liveDoc);

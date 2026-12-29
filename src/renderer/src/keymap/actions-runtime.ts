@@ -28,7 +28,7 @@ import { machineKey } from '@shared/machine/org-key';
 import { newChatElsewhere, registrySpawnTarget } from '../sidebar/registry-new-chat'; // U13a: New chat's place elsewhere
 import { ipc } from '../ipc/client';
 import { create } from 'zustand';
-import { placeEnds } from '../sessions/place-ends'; // RW9 F2
+import { workTabs } from '../sessions/place-work'; // RW9 F2
 import { createHandlerRegistry } from './registry';
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -314,8 +314,7 @@ export async function discardChat(appSessionId: AppSessionId): Promise<boolean> 
   const removal = await askBeforeRemoval(appSessionId);
   if (removal === null) return false;
   try {
-    // RW9 F2: what runs in the chat's folder is said in the guard's own question and ends on its yes (`sessions/place-ends.ts`)
-    const said = new Set(placeEnds(appSessionId).flatMap(({ tabs }) => tabs));
+    const said = workTabs(appSessionId); // RW9 F2: what runs in these is said in the guard's own question (`sessions/place-work.ts`)
     for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !removal.asked.has(tab.id) && !said.has(tab.id) && !(await panelHost.mayClose(tab.id))) return false;
     if (!(await guardAllows(appSessionId, toRef({ kind: 'session', appSessionId })))) return false;
     useLayout.getState().dropSession(appSessionId);

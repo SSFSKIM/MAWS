@@ -24,7 +24,8 @@ import { filesTool } from '../tools/code/files/FilesTool';
 import { fileOfTab } from '../tools/code/files/tabs';
 import { closeDialog, useDialogs } from './dialogs';
 import { goToFolder, moveFiles, openFolder, openIn, whyNotOpen } from './open-folder';
-import { registerPlaceEnds } from './place-ends';
+import { runningWords } from './folder-words';
+import { registerPlaceWork, type StillRunning } from './place-work';
 import { PlaceLine } from './PlaceLine';
 import { SessionDialogs } from './SessionDialogs';
 import { beforeCloseUnstarted, discardEmptyChat, isBlankChat, isEmptyChat } from './setup-actions';
@@ -200,22 +201,29 @@ describe('Discard of a chat in a folder', () => {
     expect(await act(() => done)).toBe(true);
   });
 
-  it('says what still runs there, ends it on the yes alone, and stays where it can’t be ended', async () => {
+  it('says what still runs there, once, and what can’t be told; New chat lets no such chat go', async () => {
     hold(ONE, THERE);
-    const end = vi.fn(async () => false);
-    offs.push(registerPlaceEnds((chat) => (chat === ONE ? [{ words: 'npm run dev is still running in a terminal on studio, and stops.', tabs: [], end }] : [])));
-    expect(isEmptyChat(ONE), 'New chat closes none that runs something').toBe(false);
+    act(() => goToFolder(ONE));
+    const [tab] = workOf(ONE);
+    let still: StillRunning = { running: [], unreached: [] };
+    offs.push(registerPlaceWork({ holds: (chat) => chat === ONE, tabs: () => [tab!.id], running: async () => still }));
+    expect([isEmptyChat(ONE), isBlankChat(ONE)]).toEqual([false, false]);
+    still = { running: [{ program: 'vite', machine: 'studio' }], unreached: [] };
     const first = await press(ONE);
-    expect(first.dialog?.textContent).toContain('npm run dev is still running in a terminal on studio, and stops. The folder on studio stays as it is.');
+    expect(first.dialog?.textContent).toContain('vite is still running in a terminal on studio, and stops. The folder on studio stays as it is.');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await act(() => first.done)).toBe(false);
-    expect(end).not.toHaveBeenCalled();
+    expect(main.callsOf('session.intent.discard')).toEqual([]);
     cleanup();
-    const second = await press(ONE);
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(await act(() => second.done)).toBe(false);
-    expect([end.mock.calls.length, useSessions.getState().unstarted.has(ONE)]).toEqual([1, true]);
+    still = { running: [], unreached: [] }; // an idle shell: nothing to ask about
+    expect(await act(() => discardChat(ONE))).toBe(true);
   });
+
+  it.each<[StillRunning, string[]]>([
+    [{ running: [{ program: null, machine: 'studio' }], unreached: [] }, ['A program is still running in a terminal on studio, and stops.']],
+    [{ running: [{ program: 'vite', machine: 'studio' }, { program: 'cargo', machine: 'studio' }], unreached: [] }, ['vite and cargo are still running in terminals on studio, and stop.']],
+    [{ running: [{ program: 'node', machine: 'studio' }, { program: 'node', machine: 'studio' }], unreached: ['mini'] }, ['2 programs are still running in terminals on studio, and stop.', 'mini doesn’t answer, so what runs in a terminal there may go on.']],
+  ])('in words: %o', (still, words) => expect(runningWords(still)).toEqual(words));
 });
 
 describe('the line’s press', () => {

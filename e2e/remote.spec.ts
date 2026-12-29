@@ -1758,17 +1758,19 @@ for (const direct of [false, true]) {
     const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-cb-'));
     const bHome = join(root, 'b-home');
     const folder = join(bHome, 'code', 'atlas');
-    const makeFolder = (at: string) => {
+    // a repository with a remote, which is what makes a folder a project of its own in the other machines' lists
+    const makeFolder = (at: string, name = 'atlas') => {
       mkdirSync(join(at, 'src'), { recursive: true });
       writeFileSync(join(at, CB_FILE), `${CB_TEXT}\n`);
       writeFileSync(join(at, 'src', 'index.ts'), 'export const zoom = 4;\n');
       git(at, 'init', '-q', '-b', 'main');
+      git(at, 'remote', 'add', 'origin', `https://example.invalid/dana/${name}.git`);
       git(at, 'add', '.');
       git(at, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--date', '2026-12-30T00:00:00Z', '-m', 'first');
     };
     makeFolder(folder);
     const site = join(root, 'site'); // this Mac's own
-    makeFolder(site);
+    makeFolder(site, 'site');
     let scene: RemoteScene | null = null;
     let a = null as MawsLaunch | null; // set in `launch`, which a narrowing doesn't see
     try {
