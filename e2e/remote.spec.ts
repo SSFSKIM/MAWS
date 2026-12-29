@@ -1831,7 +1831,7 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
           if ((await top.getAttribute('aria-expanded')) !== 'true') await top.click();
           await expect(files.locator(`[data-ignored][data-path="${join(folder, 'built.js')}"]`)).toBeVisible({ timeout: 3_000 });
         }).toPass({ timeout: 30_000 });
-        await quoting(expect(files.getByText('Changed', { exact: true })).toBeVisible({ timeout: 30_000 }), said);
+        await quoting(expect(files.locator('[data-files-changed]')).toBeVisible({ timeout: 30_000 }), said);
         await pictures('files');
       });
 
