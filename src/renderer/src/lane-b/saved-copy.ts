@@ -80,12 +80,14 @@ const hasOlder = (appSessionId: AppSessionId): boolean => terminalOlder.get(appS
 function isWhole(entry: TranscriptStore['entries'][string], views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
   return entry.phase === 'live' && viewOf(views, appSessionId)?.state === 'current' && !entry.rows.some((row) => row.kind === 'gap') && (entry.state.cut?.unread.size ?? 0) === 0 && !hasOlder(appSessionId);
 }
+/** Whether the session's pane could draw it: it has the record there, or is a terminal's, which has none. The transcript can be here first, as whatever stands beside a copy asks for it. */
+const hasPane = ({ records, listed }: Pick<ReturnType<typeof useSessions.getState>, 'records' | 'listed'>, appSessionId: AppSessionId): boolean => records.has(appSessionId) || listed.get(appSessionId)?.lane === 'A';
 /** Whether it has something to say: something of the conversation, or that there is none. */
 function isIn(transcripts: Pick<TranscriptStore, 'entries'>, views: RemoteLaneBStore, appSessionId: AppSessionId): boolean {
   const entry = transcripts.entries[appSessionId];
   return entry !== undefined && (hasConversation(entry.rows) || isWhole(entry, views, appSessionId));
 }
-const isInNow = (appSessionId: AppSessionId): boolean => isIn(useTranscriptStore.getState(), useRemoteLaneB.getState(), appSessionId);
+const isInNow = (appSessionId: AppSessionId): boolean => hasPane(useSessions.getState(), appSessionId) && isIn(useTranscriptStore.getState(), useRemoteLaneB.getState(), appSessionId);
 
 async function bring(appSessionId: AppSessionId, client: MawsBridge): Promise<void> {
   if (asked.has(appSessionId) || useCopies.getState().copies.has(appSessionId)) return;
@@ -101,7 +103,7 @@ async function bring(appSessionId: AppSessionId, client: MawsBridge): Promise<vo
   const events = JSON.parse(text) as SessionEvent[];
   if (events.length === 0 || view === null) return;
   useCopies.setState((s) => ({ copies: new Map(s.copies).set(appSessionId, { asOf, source: savedSource(appSessionId, events), View: view.SavedTranscript }) }));
-  offChanges ??= ((offs) => () => offs.forEach((off) => off()))([useTranscriptStore.subscribe(letGoOfPast), useRemoteLaneB.subscribe(letGoOfPast)]);
+  offChanges ??= ((offs) => () => offs.forEach((off) => off()))([useTranscriptStore.subscribe(letGoOfPast), useRemoteLaneB.subscribe(letGoOfPast), useSessions.subscribe(letGoOfPast)]);
 }
 
 /** Each copy goes in the step in which the session's own transcript is there, so that no frame has neither; not from under a reader's selection. */
@@ -156,7 +158,8 @@ export function forgetSavedCopies(of: (appSessionId: AppSessionId) => boolean): 
 /** What to draw of the session until its own transcript has something: the copy this Mac kept, or null. */
 export function useSavedCopy(appSessionId: AppSessionId | null, client: MawsBridge = ipc): SavedCopy | null {
   const views = useRemoteLaneB();
-  const wants = useTranscriptStore((s) => appSessionId !== null && elsewhere(appSessionId) && !isIn(s, views, appSessionId));
+  const paned = useSessions((s) => appSessionId !== null && hasPane(s, appSessionId));
+  const wants = useTranscriptStore((s) => appSessionId !== null && elsewhere(appSessionId) && !(paned && isIn(s, views, appSessionId)));
   const copy = useCopies((s) => (appSessionId === null ? null : (s.copies.get(appSessionId) ?? null)));
   useEffect(() => {
     if (wants) void bring(appSessionId!, client);
@@ -234,6 +237,7 @@ interface Followed {
   at: number;
   timer: ReturnType<typeof setTimeout> | null;
   current: boolean;
+  whole: TranscriptState | null; // what was all there is of it when it was looked at last, as its machine vouched then
   lane: 'A' | 'B' | null; // it was asked about as
   now: string | null; // what a copy may be kept under now, as main last said
   read: string | null; // and what it could be as this was read: the first it said. After another, this is not handed over
@@ -254,10 +258,12 @@ export function startSavedCopies(client: MawsBridge = ipc): () => void {
     const state = stateOf(id);
     const place = placeOf(id, transcriptScrollNow);
     if (state === null || !one.current || one.read === null || one.read !== one.now || (!anew && isHanded(one, state, place))) return;
-    [one.handed, one.at] = [{ state, place }, Date.now()];
+    one.at = Date.now();
     const text = savedText(state);
     // with no words in the newest, only where the machine says that there are none at all: main then keeps nothing of it
-    if (text !== '[]' || (![...newestFirst(state)].some(isWords) && isWhole(useTranscriptStore.getState().entries[id]!, useRemoteLaneB.getState(), id))) void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
+    if (text === '[]' && (!(one.whole === state || isWhole(useTranscriptStore.getState().entries[id]!, useRemoteLaneB.getState(), id)) || [...newestFirst(state)].some(isWords))) return;
+    one.handed = { state, place };
+    void client.invoke('remote.save', { of: id, under: one.read, asOf: new Date().toISOString(), place, text }).catch(() => {});
   }
 
   function ask(id: AppSessionId, one: Followed): void {
@@ -274,10 +280,12 @@ export function startSavedCopies(client: MawsBridge = ipc): () => void {
 
   function look(id: AppSessionId): void {
     let one = followed.get(id);
-    if (one === undefined) followed.set(id, (one = { handed: null, at: 0, timer: null, current: false, lane: null, now: null, read: null }));
+    if (one === undefined) followed.set(id, (one = { handed: null, at: 0, timer: null, current: false, whole: null, lane: null, now: null, read: null }));
     ask(id, one);
     const view = remoteViewOf(id);
     const current = view?.state === 'current' && view.kept !== true;
+    const entry = useTranscriptStore.getState().entries[id];
+    if (current) one.whole = entry !== undefined && isWhole(entry, useRemoteLaneB.getState(), id) ? entry.state : null;
     // what it stopped vouching for just now was its word until then
     if (one.current && !current) hand(id, one, true);
     one.current = current;

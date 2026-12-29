@@ -25,6 +25,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { chunksSettled } from '../transcript/lazy';
 import { builder } from '../transcript/model/test-events';
 import { ShellTranscript } from '../transcript/shell';
+import { ipcSource } from '../transcript/source/ipc';
 import { applyRemoteSession, applyRemoteView, resetRemoteLaneBStore } from './remote-session';
 import { NotReadLine } from './SavedTranscript';
 import { resetSavedCopies, startSavedCopies } from './saved-copy';
@@ -130,6 +131,23 @@ it('the machine’s own word takes its place whole, once it is there', async () 
   expect(words()).toContain('And the logout');
   expect(words()).not.toContain('This is the conversation as of');
   expect(document.querySelectorAll('.transcript')).toHaveLength(1);
+});
+
+it('its own rows, there before its record, take the copy’s place only with it: a pane without one has none', async () => {
+  start(copyOf(conversation(false)));
+  await open();
+  const source = ipcSource(APP);
+  await act(async () => {
+    useMachines.setState({ machines: new Map([[OTHER_MACHINE, studio('up')]]) });
+    await useTranscriptStore.getState().attach(APP, source); // as a card beside it does
+  });
+  await settle();
+  expect(useTranscriptStore.getState().rows(APP).length).toBeGreaterThan(0);
+  expect(words()).toContain('This is the conversation as of 2 hours ago');
+  await act(async () => useSessions.setState({ records: new Map([[APP, record(APP)]]) }));
+  await settle();
+  expect(words()).not.toContain('This is the conversation as of');
+  expect(words()).toContain('The login works again.');
 });
 
 it('that the session could not be read is said over the copy, with another try at the session itself', async () => {

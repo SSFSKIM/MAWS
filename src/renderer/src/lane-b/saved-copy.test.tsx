@@ -7,9 +7,11 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { SAVED_BYTES, savedOf } from '@shared/sessions/saved';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { addressOf } from '@shared/machine/address';
+import { record } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { loadSyntheticJournal } from '../../../../test/support/fixtures';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { asHead } from '../transcript/model/cut';
@@ -52,6 +54,7 @@ beforeEach(() => {
   fake = fakeClient({ 'remote.save': undefined, 'remote.keeps': { under: 'w1' } });
   resetRemoteLaneBStore();
   resetSavedCopies();
+  useSessions.setState({ records: new Map([[REMOTE, record(REMOTE)]]) });
 });
 afterEach(() => {
   cleanup();
@@ -291,6 +294,18 @@ describe('handed to main', () => {
     const { stop } = await open(REMOTE, b.events);
     expect(useTranscriptStore.getState().rows(REMOTE).map((row) => row.kind)).toEqual(['time', 'boundary']);
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(texts()).toEqual(['[]']);
+    stop();
+  });
+
+  it('that too where its machine is lost before it was handed over', async () => {
+    view('current');
+    const b = builder();
+    b.turn('u1', 'Try it this way');
+    b.end(['u1']);
+    b.emit('boundary.rewind', { targetMessageUuid: 'u1' as never, precedingAssistantUuid: null, prefillText: null });
+    const { stop } = await open(REMOTE, b.events);
+    view('last-known');
     expect(texts()).toEqual(['[]']);
     stop();
   });
