@@ -216,6 +216,7 @@ describe('↑ on the newest waiting row of a session on another machine', () => 
 // pressed: its words muted and Send dimmed for as long as they are on their way.
 describe('the press of a message', () => {
   const leaving = () => pane().querySelector('[data-leaving]') !== null;
+  const words = () => pane().querySelector('[data-leaving-words]')?.textContent;
   const typed = (words: string) => act(async () => void (editorOf() as unknown as { editor: { commands: { insertContent(text: string): void } } }).editor.commands.insertContent(words));
   const idle = (id: AppSessionId, app: string) => useSessions.setState((s) => ({ engine: new Map(s.engine).set(id, { ...status(app, { engineState: 'idle', turn: null }), appSessionId: id }) }));
 
@@ -226,11 +227,29 @@ describe('the press of a message', () => {
     expect(leaving()).toBe(false);
     await key(editorOf(), { key: 'Enter' });
     expect(leaving()).toBe(true);
-    expect(editorOf().textContent).toBe('go on');
+    expect(words()).toBe('go on');
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
     await remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' });
-    await waitFor(() => expect(editorOf().textContent).toBe(''));
-    expect(leaving()).toBe(false);
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(editorOf().textContent).toBe('');
+  });
+
+  // the defect: the box took no key from the press until the message was taken, and what was typed on was lost
+  it('loses nothing typed meanwhile: it is the next message’s, and sent with none', async () => {
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    expect(editorOf().getAttribute('contenteditable')).toBe('true');
+    await typed('and then');
+    await key(editorOf(), { key: 'Enter' }); // one message at a time, as before
+    expect(words()).toBe('go on');
+    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+    expect(JSON.stringify(remote.invoked('session.send'))).not.toContain('and then');
+    await remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' });
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(editorOf().textContent).toBe('and then');
+    expect(remote.pending('session.send')).toBe(0);
   });
 
   it('ends with the words back in full where the message did not go', async () => {
@@ -243,6 +262,23 @@ describe('the press of a message', () => {
     await act(async () => refusal!.resolve());
     await waitFor(() => expect(leaving()).toBe(false));
     expect(editorOf().textContent).toBe('go on');
+  });
+
+  it('puts the words back before what was typed meanwhile, once a composition there is over', async () => {
+    refusal = deferred();
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    await typed('and th');
+    let composing = true;
+    Object.defineProperty((editorOf() as unknown as { editor: { view: object } }).editor.view, 'composing', { configurable: true, get: () => composing });
+    await act(async () => refusal!.resolve());
+    await act(() => new Promise((r) => setTimeout(r, 150)));
+    expect(editorOf().textContent).toBe('and th');
+    composing = false;
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect([...editorOf().children].map((block) => block.textContent)).toEqual(['go on', 'and th']);
   });
 
   it('shows nothing new on a session of this machine', async () => {
