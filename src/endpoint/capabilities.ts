@@ -160,6 +160,8 @@ export const ENDPOINT_CAPABILITIES = [
   // in it, for the machine's member owners: `folder.open`, `folder.list`, `folder.read`, `folder.watch` and
   // `folder.unwatch`, and the machine's `folder` feed. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folders', // FOLDERS_CAPABILITY
+  // RW9 F3: a file in such a folder saved (`folder.write`), an act of the machine's member owners.
+  'rl2.folders.write', // FOLDER_WRITES_CAPABILITY
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY

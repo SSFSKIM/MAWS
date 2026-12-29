@@ -48,7 +48,10 @@ function studio() {
         if (said.ptys.some((pty) => pty.alive && pty.label === input.label)) return fail('already has a live pty');
         const pty = { ptyId: `pty-${said.ptys.length + 1}`, label: String(input.label), chat: String(input.chat), appSessionId: null, pid: 900 + said.ptys.length, cwd: input.binding === 'f1.home' ? '/Users/alice' : '/r', alive: true, process: 'zsh', idle: true };
         said.ptys.push(pty);
-        if (said.unheard > 0 && said.unheard--) return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
+        if (said.unheard > 0) {
+          said.unheard--;
+          return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
+        }
         return ok({ status: 'started', ptyId: pty.ptyId, pid: pty.pid, cwd: pty.cwd });
       }
       const whole = ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle, shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });

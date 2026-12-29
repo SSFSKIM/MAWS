@@ -1,6 +1,6 @@
 # One real check between two Macs
 
-> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** approved by the owner on 29 December 2026 ("Yes, run it with the test hub on the mini."), run on the owner's two Macs on 30 December: every journey once and right, one of them slow. The numbers are in [RW8's report](../ledgers/2026-12-29-rw8-integrated-proof.md), "Between two real Macs".
+> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** approved by the owner on 29 December 2026 ("Yes, run it with the test hub on the mini."), run on the owner's two Macs on 30 December: every journey once and right. Its two slow sights were played again that night, four times on each route, and were mostly the test's own reading. The numbers are in [RW8's report](../ledgers/2026-12-29-rw8-integrated-proof.md), "Between two real Macs".
 
 ## For the owner
 

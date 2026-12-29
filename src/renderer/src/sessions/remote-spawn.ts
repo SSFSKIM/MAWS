@@ -35,6 +35,8 @@ import type { Serialized } from '../composer/editor/serialize';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
 import { handOver } from '../terminal/before-chat';
+import { handOverDocuments } from '../tools/code/files/documents';
+import { inOneChange } from '../tools/code/files/tabs';
 import { handOverPages } from '../tools/browser/hand-over';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
@@ -241,7 +243,13 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
   handOverPages(from, spawned, client); // RW9 F5: its browser tabs, before anything asks for the session's
-  carryArtifactStates(from, spawned, () => useLayout.getState().handOver(from, spawned));
+  carryArtifactStates(from, spawned, () =>
+    // RW9 F3: with the documents its tabs show, unsaved text and all; until both are done no tab holds some of them
+    inOneChange(() => {
+      handOverDocuments(from, spawned);
+      useLayout.getState().handOver(from, spawned);
+    }),
+  );
   void handOver(from, spawned); // RW9 F5: its terminals there, while the chat's choice still says where
   dropTarget(from);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {

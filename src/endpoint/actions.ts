@@ -128,9 +128,9 @@ export const STOP_WAIT_MS = 2000;
 /**
  * `machine` acts whose sealed action the services' ledger does not keep: their args are bulk bytes (P5 O7 M4), or (P5 O8
  * M6a) a composer's draft, written at each pause in the typing, which no handler reads a proof from, or (UX wave U6f,
- * point 3) the save of a file outside a session's folders, whose args hold the file's text.
+ * point 3; RW9 F3) a file's save, whose args hold the file's text.
  */
-export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'files.writeOutside']);
+export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'files.writeOutside', 'files.write', 'folder.write']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
 const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.projects.relocate']);
 
@@ -601,7 +601,9 @@ export class Actions {
         const input = folder !== undefined ? placedInput(action.args as CommandInput<'pty.spawnIn'>, folder) : judged === undefined ? opened : { ...opened, judged };
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
-        const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, name: action.action, input, ...kept };
+        // RW9 F3: an act on a folder no session is in goes with who asks, as its reads do (calls.ts' `#folder`)
+        const asked = decision.folder === undefined ? { name: action.action, input } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
+        const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, ...asked, ...kept };
         // the question sheet's C6.1: a sheet act's dispatch that rejects is an outcome the machine never told (`unknown`),
         // held to its completion's check like any other: the door may have run, and nothing is sent again
         const unanswered = (error: unknown): HostResponse => {

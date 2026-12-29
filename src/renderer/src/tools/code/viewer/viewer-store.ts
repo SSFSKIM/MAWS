@@ -67,6 +67,13 @@
 // holds no read again back (`loadLive`); a continuation that found a read-only file changed is compared as such an answer
 // is; and a Save that answers while a load issued since it began is out issues that load again after the write.
 //
+// RW9 F3 (contract X7; ../files/documents.ts): an entry is one document, and its text is of one checkout (`checkout`, the
+// host's word for it). Which document a chat's tab shows is settled at its mount: the one the file has, while nothing of it
+// can be lost by that (clean), or once proven the same file; else a document of the chat's own, which joins the first as
+// soon as a read of it says the same checkout (`join`). A save names the checkout its text was begun on, so it lands in
+// no other folder; what stands at the path since is offered as `theirs`, said to be another folder's. A save nobody can
+// tell the end of is remembered (`unsure`) and settled by what the disk is found to hold, never sent again by itself.
+//
 // No CodeMirror here: this module is in the main chunk. The editor state a CodeView leaves behind is kept opaque in
 // `viewState(tabId)`, beside the scroll offsets, where rendering never reads it.
 //
@@ -84,10 +91,11 @@ import type { FramedKind } from '@shared/files/framed';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { IpcErrorCode } from '@shared/ipc/errors';
-import { FILES_READ_DEFAULT_LENGTH, FILES_READ_MAX_LENGTH, type FilesChanged, type FilesReadOutput } from '@shared/ipc/schema/files';
+import { FILES_MOVED, FILES_READ_DEFAULT_LENGTH, FILES_READ_MAX_LENGTH, type FilesChanged, type FilesReadOutput } from '@shared/ipc/schema/files';
 import { failureWords, refusalWords, type RemoteStanding } from '@shared/ipc/remote-unavailable';
 import { ipc } from '../../../ipc/client';
-import { filesAt, folderIssue, placeOf, usePlace } from '../../../ipc/place'; // RW9 F1
+import { filesAt, folderIssue, placeOf, savesInFolders, usePlace, type Place } from '../../../ipc/place'; // RW9 F1
+import { isUnsure, untilKnown } from '../../../lane-b/late-outcome';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
 import { useLayout } from '../../../stores/layout';
@@ -98,7 +106,9 @@ import type { MachineRef } from '@shared/machine/ref';
 import { machineOf } from '@shared/machine/address';
 import { openedThere, outsideUnavailable, ownersOnly, takesRemoteRoute } from '../files/elsewhere'; // UX wave U6f
 import { useFiles, type WatchHold } from '../files/store';
+import { bringHome, chooseDocuments, documentOf as documentFor, forgetDocuments, joinDocuments, keepDocuments, keyOfDocument, onHandOver, ownDocument, showDocument, shownAtHome, useDocuments, waiting } from '../files/documents';
 import { changingHolders, heldFiles, machineOfFileKey } from '../files/tabs';
+import { sessionOfSpace } from '../../../stores/spaces';
 import { dirname, sameFile } from '../files/tree';
 import { EDITOR_COPY, REFUSAL, VIEWER_COPY } from '../copy';
 import { CODE_CAP, kindOf, type ViewerKind } from './kinds';
@@ -117,7 +127,7 @@ export interface ArtifactRead {
 }
 
 export interface ViewerEntry {
-  tabId: string;
+  tabId: string; // RW9 F3: the document's id, which is its tabs' key unless the file has two (../files/documents.ts)
   appSessionId: AppSessionId | null; // null: read by `artifact` alone (P3-L M6b fix wave 2), or its session was removed (`sessionless`)
   artifact: ArtifactRead | null; // P3-L (M6b fix wave 2)
   path: string;
@@ -151,6 +161,7 @@ export interface ViewerEntry {
   saving: boolean;
   saveError: string | null; // the last save's failure, word for word; cleared by the next edit or save
   saveSaid: boolean; // UX wave U6f (Decision Log 30 d): that failure is a sentence of UC-7 (`issues.refusal`), drawn as it is
+  checkout: string | null; // RW9 F3: the checkout `text` was read in, as its host words it; null from a host that has no word
   theirs: Theirs | null; // the disk's content past the baseline while dirty
   diskUnusable: DiskUnusable | null; // E11 W-D: the disk moved past the baseline to a file the editor cannot take, and why
   baseline: number; // bumped when `text` and `hash` move while the document stands (a save, Keep mine)
@@ -200,7 +211,12 @@ export interface Theirs {
   hash: string;
   view: 'notice' | 'merge';
   real: string | null; // UX wave U6e: the real path of the read that gave this version (Reload pins it)
+  checkout: string | null; // RW9 F3: and its checkout
 }
+
+/** Whether what stands at the path now is another folder's file than the text was begun on (RW9 F3). */
+export const anotherFolder = (entry: Pick<ViewerEntry, 'checkout' | 'theirs'>): boolean => entry.theirs !== null && elsewhereThan(entry.checkout, entry.theirs.checkout);
+const elsewhereThan = (a: string | null, b: string | null) => a !== null && b !== null && a !== b;
 
 export type SaveResult = 'ok' | 'conflict' | 'error' | 'noop';
 
@@ -231,7 +247,8 @@ export interface ViewerStore {
   // P3-L (M6b fix wave 2): `artifact` reads the file by the artifact alone, the session (null for none) kept for what
   // the view offers beside the read
   // UX wave U6e (decision 19): `agent`, the tab holds the mark of an open the agent asked for
-  mount(tabId: string, target: { appSessionId: AppSessionId | null; path: string; line: number | null; readOnly?: boolean; artifact?: ArtifactRead; agent?: boolean }): () => void;
+  // RW9 F3: `key`, the tab's; the chat's document of it is what is mounted. Every other `tabId` here is a document's id
+  mount(key: string, target: { appSessionId: AppSessionId | null; path: string; line: number | null; readOnly?: boolean; artifact?: ArtifactRead; agent?: boolean }): () => void;
   loadMore(tabId: string): void;
   toggleSource(tabId: string): void;
   setWrap(wrap: boolean): void;
@@ -240,7 +257,7 @@ export interface ViewerStore {
   applyChanged(event: FilesChanged): void;
   reset(): void; // tests: forget every entry, release every hold
   // E5 start
-  save(tabId: string): Promise<SaveResult>;
+  save(tabId: string, kept?: string): Promise<SaveResult>;
   reload(tabId: string): void; // take theirs
   keepMine(tabId: string): void; // adopt theirs as the baseline, the document standing
   compare(tabId: string): void; // the notice becomes the merge view
@@ -336,7 +353,13 @@ export const isEditable = (file: Pick<ViewerEntry, 'kind' | 'complete' | 'encodi
 // UX wave U6e (decision 6, §D): what one read's answer says of the file now, the latest admission (`named`, `locked`),
 // and the real path it read for a file outside the folders (`real`).
 type Admission = Pick<ViewerEntry, 'named' | 'locked'> & { real: string | null };
-const beforeChat = (entry: Pick<ViewerEntry, 'appSessionId'>): boolean => entry.appSessionId !== null && placeOf(entry.appSessionId).at !== 'session';
+// RW9 F3: a file of a machine the chat is set to before it starts: saved there where that machine's MAWS does (unsaid while
+// its link is down, when the save itself says so).
+const beforeChat = (entry: Pick<ViewerEntry, 'appSessionId'>): boolean => {
+  if (entry.appSessionId === null) return false;
+  const place = placeOf(entry.appSessionId);
+  return place.at !== 'session' && savesInFolders(place.machine) === false;
+};
 const admissionOf = (read: FilesReadOutput): Admission => ({
   named: read.named === true,
   locked: read.own === true ? 'maws' : read.outside?.writable === false ? (read.outside.linked === true ? 'linked' : (read.outside.why ?? 'added')) : null,
@@ -345,8 +368,8 @@ const admissionOf = (read: FilesReadOutput): Admission => ({
 // Whether the admission and the pin let a text the editor takes be edited: not mounted read-only, not locked, and outside
 // the folders only with the real path pinned (a daemon of the parent pin answers `named` with no `outside`: W6).
 // U6f (§E, W1, R9): nor, on another machine, while the standing has a sentence for the save there.
-// RW9 F1: nor before the chat starts, for a file of the folder it is set to on another machine (saving there is a later build's).
-// A file of a machine the chat is not set to now is none of the chat's to save.
+// RW9 F1: nor before the chat starts where the machine it is set to can't save yet (`beforeChat`). A file of a machine the
+// chat is not set to now is none of the chat's to save.
 const admits = (entry: Pick<ViewerEntry, 'readOnly' | 'locked' | 'named' | 'pin' | 'appSessionId' | 'tabId'>): boolean =>
   !entry.readOnly && !beforeChat(entry) && strayed(entry) === null && entry.locked === null && (!entry.named || entry.pin !== null) && (entry.pin === null || elsewhereWords(entry) === null);
 
@@ -413,6 +436,18 @@ export function readOnlyWords(entry: ViewerEntry, standing?: RemoteStanding | nu
   return reason === null ? null : EDITOR_COPY.readOnly[reason];
 }
 
+/** An answer whose refusal is the chat's folder's rather than the file's, in the folder's words (RW9 F1): Files says it whole. */
+function folderSaid<R extends { ok: true } | { ok: false; error: Failure }>(answer: R, place: Place): R {
+  const why = answer.ok ? null : folderIssue(answer.error);
+  return answer.ok || why === null || place.at === 'session' ? answer : { ...answer, error: { ...answer.error, message: folderNotice(why, place.name).title } };
+}
+
+/** RW9 F3: a save refused for the chat's folder rather than the file: as Files says it of the folder. */
+function folderFailure(place: Place, error: Failure): Pick<ViewerEntry, 'saveError' | 'saveSaid'> | null {
+  const why = folderIssue(error);
+  return why === null || place.at === 'session' ? null : { saveError: EDITOR_COPY.notSavedFor(folderNotice(why, place.name).title), saveSaid: true };
+}
+
 async function settled<N extends 'files.read' | 'files.write' | 'files.writeOutside' | 'layout.saveTextFile' | 'library.read' | 'layout.frameFile' | 'layout.releaseFrame'>(call: Promise<CommandResult<N>>): Promise<CommandResult<N>> {
   try {
     return await call;
@@ -465,7 +500,7 @@ const sameSource = (a: ArtifactRead | null, b: ArtifactRead | null) => a?.artifa
 // the read's answer about the hashed bytes, which decides `editable` and is not kept on the entry; `named` (U6c) is set
 // when any read of the load answers it (the branch review's finding 3: the roots can change between two chunks). U6e:
 // the admission is no part of it (each answer sets it as it lands, by `admit`); `real` is the last chunk's.
-type LoadedFile = Pick<ViewerEntry, 'kind' | 'mime' | 'encoding' | 'bytes' | 'text' | 'base64' | 'loaded' | 'complete' | 'hash'> & { utf8: boolean | null; real: string | null };
+type LoadedFile = Pick<ViewerEntry, 'kind' | 'mime' | 'encoding' | 'bytes' | 'text' | 'base64' | 'loaded' | 'complete' | 'hash' | 'checkout'> & { utf8: boolean | null; real: string | null };
 
 // What made a load: an event (`files.changed`, or one left for the next showing), or the person asking again (U6c's
 // `revisit`, or showing a failed or named tab again).
@@ -487,7 +522,12 @@ const heldToken = (frame: EntryFrame | null): string | null =>
 // UX wave U6b-2: what the window asks main for a framed file: the one place U6e's `agent` joins ("What this document
 // assumes of landings in flight"), for an entry that holds the agent's mark, as its own reads carry it (`readChunk`).
 // UX wave U6f (Decision Log 26): and `open` under the test of the entry's reads.
-const frameAsk = (entry: ViewerEntry) => ({ appSessionId: entry.appSessionId!, path: entry.path, ...(entry.agent ? { agent: true as const } : {}), ...opens(entry) });
+const frameAsk = (entry: ViewerEntry) => {
+  const place = placeOf(entry.appSessionId);
+  const { path } = entry;
+  if (place.at === 'folder') return { binding: place.folder.binding, path };
+  return { appSessionId: entry.appSessionId!, path, ...(entry.agent ? { agent: true as const } : {}), ...opens(entry) };
+};
 
 // U6c (M3 decision 3; Decision Log 15 b, 16): an unhashed read that found what the entry shows, so a revisit of an image
 // or an external kind (or of a named head, which a revisit re-reads too) does not flash Updated over a file that did not
@@ -555,6 +595,9 @@ export function createViewerStore(client: MawsBridge) {
   // UX wave U6b-4c (the branch panel): each tab's newest load while it runs, by its generation; a load in flight whose
   // generation is no longer the tab's lands nowhere, so it holds back no read again
   const loading = new Map<string, number>();
+  // RW9 F3: by document, a save whose end nobody could tell, until a read says whether its text is on the disk, or the
+  // next save's answer does. `words`: what the bar says meanwhile
+  const unsure = new Map<string, { text: string; checkout: string | null; words: string }>();
 
   return create<ViewerStore>()((set, get) => {
     const patch = (tabId: string, next: Partial<ViewerEntry>) =>
@@ -587,11 +630,7 @@ export function createViewerStore(client: MawsBridge) {
       if (stray !== null) return Promise.resolve({ ok: false, error: { code: 'internal', message: stray, issues: { refusal: 'elsewhere' } } });
       const at = filesAt(appSessionId, client);
       if (at.place.at !== 'session') {
-        const { name } = at.place;
-        return settled(at.read({ path: entry.path, ...chunk })).then((answer) => {
-          const why = answer.ok ? null : folderIssue(answer.error);
-          return answer.ok || why === null ? answer : { ok: false, error: { ...answer.error, message: folderNotice(why, name).title } }; // the folder's own refusal: Files says it whole
-        });
+        return settled(at.read({ path: entry.path, ...chunk })).then((answer) => folderSaid(answer, at.place));
       }
       const local = appSessionId !== null && machineOf(appSessionId) === client.localMachine;
       const remote = appSessionId !== null && !local && takesRemoteRoute(appSessionId);
@@ -636,6 +675,7 @@ export function createViewerStore(client: MawsBridge) {
       loading.delete(tabId);
       mounted.delete(tabId);
       views.delete(tabId);
+      unsure.delete(tabId);
       set((s) => {
         const entries = new Map(s.entries);
         entries.delete(tabId);
@@ -648,7 +688,9 @@ export function createViewerStore(client: MawsBridge) {
     // (its close guard asked).
     const prune = () => {
       const layout = useLayout.getState();
-      const open = new Set(heldFiles(layout).map((file) => file.key));
+      const held = heldFiles(layout);
+      keepDocuments(held.map(({ space, file }) => ({ chat: sessionOfSpace(space), key: file })), (id) => (mounted.get(id) ?? 0) > 0);
+      const open = new Set([...held.map((file) => file.key), ...waiting()]);
       for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId)) remove(tabId);
       for (const tabId of views.keys()) if (!get().entries.has(tabId)) views.delete(tabId);
       const idle = [...get().entries.values()]
@@ -660,6 +702,46 @@ export function createViewerStore(client: MawsBridge) {
 
     // E5: an entry with unsaved edits, or with the disk's newer version still on offer.
     const unsaved = (entry: ViewerEntry | undefined) => entry !== undefined && (entry.dirty || entry.theirs !== null);
+    // RW9 F3: which document a chat that showed none of the file would show (../files/documents.ts). The one the file has is
+    // shared while nothing in it could be lost by turning out to be another folder's; with something unsaved in it, only
+    // where the host has no word for a checkout, between two sessions, as before there was one. A folder and a session never
+    // share one unsaved, or without the word, on their path alone.
+    const inSession = (chat: AppSessionId | null) => chat === null || placeOf(chat).at === 'session';
+    const shares = (entry: ViewerEntry, chat: AppSessionId | null): boolean => {
+      if (chat === null || entry.appSessionId === chat || entry.artifact !== null) return true;
+      return entry.checkout === null ? inSession(entry.appSessionId) && inSession(chat) : !unsaved(entry) && !entry.saving;
+    };
+    const chosen = (chat: AppSessionId | null, key: string): string => {
+      const { entries } = get();
+      const first = entries.get(key);
+      if (!key.startsWith('file:') || first === undefined || shares(first, chat)) return key;
+      for (let n = 0; ; n++) {
+        const id = ownDocument(chat, key, n);
+        const own = entries.get(id);
+        if (own === undefined || shares(own, chat)) return id;
+      }
+    };
+    chooseDocuments(chosen);
+    // A chat started: a file of its behind another tab is saved under its session from now on, before it is shown again. One
+    // that is drawn moves as its view does (`mount`).
+    onHandOver((from, to) => {
+      for (const entry of [...get().entries.values()]) if (entry.appSessionId === from && !mounted.get(entry.tabId)) get().leaveSession(entry.tabId, from, to);
+    });
+    // Two documents of one path whose texts are of one checkout are one file: the one with nothing unsaved in it goes, and
+    // its chats show the other. Two with unsaved text each stay two, and the second to be saved meets the first's as a
+    // conflict.
+    const clean = (entry: ViewerEntry) => !unsaved(entry) && !entry.saving;
+    const join = (tabId: string) => {
+      const entry = get().entries.get(tabId);
+      if (!entry || entry.checkout === null || entry.artifact !== null) return;
+      const key = keyOfDocument(tabId);
+      for (const other of get().entries.values()) {
+        if (other.tabId === tabId || keyOfDocument(other.tabId) !== key || other.checkout !== entry.checkout || other.readOnly !== entry.readOnly || other.artifact !== null) continue;
+        if (clean(entry)) return joinDocuments(tabId, other.tabId);
+        if (clean(other)) joinDocuments(other.tabId, tabId);
+      }
+    };
+
     // U6e (decision 6): the pin after a read that answered `real`: the read's where it lands on an entry with no unsaved
     // edits, else the one the entry holds, or the read's when it holds none.
     const pinAfter = (entry: ViewerEntry, real: string | null): string | null => (unsaved(entry) ? (entry.pin ?? real) : real);
@@ -683,7 +765,8 @@ export function createViewerStore(client: MawsBridge) {
     // longer, as its save is offered there (`admits`), its document standing.
     const followStanding = () => {
       for (const entry of get().entries.values()) {
-        if (entry.pin === null || entry.appSessionId === null || !takesRemoteRoute(entry.appSessionId)) continue;
+        if (entry.appSessionId === null) continue;
+        if (placeOf(entry.appSessionId).at === 'session' && (entry.pin === null || !takesRemoteRoute(entry.appSessionId))) continue; // RW9 F3: a folder's machine too
         const editable = editableWith(entry, entry.pin);
         if (editable !== entry.editable) patch(entry.tabId, { editable });
       }
@@ -734,6 +817,22 @@ export function createViewerStore(client: MawsBridge) {
       });
     };
 
+    // RW9 F3: what a read of the disk says of a save nobody could tell the end of. Its text is there: it was saved, whoever
+    // carried it, and what was typed since is unsaved against it. What it was to replace is there: it wasn't, so far. Else
+    // the disk is another's, and the read is judged as any. True when the save is done.
+    const settleUnsure = (tabId: string, read: Pick<LoadedFile, 'text' | 'hash' | 'complete' | 'encoding' | 'checkout'>): boolean => {
+      const asked = unsure.get(tabId);
+      const entry = get().entries.get(tabId);
+      if (asked === undefined || !entry || read.hash === null || !read.complete || read.encoding !== 'utf8' || elsewhereThan(asked.checkout, read.checkout)) return false;
+      if (read.text === asked.text) {
+        unsure.delete(tabId);
+        moveBaseline(tabId, { text: asked.text, hash: read.hash, checkout: read.checkout ?? asked.checkout, saveError: null, saveSaid: false, status: 'ready', error: null, failure: null, removed: false });
+        return true;
+      }
+      if (entry.saveError === asked.words) patch(tabId, read.hash === entry.hash ? { saveError: EDITOR_COPY.notSaved, saveSaid: true } : { saveError: null });
+      return false;
+    };
+
     // E5: a `change` load is judged by the entry as it is when the load completes (the editing state machine's
     // commit-time rule). Clean: the text is replaced as before, unless the read is the baseline itself (an own save, a
     // spurious event), which lands nothing. Unsaved edits: the document stands, and a read that is neither the baseline
@@ -744,8 +843,10 @@ export function createViewerStore(client: MawsBridge) {
     // Ticket 775: true when the read's content landed (a framed file then asks a new token), false when it found what the
     // entry shows or stood behind unsaved edits.
     const commitChange = (tabId: string, read: LoadedFile, cause: LoadCause): boolean => {
+      if (settleUnsure(tabId, read)) return false;
       const entry = get().entries.get(tabId);
       if (!entry) return false;
+      const another = elsewhereThan(entry.checkout, read.checkout); // RW9 F3: the same bytes in another folder are another file's
       const pin = pinAfter(entry, read.real);
       const ready = { status: 'ready' as const, error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, removed: false, loadingMore: false, diskUnusable: null, pin, editable: editableWith(entry, pin) };
       const admissionMoved = pin !== entry.pin || ready.editable !== entry.editable;
@@ -757,19 +858,19 @@ export function createViewerStore(client: MawsBridge) {
           patch(tabId, { ...ready, theirs: null, diskUnusable: unusableReason(read) });
           return false;
         }
-        const differs = read.hash !== null && read.hash !== entry.hash && read.hash !== entry.theirs?.hash;
-        if (differs) {
-          patch(tabId, { ...ready, theirs: { text: read.text, hash: read.hash!, view: entry.theirs?.view ?? 'notice', real: read.real } });
+        const known = read.hash === entry.theirs?.hash && read.checkout === entry.theirs?.checkout;
+        if (read.hash !== null && (another || read.hash !== entry.hash) && !known) {
+          patch(tabId, { ...ready, theirs: { text: read.text, hash: read.hash, view: entry.theirs?.view ?? 'notice', real: read.real, checkout: read.checkout } });
           return false;
         }
         // P4 W2-C (tracker 2026-10-06): the disk back at the baseline withdraws a theirs shown earlier, so a save from the
         // merge view sends the baseline's hash and lands; safe because a save's conflict read supersedes older loads
-        if (read.hash !== null && read.hash === entry.hash && entry.theirs !== null) patch(tabId, { ...ready, theirs: null });
+        if (read.hash !== null && read.hash === entry.hash && !another && entry.theirs !== null) patch(tabId, { ...ready, theirs: null });
         else if (!settledAlready) patch(tabId, ready);
         return false;
       }
       if ((read.hash !== null && read.hash === entry.hash) || sameUnhashed(entry, read, cause)) {
-        if (!settledAlready) patch(tabId, ready);
+        if (!settledAlready || read.checkout !== entry.checkout) patch(tabId, { ...ready, checkout: read.checkout });
         return false;
       }
       const { utf8, real: _real, ...file } = read; // the read's real path is the pin's, by `pinAfter` above
@@ -785,8 +886,9 @@ export function createViewerStore(client: MawsBridge) {
     const ask = (tabId: string) => {
       const entry = get().entries.get(tabId);
       if (!entry || entry.kind !== 'frame' || entry.appSessionId === null) return;
-      // RW9 F1: no frame before the chat starts: main serves one by its session
-      if (placeOf(entry.appSessionId).at !== 'session' || strayed(entry) !== null) return patch(tabId, { frame: { status: 'row', why: 'unserved' } });
+      // RW9 F3: before the chat starts main copies the file by its folder, on the folder's machine
+      const place = placeOf(entry.appSessionId);
+      if (place.at === 'none' || strayed(entry) !== null) return patch(tabId, { frame: { status: 'row', why: 'unserved' } });
       const shown = entry.frame?.status === 'ready' ? entry.frame : entry.frame?.status === 'asking' ? entry.frame.shown : null;
       const out = asks.get(tabId);
       if (out) {
@@ -800,7 +902,8 @@ export function createViewerStore(client: MawsBridge) {
       frameAsked.set(tabId, JSON.stringify(asking));
       asks.set(tabId, { id, again: false, obsolete: false, open: 'open' in asking });
       patch(tabId, { frame: { status: 'asking', shown } });
-      void settled(client.invoke('layout.frameFile', asking)).then((answer) => answered(tabId, id, answer));
+      const sent = place.at === 'folder' ? client.invoke('layout.frameFile', asking, { machine: place.machine }) : client.invoke('layout.frameFile', asking);
+      void settled(sent).then((answer) => answered(tabId, id, folderSaid(answer, place)));
     };
 
     // Events A+, A0 and A×, in one synchronous step: the answer frees its key's slot; it lands only when nothing gave the
@@ -905,7 +1008,7 @@ export function createViewerStore(client: MawsBridge) {
       // on the entry from the first frame that shows the file (K11), the label with it
       admit(tabId, asked, head);
       const kind = kindOf({ name: path, mime: head.mime, bytes: head.bytes, encoding: head.encoding });
-      const file = { kind, mime: head.mime, encoding: head.encoding, bytes: head.bytes };
+      const file = { kind, mime: head.mime, encoding: head.encoding, bytes: head.bytes, checkout: head.checkout ?? null };
       const opened = { status: 'ready' as const, error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, removed: false, loadingMore: false, epoch: (get().entries.get(tabId)?.epoch ?? 0) + 1, dirty: false, theirs: null, diskUnusable: null, saveError: null };
       // An open load puts the document on the entry, so the pin is the real path it read (decision 6).
       // U6b-4c: `answer`, the read whose admission the commit draws (the last that landed)
@@ -918,6 +1021,7 @@ export function createViewerStore(client: MawsBridge) {
           patch(tabId, { ...opened, ...loaded, pin: real, textEditable, editable: editableWith(get().entries.get(tabId) ?? entry, real, textEditable) });
         }
         settleFrame(tabId, landedContent); // UX wave U6b-2
+        join(tabId); // RW9 F3
         return answer.outside?.writable === false ? landed() : null;
       };
       // A markdown file opened at a line is shown as its source, where the line exists.
@@ -1150,67 +1254,86 @@ export function createViewerStore(client: MawsBridge) {
 
     // E5: the tab now believes `text` is on disk while its document stands (a save, Keep mine): `baseline` tells the
     // view to keep its document and compare against the new text; `dirty` is settled here too, for a view not mounted.
-    const moveBaseline = (tabId: string, next: { text: string; hash: string | null } & Partial<ViewerEntry>) => {
+    const moveBaseline = (tabId: string, next: { text: string; hash: string | null; checkout: string | null } & Partial<ViewerEntry>) => {
       const entry = get().entries.get(tabId);
       if (!entry) return;
       const bytes = utf8Length(next.text);
       patch(tabId, { ...next, bytes, loaded: bytes, theirs: null, diskUnusable: null, baseline: entry.baseline + 1 });
       const document = documentOf(tabId);
       if (document !== undefined) patch(tabId, { dirty: document !== next.text });
+      join(tabId); // RW9 F3
+    };
+
+    /** After a save that moved no baseline: a document taken back to its baseline while it was out is not unsaved. */
+    const settleDirty = (tabId: string) => {
+      const entry = get().entries.get(tabId);
+      if (entry?.dirty && !entry.saving && documentOf(tabId) === entry.text) patch(tabId, { dirty: false });
     };
 
     // E5: a save's conflict: the file is read whole (one hashed read within the editor's caps) and shown as theirs in the
     // merge view, whatever hash the conflict answered, the theirs already shown included; a read answering yet another
-    // hash is newer and wins. The read lands only on the incarnation that saved (`current`); answers whether it landed.
+    // hash is newer and wins. The read lands only on the incarnation that saved (`current`); answers null when it did not, and whether the disk was read.
     // P4 W2-C (tracker 2026-10-06): it carries the tab's generation as a load does, superseding the loads in flight and
     // superseded by a newer one, whose read then says what the disk holds. Issued after the conflict's reply, it sees the
     // disk at or after the conflict, which a reply alone does not (the reply may describe a disk older than a change read
     // in flight), so superseding the older loads is sound only through it (the reviews). A read answering the baseline's
     // own hash withdraws theirs, and an unusable disk an earlier read reported: the disk is back where the document
     // started, and the next save lands.
-    const conflicted = async (tabId: string, entry: ViewerEntry, current: () => boolean): Promise<boolean> => {
+    const conflicted = async (tabId: string, entry: ViewerEntry, current: () => boolean): Promise<'read' | 'unread' | null> => {
       const generation = ++lastGeneration;
       generations.set(tabId, generation);
       let asked = 0;
       // U6b-4c: the number drawn as the read is sent, after any wait for a follow
       const answer = await readChunk(entry, 0, FILES_READ_MAX_LENGTH, true, () => void (asked = ++lastAsk));
-      if (!current()) return false;
+      if (!current()) return null;
       if (generations.get(tabId) !== generation) {
         patch(tabId, { saving: false });
-        return true;
+        return 'unread';
       }
       if (!answer.ok) {
         // U6e (decision 18): an outside file's conflict read refused says the way on, as its save's refusal does
         patch(tabId, { saving: false, ...saveFailureOf(answer.error, entry.pin !== null) });
-        return true;
+        return 'unread';
       }
       const read = answer.value;
       admit(tabId, asked, read);
       const { real } = admissionOf(read);
       const file: LoadedFile = {
         kind: kindOf({ name: entry.path, mime: read.mime, bytes: read.bytes, encoding: read.encoding }), mime: read.mime, encoding: read.encoding, bytes: read.bytes,
-        text: read.content, base64: null, loaded: read.length, complete: !read.truncated, hash: read.hash, utf8: read.utf8, real,
+        text: read.content, base64: null, loaded: read.length, complete: !read.truncated, hash: read.hash, utf8: read.utf8, real, checkout: read.checkout ?? null,
       };
+      if (settleUnsure(tabId, file)) {
+        patch(tabId, { saving: false });
+        return 'read';
+      }
       // U6c (Decision Log 15 e): the answer's `named` is the entry's, the document standing. U6e (decision 6, W3): its
       // admission set above, by the order; the pin moves by `pinAfter`, so a swap the read meets leaves the pin the save
       // then sends.
       const shown = get().entries.get(tabId)!;
       const pin = pinAfter(shown, real);
       const naming = { pin, editable: editableWith(shown, pin) };
-      if (file.hash !== null && file.hash === shown.hash) {
+      if (file.hash !== null && file.hash === shown.hash && !elsewhereThan(shown.checkout, file.checkout)) {
         patch(tabId, { saving: false, theirs: null, diskUnusable: null, ...naming });
-        return true;
+        return 'read';
       }
       // A file that is no longer a text the editor could take (grown past its cap, binary, not UTF-8) is not offered;
       // the bar says why (E11 W-D), and a theirs shown earlier is withdrawn, the disk no longer holding it (W-D review I1).
       patch(
         tabId,
         isEditable(file)
-          ? { saving: false, theirs: { text: file.text, hash: file.hash!, view: 'merge', real }, diskUnusable: null, ...naming }
+          ? { saving: false, theirs: { text: file.text, hash: file.hash!, view: 'merge', real, checkout: file.checkout }, diskUnusable: null, ...naming }
           : { saving: false, saveError: EDITOR_COPY.conflictOnSave, saveSaid: false, theirs: null, diskUnusable: unusableReason(file), ...naming },
       );
-      return true;
+      return 'read';
     };
+
+    const anothersOnDisk = (tabId: string) => {
+      const entry = get().entries.get(tabId);
+      return entry !== undefined && (entry.theirs !== null || entry.diskUnusable !== null);
+    };
+    // RW9 F3: whether nobody can say what became of a save: main couldn't, or this Mac's own host went before it answered
+    const saveUnsure = (error: Failure, chat: AppSessionId): boolean =>
+      isUnsure(error) || (error.code === 'host_unavailable' && refusalOf(error) === null && placeOf(chat).machine === client.localMachine);
 
     // A sessionless file's save: the system's save dialog, and the document as a new file where the person says. The document
     // stands, with nothing unsaved; no hash, since what is on the disk at its own path is not known to be this.
@@ -1227,7 +1350,7 @@ export function createViewerStore(client: MawsBridge) {
       }
       toast({ level: 'info', text: EDITOR_COPY.savedTo(answer.value.path), actions: [], dismissible: true });
       // taken over by a session while the dialog was open: its own path is still to be saved
-      if (sessionless(get().entries.get(tabId)!)) moveBaseline(tabId, { text, hash: null, saving: false });
+      if (sessionless(get().entries.get(tabId)!)) moveBaseline(tabId, { text, hash: null, checkout: null, saving: false });
       else patch(tabId, { saving: false });
       return 'ok';
     };
@@ -1236,7 +1359,9 @@ export function createViewerStore(client: MawsBridge) {
       entries: new Map(),
       wrap: false,
 
-      mount(tabId, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {
+      mount(key, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {
+        const tabId = documentFor(appSessionId, key); // RW9 F3
+        if (key.startsWith('file:')) showDocument(appSessionId, tabId);
         used.set(tabId, ++clock);
         if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => !changingHolders() && (state.main !== prev.main || state.spaces !== prev.spaces) && prune());
         if (!unfollowStanding) unfollowStanding = useMachines.subscribe(followStanding);
@@ -1280,7 +1405,7 @@ export function createViewerStore(client: MawsBridge) {
           const fresh: ViewerEntry = {
             tabId, appSessionId, artifact: source, path, status: 'loading', error: null, failure: null, retrying: false, said: false, needsOpen: false, offersOpenFile: false, kind: null, mime: '', encoding: 'utf8', bytes: 0, loaded: 0, complete: false,
             text: '', epoch: (entry?.epoch ?? 0) + 1, base64: null, removed: false, updated: 0, sourceView: false, line, pendingJump: line, loadingMore: false,
-            hash: null, editable: false, dirty: false, saving: false, saveError: null, saveSaid: false, theirs: null, diskUnusable: null, baseline: 0, loads: 0, pending: 0, readOnly, named: false,
+            hash: null, editable: false, dirty: false, saving: false, saveError: null, saveSaid: false, checkout: null, theirs: null, diskUnusable: null, baseline: 0, loads: 0, pending: 0, readOnly, named: false,
             locked: null, pin: null, agent: asAgent, textEditable: false, frame: null,
           };
           incarnations.set(tabId, ++lastIncarnation);
@@ -1417,7 +1542,8 @@ export function createViewerStore(client: MawsBridge) {
       // overwritten: the answer is `conflict`); from the merge view, the hash of what it shows. The answer lands only on
       // the entry incarnation that saved: a tab closed meanwhile (and perhaps reopened, a fresh entry loading) is left
       // alone, and the save answers 'noop', the entry it was for being gone.
-      async save(tabId) {
+      // `kept`: the text an earlier press asked to save, in place of the document as it is now.
+      save: (tabId, kept) => (async (): Promise<SaveResult> => {
         const entry = get().entries.get(tabId);
         if (entry && sessionless(entry)) return entry.saving || !unsaved(entry) ? 'noop' : saveAs(tabId, entry);
         const expectedHash = entry?.theirs?.view === 'merge' ? entry.theirs.hash : (entry?.hash ?? null);
@@ -1425,61 +1551,88 @@ export function createViewerStore(client: MawsBridge) {
         if (!entry || entry.locked !== null || (entry.named && entry.pin === null) || entry.saving || !unsaved(entry) || expectedHash === null) return 'noop';
         // U6f (W1, R9; decision 14, B9): one whose standing has a sentence for the save on its machine sends nothing, and
         // says the refusal, once
-        // RW9 F1: nor one of another machine than the chat is set to now, or of a folder no chat has started in
+        // RW9 F3: nor one of another machine than the chat's files are on now, whatever its tab came to stand beside
         const refused = strayed(entry) !== null || beforeChat(entry) ? beforeChatWords(entry) : refusedSaveThere(entry);
         if (refused !== null) {
           patch(tabId, { saveError: refused, saveSaid: true });
           return 'error';
         }
-        const content = documentOf(tabId);
+        const content = kept ?? documentOf(tabId);
         if (content === undefined) return 'noop';
         const incarnation = incarnations.get(tabId);
         const current = () => incarnations.get(tabId) === incarnation;
         const began = generations.get(tabId); // U6b-4c (the branch panel): the loads issued before the save
         patch(tabId, { saving: true, saveError: null });
         const { appSessionId, path, pin } = entry;
+        const checkout = entry.theirs?.view === 'merge' ? entry.theirs.checkout : entry.checkout;
         if (appSessionId === null) return 'noop'; // P3-L: an artifact's file read by the artifact is never written
         // U6e (decision 5): an entry with a pin is saved by the outside save with it, and never by files.write, whatever the
         // answer; a daemon that does not know the command writes nothing and is said so
-        const answer =
+        const at = filesAt(appSessionId, client);
+        const sent: CommandResult<'files.write'> =
           pin !== null
             ? await settled(client.invoke('files.writeOutside', { appSessionId, path, content, expectedHash, real: pin, ...opens(entry) }))
-            : await settled(client.invoke('files.write', { appSessionId, path, content, expectedHash }));
+            : await settled(at.write({ path, content, expectedHash, ...(checkout !== null && { checkout }) }));
+        // RW9 F3: an answer main is still asking for is waited for, the person told so; the save is not sent again
+        const end = await settled<'files.write'>(untilKnown(client, sent, (words) => void (current() && patch(tabId, { saveError: words, saveSaid: true }))));
+        const answer = end === sent || pin !== null ? end : at.saveEnd(end);
+        if (current() && get().entries.get(tabId)!.saving) patch(tabId, { saveError: null });
         if (!current()) return 'noop';
-        if (!answer.ok) {
-          patch(tabId, { saving: false, ...saveFailureOf(answer.error, pin !== null) });
+        if (!answer.ok && saveUnsure(answer.error, appSessionId)) {
+          // nobody can say whether it was saved: the disk is looked at, now and with whatever read comes next
+          const words = answer.error.message;
+          unsure.set(tabId, { text: content, checkout, words });
+          patch(tabId, { saveError: words, saveSaid: true });
+          const read = await conflicted(tabId, get().entries.get(tabId)!, current);
+          if (!current()) return 'noop';
+          if (!unsure.has(tabId)) return 'ok';
+          if (read === 'unread') patch(tabId, { saveError: words, saveSaid: true });
+          return anothersOnDisk(tabId) ? 'conflict' : 'error';
+        }
+        if (!answer.ok && !(pin === null && answer.error.message === FILES_MOVED)) {
+          patch(tabId, { saving: false, ...(folderFailure(at.place, answer.error) ?? saveFailureOf(answer.error, pin !== null)) });
           return 'error';
         }
-        if (answer.value.status === 'conflict') return (await conflicted(tabId, get().entries.get(tabId)!, current)) ? 'conflict' : 'noop';
+        if (!answer.ok || answer.value.status === 'conflict') {
+          // RW9 F3: also when another folder stands at the path (FILES_MOVED): its file is what the person is shown
+          const waiting = unsure.has(tabId);
+          if ((await conflicted(tabId, get().entries.get(tabId)!, current)) === null) return 'noop';
+          // what stood in the way was this text's own earlier save, unsure until now: the text this press was for goes over it
+          if (waiting && !unsure.has(tabId)) return get().entries.get(tabId)!.dirty ? get().save(tabId, content) : 'ok';
+          return 'conflict';
+        }
         // U6b-4c (the branch panel): a load issued since the save began (the tab moved to another session, its read waiting on
         // a follow) is superseded with the rest, since its read may have been sent before the write; it is issued again,
         // after the write, so the tab shows what that load would
         const issuedSince = loadLive(tabId) && generations.get(tabId) !== began;
         supersede(tabId); // a read issued before the write lands nowhere
-        moveBaseline(tabId, { text: content, hash: answer.value.hash, saving: false });
+        unsure.delete(tabId);
+        moveBaseline(tabId, { text: content, hash: answer.value.hash, checkout, saving: false });
         if (issuedSince) refresh(tabId);
         return 'ok';
-      },
+      })().finally(() => settleDirty(tabId)),
 
       reload(tabId) {
         const entry = get().entries.get(tabId);
         if (!entry?.theirs || entry.saving) return;
         supersede(tabId);
-        const { text, hash, real } = entry.theirs;
+        const { text, hash, real, checkout } = entry.theirs;
+        unsure.delete(tabId);
         const bytes = utf8Length(text);
         // The document is replaced whole (`epoch`); the owner's own act, so no Updated notice. U6e (decision 6): the pin is
         // the real path of the version taken, which the editor takes (theirs is offered only then).
-        const taken = { pin: real, textEditable: true };
+        const taken = { pin: real, checkout, textEditable: true };
         patch(tabId, {
           text, hash, bytes, loaded: bytes, complete: true, theirs: null, diskUnusable: null, dirty: false, saveError: null, status: 'ready', error: null, failure: null, removed: false, epoch: entry.epoch + 1,
           ...taken, editable: admits({ ...entry, ...taken }),
         });
+        join(tabId); // RW9 F3
       },
 
       keepMine(tabId) {
         const entry = get().entries.get(tabId);
         if (!entry?.theirs || entry.saving) return;
-        moveBaseline(tabId, { text: entry.theirs.text, hash: entry.theirs.hash });
+        moveBaseline(tabId, { text: entry.theirs.text, hash: entry.theirs.hash, checkout: entry.theirs.checkout });
       },
 
       compare(tabId) {
@@ -1487,7 +1640,10 @@ export function createViewerStore(client: MawsBridge) {
         if (theirs?.view === 'notice') patch(tabId, { theirs: { ...theirs, view: 'merge' } });
       },
 
+      // RW9 F3: until a save's end is known, what the document is unsaved against isn't either: taken back to the old text it
+      // may be the new one it differs from
       setDirty(tabId, dirty) {
+        if (!dirty && get().entries.get(tabId)?.saving === true) return;
         if (get().entries.get(tabId)?.dirty === !dirty) patch(tabId, { dirty });
       },
 
@@ -1498,6 +1654,11 @@ export function createViewerStore(client: MawsBridge) {
         for (const map of [holds, readsAfter, givenBack, stale, owed]) map.delete(tabId);
         rewatched.delete(tabId);
         supersede(tabId);
+        // RW9 F3: its tab in the home space shows this document, or keeps the unsaved one it shows
+        if (to === null) {
+          const front = get().entries.get(shownAtHome(keyOfDocument(tabId)) ?? '');
+          bringHome(tabId, front !== undefined && front.tabId !== tabId && !clean(front));
+        }
         const standing = { agent: false, retrying: false, loadingMore: false };
         if (to !== null) {
           givenBack.set(tabId, NO_WATCH); // its folder is watched and the file read as it is next shown
@@ -1532,6 +1693,7 @@ export function createViewerStore(client: MawsBridge) {
           if (edits) patch(entry.tabId, { dirty: false, theirs: null, saveError: null });
           if (edits || !unsaved(entry)) {
             views.delete(entry.tabId); // the editor's own copy
+            unsure.delete(entry.tabId);
             incarnations.set(entry.tabId, ++lastIncarnation); // and one that waits for its folder's watch is not sent
           }
           fail(entry.tabId, { code: 'host_unavailable', message: words, issues: { refusal: 'removed' } }, 'open');
@@ -1701,6 +1863,8 @@ export function createViewerStore(client: MawsBridge) {
         pressedOpen.clear();
         guards.clear(); // UX wave U6b-4c
         owed.clear();
+        unsure.clear();
+        forgetDocuments();
         unsubscribe?.();
         unsubscribe = null;
         unfollowStanding?.();
@@ -1712,6 +1876,15 @@ export function createViewerStore(client: MawsBridge) {
 }
 
 export const useViewer = createViewerStore(ipc);
+
+/** The document the chat shows of a tab's file (RW9 F3), followed in a render; null for no file. */
+export function useDocument(chat: AppSessionId | null, key: string): string;
+export function useDocument(chat: AppSessionId | null, key: string | null): string | null;
+export function useDocument(chat: AppSessionId | null, key: string | null): string | null {
+  const read = () => (key === null ? null : documentFor(chat, key));
+  useDocuments(read);
+  return useViewer(read);
+}
 
 // E5 (M5): the paths of the tabs with unsaved edits, once each, sorted.
 export const unsavedPaths = (entries: ReadonlyMap<string, ViewerEntry>): string[] =>

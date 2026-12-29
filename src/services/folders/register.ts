@@ -8,7 +8,7 @@ import { HostCommandError } from '@shared/host/runtime';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
-import { commands, FOLDER_ASKS, type FolderAsk, type FolderAsker, type FolderRefused } from '@shared/ipc/schema/folder';
+import { commands, FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk, type FolderAsker, type FolderRefused } from '@shared/ipc/schema/folder';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import { decodeBinding, idOf } from '@shared/machine/folder-statement';
 import { readableInside, walk } from '@shared/machine/home-folders';
@@ -19,7 +19,7 @@ import { holdsProtected, type CheckedFolder, type FolderBindings, type Opened, t
 export interface FolderHandlerDeps {
   bus: Pick<ServicesBus, 'register'>;
   bindings: FolderBindings;
-  files: Pick<FilesService, 'listIn' | 'readIn' | 'watchIn' | 'unwatchIn' | 'release'>;
+  files: Pick<FilesService, 'listIn' | 'readIn' | 'writeIn' | 'watchIn' | 'unwatchIn' | 'release'>;
 }
 
 const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
@@ -63,7 +63,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     }
   }
 
-  const answers: { [N in FolderAsk]: (input: CommandInput<N>, by: FolderAsker, client: ClientRef) => Promise<CommandOutput<N>> } = {
+  const answers: { [N in FolderAsk | FolderAct]: (input: CommandInput<N>, by: FolderAsker, client: ClientRef, op?: string) => Promise<CommandOutput<N>> } = {
     'folder.open': async ({ path, binding, open }, by) => {
       if (binding !== undefined && path === undefined) return opened(await bindings.reopen(binding, by));
       if (path !== undefined && binding === undefined) return opened(await bindings.open(path, by, { open }));
@@ -71,6 +71,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     },
     'folder.list': ({ binding, path }, by) => on(binding, path, by, async (folder) => ({ status: 'listed' as const, ...(await files.listIn(folder, path)), ignoredUnknown: true as const })),
     'folder.read': ({ binding, ...asked }, by) => on(binding, asked.path, by, async (folder) => ({ status: 'read' as const, ...(await files.readIn(folder, asked)) })),
+    'folder.write': ({ binding, ...asked }, by, _client, op) => on(binding, asked.path, by, (folder) => files.writeIn(folder, asked, op)),
     'folder.watch': ({ binding, path }, by, client) =>
       on(binding, path, by, async (folder) => {
         follow(client);
@@ -85,15 +86,21 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     },
   };
 
-  async function asked<N extends FolderAsk>(name: N, input: unknown, by: FolderAsker, client: ClientRef): Promise<CommandOutput<N>> {
+  async function asked<N extends FolderAsk | FolderAct>(name: N, input: unknown, by: FolderAsker, client: ClientRef, op?: string): Promise<CommandOutput<N>> {
     const read = commands[name].input.safeParse(input);
     if (!read.success) throw invalid(`${name}: ${read.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
-    return answers[name](read.data as CommandInput<N>, by, client);
+    return answers[name](read.data as CommandInput<N>, by, client, op);
   }
   register('folder.asked', async ({ command, input, by }, { client }) => {
     const name = FOLDER_ASKS.find((ask) => ask === command);
     if (name === undefined) throw invalid(`folder.asked: no such command: ${command.slice(0, 64)}`);
     return asked(name, input, by, client);
+  });
+  register('folder.acted', async ({ command, input, by }, { client, op }) => {
+    const name = FOLDER_ACTS.find((act) => act === command);
+    if (name === undefined) throw invalid(`folder.acted: no such command: ${command.slice(0, 64)}`);
+    if (op === undefined) throw new HostCommandError(ipcError('internal', 'folder.acted runs under an operation'));
+    return asked(name, input, by, client, op.opId);
   });
   // RW9 F5: where a terminal starts, for the endpoint. The start itself compares the folder again (./enter.ts).
   register('folder.place', async ({ binding, by }) => {
@@ -101,7 +108,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     return 'refused' in checked ? refused(checked.refused) : { status: 'placed', path: checked.folder.path, anchor: checked.folder.anchor };
   });
   // The names an app calls are its own machine's to send to another one. Here nobody has judged who asks.
-  for (const name of FOLDER_ASKS) {
+  for (const name of [...FOLDER_ASKS, ...FOLDER_ACTS]) {
     register(name, () => {
       throw new HostCommandError(ipcError('internal', `${name} is asked of another machine`));
     });

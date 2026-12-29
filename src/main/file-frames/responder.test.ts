@@ -217,7 +217,7 @@ describe('the bytes', () => {
 
 describe('one failure path (A3; sequence 4)', () => {
   /** A raw read of this Mac's daemon that answers as `answer` says. */
-  const local = (answer: () => Promise<Awaited<ReturnType<RawRead>>>) => localSource(() => answer(), owner, { appSessionId: SESSION, path: '/work/invented/report.pdf' }, { named: true });
+  const local = (answer: () => Promise<Awaited<ReturnType<RawRead>>>) => localSource(() => answer(), owner, { appSessionId: SESSION, path: '/work/invented/report.pdf' }, { named: true }, 'one version');
   const older = (): FilesReadOutput => ({ encoding: 'base64', content: Buffer.from('%PDF').toString('base64'), bytes: 4, offset: 0, length: 4, truncated: false, mime: 'application/pdf', hash: null, utf8: null });
 
   it('a first read that fails answers 404 and tells the owner: a file gone, an admission lost, a daemon that does not answer, an answer with no identity', async () => {
@@ -312,7 +312,8 @@ describe('the route over the real files service (B12, the route’s half)', () =
         return { ok: false, error: ipcError('invalid_input', (error as Error).message) };
       }
     };
-    const { ask, told, token } = serving(localSource(read, owner, { appSessionId: SESSION, path }, { named: true }));
+    const { identity } = await files.read({ appSessionId: SESSION as never, path, length: 1, raw: true });
+    const { ask, told, token } = serving(localSource(read, owner, { appSessionId: SESSION, path }, { named: true }, identity!));
     const reader = (await ask()).body!.getReader();
     const first = await reader.read();
     expect(Buffer.from(first.value!).equals(Buffer.alloc(FRAME_PAGE_BYTES, 0x61))).toBe(true);

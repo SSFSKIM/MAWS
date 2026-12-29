@@ -107,6 +107,8 @@ A new ask is one more entry in `commands` of `schema/folder.ts`, with an input a
 
 What does break the wire, and takes a major: another member in an ask's output union, another value in an enum (`folder.changed`'s `kind`), another required field in `by`. Give a new answer to a new ask, and a new reason to `refused`, whose `reason` is a string.
 
+What changes something there is an **act**: a name in `FOLDER_ACTS` (and its output in `ActAnswer`), a grade that isn't `list` or `view`, and main sends it as an act (`machineAct` in `src/main/lane-b/remote.ts`), not a call. It reaches the same handlers as `folder.acted { command, input, by }`, under the services' ledger: a copy of it runs nothing, and an answer that was lost is asked about by the operation's name. An act whose input is somebody's text goes in `KEPT_WITHOUT_ACTION` (`src/endpoint/actions.ts`), or the ledger keeps it.
+
 An older host doesn't know the ask. Give it a capability of its own (`src/endpoint/capabilities.ts`, with the next RL2 minor) and ask only a machine that lists it.
 
 ## Terminals

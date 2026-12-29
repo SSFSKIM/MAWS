@@ -87,7 +87,7 @@ vi.mock('./open-external', () => ({ registerOpenExternal: vi.fn() }));
 vi.mock('./menu', () => ({ startMenu: vi.fn(), registerMenuHandlers: vi.fn() }));
 vi.mock('./window-state', () => ({ restoreWindowState: vi.fn(() => null), trackWindowState: vi.fn() }));
 vi.mock('./attention', () => ({ startAttention: vi.fn() }));
-vi.mock('./lifecycle/quit-guard', () => ({ installQuitGuard: vi.fn(), askToQuit: vi.fn(), trackUnsavedFiles: vi.fn(() => ({})) /* E5 */ }));
+vi.mock('./lifecycle/quit-guard', () => ({ installQuitGuard: vi.fn(), askToQuit: vi.fn(), trackUnsavedFiles: vi.fn(() => ({})) /* E5 */, guardWindowClose: vi.fn(), leaveFiles: vi.fn() /* RW9 F3 */ }));
 // C5 end
 // the login-shell capture main shares with the roots, without a real shell
 vi.mock('@shared/host/shell-env', () => ({ captureShellEnvironment: () => Promise.resolve({}), shellEnvironment: () => ({ onAnswer: () => () => {} }) }));

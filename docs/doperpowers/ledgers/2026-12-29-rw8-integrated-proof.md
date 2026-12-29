@@ -32,20 +32,22 @@ Milliseconds from the action to what the person waits for, median / 95th percent
 
 | Journey | What is timed | Terminal, direct | Terminal, relay | App, direct | App, relay |
 |---|---|---|---|---|---|
-| Open cold, long | newest text and controls | 299 / 491 → 485 / 913 | 338 / 439 → 735 / 1,470 | 1,313 / 1,753 → 278 / 388 | 1,482 / 1,784 → 328 / 577 |
+| Open cold, long | newest text and controls | 299 / 491 → 485 / 913 † | 338 / 439 → 735 / 1,470 † | 1,313 / 1,753 → 278 / 388 | 1,482 / 1,784 → 328 / 577 |
 | Switch back | readable | 50 / 131 → 60 / 114 | 59 / 92 → 68 / 134 | 48 / 98 → 40 / 123 | 51 / 71 → 68 / 117 |
 | | current | 118 / 229 → 128 / 186 | 146 / 183 → 195 / 252 | 256 / 502 → 98 / 210 | 344 / 560 → 140 / 213 |
 | Send | first sign | 104 / 138 → 121 / 172 | 103 / 124 → 131 / 188 | 15 / 26 → 127 / 242 | 15 / 22 → 178 / 277 |
 | | the machine has it | 73 / 116 → 92 / 143 | 74 / 103 → 102 / 136 | 77 / 104 → 89 / 135 | 102 / 141 → 108 / 156 |
 | Stop | first sign | 91 / 225 → 17 / 28 | 98 / 194 → 16 / 25 | 111 / 192 → 15 / 39 | 146 / 220 → 18 / 33 |
 | | the turn is over | 91 / 225 → 116 / 184 | 98 / 194 → 120 / 212 | 111 / 192 → 121 / 192 | 146 / 220 → 154 / 214 |
-| Short drop | current and controllable | 1,342 / 1,652 → 321 / 474 | 1,367 / 1,742 → 375 / 575 | 1,316 / 1,784 → 404 / 540 | 1,433 / 1,866 → 535 / 770 |
+| Short drop | current and controllable | 1,342 / 1,652 → 321 / 474 † | 1,367 / 1,742 → 375 / 575 † | 1,316 / 1,784 → 404 / 540 | 1,433 / 1,866 → 535 / 770 |
+
+**† Read in coarse steps.** The test waited for a terminal's text, and for its controls, with Playwright's own waits. Those look after 20, 50, 100 and 100 ms and from then on only every half second (or every second), so a time over about 0.3 s could be read up to half a second late. That was found at the end, between the two real Macs. It holds for before and after alike, and for the terminal openings in the next table and in the targets below. The figures are left as they were read. Sums of single openings can't be corrected afterwards, and no gain is claimed from the finer waits the test has now. An app session's text was always looked for in every frame.
 
 **No attempt failed in what it did.** In the first run the *measuring* of a terminal's cold open failed in 8 of 20 attempts on both builds: the sidebar's hover card covered the row the observer looked for. That was mended and the cell measured again, so its first figures are left out. A second relay run was planned and not made.
 
 **With the slow opening mended** (before, master, mended; first openings of a terminal session whose text deflates as real text does):
 
-| Median / worst, 12 a cell | Before | Master `97541d4d2c` | With #1357 |
+| Median / worst, 12 a cell † | Before | Master `97541d4d2c` | With #1357 |
 |---|---|---|---|
 | Direct | 267 / 370 | 380 / 594 | 276 / 422 |
 | Relay | 284 / 340 | 427 / 1,054 | 432 / 548 |
@@ -62,7 +64,7 @@ So the relay was measured again, with a record of every window the pacing sent (
 | Target (95th percentile) | Result |
 |---|---|
 | A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68. On a calmer Mac it was met; see "Why two targets are missed" |
-| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct; over the relay the median is 337 and the second worst of 24 is 490, over by 135 |
+| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | The terminal's figures are read in coarse steps (†), and its test session was never made ready ahead as a person's is; see "Between two real Macs". App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct; over the relay the median is 337 and the second worst of 24 is 490, over by 135 |
 | An unopened session's request seen in a round trip + 250 ms (about 305) | Met in the journey: 268 ms. One sight of it in a play, not a percentile |
 | After a wake, who needs you within 2 s of the link's return | Met in the journey for a lost link: 899 ms. A Mac's real sleep wasn't tried here |
 | First sign of Send and Stop in 100 ms | Stop: met (25 to 39). Send: missed by 72 to 177 ms as RW4 to RW7 left it, met since #1355 (worst 23) |
@@ -81,20 +83,49 @@ The test says a time up to 200 ms after the frame that shows it. A miss by less 
 
 | Milliseconds | Target | Terminal, direct | Terminal, relay | App, direct | App, relay | |
 |---|---|---|---|---|---|---|
-| Open cold, long | round trip + 300, about 310 | 465 | **924** | 316 | 336 | App: met or within a few ms. Terminal over the relay: missed |
+| Open cold, long | round trip + 300, about 310 | 465 † | 924 † | 316 | 336 | App: met or within a few ms. Terminal: played again below |
 | Switch back, readable | 100 | 147 | 110 | 103 | 70 | Within the test's own lag |
-| Switch back, current again | none was set | 217 | 180 | 273 | **473** | On hosted Macs 98 to 195 in the middle and at most 252 at the 95th percentile, so the last is slow |
+| Switch back, a new line in it | none was set | 217 | 180 | 273 | 473 | Holds the test's own request to the MacBook for that line; played again below |
 | Send, first sign | 100 | 196 | 82 | 189 | 122 | Within the test's own lag |
 | Send, the machine's receipt | round trip + 100 | 230 | 121 | 223 | 153 | Within it; the other Mac itself took 1 to 8 |
 | Stop, first sign | 100 | 89 | 84 | 82 | 89 | Met |
 | Stop, the machine's receipt | round trip + 100 | 145 | 170 | 150 | 206 | Within it |
 | Short drop, current and controllable | 1,000 | 270 | 386 | 258 | 491 | Met |
 
-**What stands out most is a long terminal session's first opening over the relay, 924 ms.** The MacBook had its answer ready after 259 ms, most of it reading the session, and the direct opening with the same reading took 465. So about 450 ms are the way or the window's. One sight can't tell a swing of the Wi-Fi from a rule of ours. On hosted Macs the same opening took 337 in the middle and 508 at the 95th percentile.
+### The two slow sights, played again
 
-**The other slow one is an app session's return over the relay: readable after 70 ms, current after 473.** The MacBook answered within 1 ms, so here too the time went to the way or the window. A person sees the text at once and what is new in it half a second later. Again one sight.
+The terminal session's opening over the relay (924 ms) and the app session's return (current after 473) were each one sight, and that run kept nothing between the MacBook's answer and the end. So both were played again between the same two Macs, four times on each route, with every moment on the way written down: 16 of 16 right, commit `783aedc1cb` (this report's harness with a trace that never lands). *Drawn* is the frame that shows it, which is what a person waits for. *The test's done* is what all figures above were read by.
 
-**Where those two times went can't be told from this run.** It kept the MacBook's own stages and the totals, nothing between.
+| Milliseconds from the press | Direct | Relay |
+|---|---|---|
+| Terminal's first long opening, drawn | 404, 498, 501, 505 | 403, 427, 477, 830 |
+| The test's done | 490, 916, 942, 955 | 900, 916, 924, 933 |
+| A new line in an open app session, drawn, from the request for it | 61, 96, 105, 106 | 75, 90, 130, 185 |
+
+**The 924 was mostly the test's own.** It looked for the text only every half second by then, so anything drawn between about 0.4 and 0.9 s was read as 0.9. The relay is no slower than the direct route. The test looks in every frame now; on a hosted Mac its *done* came 140 and 200 ms after the drawing, instead of up to 480. The earlier figures carry that lateness on both sides of every comparison, so the change is no gain in the app.
+
+**The return isn't slow either.** Its text was drawn 56 to 84 ms after the press. *Current* is something else: only then does the test ask the MacBook for a small turn and wait for its new line. That is the time in the last row, with the request, the stand-in's turn, the way and the drawing in it.
+
+**Where an opening's 400 to 500 ms went**, the same on both routes:
+
+| Part | ms |
+|---|---|
+| From the press to the MacBook | 36 to 78, twice 135 and 174 |
+| **sminos builds the session's first state** | **247 to 308** |
+| Packing it (524 KB of conversation become 29) | 10 to 13, once 28 |
+| The way: the Wi-Fi | 17 to 101, once 320 |
+| Unpacking and handing it to the window | 7 to 12 |
+| Drawing | 45 to 63 |
+
+The 830 was the Wi-Fi: all four pieces had left the MacBook by 444 ms and came between 543 and 760, with round trips of 95 ms in the middle at that moment. Our own pacing held back the last 5 KB of two of the eight openings, which cost about 6 and 17 ms.
+
+**A person's opening doesn't pay for the largest part.** To show a long session, sminos reads its whole transcript once and indexes each row, here 18.7 MB and 32,768 rows. It does that ahead for every live session of an open project, within a few seconds of first seeing it, and keeps it in memory and on disk. The test writes such a session and opens it seconds later, before that is done. Shown three ways:
+
+- sminos's own bench on this MacBook at low priority, a still session of the same length: opened after 1.5 s it takes 1.4 s, after 8 s it takes 0.01.
+- On a hosted Mac, every other opening ten seconds later ([run 52599037370](https://github.com/SSFSKIM/MAWS/actions/runs/52599037370)): sminos's part 0.10 to 0.23 s with the index ready (four), 0.40 to 1.16 without (three). An eighth attempt never started, since its direct connection didn't come up on a Mac at load 17.
+- On this MacBook in daily use, 474 openings in sminos's log: 460 found the index ready, 6 loaded it from disk, 7 started from nothing, none of those longer than 1,126 rows.
+
+**Against the target** (round trip + 300 ms, about 315): missed by 90 to 190 ms as measured, but for the 830. With the index ready, some 230 ms fall away and the same openings would take about 165 to 275, inside it. That last step is a calculation, not a measured opening between the two Macs.
 
 **Typing in a remote terminal wasn't timed.** The terminal opened on the MacBook and showed its prompt; the test's own look at it there never found it. RW7 measured typing on one Mac.
 

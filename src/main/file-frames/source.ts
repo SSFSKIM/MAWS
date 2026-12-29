@@ -4,7 +4,9 @@
 // - A file of this Mac (`localSource`): every range is a raw `files.read` of this Mac's daemon, asked as the page that
 //   owns the token, with the session and the path the command gave and the frame's keys, so the daemon admits or refuses
 //   each read on those same values (constraint 4). An answer with no `identity`, or in a text encoding, is a daemon that
-//   does not know `raw` (it dropped the key and answered the plain read): `unserved`, nothing of it is served.
+//   does not know `raw` (it dropped the key and answered the plain read): `unserved`, nothing of it is served. Every read
+//   is of the version its frame was issued for (RW9 F3): a page or a film asks again as it is read, and would go on in
+//   another version of the file otherwise. A changed one fails the read, which the page is told and shows anew.
 // - A copy of another machine's file (`copySource`): the descriptor main holds for the copy, which has no name (M4,
 //   decision 3), read at a position. A copy cannot change once written, so its identity is fixed.
 // - A sealed frame's document (`memorySource`; the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
@@ -50,7 +52,7 @@ export interface FrameAsk {
 
 export type RawRead = (input: FilesReadInput, as: ClientRef) => Promise<CommandResult<'files.read'>>;
 
-export function localSource(read: RawRead, as: ClientRef, target: { appSessionId: AppSessionId; path: string }, ask: FrameAsk): ByteSource {
+export function localSource(read: RawRead, as: ClientRef, target: { appSessionId: AppSessionId; path: string }, ask: FrameAsk, version: string): ByteSource {
   return {
     async read(offset, length) {
       let answer: Awaited<ReturnType<RawRead>>;
@@ -62,6 +64,7 @@ export function localSource(read: RawRead, as: ClientRef, target: { appSessionId
       if (!answer.ok) throw new FrameReadError('refused', answer.error.message);
       const { identity, encoding, content, bytes } = answer.value;
       if (identity === undefined || encoding !== 'base64') throw new FrameReadError('unserved', 'files.read: this daemon answers no raw read');
+      if (identity !== version) throw new FrameReadError('refused', 'the file changed since its frame was issued');
       return { bytes: Buffer.from(content, 'base64'), size: bytes, identity };
     },
     close: async () => {},

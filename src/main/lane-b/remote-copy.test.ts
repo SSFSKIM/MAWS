@@ -222,6 +222,24 @@ describe('fetchInto', () => {
   });
 });
 
+// RW9 F3: past the hashed read's cap nothing but the version tells one file from another of its size
+it('a copy of a file past the hash is of one version, though another of its size replaced it between two pages', async () => {
+  const dir = await scratch();
+  const SIZE = 9 * 1024 * 1024;
+  let calls = 0;
+  const link = {
+    machine: 'FarMachineRef000000000',
+    name: 'mini',
+    call: async (_name: string, { offset = 0, length = SIZE }: { offset?: number; length?: number }) => {
+      const second = ++calls >= 2;
+      const taken = Math.min(length, SIZE - offset);
+      return { ok: true, output: { encoding: 'base64', content: Buffer.alloc(taken, second ? 'b' : 'a').toString('base64'), bytes: SIZE, offset, length: taken, truncated: offset + taken < SIZE, mime: 'video/mp4', hash: null, utf8: null, version: second ? 'v2' : 'v1' } };
+    },
+  } as unknown as RemoteLink;
+  expect(await fetch(link, join(dir, 'film.mp4'))).toEqual({ ok: true, value: 'written' });
+  expect((await readFile(join(dir, 'film.mp4'))).equals(Buffer.alloc(SIZE, 'b'))).toBe(true);
+});
+
 // UX wave U6b-2 (Decision Log 30): for every caller of the inner read, a pass is written only when what it wrote reaches
 // the size its first page gave. A machine that keeps the size and stops sending (a later page of no bytes) is read again
 // within the tries and then refused as a file that kept changing. Every byte here is invented.

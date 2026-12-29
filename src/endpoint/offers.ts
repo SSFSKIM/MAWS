@@ -12,7 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import type { GradeSpec } from '@shared/ipc/grades';
-import { FOLDER_ASKS, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
+import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
 
 /**
@@ -165,6 +165,8 @@ const ownersCall: OfferRow = { kind: 'call', executor: 'machine', target: 'machi
  * administrators are refused as anyone else is, whatever the folder.
  */
 const memberOwnersCall: OfferRow = { kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: 'member' };
+/** RW9 F3: an act on it, at the registry's grade: under the services' ledger, as any act of the machine's. */
+const memberOwnersAct: OfferRow = { kind: 'act', executor: 'machine', target: 'machine', owners: 'member' };
 /**
  * The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, M9's offers; design §3): the project acts
  * on a machine's own folders, `machine-admin` and the machine's owners' alone, as `addFolder` is; `resolve` an owners'
@@ -369,6 +371,7 @@ export const OFFERS: Offers = {
     'machine.folders.list': ownersCall,
     'session.trust.check': ownersCall,
     ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, memberOwnersCall])) as Record<FolderAsk, OfferRow>), // RW9 F1
+    ...(Object.fromEntries(FOLDER_ACTS.map((name) => [name, memberOwnersAct])) as Record<FolderAct, OfferRow>), // RW9 F3
     'session.projects.addFolder': projectAct,
     // The project registry (M9): a link set or cleared, a location pointed at its folder's new path, a rename and a
     // removal; `link` and `relocate` always step up as `addFolder` does, `update` and `remove` never (step-up.ts).

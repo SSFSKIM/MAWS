@@ -42,7 +42,7 @@ const why = async (promise: Promise<unknown>) => {
 describe('localSource', () => {
   it('a local read asks files.read with raw, named and the page that owns the token, and nothing else', async () => {
     const { read, asked } = reader(() => answer(Buffer.from('%PDF-1.7')));
-    const source = localSource(read, owner, { appSessionId: SESSION, path: PATH }, { named: true });
+    const source = localSource(read, owner, { appSessionId: SESSION, path: PATH }, { named: true }, '1:2:1000:3:4');
     const page = await source.read(10, 8);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.input).toStrictEqual({ appSessionId: SESSION, path: PATH, offset: 10, length: 8, raw: true, named: true });
@@ -51,10 +51,19 @@ describe('localSource', () => {
     expect(page).toMatchObject({ size: 1000, identity: '1:2:1000:3:4' });
   });
 
+  // RW9 F3: each range is a request of its own, so a page or a film would go on in another version otherwise
+  it('a read of another version than the frame was issued for is refused', async () => {
+    let identity = '1:2:1000:3:4';
+    const source = localSource(async () => answer(Buffer.from('%PDF'), { identity }), owner, { appSessionId: SESSION, path: PATH }, { named: true }, '1:2:1000:3:4');
+    expect((await source.read(0, 4)).size).toBe(1000);
+    identity = '1:2:1000:5:6';
+    expect((await why(source.read(0, 4))).why).toBe('refused');
+  });
+
   it('an answer with no identity is unserved', async () => {
     const older: FilesReadOutput = { ...(answer(Buffer.from('%PDF')) as { value: FilesReadOutput }).value };
     delete older.identity; // a daemon that does not know `raw` answers the plain read
-    const source = localSource(async () => ({ ok: true, value: older }), owner, { appSessionId: SESSION, path: PATH }, { named: true });
+    const source = localSource(async () => ({ ok: true, value: older }), owner, { appSessionId: SESSION, path: PATH }, { named: true }, '1:2:1000:3:4');
     expect((await why(source.read(0, 4))).why).toBe('unserved');
   });
 });

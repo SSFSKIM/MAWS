@@ -89,6 +89,16 @@ describe('Edit ▸ Select All', () => {
 // while Blink's own undo stack can undo, and then on the newest undo step's element. The items are the app's own: a page
 // is told which op and answers it from its focused editor, or asks for the native command back; any other contents run
 // the native command as the roles did.
+// RW9 F3: the page loaded again loses what was typed and not saved: main asks first
+it('reloads the page through the question about unsaved files, at Electron’s own chords', () => {
+  const reload = vi.fn();
+  const rows = (items: Item[]): Item[] => items.flatMap((item) => [item, ...(Array.isArray(item.submenu) ? rows(item.submenu as Item[]) : [])]);
+  const reloads = rows(menuTemplate(ACTIONS, {}, ALL, vi.fn(), null, true, reload)).filter((item) => item.label?.endsWith('Reload'));
+  expect(reloads.map(({ label, accelerator }) => [label, accelerator])).toEqual([['Reload', 'Cmd+R'], ['Force Reload', 'Cmd+Shift+R']]);
+  for (const item of reloads) (item.click as () => void)();
+  expect(reload.mock.calls).toEqual([[false], [true]]);
+});
+
 describe('Edit ▸ Undo and Redo', () => {
   const editItem = (id: string, send = vi.fn()) => items(menuTemplate(ACTIONS, {}, ALL, send)).find((item) => item.id === id)!;
   const click = (id: string, send = vi.fn()) => (editItem(id, send).click as () => void)();

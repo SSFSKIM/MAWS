@@ -28,7 +28,7 @@
 //   nothing. `withdraw` takes back an act no copy of which went, and is judged in the step in which a copy would go, so of
 //   a Cancel and a copy going out one wins.
 //   `open`, where given, is asked in that same step, before every copy: what held as the act was made may not any more.
-// - RW6: a Stop and an answer go `atOnce`: on the channel they were made on or not at all (refused `offline`). What a person
+// - RW6: a Stop, an answer and (RW9 F3) a file's save go `atOnce`: on the channel they were made on or not at all (refused `offline`). What a person
 //   saw as they pressed may not stand when the next channel comes. One a copy of which went is asked about as any other.
 // - `if-asked` signs after an `ack refused {reason: 'step-up'}` on an act that is not ambiguous, and sends again under the
 //   same opId: an act the endpoint refused is claimed nowhere, so the id runs once.
