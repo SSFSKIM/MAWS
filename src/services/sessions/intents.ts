@@ -6,9 +6,17 @@
 // `progress` truthful for the start-time reconciliation. A resume's trust bootstrap has no intent to record its id in,
 // so it keeps a transient note at `<userData>/sessions/bootstraps/<bootstrapId>.json` until the bootstrap is forgotten.
 // Every write is temp-then-rename in the same directory, so a reader sees a whole file or none.
+//
+// RW9 F1: where a chat is to run on another machine (`elsewhere`) is kept beside it, in
+// `intents/elsewhere/<appSessionId>.json`. The intent is parsed strictly, so an earlier build would leave out a chat whose
+// file held the field, with its draft; this way it reads the chat as one on this machine. It is kept with the `location`
+// it was chosen beside, and counts only while that is the intent's: an earlier build may have moved the chat meanwhile.
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import * as z from 'zod';
 import type { AppSessionId } from '@shared/graph/ids';
-import { SetupIntentSchema, type SetupIntent } from '@shared/sessions/intent';
+import { ElsewhereSchema } from '@shared/machine/folder-binding';
+import { LocationSchema, SetupIntentSchema, type SetupIntent } from '@shared/sessions/intent';
 import { fileOf, readAll, writeWhole } from './json-files';
 
 export interface IntentStore {
@@ -18,18 +26,25 @@ export interface IntentStore {
   remove(appSessionId: AppSessionId): Promise<void>;
 }
 
+const KeptElsewhereSchema = z.object({ elsewhere: ElsewhereSchema, location: LocationSchema.nullable() });
+
 export class FileIntentStore implements IntentStore {
   private readonly intents = new Map<AppSessionId, SetupIntent>();
+
+  private readonly elsewhere: string;
 
   constructor(
     readonly dir: string,
     private readonly warn: (message: string) => void = (message) => console.warn(`[sessions intents] ${message}`),
-  ) {}
+  ) {
+    this.elsewhere = join(dir, 'elsewhere');
+  }
 
   // Loads every intent on disk (at the service's start). A file whose content is not an intent, or is filed under
   // another id than it names, is skipped and kept.
   async load(): Promise<void> {
     this.intents.clear();
+    const elsewhere = new Map((await readAll(this.elsewhere, this.warn)).map(({ id, value }) => [id, KeptElsewhereSchema.safeParse(value).data]));
     for (const { id, value } of await readAll(this.dir, this.warn)) {
       const parsed = SetupIntentSchema.safeParse(value);
       if (!parsed.success) {
@@ -40,7 +55,9 @@ export class FileIntentStore implements IntentStore {
         this.warn(`${fileOf(this.dir, id)} names ${parsed.data.appSessionId}; skipped`);
         continue;
       }
-      this.intents.set(parsed.data.appSessionId, parsed.data);
+      const kept = elsewhere.get(id);
+      const stands = kept !== undefined && JSON.stringify(kept.location) === JSON.stringify(parsed.data.location);
+      this.intents.set(parsed.data.appSessionId, stands ? { ...parsed.data, elsewhere: kept.elsewhere } : parsed.data);
     }
   }
 
@@ -55,11 +72,16 @@ export class FileIntentStore implements IntentStore {
   // Written to disk first; the memory copy follows only a successful write, so what `get` answers is what survives.
   async put(intent: SetupIntent): Promise<void> {
     const checked = SetupIntentSchema.parse(intent);
-    await writeWhole(this.dir, checked.appSessionId, checked);
+    const { elsewhere, ...own } = checked;
+    // before the intent: one that comes back to this machine is never read as elsewhere again
+    if (elsewhere !== undefined) await writeWhole(this.elsewhere, checked.appSessionId, { elsewhere, location: checked.location });
+    else await rm(fileOf(this.elsewhere, checked.appSessionId), { force: true });
+    await writeWhole(this.dir, checked.appSessionId, own);
     this.intents.set(checked.appSessionId, checked);
   }
 
   async remove(appSessionId: AppSessionId): Promise<void> {
+    await rm(fileOf(this.elsewhere, appSessionId), { force: true });
     await rm(fileOf(this.dir, appSessionId), { force: true });
     this.intents.delete(appSessionId);
   }

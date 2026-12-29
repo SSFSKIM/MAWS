@@ -23,6 +23,10 @@ import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; //
 import type { SessionRecord } from '@shared/graph/session'; // board ticket 421
 import type { SheetModel } from '@shared/sheet/model'; // the question sheet's C5
 import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
+import type { Elsewhere } from '@shared/machine/folder-binding'; // RW9 F1
+import type { MachineRef } from '@shared/machine/ref';
+import { FileIntentStore } from './intents';
+import { prestartShapeRefusal } from './prestart';
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
 
 // The service is Electron-free (its handlers are service-register.ts's).
@@ -1065,6 +1069,46 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D1, D3, D5): a create intent's set,
 // seeded from the machine's default and patched, never a fork's. What a launch, a resume and a fork are served is C7's, below.
+describe('RW9 F1: a New chat that is to run on another machine', () => {
+  let h: SessionHarness;
+  beforeEach(async () => {
+    h = await new SessionHarness({}).start();
+  });
+  afterEach(() => h.dispose());
+  const there: Elsewhere = { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: '/Users/new/Code/site', key: null };
+  const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
+
+  it('keeps where, with the draft, across a restart of the services; null brings it back', async () => {
+    const id = await create();
+    const folder = { path: '/Users/new/Code/site', id: 'x', binding: 'f1.x' };
+    expect((await h.service.patch(id, { elsewhere: { ...there, folder } })).elsewhere).toEqual({ ...there, folder });
+    const draft = { doc: 'words', attachments: [], updatedAt: 'now' };
+    expect((await h.service.patch(id, { draft })).elsewhere).toEqual({ ...there, folder });
+    const again = new FileIntentStore(join(h.userData, 'sessions', 'intents'));
+    await again.load();
+    expect(again.get(id)).toMatchObject({ elsewhere: { ...there, folder }, draft });
+    expect(await h.service.patch(id, { elsewhere: null })).not.toHaveProperty('elsewhere');
+  });
+
+  it('is never started here', async () => {
+    const id = await create();
+    await h.service.patch(id, { elsewhere: there });
+    expect(await h.service.startSession(id, { message: null, options: {} })).toMatchObject({ status: 'invalid', field: 'elsewhere', message: 'this chat starts on Studio' });
+    expect(h.host.launches).toEqual([]);
+    expect(prestartShapeRefusal((await h.service.patch(id, {})))).toMatch(/^elsewhere/);
+  });
+
+  it('a place chosen for the chat’s project goes when another project is chosen; one chosen on the machine stays', async () => {
+    const id = await create();
+    const project = h.index.projects.add(h.work).id;
+    await h.service.patch(id, { elsewhere: { ...there, key: 'k' } });
+    expect((await h.service.patch(id, { projectId: null, location: { kind: 'directory', path: h.work } })).elsewhere).toBeDefined(); // the same choice again
+    expect(await h.service.patch(id, { projectId: project })).not.toHaveProperty('elsewhere');
+    await h.service.patch(id, { elsewhere: there });
+    expect((await h.service.patch(id, { projectId: null, location: { kind: 'directory', path: h.work } })).elsewhere).toEqual(there);
+  });
+});
+
 describe('board ticket 421: the set of MAWS’s tools kept with the session', () => {
   const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
   const DOCS_OFF: MawsToolSet = { ...FULL_MAWS_TOOL_SET, documents: false };

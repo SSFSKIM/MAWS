@@ -34,6 +34,7 @@ import { grades as taskBoard } from './grades/task-board'; // the Task Board's B
 import { grades as peers } from './grades/peers'; // the Peers spec's M1
 import { grades as triage } from './grades/triage'; // the attention sidebar
 import { grades as fleet } from './grades/fleet'; // the Fleet page
+import { grades as folder } from './grades/folder'; // RW9 F1
 import { grades as messages } from './grades/messages'; // the Inbox
 import { grades as pulls } from './grades/pulls'; // pull requests
 import { grades as machineSettings } from './grades/machine-settings'; // P5 O3-D
@@ -104,6 +105,7 @@ const NAMESPACE_GRADES = {
   pulls, // pull requests
   messages, // the Inbox
   fleet, // the Fleet page
+  folder, // RW9 F1
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
 
 const isSpec = (declared: NamespaceGrades<string>): declared is GradeSpec =>

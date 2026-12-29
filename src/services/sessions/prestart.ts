@@ -38,6 +38,7 @@ export function prestartShapeRefusal(intent: SetupIntent | null): string | null 
   if (intent === null) return 'unknown_intent: no setup intent';
   if (intent.kind !== 'create' || intent.lineage) return 'not_new: a fork or a side thread starts from its source';
   if (intent.launchedBy) return 'spawned: a session another machine asked for';
+  if (intent.elsewhere !== undefined) return 'elsewhere: it starts on another machine'; // RW9 F1
   if (intent.location === null) return 'no_location: no project chosen';
   if (intent.location.kind === 'newWorktree') return 'new_worktree: its checkout is made at Send';
   if (intent.progress.lastFailure !== null) return 'failed: a failed attempt waits for its card';

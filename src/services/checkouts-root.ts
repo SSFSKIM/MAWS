@@ -9,6 +9,7 @@ import type { ShellSource } from '@shared/host/shell-env';
 import type { ClientPort } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
+import { machineHomes } from '@shared/machine/machine-home';
 import type { ServicesBus } from '@shared/spine/bus';
 import type { SessionDigest } from '@shared/ipc/schema';
 import type { SpineView } from '@shared/spine/view';
@@ -19,6 +20,8 @@ import type { FileLinks } from './files/links';
 import { createIgnoreCheck } from './files/ignored';
 import { createNamedPaths, type NamedTextProvider } from './files/named';
 import { registerFilesHandlers } from './files/register';
+import { FolderBindings } from './folders/bindings';
+import { registerFolderHandlers } from './folders/register';
 import type { FilesService } from './files/service';
 import { createUpload, createUploadReader, scheduleUploadSweep } from './files/upload';
 import { FileLister, followSpineRoots, spineAdmitted, spineRoots } from './git/ls-files';
@@ -60,6 +63,8 @@ export interface CheckoutsDeps {
   // and platform as `machine.folders.list` reads them, which another machine's outside acts walk under; absent: the
   // service's own (`machineHome`, this process's platform)
   where?: Home;
+  // RW9 F1: this machine's ref, which a folder's binding names; absent (a suite's): no folder is opened for another machine
+  machine?: string;
   // perf-under-load M19 (board 951; Design §7a, DL-53): when this Mac last missed a file event, kept in mawsd's directory
   // so a restart remembers it; absent: kept in memory alone
   gitMisses?: MissMemory;
@@ -73,7 +78,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, sent, own, where, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
@@ -106,6 +111,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   const files = registerFilesHandlers(allowlistOf(view), {
     bus,
     emit: (payload) => void bus.emit('files.changed', payload),
+    emitFolder: (payload) => void bus.emit('folder.changed', payload), // RW9 F1
     port: clientPort, // files.openExternal; E1: files.reveal
     admitted: fileAdmission(view),
     named: named.names,
@@ -121,6 +127,10 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
     upload: uploadRoots ? createUpload({ sessions: view, roots: uploadRoots, git: createGitRunner(), log: filesLog }) : undefined,
     readUploads: createUploadReader({ sessions: view }), // P5 O7 M8: a remote send's uploads, read for the endpoint
   });
+  // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
+  // members the endpoint judged; its files through the same service, over the folder the one check gave
+  const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().map((row) => row.directory), own });
+  if (folders !== null && where !== undefined) registerFolderHandlers({ bus, bindings: folders, files, where });
   const stopUploadSweep = uploadRoots ? scheduleUploadSweep(uploadRoots, { log: filesLog }) : () => {};
   // E6: source control over the session's checkout (reader R15); mutations through the mutating runner under the
   // login-shell capture, which is also the environment its trust gate reads (the engine's); after each mutation git's
@@ -150,6 +160,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
         ['git.lsFiles roots', unfollowRoots],
         ['ignore check', () => void ignore.dispose()],
         ['files', () => files.dispose()],
+        ['folders', () => void folders?.dispose()],
         ['upload sweep', stopUploadSweep],
         ['scm', () => scm.dispose()],
       ]),

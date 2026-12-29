@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { ADMISSION_CASES, admissionRepos, type AdmissionPaths } from '../../../test/support/admission-cases';
+import type { Elsewhere } from '@shared/machine/folder-binding';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { GitFixture, runGit } from '../../../test/support/git-fixture';
 import { admittedFolder, allowlistOf, rootsOf, under } from './allowlist';
@@ -89,6 +90,11 @@ describe('the allowlist of a session that has not started', () => {
     expect(recordOf(fresh)(ID)).toEqual({ directory: '/repo', additionalDirectories: ['/extra'], worktree: null });
     const made = intent({ kind: 'newWorktree', repoRoot: '/repo', name: 'n', branch: { kind: 'new', name: 'n', base: 'HEAD' } }, { progress: { worktree: { path: '/repo-n', branch: 'n', head: 'h', createdHere: true } } as never });
     expect(recordOf(made)(ID)).toEqual({ directory: '/repo-n', additionalDirectories: ['/extra'], worktree: null });
+  });
+
+  it('is nothing while the chat is to run on another machine, whatever folder here it still names (RW9 F1)', () => {
+    const elsewhere = { machine: 'studio-machine-ref-1', name: 'Studio', checkout: null, key: null } as Elsewhere;
+    expect(recordOf(intent({ kind: 'directory', path: '/project' }, { elsewhere }))(ID)).toBeNull();
   });
 
   it('is nothing for an unknown id or a New chat with no project chosen yet', () => {
