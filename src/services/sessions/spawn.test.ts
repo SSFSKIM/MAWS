@@ -662,6 +662,29 @@ describe('session.spawn on the spine', () => {
       for (const spec of launched) expect(runs(spec)).toEqual({ exit: 0, at: path });
     });
 
+    // its engine ended before the first message: until the conversation has a transcript, it is still that start
+    it('starts a chat that never got a message again in that folder, and not in another put in its place', async () => {
+      const { bus, launched, sent } = await composed(OPENED);
+      const path = folderIn('site');
+      trust(path);
+      const word = await wordOf(bus, path);
+      const args = { checkout: path, folder: word, permission_mode: 'default', until: 'ready' };
+      const answer = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000e1', opCreated: new Date().toISOString(), claim: { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' }, action: { action: 'session.spawn', args, signature: 'sig-1' }, name: 'session.spawn', input: { ...args, by: ME } });
+      const { appSessionId } = (answer as { value: { result: { value: { appSessionId: AppSessionId } } } }).value.result.value;
+      await expect.poll(async () => (await record(bus, appSessionId))?.engineSessionId ?? null).not.toBeNull();
+      const start = () => bus.invoke('session.start', { appSessionId, message: { content: 'hello', display: 'hello' }, options: {} } as never);
+      expect(await start()).toMatchObject({ ok: true, value: { status: 'starting' } });
+      await expect.poll(() => launched.length).toBe(2);
+      expect(runs(launched[1]!)).toEqual({ exit: 0, at: path });
+      await expect.poll(() => sent.length).toBe(1);
+
+      swap(path);
+      await expect.poll(async () => (await start()) as unknown).toMatchObject({ ok: true, value: { status: 'starting' } });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(launched).toHaveLength(2);
+      expect(sent).toHaveLength(1);
+    });
+
     it('is refused without the member the endpoint judged, and for another’s word', async () => {
       const { bus } = await composed(OPENED);
       const path = folderIn('site');
@@ -721,6 +744,7 @@ describe('session.spawn on the spine', () => {
     });
     await expect.poll(async () => await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
     expect(kept()).toBe(false);
-    expect(await record(bus, appSessionId)).toMatchObject({ appId: appSessionId, directory: checkout });
+    // with an engine session, by which another machine's request for it is placed (src/endpoint/targets.ts)
+    expect(await record(bus, appSessionId)).toMatchObject({ appId: appSessionId, directory: checkout, engineSessionId: expect.any(String) });
   });
 });

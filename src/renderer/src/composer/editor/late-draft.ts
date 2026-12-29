@@ -147,6 +147,11 @@ export function leaveReturned(id: AppSessionId, port: Port, returned: Returned):
 }
 /** Those, for the session's next box. */
 export const takeReturned = (id: AppSessionId): Returned[] => readers.get(id)?.back.splice(0) ?? [];
+/** RW9 F6: whether words of the session wait here for its stored draft to be read, or for a box. */
+export const holdsWordsHere = (id: AppSessionId): boolean => {
+  const reader = readers.get(id);
+  return reader !== undefined && (reader.left !== null || reader.back.length > 0);
+};
 /** The words left, for the session's next box. */
 export function takeLeft(id: AppSessionId): ComposerDoc | null {
   const reader = readers.get(id);

@@ -9,6 +9,8 @@
 //     as it is when a `/clear` rebound it to another id; the intent goes.
 //     RW9 F6: so is a start asked from another machine that carried no message (`launchedBy`): its asker hears from the
 //     operation's ledger that the session is there (spine-root.ts), so it is, its engine started again by its first message.
+//     It is bound to its pin, transcript or none: a session with no engine id can't be placed for that machine's requests
+//     (src/endpoint/targets.ts), and one with no transcript starts anew under its id (resume.ts).
 // (b) none: the message never reached C3. The provisional record is removed as rollback removes it (the tab survives
 //     through C5's retention, whose predicate is the retained intent), and the intent stays failed with its message,
 //     its pin and any worktree, for the failure card's Retry.
@@ -36,7 +38,8 @@
 // setup would have: the thread renamed through the engine (or in the index when the engine refuses, as for a thread
 // whose process is gone) and its `opened` row recorded and shown in the parent's transcript. A bind the quit
 // interrupted after its rename runs again harmlessly: the rename repeats and the row is inserted or ignored.
-import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { randomUUID } from 'node:crypto';
+import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { SetupResources } from '@shared/sessions/setup';
@@ -86,7 +89,7 @@ export async function reconcileIntent(s: Setup, intent: SetupIntent, live: LiveR
   if (sent || transcript || queued || promised) {
     const rebound = record.engineSessionId !== null && pin !== null && record.engineSessionId !== pin; // a `/clear` in the first message
     if (!rebound) {
-      if (transcript) s.sessions.bindEngineId(appSessionId, pin!);
+      if (transcript || promised) s.sessions.bindEngineId(appSessionId, pin ?? (randomUUID() as SessionId));
       else if (record.engineSessionId !== null) s.sessions.unbindEngineId(appSessionId);
     }
     return handOff(s, intent);

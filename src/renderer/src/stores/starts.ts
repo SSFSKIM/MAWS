@@ -22,6 +22,12 @@ export function forgetStart(tab: string): void {
   });
 }
 
+/** The person lets go of what is said of the chat's start. */
+export function letGo(tab: string, client: MawsBridge): void {
+  forgetStart(tab);
+  void client.invoke('intent.startOver', { tab });
+}
+
 /** A chat that is starting, and whose words are not the person's to change meanwhile. */
 export const holdsWords = (start: ChatStart | null | undefined): boolean => start != null && (start.stands === 'started' || (start.stands === 'going' && !start.cut));
 

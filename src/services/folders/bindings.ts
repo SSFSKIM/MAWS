@@ -145,7 +145,7 @@ export class FolderBindings {
    */
   async entry(text: string, by: FolderAsker): Promise<{ word: string } | Refused> {
     const checked = await this.check(text, by, { start: true });
-    return 'refused' in checked ? checked : { word: await this.#word(checked.folder.path, checked.folder.anchor, by) };
+    return 'refused' in checked ? checked : { word: await this.#wordOf(this.#who(by), checked.folder.path, checked.folder.anchor) };
   }
 
   /** The folder at `path`, where it is the one `word` was given for: what `check` answers, for a start. */
@@ -155,14 +155,25 @@ export class FolderBindings {
     if (!readableInside(path, this.where, this.openedBy(by))) return { refused: 'protected' };
     const at = await this.#at(path);
     if (typeof at === 'string') return { refused: at === 'nothing' ? 'gone' : at };
-    if (word !== (await this.#word(path, at, by))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
+    if (word !== (await this.#wordOf(this.#who(by), path, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
+    return { folder: { path, anchor: at, still: this.#still(path, at) } };
+  }
+
+  /**
+   * The folder at `path`, where it is still the one `word` was given for: a chat's that `standing` let start in it, whose
+   * rights are a session's by now.
+   */
+  async again(word: string, path: string): Promise<{ folder: StandingFolder } | Refused> {
+    const at = await this.#at(path);
+    if (typeof at === 'string') return { refused: at === 'nothing' ? 'gone' : at };
+    if (word !== (await this.#wordOf(word.slice(0, word.indexOf('.')), path, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
     return { folder: { path, anchor: at, still: this.#still(path, at) } };
   }
 
   /** Of a disk other than the home's its number too: another disk may be mounted in its place. */
-  async #word(path: string, { dev, ino, birth }: Anchor, by: FolderAsker): Promise<string> {
+  async #wordOf(who: string, path: string, { dev, ino, birth }: Anchor): Promise<string> {
     const disk = dev === (await this.#homeDevice()) ? 'home' : dev;
-    return `${this.#who(by)}.${digest([path, disk, ino, birth === '0' ? this.#run : birth])}`;
+    return `${who}.${digest([path, disk, ino, birth === '0' ? this.#run : birth])}`;
   }
 
   #who(by: FolderAsker): string {

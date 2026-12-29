@@ -13,6 +13,7 @@ import type { TakeOverDeps } from './take-over'; // W7
 import type { AcquisitionMemory } from './availability'; // P2-A
 import { normalizePath } from '@shared/sessions/trust';
 import { resolveStorePaths, slugOf } from '../../engine-host/fs/paths';
+import type { FolderBindings } from '../folders/bindings'; // RW9 F6
 import type { GitRun } from '../git/runner';
 import type { WorktreeService } from '../git/worktrees';
 import type { ProjectStore } from '../index/projects';
@@ -52,6 +53,7 @@ export interface SessionServiceDeps {
   trash: (path: string) => Promise<void>; // shell.trashItem
   port: Pick<ClientPort, 'reveal'>; // the client port (OX4): `session.revealPath` shows a place in Finder
   replay?: ReplaySeam | null; // the e2e seam (MAWS_E2E_REPLAY_FIXTURES)
+  folders?: () => Pick<FolderBindings, 'again'> | null; // RW9 F6: the folders opened from another machine
   settings?: () => C10Settings;
   userDefaults?: () => Promise<UserEngineDefaults>; // W3: the user's own settings.json (read only); absent, none
   launchGate?: LaunchGate; // C12: consulted when a setup or a resume begins; absent, every launch may go

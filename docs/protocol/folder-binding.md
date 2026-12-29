@@ -160,12 +160,13 @@ The act is the one that starts any chat there, `session.spawn`, stepped up as be
 - **Trust and the confirmation come first**, as for every chat. `untrusted` starts nothing.
 - **A start cut off by the end of the machine's MAWS** is `refused` when no chat came of it, and `ok` when one did. The operation can be asked about for as long as any act.
 
-What others see of the chat is what they would see of one started in the folder by hand: with its first message its transcript names the folder, and the index files it under a project it discovers there. Before that message it is a session with no transcript; it runs again as it was if its engine has to be started anew.
+What others see of the chat is what they would see of one started in the folder by hand: with its first message its transcript names the folder, and the index files it under a project it discovers there. Before that message it is a session with no transcript; if its engine has to be started anew it runs again under the id it has, in the same folder or not at all: the word is in the signed act its record keeps.
 
 In the app the first message is not part of the start. It is an ordinary message to the chat, under an id chosen at the press, so each of the two has its own answer:
 
-- [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record goes in the same file write in which the message goes out.
-- [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's, then the message goes, or comes back into the box.
+- [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record stays until the window says that the words are the chat's for good.
+- [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's, then the message goes, or comes back into the box. The New chat's own draft keeps the words, files too, until the session has the message or its store has them, as the message's draft or the box's; then the New chat goes.
+- A run that finds the start with a record of its message sends nothing: it gives the message its words back, and asks after it as after any.
 - The message goes by itself only while the app runs and the machine was never out of reach for longer than any message waits for it (`GRACE_MS`). After that, or a quit, the chat opens with the words and files in its box, and one line says they weren't sent.
 
 ## In the app: ask the place

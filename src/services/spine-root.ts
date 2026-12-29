@@ -740,6 +740,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       },
       git: createGitRunner(),
       worktrees,
+      folders: () => checkoutsRoot?.folders ?? null, // RW9 F6
       intents,
       bootstraps: new BootstrapNotes(join(sessionsDir, 'bootstraps')),
       userData: profile,

@@ -281,7 +281,7 @@ export function resumeRouteOf(record: Pick<SessionRecord, 'gateway'>, options: P
 // the attempt serves, which is the record's own (D1; served-set.ts refuses rather than serve another), or the record's
 // with the engine's question tool where it holds a sheet (the question sheet's C5, F5; served-set.ts's `sheetOverride`).
 // The question sheet's C5 (F4): `ctx.sminosHome`, as at an intent's launch.
-export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null; blank?: boolean }, settings: C10Settings = readSettings()): LaunchSpec {
+export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null; blank?: boolean; enter?: string[] }, settings: C10Settings = readSettings()): LaunchSpec {
   const route = resumeRouteOf(record, options, settings); // P5 O7 M9
   const recordEffort = EffortSchema.safeParse(record.effort);
   return toLaunchSpec(
@@ -304,6 +304,7 @@ export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, 
       ...(ctx.mawsTools !== undefined && { mawsTools: ctx.mawsTools }), // board ticket 421
       ceiling: ctx.ceiling ?? null,
       ...(ctx.sminosHome ? { sminosHome: ctx.sminosHome } : {}), // the question sheet's C5 (F4)
+      ...(ctx.enter !== undefined && { enter: ctx.enter }), // RW9 F6
     },
     settings,
   );

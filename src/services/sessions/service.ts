@@ -239,6 +239,7 @@ export class SessionService {
       env,
       chatFolders: this.deps.chatFolders,
       replay: this.deps.replay ?? null,
+      folders: this.deps.folders, // RW9 F6
       settings: this.deps.settings ?? readSettings,
       userDefaults: this.deps.userDefaults ?? (async () => NO_USER_DEFAULTS), // W3
       launchGate: this.deps.launchGate ?? (async () => null), // C12

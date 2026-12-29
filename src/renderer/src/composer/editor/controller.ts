@@ -14,7 +14,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
-import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
+import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
@@ -32,7 +32,7 @@ import { clearLineDraft } from './line-draft'; // RW6
 import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
-import { awaitStored, boxTook, forgetReaders, forgetWords, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
+import { awaitStored, boxTook, forgetReaders, forgetWords, holdsWordsHere, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
 import { findMatch, historyNavigation, matchPlace, recallDoc, recallEntries, recallLine, recallText, searchKeyOf, searchLine, type HistoryNav, type Recall } from './history';
 import { flatten, offsetAt, posAt } from '../live-edit/flat'; // mod client repair, U4
 import { LiveEdits } from '../live-edit/live-edit';
@@ -263,6 +263,13 @@ export function giveBackWords(client: MawsBridge, appSessionId: AppSessionId, do
   else void cleared.then(leave); // no box shows them: they are saved before whatever draft is read, which must not be that one
   return kept;
 }
+/** RW9 F6: how often it is looked whether a session's words are stored. */
+export const STORED_LOOK_MS = 250;
+/** RW9 F6: settles once the session's store has answered that it has all that stands in its box, or was given back to it. */
+export async function untilStored(appSessionId: AppSessionId): Promise<void> {
+  const stored = () => (boxes.get(appSessionId)?.handedOver() ?? !holdsWordsHere(appSessionId)) && !draftUnanswered(appSessionId);
+  while (!stored()) await new Promise((resolve) => setTimeout(resolve, STORED_LOOK_MS));
+}
 /** Another person is signed in: what was given back for these sessions and is in no box yet is not theirs. */
 export function forgetGivenBack(which: (id: AppSessionId) => boolean): void {
   for (const [id, box] of boxes) if (which(id)) box.dropReturned();
@@ -445,6 +452,12 @@ export class EditorController {
     this.returning.push(returned);
     if (!this.takenIn && returned.draft !== null) return void awaitStored(this.inputs.appSessionId, this.drafts, this.waiting); // the draft it is reading may hold them
     this.takeReturned();
+  }
+  /** RW9 F6: hands what stands in the box to its store now; false: it can't take it yet. */
+  handedOver(): boolean {
+    if (!this.takenIn || this.busy || this.returning.length > 0) return false;
+    this.writer.flush();
+    return true;
   }
   dropReturned(): void {
     this.returning = [];

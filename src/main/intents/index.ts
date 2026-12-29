@@ -34,7 +34,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; starting():
   const now = () => Date.now();
   const here = { ...deps.here, now };
   const docs = new Map<string, unknown>(); // by record, the document last said
-  const store = intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log, (messages) => messages.forEach((id) => starts.carried(id)));
+  const store = intentStore(join(deps.userData, 'intents', 'intents.json'), deps.log);
   const book = new IntentBook({
     store,
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),

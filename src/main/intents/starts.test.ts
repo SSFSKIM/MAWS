@@ -74,7 +74,7 @@ class App {
   readonly page = endableClientRef(`page-${Math.random()}`);
   readonly said: ChatStart[] = [];
   readonly gone: string[] = [];
-  readonly store = intentStore(join(dir, 'intents.json'), () => {}, (ids) => ids.forEach((id) => this.starts.carried(id)));
+  readonly store = intentStore(join(dir, 'intents.json'), () => {});
   readonly starts: ChatStarts;
   readonly #onRemote = new Set<() => void>();
 
@@ -134,7 +134,7 @@ const file = () => JSON.parse(readFileSync(join(dir, 'intents.json'), 'utf8')) a
 const until = (read: () => unknown, value: unknown) => expect.poll(read, { timeout: 5_000, interval: 5 }).toEqual(value);
 
 describe('a chat’s start on another machine', () => {
-  it('is on the disk before it leaves, with no word and no path, and gone from it in the write that has its message', async () => {
+  it('is on the disk before it leaves, with no word and no path, and stays there with its message until the words are the chat’s', async () => {
     const app = new App(new Machine());
     let atMachine: unknown = null;
     const hear = app.machine.hear.bind(app.machine);
@@ -148,9 +148,12 @@ describe('a chat’s start on another machine', () => {
     expect(app.starts.take('tab-1', app.page)).toEqual({ won: true, sends: true });
 
     await app.store.save(() => [{ id: MESSAGE, kind: 'message', stands: 'out', machine: 'mini' } as unknown as KeptIntent], true);
-    expect(file()).toMatchObject({ intents: [{ id: MESSAGE }] });
-    expect(file().starts).toBeUndefined();
+    expect(file()).toMatchObject({ intents: [{ id: MESSAGE }], starts: [{ message: MESSAGE, stands: 'started', session: CHAT }] });
+    expect(app.gone).toEqual([]);
+    app.starts.over('tab-1');
     expect(app.gone).toEqual(['tab-1']);
+    await until(() => file().starts, undefined);
+    expect(file()).toMatchObject({ intents: [{ id: MESSAGE }] });
   });
 
   it('joins a second press, from this page or another, and starts one chat', async () => {
@@ -174,6 +177,18 @@ describe('a chat’s start on another machine', () => {
     await until(() => app.now?.stands, 'started');
     expect(app.machine.chats).toBe(1);
     expect(app.starts.take('tab-1', app.page)).toEqual({ won: true, sends: true });
+  });
+
+  it('is asked about on a machine that went back to a version without such starts, and settled by its ledger', async () => {
+    const app = new App(new Machine());
+    app.loses = 'coming';
+    app.starts.begin(INPUT, app.page);
+    await until(() => app.machine.chats, 1);
+    app.cut();
+    app.link!.peers = ['rl2.executor.machine', 'rl2.ledger-names'];
+    app.back();
+    await until(() => app.now?.stands, 'started');
+    expect(app.machine.chats).toBe(1);
   });
 
   it('that never came is known not to have been', async () => {

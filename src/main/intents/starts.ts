@@ -9,8 +9,10 @@
 // - The chat's first message goes by itself only from the page that was pressed in, while nothing came between: `cut` once
 //   that page or this app ended, or the machine was out of reach for longer than a message waits for it (GRACE_MS). A cut
 //   one brings its words to the chat's box, and the person sends them.
-// - One page moves the words into the chat (`take`); the record goes when it says so, or in the write that first has the
-//   message itself, whichever is first. Until then a new run finds it as it was.
+// - One page moves the words into the chat (`take`), and the record goes when it says that they are there for good
+//   (`over`): the New chat, whose intent has them until then, is discarded after it. A run that ends before that leaves
+//   both to the next. Whether the message had left by then is told by its own record, which was on the disk before it
+//   did, in the same file: with one it is asked about, never sent again.
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandOutput } from '@shared/ipc/schema';
@@ -117,11 +119,6 @@ export class ChatStarts {
     if (rec === undefined || (rec.stands === 'going' && !rec.cut)) return;
     this.#forget(rec);
     void this.#save().catch((error: Error) => this.deps.log(`that a chat's start is over could not be written down: ${error.message}`));
-  }
-
-  /** The message itself has a record that is on the disk: what the start was kept for. */
-  carried(message: string): void {
-    for (const rec of this.#recs.values()) if (rec.message === message) this.#forget(rec);
   }
 
   #forget(rec: Rec): void {

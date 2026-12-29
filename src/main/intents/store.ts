@@ -123,12 +123,11 @@ function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: Kep
 export interface StartStore {
   /** Those the last run left; the file is read once, for both. */
   starts(): Promise<KeptStart[]>;
-  /** On the disk, and in its place, before it is answered. A start whose message the same write has is left out of it. */
+  /** On the disk, and in its place, before it is answered. */
   saveStarts(now: () => KeptStart[]): Promise<void>;
 }
 
-/** `carried`: the messages whose start a write left out, once it is done. */
-export function intentStore(path: string, log: (line: string) => void, carried: (messages: readonly string[]) => void = () => {}): IntentStore & StartStore {
+export function intentStore(path: string, log: (line: string) => void): IntentStore & StartStore {
   type Waiter = { sync: boolean; done(): void; failed(error: unknown): void };
   let waiting: Waiter[] = [];
   let latest: () => KeptIntent[] = () => loaded;
@@ -176,12 +175,10 @@ export function intentStore(path: string, log: (line: string) => void, carried: 
       waiting = [];
       try {
         const intents = latest();
-        const all = latestStarts();
-        const starts = all.filter((start) => !intents.some((one) => one.id === start.message));
+        const starts = latestStarts();
         const { waiting: kept, ...file } = written(intents);
         await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }), ...(starts.length > 0 && { starts }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
         for (const one of asked) one.done();
-        if (starts.length < all.length) carried(all.filter((start) => !starts.includes(start)).map(({ message }) => message));
       } catch (error) {
         for (const one of asked) one.failed(error);
       }
