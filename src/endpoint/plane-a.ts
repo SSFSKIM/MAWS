@@ -411,9 +411,9 @@ export class PlaneA implements Plane<SessionSubscription> {
     const sub = up.sub!;
     const at: Position = { epoch: up.epoch, seq: entry.seq };
     // RW8: text deflates to a fraction, so a paced channel (RW7) has it across in one window instead of several
-    if (entry.kind === 'snap') return sub.readsPacked ? sub.packed(at, entry.body) : sub.snap(at, entry.body);
+    if (entry.kind === 'snap') return sub.readsPacked ? sub.packed(at, entry.body, true) : sub.snap(at, entry.body);
     // The device's credit has been out longer than the ring holds: what it lacks is gone, so a fresh snapshot.
-    if (sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return this.#restart(up, 'its device’s credit was out longer than its ring holds');
+    if (!sub.packing && sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return this.#restart(up, 'its device’s credit was out longer than its ring holds');
     sub.ev(at, entry.body);
   }
 }

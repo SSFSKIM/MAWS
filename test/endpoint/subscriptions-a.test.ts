@@ -113,10 +113,10 @@ describe('a lane A `full` subscription', () => {
     expect(await again).toMatchObject({ mode: 'snapshot', epoch: fresh.sub });
   });
 
-  it('moves to a snapshot when the device’s credit is out for longer than its ring holds', async () => {
+  it.each([{ how: 'as it stands', capabilities: [] }, { how: 'packed', capabilities: ['rl2.light-opening'] }])('moves to a snapshot when the device’s credit is out for longer than its ring holds, one that opened $how', async ({ capabilities }) => {
     const f = await startEndpoint(org, started, { subscriptions: { ringBytes: 4096, backlogBytes: 4096 } });
     const s = await sminos(f);
-    const a = await openRemote(f, org.a1, org.A);
+    const a = await openRemote(f, org.a1, org.A, { capabilities });
     const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' }, { credit: 1 });
     const up = await serve(s);
     await ask;
@@ -160,6 +160,32 @@ describe('a lane A `full` subscription', () => {
     const packed = await opened(['rl2.light-opening']);
     expect(plain).toBeGreaterThan(30 * text.length);
     expect(packed).toBeLessThan(plain / 5);
+  });
+
+  it('opens once with more waiting requests behind a packed opening than may wait for credit (RW8)', async () => {
+    const f = await startEndpoint(org, started, { subscriptions: { backlogBytes: 64 * 1024 } });
+    const s = await sminos(f);
+    s.send({ t: 'pending', project: PROJECT, raised: Array.from({ length: 10 }, (_, i) => ({ ...RAISED, request: `toolu_${i}`, input: { command: 'x'.repeat(12 * 1024) } })) });
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.light-opening', 'rl2.ready-mark'] });
+    const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' });
+    await serve(s);
+    await ask;
+    await waitFor(a, (m) => m.t === 'ready' && m.sub === 's1', 'the ready mark');
+    expect(kinds(a, 's1')).toEqual(Array.from({ length: 10 }, () => 'raised'));
+    expect(s.received.filter((x) => x.t === 'subscribe')).toHaveLength(1);
+  });
+
+  it('counts a packed opening the device has no credit for as part of what waits (RW8)', async () => {
+    const f = await startEndpoint(org, started, { subscriptions: { backlogBytes: 128 * 1024 } });
+    const s = await sminos(f);
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.light-opening'] });
+    const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' }, { credit: 1 });
+    const up = await s.next((x) => x.t === 'subscribe', 'an upstream subscribe');
+    s.send(plane('snapshot', { rows: [{ uuid: 'r1', text: 'x'.repeat(900 * 1024) }], more: false, subagents: [], presence: null, streaming: [], host: [] }, { sub: up.sub as string, n: 0 }));
+    await ask;
+    await until(() => of(a, 's1').some((m) => m.t === 'snap'), 'the first page');
+    s.send(counter()(up.sub as string, 'row', { row: { uuid: 'later' } }));
+    await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the upstream started over');
   });
 
   it('ends when RL10 to sminos goes', async () => {
