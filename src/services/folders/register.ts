@@ -95,6 +95,11 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     if (name === undefined) throw invalid(`folder.asked: no such command: ${command.slice(0, 64)}`);
     return asked(name, input, by, client);
   });
+  // RW9 F5: where a terminal starts, for the endpoint. The start itself compares the folder again (./enter.ts).
+  register('folder.place', async ({ binding, by }) => {
+    const checked = await bindings.check(binding, by, { start: true });
+    return 'refused' in checked ? refused(checked.refused) : { status: 'placed', path: checked.folder.path, anchor: checked.folder.anchor };
+  });
   // The names an app calls are its own machine's to send to another one. Here nobody has judged who asks.
   for (const name of FOLDER_ASKS) {
     register(name, () => {

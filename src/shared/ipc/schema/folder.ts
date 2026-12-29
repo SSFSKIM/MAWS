@@ -10,7 +10,7 @@
 // from a file that is missing in it, which fails as the same read of a session's file does. `reason` is a plain string:
 // a later host may have more.
 import * as z from 'zod';
-import { BINDING_MAX } from '../../machine/folder-binding';
+import { BINDING_MAX, PlacedSchema } from '../../machine/folder-binding';
 import type { CommandSpec } from './common';
 import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema } from './files';
 
@@ -63,6 +63,9 @@ export const FolderReadOutputSchema = z.discriminatedUnion('status', [FilesReadO
 const FolderPathSchema = z.strictObject({ binding: BindingString, path: z.string() });
 export const FolderWatchOutputSchema = z.discriminatedUnion('status', [z.strictObject({ status: z.literal('watching'), id: z.string() /* what its changes are told by */ }), RefusedSchema]);
 
+/** RW9 F5: the folder as it was found just now, for a terminal's start in it (`pty.spawnIn`). */
+export const FolderPlaceOutputSchema = z.discriminatedUnion('status', [PlacedSchema.extend({ status: z.literal('placed') }), RefusedSchema]);
+
 /** Who asks, as the endpoint judged: the word for their enrollment and the machine's, and the protected folders they opened. */
 export const FolderAskerSchema = z.strictObject({ enrollment: z.string().min(1), opened: z.array(z.string()).max(64) });
 export type FolderAsker = z.infer<typeof FolderAskerSchema>;
@@ -76,6 +79,7 @@ export const commands = {
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
   // command's own schema; the answer is that command's
   'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.union([FolderOpenOutputSchema, FolderListOutputSchema, FolderReadOutputSchema, FolderWatchOutputSchema, z.void()]), owner: 'machine' },
+  'folder.place': { input: z.strictObject({ binding: BindingString, by: FolderAskerSchema }), output: FolderPlaceOutputSchema, owner: 'machine' }, // main-only, the endpoint's
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */

@@ -68,6 +68,9 @@ function bringUp(pid: number) {
         spawn: (input) => real.table()!.spawn(input),
         listFor: (input) => real.table()!.listFor(input),
         attachMetadata: (ptyId) => real.table()!.attachMetadata(ptyId),
+        spawnIn: (input) => real.table()!.spawnIn(input),
+        listBefore: (input) => real.table()!.listBefore(input),
+        handOver: (input) => real.table()!.handOver(input),
         kill: async (input) => {
           await gate;
           killRuns += 1;

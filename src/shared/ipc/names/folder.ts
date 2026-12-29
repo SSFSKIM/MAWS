@@ -4,4 +4,4 @@ export const commands = ['folder.open', 'folder.list', 'folder.read', 'folder.wa
 
 export const events = ['folder.changed'] as const;
 
-export const mainOnlyCommands = ['folder.asked'] as const; // the endpoint's: any of the above for a member it has judged
+export const mainOnlyCommands = ['folder.asked', 'folder.place'] as const; // the endpoint's: any of the above for a member it has judged

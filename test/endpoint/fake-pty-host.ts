@@ -11,7 +11,7 @@ import { validateCommandInput } from '@shared/ipc/validate';
 import { openPtyOpsLedger, ptyOps, type PtyOpsTable } from '../../src/pty-host/ops';
 import type { FakeServices } from './fake-services';
 
-type Pty = { info: Record<string, unknown> & { ptyId: string; appSessionId: string; alive: boolean; offset: number }; ring: Uint8Array; ringStart: number; checkpoint: number | null };
+type Pty = { info: Record<string, unknown> & { ptyId: string; appSessionId: string | null; alive: boolean; offset: number }; ring: Uint8Array; ringStart: number; checkpoint: number | null };
 type EventListener = Parameters<FakeServices['onEvent']>[0];
 type FrameListener = Parameters<FakeServices['onFrame']>[0];
 
@@ -68,7 +68,7 @@ export class FakePtyHost {
   }
 
   /** A live pty of `appSessionId`, as a spawn makes one. */
-  spawn(appSessionId: string, label = 't1'): string {
+  spawn(appSessionId: string | null, label = 't1'): string {
     const ptyId = `pty-${++this.#next}`;
     this.ptys.set(ptyId, {
       info: { ptyId, appSessionId, label, pid: 1000 + this.#next, cwd: '/work', shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: new Date().toISOString(), alive: true, paused: false, exit: null, offset: 0 },
@@ -155,11 +155,15 @@ export class FakePtyHost {
     const i = (checked.value ?? {}) as Record<string, unknown>;
     switch (name) {
       case 'pty.op':
+        if (this.older && ['pty.spawnIn', 'pty.listBefore', 'pty.handOver'].includes(i.name as string)) return ok({ state: 'refused', reason: 'unavailable' });
         return ok(await this.#ops!.op(checked.value as CommandInput<'pty.op'>));
       case 'pty.opQuery':
         return ok(this.#ops!.opQuery(checked.value as CommandInput<'pty.opQuery'>));
       case 'pty.list':
-        return ok({ ptys: [...this.ptys.values()].map((p) => ({ ...p.info })) });
+        return ok({ ptys: [...this.ptys.values()].filter((p) => p.info.appSessionId !== null).map((p) => this.#shown(p.info)) });
+      case 'pty.all':
+        if (this.older) return no('unknown_command');
+        return ok({ ptys: [...this.ptys.values()].map((p) => ({ chat: null, ...p.info })) });
       case 'pty.replay': {
         // A held replay answers at its release, from the ring as it stands then: frames emitted meanwhile reach the
         // endpoint first, as the real host flushes its output before it replies.
@@ -195,6 +199,13 @@ export class FakePtyHost {
     }
   }
 
+  /** RW9 F5: a host from before a chat's terminals. */
+  older = false;
+  /** An info as a session's terminal is told: with the chat's word only while no session has it. */
+  #shown({ chat, ...info }: Record<string, unknown>): Record<string, unknown> {
+    return info.appSessionId === null ? { ...info, chat } : info;
+  }
+
   /** The table `ptyOps` runs the acts on. */
   #table(): PtyOpsTable {
     const info = (ptyId: string) => {
@@ -216,11 +227,25 @@ export class FakePtyHost {
         this.runs.push('pty.attach');
         const pty = info(ptyId);
         this.attaches.push(ptyId);
-        return { info: { ...pty.info } as never, ringStart: pty.ringStart, nextOffset: pty.info.offset };
+        return { info: this.#shown(pty.info) as never, ringStart: pty.ringStart, nextOffset: pty.info.offset };
       },
       listFor: ({ appSessionId }) => {
         this.runs.push('pty.listFor');
-        return { ptys: [...this.ptys.values()].filter((p) => p.info.appSessionId === appSessionId).map((p) => ({ ...p.info })) as never };
+        return { ptys: [...this.ptys.values()].filter((p) => p.info.appSessionId === appSessionId).map((p) => this.#shown(p.info)) as never };
+      },
+      // RW9 F5: the folder is compared by the real host alone (src/pty-host/ops.test.ts)
+      spawnIn: async ({ chat, label, folder }) => {
+        this.runs.push('pty.spawnIn');
+        if ('refused' in folder) return { status: 'refused', reason: folder.refused };
+        const ptyId = this.spawn(null, label);
+        Object.assign(info(ptyId).info, { chat, cwd: folder.path });
+        return { status: 'started', ptyId: ptyId as never, pid: info(ptyId).info.pid as number, cwd: folder.path };
+      },
+      listBefore: async ({ chat }) => ({ ptys: [...this.ptys.values()].filter((p) => p.info.chat === chat).map((p) => ({ ...p.info, process: 'zsh', idle: true })) as never }),
+      handOver: ({ chat, appSessionId }) => {
+        const mine = [...this.ptys.values()].filter((p) => p.info.chat === chat);
+        for (const p of mine) p.info.appSessionId = appSessionId;
+        return { ptys: mine.map((p) => p.info.ptyId as never) };
       },
     };
   }

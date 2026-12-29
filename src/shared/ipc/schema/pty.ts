@@ -89,7 +89,9 @@ export type PtyBefore = z.infer<typeof PtyBeforeSchema>;
 
 const PtySizeSchema = { cols: z.number().int().positive(), rows: z.number().int().positive() };
 export const PtySpawnInInputSchema = z.strictObject({ binding: z.string().min(1).max(BINDING_MAX), chat: ChatSchema, label: z.string().min(1).max(256), ...PtySizeSchema });
-/** `reason` is a `FolderReason`, or one an app doesn't know: take that for `unreadable`. Nothing ran. */
+/** Why a machine whose pty host is from before `pty.spawnIn` starts none: it keeps that host while its terminals run. */
+export const OLDER_TERMINALS = 'older-terminals';
+/** `reason` is a `FolderReason`, `older-terminals`, or one an app doesn't know: take that for `unreadable`. Nothing ran. */
 export const PtySpawnInOutputSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('started'), ptyId: PtyIdSchema, pid: z.number().int(), cwd: z.string() }),
   z.strictObject({ status: z.literal('refused'), reason: z.string() }),

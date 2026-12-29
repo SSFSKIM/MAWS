@@ -144,6 +144,7 @@ import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models'; // P5 O7 M9
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
+import { everyPty } from '@shared/terminal/every-pty'; // RW9 F5
 import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
@@ -1077,9 +1078,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const settleCredit = async () => {
     if (credit !== 'daemon' || !ptyReady()) return;
     const check = ++ptyCheck;
-    const listed = await hosts.dispatch('pty-host', 'pty.list', undefined);
+    const listed = await everyPty((name) => hosts.dispatch('pty-host', name, undefined));
     if (!listed.ok || credit !== 'daemon' || check !== ptyCheck) return;
-    const { ptys } = listed.value as { ptys: { ptyId: string; alive: boolean; offset: number }[] };
+    const { ptys } = listed;
     for (const pty of ptys.filter((p) => p.alive)) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
     if (ptys.some((p) => p.alive) || ptyRelay.attachedApp() || ptyRequests > 0) return;
     log('no app on pty-host.sock and no pty alive: the pty host exits now and parks');

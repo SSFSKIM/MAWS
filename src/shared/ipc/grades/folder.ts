@@ -10,4 +10,5 @@ export const grades = {
   'folder.watch': 'list',
   'folder.unwatch': 'list',
   'folder.asked': 'internal', // the endpoint's, with who asks
+  'folder.place': 'internal', // the same
 } as const satisfies CommandGrades<'folder'>;

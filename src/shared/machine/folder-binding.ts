@@ -38,7 +38,7 @@ export const FOLDER_REASONS = [
   'gone', 'unreadable', 'replaced', 'unconfirmed',
   'protected', // macOS protects it, and this person hasn't opened it since the host started
   'outside-home', 'symlink-escape', 'no-folder', // no folder that can be opened there
-  'out-of-reach', // open, and a chat can start there; its files, Git and terminals aren't given
+  'out-of-reach', // open, and a chat can start there; its files and Git aren't given
   'repository-replaced', // still that folder, but no longer that checkout
 ] as const;
 export type FolderReason = (typeof FOLDER_REASONS)[number];
