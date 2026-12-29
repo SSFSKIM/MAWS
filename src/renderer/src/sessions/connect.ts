@@ -31,11 +31,17 @@ import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, isBlankChat } from
 import { connectSetup, failureOf, useSetup } from './store';
 import { intentProjectName } from './useSetupIntent';
 import { machineOf } from '@shared/machine/address';
+import { elsewhereFor } from '../ipc/place'; // RW9 F2
+import { folderNameOf, placedAt } from './place-name';
+import { useRemoteSpawn } from './spawn-target';
 
 // The project an unstarted session will run in, by name (`intentProjectName`).
+// RW9 F2: or the folder on another machine it is set to.
 export function projectNameOf(appSessionId: AppSessionId): string | null {
   const intent = useSetup.getState().intents.get(appSessionId);
   if (intent === undefined) return null;
+  const target = elsewhereFor(appSessionId);
+  if (target !== null && target.key === null) return folderNameOf(target);
   return intentProjectName(intent, intent.projectId ? useSessions.getState().projects.get(intent.projectId) : undefined);
 }
 
@@ -44,7 +50,11 @@ export function projectNameOf(appSessionId: AppSessionId): string | null {
 export function unstartedTitle(appSessionId: AppSessionId): UnstartedTitleAnswer | null {
   const intent = useSetup.getState().intents.get(appSessionId);
   if (intent === undefined) return null;
-  return { title: NEW_CHAT, project: projectNameOf(appSessionId), projectId: intent.projectId };
+  const project = projectNameOf(appSessionId);
+  const target = elsewhereFor(appSessionId);
+  if (target === null || target.key !== null) return { title: NEW_CHAT, project, projectId: intent.projectId };
+  const { machine, registry } = target; // RW9 F2: a place of its own there, whatever project here the chat was made in
+  return { title: NEW_CHAT, project, projectId: null, there: { machine, path: placedAt(target), ...(registry !== undefined && { registry }) } };
 }
 
 // The strip and the toolbar call `unstartedTitle` during render without subscribing to the intents, so a change of what
@@ -61,9 +71,11 @@ function watchUnstartedTitles(): () => void {
   const offProjects = useSessions.subscribe((state, previous) => {
     if (state.projects !== previous.projects) unstartedTitlesChanged();
   });
+  const offPlaces = useRemoteSpawn.subscribe((state, previous) => void (state.chosen !== previous.chosen && unstartedTitlesChanged())); // RW9 F2
   return () => {
     offIntents();
     offProjects();
+    offPlaces();
   };
 }
 

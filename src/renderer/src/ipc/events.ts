@@ -48,6 +48,8 @@ import { ipc } from './client';
 import { askUntilAnswered } from './until-answered';
 import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
+import { placeWords } from '../sessions/folder-words'; // RW9 F2
+import { placeStateOf } from '../sessions/place-state';
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
@@ -651,7 +653,24 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
     useFiles.getState().placeMoved(appSessionId);
     useViewer.getState().placeMoved(appSessionId);
   });
-  const offChosen = [connectElsewhere(), connectChosenFolders(client)];
+  // RW9 F2: read again where a read failed while the machine was away; a tree still drawn is told by its own watch
+  const failed = (appSessionId: AppSessionId) =>
+    [...useFiles.getState().listings].some(([key, { status }]) => status === 'error' && key.startsWith(`${appSessionId}\n`)) || [...useViewer.getState().entries.values()].some((entry) => entry.appSessionId === appSessionId && entry.status === 'error');
+  const offChosen = [
+    connectElsewhere(),
+    connectChosenFolders(client, {
+      returned(appSessionId) {
+        if (!failed(appSessionId)) return;
+        useFiles.getState().placeMoved(appSessionId);
+        useViewer.getState().placeMoved(appSessionId);
+      },
+      // as of a session whose machine left (../lane-b/access-forget.ts): an unsaved edit stays the person's
+      left(appSessionId) {
+        useFiles.getState().forget((id) => id === appSessionId);
+        useViewer.getState().forget((id) => id === appSessionId, placeWords(placeStateOf(appSessionId)!).words);
+      },
+    }),
+  ];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
   // read for one of its file frames' tokens failed
   const offFrames = client.on('layout.frameFailed', ({ token }) => useViewer.getState().frameFailed(token));

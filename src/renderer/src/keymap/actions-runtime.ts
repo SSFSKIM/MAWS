@@ -23,11 +23,12 @@ import { focusPaneElement, focusSideElement, paneDomId } from '../main/pane-dom'
 import { useMachines } from '../stores/machines';
 import { selectListRecords, useSessions, type SessionsState } from '../stores/sessions';
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
-import { localProjectOfSet, rowOfListed, selectOrgIndex, sessionSetKey, type RowKey } from '../stores/org-projects'; // P5 O6 M5
+import { localProjectOfSet, rowOfFolder, rowOfListed, selectOrgIndex, sessionSetKey, type RowKey } from '../stores/org-projects'; // P5 O6 M5
 import { machineKey } from '@shared/machine/org-key';
 import { newChatElsewhere, registrySpawnTarget } from '../sidebar/registry-new-chat'; // U13a: New chat's place elsewhere
 import { ipc } from '../ipc/client';
 import { create } from 'zustand';
+import { placeEnds } from '../sessions/place-ends'; // RW9 F2
 import { createHandlerRegistry } from './registry';
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -146,11 +147,12 @@ function placeOf(row: RowKey | null): Place {
 }
 
 // Whether a chat is for the place a press resolves to: made for it, or given it since (a project chosen in it).
+// RW9 F2: one set to another machine is for its place there, never for this Mac's project it was made in.
 function isFor(appSessionId: AppSessionId, place: Place): boolean {
-  const projectId = unstartedProjectOf(appSessionId);
+  const { projectId, there } = unstartedTitleOf(appSessionId);
   if (place.kind === 'here') return projectId === place.projectId;
   if (projectId !== null) return false;
-  const registry = useSessions.getState().unstarted.get(appSessionId)?.registry;
+  const registry = there !== undefined ? there.registry : useSessions.getState().unstarted.get(appSessionId)?.registry;
   return place.kind === 'elsewhere' ? registry === place.target.registry : registry === undefined;
 }
 
@@ -312,7 +314,9 @@ export async function discardChat(appSessionId: AppSessionId): Promise<boolean> 
   const removal = await askBeforeRemoval(appSessionId);
   if (removal === null) return false;
   try {
-    for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !removal.asked.has(tab.id) && !(await panelHost.mayClose(tab.id))) return false;
+    // RW9 F2: what runs in the chat's folder is said in the guard's own question and ends on its yes (`sessions/place-ends.ts`)
+    const said = new Set(placeEnds(appSessionId).flatMap(({ tabs }) => tabs));
+    for (const tab of workOf(appSessionId)) if (tab.kind === 'tool' && !removal.asked.has(tab.id) && !said.has(tab.id) && !(await panelHost.mayClose(tab.id))) return false;
     if (!(await guardAllows(appSessionId, toRef({ kind: 'session', appSessionId })))) return false;
     useLayout.getState().dropSession(appSessionId);
     useSessions.getState().dropUnstarted(appSessionId);
@@ -353,6 +357,8 @@ export interface UnstartedTitleAnswer {
   title: string;
   project: string | null;
   projectId: ProjectId | null;
+  /** RW9 F2: the place on another machine it is to start in, which is none of this Mac's projects (`projectId` null then); `path` null: none chosen there yet. */
+  there?: { machine: MachineRef; path: string | null; registry?: string };
 }
 export type UnstartedTitle = (appSessionId: AppSessionId) => UnstartedTitleAnswer | null;
 
@@ -379,7 +385,7 @@ function fallbackOf(appSessionId: AppSessionId): Omit<UnstartedTitleAnswer, 'tit
   return { projectId, project: projectId ? (projects.get(projectId)?.name ?? null) : null };
 }
 
-const unstartedTitleOf = (appSessionId: AppSessionId): UnstartedTitleAnswer =>
+export const unstartedTitleOf = (appSessionId: AppSessionId): UnstartedTitleAnswer =>
   answerOf(appSessionId, unstartedTitles.get('title') as UnstartedTitle | undefined, fallbackOf(appSessionId), useTitleRevision.getState().n);
 
 export function useUnstartedTitle(appSessionId: AppSessionId): UnstartedTitleAnswer {
@@ -412,11 +418,11 @@ function rowOf(appSessionId: AppSessionId, state: RowState, loaded: ReadonlySet<
   // opener reads no record; `sessionSetKey` knows a listing only for lane B)
   const listing = state.records.has(appSessionId) ? undefined : state.listed.get(appSessionId);
   if (listing !== undefined) return rowOfListed(selectOrgIndex(state, ipc.localMachine), listing) ?? listing.orgKey ?? machineKey(listing.machine);
-  return sessionSetKey(state, ipc.localMachine, appSessionId, () => {
-    const retention = currentTabRetention();
-    const unstarted = retention ? retention.retains(appSessionId) : state.unstarted.has(appSessionId);
-    return unstarted ? unstartedProjectOf(appSessionId) : undefined;
-  });
+  const retention = currentTabRetention();
+  const unstarted = !state.records.has(appSessionId) && (retention ? retention.retains(appSessionId) : state.unstarted.has(appSessionId));
+  const there = unstarted ? unstartedTitleOf(appSessionId).there : undefined; // RW9 F2
+  if (there !== undefined) return rowOfFolder(state, ipc.localMachine, there);
+  return sessionSetKey(state, ipc.localMachine, appSessionId, () => (unstarted ? unstartedProjectOf(appSessionId) : undefined));
 }
 
 // What `sessionRow` reads, for a reader outside React that must hear its answer change (the branch review: a drag's

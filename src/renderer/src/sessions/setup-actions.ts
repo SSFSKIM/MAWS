@@ -27,6 +27,10 @@ import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here'; // P5 O7 M8
 import { failureOf, isStarting, startNoticeId, useSetup, type HeldMessage } from './store'; // P2-A: startNoticeId; P2-F: HeldMessage; U13a: failureOf
 import { machineOf } from '@shared/machine/address';
+import { elsewhereFor } from '../ipc/place'; // RW9 F2
+import { PLACE } from './folder-words';
+import { placeEnds } from './place-ends';
+import { folderNameOf } from './place-name';
 
 export type HookResult = { ok: true } | { ok: false; error: string };
 export type WorktreeResource = NonNullable<SetupResources['worktree']>;
@@ -312,7 +316,8 @@ export function isBlankChat(appSessionId: AppSessionId): boolean {
 }
 
 // C5's close guard for a session tab: a session with a record closes as usual; an unstarted one with nothing typed is
-// discarded silently; a start in flight keeps the tab; anything typed (or a first message held behind a card) asks.
+// discarded silently; a start in flight keeps the tab; anything typed (or a first message held behind a card) asks, and
+// (RW9 F2) so does what still runs in its folder, which ends on the yes.
 export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<'closed' | 'kept'> {
   const setup = useSetup.getState();
   const intent = setup.intents.get(appSessionId);
@@ -321,12 +326,27 @@ export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<
     toast({ level: 'info', text: 'Starting…', actions: [], dismissible: true });
     return 'kept';
   }
-  const liveDoc = liveDraftDoc(appSessionId);
-  if (!(liveDoc === undefined ? isEmptyDraft(intent.draft) : isEmptyDoc(liveDoc)) || intent.message !== null) {
-    const discard = await confirm({ title: 'Discard this unstarted session?', body: 'Its draft will be lost.', confirmLabel: 'Discard', destructive: true });
-    if (!discard) return 'kept';
-  }
+  const ends = placeEnds(appSessionId);
+  if ((holdsWords(intent) || ends.length > 0) && !(await askDiscard(intent, ends.map(({ words }) => words)))) return 'kept';
+  for (const { end } of ends) if (!(await end())) return 'kept';
   return (await discardIntent(intent)) ? 'closed' : 'kept';
+}
+
+// Whether something the person wrote in it, or attached, goes with it.
+function holdsWords(intent: SetupIntent): boolean {
+  const liveDoc = liveDraftDoc(intent.appSessionId);
+  return !(liveDoc === undefined ? isEmptyDraft(intent.draft) : isEmptyDoc(liveDoc)) || intent.message !== null;
+}
+
+// Discard's question. RW9 F2: of a chat in a folder on another machine it says what goes, what runs there among it, and
+// that the folder stays: its row goes by the folder's name.
+function askDiscard(intent: SetupIntent, ends: readonly string[]): Promise<boolean> {
+  const target = elsewhereFor(intent.appSessionId);
+  const folder = target === null ? null : folderNameOf(target);
+  const draft = holdsWords(intent);
+  if (target === null || folder === null) return confirm({ title: 'Discard this unstarted session?', body: [...ends, ...(draft ? ['Its draft will be lost.'] : [])].join(' '), confirmLabel: 'Discard', destructive: true });
+  const body = [...(draft ? [PLACE.discardDraft] : []), ...ends, PLACE.discardKeeps(target.name)].join(' ');
+  return confirm({ title: PLACE.discardTitle(folder, target.name), body, confirmLabel: 'Discard', destructive: true });
 }
 
 // The intent's discard, asking nothing: false when main refused, which the person is told.
@@ -376,6 +396,7 @@ export function isEmptyChat(appSessionId: AppSessionId): boolean {
   if (intent === undefined || useSessions.getState().records.has(appSessionId) || !isEmptyIntent(intent)) return false;
   if (isStarting(setup, appSessionId) || setup.cards.has(appSessionId) || failureOf(setup, appSessionId) !== null) return false;
   const composer = useComposerStore.getState();
+  if (placeEnds(appSessionId).length > 0) return false; // RW9 F2: something still runs in its folder
   if (writingIntent(appSessionId) || composer.prefills.has(appSessionId) || (composer.attachmentQueue.get(appSessionId)?.length ?? 0) > 0) return false;
   const liveDoc = liveDraftDoc(appSessionId);
   return liveDoc === undefined || isEmptyDoc(liveDoc);

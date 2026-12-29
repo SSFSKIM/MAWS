@@ -9,6 +9,7 @@ import { DraftShownContext } from './draft-shown';
 import { LocationChip } from './LocationChip';
 import { MachineIcon } from './ScopeIcons';
 import { ProjectRow } from './ProjectRow';
+import { OpenSessionFolder } from '../../sessions/OpenSessionFolder'; // RW9 F2
 import type { FrameBindings } from './bindings';
 import { Toolbar } from './Toolbar';
 
@@ -64,7 +65,7 @@ export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine,
             <ProjectRow binding={bindings.project} directories={bindings.directories.value} appSessionId={appSessionId} />
           ) : !bar && (
             <div role="group" aria-label="Session location" className="flex min-w-0 items-center gap-2 px-0.5 text-ui-sm text-fg-muted">
-              <LocationChip location={bindings.location} directories={bindings.directories.value} dirty={dirty} onOpen={() => onOpen?.('rules')} />
+              <LocationChip location={bindings.location} directories={bindings.directories.value} dirty={dirty} onOpen={() => onOpen?.('rules')} open={(close) => <OpenSessionFolder appSessionId={appSessionId} onOpened={close} />} />
               {machine && (
                 <span className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5" title={machine}>
                   <MachineIcon />
