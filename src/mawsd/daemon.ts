@@ -203,6 +203,7 @@ const SINGLETON_LOCK_SIGNAL_DEFAULT = true;
 export const SPINE_LOCK_FILE = 'spine.lock'; // src/services/settings/spine-lock.ts's SPINE_LOCK, which mawsd's eager graph cannot import
 export const SINGLETON_LOCK_FILE = 'SingletonLock'; // Electron's single-instance lock in the profile (src/main/files/profile-lock.ts)
 const STATUS_BOUND_MS = 5_000; // daemon.status waits this long for the engine host's own status
+const END_READ_MS = 10 * 60_000; // the pty host stays this long for the end of a terminal another machine started (settleCredit)
 // P5 O16 M3b: `restart --engine-host`'s waits. The host's own grace for its drain before it answers `deferred`; then the
 // successor's welcome (the detach's writes, the exit order and a spawn, well inside it); then the successor's
 // adoptions (ADOPT_MS, 60 s, bounds each, in parallel), asked every ADOPTIONS_POLL_MS. The CLI waits for all three.
@@ -240,6 +241,7 @@ export interface DaemonOptions {
   execPath?: string;
   electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
   departureBoundMs?: number;
+  endReadMs?: number; // how long the pty host stays for the end of a terminal another machine started
   helloHoldMs?: number;
   restartBackoffMs?: readonly number[];
   collect?: Collect; // the idle collection (@shared/host/idle-collect.ts's lastResortCollect)
@@ -1080,7 +1082,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   let ptyRequests = 0; // the endpoint's requests to the pty host in flight: no park under them
   const ptyReady = () => hosts.snapshot('pty-host').state === 'ready' && !hosts.parked('pty-host');
   // The credit kept here: every live pty of it acknowledged at its offset (a pty paused while mawsd was down
-  // resumes), then the pty host parks when nothing lives and no app is attached.
+  // resumes), then the pty host parks when nothing lives and no app is attached. The end of a terminal another machine
+  // started is read by a request of its own after the exit, later when the link was away: the host stays END_READ_MS for
+  // it, or that machine would be told only that its terminal is lost (RW9 F5).
+  let endUnread: ReturnType<typeof setTimeout> | null = null;
+  let endsKept = true;
   const settleCredit = async () => {
     if (!ptyReady()) return;
     const check = ++ptyCheck;
@@ -1091,6 +1097,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     for (const ptyId of listed.elsewhere) elsewhere.add(ptyId);
     for (const pty of ptys.filter((p) => p.alive && creditHere(p.ptyId))) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
     if (credit !== 'daemon' || ptys.some((p) => p.alive) || ptyRelay.attachedApp() || ptyRequests > 0) return;
+    if (endsKept && ptys.some((p) => elsewhere.has(p.ptyId))) {
+      endUnread ??= setTimeout(() => {
+        endUnread = null;
+        endsKept = false;
+        void settleCredit();
+      }, options.endReadMs ?? END_READ_MS).unref();
+      return;
+    }
     log('no app on pty-host.sock and no pty alive: the pty host exits now and parks');
     hosts.exitSupervisor('now', 'pty-host');
   };
@@ -1213,6 +1227,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
     if (message.name === 'pty.exit') {
       if (typeof payload?.ptyId === 'string') appReads.delete(payload.ptyId);
+      if (endUnread !== null) clearTimeout(endUnread);
+      endUnread = null;
+      endsKept = true; // each end has the whole time
       if (credit === 'daemon') void settleCredit();
     }
   });
