@@ -16,6 +16,7 @@ import { useHoldsWhileShown } from '../../app/shown';
 import { useSlot } from '../../app/slots';
 import { BlockedCard } from '../../blocked-call/BlockedCard'; // board ticket 703
 import { cardsSpeakOf } from '../../app/shell-view';
+import { useIsSavedShown } from '../../lane-b/saved-copy'; // RW5
 import { checkoutKey, machineFor } from '../../ipc/machine';
 import { useHeldRecord } from '../../lane-a/terminal-records';
 import { selectPendingOf, useAttention } from '../../stores/attention';
@@ -43,7 +44,8 @@ export interface SummaryProps {
 // Existing host API, also named for the shell's floating placement. No position or full-height reservation: it fits a
 // narrow viewport and scrolls within the height the caller gives it. A session the column cannot speak of draws nothing.
 export const FloatingSummary: FunctionComponent<SummaryProps> = ({ appSessionId }) => {
-  const known = useSessions((s) => cardsSpeakOf(s, appSessionId));
+  const saved = useIsSavedShown(appSessionId);
+  const known = useSessions((s) => cardsSpeakOf(s, appSessionId, saved));
   if (!appSessionId || !known) return null;
   return <SessionCards key={appSessionId} appSessionId={appSessionId} />;
 };

@@ -2,10 +2,11 @@
 // started there by hand (`claude`, `claude --bg`) reaches this window as a listed lane A row, and while its machine gave
 // no record of it this says, where the record's Environment stands, which machine it runs on, the project the sidebar
 // files it under, and why there is no folder or branch. With one, the record's cards are drawn. How it stands is the Now
-// card's.
+// card's. RW5: the same of a session MAWS runs there while the copy this Mac kept of it is drawn.
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { ipc } from '../../ipc/client';
+import { useRemoteOpening } from '../../lane-b/remote-connect';
 import { useTerminalStanding } from '../../lane-a/terminal-records';
 import { machineOfRow, rowOfListed, selectOrgIndex } from '../../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../../stores/sessions';
@@ -20,11 +21,13 @@ export function ListedSessionCard({ appSessionId, fold }: { appSessionId: AppSes
   });
   const machine = useMachineMark(appSessionId);
   const standing = useTerminalStanding(appSessionId);
-  if (listing?.lane !== 'A') return null;
+  const opening = useRemoteOpening(appSessionId);
+  if (listing === undefined) return null;
+  const why = listing.lane !== 'A' ? (machine.offline ? 'away' : 'reading') : standing === null || standing === 'held' ? null : standing; // RW5: of one MAWS runs there, the copy is drawn
   const where = machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name;
   return (
     <FloatingCard title={SUMMARY_COPY.sections.environment} summary={[where, project].filter(Boolean).join(' · ')} {...fold}>
-      <p className="m-0 text-ui-sm text-fg-muted">{standing === null || standing === 'held' ? SUMMARY_COPY.runsOutside(machine.name) : SUMMARY_COPY.noRecord[standing](machine.name)}</p>
+      <p className="m-0 text-ui-sm text-fg-muted">{why === null ? SUMMARY_COPY.runsOutside(machine.name) : why === 'reading' && opening.retry !== null ? `${opening.words}.` : SUMMARY_COPY.noRecord[why](machine.name)}</p>
     </FloatingCard>
   );
 }

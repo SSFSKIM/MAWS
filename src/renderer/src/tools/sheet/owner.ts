@@ -30,6 +30,7 @@ import { useMachines } from '../../stores/machines';
 import { selectSheetMemory, useSheets, type SheetsState } from '../../stores/sheet';
 import { sideInView } from '../../stores/spaces';
 import { useTranscriptStore } from '../../stores/transcript';
+import { hasConversation } from '../../transcript/model/rows'; // RW5
 import { otherMacs } from '../../task-board-app/other-macs';
 import { storedOn, underWay, waitingOn } from './stored';
 
@@ -89,7 +90,7 @@ export function useBeside(row: AppSessionId): Beside | null {
 }
 
 /** The session's chat, as this window has read it. */
-export const chatRead = (row: AppSessionId) => (state: ReturnType<typeof useTranscriptStore.getState>): boolean => (state.entries[row]?.rows.length ?? 0) > 0;
+export const chatRead = (row: AppSessionId) => (state: ReturnType<typeof useTranscriptStore.getState>): boolean => hasConversation(state.entries[row]?.rows ?? []);
 /** An act of this window's on the sheet says something the person has not put away: a Send that was not applied. */
 export const noted = (state: Pick<SheetsState, 'memories'>, key: string): boolean => selectSheetMemory(state, key).acts.some((act) => act.note !== null);
 

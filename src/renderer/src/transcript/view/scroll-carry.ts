@@ -18,13 +18,45 @@ export const RETURN_MS = 5_000;
 
 const recorded = new Map<string, TranscriptScroll>();
 
+const moved = new Set<(key: string) => void>();
+/** Told of each place written down, by its transcript's key. */
+export const onTranscriptScroll = (listener: (key: string) => void): (() => void) => (moved.add(listener), () => void moved.delete(listener));
+
 /** A transcript under `key` (its store key: a session's is its app session id) unmounting at `scroll`. */
 export function recordTranscriptScroll(key: string, scroll: TranscriptScroll): void {
   recorded.set(key, scroll);
+  for (const listener of moved) listener(key);
 }
 
 /** Where its next mount brings the reader back to; null: the end. */
 export const transcriptScrollOf = (key: string): TranscriptScroll | null => recorded.get(key) ?? null;
+
+/** RW5: a list on screen, by its transcript's key. */
+export interface MountedList {
+  /** Where its reader is now, which is written down once they rest. */
+  now(): TranscriptScroll | null;
+  /** Whether it opened at the end for want of a place, a moment ago, and its reader has not moved. */
+  opened(): boolean;
+  /** Brings its reader to their place, as if it had been there when it mounted. */
+  bring(place: TranscriptScroll): void;
+}
+const lists = new Map<string, MountedList>();
+export function listMounted(key: string, list: MountedList): () => void {
+  lists.set(key, list);
+  return () => void (lists.get(key) === list && lists.delete(key));
+}
+/** Where its reader is, on screen or as the last mount left it. */
+export const transcriptScrollNow = (key: string): TranscriptScroll | null => lists.get(key)?.now() ?? transcriptScrollOf(key);
+
+/** RW5: the place an earlier run of the app left, kept with its copy (../../lane-b/saved-copy.ts); one of this run stands. */
+export function restoreTranscriptScroll(key: string, place: { anchor: string; within: number } | null): void {
+  const list = lists.get(key);
+  if (place === null || (list === undefined ? recorded.has(key) : !list.opened())) return;
+  const at = { following: false, ...place };
+  recorded.set(key, at);
+  list?.bring(at);
+}
+export const forgetTranscriptScroll = (key: string): void => void recorded.delete(key);
 
 // Ticket 1046: the heights a transcript's rows had as its last mount measured them, by row id: the next mount's first
 // guesses, so it opens with its rows where they stood. Unlike the place, they need no mark: every mount rendered after

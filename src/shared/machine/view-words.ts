@@ -10,6 +10,9 @@ export const cantOpenWords = (machine: string): string => `${machine} can’t op
 export const catchingUpWords = (machine: string): string => `Catching up with ${machine}…`;
 export const requestsUnreadWords = (machine: string): string => `${machine} couldn’t say what waits for an answer here`;
 
+/** RW5: what a tab shows while its machine is asked, or away: the copy this Mac kept, and from when it is ("2h ago", "now"). */
+export const savedWords = (ago: string): string => `This is the conversation as of ${ago === 'now' ? 'just now' : ago}`;
+
 /** Whether nothing vouches for the view though the link may be up: its actions close with it. */
 export const isStopped = (view: RemoteView): boolean => (view.state === 'last-known' || view.state === 'unknown') && (view.reason === 'service' || view.reason === 'ended');
 

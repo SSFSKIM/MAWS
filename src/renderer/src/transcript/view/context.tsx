@@ -8,6 +8,7 @@ import type { SheetSessionKnown } from '../../stores/sheet'; // the question she
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
+import { savedCopyOf } from '../model/keys'; // RW5
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
 import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
 import type { TaskId } from '@shared/graph/ids'; // UX wave U3
@@ -387,9 +388,9 @@ export function useEditAbove(id: RowId): boolean | undefined {
   const source = useContext(TranscriptContext).editAbove;
   return useSyncExternalStore(source?.subscribe ?? NO_SOURCE, () => source?.get(id));
 }
-/** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none. */
+/** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none, as of a saved copy's. */
 export const sessionOfStoreKey = (storeKey: string): AppSessionId | null =>
-  storeKey === '' ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);
+  storeKey === '' || savedCopyOf(storeKey) !== null ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);
 // The list's scroll container: the one mounted element a divider's aria-controls can name (its rows are virtual).
 export const listElementId = (idPrefix: string) => `${idPrefix}-list`;
 
