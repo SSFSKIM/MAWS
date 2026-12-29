@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { RELAY_URL } from '../../engine-host/relay-url';
@@ -154,6 +155,15 @@ describe('a chat in no project', () => {
     expect(h.host.launches[0]).toMatchObject({ appSessionId: id, cwd: folder, trust: { accepted: true, directory: folder } });
     expect(h.index.sessions.get(id)).toMatchObject({ directory: folder, projectId: null });
     expect(h.index.projects.list({ includeHidden: true })).toEqual([]);
+  });
+
+  // RW9 F1: the placeholder of a chat in no project stays on the intent when another machine is chosen for it
+  it('makes none for a chat that starts on another machine', async () => {
+    const id = await chat();
+    await h.service.patch(id, { elsewhere: { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: null, key: null } });
+    expect(await h.service.startSession(id, { message: MESSAGE, options: {} })).toMatchObject({ status: 'invalid', field: 'elsewhere' });
+    expect(folders()).toEqual([]);
+    expect(h.host.launches).toEqual([]);
   });
 
   it('gives two chats started at once a folder each', async () => {

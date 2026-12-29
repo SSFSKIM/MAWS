@@ -4,7 +4,7 @@ import { NamedGlyph } from '../../../ui/glyph';
 import { toast } from '../../../stores/notices';
 import { AddToChatIcon } from '../AddToChatIcon';
 import { addLineToChat } from '../add-line-to-chat';
-import { matchesWorkingFile, useViewer } from './viewer-store';
+import { matchesWorkingFile, strayed, useViewer } from './viewer-store';
 
 interface SourceRange {
   from: number;
@@ -34,6 +34,8 @@ export function AddSourceToChat({ tabId, session }: { tabId: string; session: Ap
       toast({ level: 'warning', text: 'Reference not added. Select a single range in the open file.', actions: [], dismissible: true });
       return;
     }
+    const stray = strayed(entry); // RW9 F1: the chat is set to another machine, where the path is another file
+    if (stray !== null) return void toast({ level: 'warning', text: stray, actions: [], dismissible: true });
     const scope = matchesWorkingFile(entry) ? 'Working file' : entry.dirty ? 'Unsaved editor' : 'Editor snapshot';
     addLineToChat(session, { ...range, path: entry.path, scope });
   };

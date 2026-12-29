@@ -47,8 +47,8 @@ export const FolderOpenOutputSchema = z.discriminatedUnion('status', [FolderOpen
 
 /** A path in the folder; absent in a listing: the folder itself. */
 export const FolderListInputSchema = z.strictObject({ binding: BindingString, path: z.string().optional() });
-/** `files.list`'s answer, less which entries Git ignores: `ignoredUnknown` says none was asked. */
-export const FolderListOutputSchema = z.discriminatedUnion('status', [FilesListOutputSchema.extend({ status: z.literal('listed'), ignoredUnknown: z.literal(true) }), RefusedSchema]);
+/** `files.list`'s answer, less which entries Git ignores: `ignoredUnknown` says Git wasn't asked; absent, it was. */
+export const FolderListOutputSchema = z.discriminatedUnion('status', [FilesListOutputSchema.extend({ status: z.literal('listed'), ignoredUnknown: z.literal(true).optional() }), RefusedSchema]);
 
 export const FolderReadInputSchema = z.strictObject({
   binding: BindingString,

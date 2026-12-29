@@ -68,4 +68,6 @@ export const BEFORE_CHAT = {
   // the folder is registered as a project there, and a project's name and place are in lists other people of the organization read
   adds: (machine: string) => `Starting here adds the folder as a project on ${machine}. People in your organization can see its name and where it is.`,
   addAndStart: 'Add and start',
+  worktree: (machine: string) => `A chat can’t start in a Git worktree on ${machine} yet`,
+  filedElsewhere: (machine: string, place: string) => `${machine} keeps this folder in the project at ${place}. A chat can’t start in the folder itself yet`,
 } as const;
