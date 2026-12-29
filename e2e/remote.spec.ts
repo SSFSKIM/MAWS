@@ -1889,10 +1889,11 @@ for (const carrier of ['relay', 'direct'] as const) {
         await page.keyboard.type(text);
         await page.keyboard.press('Enter');
       };
+      // as the person's own act: Back passes over a page that went on by itself
       const inPage = <T>(script: string) =>
         a!.app.evaluate(async ({ webContents }, [origin, code]) => {
           const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin));
-          return view === undefined ? null : ((await view.executeJavaScript(code)) as unknown);
+          return view === undefined ? null : ((await view.executeJavaScript(code, true)) as unknown);
         }, ['http://127.0.0.1:', script] as const) as Promise<T | null>;
       const pageSays = (text: string, what: string) => quoting(expect.poll(() => inPage<string>('document.body ? document.body.innerText : ""').catch(() => null), { timeout: 60_000, message: what }).toContain(text), async () => `the tab: ${JSON.stringify(await tabNow())}\n${await said()}`);
       const askedAs = () => (existsSync(askedLog) ? readFileSync(askedLog, 'utf8').split('\n').filter(Boolean) : []);
