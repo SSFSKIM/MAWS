@@ -132,12 +132,12 @@ This document gets one architectural review. F1 gets a spec of its own and a rev
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| F1 | spec | `5ac96d8b8c` | [spec](2026-12-30-rw9-f1-binding-design.md), `rw9-f1` | in-flight | Seams stand; review's fixes under way |
+| F1 | spec | `5ac96d8b8c` | [spec](2026-12-30-rw9-f1-binding-design.md), #1375 | landed | [Report](2026-12-30-rw9-f1-report.md). A file read is 4 to 5 ms slower than in a session. No Linux host was played end to end yet: F7's |
 | F2 | direct | `5ac96d8b8c` | `rw9-f2` | in-flight | On F1's branch |
 | F3 | direct | `5ac96d8b8c` | `rw9-f3` | in-flight | On F1's branch |
 | F4 | direct | `5ac96d8b8c` | `rw9-f4` | in-flight | Reading only since the correction of 30 December |
-| F5 | direct | `5ac96d8b8c` | `rw9-f5` | in-flight | On F1's branch. A terminal's holder is a label beside its one id, so F6 can pass it on |
-| F6 | direct | — | — | not-dispatched | F1; ends after F3 and F5 |
+| F5 | direct | `5ac96d8b8c` | `rw9-f5` | in-flight | On F1's branch. A terminal's holder is a label beside its one id, so F6 can pass it on. Two pull requests: the terminal with today's forwarding, then pages under their real address in storage of their own for each machine |
+| F6 | direct | `c95d1d5ab3` | `rw9-f6` | in-flight | Ends after F3 and F5. The start answers when the chat is ready; the message is asked about apart. After a quit, or a link gone for over 5 s, it waits in the box |
 | F7 | direct | — | — | not-dispatched | F2–F6 |
 
 ## Outcomes & Retrospective
