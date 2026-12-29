@@ -119,7 +119,8 @@ Capability `rl2.folder-terminals`, under the machine's `shell` right. A machine 
 | --- | --- |
 | `pty.spawnIn` `{ binding, label, chat, … }` | Starts a shell in the folder the host checks at that moment (`enter`), or answers `refused` with a reason of this protocol. `older-terminals`: the machine still runs the terminal program from before its update |
 | `pty.listBefore` `{ chat }` | The chat's terminals, running or ended, with what runs in front |
-| `pty.handOver` `{ chat, appSessionId }` | They are the session's from now on, as they run. It can be asked again |
+| `pty.handOver` `{ chat, appSessionId }` | They are the session's from now on, as they run, one still starting too. It can be asked again |
+| `pty.endBefore` `{ chat, keep }` | The chat was discarded: its terminals end, one still starting too, but for the tabs of `keep` (by label) |
 
 `chat` is the app's word for its unstarted chat, which the host only compares. The checked folder decides where a terminal starts and nothing after that: a running terminal is held under the `shell` right alone, as a session's is, and its stream ends when that right does. A chat's terminals are in no session's list (`pty.list`, `pty.listFor`) and reach no roster; `pty.all`, main's alone, has them for a quit and the output credit.
 
@@ -127,10 +128,10 @@ In the app one module speaks for the chat, [`terminal/before-chat.ts`](../../src
 
 - `runningIn(chat)`: what its discard would end, and the machines that can't be asked now.
 - `hasTerminalsThere(chat)`: whether it has a terminal on another machine at all. A chat that does is not empty.
-- `endAll(chat)`: ends them. The discard calls it.
+- `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)).
 - `handOver(chat, session)`: gives them to the session. The start calls it.
 
-A tab keeps the machine and the word it was started under, not the chat's present choice.
+A tab keeps the machine and the word it was started under, not the chat's present choice. A pinned tab is no chat's own: it outlives the chat, with what runs in it, and `runningIn` and `endAll` leave it out.
 
 ## Pages
 
@@ -138,7 +139,7 @@ A tab keeps the machine and the word it was started under, not the chat's presen
 
 [`main/browser/forwarded.ts`](../../src/main/browser/forwarded.ts) holds this for every request of the tab, whoever began it (a typed address, a link, a redirect, Reload, Back, a restored tab). A page of another machine comes through that machine's forwarded port or is not shown. It never falls back to this Mac's own port under the same number.
 
-Who may open a port is `remote.forward.open`'s, as before. A page can't open one by itself unless it is that machine's own page or the person has just used it. Every program on this Mac can reach an open port, so what a page loads besides opens none.
+Who may open a port is `remote.forward.open`'s, as before. A page can't open one by itself unless it is that machine's own page or the person has just used it. Every program on this Mac can reach an open port, so what a page loads besides opens none. An outside browser, and the icon main fetches for a page, are given the open port's address or none.
 
 `browser.tabs.handOver { chat, appSessionId }` gives a chat's tabs to its session as they are; `sessions/remote-spawn.ts` calls it.
 

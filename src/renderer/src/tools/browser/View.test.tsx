@@ -102,17 +102,19 @@ describe('a chat not started that is set to another machine', () => {
     expect(main.callsOf('browser.tabs.setMachine')).toEqual([{ tabId: T1, machine: OTHER_MACHINE }]);
   });
 
-  it('takes an address typed in an empty tab to the machine the chat is set to, and leaves a used tab’s as it was', async () => {
+  it('takes an address typed in an empty tab to the machine the chat is set to, unless the person said which, and leaves a used tab’s as it was', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
-    await shown({ url: '', machine: TEST_MACHINE });
+    await shown({ url: '', machine: undefined });
     await user.click(screen.getByRole('combobox', { name: BROWSER_COPY.address }));
     await user.keyboard('localhost:3000{Enter}');
     expect(main.callsOf('browser.tabs.navigate')).toEqual([{ tabId: T1, to: { url: 'http://localhost:3000/', typed: true, machine: OTHER_MACHINE } }]);
-    cleanup();
-    resetBrowser();
-    await shown({ url: 'https://example.com/' });
-    await user.click(screen.getByRole('combobox', { name: BROWSER_COPY.address }));
-    await user.keyboard('localhost:3000{Enter}');
-    expect(main.callsOf('browser.tabs.navigate')).toEqual([{ tabId: T1, to: { url: 'http://localhost:3000/', typed: true } }]);
+    for (const tab of [{ url: '', machine: TEST_MACHINE }, { url: 'https://example.com/' }]) {
+      cleanup();
+      resetBrowser();
+      await shown(tab);
+      await user.click(screen.getByRole('combobox', { name: BROWSER_COPY.address }));
+      await user.keyboard('localhost:3000{Enter}');
+      expect(main.callsOf('browser.tabs.navigate').at(-1)).toEqual({ tabId: T1, to: { url: 'http://localhost:3000/', typed: true } });
+    }
   });
 });

@@ -65,12 +65,13 @@ function bringUp(pid: number) {
     ptyOps({
       ledger: openPtyOpsLedger(scene.ptyProfile.dir),
       table: {
-        spawn: (input) => real.table()!.spawn(input),
+        spawn: (input, elsewhere) => real.table()!.spawn(input, elsewhere),
         listFor: (input) => real.table()!.listFor(input),
         attachMetadata: (ptyId) => real.table()!.attachMetadata(ptyId),
         spawnIn: (input) => real.table()!.spawnIn(input),
         listBefore: (input) => real.table()!.listBefore(input),
         handOver: (input) => real.table()!.handOver(input),
+        endBefore: (input) => real.table()!.endBefore(input),
         kill: async (input) => {
           await gate;
           killRuns += 1;
@@ -234,6 +235,42 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     const started = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', flood)));
     const { ptyId } = started.result!.value as { ptyId: string };
     await until(() => written(ptyId) >= FLOOD + 'flood-over'.length, WAIT_MS, 'the flood and its end');
+    expect(table().inspect(ptyId).flow.mode).toBe('flowing');
+  });
+
+  it('the app’s attach takes the pacing of such a terminal, a refused one and the app’s end give it back', async () => {
+    const endpoint = new SeamEndpoint();
+    await scene.start({ endpoint });
+    const floods = { appSessionId: 'app-session-remote', label: 'flooding', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', `while read line; do head -c ${FLOOD} /dev/zero | tr '\\0' x; done`] };
+    const { ptyId } = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', floods))).result!.value as { ptyId: string };
+    const first = await scene.app('pty-host');
+    first.ready();
+    expect((await first.request('pty.attach', { ptyId, credit: 'no such thing' })).ok).toBe(false);
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= FLOOD, WAIT_MS, 'the flood, after a refused attach');
+    expect((await first.request('pty.attach', { ptyId })).ok).toBe(true);
+    table().write({ ptyId, data: '\n' });
+    await until(() => table().inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'the pause: the app reads it now, and acknowledges nothing here');
+    first.leave();
+    await until(() => written(ptyId) >= 2 * FLOOD, WAIT_MS, 'the rest, once that app is gone');
+    const second = await scene.app('pty-host');
+    second.ready();
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= 3 * FLOOD, WAIT_MS, 'a flood under the next app, which has not opened it');
+  });
+
+  it('after mawsd starts again it still knows which terminals another machine started: one flows on beside the app', async () => {
+    const endpoint = new SeamEndpoint();
+    const daemon = await scene.start({ endpoint });
+    const floods = { appSessionId: 'app-session-remote', label: 'flooding', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', `while read line; do head -c ${FLOOD} /dev/zero | tr '\\0' x; done`] };
+    const { ptyId } = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', floods))).result!.value as { ptyId: string };
+    await daemon.stop('test');
+    scene.daemons.length = 0;
+    await scene.start({ endpoint: new SeamEndpoint() });
+    const app = await scene.app('pty-host');
+    app.ready();
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= FLOOD, WAIT_MS, 'the flood');
     expect(table().inspect(ptyId).flow.mode).toBe('flowing');
   });
 

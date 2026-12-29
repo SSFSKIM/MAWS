@@ -13,6 +13,9 @@
 //   they have just used. Any other page that goes to a port not open by itself is stopped, and the person can open it.
 // - What a page of the machine loads besides (an API beside it, a frame) goes to that machine's listener when one is
 //   there and is refused otherwise: no port is opened for it, since every program of this Mac can reach an open one.
+// - A program outside the browser, and what main itself fetches for a page (its icon), are given a loopback address of the
+//   machine only as its open listener's (`outside`). A fetch with no tab behind it, main's or a service worker's, is held to
+//   the listener its page or its first address is on.
 // - Provenance is main's listener ownership, read again whenever the tab's page moves: at `browser.tabs.open` (`opened`),
 //   at each committed navigation (a new document or an in-page move), and when a page's `window.open` child is made. A
 //   URL on a live listener of the tab's machine (any machine's, in a tab of this Mac) takes that forward; a URL on the tab's own listener's port while that listener is gone keeps
@@ -38,7 +41,7 @@ export interface BrowserForwards {
 
 type Failed = NonNullable<BrowserTab['failed']>;
 type Answer = CallbackResponse | undefined;
-type Asked = Pick<OnBeforeRequestListenerDetails, 'id' | 'url' | 'resourceType' | 'webContents'>;
+type Asked = Pick<OnBeforeRequestListenerDetails, 'id' | 'url' | 'resourceType' | 'webContents'> & { referrer?: string };
 
 export interface ForwardedTabs {
   opened(tab: BrowserTab): void;
@@ -47,6 +50,8 @@ export interface ForwardedTabs {
   refused(entry: TabEntry, url: string): Failed | null;
   /** The address the tab shows as its machine knows it: a forwarded page's under the machine's own port. */
   meant(tab: BrowserTab): string;
+  /** The address an outside program, or main itself, may load for `url` out of the tab; null: none reaches it. */
+  outside(tab: BrowserTab, url: string): string | null;
   /** The URL as a tab of `machine` holds it while its port is open here. */
   here(machine: MachineRef | undefined, url: string): string;
 }
@@ -87,7 +92,7 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
   /** What each listener's port stood for, kept past the listener: a page's history still names it. */
   const gone = new Map<number, { machine: MachineRef; port: number }>();
   for (const { tab } of store.all()) if (tab.forward) gone.set(tab.forward.localPort, tab.forward);
-  /** The machine whose page each tab last asked for (null: no other machine's), before that page commits. */
+  /** The machine whose page each tab last asked for (null: no other machine's), until that load has ended. */
   const asking = new WeakMap<TabEntry, MachineRef | null>();
   /** Each tab's last page request: seen again under its number, it was redirected. */
   const requests = new WeakMap<TabEntry, number>();
@@ -113,7 +118,10 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
   }
   // every committed navigation (TabStore sets `committedUrl` before it patches the tab); a restored tab has none yet
   const committed = new WeakMap<TabEntry, string>();
+  const loading = new WeakSet<TabEntry>(); // seen loading since it last asked
   store.onUpdated((entry) => {
+    if (entry.tab.loading) loading.add(entry);
+    else if (loading.delete(entry)) asking.delete(entry); // it came, failed, was stopped or was a download: only a page that came is the machine's
     const url = entry.committedUrl;
     if (url === null || committed.get(entry) === url) return;
     committed.set(entry, url);
@@ -142,17 +150,17 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
     return loopbackPort(url)!;
   }
 
-  const ofMachine = (entry: TabEntry, machine: MachineRef) =>
-    asking.get(entry) === machine || (entry.committedUrl !== null && entry.tab.forward?.machine === machine && localPortOf(entry.committedUrl) === entry.tab.forward.localPort);
+  const shows = (entry: TabEntry, machine: MachineRef) => entry.committedUrl !== null && entry.tab.forward?.machine === machine && localPortOf(entry.committedUrl) === entry.tab.forward.localPort;
 
   /** Whether the person is behind the page's going to a port that isn't open (the module comment). Where a site they asked for sends them on to is the site's. */
   function askedFor(entry: TabEntry, machine: MachineRef, redirected: boolean): boolean {
-    if ((entry.pending !== null && !redirected) || (entry.committedUrl === null && !redirected) || ofMachine(entry, machine)) return true;
+    if (redirected ? asking.get(entry) === machine : entry.pending !== null || entry.committedUrl === null || shows(entry, machine)) return true;
     const { lastActivationAt } = entry.input;
     return lastActivationAt !== null && now() - lastActivationAt <= WINDOW_OPEN_INPUT_MS;
   }
 
   function refuse(entry: TabEntry, url: string, forward: { machine: MachineRef; port: number | null; why: ForwardRefusal | null }, message: string): CallbackResponse {
+    asking.delete(entry);
     log(`[browser] tab ${entry.tab.tabId}: ${forward.port === null ? 'a loopback address' : `port ${forward.port}`} on ${forward.machine} is not opened: ${message}`);
     refusals.set(entry, { url, failed: { message, forward } });
     return { cancel: true };
@@ -173,6 +181,7 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
     const machine = isLoopbackLink(url) ? machineFor(entry.tab, url) : null;
     const asked = machine === null || askedFor(entry, machine, redirected);
     asking.set(entry, machine);
+    loading.delete(entry);
     refusals.delete(entry);
     if (machine === null) return undefined;
     if (loopbackPort(url) === null) return refuse(entry, url, { machine, port: null, why: 'unnamed' }, 'no port of it can be opened');
@@ -186,11 +195,27 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
     const read = asPage(url);
     if (!isLoopbackLink(read)) return undefined;
     const machine = machineFor(entry.tab, read) ?? asking.get(entry) ?? null;
-    if (machine === null || !ofMachine(entry, machine)) return undefined;
+    if (machine === null || !(asking.get(entry) === machine || shows(entry, machine))) return undefined;
     if (loopbackPort(read) === null) return { cancel: true };
     const live = forwards.listening(machine, portFor(entry.tab, machine, read));
     if (live !== null && live === localPortOf(read)) return undefined;
     return live === null || read !== url ? { cancel: true } : { redirectURL: onPort(url, live) }; // Chromium follows no redirect of a socket
+  }
+
+  /** The first address of each fetch with no tab behind it: one seen again under its number was redirected. */
+  const fetches = new Map<number, string>();
+  function tabless({ id, url, referrer }: Asked): Answer {
+    const first = fetches.get(id);
+    if (first === undefined) {
+      fetches.set(id, url);
+      if (fetches.size > 256) fetches.delete(fetches.keys().next().value!);
+    }
+    if (!isLoopbackLink(url)) return undefined;
+    const from = first ?? referrer ?? '';
+    const localPort = localPortOf(from);
+    const onListener = localPort !== null && (forwards.at(localPort) !== null || gone.has(localPort));
+    const astray = onListener ? localPort !== localPortOf(url) : first !== undefined && !isLoopbackLink(first);
+    return astray ? { cancel: true } : undefined;
   }
 
   return {
@@ -198,8 +223,10 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
       const entry = store.entry(tab.tabId);
       if (entry !== undefined) reread(entry, tab.url);
     },
-    rule({ id, url, resourceType, webContents }) {
-      if (!webContents || !/^(?:https?|wss?):/i.test(url)) return undefined;
+    rule(details) {
+      const { id, url, resourceType, webContents } = details;
+      if (!/^(?:https?|wss?):/i.test(url)) return undefined;
+      if (!webContents) return tabless(details);
       const entry = store.entryOf(webContents);
       if (entry === undefined) return undefined;
       return resourceType === 'mainFrame' ? page(entry, url, id) : besides(entry, url);
@@ -212,6 +239,12 @@ export function forwardedTabs({ store, forwards, local, log, now = Date.now }: F
     },
     meant({ url, forward }) {
       return forward !== undefined && localPortOf(url) === forward.localPort ? onPort(url, forward.port) : url;
+    },
+    outside(tab, url) {
+      const machine = isLoopbackLink(url) ? machineFor(tab, url) : null;
+      if (machine === null) return url;
+      const live = loopbackPort(url) === null ? null : forwards.listening(machine, portFor(tab, machine, url));
+      return live === null ? null : onPort(url, live);
     },
     here(machine, url) {
       if (machine === undefined || machine === local || loopbackPort(url) === null) return url;

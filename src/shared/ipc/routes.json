@@ -680,6 +680,7 @@
   "projects.act.answer",
   "projects.registry",
   "pty.all",
+  "pty.endBefore",
   "pty.list",
   "pty.listBefore",
   "pty.op",

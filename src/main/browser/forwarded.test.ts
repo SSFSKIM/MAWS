@@ -219,6 +219,22 @@ describe('who opens a port', () => {
     expect(await w.ask(id, 'http://localhost:9200/', { id: 77 })).toEqual({ cancel: true });
   });
 
+  it('takes no page for the machine’s own that never came: refused, stopped or saved as a file', async () => {
+    const { w, id } = site();
+    expect(await w.ask(id, 'http://localhost:9200/')).toEqual({ cancel: true });
+    expect(await w.ask(id, 'http://localhost:9201/')).toEqual({ cancel: true });
+    w.store.beginNavigation(id, { url: 'http://localhost:3000/file' });
+    const answer = w.ask(id, 'http://localhost:3000/file');
+    await w.settle();
+    w.opens[0]!.answer(opened(50003));
+    await answer;
+    w.store.update(id, { loading: true });
+    w.store.update(id, { loading: false });
+    w.store.require(id).pending = null;
+    expect(await w.ask(id, 'http://localhost:9202/')).toEqual({ cancel: true });
+    expect(w.asked()).toHaveLength(1);
+  });
+
   it('opens it for a page of the machine’s own', async () => {
     const w = world({ 49001: A });
     const id = w.open('http://127.0.0.1:49001/');
@@ -254,6 +270,32 @@ describe('what a page of the machine loads besides', () => {
     await w.ask(id, 'https://example.com/');
     w.commit(id, 'https://example.com/');
     expect(await w.ask(id, 'http://127.0.0.1:44950/fonts', { kind: 'xhr' })).toBeUndefined();
+  });
+});
+
+describe('what leaves the tab', () => {
+  it('names the machine’s page to an outside program and to main’s own fetches by its open listener, or not at all', () => {
+    const w = world({ 49001: A });
+    const { tab } = w.store.require(w.open('http://localhost:5173/'));
+    expect(w.forwarded.outside(tab, 'http://localhost:5173/icon.png')).toBe('http://127.0.0.1:49001/icon.png');
+    expect(w.forwarded.outside(tab, 'http://localhost:8000/')).toBeNull();
+    expect(w.forwarded.outside(tab, 'http://127.0.0.2/')).toBeNull();
+    expect(w.forwarded.outside(tab, 'https://example.com/')).toBe('https://example.com/');
+    const mine = w.store.require(w.open('http://localhost:8000/', { machine: LOCAL })).tab;
+    expect(w.forwarded.outside(mine, 'http://localhost:8000/')).toBe('http://localhost:8000/');
+  });
+
+  it('holds a fetch with no tab behind it to the listener it began on', () => {
+    const w = world({ 49001: A });
+    let id = 900;
+    const fetched = (url: string, more: object = {}) => w.forwarded.rule({ id: ++id, url, resourceType: 'other', webContents: undefined, ...more } as never);
+    expect(fetched('http://127.0.0.1:49001/icon.png')).toBeUndefined();
+    expect(fetched('http://localhost:8000/icon.png', { id })).toEqual({ cancel: true }); // where the listener's page sent it on to
+    expect(fetched('https://example.com/icon.png')).toBeUndefined();
+    expect(fetched('http://localhost:8000/icon.png', { id })).toEqual({ cancel: true });
+    expect(fetched('http://localhost:8000/api', { referrer: 'http://127.0.0.1:49001/worker.js' })).toEqual({ cancel: true }); // a service worker's
+    expect(fetched('http://localhost:8000/icon.png')).toBeUndefined(); // of a page of this Mac
+    expect(fetched('http://localhost:8001/icon.png', { id })).toBeUndefined();
   });
 });
 

@@ -35,6 +35,7 @@ import {
   WEBGL_BUDGET,
 } from './constants';
 import { terminalKeyFilter } from './keys';
+import { endThere } from './owed-ends';
 import { sessionHolder, type Holder, type StartIn } from './machine';
 import { createRenderer, type Acceleration, type RendererOptions, type TerminalFont, type TerminalRenderer, type TerminalTheme } from './renderer';
 import { alignReplay, atBoundary, checkpointState, INITIAL_STREAM, resizedStream, trackStream, type StreamState } from './replay';
@@ -152,6 +153,7 @@ class Entry implements TerminalHandle {
   spawning: Promise<void> | null = null; // the spawn in flight, which a respawn awaits
   focusPending = false;
   start: Holder['start']; // RW9 F5
+  keep: { told: string; with(info: TerminalInfo): void } | null = null; // `keepWith`'s
   unsure = false; // a start or a look on another machine that wasn't answered: its shell may run there
   reattaches = 0; // P5 O2 M4: the reattach under way after a reconnect; an earlier one's answer is stale
 
@@ -202,6 +204,8 @@ class Entry implements TerminalHandle {
   }
 }
 
+/** What a tab finds its terminal by in the next run of the app. */
+const whereOf = ({ machine, chat, cwd }: TerminalInfo): string => `${machine}\n${chat ?? ''}\n${cwd}`;
 const listingKey = ({ appSessionId, machine, chat }: Pick<Holder, 'appSessionId' | 'machine' | 'chat'>): string => `${machine}\n${chat ?? appSessionId}`;
 /** Whether an act that failed may have run: any failure but the machine's own refusal, which it says before it acts. */
 const mayHaveRun = ({ issues }: { issues?: unknown }): boolean => ((issues as { refusal?: string } | null | undefined)?.refusal ?? 'unknown') === 'unknown';
@@ -212,8 +216,8 @@ const asListFor = (appSessionId: AppSessionId) => (result: CommandResult<'pty.li
 
 const deadStatus = (exit: PtyExit | null): TerminalStatus => (exit && (exit.exitCode !== null || exit.signal !== null) ? 'exited' : 'lost');
 
-// A failed `pty.kill` whose pty is gone anyway: the host no longer knows it, or the host itself is not running.
-const ptyGone = (error: IpcError): boolean => error.code === 'host_unavailable' || /unknown pty/.test(error.message);
+// A failed `pty.kill` whose pty is gone anyway: the host no longer knows it, or this Mac's host itself is not running.
+const ptyGone = (error: IpcError, remote: boolean): boolean => (!remote && error.code === 'host_unavailable') || /unknown pty/.test(error.message);
 
 // `keepAnswered`'s record, read once by the page it was left for.
 const ANSWERED = 'maws.terminals.answered';
@@ -339,6 +343,19 @@ export class TerminalRegistry {
     }
   }
 
+  // RW9 F5: `keep` hears where the tab's shell runs whenever that changes, before another is asked for elsewhere: what the
+  // next run of the app looks for it by.
+  keepWith(id: TerminalId, keep: (info: TerminalInfo) => void): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) entry.keep = { told: whereOf(entry.info), with: keep };
+  }
+  private tellKeeper(entry: Entry): void {
+    const { keep, info } = entry;
+    if (keep === null || keep.told === whereOf(info)) return;
+    keep.told = whereOf(info);
+    keep.with(info);
+  }
+
   get(id: TerminalId): TerminalHandle | undefined {
     return this.entries.get(id);
   }
@@ -446,15 +463,20 @@ export class TerminalRegistry {
   }
 
   // Kills the pty (SIGHUP), then disposes the handle. A kill that fails while the pty may still run keeps the handle,
-  // its status and its screen, and rejects, so the tool can show the failure instead of orphaning a live shell.
+  // its status and its screen, and rejects, so the tool can show the failure instead of orphaning a live shell. RW9 F5:
+  // where another machine can't be told, or may run a shell this page never got hold of, it is owed the end (owed-ends.ts).
   async close(id: TerminalId): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) return;
     const { ptyId, status } = entry.info;
+    const remote = this.isRemote(entry);
     if (ptyId && status !== 'lost') {
       const result = await this.deps.ipc.invoke('pty.kill', { ptyId });
-      if (!result.ok && !ptyGone(result.error)) throw new Error(`pty.kill failed: ${result.error.message}`);
-    }
+      if (!result.ok && !ptyGone(result.error, remote)) {
+        if (!remote || !mayHaveRun(result.error)) throw new Error(`pty.kill failed: ${result.error.message}`);
+        this.oweEnd(entry);
+      }
+    } else if (remote && (entry.unsure || status === 'lost')) this.oweEnd(entry);
     this.dispose(entry);
   }
 
@@ -648,6 +670,10 @@ export class TerminalRegistry {
     if (!entry.info.ptyId && entry.info.status === 'starting') void this.spawn(entry);
   }
 
+  private oweEnd({ info: { machine, chat, appSessionId, label } }: Entry): void {
+    void endThere({ machine, chat, session: appSessionId, tab: label });
+  }
+
   private spawn(entry: Entry): Promise<void> {
     if (entry.spawning) return entry.spawning;
     if (entry.info.ptyId || !entry.size || entry.disposed) return Promise.resolve();
@@ -673,18 +699,20 @@ export class TerminalRegistry {
     if (!result.ok) {
       console.error(`[terminal] pty.spawn failed for ${label}`, result.error);
       entry.unsure = this.isRemote(entry) && !('refused' in result) && mayHaveRun(result.error);
+      if (entry.unsure && entry.disposed) this.oweEnd(entry);
       if (entry.info.status === 'starting') this.update(entry, { status: 'exited', error: 'refused' in result ? result.error.message : `the shell could not start: ${result.error.message}` });
       return;
     }
     const { ptyId, pid, cwd = entry.info.cwd } = result.value;
     if (entry.disposed) {
-      void this.deps.ipc.invoke('pty.kill', { ptyId });
+      void this.deps.ipc.invoke('pty.kill', { ptyId }).then((ended) => !ended.ok && this.isRemote(entry) && this.oweEnd(entry));
       return;
     }
     entry.bound = true;
     entry.nextOffset = 0;
     this.byPty.set(ptyId, entry);
     this.update(entry, { ptyId, pid, cwd, status: 'running' });
+    this.tellKeeper(entry);
     for (const item of held?.items ?? []) this.dispatch(entry, item);
     const size = entry.size;
     if (size && entry.info.status === 'running' && (size.cols !== spawned.cols || size.rows !== spawned.rows)) {
@@ -707,6 +735,7 @@ export class TerminalRegistry {
     if ('words' in start) return { ok: false, error: { message: start.words }, refused: true };
     this.askHost(start.machine);
     this.update(entry, { machine: start.machine }); // the chat may be set elsewhere than when this tab's last shell started
+    this.tellKeeper(entry); // before it is asked: the app may be gone before it answers
     const result = await this.deps.ipc.invoke('pty.spawnIn', { binding: start.binding, chat, label, ...size }, { machine: start.machine });
     if (!result.ok) return result;
     if (result.value.status === 'refused') return { ok: false, error: { message: start.refused(result.value.reason) }, refused: true };
@@ -728,7 +757,8 @@ export class TerminalRegistry {
     if (own === undefined) return true;
     this.claim(entry, own);
     this.update(entry, { status: 'running', cwd: own.cwd });
-    if ((await this.attachAdopted(entry, own)) === null) entry.unsure = true;
+    if ((await this.attachAdopted(entry, own, true)) === null) entry.unsure = true;
+    else this.tellKeeper(entry);
     return false;
   }
 
@@ -744,12 +774,17 @@ export class TerminalRegistry {
     this.update(entry, { ptyId: info.ptyId, pid: info.pid, exit: info.exit });
   }
 
-  private async attachAdopted(entry: Entry, info: PtyInfo): Promise<TerminalId | null> {
+  // `retried`: the tab has the terminal already, and a failure leaves it one that can be tried again.
+  private async attachAdopted(entry: Entry, info: PtyInfo, retried = false): Promise<TerminalId | null> {
     const [attached, renderer] = await Promise.all([this.deps.ipc.invoke('pty.attach', { ptyId: info.ptyId }), entry.ready]);
     if (!attached.ok) {
       console.error(`[terminal] pty.attach failed for ${info.ptyId}`, attached.error);
       this.listingStale(entry); // the list named one that can't be had: the next look asks again
-      this.dispose(entry);
+      if (retried && !entry.disposed) {
+        this.byPty.delete(info.ptyId);
+        entry.held = new HeldEvents();
+        this.update(entry, { status: 'exited', ptyId: null, pid: null, error: `the shell could not be reached: ${attached.error.message}` });
+      } else this.dispose(entry);
       return null;
     }
     if (entry.disposed) return null;

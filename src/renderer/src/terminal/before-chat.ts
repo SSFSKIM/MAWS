@@ -18,20 +18,24 @@ import { folderNotice } from '../sessions/folder-words';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
-import { toolRefs } from '../stores/spaces';
+import { becameOf, sayBecame } from '../sessions/became';
 import type { Holder, StartIn } from './machine';
+import { endThere } from './owed-ends';
 import { terminals } from './registry';
 
-/** Where a tab's terminals run while no session has them, and the word they are held under. */
+/** Where a tab's terminals run while no session has them, and the word they are held under. `session`: the one the chat became, until that machine has been told. */
 export interface TerminalsThere {
   machine: MachineRef;
   chat: string;
+  session?: AppSessionId;
 }
 
 export const BEFORE_TERMINAL = {
   choose: (machine: string) => `Choose a project or a folder on ${machine} to start a terminal there.`,
   older: (machine: string) => `Can’t start a terminal on ${machine} yet`,
   olderWhy: 'It can once the chat has started, or after MAWS is updated there.',
+  started: 'The chat has started',
+  gone: 'The chat this terminal was opened in is gone',
   // its terminals outlive an update there, and so does the program that keeps them
   olderTerminals: (machine: string) => `Terminals on ${machine} are still the ones from before MAWS was updated there. A new one can start once they are closed`,
 } as const;
@@ -53,14 +57,21 @@ export function newHolder(chat: AppSessionId): Holder | null {
   return holderThere(chat, { machine: place.machine, chat: wordOf(chat) });
 }
 
-/** The holder of a tab that has terminals on another machine: `owner` is the chat, or the session it became. */
-export const holderThere = (owner: AppSessionId, { machine, chat }: TerminalsThere): Holder => ({ appSessionId: owner, machine, chat, ...(placeOf(owner).at !== 'session' && { start: () => startIn(owner) }) });
+/**
+ * The holder of a tab that has terminals on another machine: the session its chat became, else the chat. Never `owner`, whom
+ * the tab is shown beside, unless that is the chat itself: a pinned tab is shown beside any other.
+ */
+export function holderThere(owner: AppSessionId, { machine, chat, session = becameOf(chat) ?? undefined }: TerminalsThere): Holder {
+  if (session !== undefined) return { appSessionId: session, machine, chat };
+  const id = wordOf(owner) === chat ? owner : (chat as AppSessionId);
+  return { appSessionId: id, machine, chat, start: () => startIn(id) };
+}
 
 // The folder is asked of the chat at every start: it may have been opened again, or set elsewhere, since the last one.
 async function startIn(chat: AppSessionId): Promise<StartIn> {
   const place = placeOf(chat);
   const target = elsewhereFor(chat);
-  if (place.at === 'session' || target === null) return { words: 'this chat has started' };
+  if (place.at === 'session' || target === null) return { words: becameOf(chat) !== null ? BEFORE_TERMINAL.started : BEFORE_TERMINAL.gone };
   const { machine, name } = place;
   if (startsTerminals(machine) === false) return { words: BEFORE_TERMINAL.older(name) };
   const words = (reason: string) => (reason === OLDER_TERMINALS ? BEFORE_TERMINAL.olderTerminals(name) : folderNotice(reasonOf(reason), name).title);
@@ -82,17 +93,23 @@ async function startIn(chat: AppSessionId): Promise<StartIn> {
 /** A tab's params as the layout keeps them, for the machine it remembers. */
 export function thereOf(params: unknown): TerminalsThere | null {
   const there = (params as { there?: Partial<TerminalsThere> } | null | undefined)?.there;
-  return typeof there?.machine === 'string' && typeof there.chat === 'string' ? (there as TerminalsThere) : null;
+  return typeof there?.machine === 'string' && typeof there.chat === 'string' ? { machine: there.machine, chat: there.chat, ...(typeof there.session === 'string' && { session: there.session }) } : null;
 }
-const tabsOf = (space: AppSessionId) => toolRefs(useLayout.getState(), space).flatMap(({ id }) => {
-  const there = thereOf(useLayout.getState().panelParams[id]);
-  return there === null ? [] : [{ id, there }];
+
+/** The tabs of every space whose terminals are under the word, a pinned one's too. */
+const tabsUnder = (word: string) => Object.entries(useLayout.getState().panelParams).flatMap(([id, params]) => {
+  const there = thereOf(params);
+  return there?.chat === word ? [{ id, there }] : [];
 });
+// A pinned tab is no chat's own: it outlives the space it was opened in, and so does what runs in it.
+const pinned = (): Set<string> => new Set([...useLayout.getState().panelPinned, ...useLayout.getState().mainPins].map(({ id }) => id));
 
 /** The machines this chat has, or may have, terminals on: its tabs say, shown in this run or not. */
 export function machinesOf(chat: AppSessionId): MachineRef[] {
   const word = wordOf(chat);
-  return [...new Set([...terminals.list().filter((info) => info.chat === word), ...tabsOf(chat).map(({ there }) => there).filter((there) => there.chat === word)].map(({ machine }) => machine))];
+  const outlive = pinned();
+  const shown = terminals.list().flatMap((info) => (info.chat === word ? [{ id: info.label, machine: info.machine }] : []));
+  return [...new Set([...shown, ...tabsUnder(word).map(({ id, there }) => ({ id, machine: there.machine }))].filter(({ id }) => !outlive.has(id)).map(({ machine }) => machine))];
 }
 
 /** Whether the chat has a terminal on another machine, running or not. */
@@ -105,37 +122,33 @@ export interface StillRunning {
   unreached: string[];
 }
 
-async function before(machine: MachineRef, chat: string) {
-  const result = await ipc.invoke('pty.listBefore', { chat }, { machine }).catch(() => null);
-  return result?.ok === true ? result.value.ptys.filter((pty) => pty.appSessionId === null) : null; // a session's is no longer the chat's to end
-}
-
 /** What the chat's discard would end on the machines its terminals run on. */
 export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
-  const found = await Promise.all(machinesOf(chat).map(async (machine) => ({ machine: nameOf(machine), ptys: await before(machine, wordOf(chat)) })));
+  const outlive = pinned();
+  const found = await Promise.all(machinesOf(chat).map(async (machine) => {
+    const result = await ipc.invoke('pty.listBefore', { chat: wordOf(chat) }, { machine }).catch(() => null);
+    // a session's is no longer the chat's to end
+    return { machine: nameOf(machine), ptys: result?.ok === true ? result.value.ptys.filter((pty) => pty.appSessionId === null && !outlive.has(pty.label)) : null };
+  }));
   return {
     running: found.flatMap(({ machine, ptys }) => (ptys ?? []).filter((pty) => pty.alive && !pty.idle).map((pty) => ({ program: pty.process, machine }))),
     unreached: found.filter(({ ptys }) => ptys === null).map(({ machine }) => machine),
   };
 }
 
-/** Ends the chat's terminals, whatever runs in them; the machines that couldn't be asked, by name: theirs go on. `on`: read before the chat's tabs went. */
+/**
+ * Ends the chat's terminals, whatever runs in them. `unreached`: the machines that couldn't be told, by name; theirs end when
+ * those are back. `on`: read before the chat's tabs went.
+ */
 export async function endAll(chat: AppSessionId, on: readonly MachineRef[] = machinesOf(chat)): Promise<{ unreached: string[] }> {
-  const unreached = await Promise.all(
-    on.map(async (machine) => {
-      const ptys = await before(machine, wordOf(chat));
-      const ended = await Promise.all((ptys ?? []).map(({ ptyId }) => ipc.invoke('pty.kill', { ptyId }).catch(() => null)));
-      return ptys !== null && ended.every((result) => result?.ok === true) ? null : nameOf(machine);
-    }),
-  );
-  return { unreached: unreached.filter((name) => name !== null) };
+  const word = wordOf(chat);
+  const outlive = pinned();
+  const keep = tabsUnder(word).map(({ id }) => id).filter((id) => outlive.has(id));
+  const told = await Promise.all(on.map(async (machine) => ({ machine, done: await endThere({ machine, chat: word, keep }) })));
+  return { unreached: told.filter(({ done }) => !done).map(({ machine }) => nameOf(machine)) };
 }
 
 // ---- the chat has started ------------------------------------------------------------------------------------------
-
-const became = new Map<AppSessionId, AppSessionId>();
-/** The session a chat became in this run of the app, else the id itself: a tab opened for the chat is the session's now. */
-export const nowOf = (owner: AppSessionId): AppSessionId => became.get(owner) ?? owner;
 
 /**
  * The chat runs on its machine as `session`: its terminals there are the session's, as they run. Called when the session's
@@ -143,10 +156,13 @@ export const nowOf = (owner: AppSessionId): AppSessionId => became.get(owner) ??
  * tabs keep what they need to find their terminals, and tell it when they are next asked for (`settle`).
  */
 export async function handOver(chat: AppSessionId, session: AppSessionId): Promise<boolean> {
-  became.set(chat, session);
+  sayBecame(chat, session);
   const word = wordOf(chat);
   terminals.follow(word, session);
-  const machines = new Set([...terminals.list().filter((info) => info.chat === word).map(({ machine }) => machine), ...tabsOf(chat).concat(tabsOf(session)).filter(({ there }) => there.chat === word).map(({ there }) => there.machine)]);
+  const tabs = tabsUnder(word);
+  const { panelParams, setPanelParams } = useLayout.getState();
+  for (const { id, there } of tabs) setPanelParams(id, { ...(panelParams[id] as object), there: { ...there, session } });
+  const machines = new Set([...terminals.list().filter((info) => info.chat === word).map(({ machine }) => machine), ...tabs.map(({ there }) => there.machine)]);
   return !machines.has(machineOf(session)) || settle({ machine: machineOf(session), chat: word }, session);
 }
 
@@ -157,8 +173,8 @@ export async function settle({ machine, chat }: TerminalsThere, session: AppSess
   if (result?.ok !== true) return false;
   terminals.handedOver(chat, session, machine);
   const { panelParams, setPanelParams } = useLayout.getState();
-  for (const { id, there } of tabsOf(session)) {
-    if (there.machine !== machine || there.chat !== chat) continue;
+  for (const { id, there } of tabsUnder(chat)) {
+    if (there.machine !== machine) continue;
     const { there: _there, ...kept } = panelParams[id] as { there: TerminalsThere };
     void _there;
     setPanelParams(id, kept);

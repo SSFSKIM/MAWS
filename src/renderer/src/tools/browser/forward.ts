@@ -26,6 +26,7 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { placeOf } from '../../ipc/place';
+import { nowOf } from '../../sessions/became';
 import { machineName } from '../../stores/org-projects';
 import { useMachines } from '../../stores/machines';
 import { BROWSER_COPY } from './copy';
@@ -105,8 +106,9 @@ function setFailure(appSessionId: AppSessionId, failure: ForwardFailure | null):
 export const dismissForwardFailure = (appSessionId: AppSessionId): void => setFailure(appSessionId, null);
 
 /** Opens the forward, then the link's page on its local port in the session's browser; a refusal is kept for its pane. */
-export async function openForward(client: MawsBridge, appSessionId: AppSessionId, url: string, forward: ForwardTarget, requestId?: string): Promise<void> {
+export async function openForward(client: MawsBridge, from: AppSessionId, url: string, forward: ForwardTarget, requestId?: string): Promise<void> {
   const opened = await client.invoke('remote.forward.open', forward);
+  const appSessionId = nowOf(from); // the chat may have started meanwhile
   if (!opened.ok) {
     const { selected } = sessionTabs(browser.getState(), appSessionId);
     setFailure(appSessionId, { url, forward, error: opened.error, selected, ...(requestId !== undefined && { requestId }) });

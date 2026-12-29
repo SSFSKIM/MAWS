@@ -22,6 +22,7 @@ export const grades = {
   'pty.spawnIn': 'shell', // RW9 F5: and the machine's member owners alone (src/endpoint/offers.ts)
   'pty.listBefore': 'shell',
   'pty.handOver': 'shell',
+  'pty.endBefore': 'shell',
   'pty.all': 'internal',
   'pty.op': 'internal',
   'pty.opQuery': 'internal',

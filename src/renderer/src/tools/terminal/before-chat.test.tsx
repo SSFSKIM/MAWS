@@ -9,13 +9,15 @@ import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
-import { ensureShownInstances, instanceOf, panelHost, registerPanelTool } from '../../panel/host';
+import { ensureShownInstances, instanceOf, panelHost, registerPanelTool, togglePinned } from '../../panel/host';
+import { forgetBecame } from '../../sessions/became';
 import { dropTarget, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../sessions/spawn-target';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
+import { connectOwedEnds } from '../../terminal/owed-ends';
 import { terminals } from '../../terminal/registry';
 import { BEFORE_TERMINAL, endAll, handOver, hasTerminalsThere, runningIn } from '../../terminal/before-chat';
 import { fail, installFakeMain, ok } from '../../test-support/code';
@@ -35,7 +37,7 @@ const S = addressOf(OTHER_MACHINE, 'session-new' as AppSessionId);
 function studio() {
   type Pty = { ptyId: string; label: string; chat: string; appSessionId: string | null; pid: number; cwd: string; alive: boolean; process: string; idle: boolean };
   const said = {
-    now: 'one', away: false, ptys: [] as Pty[], asked: [] as string[],
+    now: 'one', away: false, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, ptys: [] as Pty[], asked: [] as string[],
     answer(name: string, input: Record<string, unknown>) {
       said.asked.push(name);
       if (name === 'pty.hostState') return ok({ state: said.away ? 'starting' : 'ready', pid: null, restarts: 0, revision: said.asked.length });
@@ -46,11 +48,17 @@ function studio() {
         if (said.ptys.some((pty) => pty.alive && pty.label === input.label)) return fail('already has a live pty');
         const pty = { ptyId: `pty-${said.ptys.length + 1}`, label: String(input.label), chat: String(input.chat), appSessionId: null, pid: 900 + said.ptys.length, cwd: input.binding === 'f1.home' ? '/Users/alice' : '/r', alive: true, process: 'zsh', idle: true };
         said.ptys.push(pty);
+        if (said.unheard > 0 && said.unheard--) return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
         return ok({ status: 'started', ptyId: pty.ptyId, pid: pty.pid, cwd: pty.cwd });
       }
       const whole = ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle, shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
       if (name === 'pty.listBefore') return ok({ ptys: said.ptys.filter((pty) => pty.chat === input.chat).map(whole) });
       if (name === 'pty.listFor') return ok({ ptys: said.ptys.filter((pty) => pty.appSessionId === input.appSessionId).map(whole) });
+      if (name === 'pty.attach' && !said.attaches) return fail('the link went');
+      if (name === 'pty.endBefore') {
+        for (const pty of said.ptys) if (pty.chat === input.chat && pty.appSessionId === null && !(input.keep as string[]).includes(pty.label)) pty.alive = false;
+        return ok();
+      }
       if (name === 'pty.attach') { // as main's adapter gives it: the chat's word where a session's id goes
         const { chat, process: _process, idle: _idle, ...info } = said.ptys.map(whole).find((pty) => pty.ptyId === input.ptyId)!;
         void [_process, _idle];
@@ -79,6 +87,8 @@ const choose = (target: SpawnTarget | null) => act(() => useRemoteSpawn.getState
 beforeEach(() => {
   resetPanelStores();
   resetSpawnTargets();
+  forgetBecame();
+  localStorage.clear();
   useSessions.setState({ records: new Map() }); // the chat has not started
   there = studio();
   onThisMac.length = 0;
@@ -126,6 +136,7 @@ describe('a Terminal tab of a chat set to another machine before it starts', () 
     choose({ machine: OTHER_MACHINE, name: 'studio', checkout: HOME_CHECKOUT, key: null });
     const tab = newTab();
     await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running', cwd: '/Users/alice' }));
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ cwd: '/Users/alice', there: { machine: OTHER_MACHINE } });
   });
 
   it('says what is missing, and starts by itself once it is there', async () => {
@@ -202,6 +213,25 @@ describe('the same tab in an app started anew', () => {
     expect(there.ptys).toHaveLength(1);
   });
 
+  it('closed while its machine can’t say whether it runs, it asks first, and ends it once the machine is back', async () => {
+    runs('terminal:kept');
+    there.away = true;
+    roster('down');
+    choose(TARGET);
+    const off = connectOwedEnds();
+    const state = restored('terminal:kept', PARAMS);
+    await screen.findByText(TERMINAL.unreached('studio'));
+    expect(await terminalTool.beforeClose!(state)).toBe(false);
+    expect(state.ui.getState().confirmClose).toBe(true);
+    state.ui.setState({ confirmed: true });
+    expect(await terminalTool.beforeClose!(state)).toBe(true);
+    act(() => terminalTool.dispose!(state));
+    there.away = false;
+    roster('up');
+    await waitFor(() => expect(there.ptys[0]!.alive).toBe(false));
+    off();
+  });
+
   it('says that the shell ended while the app was away, and starts another in the folder', async () => {
     choose(TARGET);
     restored('terminal:kept', PARAMS);
@@ -228,10 +258,54 @@ describe('the chat’s end and its start', () => {
     expect(await runningIn(A)).toEqual({ running: [{ program: 'node', machine: 'studio' }], unreached: [] });
     there.away = true;
     expect(await runningIn(A)).toEqual({ running: [], unreached: ['studio'] });
+    roster('down');
+    const off = connectOwedEnds();
     expect(await endAll(A)).toEqual({ unreached: ['studio'] });
     there.away = false;
-    expect(await endAll(A)).toEqual({ unreached: [] });
-    expect(there.ptys[0]!.alive).toBe(false);
+    roster('up'); // and then it ends them, with no tab left to ask it
+    await waitFor(() => expect(there.ptys[0]!.alive).toBe(false));
+    off();
+    roster('down');
+    const again = connectOwedEnds();
+    roster('up');
+    expect(asked('pty.endBefore')).toBe(2); // owed once
+    again();
+  });
+
+  it('leaves a pinned one running when the chat goes, asks nothing about it, and gives it to no session it is shown beside', async () => {
+    const tab = await running();
+    act(() => togglePinned(tab));
+    Object.assign(there.ptys[0]!, { process: 'node', idle: false });
+    expect(hasTerminalsThere(A)).toBe(false);
+    await endAll(A, [OTHER_MACHINE]);
+    expect(there.ptys[0]!.alive).toBe(true);
+    const params = useLayout.getState().panelParams[tab];
+    terminals.release(infoOf(tab)!.id);
+    cleanup(); // the next run of the app, which shows it beside a session there first
+    const next = 'terminal:pinned';
+    there.ptys[0]!.label = next;
+    const ref = { id: next, toolId: 'terminal', pinned: true };
+    useLayout.setState({ panelPinned: [ref], panelBySession: new Map([[A, { tabs: [], activeTabId: next }]]), panelParams: { [next]: params } } as never);
+    render(<TestHost />);
+    act(() => ensureShownInstances([ref], addressOf(OTHER_MACHINE, 'another-session' as AppSessionId)));
+    await waitFor(() => expect(infoOf(next)).toMatchObject({ status: 'running', chat: CHAT }));
+    expect(asked('pty.handOver')).toBe(0);
+    expect(there.ptys[0]).toMatchObject({ appSessionId: null, alive: true });
+  });
+
+  it('a start whose answer was lost can be tried again, however often its shell can’t be reached', async () => {
+    there.unheard = 1;
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'exited' }));
+    there.attaches = false;
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(asked('pty.attach')).toBe(1));
+    there.attaches = true;
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'exited', ptyId: null }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running' }));
+    expect(there.ptys).toHaveLength(1);
   });
 
   it('gives its terminals to the session as they run, and an answer that was lost is asked for again when the tab is next opened', async () => {

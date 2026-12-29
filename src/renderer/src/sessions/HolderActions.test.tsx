@@ -76,6 +76,7 @@ const registry = vi.hoisted(() => {
       foreground: vi.fn(async () => (foreground.busy ? { process: '2.1.283', busy: true } : { process: 'zsh', busy: false })),
       close: async (id: string) => void (infos = infos.filter((info) => info.id !== id)),
       adopt: vi.fn(async (): Promise<string[]> => []),
+      keepWith: () => {},
     },
   };
 });

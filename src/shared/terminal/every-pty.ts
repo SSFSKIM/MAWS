@@ -6,11 +6,12 @@ import { PtyInfoSchema, type PtyHeld, type PtyInfo } from '../ipc/schema/pty';
 
 type Failed = { ok: false; error: IpcError };
 
-export async function everyPty<F extends Failed>(dispatch: (name: 'pty.all' | 'pty.list') => Promise<{ ok: true; value: unknown } | F>): Promise<{ ok: true; ptys: (PtyInfo | PtyHeld)[] } | F> {
+export async function everyPty<F extends Failed>(dispatch: (name: 'pty.all' | 'pty.list') => Promise<{ ok: true; value: unknown } | F>): Promise<{ ok: true; ptys: (PtyInfo | PtyHeld)[]; elsewhere: readonly string[] } | F> {
   let answer = await dispatch('pty.all');
   if (!answer.ok && answer.error.code === 'unknown_command') answer = await dispatch('pty.list');
   if (!answer.ok) return answer;
-  return { ok: true, ptys: (answer.value as { ptys: (PtyInfo | PtyHeld)[] }).ptys.map(asSessionsHave) };
+  const { ptys, elsewhere = [] } = answer.value as { ptys: (PtyInfo | PtyHeld)[]; elsewhere?: readonly string[] };
+  return { ok: true, ptys: ptys.map(asSessionsHave), elsewhere };
 }
 
 // A session's terminal as every reader knows one, whoever had it before.

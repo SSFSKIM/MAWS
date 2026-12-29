@@ -393,6 +393,7 @@ export const OFFERS: Offers = {
     'pty.spawnIn': { ...pty, owners: 'member' },
     'pty.listBefore': pty,
     'pty.handOver': pty,
+    'pty.endBefore': pty,
     // UX wave U6f: the open, the chooser's listing, the pick and the save of a file outside a session's folders, each the
     // terminal's row with the services as its executor (outsideRows), behind `rl2.outside-files`
     ...outsideRows(pty),

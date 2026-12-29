@@ -7,6 +7,7 @@ import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { browserTab, T1 } from '../../test-support/browser';
+import { forgetBecame, sayBecame } from '../../sessions/became';
 import { forwardMarkOf, forwards, openForward, resetForwards, retryForward, whoseLocalhost } from './forward';
 import { browser, resetBrowser } from './store';
 
@@ -41,6 +42,15 @@ describe('openForward', () => {
     await retried;
     expect(forwards.getState().failures.has(R)).toBe(false);
     expect(fake.invoked('browser.tabs.open')).toHaveLength(1);
+  });
+
+  it('opens the page in the session its chat became while the port was opened', async () => {
+    const done = openForward(fake.client, 'chat-1' as never, 'http://localhost:5173/', FORWARD);
+    sayBecame('chat-1' as never, R);
+    await fake.reply('remote.forward.open', { localPort: 54321 });
+    await done;
+    expect(fake.invoked('browser.tabs.open')).toMatchObject([{ appSessionId: R, url: 'http://127.0.0.1:54321/' }]);
+    forgetBecame();
   });
 });
 

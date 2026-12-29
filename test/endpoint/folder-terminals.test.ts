@@ -139,7 +139,7 @@ describe('a terminal in a folder', () => {
     const a = await openRemote(f, org.a1, org.A);
     await run(f, a, 'pty.spawnIn', asked(await bind(a, '~/site')));
     const b = await openRemote(f, org.b1, org.B);
-    for (const [name, args] of [['pty.listBefore', { chat: CHAT }], ['pty.handOver', { chat: CHAT, appSessionId: 's-1' }]] as const) expect([name, (await run(f, b, name, args)).said]).toEqual([name, 'grade']);
+    for (const [name, args] of [['pty.listBefore', { chat: CHAT }], ['pty.handOver', { chat: CHAT, appSessionId: 's-1' }], ['pty.endBefore', { chat: CHAT, keep: [] }]] as const) expect([name, (await run(f, b, name, args)).said]).toEqual([name, 'grade']);
     expect(await run(f, a, 'pty.listBefore', { chat: CHAT })).toMatchObject({ result: { ptys: [{ ptyId: 'pty-1', appSessionId: null, chat: CHAT, idle: true }] } });
     expect(await run(f, a, 'pty.handOver', { chat: CHAT, appSessionId: 's-1' })).toMatchObject({ result: { ptys: ['pty-1'] } });
     expect(await run(f, a, 'pty.listFor', { appSessionId: 's-1' })).toMatchObject({ result: { ptys: [{ ptyId: 'pty-1', appSessionId: 's-1' }] } });

@@ -183,6 +183,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'pty.spawnIn': FOLDER_TERMINALS_CAPABILITY,
   'pty.listBefore': FOLDER_TERMINALS_CAPABILITY,
   'pty.handOver': FOLDER_TERMINALS_CAPABILITY,
+  'pty.endBefore': FOLDER_TERMINALS_CAPABILITY,
 };
 
 /**

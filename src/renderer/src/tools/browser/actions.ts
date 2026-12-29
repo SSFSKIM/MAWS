@@ -36,7 +36,7 @@ export function place(report: CommandInput<'browser.view.place'>): void {
 // A new tab of the session, selected: the tab main made (already in the store, so whatever the caller opens on it finds
 // it), or null when it refused.
 export async function openTab(appSessionId: AppSessionId, url: string | null): Promise<BrowserTab | null> {
-  const value = quietly('opening a tab')(await ipc.invoke('browser.tabs.open', { appSessionId, url, select: true, ...chatMachine(appSessionId) }));
+  const value = quietly('opening a tab')(await ipc.invoke('browser.tabs.open', { appSessionId, url, select: true, ...(url !== null && chatMachine(appSessionId)) })); // a tab with no page yet means the chat's machine of its first address
   if (value) tabOpened(value.tab);
   return value?.tab ?? null;
 }

@@ -156,8 +156,9 @@ export const commands = {
   // the rest stand under the terminal right, as every terminal there does.
   'pty.spawnIn': { input: PtySpawnInInputSchema, output: PtySpawnInOutputSchema, owner: 'pty-host' },
   'pty.listBefore': { input: z.strictObject({ chat: ChatSchema }), output: z.strictObject({ ptys: z.array(PtyBeforeSchema) }), owner: 'pty-host' }, // those handed over too
-  'pty.handOver': { input: z.strictObject({ chat: ChatSchema, appSessionId: AppSessionIdSchema }), output: z.strictObject({ ptys: z.array(PtyIdSchema) }), owner: 'pty-host' }, // the chat's terminals, now the session's; asked again it says the same
-  'pty.all': { input: z.void(), output: z.strictObject({ ptys: z.array(PtyHeldSchema) }), owner: 'pty-host' }, // main-only: `pty.list` and those no session has
+  'pty.handOver': { input: z.strictObject({ chat: ChatSchema, appSessionId: AppSessionIdSchema }), output: z.strictObject({ ptys: z.array(PtyIdSchema) }), owner: 'pty-host' }, // the chat's terminals, now the session's, one still starting included; asked again it says the same
+  'pty.endBefore': { input: z.strictObject({ chat: ChatSchema, keep: z.array(z.string()) }), output: z.void(), owner: 'pty-host' }, // the chat was discarded: its terminals end, one still starting included, but those of the tabs that outlive it (`keep`, by label)
+  'pty.all': { input: z.void(), output: z.strictObject({ ptys: z.array(PtyHeldSchema), elsewhere: z.array(PtyIdSchema) }), owner: 'pty-host' }, // main-only: `pty.list` and those no session has; and which of them another machine started
   'pty.op': { input: ClaimedOpInputSchema, output: HostOpOutputSchema, owner: 'pty-host' },
   'pty.opQuery': { input: z.strictObject({ opId: OpIdSchema, opCreated: z.string(), tombstoneIfAbsent: z.boolean() }), output: HostOpQueryOutputSchema, owner: 'pty-host' },
   'pty.replay': { input: z.strictObject({ ptyId: PtyIdSchema, from: Offset }), output: PtyReplaySchema, owner: 'pty-host' },

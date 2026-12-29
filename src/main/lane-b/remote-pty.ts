@@ -33,7 +33,7 @@
 // - `pty.hostState` of an RL2 machine is its link's state: `ready` while the link is up, else `starting`, said again as an
 //   event at each change of the link's state once asked.
 // - RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): `pty.spawnIn` starts one in a folder no session is in and streams
-//   it as a spawn does; `pty.listBefore` and `pty.handOver` are acts of the same ledger. A terminal's stream, its input's
+//   it as a spawn does; `pty.listBefore`, `pty.handOver` and `pty.endBefore` are acts of the same ledger. A terminal's stream, its input's
 //   offsets and its checkpoint go by the pty's id, so none of them notices that a session has taken it over.
 import { randomBytes } from 'node:crypto';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
@@ -55,7 +55,7 @@ export interface RemotePtyTiming {
 export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: 4 * 1024 * 1024 };
 
 /** The pty acts §L offers, each under the pty host's ledger. */
-export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor', 'pty.spawnIn', 'pty.listBefore', 'pty.handOver']);
+export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor', 'pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore']);
 /** What the terminal's renderer sends that rides its stream, or stays here (a checkpoint). */
 export const PTY_STREAM_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.write', 'pty.resize', 'pty.ack', 'pty.checkpoint']);
 /** Every `pty.*` name this half takes for an RL2 machine. */
@@ -425,7 +425,8 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
       case 'pty.kill':
       case 'pty.listFor':
       case 'pty.listBefore':
-      case 'pty.handOver': {
+      case 'pty.handOver':
+      case 'pty.endBefore': {
         const ran = await act(link, name, fields);
         return 'ok' in ran ? ran : outcomeAsResult(name, link.name, ran.outcome);
       }

@@ -2108,8 +2108,9 @@ for (const carrier of ['relay', 'direct'] as const) {
         }
       };
       const took: Record<string, number> = {};
+      const written = async (id: string) => (await terminalRows(page, id)).join(''); // a narrow terminal wraps a path or a mark over two rows
       const answers = (id: string, text: string | RegExp, what: string) =>
-        quoting(expect.poll(async () => { const all = (await terminalRows(page, id)).join('\n'); return typeof text === 'string' ? all.includes(text) : text.test(all); }, { timeout: 60_000, message: what }).toBe(true), async () => `${await terminalSaid(page, id)}\n${await said()}`);
+        quoting(expect.poll(async () => { const all = await written(id); return typeof text === 'string' ? all.includes(text) : text.test(all); }, { timeout: 60_000, message: what }).toBe(true), async () => `${await terminalSaid(page, id)}\n${await said()}`);
       const prompted = (id: string) => quoting(expect.poll(async () => (await terminalRows(page, id)).some((row) => row.trim() !== ''), { timeout: 60_000, intervals: [20], message: 'the shell draws its prompt' }).toBe(true), said);
       const keep = (id: string, word: string) => typeInTerminal(page, id, `echo ${word} >> '${keysLog}'`);
       const kept = () => (existsSync(keysLog) ? readFileSync(keysLog, 'utf8').split('\n').filter(Boolean) : []);
@@ -2118,16 +2119,16 @@ for (const carrier of ['relay', 'direct'] as const) {
         const mark = `is${++asks}`;
         await typeInTerminal(page, id, `echo ${mark}-$$-`);
         await answers(id, new RegExp(`${mark}-\\d+-`), 'the shell says which it is');
-        return new RegExp(`${mark}-(\\d+)-`).exec((await terminalRows(page, id)).join('\n'))![1];
+        return new RegExp(`${mark}-(\\d+)-`).exec(await written(id))![1];
       };
-      // ms from a key to the screen that shows it, as the page has it; a warm-up first
+      // ms from a key to the terminal that has it, on the page; a warm-up first
       const echoes = async (id: string, count = 40) => {
         const all: number[] = [];
         for (let i = 0; i < count + 5; i++) {
-          const before = (await terminalRows(page, id)).join('').length;
+          const before = (await terminalRows(page, id)).join('').split('x').length; // not the length: at a row's end the shell writes a space of its own
           const from = performance.now();
           await page.keyboard.press('x');
-          await page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').length > length, [id, before] as const, { polling: 'raf', timeout: 30_000 });
+          await quoting(page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').split('x').length > length, [id, before] as const, { polling: 4, timeout: 30_000 }), async () => `key ${i}; the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}\n${await terminalSaid(page, id)}`);
           if (i >= 5) all.push(performance.now() - from);
         }
         await page.keyboard.press('Control+U');
@@ -2171,10 +2172,11 @@ for (const carrier of ['relay', 'direct'] as const) {
         await page.keyboard.type(text);
         await page.keyboard.press('Enter');
       };
+      // as the person's own act: Back passes over a page that went on by itself
       const inPage = <T>(script: string) =>
         a!.app.evaluate(async ({ webContents }, [origin, code]) => {
           const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin));
-          return view === undefined ? null : ((await view.executeJavaScript(code)) as unknown);
+          return view === undefined ? null : ((await view.executeJavaScript(code, true)) as unknown);
         }, ['http://127.0.0.1:', script] as const) as Promise<T | null>;
       const pageSays = (text: string, what: string) => quoting(expect.poll(() => inPage<string>('document.body ? document.body.innerText : ""').catch(() => null), { timeout: 60_000, message: what }).toContain(text), async () => `the tab: ${JSON.stringify(await tabNow())}\n${await said()}`);
       const askedAs = () => (existsSync(askedLog) ? readFileSync(askedLog, 'utf8').split('\n').filter(Boolean) : []);
@@ -2274,9 +2276,9 @@ for (const carrier of ['relay', 'direct'] as const) {
       await test.step('another folder in its place: the shell that runs goes on; once it ended, a new one starts nowhere until the chat’s folder is back', async () => {
         renameSync(folder, join(root, 'was'));
         makeFolder();
+        await stopServer();
         await keep(terminal, 'beside-another-folder');
         await expect.poll(kept, { timeout: 30_000 }).toHaveLength(4);
-        await stopServer();
         await typeInTerminal(page, terminal, 'exit');
         const ended = tool().getByRole('status', { name: 'terminal status' });
         await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);

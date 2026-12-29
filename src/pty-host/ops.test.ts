@@ -294,6 +294,27 @@ describe('a terminal of a chat that isn’t started', () => {
     expect(table.all().ptys).toHaveLength(2);
   });
 
+  it('a start still under way when the chat becomes a session is the session’s', async () => {
+    const { table, done, start } = setup();
+    const starting = done('pty.spawnIn', start(folder())) as Promise<Started>;
+    expect(await done('pty.handOver', { chat: CHAT, appSessionId: 'session-9' })).toEqual({ ptys: [] });
+    const { ptyId } = await starting;
+    expect(table.listFor({ appSessionId: 'session-9' as never }).ptys.map((pty) => pty.ptyId)).toEqual([ptyId]);
+  });
+
+  it('ends with its chat, one still starting too, but for a tab that outlives it', async () => {
+    const { table, run, done, start } = setup();
+    const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;
+    const { ptyId: pinned } = await done('pty.spawnIn', { ...(start(folder()) as object), label: 'pinned' }) as Started;
+    const starting = run.op(act('pty.spawnIn', { ...(start(folder()) as object), label: 'late' }));
+    await done('pty.endBefore', { chat: CHAT, keep: ['pinned'] });
+    expect(await starting).toMatchObject({ result: { ok: false } });
+    expect(table.all().ptys.map((pty) => pty.ptyId)).toEqual([pinned]);
+    expect(ptyId).not.toBe(pinned);
+    await done('pty.endBefore', { chat: CHAT, keep: ['pinned'] }); // asked again: nothing more to end
+    expect(table.all().ptys).toHaveLength(1);
+  });
+
   it('says whether anything but the shell runs in it', async () => {
     const { table, done, start } = setup();
     const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;

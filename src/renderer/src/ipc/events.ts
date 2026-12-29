@@ -48,6 +48,7 @@ import { ipc } from './client';
 import { askUntilAnswered } from './until-answered';
 import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
+import { connectOwedEnds } from '../terminal/owed-ends'; // RW9 F5
 import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
@@ -651,7 +652,7 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
     useFiles.getState().placeMoved(appSessionId);
     useViewer.getState().placeMoved(appSessionId);
   });
-  const offChosen = [connectElsewhere(), connectChosenFolders(client)];
+  const offChosen = [connectElsewhere(), connectChosenFolders(client), connectOwedEnds()];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
   // read for one of its file frames' tokens failed
   const offFrames = client.on('layout.frameFailed', ({ token }) => useViewer.getState().frameFailed(token));

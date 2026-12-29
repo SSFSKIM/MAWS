@@ -5,7 +5,7 @@ export const commands = [
   'pty.hostState', 'pty.ping', 'pty.spawn', 'pty.write', 'pty.resize', 'pty.kill', 'pty.ack', 'pty.checkpoint',
   'pty.attach', 'pty.list', 'pty.foreground', 'pty.idle', 'pty.openLink',
   'pty.listFor', // P5 O7 M3: a remote session's terminals (main's adapter makes it an act)
-  'pty.spawnIn', 'pty.listBefore', 'pty.handOver', // RW9 F5: a chat's terminals on another machine before it runs there
+  'pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore', // RW9 F5: a chat's terminals on another machine before it runs there
 ] as const;
 
 export const events = [
