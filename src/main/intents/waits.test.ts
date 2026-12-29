@@ -240,6 +240,82 @@ async function waiting(options: { lane?: 'A' | 'B'; rows?: string[] | null } = {
   return { ...all, id };
 }
 
+/** The next run, started with X away: the last one kept a copy of the conversation, as its machine's word let it. */
+async function reopened(options: { lane?: 'A' | 'B' } = {}) {
+  const l = await running(options);
+  await l.app.kept.store.put({ kind: 'copy', machine: MINI, session: APP, lane: options.lane ?? 'B', id: '' }, l.app.kept.under(MINI, APP)!, Buffer.from('{}'));
+  l.app.quit();
+  const app = l.reopen();
+  await pass();
+  return { ...l, app };
+}
+
+describe('after a start with X away, over the copy of the conversation', () => {
+  it.each(['A', 'B'] as const)('a message waits under what the copy was kept under, and asks when X is back (%s)', async (lane) => {
+    const { app, machine, disk, reopen } = await reopened({ lane });
+    const id = app.press('hello', null);
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', why: NO_ANSWER, waitable: true });
+    expect(await app.wait(id)).toBe(true);
+    expect(app.said.get(id)).toMatchObject({ stands: 'waits' });
+    app.quit();
+    const next = reopen();
+    await pass();
+    expect(next.said.get(id)).toMatchObject({ stands: 'waits' });
+    next.back();
+    await pass(1_000);
+    expect(next.stands(id)).toBe(BACK);
+    expect(machine.entered).toEqual([]);
+    expect([...disk.kept.files.values()].map(({ header }) => header.kind).sort()).toEqual(['copy', 'message']);
+  });
+
+  it('X says that it is another’s too: the words are off the disk, and nothing went', async () => {
+    const { app, machine, disk } = await reopened();
+    const id = app.press('hello', null);
+    await pass();
+    expect(await app.wait(id)).toBe(true);
+    machine.standing = { yours: true, mark: 'm2' }; // it was shared meanwhile, and is the person's alone again
+    app.back();
+    await pass(1_000);
+    expect(app.stands(id)).toBe(STANDING);
+    expect([machine.entered, disk.kept.files.size]).toEqual([[], 0]);
+  });
+
+  it.each<[string, (l: Awaited<ReturnType<typeof reopened>>) => void | Promise<void>]>([
+    ['there is no copy', async ({ app }) => void (await app.kept.store.drop(() => true))],
+    ['X has said since that it can’t tell', ({ app, machine }) => { machine.standing = null; app.says(); app.down(); }],
+    ['nobody knows yet who is signed in', ({ app }) => void (app.account = 'unread')],
+  ])('is not offered where %s', async (_what, so) => {
+    const l = await reopened();
+    await so(l);
+    const id = l.app.press('hello', null);
+    await pass();
+    expect(l.app.said.get(id)).toMatchObject({ stands: 'not-sent', waitable: false });
+    expect(await l.app.wait(id)).toBe(false);
+  });
+
+  it('is offered no more once the copy made room for others', async () => {
+    const { app } = await reopened();
+    const id = app.press('hello', null);
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ waitable: true });
+    await app.kept.store.drop(({ kind }) => kind === 'copy');
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ waitable: false });
+  });
+
+  it('nor to another person, whose start deletes the copy', async () => {
+    const l = await reopened();
+    l.app.quit();
+    const app = l.reopen(false, 'm2');
+    await pass();
+    const id = app.press('hello', null);
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ waitable: false });
+    expect(l.disk.kept.files.size).toBe(0);
+  });
+});
+
 describe('“Send when X is back”', () => {
   it('is offered once X can’t be reached and the Keychain answered, and the message then says until when it waits', async () => {
     const { app } = await running();

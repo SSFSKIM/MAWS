@@ -19,7 +19,7 @@ On disk these records are apart from delivery 3's in the same file (`waiting`), 
 
 **When the button is there.** On a `not-sent` line whose reason is that X doesn't answer, while X can't be reached, and only if all of this holds, else the line keeps Send again and Edit:
 - the message is text alone: no file, no command (`/`), no shell input, no part of it already in the session, no earlier attempt in doubt;
-- the last word X gave on the session's standing, in this run of the app, was "yours alone", with a mark, and that a message may wait for it (`waits`, below). A null X itself said takes the offer away; X going out of reach doesn't;
+- the last word X gave on the session's standing, in this run of the app, was "yours alone", with a mark, and that a message may wait for it (`waits`, below). A null X itself said takes the offer away; X going out of reach doesn't. Where X has said nothing in this run, [the copy](2026-12-29-rw5-saved-report.md) this Mac kept of the conversation stands in for it, and the message asks when X is back;
 - the Keychain works (asked once, in the background, when such a line first stands).
 
 Send in the composer was closed once X had been out of reach for a minute. It is open now for a message that can wait: the line is where the person decides. For anything else (a command, a file) it stays closed, and Enter says why. A terminal session's Send opens so from the moment the link is lost, since nothing else takes its words.
@@ -92,7 +92,7 @@ The *binding* is two digests: of the person (the org, the member, this Mac's dev
 | X ended this Mac's access to the session, or to X | The session's files, or X's, are deleted |
 | Any of these found at a start, or heard of during a write | The same: each file names what it was written under. A write that is under way looks again in the step in which its file would take its place, and none starts for a session until its deletions are done |
 | `standing: null`, the org's state not read yet, two machines claiming X's name | Kept. Nothing is sent, nothing new is kept |
-| X away | Kept. A new message may be kept under the last word X gave in this run, if that was "yours" |
+| X away | Kept. A new message may be kept under the last word X gave in this run, if that was "yours", or under the mark of the copy that is kept, if X gave none |
 | The message went, Edit, Dismiss | Its file is deleted |
 
 Deleting the words says nothing of where the message is. One that waited or asked stands `not-sent` with its words in memory, and a quit asks, as delivery 3 has it; one that is `out` or `unknown` stays so.
@@ -138,7 +138,7 @@ A surface with no box has Dismiss for Edit, as before.
 - A right withdrawn in the last moment, on the way from X's endpoint to its engine host, is not seen. That is milliseconds, and never more than the 3 s for which the endpoint's look counts.
 - X's clock may be up to a minute off this Mac's (beyond that X refuses every act), so the 24 h end up to a minute early or late.
 - A crash of X's engine host just after it wrote the message: this Mac says that nobody knows, though the row may be there to see.
-- After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then. Messages that wait already are not affected.
+- After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then, unless this Mac kept a copy of the conversation (above). Messages that wait already are not affected.
 - A session that is in no list any more has no row to carry the mark, so nothing says that its message came back until the session is opened.
 
 ### A machine on an older MAWS

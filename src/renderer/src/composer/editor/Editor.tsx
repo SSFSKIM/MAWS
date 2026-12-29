@@ -17,6 +17,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { ipc } from '../../ipc/client';
+import { useIsSavedShown } from '../../lane-b/saved-copy'; // RW5
 import { useKeyChord } from '../../keymap/useKeyChord';
 import { useSessionCatalog } from '../../stores/catalog';
 import { sessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
@@ -95,7 +96,8 @@ export function Editor(props: EditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holder, laneA and laneACatalog are what the port reads
     [appSessionId, client, engineCatalog, registered, holder, laneA, laneACatalog],
   );
-  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0);
+  const saved = useIsSavedShown(appSessionId); // RW5: a copy of it is a conversation too
+  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0) || saved;
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
   const leaving = busy && props.marksPress === true;

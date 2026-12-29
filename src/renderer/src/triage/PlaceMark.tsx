@@ -3,8 +3,9 @@
 // rest of the app draws (attention/glyph.ts), a dot for a message to the person, a turning ring while it runs (around
 // the dot for both), a hollow one while it is open and nothing runs, a clock and a tick for what was put away.
 import type { ReactNode } from 'react';
+import { useShownOffline } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
-import { glyphFor, listedGlyph, MESSAGE_BACK, type Glyph } from '../attention/glyph';
+import { glyphFor, LAST_HEARD, listedGlyph, MESSAGE_BACK, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents'; // RW6
@@ -64,12 +65,15 @@ function useDrawn(listing: Listing): { glyph: Glyph } | Drawn {
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
   const word = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.state);
   const back = useMessageBack(id);
+  const away = useShownOffline(id);
   if (placed.why === 'blocked' && pending.length > 0) {
     const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph(word ?? 'waiting', pending);
     if (glyph.tone !== 'faint' && glyph.char !== '⌁') return { glyph };
   }
   if (back && placed.why !== 'blocked' && placed.why !== 'error') return { label: MESSAGE_BACK.label, tone: 'text-warning', art: SHIELD }; // RW6
-  return drawn(listing, record?.held?.state === 'unknown');
+  const shown = drawn(listing, record?.held?.state === 'unknown');
+  // RW5: nobody knows that it runs now, so its ring stands still
+  return !away || shown.spin !== true ? shown : { ...shown, spin: false, label: `${shown.label} ${LAST_HEARD}`, ...(shown.tone === 'text-accent' && { tone: 'text-fg-faint' }) };
 }
 
 /** The mark in words, for a row's name and a session's status line. */

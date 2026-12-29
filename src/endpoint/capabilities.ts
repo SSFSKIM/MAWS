@@ -150,6 +150,7 @@ export const ENDPOINT_CAPABILITIES = [
   // `sub` may ask for its launch `light`, one opening in the stream's first state instead of a replay, and
   // `session.content` gives its whole events. The opening and the content go packed (deflated) to a device that asked for
   // the one, and that listed the name for the other. Where the engine host has no opening to give the stream is as before.
+  // RW8: a lane A stream's snapshot goes packed to a device that listed the name.
   'rl2.light-opening',
   // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
   // sends (sealed-channel.ts), so that what is large holds back nothing small. This endpoint reads `as` on a `call` and a
