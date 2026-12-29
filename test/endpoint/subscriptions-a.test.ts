@@ -6,6 +6,8 @@
 // A `full` subscription carries every plane message sminos sends for the session, its `host` messages among them; a
 // `cards` one only the session's pending requests and their settlement.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { ByteDuplex } from 'org-protocol';
+import { dialDirect } from './carriers';
 import type { FakeSminos, Frame } from './rl10/fake-sminos';
 import { counter, drop, evs, laneAMember, makeOrg, of, openRemote, plane, PROJECT, serve, snapshot, snapshots, sminos, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
@@ -125,6 +127,39 @@ describe('a lane A `full` subscription', () => {
     await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the old upstream ended');
     await a.channel.send({ t: 'credit', sub: 's1', bytes: 1024 * 1024 });
     await waitFor(a, (m) => m.t === 'subbed' && m.sub === 's1' && m.epoch === fresh.sub && m.mode === 'snapshot', 'a snapshot under the fresh upstream');
+  });
+
+  it('opens packed for a device that reads it so (RW8), and as it stands for any other', async () => {
+    const f = await startEndpoint(org, started);
+    const s = await sminos(f);
+    const text = 'What was found, and what is still to be looked at. '.repeat(400);
+    const rows = Array.from({ length: 30 }, (_, i) => ({ uuid: `r${i}`, text }));
+    const opened = async (capabilities: string[]) => {
+      let came = 0;
+      const dial = async (): Promise<ByteDuplex> => {
+        const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+        return { send: (bytes) => io.send(bytes), close: (reason) => io.close(reason), onClose: (gone) => io.onClose?.(gone), onBytes: (read) => io.onBytes((bytes) => {
+          came += bytes.length;
+          read(bytes);
+        }) };
+      };
+      const r = await openRemote(f, org.a1, org.A, { capabilities, dial });
+      const ask = subscribe(r, 's1', { lane: 'A', id: 'la-1' });
+      const up = await s.next((x) => x.t === 'subscribe', 'an upstream subscribe');
+      s.send(plane('snapshot', { rows, more: false, subagents: [], presence: null, streaming: [], host: [] }, { sub: up.sub as string, n: 0 }));
+      s.send(counter()(up.sub as string, 'row', { row: { uuid: 'later' } }));
+      await ask;
+      const { body } = await snapshot(r, 's1');
+      await until(() => evs(r, 's1').length === 1, 'the row after it');
+      expect((body.body as { rows: unknown }).rows).toEqual(rows);
+      const order = of(r, 's1').map((m) => m.t);
+      expect(order.lastIndexOf('snap')).toBeLessThan(order.indexOf('ev'));
+      return came;
+    };
+    const plain = await opened([]);
+    const packed = await opened(['rl2.light-opening']);
+    expect(plain).toBeGreaterThan(30 * text.length);
+    expect(packed).toBeLessThan(plain / 5);
   });
 
   it('ends when RL10 to sminos goes', async () => {

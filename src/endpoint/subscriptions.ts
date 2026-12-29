@@ -177,6 +177,11 @@ export class Subscription implements StreamSource {
     return this.#ended || this.channel.closed;
   }
 
+  /** RW8: its device reads what comes packed (`packed`), whatever it asked for. */
+  get readsPacked(): boolean {
+    return this.channel.capabilities.includes('rl2.light-opening');
+  }
+
   /** RW7 (X6): what opens a view that is not on screen, to its first ready mark, and its state go with the bulk; what happens in it later, and all of one that is, does not. */
   get sendAs(): SendAs {
     return { flow: `sub:${this.id}`, as: this.message.as === 'bulk' && (!this.#opened || this.#out[0]?.message.t === 'snap') ? 'bulk' : 'live', stream: true };
@@ -252,7 +257,7 @@ export class Subscription implements StreamSource {
   }
 
   /**
-   * RW5: one value at `at`, its pages packed before they are sealed, for a `light` one's device. None replaces another, and
+   * RW5: one value at `at`, its pages packed before they are sealed, for a device that reads them so. None replaces another, and
    * each costs the credit its JSON is, as the device counts it.
    */
   packed(at: Position, value: unknown): void {

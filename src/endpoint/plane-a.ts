@@ -17,10 +17,11 @@
 // device, on the same session, whose `seq` the ring still holds the next of is a `replay`; any other is a `snapshot`
 // under a fresh upstream subscription, the old one ended (`unsubscribe`). A dropped channel's upstream lives on for the
 // resume window, still filling its ring, then ends; an endpoint restart loses every ring, so every resume after it is a
-// snapshot: no loss, no duplicate. A subscription whose unsent stream outgrows the backlog while the device's credit is
-// out has lost what the ring can give it, and moves to a snapshot under a fresh upstream. sminos ending an upstream
-// (the session ended, a discontinuity) ends its subscription `unavailable`; RL10 going ends them all, since sminos's
-// subscriptions go with the connection.
+// snapshot: no loss, no duplicate. A snapshot goes packed to a device that reads it so (`Subscription.packed`). A
+// subscription whose unsent stream outgrows the backlog while the device's credit is out has lost what the ring can
+// give it, and moves to a snapshot under a fresh upstream. sminos ending an upstream (the session ended, a
+// discontinuity) ends its subscription `unavailable`; RL10 going ends them all, since sminos's subscriptions go with
+// the connection.
 //
 // One subagent's transcript (2026-11-06, `rl2.agent-scope`): a `full` subscription naming `agentId` holds an upstream of
 // that agent's own in sminos (RL10's `subscribe` with the agent, sminos's agent scope: that transcript's rows and chunks
@@ -409,7 +410,8 @@ export class PlaneA implements Plane<SessionSubscription> {
   #emit(up: Upstream, entry: Entry): void {
     const sub = up.sub!;
     const at: Position = { epoch: up.epoch, seq: entry.seq };
-    if (entry.kind === 'snap') return sub.snap(at, entry.body);
+    // RW8: text deflates to a fraction, so a paced channel (RW7) has it across in one window instead of several
+    if (entry.kind === 'snap') return sub.readsPacked ? sub.packed(at, entry.body) : sub.snap(at, entry.body);
     // The device's credit has been out longer than the ring holds: what it lacks is gone, so a fresh snapshot.
     if (sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) return this.#restart(up, 'its device’s credit was out longer than its ring holds');
     sub.ev(at, entry.body);
