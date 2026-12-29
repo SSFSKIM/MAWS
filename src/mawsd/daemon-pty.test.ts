@@ -234,6 +234,27 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     expect(table().inspect(ptyId).flow.mode).toBe('flowing');
   });
 
+  it('the app’s attach takes the pacing of such a terminal, a refused one and the app’s end give it back', async () => {
+    const endpoint = new SeamEndpoint();
+    await scene.start({ endpoint });
+    const floods = { appSessionId: 'app-session-remote', label: 'flooding', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', `while read line; do head -c ${FLOOD} /dev/zero | tr '\\0' x; done`] };
+    const { ptyId } = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', floods))).result!.value as { ptyId: string };
+    const first = await scene.app('pty-host');
+    first.ready();
+    expect((await first.request('pty.attach', { ptyId, credit: 'no such thing' })).ok).toBe(false);
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= FLOOD, WAIT_MS, 'the flood, after a refused attach');
+    expect((await first.request('pty.attach', { ptyId })).ok).toBe(true);
+    table().write({ ptyId, data: '\n' });
+    await until(() => table().inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'the pause: the app reads it now, and acknowledges nothing here');
+    first.leave();
+    await until(() => written(ptyId) >= 2 * FLOOD, WAIT_MS, 'the rest, once that app is gone');
+    const second = await scene.app('pty-host');
+    second.ready();
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= 3 * FLOOD, WAIT_MS, 'a flood under the next app, which has not opened it');
+  });
+
   it('a kill in flight across mawsd’s restart completes in the adopted pty host: its query goes in-progress to done with the original binding, once, no host replaced', async () => {
     let open!: () => void;
     killGate = new Promise((resolve) => (open = resolve));
