@@ -92,4 +92,13 @@ export function createReplyDesk(post: (asked: MessageReply) => Promise<ReplyAnsw
   };
 }
 
+/** Sends words again as a reply of their own, through the box, which keeps them where they are not taken. Nothing where
+ * another is being written there. */
+export function sendAgain(desk: ReplyDesk, message: string, text: string): void {
+  if (desk.draft(message) !== null) return;
+  desk.begin(message);
+  desk.write(message, text);
+  desk.send(message);
+}
+
 export const useDraft = (desk: ReplyDesk, message: string): Draft | null => useSyncExternalStore(desk.subscribe, useCallback(() => desk.draft(message), [desk, message]));

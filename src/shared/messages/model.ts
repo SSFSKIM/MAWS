@@ -33,6 +33,7 @@ export const ToldReplySchema = z.strictObject({
   // again (`why`, in its words). `unsure`: it may not have arrived. One on its way is not listed
   state: z.enum(['sent', 'held', 'unsure']),
   why: z.string().nullable(),
+  undelivered: z.literal(true).optional(), // with `unsure`, which is all a reader of an earlier build makes of it: it never arrived, and `why`
 });
 export type ToldReply = z.infer<typeof ToldReplySchema>;
 
@@ -107,6 +108,16 @@ export const MessageFileSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), why: z.enum(['gone', 'folder', 'failed']) }), // no such file or no link of that message's; a folder; not read now
 ]);
 export type MessageFile = z.infer<typeof MessageFileSchema>;
+
+// ---- read here ---------------------------------------------------------------------------------------------------------
+
+/** The person's replies to a message that never arrived: each makes it unread again, whatever was read of it before. */
+export const undeliveredTo = ({ replies = [] }: { replies?: readonly Pick<ToldReply, 'key' | 'undelivered'>[] }): string[] => replies.flatMap(({ key, undelivered }) => (undelivered === true ? [key] : []));
+type Marked = Pick<ToldMessage, 'id' | 'replies'>;
+/** What a surface keeps of the messages read on it, so that an answer already on its way does not show them unread again:
+ * a message's id, and the replies to it known by then not to have arrived. */
+export const markHere = (marked: Set<string>, message: Marked): void => void [message.id, ...undeliveredTo(message)].forEach((each) => marked.add(each));
+export const readHere = (marked: ReadonlySet<string>, message: Marked): boolean => marked.has(message.id) && undeliveredTo(message).every((key) => marked.has(key));
 
 // ---- the rule ---------------------------------------------------------------------------------------------------------
 

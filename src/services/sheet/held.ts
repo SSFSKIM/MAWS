@@ -111,8 +111,10 @@ function inodeOf(path: string): number | null {
 }
 
 /** Watches the listing under `home`, calling `onChange` at each change of it. */
-export function watchHeld(home: string, onChange: () => void): { close(): void } {
-  const target = join(home, HELD_DIR);
+export const watchHeld = (home: string, onChange: () => void): { close(): void } => watchListing(join(home, HELD_DIR), onChange);
+
+/** The same watch of any directory sminos publishes a listing in. */
+export function watchListing(target: string, onChange: () => void): { close(): void } {
   let watcher: Pick<FSWatcher, 'close'> | null = null;
   let closed = false;
 

@@ -7,24 +7,37 @@ import { MESSAGE as W } from './words';
 /** Whether a reply is known here by its key as the person's own. */
 export type Mine = (key: string) => boolean;
 
+/** A reply that never arrived and was not sent again since: the same words later, or, where its words are not here, any. */
+const isLost = (replies: readonly ToldReply[], { undelivered, text }: ToldReply, i: number): boolean =>
+  undelivered === true && !replies.slice(i + 1).some((later) => text === '' || later.text.trim() === text.trim());
+
 /** What is said of these replies in a word: the person's own only where the words are here, which are the replier's
  * alone, or their own press shows it. */
 export function repliedWords(replies: readonly ToldReply[], mine?: Mine): string {
+  const lost = replies.find((reply, i) => isLost(replies, reply, i));
+  if (lost !== undefined) return lost.text !== '' || mine?.(lost.key) === true ? W.replyFailed : W.someReplyFailed;
   const sent = replies.filter(({ state }) => state !== 'unsure');
   const yours = (sent.length > 0 ? sent : replies).some(({ key, text }) => text !== '' || mine?.(key) === true);
   return sent.length > 0 ? (yours ? W.replied : W.someReplied) : yours ? W.replyUnsure : W.someReplyUnsure;
 }
 
-export function Replies({ replies, when, unworded, mine }: { replies: readonly ToldReply[]; when(at: string): string; unworded?: string; mine?: Mine }) {
-  return replies.map((reply) => {
-    const { key, at, text, state, why } = reply;
+/** `onAgain`: sends the words of one that never arrived again, as another reply. */
+export function Replies({ replies, when, unworded, mine, onAgain }: { replies: readonly ToldReply[]; when(at: string): string; unworded?: string; mine?: Mine; onAgain?(text: string): void }) {
+  return replies.map((reply, i) => {
+    const { key, at, text, state, why, undelivered = false } = reply;
     return (
-      <div key={key} data-reply={state} className="mt-2 border-l-2 border-border-strong pl-3">
-        <p className="m-0 text-ui-sm text-fg-muted">
+      <div key={key} data-reply={undelivered ? 'undelivered' : state} className="mt-2 border-l-2 border-border-strong pl-3">
+        <p className={`m-0 text-ui-sm ${undelivered ? 'text-warning' : 'text-fg-muted'}`}>
           {repliedWords([reply], mine)} · <time dateTime={at}>{when(at)}</time>
         </p>
         {text !== '' ? <p className="m-0 break-words whitespace-pre-wrap">{text}</p> : unworded !== undefined && <p className="m-0 text-ui-sm text-fg-muted">{unworded}</p>}
         {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
+        {undelivered && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{why}</p>}
+        {isLost(replies, reply, i) && text !== '' && onAgain !== undefined && (
+          <button type="button" onClick={() => onAgain(text)} className="-ml-2 flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+            {W.sendAgain}
+          </button>
+        )}
       </div>
     );
   });

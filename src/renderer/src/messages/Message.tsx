@@ -14,7 +14,7 @@ import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
 import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
 import { repliedWords, Reply, Replies, type Mine, type WritingTo } from './Reply';
-import { useDraft, type ReplyDesk } from './reply-desk';
+import { sendAgain, useDraft, type ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
 export interface MessageProps {
@@ -44,6 +44,7 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
   if (unread && !opened) setOpened(true); // and it stays so once read, under the person's eyes
   const draft = useDraft(replies, message.id);
   const open = !coming && (whole || opened || draft !== null);
+  const takes = replyMax > 0 && takesReply(message);
   const name = `min-w-0 truncate rounded-sm ${whole || unread ? 'font-medium' : 'text-fg-muted'}`;
   return (
     <li data-message={message.id} data-unread={unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
@@ -92,9 +93,9 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
           </button>
         )}
         {foot}
-        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} mine={mine} />}
+        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} unworded={unworded} mine={mine} onAgain={takes && draft === null && sent === undefined ? (text) => sendAgain(replies, message.id, text) : undefined} />}
         {open && sent}
-        {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} to={writingTo} />}
+        {open && takes && <Reply message={message} max={replyMax} draft={draft} desk={replies} to={writingTo} />}
       </div>
       {open && <span data-message-end={message.id} aria-hidden className="block h-px" />}
     </li>

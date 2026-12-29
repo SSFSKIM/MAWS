@@ -14,7 +14,7 @@ import { INBOX_KIND, InboxHeadSchema, InboxTextSchema, inboxSort, wordsIn } from
 import { inboxActOf, readIn, readPresses, replyPress } from '@shared/inbox-store/press';
 import { isReplyLine, REPLY_PATTERNS, REPLY_TEXT_MAX } from '@shared/message-store/reply';
 import { replyStanding, type ReplyStanding } from '@shared/fleet/standing';
-import { PAGE, type MessageReply, type ReplyAnswer, type ToldMessage } from '@shared/messages/model';
+import { PAGE, undeliveredTo, type MessageReply, type ReplyAnswer, type ToldMessage } from '@shared/messages/model';
 import { ownWords, replyWords } from '@shared/messages/reply-words';
 import type { CopiedPress, LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { partCopyOf } from '@shared/store-client/parts';
@@ -170,7 +170,8 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   // every one this look at it has sent, so that a Mac that refuses a mark is not asked again until the next look
   const marked = new Map<string, Set<string>>();
   const owed = new Map<string, Set<string>>();
-  const looked = new Set<string>();
+  const looked = new Map<string, string>(); // by message, with the undelivered replies it had then
+  const acknowledged = new Set<string>(); // the undelivered replies of the messages marked here: a mark made without one is of an earlier look
   let marking: ReturnType<typeof setTimeout> | null = null;
 
   // ---- What the copy says ------------------------------------------------------------------------------------------
@@ -188,7 +189,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
         read.set(id, project);
         if (head.older === true && !project.older.includes(mac.name)) project.older.push(mac.name);
         for (const told of head.messages) {
-          const unread = told.unread && !seen.has(told.name);
+          const unread = told.unread && !(seen.has(told.name) && undeliveredTo(told).every((key) => acknowledged.has(key)));
           if (unread) project.unread += 1;
           project.entries.push({ id: `${mac.ref}/${told.name}`, name: told.name, mac, ms: Date.parse(told.at), told, session: head.sessions[told.session] ?? { id: null, title: '' }, unread });
         }
@@ -278,6 +279,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   // ---- Marks -------------------------------------------------------------------------------------------------------
 
   function mark(entries: readonly Entry[]): void {
+    for (const { told } of entries) for (const key of undeliveredTo(told)) acknowledged.add(key);
     for (const { mac: { ref }, name } of entries) for (const of of [marked, owed]) of.set(ref, (of.get(ref) ?? new Set()).add(name));
   }
 
@@ -373,7 +375,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     }
     if (marking !== null) clearTimeout(marking);
     marking = list = wanted = trouble = null;
-    for (const held of [marked, owed, looked, addressed, unreturned]) held.clear();
+    for (const held of [marked, owed, looked, acknowledged, addressed, unreturned]) held.clear();
     projects = new Map();
     desk.clear();
     state = EMPTY;
@@ -408,10 +410,10 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
       read();
     },
     seen(ids) {
-      const here = new Set(state.shown?.messages?.flatMap(({ id, coming }) => (coming || looked.has(id) || !ids.includes(id) ? [] : [id])));
+      const here = new Set(state.shown?.messages?.flatMap((message) => (message.coming || looked.get(message.id) === undeliveredTo(message).join() || !ids.includes(message.id) ? [] : [message.id])));
       const entries = entriesShown().filter(({ id, unread }) => unread && here.has(id));
       if (entries.length === 0) return;
-      for (const { id } of entries) looked.add(id);
+      for (const { id, told } of entries) looked.set(id, undeliveredTo(told).join());
       mark(entries);
       later();
       read();

@@ -208,7 +208,7 @@ export function inboxSource({ ensure, root, discover, file, now = Date.now, log 
         return null;
       }
     },
-    saw: (names, holds) => act((messages) => (holds() ? messages.inbox.saw(names) : null)),
+    saw: (names, holds, by) => act((messages) => (holds() ? messages.inbox.saw(names, by) : null)),
     replied: async (reply) => (await act((messages) => (messages.inbox.replied(reply), true))) !== null,
     spineState: (state) => {
       if (state !== 'releasing') follow(); // followed until its last look (`spineSettled`)

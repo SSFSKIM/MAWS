@@ -4,6 +4,11 @@ import type { ServicesBus } from '@shared/spine/bus';
 import type { Index } from '../index/index';
 import type { PeersSender } from '../peers/send';
 import { createMessagesService, type MessagesService } from './service';
+import { followUndelivered } from './undelivered';
+
+/** Follows what sminos gave up on of the person's messages, from `home`, until the stop. */
+export const followGivenUp = (service: MessagesService | null, home: Promise<string | null>): { stop(): void } =>
+  service === null ? { stop: () => {} } : followUndelivered({ home, tell: (listing) => service.undelivered(listing), log: (line) => console.warn(line) });
 
 /** Null, and every command refused, where the index is not to be had. */
 export function startMessages({ index, register, emit, onEmitted, sender }: { index: Index; register: ServicesBus['register']; emit: ServicesBus['emit']; onEmitted: ServicesBus['onEmitted']; sender?: Pick<PeersSender, 'send'> }): MessagesService | null {
