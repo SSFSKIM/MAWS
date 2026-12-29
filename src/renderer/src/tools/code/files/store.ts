@@ -127,7 +127,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
       const flight = { again: false };
       inflight.set(key, flight);
       const at = generation;
-      void settled(filesAt(appSessionId, client).list(path)).then((result) => {
+      void settled<'files.list'>(filesAt(appSessionId, client).list(path)).then((result) => {
         // The flight is the key's token: a key dropped meanwhile (its watch released after the grace, or invalidated) no
         // longer holds it, and its late answer is not put back.
         if (at !== generation || inflight.get(key) !== flight) return;
