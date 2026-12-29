@@ -319,7 +319,7 @@ run() {
   [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
   [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
-  [[ -z $only ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
+  [[ -z $only || -n ${RW_REHEARSAL:-} ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
