@@ -39,7 +39,7 @@ function studio() {
     answer(name: string, input: Record<string, unknown>) {
       said.asked.push(name);
       if (name === 'pty.hostState') return ok({ state: said.away ? 'starting' : 'ready', pid: null, restarts: 0, revision: said.asked.length });
-      if (said.away) return { ok: false, error: { code: 'timeout', message: 'studio didn’t say in time' } };
+      if (said.away) return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
       if (name === 'folder.open') return ok({ status: 'open', binding: input.path === '~' ? 'f1.home' : `f1.${said.now}`, id: 'id', path: input.path === '~' ? '/Users/alice' : '/r', name: 'r', repository: null, tools: input.path !== '~' });
       if (name === 'pty.spawnIn') {
         if (input.binding !== 'f1.home' && input.binding !== `f1.${said.now}`) return ok({ status: 'refused', reason: 'replaced' });
