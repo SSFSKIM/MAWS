@@ -15,7 +15,7 @@ What every Mac's sessions told the owner, by project, on the hosted site (Fleet 
 - [x] (2026-12-28) Staging, with a real Mac.
 - [x] (2026-12-28) Production, with both of the owner's Macs' messages, questions and tasks on it.
 - [x] (2026-12-28) The three kinds on by default (#1343).
-- [ ] A build that holds that on both Macs, and the variables set by hand taken away.
+- [x] (2026-12-29) A build that holds that on both Macs, and the variables set by hand taken away.
 - [x] (2026-12-28) After staging, a step of their own: the `question` and `task` kinds on (the owner's widened goal, 2026-12-27: what an agent on any machine asks, says or assigns shows on one page).
 
 **"Mac" below is any enrolled machine**, a Linux host among them: nothing of the kind may assume macOS, and the page names a machine by its name.
