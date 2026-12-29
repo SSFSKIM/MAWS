@@ -1213,7 +1213,7 @@ describe('a New chat tab started on another machine', () => {
       expect(editorOf().editor.getText()).toBe('build it');
     };
     act(() => sayFolder(A, target, { at: 'refused', reason: 'replaced' }));
-    await held('Another folder is at /srv/site now');
+    await held('Another folder is in its place now');
     act(() => sayFolder(A, target, null));
     act(() => useMachines.getState().applyRoster([]));
     await held('mini is no longer one of your machines');

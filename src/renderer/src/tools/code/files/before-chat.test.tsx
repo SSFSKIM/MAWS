@@ -154,7 +154,7 @@ describe('a chat set to another machine before it starts', () => {
     await waitFor(() => expect(standing()).toContain(folderNotice('replaced', 'studio').title));
     expect(items()).toEqual([]);
     // RW9 F2: the line under the heading says it too, and leaves the press to Files (`getByRole` below finds one)
-    expect(document.querySelector('[data-place-line]')?.textContent).toBe('Another folder is at /r now');
+    expect(document.querySelector('[data-place-line]')?.textContent).toBe('Another folder is in its place now');
     fireEvent.click(screen.getByRole('button', { name: 'Open this one' }));
     await waitFor(() => expect(items()).toEqual(['r', 'planted.txt']));
     expect(main.callsOf('folder.open').at(-1)).toEqual({ path: '/r' });

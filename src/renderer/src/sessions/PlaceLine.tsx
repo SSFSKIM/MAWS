@@ -15,7 +15,7 @@ export function PlaceLine({ appSessionId }: { appSessionId: AppSessionId }) {
   const state = usePlaceState(appSessionId);
   const beside = useOfferedBeside(appSessionId);
   if (state === null) return null;
-  const { words, act } = placeWords(state);
+  const { words, on, act } = placeWords(state);
   const quiet = state.is === 'here' || state.is === 'waiting';
   const run = () => {
     if (act?.does === 'again') void openChosenFolder(appSessionId, act.open === true ? { open: true } : {});
@@ -24,7 +24,10 @@ export function PlaceLine({ appSessionId }: { appSessionId: AppSessionId }) {
   };
   return (
     <p role="status" data-place-line={state.is === 'no' ? state.what : state.is} className="m-0 flex min-h-5 min-w-0 items-baseline gap-2 px-1 pb-3 text-ui text-fg-muted">
-      <span title={quiet ? (state.path ?? undefined) : undefined} className={quiet ? 'truncate' : 'min-w-0'}>{words}</span>
+      <span title={quiet ? (state.path ?? undefined) : undefined} className={quiet ? 'flex min-w-0' : 'min-w-0 wrap-anywhere'}>
+        {quiet ? <span className="truncate">{words}</span> : words}
+        {on !== undefined && <span className="max-w-3/5 shrink-0 truncate whitespace-pre">{on}</span>}
+      </span>
       {act !== null && (act.does === 'discard' || !beside) && (
         <button type="button" onClick={run} className={PRESS}>
           {act.label}

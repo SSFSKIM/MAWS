@@ -61,6 +61,8 @@ export function folderNotice(what: FolderReason | NoFolder, machine: string): Fo
 
 export interface PlaceWords {
   words: string;
+  /** The rest of them, which keeps its room where a long path has none: the machine. */
+  on?: string;
   /** What the one press does: opens the folder at that path again, asks for another, or lets the chat go. */
   act: { does: 'again'; label: string; open?: true } | { does: 'choose' | 'discard'; label: string } | null;
 }
@@ -68,7 +70,7 @@ export interface PlaceWords {
 /** The place in one line: where it is while nothing is wrong, else what is, with the one press that helps. */
 export function placeWords(state: PlaceState): PlaceWords {
   const { name } = state;
-  const where: PlaceWords = { words: state.path === null ? '' : state.path === HOME_CHECKOUT ? `${name}’s home folder` : `${fromHome(state.path)} on ${name}`, act: null };
+  const where: PlaceWords = state.path === null || state.path === HOME_CHECKOUT ? { words: state.path === null ? '' : `${name}’s home folder`, act: null } : { words: fromHome(state.path), on: ` on ${name}`, act: null };
   switch (state.is) {
     case 'here':
     case 'waiting':
@@ -95,7 +97,7 @@ export function placeWords(state: PlaceState): PlaceWords {
     case 'unconfirmed':
       return say('Is this still your folder?');
     case 'replaced':
-      return say(`Another folder is at ${state.path === null ? 'this place' : fromHome(state.path)} now`);
+      return say('Another folder is in its place now');
     case 'outside-home':
       return say(`This isn’t in ${name}’s home folder`);
     case 'protected':

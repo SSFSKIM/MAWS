@@ -29,8 +29,8 @@ const choose = (target: SpawnTarget | null) => act(() => useRemoteSpawn.getState
 const refuse = (reason: FolderReason) => act(() => sayFolder(CHAT, OPEN, { at: 'refused', reason }));
 const said = () => {
   const state = placeStateOf(CHAT)!;
-  const { words, act: press } = placeWords(state);
-  return [words, press === null ? null : `${press.label} (${press.does})`, holdsSend(state)];
+  const { words, on = '', act: press } = placeWords(state);
+  return [words + on, press === null ? null : `${press.label} (${press.does})`, holdsSend(state)];
 };
 
 beforeEach(() => {
@@ -99,7 +99,7 @@ describe('a folder on another machine, before the chat starts', () => {
   // [what the machine said, the line, the press, whether Send waits]
   it.each<[FolderReason, string, string | null, boolean]>([
     ['gone', 'This folder isn’t on studio any more', 'Choose another… (choose)', true],
-    ['replaced', 'Another folder is at ~/code/atlas now', 'Open this one (again)', true],
+    ['replaced', 'Another folder is in its place now', 'Open this one (again)', true],
     ['unconfirmed', 'Is this still your folder?', 'Yes, open it (again)', true],
     ['unreadable', 'studio can’t read this folder right now', 'Try again (again)', true],
     ['enrollment', 'Who can use studio changed', 'Open again (again)', true],
