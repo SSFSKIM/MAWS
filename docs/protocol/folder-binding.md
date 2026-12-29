@@ -151,7 +151,7 @@ filesAt(tab)   // list, read, watch, unwatch, bound to the place it was taken at
 gitAt(…)       // the Git stores' reads: `folderCheckout(folder)` is a folder's `directory` in them
 ```
 
-Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `hearFolder`. A refusal of the repository alone is the Git tools' (`useRepositoryRefusal`): the folder and its files are still there. `panel/folder-checkout.ts` has the words and the press for a tool that shows them in its place.
+Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `hearFolder`. A refusal of the repository alone is the Git tools' (`useRepositoryRefusal`): the folder and its files are still there. `panel/folder-checkout.ts` and `FolderStanding.tsx` have the words and the press for a tool that shows them in its place; the line under the chat’s heading then keeps its words and leaves the press to the tool.
 
 The choice is on the chat's setup intent, `intent.elsewhere`, which the daemon keeps: `{ machine, name, checkout, key, label?, registry?, folder?: { path, id, binding } }`. While it stands the chat has no folder on this Mac.
 

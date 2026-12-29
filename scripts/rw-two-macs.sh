@@ -21,6 +21,7 @@ hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
 direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
 limit=60          # minutes the mini's queue gives it, as agreed with who runs it
 need_gb=12
+sminos_pin=1f92076c2afef16ba3136b9fb015f4a412fd7960 # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
 node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
 firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
@@ -45,7 +46,6 @@ on_mini() { # the script comes on stdin; its arguments pass through the mini's l
 free_gb() { echo $(($(df -k "$1" | awk 'END{print $4}') / gb)); }
 listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null || true; }
 tailnet_address() { if [[ -n $address ]]; then echo "$address"; else "$tailscale" ip -4 2>/dev/null | head -1; fi; }
-sminos_pin() { sed -nE 's/.*RW_SMINOS_PIN=([0-9a-f]{40}).*/\1/p' "$here/scripts/rw-small.sh"; }
 
 # ---- plan
 
@@ -89,9 +89,8 @@ REMOTE
 }
 
 plan() {
-  local facts='' address=$address pin head
+  local facts='' address=$address head
   address=$(tailnet_address)
-  pin=$(sminos_pin)
   head=$(git -C "$here" rev-parse --short=10 HEAD)
   facts=$(mini_facts 2>/dev/null) || true
   fact() { sed -n "s/^$1=//p" <<<"$facts"; }
@@ -113,7 +112,6 @@ TEXT
   want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
   want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
-  want "the pin of the terminal producer" test -n "$pin"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
   want "Node for the host, one the firewall already lets in" firewall_lets_in
   want "a tailnet address" test -n "$address"
@@ -334,8 +332,7 @@ run() {
   # a mark on this folder that goes with it, so no backup takes it in; the mini's gets one too, before it is filled
   tmutil addexclusion "$root" >/dev/null || { say "Time Machine did not take $root as left out"; exit 1; }
 
-  local pin head address=$address collection digest it
-  pin=$(sminos_pin)
+  local head address=$address collection digest it
   head=$(git -C "$here" rev-parse HEAD)
   address=$(tailnet_address)
   collection=$(openssl rand -hex 16)
@@ -348,13 +345,13 @@ run() {
   say "the terminal producer and a one-commit copy of the checkout"
   export GIT_TERMINAL_PROMPT=0
   git init -q "$root/sminos"
-  git -C "$root/sminos" fetch -q --no-tags --depth=1 https://github.com/SSFSKIM/doperpowers.git "$pin"
-  git -C "$root/sminos" checkout -q --detach "$pin"
+  git -C "$root/sminos" fetch -q --no-tags --depth=1 https://github.com/SSFSKIM/doperpowers.git "$sminos_pin"
+  git -C "$root/sminos" checkout -q --detach "$sminos_pin"
   git clone -q --depth=1 --no-tags "file://$here" "$root/tree"
   [[ $(git -C "$root/tree" rev-parse HEAD) == "$head" ]]
   "$node" "$here/test/support/rw/paired-stage.cjs" two-macs-host.ts "$root/host.cjs"
   printf '{"run":%s,"tree":"%s","pin":"%s","sminos":"%s","sminosPin":"%s","ledger":"%s","minutes":%d}\n' \
-    "$(<"$root/run.json")" "$here" "$head" "$root/sminos" "$pin" "$root/running" "$((limit + 10))" >"$root/host.json"
+    "$(<"$root/run.json")" "$here" "$head" "$root/sminos" "$sminos_pin" "$root/running" "$((limit + 10))" >"$root/host.json"
 
   say "copying the built tree to the mini (about 1.5 GB)"
   record mini=yes

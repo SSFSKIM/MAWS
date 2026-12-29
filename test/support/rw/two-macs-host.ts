@@ -1,7 +1,6 @@
 // The host Mac's half of RW8's two-Mac check: a private daemon with its engine host and terminal producer, for one
 // attempt at a time, asked for over a Unix socket in a directory of this user's own (scripts/rw-two-macs.sh takes it to
-// the app's Mac through SSH). It does what the paired runner's target does (paired-target.ts, whose guards and fixtures
-// it uses), with one difference: nothing is enrolled beforehand. Each attempt's daemon starts empty and joins that
+// the app's Mac through SSH). Nothing is enrolled beforehand: each attempt's daemon starts empty and joins that
 // attempt's own hub with a code, so no login, key or org outlives an attempt.
 //   node two-macs-host.cjs FILE        bundled by paired-stage.cjs; FILE is `hostFile` below
 // It ends, with everything it started, on SIGTERM, when its time is up, or when the process that started it is gone.

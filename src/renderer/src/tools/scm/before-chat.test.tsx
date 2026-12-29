@@ -12,6 +12,7 @@ import { connectCodeEvents, connectPanelEvents } from '../../ipc/events';
 import { panelHost, registerPanelTool } from '../../panel/host';
 import { SESSION_STANDING } from '../../panel/session-standing';
 import { BEFORE_CHAT, folderNotice } from '../../sessions/folder-words';
+import { PlaceLine } from '../../sessions/PlaceLine';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../sessions/spawn-target';
 import { useSetup } from '../../sessions/store';
 import { useGit } from '../../stores/git';
@@ -196,6 +197,29 @@ describe('Source control of a folder before its chat', () => {
     await waitFor(() => expect(standing()).toContain(folderNotice('replaced', 'studio').title));
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     await waitFor(() => expect(document.querySelector('[data-files-tree] [data-standing]')?.textContent).toContain(folderNotice('replaced', 'studio').title));
+  });
+
+  it('offers the press that helps in one place, and leaves the words to both', async () => {
+    open(SCM_TOOL_ID);
+    render(<PlaceLine appSessionId={A} />);
+    await waitFor(() => expect(commits()).toBe(3));
+    there.refuse = 'gone';
+    told(null, 'initial');
+    const { title, choose } = folderNotice('gone', 'studio');
+    await waitFor(() => expect(standing()).toContain(title));
+    expect(document.querySelector('[data-place-line]')?.textContent).toBe(title);
+    expect(screen.getAllByRole('button', { name: choose!.label })).toHaveLength(1);
+  });
+
+  it('keeps what it read while its machine is away, and claims nothing where it had read nothing', async () => {
+    const away = () => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { state: 'down', since: '2026-01-01T00:00:00.000Z', capabilities: [FOLDERS_CAPABILITY, FOLDER_GIT_CAPABILITY] })]));
+    open(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    away();
+    expect([commits(), standing()]).toEqual([3, null]);
+    act(() => useGit.getState().reset());
+    await waitFor(() => expect(standing()).toContain(SESSION_STANDING.returns(SCM_COPY.standing.subject)));
+    expect(document.querySelector('[data-standing]')?.getAttribute('data-standing')).toBe('away');
   });
 
   it('asks an older machine nothing, and says to update it', async () => {

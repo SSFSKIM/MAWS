@@ -32,7 +32,7 @@ export function prepareApp(scratch: string,cell?:Cell,extraModule?:string) {
   };
 }
 
-// The paired transport gets these operations only, never paths, transcript
+// The other Mac is asked for these operations only, never paths, transcript
 // contents or arbitrary reads/writes. All arguments are synthetic or X1 keys.
 export function appHost(scratch: string, claudeConfigDir: string): AppHost {
   const check = (engine:string) => {

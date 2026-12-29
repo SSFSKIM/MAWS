@@ -35,20 +35,6 @@ export function appTrace(scratch: string, engine: string): Trace[] {
   return data.split('\n').slice(0, -1).map(line => JSON.parse(line));
 }
 
-// Take the baseline *after* the second device's independent launch. Count the attempted
-// write too: a stale answer can reach the wrong process and be refused there.
-export function diagnoseStale(before: Trace[], after: Trace[]) {
-  const original = before.find(event => event.kind === 'launch');
-  if (!original || before.length > after.length) throw new Error('missing launch baseline');
-  const delta = after.slice(before.length);
-  const attempts = delta.filter(event => event.kind === 'stop' || event.kind === 'answer' || event.kind === 'misdirected');
-  return {
-    acquisitions: delta.filter(event => event.kind === 'launch').length,
-    deliveries: attempts.length,
-    successorHit: attempts.some(event => event.launch !== original.launch),
-  };
-}
-
 export type HostMarks = [string, number][];
 
 // Admission is a lower-bound witness at the engine pipe: e.g. the "started"

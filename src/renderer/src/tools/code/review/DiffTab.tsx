@@ -9,6 +9,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { useFolderCheckout } from '../../../panel/folder-checkout';
+import { FolderStanding } from '../../../panel/FolderStanding';
 import { useSessionStanding } from '../../../panel/session-standing';
 import { useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
@@ -87,7 +88,8 @@ export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const directory = before === null ? own.directory : before.directory;
   const standing = useSessionStanding(tab.appSessionId, record, REVIEW_COPY.standing); // why there is no folder to review
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;
-  if (before === null ? standing !== null : before.why !== null) return <Standing state={(before?.why ?? standing)!} />;
+  if (before !== null && before.why !== null) return <FolderStanding appSessionId={tab.appSessionId} state={before.why} />;
+  if (before === null && standing !== null) return <Standing state={standing} />;
   if (gone !== null && directory === null) return <GoneNotice appSessionId={tab.appSessionId} gone={gone} />;
   if (directory === null) return null; // unreachable: no folder always has a standing
   return (

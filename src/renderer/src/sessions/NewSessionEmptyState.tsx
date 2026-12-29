@@ -7,7 +7,8 @@ import { NEW_CHAT } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
+import { folderNameOf } from './place-name'; // RW9 F2
+import { PlaceLine } from './PlaceLine';
 import { useSpawnTarget } from './remote-spawn';
 import { RetainedWorktreeNote } from './RetainedWorktreeNote';
 import { useSetup } from './store';
@@ -32,12 +33,10 @@ export function NewSessionEmptyState({ appSessionId }: { appSessionId: AppSessio
   if (intent === null) return null;
   // An org checkout keeps the project's name. A place chosen independently replaces it, even before a
   // folder there has been selected, and a machine's home is not a project.
-  const name = target !== null && target.key === null
-    ? target.checkout === null || target.checkout === HOME_CHECKOUT ? null : target.label ?? target.checkout.split('/').filter(Boolean).at(-1)
-    : intentProjectName(intent, project);
+  const name = target !== null && target.key === null ? folderNameOf(target) : intentProjectName(intent, project);
   return (
     <>
-      <h1 className="m-0 min-w-0 px-1 pb-2 font-ui text-[clamp(22px,2em,32px)] leading-tight font-medium tracking-[-0.025em] text-fg">
+      <h1 className={`m-0 min-w-0 px-1 ${target === null ? 'pb-2' : 'pb-1'} font-ui text-[clamp(22px,2em,32px)] leading-tight font-medium tracking-[-0.025em] text-fg`}>
         {name ? (
           <span className="flex min-w-0 items-baseline">
             <span className="shrink-0 text-fg-muted">{NEW_CHAT} in</span>{' '}
@@ -45,6 +44,7 @@ export function NewSessionEmptyState({ appSessionId }: { appSessionId: AppSessio
           </span>
         ) : NEW_CHAT}
       </h1>
+      {target !== null && <PlaceLine appSessionId={appSessionId} />}
       <RetainedWorktreeNote appSessionId={appSessionId} />
     </>
   );

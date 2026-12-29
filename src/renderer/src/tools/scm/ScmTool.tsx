@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import { useFolderCheckout } from '../../panel/folder-checkout';
+import { FolderStanding } from '../../panel/FolderStanding';
 import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { Standing } from '../../ui/standing';
@@ -47,7 +48,8 @@ function ScmBody({ state, ctx }: { state: ScmState; ctx: PanelToolContext }) {
     if (!synced) ui.setState({ session: shown, directory, ...FOLDED });
   }, [ui, shown, directory, synced]);
 
-  if (before === null ? standing !== null : before.why !== null) return <Standing state={(before?.why ?? standing)!} />;
+  if (shown !== null && before !== null && before.why !== null) return <FolderStanding appSessionId={shown} state={before.why} />;
+  if (before === null && standing !== null) return <Standing state={standing} />;
   if (shown !== null && ctx.session !== null && gone !== null && directory === null) {
     return (
       <GoneNotice appSessionId={shown} gone={gone}>

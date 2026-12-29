@@ -1,6 +1,6 @@
 /* global module */
-// Loaded in an unpackaged E2E main or private mawsd. Give ws in the pinned CJS bundle its
-// own factory. Do not patch the process's http, https, net or tls modules.
+// Loaded in a private E2E mawsd by peer-rpc-preload.cjs. Give ws in the pinned CJS bundle its own factory,
+// whose dial to a peer goes to the shaper's socket. Do not patch the process's http, https, net or tls modules.
 const { registerHooks } = module.require('node:module');
 const { pathToFileURL } = module.require('node:url');
 const net = module.require('node:net');
@@ -9,22 +9,9 @@ const tls = module.require('node:tls');
 let fixture;
 function dial(opts, secure) {
   if (!opts || typeof opts.createConnection !== 'function' || opts.headers?.Upgrade !== 'websocket') return opts;
-  const {host, ref, address, port, direct, socket} = fixture;
-  if (fixture.peerDial) {
-    if (!opts.path?.startsWith('/machine/peer/')) return opts;
-    fixture.peerDial(secure, opts.host, +opts.port, opts.path);
-    return redirected(opts, secure, host, socket);
-  }
-  const relay = secure && opts.host === host && +opts.port === 443 && opts.path === '/api/machines/' + ref + '/socket';
-  if (!secure && +opts.port === port && opts.path === '/' && fixture.alternates?.includes(opts.host))
-    throw new Error('alternate paired dial');
-  const endpoint = !secure && opts.host === address && +opts.port === port && opts.path === '/';
-  if (!relay && !endpoint) return opts;
-  if (endpoint !== direct) throw new Error('unselected paired route');
-  return redirected(opts, relay, host, socket);
-}
-
-function redirected(opts, secure, host, socket) {
+  if (!opts.path?.startsWith('/machine/peer/')) return opts;
+  const {host, socket, peerDial} = fixture;
+  peerDial(secure, opts.host, +opts.port, opts.path);
   // Only the physical TCP connect changes. ws still constructs the original
   // request, including its host and authentication. Verify the original TLS peer.
   return {...opts, createConnection:options => secure ?
@@ -56,4 +43,4 @@ function install(config) {
   });
 }
 
-module.exports = {install,facade,dial};
+module.exports = {install,facade};

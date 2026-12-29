@@ -46,6 +46,12 @@ function Counter({ tabId, kind, label, previous, next, count }: { tabId: string;
   );
 }
 
+/** Whether the bar says something of the disk's version. */
+export const saysDisk = ({ theirs }: ViewerEntry) => theirs !== null;
+// RW9 F2: in a narrow bar what is said of the disk's version stands with its choices on a line of its own under the rest,
+// which then keeps to one: the groups around it give their boxes up, and it is ordered last.
+export const NARROW = '@max-[46rem]/bar:contents';
+
 export function EditorControls({ entry }: { entry: ViewerEntry }) {
   const saveChord = useChordHint('file.save');
   const { tabId, theirs, saving, saveError, dirty, diskUnusable, locked } = entry;
@@ -59,14 +65,14 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
   const viewer = useViewer.getState;
   const changed = anotherFolder(entry) ? EDITOR_COPY.otherFolder : EDITOR_COPY.changedOnDisk; // RW9 F3
   return (
-    <span data-editor-controls className="flex min-w-0 shrink flex-wrap items-center gap-1">
+    <span data-editor-controls className={`flex min-w-0 shrink flex-wrap items-center gap-1 ${saysDisk(entry) ? NARROW : ''}`}>
       {diskUnusable !== null && theirs === null ? (
         <span role="status" data-disk-unusable={diskUnusable} title={EDITOR_COPY.diskUnusable[diskUnusable]} className="text-warning">
           {EDITOR_COPY.diskUnusable[diskUnusable]}
         </span>
       ) : null}
       {theirs !== null ? (
-        <>
+        <span className="contents @max-[46rem]/bar:order-last @max-[46rem]/bar:flex @max-[46rem]/bar:min-w-0 @max-[46rem]/bar:basis-full @max-[46rem]/bar:flex-wrap @max-[46rem]/bar:items-center @max-[46rem]/bar:gap-1">
           <span role="status" data-theirs-notice={theirs.view} title={changed} className="text-warning">
             {changed}
           </span>
@@ -84,7 +90,7 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
               {EDITOR_COPY.compare}
             </button>
           ) : null}
-        </>
+        </span>
       ) : null}
       {conflicts > 0 ? (
         <Counter tabId={tabId} kind="conflict" count={conflicts} label={EDITOR_COPY.conflicts(conflicts)} previous={EDITOR_COPY.previousConflict} next={EDITOR_COPY.nextConflict} />
@@ -106,7 +112,7 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
 export function SaveFailure({ entry }: { entry: ViewerEntry }) {
   if (entry.saveError === null) return null;
   return (
-    <span role="alert" className="min-w-0 basis-full break-words wrap-anywhere text-danger">
+    <span role="alert" className="order-last min-w-0 basis-full break-words wrap-anywhere text-danger">
       {entry.saveSaid ? entry.saveError : EDITOR_COPY.saveFailed(entry.saveError) /* UX wave U6f (Decision Log 30 d): a sentence of UC-7 is said once */}
     </span>
   );

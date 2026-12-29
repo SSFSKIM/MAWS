@@ -233,6 +233,24 @@ export function sessionSetKey(
   return project === undefined ? intent : setKeyOfProject(index, project);
 }
 
+/**
+ * RW9 F2: the row of a folder on a machine, for a chat that is to start there: the registry project it was chosen for,
+ * else its project on that machine, the deepest that is the folder or holds it. Null: in none that is a row.
+ */
+export function rowOfFolder(state: ProjectsHolder, local: MachineRef, { machine, path, registry }: { machine: MachineRef; path: string | null; registry?: string }): RowKey | null {
+  const index = selectOrgIndex(state, local);
+  const named = registryRowOf(index, registry);
+  if (named !== null || path === null) return named;
+  let found: { directory: string; key: RowKey } | null = null;
+  for (const project of state.projects.values()) {
+    const { directory } = project;
+    if (project.hidden || machineOf(project.id) !== machine || (path !== directory && !path.startsWith(`${directory}/`))) continue;
+    const key = index.keyOf(project);
+    if (index.listed.has(key) && (found === null || directory.length > found.directory.length)) found = { directory, key };
+  }
+  return found?.key ?? null;
+}
+
 // The row of a registry project (its id), while it is listed; null for none.
 function registryRowOf(index: OrgIndex, id: string | undefined): RowKey | null {
   if (id === undefined) return null;

@@ -7,9 +7,12 @@ import type { FolderReason } from '@shared/machine/folder-binding';
 import { addressOf } from '@shared/machine/address';
 import { useMachineMark, type MachineMark } from '../app/machine-mark';
 import { folderCheckout, useRepositoryRefusal } from '../ipc/git-at';
-import { useFolderStanding, usePlace, type NoFolder } from '../ipc/place';
+import { usePlace, type NoFolder } from '../ipc/place';
 import { openChosenFolder } from '../sessions/chosen-folder';
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
+import { chooseAnother } from '../sessions/open-folder';
+import { usePlaceState } from '../sessions/place-state';
+import { entryOf, useGit } from '../stores/git';
 import { useMachines } from '../stores/machines';
 import type { StandingState } from '../ui/standing';
 import { SESSION_STANDING } from './session-standing';
@@ -20,31 +23,41 @@ export function usePlaceMark(appSessionId: AppSessionId | null): MachineMark {
   return useMachineMark(addressOf(usePlace(appSessionId).machine, 'none'));
 }
 
-/** Why the folder gives a tool nothing now, with what to do about it; null: it does, or the chat works in a session. */
-export function useFolderWhy(appSessionId: AppSessionId, subject: string): StandingState | null {
+/**
+ * Why the folder gives a tool nothing now, with what to do about it, by the one answer the chat's own line has
+ * (../sessions/place-state.ts); null: it does, or the chat works in a session. `drawn`: the tool shows what it read of
+ * this folder, which stays while the machine is away.
+ */
+export function useFolderWhy(appSessionId: AppSessionId, subject: string, drawn: boolean): StandingState | null {
   const place = usePlace(appSessionId);
-  const said = useFolderStanding(appSessionId);
   const mark = usePlaceMark(appSessionId);
-  if (place.at === 'session') return null;
-  const what = said?.at === 'refused' ? said.reason : said !== null ? said.at : place.at === 'none' ? place.why : null;
-  if (what === null) return null;
-  if (mark.offline && what !== 'choose' && what !== 'home') return { kind: 'away', machine: place.name, since: mark.since, returns: SESSION_STANDING.returns(subject) };
-  return noticed(appSessionId, what, place.name);
+  const state = usePlaceState(appSessionId);
+  if (state === null || state.is === 'here') return null;
+  const { name } = state;
+  if (state.is === 'left') return { kind: 'nothing', title: state.words };
+  if (state.is === 'no') return noticed(appSessionId, state.what, name);
+  if (place.at === 'folder' && drawn) return null;
+  // nothing is claimed of the folder until its machine answers
+  if (state.is === 'away') return { kind: 'away', machine: name, words: state.words, since: state.since, returns: SESSION_STANDING.returns(subject) };
+  if (mark.phase !== 'up') return { kind: 'reading', what: BEFORE_CHAT.connecting(name), retry: null };
+  return place.at === 'folder' ? null : noticed(appSessionId, 'opening', name);
 }
 
 function noticed(appSessionId: AppSessionId, what: FolderReason | NoFolder, machine: string): StandingState {
-  const { title, detail, again } = folderNotice(what, machine);
+  const { title, detail, again, choose } = folderNotice(what, machine);
   const how = { ...(again?.open === true && { open: true as const }), ...(again?.take === true && { take: true as const }) };
   const run = () => void openChosenFolder(appSessionId, how);
   if (what === 'opening') return { kind: 'reading', what: title, retry: run };
-  return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(again !== undefined && { act: { label: again.label, run } }) };
+  const act = again !== undefined ? { label: again.label, run } : choose !== undefined ? { label: choose.label, run: () => void chooseAnother(appSessionId) } : null;
+  return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(act !== null && { act }) };
 }
 
 /** The checkout of an unstarted chat's folder for a Git tool: what the Git stores call it, or why there is none. null: the chat works in a session, or is set to no folder yet. */
 export type FolderCheckout = { directory: string; path: string; why: null } | { directory: null; path: null; why: StandingState };
 export function useFolderCheckout(appSessionId: AppSessionId | null, subject: string): FolderCheckout | null {
   const place = usePlace(appSessionId);
-  const why = useFolderWhy(appSessionId ?? NO_CHAT, subject);
+  const drawn = useGit((s) => place.at === 'folder' && entryOf(s, place.machine, folderCheckout(place.folder))?.status != null);
+  const why = useFolderWhy(appSessionId ?? NO_CHAT, subject, drawn);
   const refused = useRepositoryRefusal(appSessionId, place.at === 'folder' ? place.folder : null);
   const reads = useMachines((s) => s.machines.get(place.machine)?.capabilities?.includes(FOLDER_GIT_CAPABILITY));
   const here = useUnstartedFolder(appSessionId);

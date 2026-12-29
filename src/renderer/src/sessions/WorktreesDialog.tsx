@@ -15,6 +15,8 @@ import { useLayout } from '../stores/layout';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { cleanupTargetAt, closeDialog, openDialog } from './dialogs';
+import { PLACE } from './folder-words';
+import { openFolder, useWhyNotOpen } from './open-folder';
 import { patchIntent } from './setup-actions';
 import { Sheet } from './Sheet';
 import { isStarting, useSetup } from './store';
@@ -132,6 +134,21 @@ function Row({ projectId, repoRoot, row }: { projectId: ProjectId; repoRoot: str
     closeDialog();
   };
   const missing = row.state === 'missing' ? 'The checkout is missing' : null;
+  // RW9 F2: the checkout itself, on its machine, in a chat that isn't started
+  const machine = machineOf(projectId);
+  const { path } = row.info;
+  const why = useWhyNotOpen({ machine, path });
+  const openHere = () => {
+    closeDialog();
+    void openFolder({ machine, path, projectId, ...(!row.isMain && { location: { kind: 'existingWorktree', repoRoot, path } }) });
+  };
+  const opens = (
+    <UnavailableButton reason={missing ?? why}>
+      <button type="button" onClick={openHere} className={`${SECONDARY} ${UNAVAILABLE_LOOK}`}>
+        {PLACE.openFolder}
+      </button>
+    </UnavailableButton>
+  );
   const remove = () => openDialog({ kind: 'cleanup', target: cleanupTargetAt(machineOf(projectId), { path: row.info.path, branch: row.info.branch }, repoRoot), returnTo: { kind: 'worktrees', projectId } });
   const openSession = (id: AppSessionId) => {
     useLayout.getState().openSession(id);
@@ -150,8 +167,11 @@ function Row({ projectId, repoRoot, row }: { projectId: ProjectId; repoRoot: str
           <span className="text-fg-muted">{row.stateLabel}</span>
           {row.claim !== null && <span className="text-fg-muted">{row.claim}</span>}
         </div>
-        {!row.isMain && (
+        {row.isMain ? (
+          <div className="flex shrink-0 items-center gap-2">{opens}</div>
+        ) : (
           <div className="flex shrink-0 items-center gap-2">
+            {opens}
             {/* board ticket 815: what it does, or why it is greyed (keeping Tab), is its tip and its description */}
             <Tip content={missing ?? NEW_HERE} description={missing ?? NEW_HERE} {...unavailableClickProps(missing)}>
               <button type="button" disabled={busy} onClick={() => void newSessionHere()} className={`${SECONDARY} ${UNAVAILABLE_LOOK}`}>

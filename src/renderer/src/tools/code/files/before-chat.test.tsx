@@ -32,6 +32,7 @@ import { FILES_COPY } from '../copy';
 import { openFile } from '../open-file';
 import { fileKey, heldFiles } from './tabs';
 import { readOnlyWords, useViewer, viewState } from '../viewer/viewer-store';
+import { PlaceLine } from '../../../sessions/PlaceLine';
 import { filesTool } from './FilesTool';
 import { useFiles } from './store';
 import { resetTreeState } from './tree-state';
@@ -146,11 +147,14 @@ describe('a chat set to another machine before it starts', () => {
   it('shows nothing of a folder put in its place until the person takes it, with one press', async () => {
     choose(STUDIO_TARGET);
     open();
+    render(<PlaceLine appSessionId={A} />);
     await waitFor(() => expect(items()).toEqual(['r', 'there.txt']));
     Object.assign(there, { now: 'two', names: ['planted.txt'] });
     act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
     await waitFor(() => expect(standing()).toContain(folderNotice('replaced', 'studio').title));
     expect(items()).toEqual([]);
+    // RW9 F2: the line under the heading says it too, and leaves the press to Files (`getByRole` below finds one)
+    expect(document.querySelector('[data-place-line]')?.textContent).toBe('Another folder is in its place now');
     fireEvent.click(screen.getByRole('button', { name: 'Open this one' }));
     await waitFor(() => expect(items()).toEqual(['r', 'planted.txt']));
     expect(main.callsOf('folder.open').at(-1)).toEqual({ path: '/r' });
@@ -383,13 +387,13 @@ describe('a protected folder the chat holds', () => {
   it('is opened by the press where it is still that folder', async () => {
     await held('one');
     await waitFor(() => expect(items()).toEqual(['r', 'there.txt']));
-    expect(main.callsOf('folder.open')).toEqual([{ path: '/r', open: true }]);
+    expect(main.callsOf('folder.open').slice(1)).toEqual([{ path: '/r', open: true }]); // after the first, which asked after it by itself (RW9 F2)
   });
 
   it('is not taken where another one is there now', async () => {
     await held('two');
     await screen.findByText(folderNotice('replaced', 'studio').title);
-    expect(main.callsOf('folder.open')).toEqual([{ path: '/r', open: true }, { binding: 'f1.one' }]);
+    expect(main.callsOf('folder.open').slice(1)).toEqual([{ path: '/r', open: true }, { binding: 'f1.one' }]);
     expect(useRemoteSpawn.getState().chosen.get(A)?.folder?.binding).toBe('f1.one');
   });
 });

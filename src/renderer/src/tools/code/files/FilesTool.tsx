@@ -56,7 +56,9 @@ import { checkoutKey, machineFor } from '../../../ipc/machine';
 import { folderCheckout } from '../../../ipc/git-at'; // RW9 F4
 import { placeKey, usePlace } from '../../../ipc/place'; // RW9 F1
 import { useFolderWhy } from '../../../panel/folder-checkout';
+import { FolderStanding } from '../../../panel/FolderStanding';
 import { useUnstartedFolder } from '../../../panel/unstarted-folder';
+import { PLACE } from '../../../sessions/folder-words'; // RW9 F2
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -175,7 +177,8 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
   const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
   const owed = useRecordOwed(appSessionId);
   const place = usePlace(appSessionId);
-  const why = useFolderWhy(appSessionId, FILES_COPY.standing.subject);
+  const drawn = useFiles((s) => s.listings.get(listingKey(appSessionId, null))?.status === 'ok' && [...s.listings].some(([key, { status }]) => status === 'ok' && key.startsWith(`${appSessionId}\n/`)));
+  const why = useFolderWhy(appSessionId, FILES_COPY.standing.subject, drawn);
   if (place.at !== 'session') return why;
   if (standing === null) return null;
   if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
@@ -262,7 +265,7 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
   const listed = useMemo(() => (session === null || offeredPath === null ? session : { ...session, directory: offeredPath, worktree: null, launchFolder: undefined, agentFolder: undefined }), [session, offeredPath]);
   // U6b-3b: the field above the tree, outside its menu, and while it holds text the list in the tree's place
   const column = unlisted !== null ? (
-    <Standing state={unlisted} />
+    <FolderStanding appSessionId={appSessionId} state={unlisted} />
   ) : gone !== null && offered === null ? (
     <GoneNotice appSessionId={appSessionId} gone={gone} />
   ) : (
@@ -597,6 +600,8 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     const listing = row.kind !== 'notice' && row.expanded ? listings.get(listingKey(appSessionId, row.path)) : undefined;
     return listing?.status === 'ok' && (listing.value as { ignoredUnknown?: true }).ignoredUnknown === true;
   });
+  // RW9 F2: a tree drawn before its machine went away says from when it is, in the same line
+  const asOf = place.at === 'folder' && listed && offline ? PLACE.asOf(mark.name) : ignoredUnknown ? FILES_COPY.ignoredUnknown : null;
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>
@@ -611,7 +616,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
           )}
           <TreeList rows={listRows} selected={marked ?? view.selected} activate={activate} keepRow={keepRow} appSessionId={appSessionId} refresh={refresh} changed={changed} tabId={tabId} settled={roots !== undefined && roots.status !== 'loading'} />
         </div>
-        {ignoredUnknown && <p className="m-0 shrink-0 border-t border-border px-3 py-1.5 text-ui-sm text-fg-muted">{FILES_COPY.ignoredUnknown}</p>}
+        {asOf !== null && <p className="m-0 shrink-0 border-t border-border px-3 py-1.5 text-ui-sm text-fg-muted">{asOf}</p>}
       </div>
     </FilesMenu>
   );
