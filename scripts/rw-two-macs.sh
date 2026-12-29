@@ -339,7 +339,7 @@ shift 3
 {
   echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
   echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
-  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, mini and MacBook' --alone --limit "$limit" --ahead 24 -- \
+  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, mini and MacBook' --alone --limit "$limit" --ahead 48 -- \
     /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
   echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
   echo "<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>"
