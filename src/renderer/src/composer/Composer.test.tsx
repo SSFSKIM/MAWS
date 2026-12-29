@@ -1266,6 +1266,7 @@ describe('a New chat tab started on another machine', () => {
     it('starts no other by itself where nobody can say what became of the first', async () => {
       await type('build it');
       says({ stands: 'unknown' });
+      expect(screen.getByRole('button', { name: 'Send' }).getAttribute('aria-disabled')).toBe('true');
       await key(editorOf(), { key: 'Enter' });
       expect(invoked('folder.entry')).toEqual([]);
       await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Start a new session on mini' }));

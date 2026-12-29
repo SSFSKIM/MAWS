@@ -74,7 +74,7 @@ import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
-import { StartLine, UnsentLine } from '../sessions/StartLine';
+import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
 import { holdsWords, startOf, useChatStart } from '../stores/starts';
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { startNoticeId } from '../sessions/store'; // P2-A
@@ -331,7 +331,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const remoteB = useIsRemoteLaneB(appSessionId);
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
-  const asksAfter = useChatStart(appSessionId)?.stands === 'going'; // RW9 F6: also once the box is the person's again (its machine is away)
+  const start = useChatStart(appSessionId);
+  const asksAfter = start?.stands === 'going'; // RW9 F6: also once the box is the person's again (its machine is away)
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
@@ -355,7 +356,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     availability, // P2-A
     heldBy, // P2-A
     driven, // P5 O9 M5
-    closed: readerClosed, // board 525
+    closed: readerClosed ?? (start?.stands === 'unknown' ? START_WORDS.unknown(start.name) : null), // board 525; RW9 F6: the line above the box has the press that starts another all the same
     stopping, // the UX wave, U9 (S-01)
     offline: linkOffline, // the UX wave, U9 (the ticket on a pane kept through a link's loss)
     waits, // RW6
