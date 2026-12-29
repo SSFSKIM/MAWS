@@ -51,7 +51,7 @@ export const PATH_COMMANDS = [
   'session.projects.resolve', // the project registry (Interfaces §G): design §8's rule for a directory on that machine
   'projects.forward', // the project registry's M12: main-only (`maws` aimed at another machine), never bridged; a path there
   'session.terminalRecord', // 2026-12-23: main's own (src/main/lane-b/remote-terminal.ts), by the engine's session id on that machine
-  'folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', // RW9 F1: a folder on that machine, before any chat
+  'folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.write', // RW9 F1: a folder on that machine, before any chat
   'fs.continuation', 'fs.conversationPast', // board 940: main-only (the index source's exact reads), never bridged; the engine's session id
 ] as const satisfies readonly CommandName[];
 export type PathCommandName = (typeof PATH_COMMANDS)[number];

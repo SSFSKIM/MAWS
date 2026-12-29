@@ -15,7 +15,7 @@
 import { useChordHint } from '../../../app/IconButton';
 import { Tip } from '../../../ui/tip';
 import { EDITOR_COPY } from '../copy';
-import { sessionless, useViewer, type ViewerEntry } from '../viewer/viewer-store';
+import { anotherFolder, sessionless, useViewer, type ViewerEntry } from '../viewer/viewer-store';
 import { step, useEditorNavigation } from './navigation';
 
 // The buttons and counts keep their size in a narrow bar (M4: the merge view's bar at a 600 px viewer wrapped Keep mine
@@ -57,6 +57,7 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
   const savable = locked === null && (dirty || theirs !== null);
   if (!savable && theirs === null && saveError === null && diskUnusable === null && conflicts === 0) return null;
   const viewer = useViewer.getState;
+  const changed = anotherFolder(entry) ? EDITOR_COPY.otherFolder : EDITOR_COPY.changedOnDisk; // RW9 F3
   return (
     <span data-editor-controls className="flex min-w-0 shrink flex-wrap items-center gap-1">
       {diskUnusable !== null && theirs === null ? (
@@ -66,8 +67,8 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
       ) : null}
       {theirs !== null ? (
         <>
-          <span role="status" data-theirs-notice={theirs.view} title={EDITOR_COPY.changedOnDisk} className="text-warning">
-            {EDITOR_COPY.changedOnDisk}
+          <span role="status" data-theirs-notice={theirs.view} title={changed} className="text-warning">
+            {changed}
           </span>
           {changes !== null ? (
             <Counter tabId={tabId} kind="change" count={changes} label={EDITOR_COPY.changesFromDisk(changes)} previous={EDITOR_COPY.previousChange} next={EDITOR_COPY.nextChange} />

@@ -13,7 +13,7 @@ import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's regist
 import { statSync } from 'node:fs'; // E11 F2b: the bundle on disk
 import { join } from 'node:path';
 import { hostname } from 'node:os'; // P5 O6 M1: the machine's name
-import { app, BrowserWindow, dialog, MessageChannelMain, screen, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, MessageChannelMain, screen, systemPreferences, type MessageBoxOptions } from 'electron';
 import type { ClientRef } from '@shared/ipc/client';
 import { mainClient, pageOf } from './ipc/clients'; // P5 O3-E: mainClient, main's own asker
 import { createHosts, prepareLaunch, refuseTestLaunchOnDefaultProfile, type LaunchOutcome, type LaunchShape } from './hosts'; // P5 O2 M7: prepareLaunch; the landing: the refusal
@@ -90,7 +90,7 @@ import { openRemoteQuestions } from './attention/remote-questions'; // the quest
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
 import { ModDrawings } from './layout/mod-drawings';
-import { askToLoseWords, askToQuit, installQuitGuard, WORDS_CALM_MS } from './lifecycle/quit-guard';
+import { askToLoseWords, askToQuit, guardWindowClose, installQuitGuard, leaveFiles, WORDS_CALM_MS, type LeaveVerb, type QuitGuard, type QuitRound } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
 import { electronClientPort } from './client/electron-port'; // P5 O1 M3
@@ -149,7 +149,7 @@ import { readSshAddScene } from './ssh-add/e2e-scene'; // M6: a harness build's 
 import { trackUnsavedFiles } from './lifecycle/quit-guard';
 // E5 end
 // E2 start
-import { appWindows } from './windows';
+import { appWindows, isAppWindow } from './windows';
 import { startZoom, zoomOf } from './zoom'; // UX wave U6b-5b
 // E2 end
 // E11 start
@@ -1021,7 +1021,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const interest = appInterest(layout, view, local); // P5 O6: the local machine's
 
   // The application menu from the action table, rebuilt on settings and on the page's registered handlers.
-  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit, developer: isDeveloperApp() }));
+  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit, developer: isDeveloperApp(), reload: (hard) => void reloadPage(hard) }));
   // Window bounds persist under `window.main`; a window opens where the last one was left, if that is still on screen.
   const placement = () =>
     restoreWindowState(layout.get('window.main'), screen.getAllDisplays().map((d) => d.workArea), screen.getPrimaryDisplay().workArea);
@@ -1240,12 +1240,33 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // and cookies to disk, within the steps' bound, so a reap after the exit's stall loses only what Chromium had left
   shutdown.add('browser storage', () => flushSessions([electronSession.defaultSession, ...browser.partitions.sessions()]));
 
+  // The unsaved files the page tells of, and the question asked before a quit, a closed window or a page loaded again would
+  // lose them (E5; RW9 F3)
+  const unsavedFiles = trackUnsavedFiles();
+  let quits: QuitGuard | undefined;
+  const saveAllFiles = () => unsavedFiles.saveAll((requestId) => void emit('layout.saveAll', { requestId }));
+  const askAboutFiles = (verb: LeaveVerb) => (files: readonly string[], asked: QuitRound) => {
+    const show = (options: MessageBoxOptions) => {
+      const win = BrowserWindow.getFocusedWindow();
+      return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+    };
+    return askToQuit(files, { env: process.env, show }, asked, verb);
+  };
+  const mayLeave = (verb: LeaveVerb) => leaveFiles(unsavedFiles.paths(), { ask: askAboutFiles(verb), saveAll: saveAllFiles, again: () => unsavedFiles.paths() });
+  const reloadPage = async (hard: boolean) => {
+    const win = BrowserWindow.getFocusedWindow() ?? appWindows()[0];
+    if (!win) return;
+    const may = !isAppWindow(win) || (await mayLeave('Reload'));
+    if (may && !win.isDestroyed()) win.webContents[hard ? 'reloadIgnoringCache' : 'reload']();
+  };
+
   // The hosts belong to the app, not to a window or a page (§4.1): they start here, before any window exists, and
   // `start()` is idempotent, so opening a window again forks nothing and a reload never reaches them.
   const openWindow = () => {
     void hosts.start();
     const win = createWindow(settings.state().resolvedTheme, placement()); // C5: restored placement
     tracked(win); // C5: tracked placement
+    guardWindowClose(win, { unsavedFiles: () => unsavedFiles.paths(), quitting: () => quits?.quitting() ?? false, mayLeave: () => mayLeave('Close') }); // RW9 F3
     return win; // C5: the notifier re-creates the window through here
   };
   // WR 73: a document's and a dashboard's Word comment authors, the same resolved identity for every export entry point
@@ -1381,7 +1402,6 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // E5 start: each window's unsaved editor files for the quit guard (E5 execution document, M5): the page pushes its
   // whole dirty set, forgotten when the window navigates or closes; the question's Save all asks every window to save
   // and waits for the answers of the windows that hold files.
-  const unsavedFiles = trackUnsavedFiles();
   registerMainHandler('layout.unsavedFiles', ({ paths }, { client }) => unsavedFiles.update(client, paths));
   registerMainHandler('layout.saveAllDone', ({ requestId, failed }, { client }) => unsavedFiles.done(client, requestId, failed));
   // E5 end
@@ -1400,7 +1420,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
   }); // P5 O3-C (readers R1, R2)
   // C12: the busy report asks C9's pty host (read only: pty.list and pty.foreground)
-  const quitGuard = installQuitGuard(view, { // P5 O3-C (reader R3)
+  const quitGuard = (quits = installQuitGuard(view, { // P5 O3-C (reader R3)
     // C12 start
     pty: {
       list: async () => {
@@ -1419,21 +1439,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // C12 end
     // P5 O3-D (Q1); P5 O15 M2: the sessions and the terminals are mawsd's and outlive the app, so a quit asks only about
     // the unsaved files (E5) and stops nothing of the machine's
-    ask: (files, asked /* E5 */) =>
-      askToQuit(
-        files,
-        {
-          env: process.env,
-          show: (options) => {
-            const win = BrowserWindow.getFocusedWindow();
-            return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
-          },
-        },
-        asked,
-      ),
+    ask: askAboutFiles('Quit'),
     // E5 start: the unsaved files the windows pushed, and Save all's round trip
     unsavedFiles: () => unsavedFiles.paths(),
-    saveAll: () => unsavedFiles.saveAll((requestId) => void emit('layout.saveAll', { requestId })),
+    saveAll: saveAllFiles,
     // E5 end
     // RW6: words that would go with this process: a message not known to have arrived, a draft another device changed
     words: async () => (await intents.calm(WORDS_CALM_MS), intents.lost()),
@@ -1445,7 +1454,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
           return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
         },
       }),
-  });
+  }));
   // C12 start: the banner's reads and answers
   registerMainHandler('layout.quitWait', () => ({ waiting: quitGuard.waiting() }));
   registerMainHandler('layout.quitWaitAnswer', ({ action }) => (action === 'quitNow' ? quitGuard.quitNow() : quitGuard.cancelWait()));

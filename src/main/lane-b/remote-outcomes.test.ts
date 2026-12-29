@@ -29,6 +29,7 @@ describe('outcomeAsResult', () => {
     // U9 (UC-7.5): the code rides in `issues.refusal`, offline's and not-sent's too
     expect(outcomeAsResult('session.send', 'mini', { state: 'refused', reason: 'offline' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline', issues: { refusal: 'offline' } } });
     expect(outcomeAsResult('session.setModel', 'mini', { state: 'refused', reason: 'offline' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline' } });
+    expect(outcomeAsResult('folder.write', 'mini', { state: 'refused', reason: 'too-large' })).toMatchObject({ error: { message: 'it is too large to be saved on mini from here' } }); // RW9 F3
     expect(outcomeAsResult('session.send', 'mini', { state: 'refused', reason: 'too-large' })).toEqual({ ok: false, error: { code: 'invalid_input', message: 'an image larger than 2.5 MiB goes to a session on another machine as a file' } });
     expect(outcomeAsResult('session.send', 'mini', { state: 'not-sent' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never got it', issues: { refusal: 'not-sent' } } });
     expect(outcomeAsResult('session.setModel', 'mini', { state: 'not-sent' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never received it' } });

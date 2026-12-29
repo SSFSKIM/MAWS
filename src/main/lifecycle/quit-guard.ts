@@ -23,9 +23,11 @@
 // Under MAWS_E2E a question asked again is answered Cancel, so a save that keeps failing cannot loop a test. With no file
 // unsaved the app quits without asking.
 // E5 end
+// RW9 F3: the unsaved text is the page's memory, so a window closed (its red button, which leaves the app running) and a
+// page loaded again lose it as a quit does, and ask the same question first (`leaveFiles`, `guardWindowClose`).
 import { randomUUID } from 'node:crypto'; // E5
 import { basename } from 'node:path'; // E5
-import { app, type MessageBoxOptions } from 'electron';
+import { app, type BrowserWindow, type MessageBoxOptions } from 'electron';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import type { SpineView } from '@shared/spine/view';
@@ -109,11 +111,13 @@ function unsavedDetail(paths: readonly string[], reasons: ReadonlyMap<string, st
   return [...named, ...(listing ? [listing] : [])].join('\n');
 }
 
+export type LeaveVerb = 'Quit' | 'Restart' | 'Close' | 'Reload'; // what goes on without saving; RW9 F3: Close, Reload
+
 // E5: the question names the unsaved files and its buttons are theirs: Save all, or go on without saving. P5 O15 M2: it
 // is the only question a quit asks, so it names nothing else.
 function quitQuestion(
   unsavedFiles: readonly string[],
-  verb: 'Quit' | 'Restart',
+  verb: LeaveVerb,
   reasons: ReadonlyMap<string, string> = new Map(), // E5
 ): MessageBoxOptions {
   return {
@@ -150,6 +154,7 @@ export async function askToQuit(
   unsavedFiles: readonly string[], // P5 O15 M2: what the question is about, the files alone
   deps: { env: Record<string, string | undefined>; show(options: MessageBoxOptions): Promise<{ response: number }> },
   asked: QuitRound = FIRST_ROUND, // E5
+  verb: LeaveVerb = 'Quit', // RW9 F3
 ): Promise<QuitAnswer> {
   const offered: readonly QuitAnswer[] = ['save_all', 'quit', 'cancel']; // the buttons as answers, in order
   if (deps.env.MAWS_E2E === '1') {
@@ -157,7 +162,7 @@ export async function askToQuit(
     console.error(`quit-guard: ${unsavedCount(unsavedFiles)}, auto-answered ${answer}`);
     return answer;
   }
-  const { response } = await deps.show(quitQuestion(unsavedFiles, 'Quit', asked.reasons));
+  const { response } = await deps.show(quitQuestion(unsavedFiles, verb, asked.reasons));
   return offered[response] ?? 'cancel';
 }
 
@@ -203,6 +208,52 @@ export interface QuitGuard {
   waiting(): null;
   quitNow(): void; // the banner's Quit now
   cancelWait(): void; // the banner's Cancel
+  quitting(): boolean; // RW9 F3: the quit is settled, its question answered: a window closing now is part of it
+}
+
+// E5: the unsaved files settled before whatever would lose them. Save all saves, then they are read again (`again`): none
+// left goes on, any left asks again (each round waits for the owner's answer, so the loop needs no bound), naming the files
+// Save all could not save with their reasons. `over`: answered elsewhere meanwhile. True when it may go on.
+export async function leaveFiles(first: readonly string[], deps: Pick<QuitGuardDeps, 'saveAll'> & { ask(files: readonly string[], asked: QuitRound): Promise<QuitAnswer>; again(): Promise<readonly string[]> | readonly string[]; over?(): boolean }): Promise<boolean> {
+  let reasons: ReadonlyMap<string, string> = new Map();
+  for (let files = first, round = 0; ; files = await deps.again(), round += 1) {
+    if (deps.over?.()) return false;
+    if (files.length === 0) return true;
+    const answer = await deps.ask(files, { round, reasons }).catch((error: unknown) => {
+      console.error('[quit-guard] the quit question failed; treating it as Cancel', error);
+      return 'cancel' as const;
+    });
+    if (deps.over?.()) return false; // the banner's Quit now answered first
+    if (answer === 'quit') return true;
+    if (answer !== 'save_all') return false; // Cancel keeps the app
+    // E5: a Save all that fails ends the flight as Cancel does, as a failed question does
+    const saved = await deps.saveAll().catch((error: unknown) => {
+      console.error('[quit-guard] Save all failed; treating it as Cancel', error);
+      return null;
+    });
+    if (saved === null) return false;
+    reasons = saved;
+  }
+}
+
+/** RW9 F3: a window with unsaved files closes once they are settled; at once in a quit, which settled them. */
+export function guardWindowClose(win: BrowserWindow, deps: { unsavedFiles(): readonly string[]; quitting(): boolean; mayLeave(): Promise<boolean> }): void {
+  let settled = false;
+  let asking = false;
+  win.on('close', (event) => {
+    if (settled || deps.quitting() || deps.unsavedFiles().length === 0) return;
+    event.preventDefault();
+    if (asking) return;
+    asking = true;
+    void deps
+      .mayLeave()
+      .then((may) => {
+        if (!may || win.isDestroyed()) return;
+        settled = true;
+        win.close();
+      })
+      .finally(() => (asking = false));
+  });
 }
 
 export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engineStatuses'>, deps: QuitGuardDeps): QuitGuard {
@@ -237,28 +288,9 @@ export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engine
         deps.log?.(`quit-report: ${Date.now() - started} ms · ${logParts(first)}`);
         // P5 O3-D (Q1): a quit that would have asked about its sessions says what it left running, for the e2e
         if (first.unsavedFiles.length === 0 && first.midTurn + first.backgroundWork > 0) deps.log?.(`quit-guard: ${logParts(first)}, not asked: they outlive the app`);
-        // E5: Save all saves, then the report is read again and decides: no file left quits, any file left asks again
-        // (each round waits for the owner's answer, so the loop needs no bound), naming the files Save all could not save
-        // with their reasons; outside quits stay held throughout
-        let reasons: ReadonlyMap<string, string> = new Map();
-        for (let files = first.unsavedFiles, round = 0; ; files = (await report()).unsavedFiles, round += 1) {
-          if (quitting) return;
-          if (files.length === 0) return leave();
-          const answer = await deps.ask(files, { round, reasons }).catch((error: unknown) => {
-            console.error('[quit-guard] the quit question failed; treating it as Cancel', error);
-            return 'cancel' as const;
-          });
-          if (quitting) return; // the banner's Quit now answered first
-          if (answer === 'quit') return leave();
-          if (answer !== 'save_all') return; // Cancel keeps the app
-          // E5: a Save all that fails ends the flight as Cancel does, as a failed question does
-          const saved = await deps.saveAll().catch((error: unknown) => {
-            console.error('[quit-guard] Save all failed; treating it as Cancel', error);
-            return null;
-          });
-          if (saved === null) return;
-          reasons = saved;
-        }
+        // E5: outside quits stay held while the files are settled
+        const may = await leaveFiles(first.unsavedFiles, { ask: deps.ask, saveAll: deps.saveAll, again: async () => (await report()).unsavedFiles, over: () => quitting });
+        if (may) await leave();
       })
       .finally(() => {
         asking = false;
@@ -266,6 +298,7 @@ export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engine
   });
 
   return {
+    quitting: () => quitting,
     waiting: () => null,
     quitNow: quit,
     cancelWait: () => {},
