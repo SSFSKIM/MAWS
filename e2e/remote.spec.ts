@@ -2353,6 +2353,8 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect(sheet.getByText(`~/${OF_FOLDER}`, { exact: true })).toBeVisible();
         const from = Date.now();
         await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        await quoting(expect(surface(page, 'files')).toBeVisible({ timeout: 30_000 }), said); // its files come beside the chat, over the terminal's tab
+        await openSurface(page, 'Terminal');
         terminal = await shownTerminal(page);
         await prompted(terminal);
         took.folderShell = Date.now() - from;
