@@ -1826,8 +1826,9 @@ for (const carrier of ['relay', 'direct'] as const) {
         }
       };
       const took: Record<string, number> = {};
+      const written = async (id: string) => (await terminalRows(page, id)).join(''); // a narrow terminal wraps a path or a mark over two rows
       const answers = (id: string, text: string | RegExp, what: string) =>
-        quoting(expect.poll(async () => { const all = (await terminalRows(page, id)).join('\n'); return typeof text === 'string' ? all.includes(text) : text.test(all); }, { timeout: 60_000, message: what }).toBe(true), async () => `${await terminalSaid(page, id)}\n${await said()}`);
+        quoting(expect.poll(async () => { const all = await written(id); return typeof text === 'string' ? all.includes(text) : text.test(all); }, { timeout: 60_000, message: what }).toBe(true), async () => `${await terminalSaid(page, id)}\n${await said()}`);
       const prompted = (id: string) => quoting(expect.poll(async () => (await terminalRows(page, id)).some((row) => row.trim() !== ''), { timeout: 60_000, intervals: [20], message: 'the shell draws its prompt' }).toBe(true), said);
       const keep = (id: string, word: string) => typeInTerminal(page, id, `echo ${word} >> '${keysLog}'`);
       const kept = () => (existsSync(keysLog) ? readFileSync(keysLog, 'utf8').split('\n').filter(Boolean) : []);
@@ -1836,7 +1837,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         const mark = `is${++asks}`;
         await typeInTerminal(page, id, `echo ${mark}-$$-`);
         await answers(id, new RegExp(`${mark}-\\d+-`), 'the shell says which it is');
-        return new RegExp(`${mark}-(\\d+)-`).exec((await terminalRows(page, id)).join('\n'))![1];
+        return new RegExp(`${mark}-(\\d+)-`).exec(await written(id))![1];
       };
       // ms from a key to the screen that shows it, as the page has it; a warm-up first
       const echoes = async (id: string, count = 40) => {
