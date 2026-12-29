@@ -46,6 +46,9 @@ import type { RekeyOf } from '../stores/layout-model';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { ipc } from './client';
 import { askUntilAnswered } from './until-answered';
+import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
+import { connectChosenFolders } from '../sessions/chosen-folder';
+import { connectElsewhere } from '../sessions/spawn-target';
 // C8a start
 import { entryOf, useGit } from '../stores/git';
 import { queryClient } from './query';
@@ -636,6 +639,19 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
     useFiles.getState().applyChanged(event);
     useViewer.getState().applyChanged(event);
   });
+  // RW9 F1: the same for a folder on another machine, told by its id, to each chat set to it; and a chat whose files are
+  // somewhere else now lists and reads them there
+  const offFolders = client.on('folder.changed', ({ id, path, kind }, { machine }) => {
+    for (const appSessionId of tabsOfFolder(machine, id)) {
+      useFiles.getState().applyChanged({ appSessionId, path, kind });
+      useViewer.getState().applyChanged({ appSessionId, path, kind });
+    }
+  });
+  const offPlaces = followPlaces((appSessionId) => {
+    useFiles.getState().placeMoved(appSessionId);
+    useViewer.getState().placeMoved(appSessionId);
+  });
+  const offChosen = [connectElsewhere(), connectChosenFolders(client)];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
   // read for one of its file frames' tokens failed
   const offFrames = client.on('layout.frameFailed', ({ token }) => useViewer.getState().frameFailed(token));
@@ -660,6 +676,9 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
   );
   return () => {
     offFiles();
+    offFolders();
+    offPlaces();
+    for (const off of offChosen) off();
     offFrames();
     offUnsaved();
     offSaveAll();

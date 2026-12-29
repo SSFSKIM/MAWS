@@ -98,7 +98,7 @@ export type IntentVerdict = { kind: 'rejected'; outcome: Rejection } | { kind: '
 export async function judgeIntent(s: Setup, intent: SetupIntent, opts: { startAnyway: boolean; relay: 'probe' | 'cached' }): Promise<IntentVerdict> {
   const appSessionId = intent.appSessionId;
   const reject = (outcome: Rejection): IntentVerdict => ({ kind: 'rejected', outcome });
-  const ownFolder = intent.kind === 'create' && intent.projectId === null && intent.location?.kind === 'directory' && intent.location.path === awaitedChatFolder(s.chatFolders);
+  const ownFolder = intent.elsewhere === undefined /* RW9 F1: it starts on another machine, which checkLocation says */ && intent.kind === 'create' && intent.projectId === null && intent.location?.kind === 'directory' && intent.location.path === awaitedChatFolder(s.chatFolders);
   const verdict = ownFolder ? { ok: true as const } : await checkLocation(s, intent, { forStart: true });
   if (!verdict.ok) {
     return reject(verdict.kind === 'invalid' ? { status: 'invalid', appSessionId, field: verdict.field, message: verdict.message } : { status: 'missing_directory', appSessionId, directory: verdict.directory });

@@ -41,7 +41,7 @@ import { useMachines } from '../../stores/machines';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
 import { readPicture } from './picture-file';
-import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
+import { fileKey, fileOfTab, FILES_TOOL_ID, heldMachine, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
 // `normalizeLexically` lives in the rule of a file the transcript names (UX wave U6c, U6b-4c: `src/shared/files/named.ts`),
@@ -184,7 +184,7 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     return { surface: surfaceOf(appSessionId, key), tabId: key };
   }
   const session = appSessionId!;
-  const params = (preview: boolean, marked: boolean): FilesTabParams => ({ file: path, line, ...(preview ? { preview: true as const } : {}), ...(marked ? { agent: true as const } : {}) });
+  const params = (preview: boolean, marked: boolean): FilesTabParams => ({ file: path, line, ...(preview ? { preview: true as const } : {}), ...(marked ? { agent: true as const } : {}), ...heldMachine(session) });
   // The branch review's fourth finding: a file whose one entry has unsaved edits or a save under way (made beside another
   // chat) opens kept, as its first edit keeps a preview: a preview of it could be replaced with no close question. U6e:
   // such a keep is no person's act, so it leaves the agent's mark; only the opener's own keep removes it
@@ -222,7 +222,7 @@ export function personsOpenBeside(tabId: string): void {
   const side = sideFileOf(tabId);
   if (side === null) return;
   const { appSessionId, held, key } = side;
-  if (held.agent) useLayout.getState().setPanelParams(tabId, { file: held.file, line: held.line, ...(held.preview ? { preview: true as const } : {}) });
+  if (held.agent) useLayout.getState().setPanelParams(tabId, { file: held.file, line: held.line, ...(held.preview ? { preview: true as const } : {}), ...(held.machine !== undefined && { machine: held.machine }) });
   useViewer.getState().revisit(key, appSessionId);
 }
 

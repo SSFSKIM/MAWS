@@ -12,6 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import type { GradeSpec } from '@shared/ipc/grades';
+import { FOLDER_ASKS, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
 
 /**
@@ -57,9 +58,10 @@ export type OfferRow = {
   stream?: ReadStreamKind;
   /**
    * P5 O7 M9: the machine's owners' alone (the remote setup's rows): checked before the grade (authorize.ts), anyone else,
-   * a grant-holder included, refused `owners-only`.
+   * a grant-holder included, refused `owners-only`. RW9 F1: `member`, its member owners' alone: an org-owned machine has
+   * none, so its administrators, whom `true` admits, are refused too.
    */
-  owners?: true;
+  owners?: true | 'member';
   /**
    * P5 O8 M6b: the capability the machine's sminos must advertise in its RL10 hello for the row to be offered (`record`):
    * without it the request is refused `not-offered` before anything is read or sent, and with no sminos connected
@@ -158,6 +160,11 @@ const machineAdmin: OfferRow = { kind: 'act', executor: 'machine', target: 'mach
  * spawn guard.
  */
 const ownersCall: OfferRow = { kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: true };
+/**
+ * RW9 F1: a folder no session is in, read by one of the machine's *member* owners. An org-owned machine has none, so its
+ * administrators are refused as anyone else is, whatever the folder.
+ */
+const memberOwnersCall: OfferRow = { kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: 'member' };
 /**
  * The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, M9's offers; design §3): the project acts
  * on a machine's own folders, `machine-admin` and the machine's owners' alone, as `addFolder` is; `resolve` an owners'
@@ -361,6 +368,7 @@ export const OFFERS: Offers = {
     // read for the trust card (whose answer goes as `session.spawn`'s `trust`), each the machine's owners' alone.
     'machine.folders.list': ownersCall,
     'session.trust.check': ownersCall,
+    ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, memberOwnersCall])) as Record<FolderAsk, OfferRow>), // RW9 F1
     'session.projects.addFolder': projectAct,
     // The project registry (M9): a link set or cleared, a location pointed at its folder's new path, a rename and a
     // removal; `link` and `relocate` always step up as `addFolder` does, `update` and `remove` never (step-up.ts).
@@ -583,7 +591,8 @@ export const OFFERS: Offers = {
   // P5 O7 M5a: the machine's `artifacts` feed (artifacts-feed.ts). P5 O17 M9a: a session's `browser.inventory`. P5 O8 M7b:
   // a project's `channel` (channel-feed.ts). The question sheet's C6.1: the machine's `sheet` (sheet-feed.ts), served only
   // on a channel where both sides listed `rl2.sheet`.
-  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet'],
+  // RW9 F1: a folder's, for a member owner (folder-feed.ts)
+  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder'],
 };
 
 /**

@@ -6,6 +6,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { usePlace } from '../../../ipc/place';
 import { ipc } from '../../../ipc/client';
 import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { useMachines } from '../../../stores/machines';
@@ -22,8 +23,9 @@ const elsewhere = (appSessionId: AppSessionId | null): appSessionId is AppSessio
   appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
 
 export function useNoticePlace(appSessionId: AppSessionId | null, artifactMachine: MachineRef | null = null): NoticePlace {
+  const place = usePlace(appSessionId); // RW9 F1: a chat set to another machine reads its files there before it starts
   const machine = useMachines((s) =>
-    elsewhere(appSessionId) ? machineName(s.machines, machineOf(appSessionId), ipc.localMachine) : artifactMachine !== null && artifactMachine !== ipc.localMachine ? machineName(s.machines, artifactMachine, ipc.localMachine) : null,
+    place.at !== 'session' ? place.name : elsewhere(appSessionId) ? machineName(s.machines, machineOf(appSessionId), ipc.localMachine) : artifactMachine !== null && artifactMachine !== ipc.localMachine ? machineName(s.machines, artifactMachine, ipc.localMachine) : null,
   );
   const mine = useSessions((s) => (appSessionId === null ? null : (s.listed.get(appSessionId)?.mine ?? null)));
   const held = useHeldRecord(appSessionId) !== null;

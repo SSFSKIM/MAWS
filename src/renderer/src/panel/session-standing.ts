@@ -12,6 +12,8 @@ import { useMachineMark, type MachineMark } from '../app/machine-mark';
 import { useTerminalStanding } from '../lane-a/terminal-records';
 import type { TerminalStanding } from '@shared/ipc/schema/remote';
 import { ipc } from '../ipc/client';
+import { usePlace } from '../ipc/place';
+import { BEFORE_CHAT } from '../sessions/folder-words';
 import { useSessions } from '../stores/sessions';
 import { SUMMARY_COPY } from './copy';
 import type { StandingState } from '../ui/standing';
@@ -76,8 +78,11 @@ export function sessionStanding(facts: SessionStandingFacts, words: StandingWord
 
 /** The same, followed in a render, for the session a tab or a card shows. */
 export function useSessionStanding(session: AppSessionId | null, record: SessionRecord | null, words: StandingWords): StandingState | null {
+  const place = usePlace(session);
   const mark = useMachineMark(session !== null && isAddress(session) ? session : addressOf(ipc.localMachine, 'none')); // no session, or a bare id of this Mac's: this Mac's mark
   const terminal = useRecordOwed(session);
   const unstarted = useSessions((s) => session !== null && s.unstarted.has(session));
+  // RW9 F1: a chat set to another machine has no session for the tool to ask yet. Files alone works in the folder opened there
+  if (place.at !== 'session') return { kind: 'not-offered', title: BEFORE_CHAT.tool(words.subject, place.name), why: BEFORE_CHAT.toolDetail };
   return sessionStanding({ session, record, mark, terminal, unstarted }, words);
 }

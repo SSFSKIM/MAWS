@@ -49,7 +49,7 @@
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1540,6 +1540,200 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       expect(await recordOnB(app), 'it runs in B’s home, in no project').toMatchObject({ directory: bHome, projectId: null });
       await underB(address, 'its row under B’s machine row, where another machine’s sessions in no project sit');
       console.log(`[e2e:remote] machine first: ${folderAddress} in ${folder}, ${address} in B's home, both under B's machine row`);
+    });
+  } finally {
+    await a?.cleanup();
+    await scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder of B's in a New chat tab that has no
+// session yet. Files shows it over the link; another folder in its place is refused, before and after B restarts, though
+// its bytes and remote are the same; B restarted under the same folder asks nothing; and Send adds the folder on B, saying
+// so first. `[rw9-f1]` lines: the first tree and file against the same of a session in the same folder on B.
+const OF_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d1';
+const OF_FOLDER = 'studio-repo';
+const OF_BRIEF = 'Start in the folder I looked at.';
+const OF_REPLY = 'Started in the folder on B.';
+const OF_FILE = 'notes.txt';
+const OF_TEXT = 'Read on A before any chat.';
+
+test('a folder first: Files shows a folder on B before a chat starts there, tells another folder in its place from it, and Send adds it on B', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-of-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-of-'));
+  const journals = join(root, 'journals');
+  const bHome = join(root, 'b-home');
+  const folder = join(bHome, OF_FOLDER);
+  mkdirSync(journals);
+  // The same folder each time: the same bytes, commit and remote (the dates are fixed), so nothing but the folder differs.
+  const makeFolder = (at: string) => {
+    mkdirSync(join(at, 'src'), { recursive: true });
+    writeFileSync(join(at, OF_FILE), `${OF_TEXT}\n`);
+    writeFileSync(join(at, 'src', 'main.ts'), 'export const here = true;\n');
+    writeFileSync(join(at, 'dot.png'), Buffer.from(PNG, 'base64'));
+    git(at, 'init', '-q', '-b', 'main');
+    git(at, 'remote', 'add', 'origin', 'https://example.invalid/studio.git');
+    git(at, 'add', '.');
+    git(at, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--date', '2026-12-30T00:00:00Z', '-m', 'first');
+  };
+  makeFolder(folder);
+  let past = 0;
+  const replaceFolder = () => {
+    renameSync(folder, join(root, `was-${past++}`)); // kept, so its inode is not given to the next
+    makeFolder(folder);
+  };
+  let scene: RemoteScene | null = null;
+  let a: MawsLaunch | null = null;
+  try {
+    const journal = new SideJournal(OF_SESSION, folder, [{ label: 'Login', value: B_LOGIN }, { label: 'Organization', value: B_ORGANIZATION }]);
+    journal.turn(OF_REPLY);
+    scene = await startRemoteScene({
+      scratch: join(root, 'scene'),
+      aUserData,
+      b: {
+        root: '/tmp', // as machine first's
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(journals, 'b-of'), HOME: bHome, DISABLE_AUTOUPDATER: '1' },
+        prepare: ({ claudeConfigDir }) => {
+          writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [folder]: { hasTrustDialogAccepted: true } } }));
+          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        },
+      },
+    });
+    const { b } = scene;
+    a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+    keepMainLines(a);
+    const { page } = a;
+    const files = surface(page, 'files');
+    const said = async () => `Files: ${(await files.innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 1_000)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((line) => /folder|bind|refus|endpoint|session\.projects/i.test(line)).slice(-30).join('\n')}`;
+    const linkUp = () => expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B is up\n${mainSaid(page)}` }).toBe('up');
+    await linkUp();
+    const treeRow = (name: string) => files.locator(`[role="treeitem"][data-kind][data-path="${name === '' ? folder : join(folder, name)}"]`);
+    const listed = async (what: string) => {
+      await quoting(expect(treeRow(''), what).toBeVisible({ timeout: 60_000 }), said);
+      await expect(async () => {
+        if ((await treeRow('').getAttribute('aria-expanded')) !== 'true') await treeRow('').click();
+        await expect(treeRow(OF_FILE)).toBeVisible({ timeout: 2_000 });
+      }, what).toPass({ timeout: 30_000 });
+    };
+    const shown = async (from: number, wait: Promise<unknown>) => (await wait, Date.now() - from);
+    const projectsOnB = async () => (await b.request<{ projects: { directory: string }[] }>('session.projects.list')).projects.map((p) => p.directory);
+    const took: Record<string, number> = {};
+    const shots = join(REPO_ROOT, 'test-results', 'rw9-f1');
+    mkdirSync(shots, { recursive: true });
+
+    await test.step('Open folder… on B: the folder is in the chat, Files shows its tree, and a file opens beside the chat, read-only', async () => {
+      await newChatInNoProject(page);
+      await chooseMachine(page, B_NAME);
+      await openSurface(page, 'Files');
+      await expect(files.getByText('No folder yet'), 'Files says there is no folder yet').toBeVisible({ timeout: 30_000 });
+      await projectChip(page, null).click();
+      await placeItem(page, 'Open folder').click();
+      const sheet = page.getByRole('dialog', { name: `Open a folder on ${B_NAME}` });
+      await quoting(expect(sheet).toBeVisible({ timeout: 30_000 }), said);
+      await sheet.getByRole('list', { name: `Folders on ${B_NAME}` }).getByRole('button', { name: OF_FOLDER, exact: true }).click();
+      await expect(sheet.getByText(`~/${OF_FOLDER}`, { exact: true })).toBeVisible();
+      const from = Date.now();
+      await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+      took.folderTree = await shown(from, listed('B’s folder in Files, no chat started'));
+      await expect(projectChip(page, OF_FOLDER), 'the chip names the folder').toBeVisible({ timeout: 30_000 });
+      const read = Date.now();
+      await treeRow(OF_FILE).click();
+      const viewer = page.locator(`[data-file-viewer][data-path="${join(folder, OF_FILE)}"]`);
+      took.folderFile = await shown(read, quoting(expect(viewer.getByText(OF_TEXT)).toBeVisible({ timeout: 30_000 }), said));
+      await expect(viewer, 'nothing can be saved there yet').not.toHaveAttribute('data-editable', 'true');
+      expect(await projectsOnB(), 'opening registered nothing on B').not.toContain(folder);
+      for (const theme of ['dark', 'light'] as const) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(shots, `folder-before-chat-${theme}.png`) });
+      }
+    });
+
+    await test.step('a picture opens', async () => {
+      await treeRow('dot.png').click();
+      const picture = page.locator(`[data-file-viewer][data-path="${join(folder, 'dot.png')}"] img`).first();
+      await quoting(expect(picture).toBeVisible({ timeout: 30_000 }), said);
+      expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth), 'drawn from B’s bytes').toBe(1);
+      await treeRow(OF_FILE).click();
+    });
+
+    await test.step('a file written on B shows with no click', async () => {
+      writeFileSync(join(folder, 'added.txt'), 'new\n');
+      await quoting(expect(treeRow('added.txt')).toBeVisible({ timeout: 30_000 }), said);
+    });
+
+    const another = files.getByText('Another folder is here now').first();
+    const openThis = async () => {
+      await files.getByRole('button', { name: 'Open this one', exact: true }).first().click();
+      await listed('the folder there now, once the person opens it');
+    };
+    await test.step('another folder of the same bytes and remote in its place, while B runs: said, and opened by one press', async () => {
+      replaceFolder();
+      await quoting(expect(another).toBeVisible({ timeout: 60_000 }), said);
+      await page.screenshot({ path: join(shots, 'another-folder-light.png') });
+      await openThis();
+    });
+
+    await test.step('B restarted under the same folder: the tree again, and no question', async () => {
+      await b.restart();
+      await linkUp();
+      writeFileSync(join(folder, 'after-restart.txt'), 'new\n');
+      await quoting(expect(treeRow('after-restart.txt'), 'the tree is B’s of now').toBeVisible({ timeout: 60_000 }), said);
+      await expect(another).toHaveCount(0);
+    });
+
+    await test.step('another folder in its place while B was down: said once B is back, and opened by one press', async () => {
+      await b.restart({ between: replaceFolder });
+      await linkUp();
+      await quoting(expect(another).toBeVisible({ timeout: 60_000 }), said);
+      await openThis();
+    });
+
+    await test.step('Send says it adds the folder on B, and then starts the chat in it', async () => {
+      await composerOf(page).click();
+      await page.keyboard.type(OF_BRIEF);
+      await page.keyboard.press('Enter');
+      const sheet = page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` });
+      await quoting(expect(sheet).toBeVisible({ timeout: 60_000 }), async () => `${await paneSaid(page)}\n${await said()}`);
+      await expect(sheet).toContainText(folder);
+      await expect(sheet).toContainText(`adds the folder as a project on ${B_NAME}`);
+      await page.screenshot({ path: join(shots, 'start-in-this-folder-light.png') });
+      expect(await projectsOnB(), 'nothing registered before the answer').not.toContain(folder);
+      await sheet.getByRole('button', { name: 'Add and start', exact: true }).click();
+      type Live = { appSessionId: string; engineSessionId: string | null };
+      let app = '';
+      await quoting(expect.poll(async () => (app = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === OF_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), async () => `${await paneSaid(page)}\n${await said()}`);
+      await scene!.sminos.list({ engine: OF_SESSION, app, owners: [scene!.member], project: 'e2e-remote-of', title: 'B’s session in the folder', cwd: folder });
+      expect(bareOf(await movedTo(page, b.ref, null, said))).toBe(app);
+      await expect(chatText(page, OF_REPLY).first()).toBeVisible({ timeout: 60_000 });
+      expect((await b.request<{ directory: string } | null>('session.get', { appSessionId: app }))?.directory).toBe(folder);
+
+      // the session's own Files, on the same folder and link
+      const from = Date.now();
+      await openSurface(page, 'Files');
+      took.sessionTree = await shown(from, listed('the session’s tree'));
+
+      // the same reads by each name, the link and B warm: medians of 25, each kind in turn
+      const opened = await invoke<{ status: string; binding: string }>(page, 'folder.open', { path: folder }, b.ref);
+      expect(opened.status).toBe('open');
+      const timed = async (name: string, input: unknown) => {
+        const begun = performance.now();
+        await invoke(page, name, input, b.ref);
+        return performance.now() - begun;
+      };
+      const kinds: [string, string, unknown][] = [
+        ['folder.list', 'folder.list', { binding: opened.binding }],
+        ['files.list', 'files.list', { appSessionId: app, path: folder }],
+        ['folder.read', 'folder.read', { binding: opened.binding, path: join(folder, OF_FILE) }],
+        ['files.read', 'files.read', { appSessionId: app, path: join(folder, OF_FILE) }],
+      ];
+      const reads: Record<string, number[]> = {};
+      for (let i = 0; i < 25; i++) for (const [label, name, input] of kinds) (reads[label] ??= []).push(await timed(name, input));
+      const median = (all: number[]) => [...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!;
+      for (const [label, all] of Object.entries(reads)) took[label] = Number(median(all).toFixed(1));
+      console.log(`[rw9-f1] ms: ${JSON.stringify(took)}`);
     });
   } finally {
     await a?.cleanup();

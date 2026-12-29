@@ -67,7 +67,7 @@ import { useMediaZoom, ZoomControls, type MediaZoom } from './MediaZoom';
 import { classifyFailure, type NoticeCause } from './notice'; // UX wave U6b-4b
 import { useNoticePlace } from './notice-place'; // UX wave U6b-4b
 import { useTabOnScreen } from './place';
-import { elsewhereWords, readOnlyReason, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
+import { beforeChatWords, elsewhereWords, readOnlyReason, useActRefusal, useViewer, type ArtifactRead, type ReadOnlyReason, type ViewerEntry } from './viewer-store';
 import { OpenInButton } from '../../../open-in/OpenInMenu'; // UX wave U6b-4a
 import { shownLine } from './shown-line'; // UX wave U6b-4a
 import { Tip } from '../../../ui/tip';
@@ -135,14 +135,14 @@ function outsideOf(entry: ViewerEntry | null): string | null {
 // person save there, with the window's helper's sentence and no Open File…
 // UX wave U6b-4c (Q2): and `linked`, a file opened through a link in a Markdown file that is itself read-only for the
 // session, with Open File… as for `result` and `added`
-type LabelledReason = 'maws' | 'elsewhere' | 'added' | 'result' | 'linked' | 'outside';
+type LabelledReason = 'before-chat' | 'maws' | 'elsewhere' | 'added' | 'result' | 'linked' | 'outside';
 const labelled = (reason: ReadOnlyReason | null): reason is LabelledReason =>
-  reason === 'maws' || reason === 'elsewhere' || reason === 'added' || reason === 'result' || reason === 'linked' || reason === 'outside';
+  reason === 'before-chat' || reason === 'maws' || reason === 'elsewhere' || reason === 'added' || reason === 'result' || reason === 'linked' || reason === 'outside';
 
 // The word cut (N16 to N20): the panel's sentence and the button's description, without "Read-only: ", which the button
 // says, nor the Open File… step its button under the sentence says; another machine's is the standing's sentence.
 const panelWords = (reason: LabelledReason, entry: ViewerEntry, standing: Parameters<typeof elsewhereWords>[1]): string =>
-  reason === 'elsewhere' ? elsewhereWords(entry, standing)! : EDITOR_COPY.readOnlyPanel[reason];
+  reason === 'before-chat' ? beforeChatWords(entry) : reason === 'elsewhere' ? elsewhereWords(entry, standing)! : EDITOR_COPY.readOnlyPanel[reason];
 
 // UX wave U6e (§D, K2, K5, K8, K10, K11, K13): "Read-only", in the normal text colour, a button whose accessible
 // description is the reason's sentence; a press (Enter or Space with the keyboard on it) opens the panel under it with the
@@ -208,6 +208,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
   // UX wave U6f (§E): a session that takes the remote route, and its machine's standing as it moves (W1, R9)
   const remote = useTakesRemoteRoute(tab.appSessionId ?? ('' as AppSessionId));
   const standing = useRemoteStanding(tab.appSessionId ?? ('' as AppSessionId));
+  const refused = useActRefusal({ appSessionId: tab.appSessionId, tabId: tab.id }); // RW9 F1
   if (tab.appSessionId === null) return <HomeFile tab={tab} start={start} end={end} host={host} inView={inView} />;
   const { appSessionId } = tab;
   const lead = (entry: ViewerEntry | null) => {
@@ -238,7 +239,7 @@ export function FileViewer({ tab, start, end, host, inView = true, agent = false
       controls={(entry) => (
         <>
           {/* UX wave U6b-4a: Open in, the file at the line shown */}
-          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} />
+          <OpenInButton appSessionId={appSessionId} path={tab.path} line={() => shownLine(tab.id)} outside={entry.named} refused={refused} />
           {entry.status === 'ready' && showsCode(entry) && !entry.removed && entry.theirs?.view !== 'merge' ? <AddSourceToChat tabId={entry.tabId} session={appSessionId} /> : null}
           {entry.status === 'ready' && entry.complete && entry.encoding === 'utf8' && !entry.removed && entry.theirs?.view !== 'merge' &&
             (entry.kind === 'code' || entry.kind === 'markdown' || hasSource(entry)) && <CopyFileContents entry={entry} />}
@@ -646,6 +647,7 @@ function Notices({ entry }: { entry: ViewerEntry }) {
 }
 
 function Controls({ entry, wrap, zoom }: { entry: ViewerEntry; wrap: boolean; zoom: MediaZoom }) {
+  const refused = useActRefusal(entry); // RW9 F1
   if (entry.status !== 'ready') return null;
   const { tabId } = entry;
   const more = entry.kind === 'head' && entry.loaded < Math.min(CODE_CAP, entry.bytes);
@@ -657,7 +659,7 @@ function Controls({ entry, wrap, zoom }: { entry: ViewerEntry; wrap: boolean; zo
           {VIEWER_COPY.loadMore}
         </button>
       ) : null}
-      {(entry.kind === 'head' || barOpens(entry)) && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} /> : null}
+      {(entry.kind === 'head' || barOpens(entry)) && opensExternally(entry.path) && entry.appSessionId !== null ? <OpenExternally appSessionId={entry.appSessionId} path={entry.path} agent={entry.agent} refused={refused} /> : null}
       {hasSource(entry) ? (
         <button type="button" className={toggle} aria-pressed={entry.sourceView} onClick={() => useViewer.getState().toggleSource(tabId)}>
           {entry.sourceView ? VIEWER_COPY.rendered : VIEWER_COPY.source}

@@ -150,16 +150,23 @@ export class MachineSetup {
    * it, reading nothing it didn't), when that is in or at a protected folder, is kept as opened.
    */
   async listed(member: string, input: unknown): Promise<void> {
-    if (typeof input !== 'object' || input === null || (input as { open?: unknown }).open !== true) return;
+    (await this.opening(input))?.(member);
+  }
+
+  /** RW9 F1: the same found out first and kept in the step the caller chooses; null: nothing to keep. */
+  async opening(input: unknown): Promise<((member: string) => void) | null> {
+    if (typeof input !== 'object' || input === null || (input as { open?: unknown }).open !== true) return null;
     const where = this.where();
     const path = (input as { path?: unknown }).path;
     const named = typeof path === 'string' ? expandHome(path, where.home) : null;
-    if (named === null) return;
+    if (named === null) return null;
     const resolved = await walk(named, where, { opened: () => false, open: true });
-    if (!resolved.ok || readableInside(resolved.real, where, () => false)) return; // in no protected folder: nothing to open
-    const kept = (this.#opened.get(member) ?? []).filter((listed) => listed !== resolved.real);
-    kept.push(resolved.real);
-    this.#opened.set(member, kept.slice(-FOLDERS_OPENED_MAX));
+    if (!resolved.ok || readableInside(resolved.real, where, () => false)) return null; // in no protected folder: nothing to open
+    return (member) => {
+      const kept = (this.#opened.get(member) ?? []).filter((listed) => listed !== resolved.real);
+      kept.push(resolved.real);
+      this.#opened.set(member, kept.slice(-FOLDERS_OPENED_MAX));
+    };
   }
 
   /** The protected folders `member` opened (real paths), sent with their setup's machine calls (P5 O7 M9's review). */

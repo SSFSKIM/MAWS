@@ -34,6 +34,7 @@ export function allowlistOf(view: Pick<SpineView, 'record' | 'intent'>): (appSes
     const intent = view.intent(appSessionId);
     const location = intent?.location ?? null;
     if (intent === null || intent === undefined || location === null) return null;
+    if (intent.elsewhere !== undefined) return null; // RW9 F1: it is to run on another machine, so it has no folder on this one
     if (awaitsChatFolder(location) && intent.additionalDirectories.length === 0) return null; // 2026-12-22: nor has a chat whose own folder Send makes, but for what was added to it
     const directory = location.kind === 'newWorktree' ? (intent.progress.worktree?.path ?? location.repoRoot) : location.path;
     return { directory, additionalDirectories: intent.additionalDirectories, worktree: null };

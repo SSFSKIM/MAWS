@@ -68,6 +68,7 @@ export async function reconcileWorktree(deps: RuleDeps, intent: SetupIntent, opt
 // project chosen has no location yet, which no start passes.
 export async function checkLocation(deps: RuleDeps, intent: SetupIntent, opts: { forStart: boolean }): Promise<RuleVerdict> {
   const location = intent.location;
+  if (opts.forStart && intent.elsewhere !== undefined) return invalid('elsewhere', `this chat starts on ${intent.elsewhere.name}`); // RW9 F1: never on this machine
   if (location === null) return invalid('location', CHOOSE_PROJECT_FIRST);
   const missing = (directory: string): RuleVerdict => (opts.forStart ? { ok: false, kind: 'missing_directory', directory } : invalid('location', `directory not found: ${directory}`));
   switch (location.kind) {

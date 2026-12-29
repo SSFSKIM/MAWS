@@ -7,6 +7,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineOf } from '@shared/machine/address';
 import { ipc } from '../../ipc/client';
+import { filesAt } from '../../ipc/place';
 import { heldRecord } from '../../lane-a/terminal-records';
 import { dataUrl, isInlineImage } from './viewer/kinds';
 
@@ -25,9 +26,10 @@ function wouldAsk(appSessionId: AppSessionId, path: string): boolean {
 /** The picture's `data:` source, or null where the session may not read the file, it is gone, no picture, or too large. */
 export async function readPicture(appSessionId: AppSessionId, path: string): Promise<string | null> {
   if (wouldAsk(appSessionId, path)) return null;
+  const files = filesAt(appSessionId);
   const named = machineOf(appSessionId) === ipc.localMachine ? { named: true as const } : {};
   const read = async (length: number) => {
-    const answer = await ipc.invoke('files.read', { appSessionId, path, offset: 0, length, ...named });
+    const answer = await files.read({ path, offset: 0, length, ...named });
     return answer.ok && isInlineImage(answer.value.mime, answer.value.bytes) ? answer.value : null;
   };
   const first = await read(FIRST);

@@ -14,8 +14,11 @@ import { project } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
-import { resetRemoteSpawn, spawnTargetOf } from './remote-spawn';
-import { SETUP_WORDS } from './remote-setup';
+import { folderStandingOf } from '../ipc/place';
+import { useNotices } from '../stores/notices';
+import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from './remote-spawn';
+import { BEFORE_CHAT, folderNotice } from './folder-words';
+import { isProjectThere, SETUP_WORDS } from './remote-setup';
 import { SessionDialogs } from './SessionDialogs';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -165,5 +168,91 @@ describe('setting a project up on another machine', () => {
     expect(spawnTargetOf(TAB, KEY)).toEqual({ ...target, trust: 'accepted' });
     expect(then).toHaveBeenCalledOnce();
     expect(fake.invoked('session.projects.addFolder')).toEqual([]); // registered already
+  });
+});
+
+// RW9 F1: a folder there for one chat, and what a start in it adds
+describe('a folder opened on another machine', () => {
+  const opened = { status: 'open', binding: 'f1.app', id: 'id-app', path: APP, name: 'app', repository: null, tools: true };
+  const folder = { path: APP, id: 'id-app', binding: 'f1.app' };
+  const openSheet = () =>
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: TAB, machine: OTHER_MACHINE, name: 'mini', key: null, home: HOME, first: HOME_PAGE, suggestions: [APP] } }));
+
+  it('is the chat’s, with what its machine stated of it, and nothing is registered or trusted', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': opened });
+    openSheet();
+    const sheet = screen.getByRole('dialog', { name: BEFORE_CHAT.openTitle('mini') });
+    fireEvent.click(within(sheet).getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(within(sheet).getByRole('button', { name: BEFORE_CHAT.open }));
+    await waitFor(() => expect(useDialogs.getState().open).toBeNull());
+    expect([fake.invoked('folder.open'), fake.machines('folder.open')]).toEqual([[{ path: APP }], [OTHER_MACHINE]]);
+    expect(spawnTargetOf(TAB, null)).toEqual({ machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder });
+    expect([fake.invoked('session.trust.check'), fake.invoked('session.projects.addFolder')]).toEqual([[], []]);
+  });
+
+  it('says why a folder isn’t opened, and stays', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': { status: 'refused', reason: 'outside-home' } });
+    openSheet();
+    fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+    expect((await screen.findByRole('alert')).textContent).toBe(folderNotice('outside-home', 'mini').title);
+    expect(spawnTargetOf(TAB, null)).toBeNull();
+  });
+
+  it('says at Send that the folder becomes a project others can see, and adds it on that answer alone', async () => {
+    install({ 'session.trust.check': trustOf(), 'session.projects.addFolder': registered(APP), 'folder.open': opened });
+    const then = vi.fn();
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then } }));
+    const sheet = screen.getByRole('dialog', { name: BEFORE_CHAT.start('mini') });
+    expect(sheet.textContent).toContain(BEFORE_CHAT.adds('mini'));
+    const accept = await within(sheet).findByRole('button', { name: SETUP_WORDS.trustAndStart });
+    expect(fake.invoked('session.projects.addFolder')).toEqual([]);
+    fireEvent.click(accept);
+    await waitFor(() => expect(then).toHaveBeenCalledOnce());
+    expect(fake.invoked('session.projects.addFolder')).toEqual([{ directory: APP }]);
+    expect(spawnTargetOf(TAB, null)).toEqual({ ...target, label: registered(APP).project.name, trust: 'accepted' });
+    expect(await isProjectThere(spawnTargetOf(TAB, null)!, fake.client)).toBe(true); // the Send that follows asks nothing more
+    expect(fake.invoked('session.projects.list')).toEqual([]);
+  });
+
+  it('starts nothing where the machine files the folder under another project', async () => {
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'session.projects.addFolder': registered('/srv/main'), 'folder.open': opened });
+    const then = vi.fn();
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then } }));
+    const add = await screen.findByRole('button', { name: BEFORE_CHAT.addAndStart });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    expect((await screen.findByRole('alert')).textContent).toBe(BEFORE_CHAT.filedElsewhere('mini', '/srv/main'));
+    expect(then).not.toHaveBeenCalled();
+    expect(spawnTargetOf(TAB, null)).toEqual(target);
+  });
+
+  it('adds nothing once another folder is there', async () => {
+    install({ 'session.trust.check': { ...trustOf(), trusted: true }, 'folder.open': { status: 'refused', reason: 'replaced' } });
+    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: APP, key: null, label: 'app', folder };
+    act(() => useRemoteSpawn.getState().choose(TAB, target));
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'add', tab: TAB, target, then: vi.fn() } }));
+    const add = await screen.findByRole('button', { name: BEFORE_CHAT.addAndStart });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    expect((await screen.findByRole('alert')).textContent).toBe(folderNotice('replaced', 'mini').title);
+    expect(fake.invoked('session.projects.addFolder')).toEqual([]);
+  });
+
+  it('says a folder has no tools as it is chosen', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': { ...opened, tools: false } });
+    openSheet();
+    fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+    const { title, detail } = folderNotice('out-of-reach', 'mini');
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContain(`${title}. ${detail}`));
+    expect(folderStandingOf(TAB)).toEqual({ at: 'refused', reason: 'out-of-reach' });
   });
 });

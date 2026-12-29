@@ -45,7 +45,7 @@ function fakeSpine(initial: SetupIntent) {
         const turn = chain.then(async () => {
           await tick(); // the intent's file is written
           if (starting) return refusal;
-          stored = { ...stored, ...input.patch };
+          stored = { ...stored, ...input.patch } as SetupIntent;
           return { ok: true, value: stored };
         });
         chain = turn;

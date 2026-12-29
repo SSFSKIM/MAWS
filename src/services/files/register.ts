@@ -22,6 +22,7 @@ import { UPLOAD_READS_UNAVAILABLE, UPLOADS_UNAVAILABLE } from './upload';
 export interface FilesHandlerDeps {
   bus: Pick<ServicesBus, 'register'>; // P5 O3-C: where files.* are answered
   emit(payload: FilesChanged): void;
+  emitFolder?: FilesServiceOptions['emitFolder']; // RW9 F1: folder.changed
   port: Pick<ClientPort, 'openExternal' | 'reveal'>; // the client port (OX4): files.openExternal, E1's files.reveal
   env?: NodeJS.ProcessEnv;
   admitted?: (appSessionId: AppSessionId, real: string) => Promise<boolean>; // E2: the deliverable reader's admission (Design §3)

@@ -16,6 +16,9 @@ import { LIST_MS } from '@shared/files/timing';
 import { count } from '@shared/perf/load-probe'; // perf-under-load M0
 import type { AppSessionId } from '@shared/graph/ids';
 import type { FilesChanged } from '@shared/ipc/schema/files';
+import type { FolderChanged } from '@shared/ipc/schema/folder';
+
+type Change = Omit<FilesChanged, 'appSessionId'>;
 
 export interface Identity {
   dev: bigint;
@@ -23,15 +26,19 @@ export interface Identity {
 }
 export const sameIdentity = (a: Identity, b: Identity) => a.dev === b.dev && a.ino === b.ino;
 
-// A holder of a watch: the requesting client (`ClientRef.id`), the session it asked for, and the path it named.
+// A holder of a watch: the requesting client (`ClientRef.id`), what it asked for (a session, or RW9 F1 a folder no
+// session is in, by its id), and the path it named.
 export interface Holder {
   owner: string;
-  appSessionId: AppSessionId;
+  of: { session: AppSessionId } | { folder: string };
   path: string;
+  /** RW9 F1, a folder's: whether it is still that folder, and its files still given. */
+  stands?: () => Promise<boolean>;
 }
 
 export interface WatchTableOptions {
   emit(payload: FilesChanged): void;
+  emitFolder(payload: FolderChanged): void;
   beforeBatch(real: string): Promise<void>; // the `before-batch` boundary point
   debounceMs?: number;
   maxWaitMs?: number;
@@ -71,7 +78,8 @@ export interface Installation {
   close(): void;
 }
 
-const holderKey = ({ owner, appSessionId, path }: Holder) => `${owner}\u0000${appSessionId}\u0000${path}`;
+const nameOf = (of: Holder['of']): string => ('session' in of ? `s ${of.session}` : `f ${of.folder}`);
+const holderKey = ({ owner, of, path }: Holder) => `${owner}\u0000${nameOf(of)}\u0000${path}`;
 
 export class WatchTable {
   private readonly entries = new Map<string, Entry>();
@@ -242,7 +250,27 @@ export class WatchTable {
     }
     const changes = (await Promise.all(names.map((name) => this.classify(entry, name)))).flat();
     if (entry.closed) return;
-    for (const change of changes) for (const appSessionId of sessionsOf(entry)) this.options.emit({ appSessionId, ...change });
+    await this.dropMoved(entry);
+    if (entry.closed) return;
+    for (const change of changes) this.tell(entry, change);
+  }
+
+  // RW9 F1: the watched directory is the one it was, and may stand in another folder by now, or in one whose files aren't
+  // given any more: a folder's holder hears of nothing in it before that folder is found to stand. A session's, and
+  // another folder's, on the same watch go on.
+  private async dropMoved(entry: Entry): Promise<void> {
+    const asked = [...entry.holders.values()].filter((held) => held.stands !== undefined);
+    const stood = await Promise.all(asked.map((held) => held.stands!().catch(() => false)));
+    if (entry.closed) return;
+    const gone = new Set<string>();
+    for (const [key, held] of entry.holders) {
+      const at = asked.indexOf(held);
+      if (at === -1 || stood[at]) continue;
+      entry.holders.delete(key);
+      if ('folder' in held.of) gone.add(held.of.folder);
+    }
+    if (entry.holders.size === 0) this.close(entry);
+    for (const id of gone) this.options.emitFolder({ id, path: entry.real, kind: 'invalidated' });
   }
 
   // Classified by the full path the name gives under the directory: present, it is that child created or changed;
@@ -250,7 +278,7 @@ export class WatchTable {
   // (measured: a watch installed just after a write replays `change <basename>`), so an absent child bearing that name
   // may be either; both are reported, the child removed and the directory changed, so neither reading is lost.
   // What it lstat'ed is what the listing compares that name against from now on.
-  private async classify(entry: Entry, name: string): Promise<Omit<FilesChanged, 'appSessionId'>[]> {
+  private async classify(entry: Entry, name: string): Promise<Change[]> {
     const real = entry.real;
     if (name === '') return [{ path: real, kind: 'changed' }];
     const path = join(real, name);
@@ -266,9 +294,16 @@ export class WatchTable {
 
   private invalidate(entry: Entry): void {
     if (entry.closed) return;
-    const sessions = sessionsOf(entry);
     this.close(entry);
-    for (const appSessionId of sessions) this.options.emit({ appSessionId, path: entry.real, kind: 'invalidated' });
+    this.tell(entry, { path: entry.real, kind: 'invalidated' });
+  }
+
+  // Once per session and per folder that holds the watch, however many windows or paths hold it for it.
+  private tell(entry: Entry, change: Change): void {
+    for (const of of new Map([...entry.holders.values()].map((held) => [nameOf(held.of), held.of])).values()) {
+      if ('session' in of) this.options.emit({ appSessionId: of.session, ...change });
+      else this.options.emitFolder({ id: of.folder, ...change });
+    }
   }
 
   private close(entry: Entry): void {
@@ -312,9 +347,4 @@ async function listingOf(real: string, identity: Identity): Promise<Map<string, 
     slice.forEach((name, i) => stamps[i] !== null && listed.set(name, stamps[i]));
   }
   return listed;
-}
-
-// Events go once per holder session, however many windows or paths hold the watch for it.
-function sessionsOf(entry: Entry): AppSessionId[] {
-  return [...new Set([...entry.holders.values()].map((held) => held.appSessionId))];
 }

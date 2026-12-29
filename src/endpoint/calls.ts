@@ -176,7 +176,7 @@ export type CallsContext = {
   /** P5 O7 M8: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists). */
   engineHostLists(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
-  setup?: Pick<MachineSetup, 'listed'>;
+  setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
   cursors: Pick<ChannelCursors, 'seal' | 'open'>;
   /** P5 O8 M6a: a member's own reading of a session changed (their `session.reader.update`), for their other devices. */
@@ -499,6 +499,7 @@ export class Calls {
     else if ((row?.executor === 'engine-host' || row?.executor === 'machine') && row.target === 'artifact' && SESSION_NAMING.has(m.name)) run = this.#sessionSafe(dispatch, row.executor, channel.member, m);
     else if (m.name === 'fs.unfollow' && row?.executor === 'engine-host' && !this.ctx.engineHostLists(FOLLOW_OWNERS_CAPABILITY)) run = Promise.resolve(this.#unownedUnfollow());
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
+    else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
@@ -723,6 +724,32 @@ export class Calls {
     const result = await this.#forward(dispatch, 'machine', m);
     if (result.ok) await this.ctx.setup?.listed(member, m.input);
     return result;
+  }
+
+  /**
+   * RW9 F1: a call on a folder no session is in, handed to the services with who asks. It goes, and its answer goes back,
+   * only while the decision stands: an owner who stopped being one meanwhile hears that and nothing of the folder. A watch
+   * made under a decision that moved is let go before the call is decided again.
+   */
+  async #folder(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, decision: Granted): Promise<Result | Step> {
+    const by = decision.folder;
+    if (by === undefined) return { ok: false, code: 'unavailable' };
+    const ask = (command: string) => this.#forward(dispatch, 'machine', { ...m, name: 'folder.asked', input: { command, input: m.input, by } });
+    const moved = () => decision.stands?.() === false;
+    if (m.name === 'folder.unwatch') return ask(m.name);
+    if (moved()) throw new DecisionMoved();
+    const result = await ask(m.name);
+    if (moved()) {
+      if (result.ok && m.name === 'folder.watch') await ask('folder.unwatch');
+      throw new DecisionMoved();
+    }
+    if (!result.ok || m.name !== 'folder.open' || !isObject(result.output) || result.output.status !== 'open') return result;
+    const keep = (await this.ctx.setup?.opening(m.input)) ?? null;
+    return () => {
+      if (moved()) throw new DecisionMoved(); // while the protected folder was looked up
+      keep?.(member);
+      return result;
+    };
   }
 
   /** P5 O7 M9: a remote trust read, on the directory the setup policy checked (`machine.setupTrust`, guarded again there). */
