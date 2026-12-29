@@ -287,8 +287,13 @@ function SidebarBody() {
   // ---- the projects ----
   const seen = useMemo(() => seenActivity(listedSessions, turnsSeen), [listedSessions, turnsSeen]);
   // A session of no project in a folder MAWS lists nothing of is in the Attention view alone, so this Mac's own row stands
-  // for the chats, and only while there is one
-  const chats = useMemo(() => inProjects && [...places.values()].some((listing) => listing.inProject && listing.group === CHATS), [inProjects, places]);
+  // for the chats, and only while there is one. One not started yet counts: a folder on another machine that is no
+  // project of it has no other row here. Until this Mac has answered, any draft is filed there for want of its project
+  const localLoaded = useMachines((s) => s.loaded.has(local));
+  const chats = useMemo(
+    () => inProjects && ([...places.values()].some((listing) => listing.inProject && listing.group === CHATS) || (localLoaded && drafts.some((draft) => draft.group === CHATS))),
+    [inProjects, places, localLoaded, drafts],
+  );
   // Every project with a row of its own, the ones nobody added included, so a session is found and filed under the same
   // project here as in the map of places
   const ranked = useMemo(
