@@ -279,6 +279,12 @@ export function createKept(deps: KeptDeps): Kept {
         if (kept) attending();
         return kept;
       },
+      async drop(which) {
+        const before = store.there().length;
+        const dropped = await store.drop(which);
+        if (store.there().length !== before) changes.tell(); // a message may wait by the copy that went (`left`)
+        return dropped;
+      },
     },
     under(machine, session) {
       const bound = boundTo(binding, machine);

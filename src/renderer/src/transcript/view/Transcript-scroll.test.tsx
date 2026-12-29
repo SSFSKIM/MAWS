@@ -90,9 +90,10 @@ async function scene(ios = false, observedMeasurements = ios) {
     extendDOMEnd: (pixels: number) => { overflow = pixels; },
     rowsReachDOMEnd: () => { rowsReach = true; },
     roundDOMEnd: (pixels: number) => { endShortfall = pixels; },
-    lineAbove: (height: number) => act(() => { // a line in the pane above the list, which moves its top
+    lineAbove: (height: number, before = () => {}) => act(() => { // a line in the pane above the list, which moves its top
       scroller.parentElement!.setAttribute('data-pane-top', '');
       vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, height, 390, 200));
+      before();
       for (const { targets, callback, observer } of observers) if (targets.has(scroller)) callback([resizeEntry(scroller, 200)], observer);
     }),
     reportContentSize: () => act(() => {
@@ -692,7 +693,7 @@ describe('a line above the list', () => {
     const near = s.scroller.scrollTop;
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(231);
     s.roundDOMEnd(31); // the pane is taller by the line, and the browser clamps the offset
-    s.lineAbove(-31);
+    s.lineAbove(-31, () => s.redraw(s.rows)); // and its rows come in the same commit, which reads the offset first
     act(() => { fireEvent.scroll(s.scroller); });
     expect(s.scroller.scrollTop).toBe(near - 31);
     expect(s.handle.current!.following).toBe(false);
@@ -895,6 +896,24 @@ describe('the rows a list mounts as it opens', () => {
     expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(31 - 51);
   });
 
+  it('one whose row comes later is where it was on screen too, though the line went meanwhile, and leaves so once', () => {
+    layout();
+    const leave = vi.fn();
+    let above = 31;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: this.hasAttribute('data-transcript-scroller') ? above : 0 } as DOMRect;
+    });
+    const { container } = render(<div data-pane-top="" />);
+    const list = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} estimate={() => ROW} onLeave={leave} takeCarried={() => ({ following: false, anchor: 'row-100', within: 51, above: 31 })} />;
+    const view = render(list(rows.slice(150)), { container: container.firstElementChild as HTMLElement });
+    above = 0;
+    view.rerender(list(rows.slice(120)));
+    view.rerender(list(rows));
+    expect(document.querySelector('[data-transcript-scroller]')!.scrollTop).toBe(100 * ROW + 20);
+    view.unmount();
+    expect(leave.mock.lastCall![0]).toMatchObject({ within: 20, above: 0 });
+  });
+
   // RW5: a session read anew draws its newest rows first, and the row the reader left is among what comes above them
   it('goes to a carried place once its row comes, unless the reader or a command moved first, and leaves with it while it waits', () => {
     layout();
@@ -907,7 +926,7 @@ describe('the rows a list mounts as it opens', () => {
     first.draw(rows.slice(120));
     expect(returning.mock.calls).toEqual([[true], [true]]);
     first.unmount();
-    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-100', within: 7 });
+    expect(leave.mock.lastCall![0]).toEqual({ following: false, anchor: 'row-100', within: 7, above: 0 });
     returning.mockClear();
     const second = open(newest, props);
     second.draw(rows);

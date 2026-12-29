@@ -44,7 +44,7 @@ describe('keepInPlace', () => {
     const s = scene();
     Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
     Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
-    keepInPlace(s.scroller, 500, { element: () => s.row, place: () => 20, frame: s.frame, scrollTo: s.scrollTo });
+    keepInPlace(s.scroller, 500, { element: () => s.row, place: 20, frame: s.frame, scrollTo: s.scrollTo });
     s.frames.shift()!(); // the row stands at 300, 280 under its place
     expect(s.scrolls).toEqual([1180]);
     expect(s.row.getBoundingClientRect().top).toBe(20);
@@ -56,14 +56,14 @@ describe('keepInPlace', () => {
     expect(s.scrolls).toEqual([1180, 4800]);
   });
 
-  it('keeps it at the place as it is by then: a line above the list came', () => {
+  it.each([['a jump’s', { place: 300 }], ['a clicked turn’s', {}]])('keeps %s row where it was on screen as a line above the list comes', (_whose, how) => {
     const s = scene();
     Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
     Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
-    let place = 300;
-    keepInPlace(s.scroller, 500, { element: () => s.row, place: () => place, frame: s.frame, scrollTo: s.scrollTo });
+    let above = 0;
+    keepInPlace(s.scroller, 500, { element: () => s.row, ...how, above: () => above, frame: s.frame, scrollTo: s.scrollTo });
     s.frames.shift()!();
-    place = 269;
+    above = 31;
     s.frames.shift()!();
     expect(s.scrolls).toEqual([931]);
   });

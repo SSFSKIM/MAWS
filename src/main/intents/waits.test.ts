@@ -284,7 +284,7 @@ describe('after a start with X away, over the copy of the conversation', () => {
   it.each<[string, (l: Awaited<ReturnType<typeof reopened>>) => void | Promise<void>]>([
     ['there is no copy', async ({ app }) => void (await app.kept.store.drop(() => true))],
     ['X has said since that it can’t tell', ({ app, machine }) => { machine.standing = null; app.says(); app.down(); }],
-    ['nobody knows yet who is signed in', ({ app }) => (app.account = 'unread')],
+    ['nobody knows yet who is signed in', ({ app }) => void (app.account = 'unread')],
   ])('is not offered where %s', async (_what, so) => {
     const l = await reopened();
     await so(l);
@@ -292,6 +292,16 @@ describe('after a start with X away, over the copy of the conversation', () => {
     await pass();
     expect(l.app.said.get(id)).toMatchObject({ stands: 'not-sent', waitable: false });
     expect(await l.app.wait(id)).toBe(false);
+  });
+
+  it('is offered no more once the copy made room for others', async () => {
+    const { app } = await reopened();
+    const id = app.press('hello', null);
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ waitable: true });
+    await app.kept.store.drop(({ kind }) => kind === 'copy');
+    await pass();
+    expect(app.said.get(id)).toMatchObject({ waitable: false });
   });
 
   it('nor to another person, whose start deletes the copy', async () => {

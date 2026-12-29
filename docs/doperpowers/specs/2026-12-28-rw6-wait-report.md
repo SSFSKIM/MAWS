@@ -138,7 +138,7 @@ A surface with no box has Dismiss for Edit, as before.
 - A right withdrawn in the last moment, on the way from X's endpoint to its engine host, is not seen. That is milliseconds, and never more than the 3 s for which the endpoint's look counts.
 - X's clock may be up to a minute off this Mac's (beyond that X refuses every act), so the 24 h end up to a minute early or late.
 - A crash of X's engine host just after it wrote the message: this Mac says that nobody knows, though the row may be there to see.
-- After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then. Messages that wait already are not affected.
+- After a restart of the app with X away, the standing isn't known until X was seen once, so a new message has no button until then, unless this Mac kept a copy of the conversation (above). Messages that wait already are not affected.
 - A session that is in no list any more has no row to carry the mark, so nothing says that its message came back until the session is opened.
 
 ### A machine on an older MAWS
