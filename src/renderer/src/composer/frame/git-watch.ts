@@ -13,6 +13,7 @@
 // is wanted is given back, unless it is of the wanted folder and none is installed: it holds the root until the wanted
 // one answers. A change of folder, or the unmount, gives the installed watch back. A session on another machine is
 // watched as shown, once: the flag never crosses a machine link (src/main/lane-b/remote-checkout.ts).
+// RW8: a watch another machine could not take is asked again after a pause, as the summary's is (stores/git.ts).
 import { useEffect, useRef, useState } from 'react';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -22,6 +23,7 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { pathTarget } from '../../ipc/machine';
+import { awayPause } from '../../stores/git';
 import { sameValue } from '../../stores/same';
 
 export type GitWatch = { status: GitStatus; error: null } | { status: null; error: string };
@@ -78,7 +80,9 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
     }
     wanted.current = mine;
     if (mine === null) return;
-    void client.invoke('git.watch', { directory: mine.directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
+    let refusals = 0;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => void client.invoke('git.watch', { directory: mine.directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
       const latest = wanted.current;
       const kept = installed.current;
       if (result.ok) {
@@ -91,8 +95,11 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
       }
       // M19 (finding 7): a refusal or a timeout holds nothing to give back
       if (latest !== mine || kept?.folder === mine.folder) return;
+      if (machine !== client.localMachine && result.error.code === 'host_unavailable') next = setTimeout(ask, awayPause((refusals += 1)));
       answered({ machine, directory: mine.directory }, { status: null, error: result.error.message });
     });
+    ask();
+    return () => clearTimeout(next);
   }, [machine, appSessionId, directory, client, shown]);
   useEffect(
     () => () => {
