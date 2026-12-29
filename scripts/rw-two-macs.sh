@@ -4,10 +4,10 @@
 # sessions' host.
 #
 #   scripts/rw-two-macs.sh [plan]                         says what it would do and checks what it needs; changes nothing
-#   scripts/rw-two-macs.sh run --approved-by-owner [--keys] [--simulated <small-report.json>] [--wait-hours <n>]
+#   scripts/rw-two-macs.sh run --approved-by-owner [--only <cells>] [--simulated <small-report.json>] [--wait-hours <n>]
 #   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
 #
-# --keys adds four cells to the twenty: a remote terminal's key alone and beside large transfers (RW7's report).
+# --only makes a short run of the cells a pattern names, four attempts each ('A/cold-long', a terminal session's opening).
 # A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results;
 # the mini's part of it is removed there only once it is here whole.
 # `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
@@ -304,11 +304,11 @@ finish() {
 }
 
 run() {
-  local approved='' simulated='' hours=16 keys=()
+  local approved='' simulated='' hours=16 only=''
   while (($#)); do
     case $1 in
       --approved-by-owner) approved=yes ;;
-      --keys) keys=(--keys) ;;
+      --only) only=$2; shift ;;
       --simulated) simulated=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2"); shift ;;
       --wait-hours) hours=$2; shift ;;
       *) echo "unknown: $1" >&2; exit 2 ;;
@@ -318,6 +318,8 @@ run() {
   [[ $approved == yes ]] || { echo "This starts programs on two Macs. It needs the owner's approval, given as --approved-by-owner." >&2; exit 2; }
   [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
+  [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
+  [[ -z $only ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
@@ -340,7 +342,7 @@ run() {
   mkdir "$root/far"
   for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
     printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
-      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
+      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
   done
 
   say "the terminal producer and a one-commit copy of the checkout"
@@ -374,7 +376,7 @@ cd "$1/tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat elect
 REMOTE
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
-  on_mini "$far_root" "$label" "$limit" ${keys[@]+"${keys[@]}"} <<'REMOTE'
+  on_mini "$far_root" "$label" "$limit" <<'REMOTE'
 set -eu
 root=$1 label=$2 limit=$3
 shift 3
@@ -456,7 +458,7 @@ REMOTE
   [[ $state != done* ]] || record results=copied # else its job may still be writing
   [[ -d $root/result/evidence ]] || { say "the mini made no attempt"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
   (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-    test/support/rw/two-macs-run.ts report "$root/result" ${keys[@]+"${keys[@]}"} ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
+    test/support/rw/two-macs-run.ts report "$root/result" ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
   [[ $state == 'done 0' ]] || exit 1
 }
 

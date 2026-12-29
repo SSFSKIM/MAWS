@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Attempt } from './evidence.ts';
-import { roster, smallRoster, type Cell } from './scenarios.ts';
+import { smallRoster, type Cell } from './scenarios.ts';
 import { smallSchedule } from './small.ts';
 
 /** What the two halves and the script agree on, written once by the script. */
@@ -15,6 +15,7 @@ export const runFile = z.strictObject({
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
+  only: z.string().min(1).optional(), // a short run: MOST attempts of each cell this names
   rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of every cell ('.') or MOST of the cells this names
 });
 export type RunFile = z.infer<typeof runFile>;
@@ -25,19 +26,12 @@ export const MOST = 4; // attempts of one cell, void ones included
  * earlier, Playwright is killed one earlier, and the rest is for clearing up. None starts with less left. */
 export const ATTEMPT_MINUTES = 8;
 
-const keyJourneys = ['A/terminal', 'A/terminal-bulk'];
-/** The small baseline's twenty cells; with `keys`, a remote terminal's key alone and beside RW7's large transfers. */
-export function pairCells(keys: boolean): Cell[] {
-  const paths = new Set(smallRoster.map((c) => c.path));
-  return [...smallRoster, ...(keys ? roster.filter((c) => keyJourneys.includes(c.scene.id) && paths.has(c.path)) : [])];
-}
+/** The small baseline's twenty cells, or those of them a short run names. */
+export const pairCells = (only = '.'): Cell[] => smallRoster.filter((c) => new RegExp(only).test(c.key));
 
 export type Work = { key: string; ordinal: number };
 /** Every cell once, in the simulated runs' own order, so drift in either Mac falls on all of them. */
-export const round = (ordinal: number, keys: boolean): Work[] => [
-  ...smallSchedule().filter((w) => w.ordinal === ordinal),
-  ...pairCells(keys).slice(smallRoster.length).map(({ key }) => ({ key, ordinal })),
-];
+export const round = (ordinal: number): Work[] => smallSchedule().filter((w) => w.ordinal === ordinal);
 
 export interface PairAttempt extends Work {
   started: boolean; // the action was made: with no attempt beside it, its outcome is unknown
@@ -53,8 +47,8 @@ export interface PairAttempt extends Work {
 }
 export const attemptFile = (dir: string, key: string, ordinal: number) => join(dir, key.replace(/[/:]/g, '-') + '-' + ordinal + '.json');
 
-export function readAttempts(dir: string, keys: boolean): PairAttempt[] {
-  return pairCells(keys).flatMap(({ key }) => Array.from({ length: MOST }, (_, i) => attemptFile(dir, key, i))
+export function readAttempts(dir: string): PairAttempt[] {
+  return pairCells().flatMap(({ key }) => Array.from({ length: MOST }, (_, i) => attemptFile(dir, key, i))
     .filter((file) => existsSync(file)).map((file) => JSON.parse(readFileSync(file, 'utf8')) as PairAttempt));
 }
 
@@ -107,8 +101,8 @@ export function noticed(a: PairAttempt): string[] {
 }
 
 /** The cells that need one attempt more: until two can be read and agree there is nothing to notice, or `MOST` are made. */
-export function owed(attempts: PairAttempt[], keys: boolean): Work[] {
-  return pairCells(keys).flatMap(({ key }) => {
+export function owed(attempts: PairAttempt[]): Work[] {
+  return pairCells().flatMap(({ key }) => {
     const made = attempts.filter((a) => a.key === key);
     if (made.length >= MOST) return [];
     const seen = made.filter((a) => !isVoid(a));
@@ -129,8 +123,8 @@ export const simulatedReport = z.looseObject({
     metrics: z.record(z.string(), z.looseObject({ p50: z.number() })) })),
 });
 
-export function report(attempts: PairAttempt[], keys: boolean, simulated?: z.infer<typeof simulatedReport>) {
-  const cells = pairCells(keys).map((cell) => {
+export function report(attempts: PairAttempt[], only?: string, simulated?: z.infer<typeof simulatedReport>) {
+  const cells = pairCells(only).map((cell) => {
     const made = attempts.filter((a) => a.key === cell.key);
     const seen = made.filter((a) => !isVoid(a));
     const good = seen.flatMap((a) => { const times = timesOf(a); return times && a.attempt ? [{ ...a.attempt, elapsed: times }] : []; });

@@ -21,7 +21,7 @@ RW4 to RW7 were each proved alone. Here they are played together, as a person wo
 | "Nothing needs you right now." while a machine hadn't said anything | Silence was drawn as an all-clear. The Attention view now names who hasn't reported | #1350 |
 | A message left waiting for an away Mac went by itself after a restart of this app, with nothing on screen to say so or stop it | Its line was drawn only above a composer, and there was none | #1352 |
 | A session opened just as the other Mac's MAWS restarted, or its link was lost, named no folder and no branch until it was opened anew | The window asked for them once; a Mac that just started refuses until it can tell whose its sessions are, and nothing asked again | #1368 |
-| The Files of a session said "B is not reachable" for good, though B was back a moment later | The same refusal. #1368 was the third reader to learn to ask again, and every new one would have had to. Now the machine that just started holds a read or a subscription until it can tell, up to 5 s | the hold at the gate, after #1369 |
+| The Files of a session said "B is not reachable" for good, though B was back a moment later | The same refusal. #1368 was the third reader to learn to ask again, and every new one would have had to. Now the machine that just started holds a read or a subscription until it can tell, up to 5 s | #1370 |
 | What was typed right after Send was lost, a Korean syllable too | The box took no key until the message was taken. It now empties at the press and takes them at once | #1366 |
 | Send showed nothing for up to 0.28 s | RW6 waits for the machine's word before it changes anything. The words are now muted in the frame of the press | #1355 |
 | (no one: a test) `e2e:remote-latency-check` was red on master since RW5 | It listened for something that no longer happens | #1349 |
@@ -70,6 +70,28 @@ So the relay was measured again, with a record of every window the pacing sent (
 | Current and controllable 1 s after a short drop | Met in all four (474 to 770) |
 | Typing, editing, previews under a transfer | Not measured here. RW7 measured its own part |
 | Ten times less avoidable delay on the slow paths | Not reached. Short drop: 3 to 4 times. An app session's cold open: 4.5 times |
+
+## Between two real Macs
+
+On 30 December 2026 the same journeys were played between the owner's two Macs: the app and a test hub on the mini, the sessions' host on the MacBook at its ordinary load (3 to 8), both on the home Wi-Fi. Commit `2c40c30d52`. **Each was played once,** since the run ended before its second round. So these are single sights, not percentiles, and nothing here says how often.
+
+**All twenty did what was asked.** Nothing was lost, doubled or done to the wrong session. The round trip was 8 to 19 ms, with single ones of 34, 86 and 92.
+
+The test says a time up to 200 ms after the frame that shows it. A miss by less than that isn't shown to be the app's.
+
+| Milliseconds | Target | Terminal, direct | Terminal, relay | App, direct | App, relay | |
+|---|---|---|---|---|---|---|
+| Open cold, long | round trip + 300, about 310 | 465 | **924** | 316 | 336 | App: met or within a few ms. Terminal over the relay: missed |
+| Switch back, readable | 100 | 147 | 110 | 103 | 70 | Within the test's own lag |
+| Send, first sign | 100 | 196 | 82 | 189 | 122 | Within the test's own lag |
+| Send, the machine's receipt | round trip + 100 | 230 | 121 | 223 | 153 | Within it; the other Mac itself took 1 to 8 |
+| Stop, first sign | 100 | 89 | 84 | 82 | 89 | Met |
+| Stop, the machine's receipt | round trip + 100 | 145 | 170 | 150 | 206 | Within it |
+| Short drop, current and controllable | 1,000 | 270 | 386 | 258 | 491 | Met |
+
+**One thing stands out: a long terminal session's first opening over the relay, 924 ms.** The MacBook had its answer ready after 259 ms, most of it reading the session, and the direct opening with the same reading took 465. So about 450 ms are the way or the window's. One sight can't tell a swing of the Wi-Fi from a rule of ours. On hosted Macs the same opening took 337 in the middle and 508 at the 95th percentile.
+
+**Typing in a remote terminal wasn't timed.** The terminal opened on the MacBook and showed its prompt; the test's own look at it there never found it. RW7 measured typing on one Mac.
 
 ## Why two targets are missed
 

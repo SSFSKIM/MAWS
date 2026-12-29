@@ -1,8 +1,8 @@
 // The app Mac's half of RW8's two-Mac check: makes the attempts one after another, each a Playwright process with its own
 // scratch, and reports them. scripts/rw-two-macs-mini.sh starts it; the other Mac is there by then.
-//   two-macs-run.ts run DIR --minutes N [--keys]        DIR holds run.json; evidence goes to DIR/evidence
-//   two-macs-run.ts report DIR [--keys] [--simulated FILE]
-//   two-macs-run.ts clear LEDGER                        ends and removes what a stopped attempt left
+//   two-macs-run.ts run DIR --minutes N       DIR holds run.json; evidence goes to DIR/evidence
+//   two-macs-run.ts report DIR [--simulated FILE]
+//   two-macs-run.ts clear LEDGER              ends and removes what a stopped attempt left
 // Exit 0 when the attempts are made, 1 for a fault of the harness, 3 when this Mac stayed loaded, 4 when time ran out.
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -45,14 +45,14 @@ function attempt(dir: string, ledger: string, { key, ordinal }: Work, alone = fa
   return { ...rest, line: `${alone ? 'one-Mac rig, ' : ''}${key}#${ordinal} ${end}: ${((performance.now() - start) / 1000).toFixed(0)} s, round trip ${record?.attempt?.rtt ?? '–'} ms` };
 }
 
-async function run(dir: string, minutes: number, keys: boolean): Promise<number> {
-  const { rehearsal } = runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
+async function run(dir: string, minutes: number): Promise<number> {
+  const { rehearsal, only } = runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
   const out = join(dir, 'evidence');
   for (const logs of ['logs', ...(rehearsal ? ['alone/logs'] : [])]) mkdirSync(join(out, logs), { recursive: true, mode: 0o700 });
   const ledger = join(realpathSync(dir), 'running'), until = performance.now() + minutes * 60_000;
   for (let turn = 0; turn < (rehearsal === '.' ? 1 : MOST); turn++) {
-    const all = rehearsal || turn < ROUNDS ? round(turn, keys) : owed(readAttempts(out, keys), keys);
-    const work = rehearsal ? all.filter(({ key }) => new RegExp(rehearsal).test(key)) : all;
+    const all = rehearsal || only || turn < ROUNDS ? round(turn) : owed(readAttempts(out));
+    const work = all.filter(({ key }) => new RegExp(rehearsal ?? only ?? '.').test(key));
     if (work.length === 0) break;
     // A rehearsal takes each cell on the one-Mac rig too: what fails there as well is not this check's. And it goes on
     // past faults, where the owner's run stops at two in a row.
@@ -71,9 +71,9 @@ async function run(dir: string, minutes: number, keys: boolean): Promise<number>
 
 async function main() {
   const { positionals: [command, path], values } = parseArgs({ allowPositionals: true,
-    options: { minutes: { type: 'string' }, keys: { type: 'boolean', default: false }, simulated: { type: 'string' } } });
+    options: { minutes: { type: 'string' }, simulated: { type: 'string' } } });
   if (!path) throw new Error('two-macs-run.ts run|report|clear PATH');
-  if (command === 'run') { process.exitCode = await run(path, Number(values.minutes), values.keys); return; }
+  if (command === 'run') { process.exitCode = await run(path, Number(values.minutes)); return; }
   if (command === 'clear') {
     const { ended, left } = await clear(path);
     for (const line of ended) console.log('ended ' + line);
@@ -82,10 +82,10 @@ async function main() {
     return;
   }
   if (command !== 'report') throw new Error('two-macs-run.ts run|report|clear PATH');
-  const attempts = readAttempts(join(path, 'evidence'), values.keys);
+  const attempts = readAttempts(join(path, 'evidence'));
   if (attempts.length === 0) { console.error('no attempt in ' + join(path, 'evidence') + ': nothing to report'); process.exitCode = 1; return; }
   const simulated = values.simulated ? simulatedReport.parse(JSON.parse(readFileSync(values.simulated, 'utf8'))) : undefined;
-  const result = report(attempts, values.keys, simulated);
+  const result = report(attempts, runFile.parse(JSON.parse(readFileSync(join(path, 'run.json'), 'utf8'))).only, simulated);
   writeFileSync(join(path, 'report.json'), JSON.stringify(result, null, 2), { mode: 0o600 });
   console.log(reportText(result) + `\n${attempts.filter(isVoid).length} attempts were void.`);
 }
