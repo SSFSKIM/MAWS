@@ -132,6 +132,16 @@ describe('Git', () => {
     expect((await run(entered)).code).toBe(ENTER_MOVED);
   });
 
+  it('does nothing where the chosen folder inside the checkout alone was replaced', async () => {
+    const path = repo('site');
+    mkdirSync(join(path, 'src'));
+    writeFileSync(join(path, 'src', 'a.txt'), 'a');
+    const entered = await enter(await checked(join(path, 'src'), { repository: true }), 'git', ['add', 'src']);
+    swap(join(path, 'src'));
+    expect((await run(entered)).code).toBe(ENTER_MOVED);
+    expect(git(path, 'diff', '--cached', '--name-only')).toBe('');
+  });
+
   it('a linked worktree’s act goes to its own branch, and nowhere once its repository was replaced', async () => {
     const main = repo('main');
     const linked = join(home, 'linked');

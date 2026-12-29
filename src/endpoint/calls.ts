@@ -176,7 +176,7 @@ export type CallsContext = {
   /** P5 O7 M8: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists). */
   engineHostLists(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
-  setup?: Pick<MachineSetup, 'listed'>;
+  setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
   cursors: Pick<ChannelCursors, 'seal' | 'open'>;
   /** P5 O8 M6a: a member's own reading of a session changed (their `session.reader.update`), for their other devices. */
@@ -731,7 +731,7 @@ export class Calls {
    * only while the decision stands: an owner who stopped being one meanwhile hears that and nothing of the folder. A watch
    * made under a decision that moved is let go before the call is decided again.
    */
-  async #folder(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, decision: Granted): Promise<Result> {
+  async #folder(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, decision: Granted): Promise<Result | Step> {
     const by = decision.folder;
     if (by === undefined) return { ok: false, code: 'unavailable' };
     const ask = (command: string) => this.#forward(dispatch, 'machine', { ...m, name: 'folder.asked', input: { command, input: m.input, by } });
@@ -743,8 +743,13 @@ export class Calls {
       if (result.ok && m.name === 'folder.watch') await ask('folder.unwatch');
       throw new DecisionMoved();
     }
-    if (result.ok && m.name === 'folder.open' && isObject(result.output) && result.output.status === 'open') await this.ctx.setup?.listed(member, m.input);
-    return result;
+    if (!result.ok || m.name !== 'folder.open' || !isObject(result.output) || result.output.status !== 'open') return result;
+    const keep = (await this.ctx.setup?.opening(m.input)) ?? null;
+    return () => {
+      if (moved()) throw new DecisionMoved(); // while the protected folder was looked up
+      keep?.(member);
+      return result;
+    };
   }
 
   /** P5 O7 M9: a remote trust read, on the directory the setup policy checked (`machine.setupTrust`, guarded again there). */

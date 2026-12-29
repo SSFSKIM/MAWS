@@ -62,7 +62,7 @@ The check gives a `CheckedFolder`, not a path.
 
 - **A file.** The existing boundary (`src/services/files/service.ts`) opens a descriptor with no link on its way and proves it by a fresh lookup. A folder adds one comparison between the open and that lookup: what stands at the folder's path is the bound folder. Then bytes are read from, or later written to, the descriptor. To slip through, the folder must be swapped three times in a few hundred microseconds, each time between two particular system calls. A watch is the same. A listing opens and compares the folder before and after, and reads the names between by path, as a session's does. Neither macOS nor Linux gives Node an open relative to a held folder; this is the residue, and it is measured.
 - **A process** (`enter`). It is started *in* the folder by a two-line shell that compares where it stands (device, inode, birth second) and then `exec`s Git, a shell or the engine. A working directory follows the folder and not its name, so nothing lies between. On a mismatch it ends 111 without starting anything. It costs about 5 ms.
-- **A Git act** also compares the Git directories, after entering, and names them to Git by environment, so Git searches no folder above. Git then opens them by path. What could land wrongly in that gap of a few milliseconds: a commit's objects and ref in another repository put at the same path that has a worktree entry of the same name. For a plain checkout, only a `.git` swapped in that gap inside the same folder.
+- **A Git act** also compares the Git directories, and the chosen folder where that is inside the checkout, after entering, and names the first to Git by environment, so Git searches no folder above. Git then opens them by path. What could land wrongly in that gap of a few milliseconds: a commit's objects and ref in another repository put at the same path that has a worktree entry of the same name. For a plain checkout, only a `.git` swapped in that gap inside the same folder.
 
 ## Versions
 
@@ -80,7 +80,7 @@ IPC 119, RL2 1.28, capability `rl2.folders`. No field of an existing command cha
 | `folder.watch`, `folder.unwatch` | binding, path | the id its changes are told by, or `refused` |
 | `folder.changed` | | id, path, kind, as `files.changed` |
 
-A refusal about the folder is part of the answer (`{status: 'refused', reason}`), so each side tells it from a missing file. Changes come on a new machine feed, `folder`, that names its binding. It opens only for a member owner on a binding of theirs, and ends when they stop being one. It doesn't look at the folder: a watch does, before each batch it forwards. Watches stay shared by real folder; a holder is a session or a folder's id, and hears only its own.
+A refusal about the folder is part of the answer (`{status: 'refused', reason}`), so each side tells it from a missing file. Changes come on a new machine feed, `folder`, that names its binding. It opens only for a member owner on a binding of theirs, and ends when they stop being one. It doesn't look at the folder: a watch asks the whole check again before each batch it forwards, and ends for a folder that no longer passes. Watches stay shared by real folder; a holder is a session or a folder's id, and hears only its own.
 
 An older host doesn't list the capability: the app asks it nothing, and says what is missing in the words older hosts get today. An older app never asks. Reads are calls: no operation is kept in a ledger, and no path, binding or id is written to a log.
 
@@ -92,7 +92,7 @@ One type, in shared code, that can be stored:
 type Elsewhere = { machine: MachineRef; name: string; checkout: string | null; …today's SpawnTarget; folder?: { path: string; binding: string } };
 ```
 
-It lives on the chat's setup intent (`intent.elsewhere`), not only in the window: the daemon keeps it, every window hears it, and a reload keeps it. F2 gets it across a restart for nothing. On the disk it is in a file of its own beside the intents, so a build that doesn't know the field still reads the chat. An intent with `elsewhere` has no folder on this Mac: the local files service answers nothing for it, so a mistake above it can't show this Mac's files.
+It lives on the chat's setup intent (`intent.elsewhere`), not only in the window: the daemon keeps it, every window hears it, and a reload keeps it. F2 gets it across a restart for nothing. On the disk it is in a file of its own beside the intents, so a build that doesn't know the field still reads the chat. Where that file is there and can't be read, the chat is in no place, and never in a folder of this Mac. An intent with `elsewhere` has no folder on this Mac: the local files service answers nothing for it, so a mistake above it can't show this Mac's files.
 
 The window resolves a chat's **place** in one module (`src/renderer/src/ipc/place.ts`):
 
