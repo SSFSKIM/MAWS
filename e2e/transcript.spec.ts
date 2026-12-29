@@ -138,8 +138,8 @@ const paintedDistanceFromEnd = (page: Page, frames = 30) =>
 const rowSelector = (rowId: string) => `[data-row-id="${rowId}"]`;
 
 // Waits until the list's height and the watched cells' positions have not changed for `quietMs` (async highlighting,
-// diagrams and fonts settle), so the stream window measures the stream and nothing else. Some of that time has to be frames:
-// a hosted Mac can draw one in 300 ms and more, and quiet told by the clock alone then ended before a key's scroll began.
+// diagrams and fonts settle), so the stream window measures the stream and nothing else. Quiet is told by
+// frames too: by the clock alone, one frame as long as `quietMs` ends it before a key's scroll has begun.
 async function settle(page: Page, quietMs = 1000) {
   await page.evaluate(async (quiet) => {
     const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
