@@ -294,6 +294,14 @@ describe('a terminal of a chat that isn’t started', () => {
     expect(table.all().ptys).toHaveLength(2);
   });
 
+  it('a start still under way is in the chat’s list once it has come to something', async () => {
+    const { done, start } = setup();
+    const starting = done('pty.spawnIn', start(folder())) as Promise<Started>;
+    await new Promise((resolve) => setTimeout(resolve, 30)); // the folder is being compared by now
+    const { ptys } = await done('pty.listBefore', { chat: CHAT }) as Before;
+    expect(ptys.map((pty) => pty.ptyId)).toEqual([(await starting).ptyId]);
+  });
+
   it('a start still under way when the chat becomes a session is the session’s', async () => {
     const { table, done, start } = setup();
     const starting = done('pty.spawnIn', start(folder())) as Promise<Started>;

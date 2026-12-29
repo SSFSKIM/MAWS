@@ -201,6 +201,7 @@ export const commands = {
     owner: 'main',
   },
   // RW9 F5: whose `localhost` the tab means from now on; a page it shows on one is loaded from the other machine's
+  'browser.tabs.openExternal': { input: TabOnly, output: z.void(), owner: 'main' }, // RW9 F5: the tab's page in the default browser
   'browser.tabs.setMachine': { input: z.strictObject({ tabId: BrowserTabIdSchema, machine: MachineRefSchema }), output: z.void(), owner: 'main' },
   // RW9 F5: a chat's tabs become the session's it turned out to be, on another machine: the same pages, as they are, never
   // loaded again. `chat`: the id it had here; the session is named for its machine, as `browser.tabs.open` names one.

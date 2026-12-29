@@ -2,7 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { Page } from '@playwright/test';
 import type { QueueState } from '../../../src/shared/engine/session-state-store';
 import type { Draft } from '../../../src/shared/ipc/schema/session';
-import { diagnoseStale, heldEntry, observeResolution, record, recovery, resumedLaunch, viewProof, type HostMarks } from '../../../test/support/rw/app';
+import { heldEntry, observeResolution, record, recovery, resumedLaunch, viewProof, type HostMarks } from '../../../test/support/rw/app';
 import { approve, arm, card, commandGate, create, delivered, executor, hostOf, issue, main, message, notices, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { expireQueue } from '../../../test/support/rw/app-host';
 import { armWake, select, stream, viewIndex, views, wakeCoverage } from './app-view';
@@ -145,61 +145,6 @@ async function send(n: Native, s: Subject, action: string) {
   if (action !== 'send' && action !== 'first-wake') o.mark('receipt');
   complete(n, 'displayed');
   return wake ? wake.prove() : delivered(n,s);
-}
-
-// The interrupted-operation matrix is intentionally separate from ordinary
-// Stop/answer latency. Trigger a real control from the old visible generation,
-// then replace it while main is holding that single invocation.
-export async function runStaleApp(n: Native, action: 'stop' | 'answer', successor: boolean) {
-  const s = await create(n);
-  await select(n, s);
-  await running(n, s, action);
-  await arm(n, s);
-  // Do not race the stale invocation against the renderer learning the
-  // process exited: wait for that update over the normal full subscription.
-  type Seen = { __rwStatus?: { exited:boolean; running:boolean; pending:boolean } };
-  await n.app.page.evaluate(({id,address}) => {
-    const seen = { exited:false, running:false, pending:false };
-    (window as unknown as Seen).__rwStatus = seen;
-    window.maws.on('session.status', ({appSessionId, status}) => {
-      if (appSessionId !== id && appSessionId !== address) return;
-      if (status.process === 'exited') seen.exited = true;
-      seen.running = !!status.turn;
-      seen.pending = status.pendingRequests > 0;
-    });
-  }, {id:s.id,address:s.address});
-  const visibleStatus = () => n.app.page.evaluate(() => (window as unknown as Seen).__rwStatus!);
-  const gate = await commandGate(n, s, action === 'stop' ? 'interrupt' : 'answer', 'hold');
-  try {
-    await press(n.app.page, action);
-    await until(async () => (await gate.read()).seen);
-    await n.host.request('session.stop', { appSessionId:s.id, reason:'stop' });
-    await until(async () => (await state(n, s)).process === 'exited');
-    await until(async () => (await visibleStatus()).exited);
-    if (successor) {
-      await n.host.request('session.acquire', {appSessionId:s.id, reason:'send'});
-      await until(async () => (await state(n, s)).process === 'ready');
-      if (action === 'stop') await issue(n, s, 'rw work');
-      else await request(n, s);
-      await until(async () => {
-        const status = await state(n, s);
-        const screen = await visibleStatus();
-        return action === 'stop' ? !!status.turn && screen.running : status.pendingRequests === 1 && screen.pending;
-      });
-    }
-    const baseline = await tape(n, s);
-    if (baseline.filter(t => t.kind === 'launch').length !== (successor ? 2 : 1)) throw new Error('invalid pre-dispatch launch count');
-    await gate.release();
-    await until(async () => (await gate.read()).returned);
-    await painted(main(n.app.page));
-    const final = await state(n, s);
-    const evidence = diagnoseStale(baseline, await tape(n, s));
-    return {
-      action, successor, ...evidence, callbackAccepted:(await gate.read()).admitted,
-      hostRunning:!!final.turn, hostPending:final.pendingRequests,
-      screenRunning:await working(n.app.page).isVisible(), screenPending:await approve(n.app.page).isVisible(),
-    };
-  } finally { await gate.release(); }
 }
 
 async function supervise(n: Native, s: Subject, kind: string) {

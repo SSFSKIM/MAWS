@@ -47,7 +47,9 @@ const fakes = await vi.hoisted(async () => {
   return { View, win, app, request: null as ((details: object, callback: (answer: object) => void) => void) | null }; // request: the partition's request listener
 });
 
+const openExternal = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('electron', () => ({
+  shell: { openExternal },
   app: fakes.app,
   ipcMain: { handle: () => {}, on: () => {}, removeListener: () => {} }, // E4d: on, removeListener
   BrowserWindow: { fromWebContents: () => fakes.win, getAllWindows: () => [] }, // E13: getAllWindows
@@ -441,6 +443,17 @@ describe('startBrowser: a session on another machine', () => {
     l.call('browser.tabs.setMachine', { tabId: FORWARDED.tabId, machine: LOCAL }, LOCAL);
     const { tab: moved } = l.browser.store.require(FORWARDED.tabId);
     expect([moved.machine, moved.url]).toEqual([LOCAL, 'http://127.0.0.1:5173/app/?q=1']);
+    l.browser.stop();
+  });
+
+  it('opens a page of it in the default browser only while its port is open here', () => {
+    const l = lab();
+    const out = () => l.call('browser.tabs.openExternal', { tabId: FORWARDED.tabId }, LOCAL);
+    out();
+    expect(openExternal).not.toHaveBeenCalled();
+    l.call('browser.tabs.setMachine', { tabId: FORWARDED.tabId, machine: LOCAL }, LOCAL);
+    out();
+    expect(openExternal).toHaveBeenCalledWith('http://127.0.0.1:5173/app/?q=1');
     l.browser.stop();
   });
 

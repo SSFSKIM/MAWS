@@ -7,6 +7,7 @@ import { BROWSER_SUGGESTIONS_MAX, type BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName } from '@shared/ipc/schema';
+import { validateBrowserUrl } from '@shared/browser/url';
 import { isLoopbackLink } from '@shared/machine/loopback-link';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserWindow, NativeImage, WebContents } from 'electron';
@@ -46,7 +47,8 @@ export interface BrowserHandlerDeps {
   register: typeof registerMainHandler;
   // P5 O7 M3: a session of another machine's tabs (machines.ts), and a tab opened at a forward's listener (forwarded.ts)
   sessions?: Pick<SessionMachines, 'keyOf' | 'machineOf' | 'bareOf'>;
-  forwarded?: Pick<ForwardedTabs, 'opened' | 'meant' | 'here'>;
+  forwarded?: Pick<ForwardedTabs, 'opened' | 'meant' | 'here' | 'outside'>;
+  openExternal(url: string): void; // the browser seam's
   now?(): number; // U12a: the clock `browser.agent.show` reads the person's input against
   writeImage(image: NativeImage): Promise<void>; // U12a: Copy screenshot's write, to this Mac's clipboard
 }
@@ -88,7 +90,7 @@ function suggestionsOr(read: () => BrowserSuggestion[], what: string): BrowserSu
   }
 }
 
-export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, forwarded, now = Date.now, writeImage }: BrowserHandlerDeps): void {
+export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, forwarded, now = Date.now, openExternal, writeImage }: BrowserHandlerDeps): void {
   // P5 O7 M3: the three that name a session are answered for a session of any machine (the router's
   // BROWSER_TOOL_HERE_FOR_ANY_MACHINE): the store keys it by its session key (machines.ts: the bare id here, the address
   // for another machine's), and the answer says the bare id again for the invoke's machine; a list of every session is
@@ -122,6 +124,12 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
     const url = forwarded?.meant(tab) ?? tab.url;
     store.update(tabId, { machine: machine as MachineRef });
     if (isLoopbackLink(url)) store.load(tabId, url);
+  }));
+  // RW9 F5: a page of another machine only while its port is open here, as main has it now
+  register('browser.tabs.openExternal', knownTabs(({ tabId }) => {
+    const { tab } = store.require(tabId);
+    const url = forwarded === undefined ? tab.url : forwarded.outside(tab, tab.url);
+    if (url !== null && validateBrowserUrl(url).ok) openExternal(url);
   }));
   register('browser.tabs.handOver', ({ chat, appSessionId }, { target }) => store.handOver(session(chat), keyOf(appSessionId, target))); // RW9 F5
   register('browser.tabs.zoom', knownTabs(({ tabId, action }) => ({ zoom: navigator.zoom(tabId, action) })));

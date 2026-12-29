@@ -13,7 +13,6 @@
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import type { MachineHead } from '../../test/support/rw/machine';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const LOCAL_HUB = join(REPO_ROOT, 'test/endpoint/local-hub.ts');
@@ -29,9 +28,7 @@ export interface LocalOrg {
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
    * Resolves with what `run` printed, after it ended with status 0.
    */
-  enroll(name: string, run: (code: string) => Promise<Ran>, witness?: { posted(): void; listed(): void }): Promise<Ran>;
-  /** Signed removal and keyed hub revocation. Return only the previous public binding, for the replacement check. */
-  revokeMachine(name: string, ref: string): Promise<{ pub: string; kid: string }>;
+  enroll(name: string, run: (code: string) => Promise<Ran>): Promise<Ran>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -46,12 +43,12 @@ export interface LocalOrg {
 
 // What the bundle of local-hub.ts gives, as far as this module uses it.
 type IssuedCode = { code: string; k: Uint8Array; enrollment: string };
-type OrgStateLike = MachineHead & { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[] };
+type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
 type Member = {
   readonly id: string;
   readonly admin: { org: string };
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
-  readonly person: { json<T>(path: string): Promise<T>; fetch(path: string, opts: { method: string }): Promise<Response> };
+  readonly person: { json<T>(path: string): Promise<T> };
   head(): Promise<{ state: OrgStateLike }>;
   code(): Promise<IssuedCode>;
   awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
@@ -97,25 +94,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           state.revoked.push(...revoked);
         });
       },
-      async revokeMachine(name, ref) {
-        const old = (await member.head()).state.machines.find(m => m.name === name && m.ref === ref);
-        if (!old || !old.owners.includes(member.id)) throw new Error('missing owned scratch machine');
-        const kid = await keyId(old.pub);
-        await member.amend('revoke scratch machine', state => {
-          const at = state.machines.findIndex(m => m.name === name && m.ref === ref && m.pub === old.pub);
-          if (at < 0) throw new Error('scratch machine changed during revocation');
-          state.machines.splice(at, 1);
-          state.revoked.push({ keyId: kid, holder: { machine: ref } });
-        });
-        const query = new URLSearchParams({ ref, pub: old.pub });
-        const drop = await member.person.fetch(`/api/machines/${encodeURIComponent(name)}?${query}`, { method: 'DELETE' });
-        await drop.body?.cancel();
-        const rows = await member.person.json<{ machines: { name: string }[] }>('/api/machines');
-        if (drop.status !== 200 || rows.machines.some(m => m.name === name))
-          throw new Error('scratch machine route was not revoked');
-        return { pub: old.pub, kid };
-      },
-      async enroll(name, run, witness) {
+      async enroll(name, run) {
         const issued = await member.code();
         const running = run(issued.code);
         const posted = await Promise.race([member.awaitPosted(issued.enrollment, 60_000), running.then((ran) => ({ ended: ran }))]);
@@ -123,9 +102,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           const ran = posted === null ? await running : posted.ended;
           throw new Error(`${name} posted no key to the hub (the enrollment ended ${ran.status}: ${ran.stdout}${ran.stderr})`);
         }
-        witness?.posted();
         await member.list(issued.enrollment, issued.k);
-        witness?.listed();
         const ran = await running;
         if (ran.status !== 0) throw new Error(`${name}'s enrollment ended ${ran.status}: ${ran.stdout}${ran.stderr}`);
         return ran;

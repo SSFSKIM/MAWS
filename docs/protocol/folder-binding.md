@@ -118,7 +118,7 @@ Capability `rl2.folder-terminals`, under the machine's `shell` right. A machine 
 | command | what it does |
 | --- | --- |
 | `pty.spawnIn` `{ binding, label, chat, … }` | Starts a shell in the folder the host checks at that moment (`enter`), or answers `refused` with a reason of this protocol. `older-terminals`: the machine still runs the terminal program from before its update |
-| `pty.listBefore` `{ chat }` | The chat's terminals, running or ended, with what runs in front |
+| `pty.listBefore` `{ chat }` | The chat's terminals, running or ended, with what runs in front; one still starting is waited for |
 | `pty.handOver` `{ chat, appSessionId }` | They are the session's from now on, as they run, one still starting too. It can be asked again |
 | `pty.endBefore` `{ chat, keep }` | The chat was discarded: its terminals end, one still starting too, but for the tabs of `keep` (by label) |
 
@@ -128,10 +128,10 @@ In the app one module speaks for the chat, [`terminal/before-chat.ts`](../../src
 
 - `runningIn(chat)`: what its discard would end, and the machines that can't be asked now.
 - `hasTerminalsThere(chat)`: whether it has a terminal on another machine at all. A chat that does is not empty.
-- `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)).
+- `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)); so it is with a tab closed while its machine is away, which is first asked about. The end is of the shell that ran then: a tab opened again waits for it.
 - `handOver(chat, session)`: gives them to the session. The start calls it.
 
-A tab keeps the machine and the word it was started under, not the chat's present choice. A pinned tab is no chat's own: it outlives the chat, with what runs in it, and `runningIn` and `endAll` leave it out.
+A tab keeps the machine and the word it was started under, not the chat's present choice. A pinned tab is no chat's own: it outlives the chat, with what runs in it, and `runningIn` and `endAll` leave it out; it keeps its chat's session once there is one, whatever it is shown beside.
 
 ## Pages
 

@@ -296,6 +296,11 @@ describe('what leaves the tab', () => {
     expect(fetched('http://localhost:8000/api', { referrer: 'http://127.0.0.1:49001/worker.js' })).toEqual({ cancel: true }); // a service worker's
     expect(fetched('http://localhost:8000/icon.png')).toBeUndefined(); // of a page of this Mac
     expect(fetched('http://localhost:8001/icon.png', { id })).toBeUndefined();
+    const worker = { initiatorOrigin: 'http://127.0.0.1:49001', referrer: '' }; // one that sends no referrer
+    expect(fetched('http://localhost:8000/api', worker)).toEqual({ cancel: true });
+    expect(fetched('http://127.0.0.1:49001/api', worker)).toBeUndefined();
+    w.live.delete(49001);
+    expect(fetched('http://127.0.0.1:49001/api', worker)).toEqual({ cancel: true }); // whoever has that port now
   });
 });
 

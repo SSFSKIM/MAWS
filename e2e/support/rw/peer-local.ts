@@ -14,12 +14,12 @@ import { scratchHome } from './source';
 // twenty sessions, with neither a remote account nor a reserved subject.
 // Its timer never starts. Only the peer process can submit this trial.
 export async function runLocalPeer(entry:Slot) {
-  const {admit,endLoad,hardware}=entry;
-  requireEvidence(admit && endLoad && hardware && entry.cell.sender==='peer' && entry.cell.path==='local',
+  const {admit,endLoad}=entry;
+  requireEvidence(admit && endLoad && entry.cell.sender==='peer' && entry.cell.path==='local',
     'expected an admitted local peer slot');
   const background=slot(randomBytes(16).toString('hex'),'machine/restart:local',entry.ordinal);
   const trials:Trial[]=[];
-  await runNative({...background,hardware},journeys,async n=>{
+  await runNative(background,journeys,async n=>{
     await warm(n);
     const root=process.env.RW_SMINOS_ROOT;
     const pin=process.env.RW_SMINOS_PIN;

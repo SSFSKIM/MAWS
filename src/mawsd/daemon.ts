@@ -171,7 +171,7 @@ import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b
 import { createRenderHandle, loadRenderChunk, type RenderChunk } from './render-handle'; // P5 O5 M4
 import { readRenderRuntime, renderCacheRoot, watchRenderCache } from './render-runtime'; // P5 O5 M6: the Linux render runtime, read at each check
 import type { RenderChild, RenderRuntime, RenderService } from './render-seam'; // types alone: the chunk loads at the first request
-import { DEPARTURE_BOUND_MS, Relay, type RelayApp, type RelayRequest } from './relay';
+import { DEPARTURE_BOUND_MS, Relay, type RelayRequest } from './relay';
 import { createLazySpine, loadServicesEntry, SpineUnavailable, type SpineEntry, type SpineTiming } from './spine-seam';
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
@@ -203,6 +203,7 @@ const SINGLETON_LOCK_SIGNAL_DEFAULT = true;
 export const SPINE_LOCK_FILE = 'spine.lock'; // src/services/settings/spine-lock.ts's SPINE_LOCK, which mawsd's eager graph cannot import
 export const SINGLETON_LOCK_FILE = 'SingletonLock'; // Electron's single-instance lock in the profile (src/main/files/profile-lock.ts)
 const STATUS_BOUND_MS = 5_000; // daemon.status waits this long for the engine host's own status
+const END_READ_MS = 10 * 60_000; // the pty host stays this long for the end of a terminal another machine started (settleCredit)
 // P5 O16 M3b: `restart --engine-host`'s waits. The host's own grace for its drain before it answers `deferred`; then the
 // successor's welcome (the detach's writes, the exit order and a spawn, well inside it); then the successor's
 // adoptions (ADOPT_MS, 60 s, bounds each, in parallel), asked every ADOPTIONS_POLL_MS. The CLI waits for all three.
@@ -240,6 +241,7 @@ export interface DaemonOptions {
   execPath?: string;
   electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
   departureBoundMs?: number;
+  endReadMs?: number; // how long the pty host stays for the end of a terminal another machine started
   helloHoldMs?: number;
   restartBackoffMs?: readonly number[];
   collect?: Collect; // the idle collection (@shared/host/idle-collect.ts's lastResortCollect)
@@ -1074,13 +1076,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // the host's watermark for good.
   let credit: 'daemon' | 'app' = 'daemon';
   const elsewhere = new Set<string>(); // the ptys another machine started, as the pty host last said
-  const appReads = new Map<string, RelayApp>(); // the ptys the app attached to, and which app that was
+  const appReads = new Map<string, Set<object>>(); // the ptys this app attached to, by each attach that took credit
   const creditHere = (ptyId: string) => credit === 'daemon' || (elsewhere.has(ptyId) && !appReads.has(ptyId));
   let ptyCheck = 0; // a check in flight is stale once this moved
   let ptyRequests = 0; // the endpoint's requests to the pty host in flight: no park under them
   const ptyReady = () => hosts.snapshot('pty-host').state === 'ready' && !hosts.parked('pty-host');
   // The credit kept here: every live pty of it acknowledged at its offset (a pty paused while mawsd was down
-  // resumes), then the pty host parks when nothing lives and no app is attached.
+  // resumes), then the pty host parks when nothing lives and no app is attached. The end of a terminal another machine
+  // started is read by a request of its own after the exit, later when the link was away: the host stays END_READ_MS for
+  // it, or that machine would be told only that its terminal is lost (RW9 F5).
+  let endUnread: ReturnType<typeof setTimeout> | null = null;
+  let endsKept = true;
   const settleCredit = async () => {
     if (!ptyReady()) return;
     const check = ++ptyCheck;
@@ -1091,6 +1097,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     for (const ptyId of listed.elsewhere) elsewhere.add(ptyId);
     for (const pty of ptys.filter((p) => p.alive && creditHere(p.ptyId))) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
     if (credit !== 'daemon' || ptys.some((p) => p.alive) || ptyRelay.attachedApp() || ptyRequests > 0) return;
+    if (endsKept && ptys.some((p) => elsewhere.has(p.ptyId))) {
+      endUnread ??= setTimeout(() => {
+        endUnread = null;
+        endsKept = false;
+        void settleCredit();
+      }, options.endReadMs ?? END_READ_MS).unref();
+      return;
+    }
     log('no app on pty-host.sock and no pty alive: the pty host exits now and parks');
     hosts.exitSupervisor('now', 'pty-host');
   };
@@ -1101,14 +1115,16 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     log: (line) => log(`pty-host.sock: ${line}`),
     startedAt: (pid) => lockStartedAt(paths.ptyHost, pid),
     refuseHello: (peer, appPid) => refuseConnectorless('pty-host.sock', peer, appPid), // P5 O4 M4 (D45): no socket for a refused app
-    intercept: (request, app) => {
-      const { ptyId } = (request.input ?? {}) as { ptyId?: unknown };
-      if (request.name !== 'pty.attach' || typeof ptyId !== 'string') return null;
-      appReads.set(ptyId, app); // before the host's answer: its stream is the app's from there
+    intercept: (request) => {
+      const { ptyId, credit: takes } = (request.input ?? {}) as { ptyId?: unknown; credit?: unknown };
+      if (request.name !== 'pty.attach' || typeof ptyId !== 'string' || takes === false) return null;
+      const attach = {};
+      const reads = appReads.get(ptyId) ?? new Set();
+      appReads.set(ptyId, reads.add(attach)); // before the host's answer: its stream is the app's from there
       const answer = hosts.forward('pty-host', { name: request.name, input: request.input, ...(request.client !== undefined && { client: request.client }) });
       void answer.then((result) => {
-        if (result.ok || appReads.get(ptyId) !== app) return;
-        appReads.delete(ptyId);
+        if (result.ok || !reads.delete(attach) || reads.size > 0) return;
+        if (appReads.get(ptyId) === reads) appReads.delete(ptyId);
         void settleCredit();
       });
       return answer;
@@ -1120,7 +1136,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     attached: () => {
       credit = 'app'; // before anything is forwarded: the renderer's pty.attach takes the credit back (stepFlow's attach)
-      void settleCredit(); // a check in flight is stale now
+      appReads.clear(); // an app may come in place of another, with no departure between
+      ptyCheck += 1;
+      void settleCredit(); // what the app before it was reading, when it takes its place
       clientsChanged();
       // the pty host outlives every app: a fresh login-shell capture per attachment (M8's login-shell decision)
       void hosts.dispatch('pty-host', 'pty.recaptureEnv', undefined).then((result) => {
@@ -1209,6 +1227,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
     if (message.name === 'pty.exit') {
       if (typeof payload?.ptyId === 'string') appReads.delete(payload.ptyId);
+      if (endUnread !== null) clearTimeout(endUnread);
+      endUnread = null;
+      endsKept = true; // each end has the whole time
       if (credit === 'daemon') void settleCredit();
     }
   });

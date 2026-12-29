@@ -80,7 +80,7 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
           }}
           className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg"
         >
-          <Item disabled={url === null || elsewhere} onSelect={() => url && openExternal(url)}>
+          <Item disabled={url === null || elsewhere} onSelect={() => tab && openExternal(tab.tabId)}>
             {copy.openExternal}
           </Item>
           <Item
@@ -139,7 +139,7 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
 // RW9 F5: whose `localhost` the tab means, where another machine's is possible: the chat's machine, the tab's, this Mac.
 function LocalhostOf({ tab }: { tab: BrowserTab }) {
   const chat = usePlace(tab.appSessionId as AppSessionId).machine;
-  const now = tab.machine ?? (tab.url === '' ? chat : ipc.localMachine);
+  const now = tab.machine ?? ipc.localMachine;
   const machines = [...new Set([chat, now, ipc.localMachine])];
   if (machines.length === 1) return null;
   return (

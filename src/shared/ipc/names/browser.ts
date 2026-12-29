@@ -2,7 +2,7 @@
 // `../schema/browser.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`.
 export const commands = [
   'browser.tabs.list', 'browser.tabs.open', 'browser.tabs.close', 'browser.tabs.select', 'browser.tabs.navigate',
-  'browser.tabs.setMachine', 'browser.tabs.handOver', // RW9 F5
+  'browser.tabs.openExternal', 'browser.tabs.setMachine', 'browser.tabs.handOver', // RW9 F5
   'browser.tabs.zoom',
   'browser.tabs.find', 'browser.tabs.dismiss', 'browser.tabs.devtools', 'browser.tabs.revealDownload', 'browser.view.place',
   'browser.view.cover', 'browser.control.handBack', 'browser.history.suggest', 'browser.profiles.list',

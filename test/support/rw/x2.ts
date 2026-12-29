@@ -150,11 +150,6 @@ async function held(x:Hold) {
   throw new WitnessFault('X2 did not reach hold');
 }
 
-export async function waitForSnapshot(x:Hold, checkScreen:()=>Promise<void>) {
-  await held(x);
-  try { await checkScreen(); } finally { await x.release(); }
-}
-
 export async function cutAfterEntry(x:Hold, cut:()=>void) {
   if ((await held(x)).entered !== 1) throw new WitnessFault('expected one entry before loss');
   cut();

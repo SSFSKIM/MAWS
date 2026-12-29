@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { begin, clear, strangers } from './leftovers.ts';
-import { runSlots, timeLimit } from './small-run.ts';
+import { begin, clear } from './leftovers.ts';
+import { runSlots, timeLimit } from './run-slots.ts';
 import { ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
 
 const tree = fileURLToPath(new URL('../../..', import.meta.url));
@@ -31,7 +31,7 @@ export const exitAfter = ({ exit, stop }: { exit: number; stop?: string }) => st
 
 function attempt(dir: string, ledger: string, { key, ordinal }: Work, alone = false) {
   const out = join(dir, 'evidence', alone ? 'alone' : ''), file = attemptFile(out, key, ordinal);
-  begin(ledger, strangers());
+  begin(ledger);
   const log = openSync(join(out, 'logs', key.replace(/[/:]/g, '-') + '-' + ordinal + '.log'), 'w', 0o600);
   const start = performance.now();
   try {

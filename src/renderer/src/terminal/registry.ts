@@ -35,7 +35,7 @@ import {
   WEBGL_BUDGET,
 } from './constants';
 import { terminalKeyFilter } from './keys';
-import { endThere } from './owed-ends';
+import { endedBefore, endThere, forgive, oweEnd, type OwedEnd } from './owed-ends';
 import { sessionHolder, type Holder, type StartIn } from './machine';
 import { createRenderer, type Acceleration, type RendererOptions, type TerminalFont, type TerminalRenderer, type TerminalTheme } from './renderer';
 import { alignReplay, atBoundary, checkpointState, INITIAL_STREAM, resizedStream, trackStream, type StreamState } from './replay';
@@ -476,8 +476,22 @@ export class TerminalRegistry {
         if (!remote || !mayHaveRun(result.error)) throw new Error(`pty.kill failed: ${result.error.message}`);
         this.oweEnd(entry);
       }
-    } else if (remote && (entry.unsure || status === 'lost')) this.oweEnd(entry);
+    } else if (remote && this.mayRunOn(entry)) this.oweEnd(entry);
+    else if (remote && entry.spawning) oweEnd(this.owed(entry)); // its start says what there is to end (`spawnPty`), in this run of the app or the next
     this.dispose(entry);
+  }
+
+  /** Whether another machine may run this terminal's shell though none is shown for it: a start that wasn't answered, or a stream that was lost. It is asked. */
+  async mayRun(id: TerminalId): Promise<boolean> {
+    const entry = this.entries.get(id);
+    if (entry === undefined || !this.isRemote(entry) || !this.mayRunOn(entry)) return false;
+    this.listingStale(entry);
+    const listed = await this.listFor(entry.info);
+    const { ptyId, label } = entry.info;
+    return !listed.ok || listed.value.ptys.some((pty) => pty.alive && (ptyId === null ? pty.label === label : pty.ptyId === ptyId));
+  }
+  private mayRunOn({ unsure, info: { status } }: Entry): boolean {
+    return unsure || status === 'lost';
   }
 
   // Lets go of a terminal without ending its pty (a re-adopted one whose attach ran out of time): the handle is disposed
@@ -670,8 +684,11 @@ export class TerminalRegistry {
     if (!entry.info.ptyId && entry.info.status === 'starting') void this.spawn(entry);
   }
 
-  private oweEnd({ info: { machine, chat, appSessionId, label } }: Entry): void {
-    void endThere({ machine, chat, session: appSessionId, tab: label });
+  private owed({ info: { machine, chat, appSessionId, label, ptyId } }: Entry, pty: string | null = ptyId): OwedEnd {
+    return { machine, chat, session: appSessionId, tab: label, ...(pty !== null && { pty }) };
+  }
+  private oweEnd(entry: Entry, pty?: string): void {
+    void endThere(this.owed(entry, pty));
   }
 
   private spawn(entry: Entry): Promise<void> {
@@ -699,13 +716,17 @@ export class TerminalRegistry {
     if (!result.ok) {
       console.error(`[terminal] pty.spawn failed for ${label}`, result.error);
       entry.unsure = this.isRemote(entry) && !('refused' in result) && mayHaveRun(result.error);
-      if (entry.unsure && entry.disposed) this.oweEnd(entry);
+      if (entry.disposed && this.isRemote(entry)) {
+        if (entry.unsure) this.oweEnd(entry);
+        else forgive(this.owed(entry));
+      }
       if (entry.info.status === 'starting') this.update(entry, { status: 'exited', error: 'refused' in result ? result.error.message : `the shell could not start: ${result.error.message}` });
       return;
     }
     const { ptyId, pid, cwd = entry.info.cwd } = result.value;
     if (entry.disposed) {
-      void this.deps.ipc.invoke('pty.kill', { ptyId }).then((ended) => !ended.ok && this.isRemote(entry) && this.oweEnd(entry));
+      if (this.isRemote(entry)) this.oweEnd(entry, ptyId);
+      else void this.deps.ipc.invoke('pty.kill', { ptyId });
       return;
     }
     entry.bound = true;
@@ -733,6 +754,8 @@ export class TerminalRegistry {
     }
     const start = await entry.start();
     if ('words' in start) return { ok: false, error: { message: start.words }, refused: true };
+    if (entry.disposed) return { ok: false, error: { message: 'the tab was closed' }, refused: true };
+    if ((await endedBefore(start.machine, label)) === false) return { ok: false, error: { message: `what ran in this tab before could not be ended` }, refused: true };
     this.askHost(start.machine);
     this.update(entry, { machine: start.machine }); // the chat may be set elsewhere than when this tab's last shell started
     this.tellKeeper(entry); // before it is asked: the app may be gone before it answers

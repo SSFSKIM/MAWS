@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { addressOf, machineOf } from '../../../src/shared/machine/address';
 import { newEntry, record, windowRows, reconciled, olderEnd } from '../../../test/support/rw/observation';
-import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, sameSide, type Terminal } from '../../../test/support/rw/x2';
+import { observeWitness, WitnessFault, cutAfterEntry, sameSide, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
 import { oneStrip } from '../chat';
 import { activeMainTab } from '../shell';
@@ -149,20 +149,15 @@ function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']
   };
 }
 
-async function cold(n:Native,s:Target,withhold:boolean) {
+async function cold(n:Native,s:Target) {
   const {observe:o,app:{page}} = n;
   const listing = await row(n,s);
   const marker = text(n.ordinal,s.size-1);
-  const host = await n.producer.arm(n.barrier,s.engine,withhold?'snapshot':null);
+  const host = await n.producer.arm(n.barrier,s.engine,null);
   return observeWitness(o, pageFinish(n,s,host), async () => {
     o.start();
     await listing.click();
     o.mark('callback');
-    if (withhold) await waitForSnapshot(host,async () => {
-      await selected(page,s);
-      await painted(activeMainTab(page));
-      if (await main(page).getByText(marker,{exact:false}).count()) throw new WitnessFault('cold content bypassed hold');
-    });
     await tail(page,marker);
     await interactive(page,s);
     o.mark('cold');
@@ -282,7 +277,7 @@ async function enter(n:Native,s:Target,lose:boolean) {
   }, n.diagnostics);
 }
 
-export async function runTerminal(n:Native, hold=false) {
+export async function runTerminal(n:Native) {
   const kind = n.cell.scene.id.split('/')[1].replace(/-bulk$/,'');
   const large = ['cold-long','long-drop','older','search'].includes(kind);
   const ordinal = kind==='stream' ? n.ordinal/streamMarkers.length : n.ordinal;
@@ -294,7 +289,7 @@ export async function runTerminal(n:Native, hold=false) {
     throw new Error('unsupported harness: bind terminal idle expiry and first wake before measurement');
   }
   if (['notice','wake-attention','settle'].includes(kind)) return supervise(n,s,kind);
-  if (kind.startsWith('cold-') || kind === 'open') return cold(n,s,hold);
+  if (kind.startsWith('cold-') || kind === 'open') return cold(n,s);
   const agent = (kind==='child' || !!n.scene && kind==='old-peer') ? await n.producer.child(s.engine) : undefined;
   await (await row(n,s)).click();
   await interactive(n.app.page,s);

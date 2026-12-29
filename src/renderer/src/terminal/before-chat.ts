@@ -10,7 +10,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { OLDER_TERMINALS } from '@shared/ipc/schema/pty';
-import { bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
@@ -23,7 +23,7 @@ import type { Holder, StartIn } from './machine';
 import { endThere } from './owed-ends';
 import { terminals } from './registry';
 
-/** Where a tab's terminals run while no session has them, and the word they are held under. `session`: the one the chat became, until that machine has been told. */
+/** Where a tab's terminals run while no session has them, and the word they are held under. `session`: the one the chat became, until that machine has been told; a pinned tab, shown beside any other, keeps it. */
 export interface TerminalsThere {
   machine: MachineRef;
   chat: string;
@@ -63,7 +63,7 @@ export function newHolder(chat: AppSessionId): Holder | null {
  */
 export function holderThere(owner: AppSessionId, { machine, chat, session = becameOf(chat) ?? undefined }: TerminalsThere): Holder {
   if (session !== undefined) return { appSessionId: session, machine, chat };
-  const id = wordOf(owner) === chat ? owner : (chat as AppSessionId);
+  const id = wordOf(owner) === chat ? owner : isAddress(owner) ? (addressOf(ipc.localMachine, chat) as AppSessionId) : (chat as AppSessionId);
   return { appSessionId: id, machine, chat, start: () => startIn(id) };
 }
 
@@ -102,6 +102,7 @@ const tabsUnder = (word: string) => Object.entries(useLayout.getState().panelPar
   return there?.chat === word ? [{ id, there }] : [];
 });
 // A pinned tab is no chat's own: it outlives the space it was opened in, and so does what runs in it.
+export const outlivesItsChat = (tab: string): boolean => pinned().has(tab);
 const pinned = (): Set<string> => new Set([...useLayout.getState().panelPinned, ...useLayout.getState().mainPins].map(({ id }) => id));
 
 /** The machines this chat has, or may have, terminals on: its tabs say, shown in this run or not. */
@@ -173,8 +174,9 @@ export async function settle({ machine, chat }: TerminalsThere, session: AppSess
   if (result?.ok !== true) return false;
   terminals.handedOver(chat, session, machine);
   const { panelParams, setPanelParams } = useLayout.getState();
+  const outlive = pinned();
   for (const { id, there } of tabsUnder(chat)) {
-    if (there.machine !== machine) continue;
+    if (there.machine !== machine || outlive.has(id)) continue;
     const { there: _there, ...kept } = panelParams[id] as { there: TerminalsThere };
     void _there;
     setPanelParams(id, kept);

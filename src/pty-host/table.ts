@@ -149,7 +149,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     entry.info.alive ? foregroundOf({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process }) : Promise.resolve({ process: null, busy: false });
   const idle = async (entry: PtyEntry): Promise<boolean> => !entry.info.alive || shellAlone({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process });
   /** The ptys whose folder is still being compared, and the tab each is for. */
-  const entering = new Map<nodePty.IPty, string>();
+  const entering = new Map<nodePty.IPty, { chat: string; label: string; settled: Promise<unknown> }>();
   // What became of a chat, said before a start of its had finished: the session it became, or that it was discarded, and
   // which of its tabs outlive it. Kept with the host, as the terminals are.
   const became = new Map<string, AppSessionId>();
@@ -308,11 +308,11 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       const { file, args, cwd } = await enter(folder, '/bin/sh', ['-c', SAYS_ENTERED, said, program, ...LOGIN_ARGS]);
       refuseWhileClosing(); // nothing has been made yet: from here to the pty nothing yields
       refuseDiscarded(chat, label);
-      const tab = `${chat}\n${label}`;
-      if ([...entering.values()].includes(tab)) throw new Error(`this chat already has a live pty labelled ${label}`);
+      if ([...entering.values()].some((other) => other.chat === chat && other.label === label)) throw new Error(`this chat already has a live pty labelled ${label}`);
       takeTab(chatsHolder(chat), label);
       const pty = open([file, ...args], { cwd, cols, rows, env });
-      entering.set(pty, tab);
+      let settle!: () => void;
+      entering.set(pty, { chat, label, settled: new Promise<void>((resolve) => (settle = resolve)) });
       let late: ReturnType<typeof setTimeout> | undefined;
       const entered = await new Promise<PtyId | number | null>((resolve) => {
         late = setTimeout(() => {
@@ -336,6 +336,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       });
       clearTimeout(late);
       entering.delete(pty);
+      settle();
       if (typeof entered === 'string') return { status: 'started', ptyId: entered, pid: pty.pid, cwd };
       refuseWhileClosing();
       refuseDiscarded(chat, label);
@@ -345,6 +346,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     },
 
     async listBefore({ chat }) {
+      await Promise.all([...entering.values()].filter((start) => start.chat === chat).map(({ settled }) => settled)); // one starting now is told too
       const mine = [...entries.values()].filter((entry) => entry.holder.chat === chat);
       return { ptys: await Promise.all(mine.map(async (entry) => { const [{ process }, alone] = await Promise.all([foreground(entry), idle(entry)]); return { ...heldOf(entry), process, idle: alone }; })) };
     },
