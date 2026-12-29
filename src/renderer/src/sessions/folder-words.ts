@@ -115,7 +115,7 @@ export function runningWords({ running, unreached }: StillRunning): string[] {
     if (there.length === 2 && first !== null && second !== null && first !== second) return `${first} and ${second} are still running in terminals on ${machine}, and stop.`;
     return `${there.length} programs are still running in terminals on ${machine}, and stop.`;
   });
-  return [...ends, ...unreached.map((machine) => `${machine} doesn’t answer, so what runs in a terminal there may go on.`)];
+  return [...ends, ...unreached.map((machine) => `${machine} doesn’t answer. Anything still running in a terminal there stops when it’s back.`)];
 }
 
 export const PLACE = {

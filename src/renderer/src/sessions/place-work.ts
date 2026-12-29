@@ -6,7 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 export interface StillRunning {
   /** `program`: what runs, where its machine could name it. */
   running: readonly { program: string | null; machine: string }[];
-  /** The machines that can't be asked now, by name: something may still run there. */
+  /** The machines that can’t be asked now, by name: what may still run there ends when each is back. */
   unreached: readonly string[];
 }
 export interface PlaceWork {

@@ -223,7 +223,7 @@ describe('Discard of a chat in a folder', () => {
   it.each<[StillRunning, string[]]>([
     [{ running: [{ program: null, machine: 'studio' }], unreached: [] }, ['A program is still running in a terminal on studio, and stops.']],
     [{ running: [{ program: 'vite', machine: 'studio' }, { program: 'cargo', machine: 'studio' }], unreached: [] }, ['vite and cargo are still running in terminals on studio, and stop.']],
-    [{ running: [{ program: 'node', machine: 'studio' }, { program: 'node', machine: 'studio' }], unreached: ['mini'] }, ['2 programs are still running in terminals on studio, and stop.', 'mini doesn’t answer, so what runs in a terminal there may go on.']],
+    [{ running: [{ program: 'node', machine: 'studio' }, { program: 'node', machine: 'studio' }], unreached: ['mini'] }, ['2 programs are still running in terminals on studio, and stop.', 'mini doesn’t answer. Anything still running in a terminal there stops when it’s back.']],
   ])('in words: %o', (still, words) => expect(runningWords(still)).toEqual(words));
 });
 
