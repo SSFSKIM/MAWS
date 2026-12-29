@@ -212,6 +212,28 @@ test('RW8: the journey', async () => {
           await sleep(1_000);
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
         });
+        await step('send, and type on at once, with an input method', lane, async (s) => {
+          const text = 'And one thing more?';
+          const cdp = await stage.page.context().newCDPSession(stage.page);
+          const compose = (words: string) => cdp.send('Input.imeSetComposition', { text: words, selectionStart: words.length, selectionEnd: words.length });
+          const had = await send(s, text);
+          for (const [parts, whole] of [[['ㄱ', '그', '글'], '글'], [['ㅇ', '이', '입'], '입'], [['ㄴ', '니', '닏'], '니'], [['ㄷ', '다'], '다']] as const) {
+            for (const part of parts) { await compose(part); await sleep(45); }
+            await cdp.send('Input.insertText', { text: whole });
+          }
+          await stage.page.keyboard.insertText(' ok');
+          s.note('typed until ms', s.since());
+          await onHost(one, text, 1, had);
+          await expect(line()).toHaveCount(0);
+          await sleep(1_500);
+          s.is('what was typed on is in the box', await message(stage.page).innerText(), '글입니다 ok');
+          s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
+          await cdp.detach();
+          await message(stage.page).click();
+          await stage.page.keyboard.press('ControlOrMeta+A');
+          await stage.page.keyboard.press('Backspace');
+          await stage.atRest(one);
+        });
         await step('send as the link is lost, which is back in 2 s', lane, async (s) => {
           const text = 'And the retry list?';
           const had = stage.entered(one, stage.words(one, text));
@@ -648,7 +670,7 @@ test('RW8: the journey', async () => {
           await expect(main(stage.page).getByText(stage.lastRow(one)).last()).toBeAttached();
           await sleep(1_000);
           const scroller = () => main(stage.page).locator('[data-transcript-scroller]:visible').first();
-          const end = () => scroller().evaluate((el) => { const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter((r) => r.innerText.trim() !== ''); const row = rows.at(-1)!; return { words: row.innerText.replace(/\s+/g, ' ').trim().slice(-80), top: Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) }; });
+          const end = () => scroller().evaluate((el) => { const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter((r) => r.innerText.trim() !== ''); const row = rows.at(-1)!; return { words: row.innerText.replace(/\s+/g, ' ').replace(/ Copy\b.*$/, '').trim().slice(-60) /* without what acts on it */, top: Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) }; });
           const was = await end();
           await stage.endApp('quit');
           route.cut();
