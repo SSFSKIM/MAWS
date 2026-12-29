@@ -750,6 +750,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               placeholder={placeholder}
               uploadsTo={uploadsTo}
               searchesFiles={spawnAt === null}
+              marksPress={!unstarted && !local /* what becomes of it is a round trip away */}
               tellsMods
             />
           </div>
