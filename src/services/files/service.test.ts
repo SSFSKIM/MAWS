@@ -755,7 +755,10 @@ describe('files service write', () => {
 
     it('says another word for the file a link on the path leads to since, in the same checkout', async () => {
       mkdirSync(inRoot('.git'));
-      for (const version of ['v1', 'v2']) (mkdirSync(inRoot(version)), writeFileSync(inRoot(version, 'a.txt'), 'same\n'));
+      for (const version of ['v1', 'v2']) {
+        mkdirSync(inRoot(version));
+        writeFileSync(inRoot(version, 'a.txt'), 'same\n');
+      }
       const path = inRoot('now', 'a.txt');
       fs.symlinkSync(inRoot('v1'), inRoot('now'));
       const { checkout } = await service().read({ appSessionId: A, path, hash: true });
