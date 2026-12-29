@@ -735,6 +735,11 @@ describe('the decision without a channel', () => {
     expect(await ask('app-own', whoA)).toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
     expect(await ask('app-own', whoB), 'nor whose it is not').toEqual(await ask('app-own', whoA));
     expect(new Set(await ask('app-none', whoB))).toEqual(new Set(['unavailable']));
+    // and it says that this is why, which the gate holds a read for (gate-hold.test.ts); of a query nobody is told
+    const why = (name: string, input: unknown, kind: 'call' | 'sub') => unit.authorizer.authorize({ kind, name, input }, whoB, Date.now());
+    const refused = { ok: false, reason: 'unavailable', settling: true };
+    expect(await why('session.get', { appSessionId: 'app-none' }, 'call')).toEqual(refused);
+    expect(await why('sub', { t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-none' }, view: 'full' }, 'sub')).toEqual(refused);
     for (const [key, record] of held) unit.records.set(key, record);
     expect(await ask('app-private', whoB), 'nor by what a lost link left').toEqual(['unavailable', 'unavailable', 'unavailable', 'unavailable']);
     // an artifact's row says one word whatever it names, so one the member may not see is not told from none
@@ -743,6 +748,7 @@ describe('the decision without a channel', () => {
     unit.setSettling(false);
     expect(await ask('app-own', whoA)).toEqual(['ok', 'ok', 'ok', 'ok']);
     expect(await ask('app-private', whoB)).toEqual(['grade', 'grade', 'grade', 'grade']);
+    expect(await why('session.get', { appSessionId: 'app-private' }, 'call')).toEqual({ ok: false, reason: 'grade' });
   });
 
   it('answers a web-cards device’s query only for what its class may do, on a session its member owns', async () => {

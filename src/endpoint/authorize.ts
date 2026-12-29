@@ -138,7 +138,7 @@ export type Who = { member: string; device: string; clientClass: DeviceClass; cl
 const ROW_FOLDER_ACTS: ReadonlySet<string> = new Set(['session.projects.link', 'session.projects.remove']);
 // `opened` (M9's review 1, Fix 1c): the asking member's opens for an act that reads in a folder it names by its row, not
 // by a directory the setup policy checks (`session.projects.link`, `remove`)
-export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; missing?: true /* the session's own folder, which is not there (`withinCheckout`) */; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor };
+export type Decision = { ok: true; target?: SessionTarget; artifact?: ArtifactTarget; setup?: SetupTarget; opened?: string[]; missing?: true /* the session's own folder, which is not there (`withinCheckout`) */; reader?: Reader; stands?: () => boolean } | { ok: false; reason: RefusalReason; pastFloor?: PastFloor; settling?: true /* RW8: `unavailable` for that alone (`#noStanding`), and only until sminos has said whose the sessions are: the gate holds a read for it */ };
 /**
  * The question sheet's C6.1: a sheet row's refusal reached past the floor (the policy's `read-only`, and any later): the
  * session and the rank the request had passed, on the placement the decision read. That placement can be stale by the
@@ -252,6 +252,8 @@ const refuse = (reason: RefusalReason): Decision => ({ ok: false, reason });
 /** A decision that stands but for presence, checked once it is known to have been taken against the state now. */
 type Standing = { decision: Decision; presence?: () => Promise<Decision> };
 const decided = (decision: Decision): Standing => ({ decision });
+/** A refusal for want of a standing: `reason` is `unavailable` there only while the machine settles (`#noStanding`). */
+const standless = (decision: Decision): Decision => (!decision.ok && decision.reason === 'unavailable' ? { ...decision, settling: true } : decision);
 /** The part of a record a decision rests on. */
 /** UX wave U9 (M2): the rows that fork their target session, which the caller must also view (step 4). */
 const FORKS: ReadonlySet<string> = new Set(['session.fork']);
@@ -507,6 +509,7 @@ export class Authorizer {
     let passed: PastFloor | null = null;
     const past = (reason: RefusalReason): Decision => (passed === null || reason === 'grade' ? refuse(reason) : { ok: false, reason, pastFloor: passed });
     const no = (reason: RefusalReason) => decided(past(reason));
+    const noRank = (reason: RefusalReason) => decided(standless(past(reason)));
     // 1. Offered, as this kind of request, and an action about this machine from this device.
     const row = Object.hasOwn(this.#offers.commands, name) ? this.#offers.commands[name] : undefined;
     if (row === undefined) return no('not-offered');
@@ -569,17 +572,17 @@ export class Authorizer {
     }
     // A missing record at startup is not a withdrawal: the asking Mac would delete what it kept.
     if (name === 'session.send.waited' && (resolved.kind !== 'session' || peekRecord(this.ctx.records, resolved.target) === null)) return no('unavailable');
-    if (resolved.kind === 'unknown') return no(ownFloor ? 'class' : noStanding);
+    if (resolved.kind === 'unknown') return noRank(ownFloor ? 'class' : noStanding);
     const target = resolved.kind === 'session' ? resolved.target : undefined;
     const artifact = resolved.kind === 'artifact' ? resolved : undefined;
     const record = target === undefined ? null : reads.record(target, resolved.kind === 'session' ? resolved.launchedBy : undefined);
     // C6.3 (V1): the phone stands on a sheet by ownership alone, judged here, before the effect's grade and the policy
     if (ownFloor && !owns(record, who.member, await reads.owners())) return no('class');
     const atFloor = ownFloor ? null : await this.#stands(floor, target, record, who, reads, artifact, noStanding);
-    if (atFloor !== null) return no(atFloor);
+    if (atFloor !== null) return noRank(atFloor);
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
-    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return no(noStanding);
+    if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return noRank(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
@@ -598,7 +601,7 @@ export class Authorizer {
     if (kind === 'call' && grade !== 'list' && grade !== 'view') return no('act-required');
     if (grade !== floor) {
       const atGrade = await this.#stands(grade, target, record, who, reads, artifact, noStanding);
-      if (atGrade !== null) return no(atGrade);
+      if (atGrade !== null) return noRank(atGrade);
     }
     if (passed !== null && grade !== null && isSessionRank(grade)) passed = { ...passed, grade };
 
@@ -667,7 +670,8 @@ export class Authorizer {
 
   /**
    * Why a member without the standing on a session is refused: `grade`, final to whoever asked. RW8: while nobody's can be
-   * told yet (`settling`) it is `unavailable`, which is asked again; of every session alike, one never heard of too.
+   * told yet (`settling`) it is `unavailable`, for which the gate holds a read (gate.ts); of every session alike, one never
+   * heard of too.
    */
   #noStanding(): RefusalReason {
     return this.ctx.records.settling?.() === true ? 'unavailable' : 'grade';
@@ -737,11 +741,11 @@ export class Authorizer {
     if (webCards && !cards) return refuse('class');
     const resolved: Resolved = await resolveSubscription(message.session, { dispatch: reads.dispatch, log: (line) => this.ctx.log(line), ...(feed === 'checkout' ? { terminal: reads.terminal } : {}) });
     if (resolved.kind === 'refused') return refuse(resolved.reason);
-    if (resolved.kind !== 'session') return refuse(webCards ? 'grade' : this.#noStanding());
+    if (resolved.kind !== 'session') return standless(refuse(webCards ? 'grade' : this.#noStanding()));
     const record = reads.record(resolved.target, resolved.launchedBy);
     const owners = await reads.owners();
     const allowed = cards ? owns(record, who.member, owners) : rankAtLeast(sessionRank(record, who.member, owners), 'view');
-    if (!allowed) return refuse(webCards ? 'class' : this.#noStanding());
+    if (!allowed) return standless(refuse(webCards ? 'class' : this.#noStanding()));
     if (resolved.unavailable === true) return refuse('unavailable');
     return { ok: true, target: resolved.target };
   }

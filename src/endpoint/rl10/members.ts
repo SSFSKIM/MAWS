@@ -475,6 +475,11 @@ export class Members implements RecordSource, CheckoutSource {
     return !this.#linked && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
   }
 
+  /** RW8 (`RecordSource`). */
+  onSettled(listener: () => void): () => void {
+    return this.onSeen((what) => void (what === 'done' && listener()));
+  }
+
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
   async #judgeDeferred(): Promise<void> {
     const link = this.#links;

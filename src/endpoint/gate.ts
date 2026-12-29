@@ -11,12 +11,18 @@
 // codec's tagged form (bytes.ts): authorization decides, and validates, the decoded copy, and a call's executor is handed
 // it; an act's executor gets the action as it was sealed, its `args` tagged, which the ledger decodes for itself. An
 // `artifact`-rule decision names its artifact (`Granted.artifact`), which an act's claim records.
+//
+// RW8: while the machine can't tell yet whose its sessions are (`settling`: its MAWS just started, or sminos's link was just
+// lost), a read or a subscription refused for that alone is held here, and decided once sminos has said it, or HELD_MS
+// after it came. It is usually a second or two. Without it every reader on every device would have to know of that moment
+// and ask again. An act is refused at once: its sender would not know that it still waits. At most HELD_MAX a channel are
+// held, the rest refused as before, and a channel's end drops its own.
 import type { ActMessage, CallMessage, SubMessage } from 'org-protocol';
 import type { Reader } from '@shared/ipc/client';
 import type { ArtifactTarget, AuthorizeRequest, Decision, PastFloor, SetupTarget, Who } from './authorize';
 import { readBytes } from './bytes';
 import type { ChannelRoutes, RemoteChannel } from './channels';
-import type { SessionTarget } from './sources';
+import type { RecordSource, SessionTarget } from './sources';
 
 /**
  * An authorized request's decision: the session it is about, where it names one, or the artifact (P5 O7 M5a), or (P5 O7
@@ -47,14 +53,22 @@ const UNAVAILABLE: Executors = {
   sub: (channel, m) => void channel.send({ t: 'ended', sub: m.sub, reason: 'unavailable' }),
 };
 
+/** RW8: how long a read waits here for the machine to settle, well inside its asker's own time (10 s), and how many of a channel's do. */
+export const HELD_MS = 5_000;
+export const HELD_MAX = 64;
+
 export type GateContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
+  /** RW8: whether the machine settles, and its end; absent, nothing is held. */
+  records?: Pick<RecordSource, 'settling' | 'onSettled'>;
   now(): number;
   log(line: string): void;
 };
 
 export class Gate {
   #executors: Executors = UNAVAILABLE;
+  /** RW8: what each channel has held, each let go by its call. */
+  readonly #held = new WeakMap<RemoteChannel, Set<() => void>>();
 
   constructor(private readonly ctx: GateContext) {}
 
@@ -92,13 +106,14 @@ export class Gate {
   #decide(channel: RemoteChannel, request: AuthorizeRequest, answer: { granted(decision: Granted): void; refused(reason: string, pastFloor?: PastFloor): void }): void {
     const who: Who = { member: channel.member, device: channel.device, clientClass: channel.clientClass, client: channel.client };
     const askedAt = this.ctx.now();
-    this.ctx
-      .authorize(request, who, askedAt)
+    const decide = (now: number): void => void this.ctx
+      .authorize(request, who, now)
       .then((decision) => {
         if (channel.closed) {
           if (request.name === 'session.send.waited') answer.refused('unavailable'); // retire its pending wake
           return;
         }
+        if (!decision.ok && decision.settling === true && request.kind !== 'act' && this.#hold(channel, askedAt + HELD_MS, decide)) return;
         if (decision.ok) answer.granted({ ...(decision.target === undefined ? {} : { target: decision.target }), ...(decision.artifact === undefined ? {} : { artifact: decision.artifact }), ...(decision.setup === undefined ? {} : { setup: decision.setup }), ...(decision.opened === undefined ? {} : { opened: decision.opened }), ...(decision.missing === undefined ? {} : { missing: decision.missing }), ...(decision.reader === undefined ? {} : { reader: decision.reader }), ...(decision.stands === undefined ? {} : { stands: decision.stands }), askedAt });
         else answer.refused(decision.reason, decision.pastFloor);
       })
@@ -106,5 +121,34 @@ export class Gate {
         this.ctx.log(`endpoint: a \`${request.kind}\` on channel ${channel.key} could not be decided or handed on: ${(error as Error).message}`);
         if (!channel.closed || request.name === 'session.send.waited') answer.refused('unavailable');
       });
+    decide(askedAt);
+  }
+
+  /** RW8: `decide` once the machine has settled, or at `until`; false where nothing more is held for this request. */
+  #hold(channel: RemoteChannel, until: number, decide: (now: number) => void): boolean {
+    const left = until - this.ctx.now();
+    if (this.ctx.records?.onSettled === undefined || left <= 0) return false;
+    let held = this.#held.get(channel);
+    if (held === undefined) {
+      const mine = new Set<() => void>();
+      this.#held.set(channel, (held = mine));
+      channel.onClose(() => mine.forEach((letGo) => letGo()));
+    }
+    if (held.size >= HELD_MAX) return false;
+    const all = held;
+    const letGo = () => {
+      all.delete(letGo);
+      clearTimeout(timer);
+      off();
+    };
+    const again = () => {
+      letGo();
+      decide(this.ctx.now());
+    };
+    const timer = setTimeout(again, this.ctx.records.settling?.() === false ? 0 : left); // it settled as this was decided
+    timer.unref?.();
+    const off = this.ctx.records.onSettled(again);
+    all.add(letGo);
+    return true;
   }
 }
