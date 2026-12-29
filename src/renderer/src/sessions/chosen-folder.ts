@@ -26,13 +26,13 @@ const TAKES_THE_PATH: ReadonlySet<string> = new Set<FolderReason>(['enrollment',
 // What may have passed since: asked after again as the person comes back.
 const MAY_BE_BACK: ReadonlySet<string> = new Set<FolderReason>(['gone', 'unreadable', 'no-folder']);
 
-/** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody is told that it is asked. */
+/** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody pressed, so nobody is told that it is asked, and no other folder is taken for the one it holds. */
 export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { open?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<void> {
   const target = elsewhereFor(tab);
   if (target === null || target.checkout === null || target.checkout === HOME_CHECKOUT) return;
   const was = folderStandingOf(tab);
   const { folder, checkout } = target;
-  const asked = folder !== undefined && !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason)) ? { binding: folder.binding } : { path: folder?.path ?? checkout };
+  const asked = folder !== undefined && (quiet === true || !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason))) ? { binding: folder.binding } : { path: folder?.path ?? checkout };
   if (quiet !== true) sayFolder(tab, target, { at: 'opening' });
   const result = await client.invoke('folder.open', { ...asked, ...how }, { machine: target.machine }).catch(() => null);
   const now = useRemoteSpawn.getState().chosen.get(tab);

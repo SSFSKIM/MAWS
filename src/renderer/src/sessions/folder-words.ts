@@ -67,7 +67,7 @@ export interface PlaceWords {
 /** The place in one line: where it is while nothing is wrong, else what is, with the one press that helps. */
 export function placeWords(state: PlaceState): PlaceWords {
   const { name } = state;
-  const where: PlaceWords = { words: state.path === null ? '' : `${fromHome(state.path)} on ${name}`, act: null };
+  const where: PlaceWords = { words: state.path === null ? '' : state.path === HOME_CHECKOUT ? `${name}’s home folder` : `${fromHome(state.path)} on ${name}`, act: null };
   switch (state.is) {
     case 'here':
     case 'waiting':
