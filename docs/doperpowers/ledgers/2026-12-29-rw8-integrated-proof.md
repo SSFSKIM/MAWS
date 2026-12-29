@@ -49,7 +49,9 @@ Milliseconds from the action to what the person waits for, median / 95th percent
 | Relay | 284 / 340 | 427 / 1,054 | 432 / 548 |
 | KB received | 548 | 565 | 136 |
 
-On the direct route it is as fast as before again. Over the relay the slow openings are halved, but the median gained nothing and is still about 150 ms behind. @PACER@
+On the direct route it is as fast as before again. Over the relay the slow openings are halved, but the median gained nothing and was 150 ms behind.
+
+So the relay was measured again, with a record of every window the pacing sent ([run 52450214901](https://github.com/SSFSKIM/MAWS/actions/runs/52450214901)): 300 / 393 before (12 openings), 337 / 508 on master `a5a12c3899` with #1357 (24). **The gap is about 40 ms, not 150**; the first figure was the spread of 12 openings on one Mac. A build whose window never shrinks when nothing filled it gave 329 / 583, so the pacing isn't what is left. Nothing was changed: the median is inside a round trip and 300 ms, which is what was asked for.
 
 **With the first sign of a Send mended** (#1355), on master `97541d4d2c`, 12 a cell, median / worst: 12 / 20 and 12 / 23 for a terminal session (direct, relay), 13 / 20 and 11 / 20 for an app session.
 
@@ -58,7 +60,7 @@ On the direct route it is as fast as before again. Over the relay the slow openi
 | Target (95th percentile) | Result |
 |---|---|
 | A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68, and what makes the slow ones slow wasn't looked into |
-| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct and by 190 ms over the relay |
+| An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct; over the relay the median is 337 and the second worst of 24 is 490, over by 135 |
 | An unopened session's request seen in a round trip + 250 ms (about 305) | Met in the journey: 268 ms. One sight of it in a play, not a percentile |
 | After a wake, who needs you within 2 s of the link's return | Met in the journey for a lost link: 899 ms. A Mac's real sleep wasn't tried here |
 | First sign of Send and Stop in 100 ms | Stop: met (25 to 39). Send: missed by 72 to 177 ms as RW4 to RW7 left it, met since #1355 (worst 23) |
