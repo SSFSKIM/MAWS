@@ -546,5 +546,12 @@ describe('the unstarted title and the creator', () => {
     expect(unstartedTitle(A)).toEqual({ title: 'New chat', project: 'repo', projectId: P1 });
     act(() => putIntent(pageIntent({ projectId: null }))); // "Don't work in a project"
     expect(unstartedTitle(A)).toEqual({ title: 'New chat', project: null, projectId: null });
+    // RW9 F2: on another machine it goes by its folder there, and is in none of this Mac's projects
+    act(() => putIntent(pageIntent({ projectId: P1 })));
+    const studio = { machine: OTHER_MACHINE, name: 'studio', key: null };
+    act(() => useRemoteSpawn.getState().choose(A, { ...studio, checkout: null }));
+    expect(unstartedTitle(A)).toEqual({ title: 'New chat', project: null, projectId: null, there: { machine: OTHER_MACHINE, path: null } });
+    act(() => useRemoteSpawn.getState().choose(A, { ...studio, checkout: '/home/dana/code/atlas' }));
+    expect(unstartedTitle(A)).toEqual({ title: 'atlas', project: 'atlas', projectId: null, there: { machine: OTHER_MACHINE, path: '/home/dana/code/atlas' } });
   });
 });

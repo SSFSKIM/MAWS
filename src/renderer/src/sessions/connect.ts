@@ -52,9 +52,10 @@ export function unstartedTitle(appSessionId: AppSessionId): UnstartedTitleAnswer
   if (intent === undefined) return null;
   const project = projectNameOf(appSessionId);
   const target = elsewhereFor(appSessionId);
-  if (target === null || target.key !== null) return { title: NEW_CHAT, project, projectId: intent.projectId };
+  const title = (target === null ? null : folderNameOf(target)) ?? NEW_CHAT; // RW9 F2: as its row and its heading
+  if (target === null || target.key !== null) return { title, project, projectId: intent.projectId };
   const { machine, registry } = target; // RW9 F2: a place of its own there, whatever project here the chat was made in
-  return { title: NEW_CHAT, project, projectId: null, there: { machine, path: placedAt(target), ...(registry !== undefined && { registry }) } };
+  return { title, project, projectId: null, there: { machine, path: placedAt(target), ...(registry !== undefined && { registry }) } };
 }
 
 // The strip and the toolbar call `unstartedTitle` during render without subscribing to the intents, so a change of what
