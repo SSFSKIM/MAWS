@@ -67,6 +67,9 @@ const heldTargets = (): Map<AppSessionId, SpawnTarget> => {
 /** Whether two targets name one place: the same machine and the same checkout there. */
 export const samePlace = (a: SpawnTarget, b: SpawnTarget | null): boolean => b !== null && a.machine === b.machine && a.checkout === b.checkout;
 
+/** RW9 F1: whether two targets are one place and, where both know which folder their machine opened there, one folder. */
+export const sameFolder = (a: SpawnTarget, b: SpawnTarget | null): boolean => b !== null && samePlace(a, b) && (a.folder === undefined || b.folder === undefined || a.folder.id === b.folder.id);
+
 export const useRemoteSpawn = create<RemoteSpawnStore>()((set) => ({
   chosen: heldTargets(),
   spawning: new Map(),
@@ -74,7 +77,7 @@ export const useRemoteSpawn = create<RemoteSpawnStore>()((set) => ({
     // another machine chosen (or this Mac), or 2026-11-06 another place there: the held attempt is the person's to leave,
     // so a reload restores, and the next Send asks after, only the place the chip names
     const held = unconfirmed.get(tab);
-    if (held !== null && held.left !== true && !samePlace(held.target, target)) unconfirmed.set(tab, { ...held, open: false, left: true });
+    if (held !== null && held.left !== true && !(target !== null && sameFolder(held.target, target))) unconfirmed.set(tab, { ...held, open: false, left: true });
     set((s) => {
       const chosen = new Map(s.chosen);
       if (target === null) chosen.delete(tab);
@@ -138,7 +141,7 @@ function take(intent: SetupIntent): void {
   }
   heldThere.add(tab);
   if (now !== undefined && same(elsewhereOf(now), intent.elsewhere)) return;
-  const target: SpawnTarget = { ...intent.elsewhere, ...(now?.trust !== undefined && samePlace(now, intent.elsewhere) && { trust: now.trust }) };
+  const target: SpawnTarget = { ...intent.elsewhere, ...(now?.trust !== undefined && sameFolder(now, intent.elsewhere) && { trust: now.trust }) };
   useRemoteSpawn.setState((s) => ({ chosen: new Map(s.chosen).set(tab, target) }));
 }
 
@@ -159,7 +162,7 @@ export function restoreHeldAttempts(): void {
 /** Whether a start there is out already, taken and not confirmed: the tab's next Send checks on it, and starts nothing. */
 export function startIsOut(tab: AppSessionId, target: SpawnTarget): boolean {
   const held = unconfirmed.get(tab);
-  return held !== null && held.open && held.left !== true && samePlace(held.target, target);
+  return held !== null && held.open && held.left !== true && sameFolder(held.target, target);
 }
 
 export const targetFor = (chosen: ReadonlyMap<AppSessionId, SpawnTarget>, tab: AppSessionId, key: string | null): SpawnTarget | null => {
