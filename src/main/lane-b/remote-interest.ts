@@ -8,6 +8,9 @@
 // A tab of a session the org rows list as lane A is O9's adapter's: it is not held here, and one held is let go at once
 // once the rows say so.
 //
+// RW9 F6: a chat just started there is held too, tab or none, until its first message has gone or is the person's again
+// (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open.
+//
 // `open` is called for every address a tab holds at each read (opening is the adapter's to make idempotent, and a
 // re-read is how a later click retries a session that could not be placed); `close` once, after the linger, or at once
 // when the machine stops being reached over RL2 (`refresh`, after its link closed).
@@ -76,6 +79,8 @@ export interface RemoteInterestDeps {
   /** Whether the org rows list the session as lane A. */
   isLaneA(machine: MachineRef, session: string): boolean;
   lingerMs: number;
+  /** The chats started there whose first message is still to go. */
+  starting?(): readonly string[];
   open(machine: MachineRef, app: string): void;
   close(machine: MachineRef, app: string): void;
   /** RW4: its last tab closed; `close` follows after the linger, unless one opens again. */
@@ -95,7 +100,12 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
   function read(): void {
     if (stopped) return;
     const now = new Set<string>();
-    for (const [machine, apps] of remoteSessionsInTabs(deps.layout.get('main.tabs'), deps.local)) {
+    const wanted = remoteSessionsInTabs(deps.layout.get('main.tabs'), deps.local);
+    for (const address of deps.starting?.() ?? []) {
+      if (!isAddress(address) || machineOf(address) === deps.local) continue;
+      wanted.set(machineOf(address), (wanted.get(machineOf(address)) ?? new Set()).add(bareOf(address)));
+    }
+    for (const [machine, apps] of wanted) {
       if (!deps.isRemote(machine)) continue;
       for (const app of apps) {
         if (deps.isLaneA(machine, app)) continue;

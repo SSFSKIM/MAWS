@@ -39,6 +39,10 @@ import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
 import { folderStandingOf } from '../ipc/place'; // RW9 F1
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
+import type { ChatStart } from '@shared/ipc/schema/intent'; // RW9 F6
+import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { connectStarts, resetStarts } from '../sessions/start-chat';
+import { applyStart } from '../stores/starts';
 import { unconfirmed } from '../sessions/spawn-target';
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
 import { resetPrestarts } from '../sessions/prestart'; // ticket 851, M3
@@ -1193,6 +1197,91 @@ describe('a New chat tab started on another machine', () => {
     act(() => useDialogs.setState({ open: null }));
     await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' })); // settled, so nothing is left starting
     await waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
+  });
+
+  // RW9 F6: a machine that starts a chat in the folder that is open: what became of the Send stands above the box
+  describe('on a machine that starts a chat in the open folder', () => {
+    const line = () => within(composerOf(0)).queryByRole('status', { name: 'Starting' });
+    const starts = (over: Partial<ChatStart>): ChatStart => ({ tab: A, machine: OTHER_MACHINE, name: 'mini', message: 'm1', pressedAt: 1, stands: 'going', asking: false, cut: false, session: null, why: null, ...over });
+    let off: () => void;
+    beforeEach(() => {
+      useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, machine]) => [ref, { ...machine, capabilities: [FOLDER_STARTS_CAPABILITY] }])) }));
+      resetStarts();
+      off = connectStarts(fake.client);
+      stubIntent({}, {}, chosen);
+      act(() => useRemoteSpawn.getState().choose(A, target));
+      mount([{ index: 0, id: A }]);
+    });
+    afterEach(() => {
+      off();
+      resetStarts();
+    });
+    const says = (over: Partial<ChatStart>) => act(() => applyStart(starts(over)));
+
+    it('starts in it with nothing added and no text in the start, the words readable and not to be changed meanwhile', async () => {
+      await type('build it');
+      await key(editorOf(), { key: 'Enter' });
+      expect(line()?.textContent).toBe('Starting on mini…');
+      await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
+      await act(() => fake.reply('folder.entry', { status: 'stands', word: 'w.w' }));
+      await waitFor(() => expect(fake.pending('intent.startChat')).toBe(1));
+      expect(invoked('intent.startChat')).toEqual([expect.objectContaining({ tab: A, spawn: { checkout: '/srv/site', permission_mode: expect.any(String), folder: 'w.w', until: 'ready' } })]);
+      await act(() => fake.reply('intent.startChat', { joined: false }));
+      expect([editorOf().editor.getText(), editorOf().editor.isEditable]).toEqual(['build it', false]);
+      await key(editorOf(), { key: 'Enter' }); // a second press is no second start
+      expect([invoked('intent.startChat').length, invoked('folder.open'), invoked('session.projects.list'), invoked('session.spawn')]).toEqual([1, [], [], []]);
+    });
+
+    it('says why nothing was started, with the one press that helps, and gives the box back', async () => {
+      await type('build it');
+      says({ stands: 'not-started', why: { from: 'folder', reason: 'replaced' } });
+      expect(line()?.textContent).toBe('Not started. Another folder is here now. The one you opened was moved or deleted, and this one has its name.Open this one');
+      says({ stands: 'not-started', why: { from: 'link', reason: 'not-sent', words: 'Not sent: mini never received it' } });
+      expect(line()?.textContent).toBe('Not started: mini can’t be reachedTry again');
+      expect(editorOf().editor.isEditable).toBe(true);
+      await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
+      expect(line()?.textContent).toBe('Starting on mini…');
+      await act(() => fake.reply('folder.entry', { status: 'refused', reason: 'gone' }));
+      await waitFor(() => expect(line()?.textContent).toContain('This folder isn’t on mini any more'));
+    });
+
+    it('asks for the trust first, then starts by the same Send', async () => {
+      await type('build it');
+      says({ stands: 'not-started', why: { from: 'machine', reason: 'untrusted' } });
+      await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Review trust…' }));
+      const { open } = useDialogs.getState();
+      expect(open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'trust', tab: A, target } });
+      act(() => {
+        useRemoteSpawn.getState().choose(A, { ...target, trust: 'accepted' });
+        if (open?.kind === 'remoteSetup' && open.request.kind === 'trust') open.request.then?.();
+        useDialogs.setState({ open: null });
+      });
+      await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
+      await act(() => fake.reply('folder.entry', { status: 'stands', word: 'w.w' }));
+      await waitFor(() => expect(invoked('intent.startChat')).toEqual([expect.objectContaining({ spawn: expect.objectContaining({ trust: 'accepted' }) })]));
+      await act(() => fake.reply('intent.startChat', { joined: false }));
+    });
+
+    it('starts no other by itself where nobody can say what became of the first', async () => {
+      await type('build it');
+      says({ stands: 'unknown' });
+      await key(editorOf(), { key: 'Enter' });
+      expect(invoked('folder.entry')).toEqual([]);
+      await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Start a new session on mini' }));
+      await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
+      await act(() => fake.reply('folder.entry', { status: 'refused', reason: 'gone' }));
+    });
+
+    it('gives the box back while the machine is away for long, and its Send still starts no second', async () => {
+      await type('build it');
+      says({ asking: true, cut: true });
+      expect(line()?.textContent).toContain('mini can’t be reached');
+      await type(' now');
+      expect(editorOf().editor.getText()).toContain('now');
+      await key(editorOf(), { key: 'Enter' });
+      expect(invoked('folder.entry')).toEqual([]);
+    });
   });
 
   // Board ticket 421 (D11): `session.spawn` carries no set, so a chat that will start on another machine offers no Tools

@@ -68,7 +68,7 @@ export type IntentSend = (typeof INTENT_SENDS)[number];
  * - `going`: pressed, or on its way; only asked about once it may have left (`asking`: its machine can't be reached now, or
  *   is being asked after a restart);
  * - `started`: the chat is there (`session`), and its first message is still where it was written, under `message` from now on;
- * - `not-started`: nothing runs, and nothing will; `why`: its folder's own word (a FolderReason), the machine's or the link's;
+ * - `not-started`: nothing runs, and nothing will; `why`: its folder's own word (a FolderReason), the machine's or the link's (`words`: as main says it);
  * - `unknown`: nobody can say. Only the person starts another.
  */
 export const ChatStartSchema = z.strictObject({
@@ -76,16 +76,15 @@ export const ChatStartSchema = z.strictObject({
   machine: MachineRefSchema,
   name: z.string(), // the machine's, for words
   message: IdSchema,
-  draft: z.string().nullable(), // the version of the tab's stored draft that is that message
   pressedAt: z.number(),
   stands: z.enum(['going', 'started', 'not-started', 'unknown']),
   asking: z.boolean(),
   cut: z.boolean(), // its message doesn't go by itself any more: the page or the app ended, or the machine was away too long
   session: z.string().nullable(),
-  why: z.strictObject({ from: z.enum(['folder', 'machine', 'link']), reason: z.string() }).nullable(),
+  why: z.strictObject({ from: z.enum(['folder', 'machine', 'link']), reason: z.string(), words: z.string().optional() }).nullable(),
 });
 export type ChatStart = z.infer<typeof ChatStartSchema>;
-const ChatStartInputSchema = ChatStartSchema.pick({ tab: true, machine: true, name: true, message: true, draft: true, pressedAt: true }).extend({ spawn: SessionSpawnInputSchema });
+const ChatStartInputSchema = ChatStartSchema.pick({ tab: true, machine: true, name: true, message: true, pressedAt: true }).extend({ spawn: SessionSpawnInputSchema });
 export type ChatStartInput = z.infer<typeof ChatStartInputSchema>;
 const ofTab = z.strictObject({ tab: z.string().min(1) });
 

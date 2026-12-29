@@ -21,7 +21,7 @@ import { intentStore, type KeptIntent } from './store';
 
 const CHAT = addressOf(MINI, 'app-new' as AppSessionId);
 const MESSAGE = '11111111-1111-4111-8111-111111111111';
-const INPUT: ChatStartInput = { tab: 'tab-1', machine: MINI, name: 'mini', message: MESSAGE, draft: 'v1', pressedAt: 0, spawn: { checkout: '/home/me/secret-folder', permission_mode: 'default', folder: 'w.w', until: 'ready' } };
+const INPUT: ChatStartInput = { tab: 'tab-1', machine: MINI, name: 'mini', message: MESSAGE, pressedAt: 0, spawn: { checkout: '/home/me/secret-folder', permission_mode: 'default', folder: 'w.w', until: 'ready' } };
 
 let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-starts-'))));
@@ -196,14 +196,16 @@ describe('a chat’s start on another machine', () => {
     first.starts.stop();
     const second = new App(machine, false);
     await second.starts.start();
-    expect(second.now).toMatchObject({ stands: 'going', cut: true, message: MESSAGE, draft: 'v1' });
+    expect(second.now).toMatchObject({ stands: 'going', cut: true, message: MESSAGE });
     machine.restarted(); // and that machine's host too
     second.back();
     await until(() => second.now?.stands, 'started');
     expect(machine.chats).toBe(1);
     expect(second.starts.take('tab-1', second.page)).toEqual({ won: true, sends: false });
-    // a page that ended before it was done with it leaves it to the next
+    // a page that ended before it was done with it leaves it to the next, which is told
+    const told = second.said.length;
     second.page.end();
+    expect(second.said.length).toBe(told + 1);
     expect(second.starts.take('tab-1', endableClientRef('next'))).toEqual({ won: true, sends: false });
     second.starts.over('tab-1');
     await until(() => file().starts, undefined);
@@ -236,7 +238,22 @@ describe('a chat’s start on another machine', () => {
     app.starts.over('tab-1');
     app.link!.peers = ['rl2.executor.machine'];
     app.starts.begin(INPUT, app.page);
-    await until(() => app.now?.why, { from: 'link', reason: 'not-offered' });
+    await until(() => app.now?.why, { from: 'link', reason: 'not-offered', words: expect.any(String) });
+  });
+
+  it('makes way for the next press once it came to nothing, and can be let go only while its machine is away for long', async () => {
+    const app = new App(new Machine());
+    app.machine.how = { refused: 'untrusted' };
+    app.starts.begin(INPUT, app.page);
+    await until(() => app.now?.stands, 'not-started');
+    app.machine.how = 'working';
+    expect(app.starts.begin(INPUT, app.page)).toEqual({ joined: false });
+    expect(app.gone).toEqual([]);
+    app.starts.over('tab-1');
+    expect(app.now?.stands).toBe('going');
+    app.page.end();
+    app.starts.over('tab-1');
+    expect(app.now).toBeUndefined();
   });
 
   it('goes nowhere where it can’t be written down', async () => {

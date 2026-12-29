@@ -564,7 +564,7 @@ describe('session.spawn on the spine', () => {
         expect(spec.cwd).toBe(path);
         expect(runs(spec)).toEqual({ exit: 0, at: path });
         const { appSessionId } = answer as { appSessionId: AppSessionId };
-        expect((await record(bus, appSessionId)).directory).toBe(path);
+        expect((await record(bus, appSessionId))!.directory).toBe(path);
         // answered once the engine is ready
         expect(await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
       }

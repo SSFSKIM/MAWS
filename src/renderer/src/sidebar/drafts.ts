@@ -14,6 +14,7 @@ import { NEW_CHAT } from '../sessions/title';
 import { useSetup } from '../sessions/store';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
+import { useStarts } from '../stores/starts';
 import { selectRowRecords, useSessions } from '../stores/sessions';
 import { CHATS, type GroupKey } from '../triage/places';
 
@@ -44,7 +45,10 @@ function draftsOf(intents: ReadonlyMap<AppSessionId, SetupIntent>, records: Read
 
 /** Every such chat, the one touched last first. */
 export function useDrafts(): readonly DraftAt[] {
-  const intents = useSetup((s) => s.intents);
+  const all = useSetup((s) => s.intents);
+  // RW9 F6: one whose chat is there already has that chat's row
+  const started = useStarts((s) => [...s.starts.values()].filter(({ stands }) => stands === 'started').map(({ tab }) => tab).join('\n'));
+  const intents = useMemo(() => (started === '' ? all : new Map([...all].filter(([id]) => !started.split('\n').includes(id)))), [all, started]);
   const records = useWhileShown(sessionsStore, selectRowRecords); // which session has a record, which no append moves
   const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && workOf(intent.appSessionId, s).length > 0 ? [intent.appSessionId] : [])).join('\n'));
   const projects = useWhileShown(sessionsStore, (s) => s.projects);

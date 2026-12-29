@@ -562,9 +562,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     const win = page && BrowserWindow.fromWebContents(page);
     return win ? electronWindowShown(win) : null;
   };
+  let chatsStarting: () => readonly string[] = () => []; // RW9 F6: startIntents' below
   const remoteLaneB = createRemoteLaneB({
     local,
     layout,
+    starting: () => chatsStarting(),
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
@@ -807,7 +809,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('kept', () => savedCopies.stop().finally(() => keptHere.stop()));
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
-  const { book: intents, stop: stopIntents } = startIntents({
+  const { book: intents, starting, stop: stopIntents } = startIntents({
     userData: app.getPath('userData'),
     local,
     remote: {
@@ -834,8 +836,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     register: registerMainHandler,
     waits: { kept: keptHere, stated },
     emit: (name, payload) => void emit(name, payload),
+    startsChanged: () => remoteLaneB.refresh(),
     log: (line) => console.log(`[intents] ${line}`),
   });
+  chatsStarting = starting;
   shutdown.add('intents', () => stopIntents()); // the links this quit closes say nothing of a message
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §B, §F; D8, D28, D32): the connectors are
   // the spine's, in mawsd. The app reports each page's window to them through the router's seam before a lease command,

@@ -21,6 +21,7 @@ import { GRACE_MS } from '@shared/intent/words';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
+import { outcomeAsResult } from '../lane-b/remote-outcomes';
 import { hasEnded } from './book';
 import type { KeptStart } from './store';
 import { horizonOf, linkBy, reachOf, type RemoteWayDeps } from './ways';
@@ -44,8 +45,8 @@ type Rec = ChatStart & {
 const saidOf = ({ op: _op, page: _page, taker: _taker, off: _off, ...said }: Rec): ChatStart => (void [_op, _page, _taker, _off], said);
 const keptOf = (rec: Rec): KeptStart[] => {
   if (rec.op === null) return [];
-  const { tab, machine, name, message, draft, pressedAt, stands, session, why } = rec;
-  return [{ tab, machine, name, message, draft, pressedAt, stands, session, why, op: rec.op }];
+  const { tab, machine, name, message, pressedAt, stands, session, why } = rec;
+  return [{ tab, machine, name, message, pressedAt, stands, session, why, op: rec.op }];
 };
 
 export class ChatStarts {
@@ -72,10 +73,17 @@ export class ChatStarts {
     return [...this.#recs.values()].map(saidOf);
   }
 
-  /** The press. `joined`: the tab has a start already, and nothing is made. */
+  /** The chats that are there and whose words are not yet. */
+  started(): string[] {
+    return [...this.#recs.values()].flatMap(({ session }) => (session === null ? [] : [session]));
+  }
+
+  /** The press. `joined`: the tab has a start already, and nothing is made; one that came to nothing makes way. */
   begin(input: ChatStartInput, page: ClientRef): { joined: boolean } {
     const { spawn, ...asked } = input;
-    if (this.#recs.has(asked.tab)) return { joined: true };
+    const was = this.#recs.get(asked.tab);
+    if (was?.stands === 'going' || was?.stands === 'started') return { joined: true };
+    was?.off();
     const rec: Rec = { ...asked, stands: 'going', asking: false, cut: false, session: null, why: null, op: null, page, taker: null, off: () => {} };
     this.#recs.set(rec.tab, rec);
     this.#watch(rec, page);
@@ -93,13 +101,18 @@ export class ChatStarts {
     if (!rec.cut && rec.page !== null && rec.page.id !== page.id) return { won: false, sends: false }; // the words are the presser's
     if (rec.taker !== null && rec.taker.id !== page.id && !hasEnded(rec.taker)) return { won: false, sends: false };
     rec.taker = page;
+    page.onGone(() => {
+      if (rec.taker !== page) return;
+      rec.taker = null; // another page's to do, which this tells
+      this.#say(rec);
+    });
     return { won: true, sends: !rec.cut };
   }
 
-  /** The words are where they belong, or the person has heard that nothing was started. */
+  /** The words are where they belong, the person has heard that nothing was started, or lets go of a start that is away for long: its chat, if it comes, is one without a message. */
   over(tab: string): void {
     const rec = this.#recs.get(tab);
-    if (rec === undefined || rec.stands === 'going') return;
+    if (rec === undefined || (rec.stands === 'going' && !rec.cut)) return;
     this.#forget(rec);
     void this.#save().catch((error: Error) => this.deps.log(`that a chat's start is over could not be written down: ${error.message}`));
   }
@@ -170,6 +183,7 @@ export class ChatStarts {
       stepUp: 'required',
       requires: FOLDER_STARTS_CAPABILITY,
       leaving: async ({ opId, opCreated, ledger }) => {
+        if (this.#recs.get(rec.tab) !== rec) throw new Error('the person let go of this start');
         const was = rec.op;
         rec.op = { opId, opCreated, ledger };
         await this.#save().catch((error: Error) => {
@@ -212,6 +226,11 @@ export class ChatStarts {
     }
   }
 
+  #words(rec: Rec, outcome: ActOutcome): string {
+    const said = outcomeAsResult('session.spawn', rec.name, outcome);
+    return said.ok ? '' : said.error.message;
+  }
+
   #endOf(rec: Rec, outcome: ActOutcome): Parameters<ChatStarts['#end']>[1] {
     switch (outcome.state) {
       case 'done': {
@@ -222,7 +241,7 @@ export class ChatStarts {
       case 'failed':
         return { stands: 'not-started', why: { from: 'machine', reason: ((outcome.error ?? ipcError('internal', 'the start failed')) as { message: string }).message } };
       case 'refused':
-        return { stands: 'not-started', why: { from: 'link', reason: outcome.reason } };
+        return { stands: 'not-started', why: { from: 'link', reason: outcome.reason, words: this.#words(rec, outcome) } };
       case 'not-sent':
         return { stands: 'not-started', why: { from: 'link', reason: 'not-sent' } };
       default:

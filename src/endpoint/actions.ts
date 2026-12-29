@@ -601,9 +601,10 @@ export class Actions {
         const input = folder !== undefined ? placedInput(action.args as CommandInput<'pty.spawnIn'>, folder) : judged === undefined ? opened : { ...opened, judged };
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
-        // RW9 F3: an act on a folder no session is in goes with who asks, as its reads do (calls.ts' `#folder`)
+        // RW9 F3: a services' act on a folder no session is in goes with who asks, as its reads do (calls.ts' `#folder`); a
+        // terminal's goes to its own host in the folder found (RW9 F5, `placedInput`)
         // RW9 F6: a chat's start in one stays the command it was signed as, which the ledger, its proof and its late outcome read
-        const asked = decision.folder === undefined ? { name: action.action, input } : action.action === 'session.spawn' ? { name: action.action, input: { ...action.args, by: decision.folder } } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
+        const asked = decision.folder === undefined || row.executor !== 'machine' ? { name: action.action, input } : action.action === 'session.spawn' ? { name: action.action, input: { ...action.args, by: decision.folder } } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
         const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, ...asked, ...kept };
         // the question sheet's C6.1: a sheet act's dispatch that rejects is an outcome the machine never told (`unknown`),
         // held to its completion's check like any other: the door may have run, and nothing is sent again

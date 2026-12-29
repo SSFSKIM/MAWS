@@ -24,10 +24,12 @@ export interface IntentsDeps {
   waits?: Pick<WaitsDeps, 'kept' | 'stated'>;
   register<N extends Extract<CommandName, `intent.${string}`>>(name: N, handler: MainHandler<N>): void;
   emit<N extends 'intent.changed' | 'intent.gone' | 'intent.startChanged' | 'intent.startGone'>(name: N, payload: EventPayload<N>): void;
+  /** RW9 F6: what `starting` answers may be another now. */
+  startsChanged?(): void;
   log(line: string): void;
 }
 
-export function startIntents(deps: IntentsDeps): { book: IntentBook; stop(): ReturnType<IntentBook['stop']> } {
+export function startIntents(deps: IntentsDeps): { book: IntentBook; starting(): string[]; stop(): ReturnType<IntentBook['stop']> } {
   const now = () => Date.now();
   const here = { ...deps.here, now };
   const docs = new Map<string, unknown>(); // by record, the document last said
@@ -57,8 +59,14 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; stop(): Ret
     remote: deps.remote.remote,
     onRemote: deps.remote.onRemote,
     now,
-    changed: (start) => deps.emit('intent.startChanged', { start }),
-    gone: (tab) => deps.emit('intent.startGone', { tab }),
+    changed: (start) => {
+      deps.startsChanged?.(); // the chat's stream is opened before a page hears of the chat
+      deps.emit('intent.startChanged', { start });
+    },
+    gone: (tab) => {
+      deps.startsChanged?.();
+      deps.emit('intent.startGone', { tab });
+    },
     log: deps.log,
   });
   const begun = starts.start().catch((error: Error) => deps.log(`the last run's starts could not be read: ${error.message}`));
@@ -88,6 +96,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; stop(): Ret
   register('intent.unkept', ({ to, held }, { client }) => book.unkept(client, to, held));
   return {
     book,
+    starting: () => starts.started(),
     stop: () => {
       starts.stop();
       return book.stop();

@@ -73,6 +73,9 @@ import { BEFORE_CHAT } from '../sessions/folder-words';
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
+import { StartLine, UnsentLine } from '../sessions/StartLine';
+import { holdsWords, startOf, useChatStart } from '../stores/starts';
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { startNoticeId } from '../sessions/store'; // P2-A
 import { leftThisMachine, notePrestartEdit } from '../sessions/prestart'; // ticket 851, M3
@@ -328,6 +331,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const remoteB = useIsRemoteLaneB(appSessionId);
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
+  const asksAfter = useChatStart(appSessionId)?.stands === 'going'; // RW9 F6: also once the box is the person's again (its machine is away)
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
@@ -344,7 +348,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const decision = submitState({
     status,
     // C10: the setup phase; 2026-11-06: on another machine, its place there (none chosen yet: Send waits)
-    intent: unstarted ? { starting, messageHeld, phase: setup.phase ?? null, noProject: spawnAt !== null ? spawnAt.checkout === null : setup.intent.location === null } : null,
+    intent: unstarted ? { starting: starting || asksAfter, messageHeld, phase: setup.phase ?? null, noProject: spawnAt !== null ? spawnAt.checkout === null : setup.intent.location === null } : null,
     queue,
     empty: draft.empty,
     mode: draft.mode,
@@ -467,6 +471,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           const fresh = startAnew.current; // the person's "Start a new session"
           startAnew.current = false;
+          // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
+          if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
+            const last = startOf(appSessionId)?.stands;
+            if (last === 'going' || last === 'started' || (last === 'unknown' && !fresh)) return false;
+            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', keep: (draft) => setup.patch({ draft }) }, client);
+            return false; // the words stay where they are until the chat has them
+          }
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
           // project of that machine is added as one first, the person told, and this Send comes again
           if (at.folder !== undefined && (fresh || !startIsOut(appSessionId, at))) {
@@ -509,7 +520,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           } else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
-          setStarting(appSessionId, false);
+          setStarting(appSessionId, holdsWords(startOf(appSessionId)));
         }
       }
       // P5 O7 M4: a file held for another machine has no path here: say so rather than start without it
@@ -698,6 +709,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {spawning}
         </p>
       )}
+      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} /> : <UnsentLine appSessionId={appSessionId} />}
       {/* board 525: why the member's words don't go to another member's session, and whom to ask */}
       {readerClosed !== null && (
         <p role="status" aria-label="Your access" className="m-0 text-ui-sm text-fg-muted">

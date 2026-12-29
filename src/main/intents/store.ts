@@ -83,11 +83,10 @@ export const KeptStartSchema = z.object({
   machine: MachineRefSchema,
   name: z.string(),
   message: z.string(),
-  draft: z.string().nullable(),
   pressedAt: z.number(),
   stands: z.enum(['going', 'started', 'not-started', 'unknown']),
   session: z.string().nullable(),
-  why: z.object({ from: z.enum(['folder', 'machine', 'link']), reason: z.string() }).nullable(),
+  why: z.object({ from: z.enum(['folder', 'machine', 'link']), reason: z.string(), words: z.string().optional() }).nullable(),
   op: z.object({ opId: z.string(), opCreated: z.string(), ledger: z.string().nullable() }),
 });
 export type KeptStart = z.infer<typeof KeptStartSchema>;

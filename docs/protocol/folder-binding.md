@@ -142,6 +142,31 @@ Who may open a port is `remote.forward.open`'s, as before. A page can't open one
 
 `browser.tabs.handOver { chat, appSessionId }` gives a chat's tabs to its session as they are; `sessions/remote-spawn.ts` calls it.
 
+## A chat's start
+
+Capability `rl2.folders.start`. A machine without it starts a chat by its path, in a known checkout alone, and the app goes the way it went before.
+
+The act is the one that starts any chat there, `session.spawn`, stepped up as before. Two fields make it one in the folder that is open, and nothing else about it changes:
+
+| command | what it does |
+| --- | --- |
+| `folder.entry` `{ binding }` | Checks the folder and answers `stands` with a `word` for it, or `refused` |
+| `session.spawn` `{ checkout, folder, until, … }` | `folder` is that word, `until: 'ready'` holds the answer until the engine is ready or the start is rolled back. A refusal whose `reason` is one of this protocol's has `folder: true` |
+
+- **The word names the folder and who asked, never a path**, and is worth nothing by itself: the host finds the folder by it again as the start begins, for the member its endpoint judged. It is short because the act is signed whole.
+- **Only a member owner starts in a folder this way**, whatever right to start chats a grant gives anyone. In return the folder needs to be no known checkout: a linked worktree and a folder that is no project start where they were opened, and nothing is registered.
+- **In that folder or not at all.** The engine, and the trust bootstrap before it, are started through `enter`: the process moves into the directory that was compared and becomes the engine there. Two starts have a gap in which a folder replaced and put back would not be seen: a new worktree asked for at the start (Git makes it by path, so the folder is compared before and after), and an engine host from before `engine.enter` (compared before the launch and once it is ready).
+- **Trust and the confirmation come first**, as for every chat. `untrusted` starts nothing.
+- **A start cut off by the end of the machine's MAWS** is `refused` when no chat came of it, and `ok` when one did. The operation can be asked about for as long as any act.
+
+What others see of the chat is what they would see of one started in the folder by hand: with its first message its transcript names the folder, and the index files it under a project it discovers there. Before that message it is a session with no transcript; it runs again as it was if its engine has to be started anew.
+
+In the app the first message is not part of the start. It is an ordinary message to the chat, under an id chosen at the press, so each of the two has its own answer:
+
+- [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record goes in the same file write in which the message goes out.
+- [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's, then the message goes, or comes back into the box.
+- The message goes by itself only while the app runs and the machine was never out of reach for longer than any message waits for it (`GRACE_MS`). After that, or a quit, the chat opens with the words and files in its box, and one line says they weren't sent.
+
 ## In the app: ask the place
 
 [`ipc/place.ts`](../../src/renderer/src/ipc/place.ts) says where a chat's tools work. A chat's id names this Mac until the chat starts, so never read the machine from the id.

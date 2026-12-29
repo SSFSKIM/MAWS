@@ -443,6 +443,7 @@ describe('session service', () => {
       });
       if (!created.ok) throw new Error('no record');
       const record = h.index.sessions.bindEngineId(created.record.appId, SID);
+      h.writeTranscript(h.work, SID); // with none it would start anew (RW9 F6)
       h.host.script = () => ({});
       expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: { trust: 'accepted' } })).toMatchObject({ status: 'starting' });
       expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'sent' } });
@@ -1481,6 +1482,7 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(await started(id)).toMatchObject({ gateway: 'direct' });
       h.index.sessions.applyEngineStatus(id, { gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown' } }); // the older host's verified status
       expect(h.index.sessions.get(id)?.gateway.route).toBe('machine');
+      h.writeTranscript(h.work, h.index.sessions.get(id)!.engineSessionId!);
       h.host.table.clear();
       userBaseUrl(OTHER);
       expect(await h.service.startSession(id, { message: null, options: {} })).toEqual({ status: 'invalid', appSessionId: id, field: 'route', message: ROUTE_UNSUPPORTED });
@@ -1571,6 +1573,7 @@ describe('the machine route (P5 O7 M9)', () => {
       expect(h.host.launches).toHaveLength(launched);
       expect(h.index.sessions.get(id)!.gateway, 'Cancel: the route and the observation as before the switch').toEqual(before);
 
+      h.writeTranscript(h.work, h.index.sessions.get(id)!.engineSessionId!);
       // Resume from the sidebar: no route asked, the record's own
       h.host.relay = OK_RELAY;
       expect(await h.service.startSession(id, { message: null, options: {} })).toMatchObject({ status: 'starting' });
