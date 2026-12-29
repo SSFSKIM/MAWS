@@ -1,6 +1,6 @@
 # One real check between two Macs
 
-> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** a proposal. The script is written and was rehearsed on one hosted Mac. It has not run on the owner's two, where nothing was paired, opened or started.
+> **Child:** RW8 of [One workstation across machines](2026-12-20-remote-workstation-design.md). **Status:** approved by the owner on 29 December 2026 ("Yes, run it with the test hub on the mini."), rehearsed whole on one hosted Mac, not yet run on the owner's two.
 
 ## For the owner
 
@@ -16,7 +16,7 @@
 
 It answers the question with everything real except Cloudflare: the home Wi-Fi, Tailscale, two machines each with its own load, and the app's own handshakes between them. The Wi-Fi alone is worth it: ten pings from this MacBook to the mini on 29 December took 7 to 824 ms, 176 on average. The simulation has a steady 40 ms and no such swings.
 
-**One thing to decide with it:** RW8 asks for this check "over the real hub". This one uses a test hub. Approving it accepts that the real hub's part is judged from daily use instead (below), not from this check.
+**Decided with it:** RW8 had asked for this check "over the real hub". This one uses a test hub; the real hub's part is judged from daily use instead (below).
 
 ## The two candidates
 
@@ -89,23 +89,22 @@ If nothing differs, RW9 to RW11 can start on the simulated numbers.
 
 ## What the rehearsal showed
 
-`scripts/rw-two-macs-rehearse.sh` played both halves on one hosted Mac, three times on 29 December, with the same script, the same undo and only the sends and short drops, on both routes and for both kinds of session. For the second Mac stood another SSH login on the same machine with its own home, a tailnet-range address on its loopback, and a queue that starts at once. It says nothing about time.
+`scripts/rw-two-macs-rehearse.sh` played both halves on one hosted Mac, seven times by 29 December, with the same script and the same undo. For the second Mac stood another SSH login on the same machine with its own home, a tailnet-range address on its loopback, and a queue that starts at once. It says nothing about time.
 
-**It works from end to end.** The copy, the job, the SSH connection both ways, the host with its daemon and producer, enrollment, the port on the address, the attempts, the report. In rounds two and three all eight attempts were made. After each whole run nothing was left: no program, port or directory. Three times a run was killed outright in the middle of an attempt, with its daemons, hub and ports still up, and `undo` alone removed all of it.
+**It works from end to end.** The copy, the job, the SSH connection both ways, the host with its daemon and producer, enrollment, the port on the address, the attempts, the report. After each whole run nothing was left: no program, port or directory. In each rehearsal a second run was killed outright in the middle of an attempt, with its daemons, hub and ports still up, and `undo` alone removed all of it.
 
-**It found faults in the test, not in the undo.** In round three each cell was also taken on the ordinary one-Mac rig, to tell this check's faults from older ones.
+**All twenty cells ran** ([r6](https://github.com/SSFSKIM/MAWS/actions/runs/52414017028)): 19 of 20 as asked in one round. The Stop of an app session over the relay ran out its minute, and the first attempt of all, a direct switch, stayed on the relay and was void. [r7](https://github.com/SSFSKIM/MAWS/actions/runs/52431093162) repeated the Stops and that switch four times each: all as asked.
+
+**It found faults in the test, not in the undo.** Each cell was also taken on the ordinary one-Mac rig, to tell this check's faults from older ones.
 
 | Found | Whose | Now |
 |---|---|---|
 | The host ended an attempt at the daemon's first "not yet" | This check's | Fixed, and seen working |
 | A short drop of an app session had no witness on the host | The shared rig's, since RW5 | Fixed, and seen working |
 | A drop on the direct way often came back over the relay (5 of 6, on both rigs), and the baseline's rule blanks that as a failure | The shared rule | The report reads it as the return it is, with its time and the way it took |
-| A terminal's send on the direct way: the driver saw the message's line, and waited a minute for it when it had already gone. Only without the simulated delay | The shared rig's | Fixed, **not run since** |
-| An app session's send: the driver watched a command the app no longer uses. It failed on both rigs | The shared rig's, since RW6 | Fixed, **not run since** |
-
-So of the eight cells, four were done as asked and one came back over the relay. The three that failed are the sends whose two fixes have not run on any Mac.
-
-**Before the owner's hour, one more rehearsal,** with all twenty cells instead of eight: about an hour of a hosted Mac. Two of the faults came from the app having changed since the drivers were last run, and stop, switch and the long session have not been tried on this build at all.
+| A terminal's send on the direct way, an app session's send, and an app session's first opening: the driver watched for what the app no longer does | The shared rig's, since RW5 and RW6 | Fixed, and seen working |
+| An app session's Stop was pressed between the message's going and its turn's beginning, where another machine refuses it | The shared rig's | The driver waits for a turn that shows, and a refused act now ends the attempt at once with the reason |
+| The first attempt can stay on the relay while the hub is still starting | The app's rule: the way that answered first stays | Void, and made again by the run itself |
 
 ## What only a run will show
 
