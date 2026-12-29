@@ -4,9 +4,9 @@ import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import { own } from '../../../test/support/rw/leftovers';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
-import { endpointEnv, hardware, outputDigest, preflight, routeFailure, downOnly, type Client, type Hardware } from '../../../test/support/rw/paired';
+import { endpointEnv, routeFailure, downOnly } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
-import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
+import { launchMaws, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
 import { daemonPaths } from '../../../src/shared/daemon/files';
 import { reachMachine } from '../../../src/mawsd/machine-client';
@@ -31,9 +31,8 @@ export type Slot = {
   other?:OtherMac; // B on another Mac, over the real network (two-macs.ts); this Mac keeps the app and the hub
   diagnostics?:Native['diagnostics'];
   timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases>;
-  admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
+  admit?:()=>Promise<void>;
   endLoad?:()=>void;
-  hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
   // The two-Mac check's alone (rw.pair.ts): given, a failed route is an attempt's outcome; absent, it is refused.
   started?:()=>void;
   witnessed?:(trials:Trial[],route:string|null)=>void;
@@ -54,7 +53,7 @@ async function ready(app:MawsLaunch, scene:NonNullable<Native['scene']>, route:N
   },{timeout:60_000,message:'requested native carrier'}).toBe(true);
 }
 
-export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>, peerBackground?:Client) {
+export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)=>Promise<void>) {
   const {cell,ordinal,collection,diagnostics,timing,other:mac} = slot;
   if (cell.path.startsWith('linux/')) throw new Error('one-Mac rig cannot measure a Linux host');
   const streaming = cell.scene.id.endsWith('/stream');
@@ -66,21 +65,11 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
     const remote = cell.path.includes('/');
     const [initialRoot,targetRoot] = transitionRoots(cell.scene.id,input.buildRoot,input.oldRoot);
     if (!remote && cell.scene.id === 'B/old-peer' && !targetRoot) throw new Error('local old peer requires a prior build');
-    if (slot.hardware) {
-      const out = outputDigest(input.buildRoot);
-      const oldOut = input.oldRoot ? outputDigest(input.oldRoot) : undefined;
-      if (out === oldOut) throw new Error('prior build matches candidate output');
-      slot.hardware({client:hardware(out,oldOut)});
-    }
     const offline = !remote && cell.scene.id.endsWith('/revoked');
     const route = remote ? new NativeRoute(cell.path,undefined,!!mac) : offline ? new NativeRoute('macos/relay/quick') : null;
-    // Peer RPC runs on separate machines. Only the unmeasured background
-    // launches over the previously validated, independently staged Mac profile.
-    if (peerBackground && (!diagnostic || cell.key!=='machine/restart:local' || input.buildRoot!==peerBackground.roots.product))
-      throw new Error('invalid paired background');
-    const a = peerBackground ? preflight(peerBackground,REPO_ROOT).userData : join(scratch,'p');
+    const a = join(scratch,'p');
     const other = join(scratch,'second');
-    if (!peerBackground) mkdirSync(a);
+    mkdirSync(a);
     mkdirSync(other);
     const prepared = driver.prepare?.(scratch,cell,barrier);
     const env = {
@@ -135,7 +124,6 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
             ...(scene && route ? {...scratchHome(scratch,second ? 'responder' : 'client'),
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
             MAWS_MACHINE_NAME:second ? 'C' : 'A',
-            ...(peerBackground && {MAWS_E2E_REMOTE_CARRIER:'relay'}),
             ...(watched && {RW_WATCH_LINKS:'1'}), // the restore is judged by the channels it takes from its start
             ...(!second && {SMINOS_HOME:clientHome}),
           },
@@ -263,7 +251,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       };
       await slot.admit?.();
       await n.recalibrate();
-      // For the two-Mac check, what its route did after the action is read as the paired runner reads it.
+      // For the two-Mac check, what its route did after the action is read from its bytes and the app's word on its link.
       const carried = scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
       const subject = slot.witnessed ? carried : null;
       const meter = () => ({...route!.traffic,revision:route!.revision});

@@ -6,12 +6,13 @@ import { spawn } from 'node:child_process';
 import { z } from 'zod';
 import type { ProfileDaemon } from '../profile-daemon';
 import type { Elsewhere } from '../remote-scene';
+import type { AppHost } from '../../../test/support/rw/app-host';
+import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { serialControl } from '../../../test/support/rw/paired';
 import type { Pressure } from '../../../test/support/rw/route-transfer';
 import type { RunFile } from '../../../test/support/rw/two-macs';
 import { attachControl, control, type Binding, type Producer } from '../../../test/support/rw/x2';
 import type { Native } from './native';
-import { controls } from './paired';
 
 export interface OtherMac {
   elsewhere: Elsewhere;
@@ -27,6 +28,34 @@ const booted = z.strictObject({
 });
 const ran = z.strictObject({ status: z.int().nullable(), stdout: z.string(), stderr: z.string() });
 
+type Ask = (op:string,input?:Record<string,unknown>)=>Promise<Record<string,unknown>>;
+/** What a driver asks of B's host, each a request to the other Mac. */
+function controls(ask:Ask) {
+  async function value<T>(op:string,input?:Record<string,unknown>) {
+    return (await ask(op,input)).value as T;
+  }
+  function app<K extends keyof AppHost>(method:K) {
+    return (...args:Parameters<AppHost[K]>) => value<Awaited<ReturnType<AppHost[K]>>>('application',{method,args});
+  }
+  const appHost:AppHost = {
+    stamp:app('stamp'),start:app('start'),trace:app('trace'),arm:app('arm'),reads:app('reads'),emit:app('emit'),
+  };
+  const host:Native['host'] = {
+    claudeConfigDir:'', // on the other Mac, which writes there itself
+    request:<T>(name:string,params?:unknown) => value<T>('request',{name,params}),
+  };
+  const depth:NonNullable<Native['depth']> = command => value<DepthReply>('depth',command);
+  const pressure:Pressure = {
+    async prepare() {
+      return z.object({stem:z.string().regex(/^rw-diff-[0-9a-f-]{36}$/),port:z.int().min(1024).max(65535)})
+        .parse(await value('bulk-start'));
+    },
+    async verify(session,name,length,index=0) { return await value('bulk-verify',{session,name,length,index}) === true; },
+    async close() { await ask('bulk-stop'); },
+  };
+  return {appHost,host,depth,pressure};
+}
+
 /** One slot's use of the other Mac. `elsewhere.start` opens it and the daemon's `stop` ends all of it there. */
 export function otherMac(run: RunFile, slot: { key: string; ordinal: number; collection: string }): OtherMac {
   let transport: ReturnType<typeof serialControl> | undefined;
@@ -38,7 +67,7 @@ export function otherMac(run: RunFile, slot: { key: string; ordinal: number; col
     const reply = await ask(op, input);
     if (reply.refused !== undefined) throw new Error(String(reply.refused)); // as the daemon on this Mac says no
     return reply;
-  }, '');
+  });
   return {
     appHost, depth, pressure,
     async load() { return z.number().parse((await ask('load')).load); },

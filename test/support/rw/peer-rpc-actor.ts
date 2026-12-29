@@ -3,7 +3,6 @@
 import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { QUIET_LOAD_BELOW } from '../../../e2e/support/quiet';
-import type { actorSampler } from './actor-load';
 import type { peerMembership } from './peer-membership';
 import { attemptSchema } from './evidence';
 import { check } from './paired';
@@ -19,23 +18,12 @@ export function isPeerRpcSlot(cell:Cell,calibration=false) {
 
 // A normal halt (not retire) needs a wakeable job. Never raise a ceiling
 // or infer one from user settings; the synthetic target must already allow it.
-export function needsHalt(cell:Cell) {
+function needsHalt(cell:Cell) {
   return cell.scene.id==='peer/stop' || cell.scene.id==='peer/busy-stop';
-}
-export function requireHaltPolicy(input:unknown) {
-  z.strictObject({read_only:z.literal(false),allow_peer_rpc:z.literal(true).optional(),
-    ceiling:z.enum(['auto','dontAsk','bypassPermissions'])}).parse(input);
 }
 
 const engine=z.uuid();
 type Destination={machine:string;ref:string;cwd:string;project:string};
-// The legacy peer/open dispatcher passes its params through to X2. In
-// particular, no RPC setup selector may be smuggled into that interface.
-export function checkOpenSpawn(input:unknown,destination:Destination,seats:Set<string>) {
-  const {machine,ref,cwd,project}=destination;
-  z.strictObject({machine:z.literal(machine),ref:z.literal(ref),cwd:z.literal(cwd),project:z.literal(project),
-    caller:engine.refine(value=>seats.has(value))}).parse(input);
-}
 
 export const originSchema=z.strictObject({
   project:z.uuid(),cwd:z.string().regex(/^\/(?:private\/)?tmp\/rw2-[a-z0-9_-]+\/work$/),
@@ -63,7 +51,7 @@ type Config={
   verify():Promise<boolean>;
   member:ReturnType<typeof peerMembership>;
   readLoad():number;
-  load:Pick<ReturnType<typeof actorSampler>,'read'>;
+  load:{read(input:unknown):{phase:string}};
 };
 
 export function peerRpcActor(config:Config) {
