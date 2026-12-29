@@ -27,6 +27,7 @@ import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here'; // P5 O7 M8
 import { failureOf, isStarting, startNoticeId, useSetup, type HeldMessage } from './store'; // P2-A: startNoticeId; P2-F: HeldMessage; U13a: failureOf
 import { machineOf } from '@shared/machine/address';
+import { endAll, machinesOf } from '../terminal/before-chat'; // RW9 F5
 
 export type HookResult = { ok: true } | { ok: false; error: string };
 export type WorktreeResource = NonNullable<SetupResources['worktree']>;
@@ -331,11 +332,13 @@ export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<
 
 // The intent's discard, asking nothing: false when main refused, which the person is told.
 async function discardIntent(intent: SetupIntent): Promise<boolean> {
+  const terminalsOn = machinesOf(intent.appSessionId); // RW9 F5: while its tabs still say
   const result = await ipc.invoke('session.intent.discard', { appSessionId: intent.appSessionId });
   if (!result.ok) {
     toast({ level: 'danger', text: result.error.message, actions: [], dismissible: true });
     return false;
   }
+  void endAll(intent.appSessionId, terminalsOn); // which no session would have
   // no record names this checkout, so the notice is its way into the cleanup
   const leftover = result.value.leftover?.worktree;
   if (leftover) toast({ level: 'info', text: `Worktree ${leftover.path} was kept`, actions: [removeWorktreeAction(cleanupTargetAt(machineOf(intent.appSessionId), leftover, repositoryOf(intent)))], dismissible: true });

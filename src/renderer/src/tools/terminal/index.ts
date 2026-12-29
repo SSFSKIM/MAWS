@@ -13,7 +13,9 @@ import { ipc } from '../../ipc/client';
 import { panelHost } from '../../panel/host';
 import type { PanelTool, PanelToolInit } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
-import { terminalMachine } from '../../terminal/machine';
+import { placeOf } from '../../ipc/place';
+import { holderThere, newHolder, nowOf, settle, thereOf, type TerminalsThere } from '../../terminal/before-chat';
+import { sessionHolder, type Holder } from '../../terminal/machine';
 import { terminals, type Adopting, type TerminalId } from '../../terminal/registry';
 import { TerminalIcon, TerminalView } from './TerminalView';
 
@@ -22,6 +24,7 @@ export const TERMINAL_TOOL_ID = 'terminal';
 export interface TerminalParams {
   cwd?: string; // default: the session's worktree path, else its directory
   command?: string; // typed into the first shell followed by a newline (C10's attach path)
+  there?: TerminalsThere; // RW9 F5: another machine that has this tab's shell for a chat not started yet
   owner?: AppSessionId; // W13: the label a pinned tab with no session files its shell under (Settings › Engine's update)
 }
 
@@ -36,7 +39,8 @@ export interface TerminalTabUi {
   terminalId: TerminalId | null; // null until the tab has a session and a directory to start in
   lostAtQuit: boolean; // E10: the tab's previous shell closed when MAWS quit; its line shows until dismissed
   rested: boolean; // that shell was let go while its session was archived, not at a quit (`rest`)
-  adopting: boolean; // P5 O7 M3: a restored tab of another machine's session is still looking for its shell there
+  adopting: boolean; // P5 O7 M3: a restored tab is still looking for its shell on another machine
+  unreached: boolean; // that machine couldn't say: the shell may run there, so none is started in its place
 }
 
 export interface TerminalTabState {
@@ -98,7 +102,7 @@ function bounded<T>(work: Promise<T>, expired: () => T, ms = ADOPTION_TIMEOUT_MS
 // Lets a re-adopted pty go without ending it: its handle is released, the next reload adopts it.
 function leave(id: TerminalId, why: string): void {
   abandoned.add(id);
-  console.error(`[terminal] ${why}; the shell is left running for the next reload, and its tab opens a new shell`);
+  console.error(`[terminal] ${why}; the shell is left running`);
   terminals.release(id);
 }
 
@@ -154,72 +158,99 @@ export function adoptTerminals(accept: (info: PtyInfo) => boolean = () => true):
   return adoption;
 }
 // P5 O7 M3 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The terminal's machine"): another machine's
-// shell outlives this app, so a restored tab of a session there re-adopts it through that session's `pty.listFor` (the
-// registry's adopt given the session; the registry keeps the answer for the session's other tabs until a spawn or an exit
-// there). Each tab adopts for its own label alone: the machine's own app lists its tabs' shells under the same session. A
-// new tab lists nothing (no shell can be under a label minted now), and no remote tab waits on the local `pty.list`.
-// Every list and attach is an act a non-owner confirms at the sheet, which main answers within its act bound, and an
-// attach then waits for the ring's replay under a bound of its own (src/shared/machine/remote-pending.ts); each wait here
-// is bounded a margin above main's, so main's typed answer comes first. A shell re-adopted late is left running, as a
-// local one is.
+// shell outlives this app, so a restored tab re-adopts it through its holder's list there (the registry's adopt given the
+// holder; the registry keeps the answer for the holder's other tabs until a spawn or an exit). Each tab adopts for its own
+// label alone: the machine's own app lists its tabs' shells under the same session. A new tab lists nothing (no shell can
+// be under a label minted now), and no remote tab waits on the local `pty.list`. Every list and attach is an act a
+// non-owner confirms at the sheet, which main answers within its act bound, and an attach then waits for the ring's
+// replay under a bound of its own (src/shared/machine/remote-pending.ts); each wait here is bounded a margin above
+// main's, so main's typed answer comes first. RW9 F5: a machine that can't say, or whose shell didn't attach in time,
+// leaves the tab `unreached`: the shell may well run there, so another isn't started over it (the person would have two,
+// and see neither the command nor its output again); the tab asks again on Try again and when the machine is back.
 const REMOTE_ADOPTION_MARGIN_MS = 5_000;
 export const REMOTE_LIST_TIMEOUT_MS = REMOTE_ACT_PENDING_MS + REMOTE_ADOPTION_MARGIN_MS;
 export const REMOTE_ATTACH_TIMEOUT_MS = REMOTE_ATTACH_PENDING_MS + REMOTE_ADOPTION_MARGIN_MS;
 interface RemoteAdoption {
   done: boolean;
-  listed: boolean; // the machine answered the list
-  listedOwn: boolean; // and listed a pty under the tab's label
+  listedOwn: boolean; // the machine listed a pty under the tab's label
+  unreached: boolean; // it couldn't say, or its shell didn't attach
   wait: Promise<void>;
 }
 const remoteAdoptions = new WeakMap<TerminalTabState, RemoteAdoption>();
 
-const isRemote = (appSessionId: AppSessionId): boolean => terminalMachine(appSessionId, ipc.localMachine) !== ipc.localMachine;
+const isRemote = (holder: Pick<Holder, 'machine'>): boolean => holder.machine !== ipc.localMachine;
 
-function adoptRemote(state: TerminalTabState, owner: AppSessionId): RemoteAdoption {
+/** Whose terminal the tab's is; null: its chat is set to another machine where none can start now. */
+function holderOf(state: TerminalTabState, owner: AppSessionId): Holder | null {
+  const { there } = state.params;
+  if (there !== undefined) return holderThere(owner, there);
+  return placeOf(owner).at === 'session' ? sessionHolder(owner, ipc.localMachine) : newHolder(owner);
+}
+
+function adoptRemote(state: TerminalTabState, holder: Holder): RemoteAdoption {
   const known = remoteAdoptions.get(state);
   if (known) return known;
   const label = state.instanceId;
-  const adoption: RemoteAdoption = { done: false, listed: false, listedOwn: false, wait: Promise.resolve() };
+  const adoption: RemoteAdoption = { done: false, listedOwn: false, unreached: false, wait: Promise.resolve() };
   let expired = false;
   let inTime!: (adopting: Adopting[]) => void;
   const listed = new Promise<Adopting[]>((resolve) => (inTime = resolve));
   const heard = (adopting: Adopting[], answered: boolean) => {
     if (expired) {
-      for (const { id } of adopting) leave(id, `pty.listFor answered late with ${label}, which has a new shell`);
+      for (const { id } of adopting) leave(id, `${label} was listed late`);
       return;
     }
-    adoption.listed = answered;
+    adoption.unreached = !answered;
     adoption.listedOwn = adopting.length > 0;
     inTime(adopting);
   };
-  terminals.adopt((info) => info.label === label, heard, owner).catch((error: unknown) => {
-    console.error(`[terminal] re-adoption of ${label} failed; the tab opens a new shell`, error);
+  const failed = (error: unknown) => {
+    console.error(`[terminal] re-adoption of ${label} failed`, error);
     heard([], false);
-  });
+  };
+  const adopt = (from: Holder) => void terminals.adopt((info) => info.label === label, heard, from).catch(failed);
+  // the chat became a session there, which its machine may not have been told (terminal/before-chat.ts)
+  const { there } = state.params;
+  if (there !== undefined && holder.start === undefined)
+    void settle(there, holder.appSessionId).then((told) => {
+      if (!told) return heard([], false);
+      if (sessionHolder(holder.appSessionId, ipc.localMachine).machine !== there.machine) return adopt(holder);
+      state.params = { ...state.params, there: undefined };
+      adopt(sessionHolder(holder.appSessionId, ipc.localMachine));
+    });
+  else adopt(holder);
   const expire = (): Adopting[] => {
-    expired = true;
-    console.error(`[terminal] pty.listFor did not answer within ${REMOTE_LIST_TIMEOUT_MS} ms; ${label} opens a new shell`);
+    expired = adoption.unreached = true;
+    console.error(`[terminal] the list for ${label} did not come within ${REMOTE_LIST_TIMEOUT_MS} ms`);
     return [];
   };
   const attach = ({ id, attached }: Adopting) =>
     bounded(attached, () => {
+      adoption.unreached = true;
       leave(id, `pty.attach for ${label} did not answer within ${REMOTE_ATTACH_TIMEOUT_MS} ms`);
       return null;
     }, REMOTE_ATTACH_TIMEOUT_MS);
   adoption.wait = bounded(listed, expire, REMOTE_LIST_TIMEOUT_MS)
     .then((adopting) => Promise.all(adopting.map(attach)))
-    .then(() => {
+    .then((ids) => {
+      if (adoption.listedOwn && ids.every((id) => id === null)) adoption.unreached = true; // it runs, and could not be attached to
       adoption.done = true;
     });
   remoteAdoptions.set(state, adoption);
   return adoption;
 }
 
+/** Asks again for a tab's shell on a machine that couldn't say (`unreached`). */
+export function lookAgain(state: TerminalTabState, shown: { appSessionId: AppSessionId | null; session: SessionRecord | null }): void {
+  if (!state.ui.getState().unreached) return;
+  remoteAdoptions.delete(state);
+  state.ui.setState({ unreached: false });
+  ensureTerminal(state, shown);
+}
+
 // P5 O7 M3: whether a terminal's own machine's pty host is ready (a remote one's is its link). Closes the tracker row
 // "`hostReady` reads the local pty host even for another machine's terminal".
-export function hostReadyOf(hosts: ReadonlyMap<MachineRef, HostState>, appSessionId: AppSessionId): boolean {
-  return hosts.get(terminalMachine(appSessionId, ipc.localMachine))?.state === 'ready';
-}
+export const hostReadyOf = (hosts: ReadonlyMap<MachineRef, HostState>, machine: MachineRef): boolean => hosts.get(machine)?.state === 'ready';
 
 // Tests: forget the page's adoption.
 export function resetTerminalAdoption(): void {
@@ -251,13 +282,16 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   // label gone or the close already under way, and re-closing is idempotent; expected, not a leak.
   if (disposed.has(state)) {
     const orphan = terminals.list().find((info) => info.label === state.instanceId);
-    if (orphan) endUnasked(orphan.id, orphan.appSessionId, 'of a closed tab');
+    if (orphan) endUnasked(orphan.id, orphan, 'of a closed tab');
     return null;
   }
   const current = state.ui.getState().terminalId;
   if (current) return current;
-  const owner = state.owner ?? shown.appSessionId ?? shown.session?.appId ?? null;
-  const remote = owner !== null && isRemote(owner) ? (state.restored ? adoptRemote(state, owner) : null) : undefined; // undefined: local
+  const owned = state.owner ?? shown.appSessionId ?? shown.session?.appId ?? null;
+  const owner = owned === null ? null : nowOf(owned); // the session its chat became
+  const holder = owner === null ? null : holderOf(state, owner);
+  if (owner !== null && holder === null) return null; // the tab says what its chat lacks there, and asks again as that changes
+  const remote = holder !== null && isRemote(holder) ? (state.restored ? adoptRemote(state, holder) : null) : undefined; // undefined: local
   const wait = remote === undefined ? adoptionWait(state.instanceId) : remote !== null && !remote.done ? remote.wait : null;
   if (wait) {
     if (remote && !state.ui.getState().adopting) state.ui.setState({ adopting: true });
@@ -265,22 +299,31 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
     return null;
   }
   if (state.ui.getState().adopting) state.ui.setState({ adopting: false });
+  if (remote?.unreached) {
+    if (!state.ui.getState().unreached) state.ui.setState({ unreached: true });
+    return null;
+  }
   const adopted = terminals.list().find((info) => info.label === state.instanceId && !abandoned.has(info.id));
   // none in a checkout that is gone: the tab says so and offers the one that is left (TerminalView)
   const gone = shown.session ? goneNow(shown.session) : null;
   const given = gone !== null && state.params.cwd === gone.path ? undefined : state.params.cwd;
-  const cwd = given ?? (shown.session && gone === null ? workingFolder(shown.session).path : undefined);
+  const place = owner === null ? null : placeOf(owner);
+  const there = place === null || place.at === 'session' ? undefined : place.at === 'folder' ? place.folder.path : '~'; // RW9 F5: said until the machine names it
+  const cwd = given ?? there ?? (shown.session && gone === null ? workingFolder(shown.session).path : undefined);
   let terminalId: TerminalId | null = adopted?.id ?? null;
   let lostAtQuit = false;
   if (!terminalId && owner && cwd) {
     const { command } = state.params;
-    terminalId = terminals.open({ appSessionId: owner, label: state.instanceId, cwd, ...(command ? { command } : {}) });
+    terminalId = terminals.open({ appSessionId: owner, ...(holder !== null && holder.chat !== null && { holder }), label: state.instanceId, cwd, ...(command ? { command } : {}) });
     // E10, §Design 5; P5 O7 M3: another machine's shell is gone when its machine listed none under the label
-    lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && remote.listed && !remote.listedOwn;
+    lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && !remote.listedOwn;
   }
   if (!terminalId) return null;
   // The folder its shell was started in, which the tab's next shell starts in too; a command is run once, never again.
-  useLayout.getState().setPanelParams(state.instanceId, { cwd: adopted?.cwd ?? cwd });
+  // RW9 F5: and, while no session has it, where it runs and under which word.
+  const kept = state.params.there ?? (holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : undefined);
+  state.params = { ...state.params, there: kept };
+  useLayout.getState().setPanelParams(state.instanceId, { cwd: adopted?.cwd ?? cwd, ...(kept !== undefined && { there: kept }) });
   state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
@@ -299,7 +342,7 @@ export function takeFocusRequest(state: TerminalTabState, request: number): bool
 }
 
 function createState({ appSessionId, session, instanceId, params, restored }: PanelToolInit<TerminalParams>): TerminalTabState {
-  const ui = createStore<TerminalTabUi>()(() => ({ confirmClose: false, process: null, confirmed: false, closeError: null, terminalId: null, lostAtQuit: false, rested: false, adopting: false }));
+  const ui = createStore<TerminalTabUi>()(() => ({ confirmClose: false, process: null, confirmed: false, closeError: null, terminalId: null, lostAtQuit: false, rested: false, adopting: false, unreached: false }));
   const state: TerminalTabState = {
     get terminalId() {
       return ui.getState().terminalId;
@@ -318,7 +361,8 @@ function createState({ appSessionId, session, instanceId, params, restored }: Pa
 // What the layout kept for the tab, a stored value of any shape.
 function restoredParams(stored: unknown): TerminalParams {
   const cwd = (stored as TerminalParams | null | undefined)?.cwd;
-  return typeof cwd === 'string' && cwd !== '' ? { cwd } : {};
+  const there = thereOf(stored);
+  return { ...(typeof cwd === 'string' && cwd !== '' && { cwd }), ...(there !== null && { there }) };
 }
 
 // New parameters for a tab (X5's re-targeting); a tab still waiting for its terminal starts it with them.
@@ -368,12 +412,12 @@ async function rest(state: TerminalTabState, still: () => boolean): Promise<bool
   if (terminalId === null || info?.status !== 'running') return true;
   try {
     if (!(await terminals.idle(terminalId)) || !still()) return false;
-    if (isRemote(info.appSessionId)) terminals.release(terminalId);
+    if (isRemote(info)) terminals.release(terminalId);
     else await terminals.close(terminalId);
   } catch {
     return false;
   }
-  if (!isRemote(info.appSessionId)) rested.add(state.instanceId);
+  if (!isRemote(info)) rested.add(state.instanceId);
   return true;
 }
 
@@ -387,15 +431,15 @@ function dispose(state: TerminalTabState): void {
   const { terminalId } = state.ui.getState();
   state.ui.setState({ confirmClose: false, process: null, confirmed: false, closeError: null });
   const handle = terminalId ? terminals.get(terminalId) : undefined;
-  if (handle) endUnasked(handle.info.id, handle.info.appSessionId, 'on dispose');
+  if (handle) endUnasked(handle.info.id, handle.info, 'on dispose');
 }
 
 // A terminal whose tab went without the owner's close: a local shell is killed, as before; P5 O7 M3 (fix wave 1) another
 // machine's is let go and lives on there (the spec's "the shell lives with the machine until killed"), since a kill there
 // is an act a non-owner would be asked to confirm with nothing on screen asking for it. The tab's own close
 // (`beforeClose`) still kills it.
-function endUnasked(id: TerminalId, appSessionId: AppSessionId, why: string): void {
-  if (isRemote(appSessionId)) return terminals.release(id);
+function endUnasked(id: TerminalId, on: Pick<Holder, 'machine'>, why: string): void {
+  if (isRemote(on)) return terminals.release(id);
   terminals.close(id).catch((error: unknown) => console.error(`[terminal] could not end ${id} ${why}`, error));
 }
 

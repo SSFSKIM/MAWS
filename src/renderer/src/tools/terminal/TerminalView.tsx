@@ -8,34 +8,38 @@
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../ipc/client';
+import { placeKey, usePlace } from '../../ipc/place';
 import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelToolContext } from '../../panel/tool';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
 import { useTerminals } from '../../stores/terminals';
-import { terminalMachine } from '../../terminal/machine';
 import { terminals, type TerminalInfo } from '../../terminal/registry';
 import { Standing, type StandingState } from '../../ui/standing';
 import { ATTACH, TERMINAL } from './copy';
 import { GONE, useGone } from '../../sessions/gone-folder';
 import { GoneNotice, OfferButton } from '../../sessions/GoneFolder';
-import { ensureTerminal, hostReadyOf, startIn, takeFocusRequest, type TerminalTabState } from './index';
+import { useNoTerminal } from './before-chat';
+import { ensureTerminal, hostReadyOf, lookAgain, startIn, takeFocusRequest, type TerminalTabState } from './index';
 
 const bar = 'flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-bg-raised px-2 py-1 text-ui-sm';
 const barButton = 'rounded-sm border border-border px-2 py-0.5 text-fg hover:bg-bg-hover disabled:text-fg-faint disabled:hover:bg-transparent';
 
 // The name of another machine a terminal runs on; null for this machine's.
-function useRemoteMachineName(appSessionId: AppSessionId | null): string | null {
+function useRemoteMachineName(machine: MachineRef | null): string | null {
   const local = ipc.localMachine;
-  const machine = appSessionId === null ? local : terminalMachine(appSessionId, local);
-  return useMachines((s) => (machine === local ? null : machineName(s.machines, machine, local)));
+  return useMachines((s) => (machine === null || machine === local ? null : machineName(s.machines, machine, local)));
 }
 
 // A terminal that never ran: its shell or its renderer could not start. An ended shell keeps its exit, a running one whose
 // renderer failed keeps its pty.
 const neverRan = (info: TerminalInfo | null): info is TerminalInfo & { error: string } => info !== null && info.status === 'exited' && info.error !== null && info.ptyId === null;
+
+/** Whether another machine can be asked now; this Mac's own shell waits for nothing. */
+const machineUp = (machines: ReadonlyMap<MachineRef, { state: string }>, machine: MachineRef): boolean => machines.get(machine)?.state === 'up';
 
 const respawn = (id: TerminalInfo['id']) => void terminals.respawn(id).catch(() => {} /* the reason is in info.error, which the tab shows */);
 
@@ -43,27 +47,46 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   const confirm = useStore(state.ui);
   const id = confirm.terminalId;
   const info = useTerminals((s) => s.terminals.find((terminal) => terminal.id === id)) ?? null;
-  const hostReady = useTerminals((s) => info !== null && hostReadyOf(s.hosts, info.appSessionId));
-  const remoteName = useRemoteMachineName(info?.appSessionId ?? null);
+  const hostReady = useTerminals((s) => info !== null && hostReadyOf(s.hosts, info.machine));
+  const remoteName = useRemoteMachineName(info?.machine ?? null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const machines = useMachines((s) => s.machines);
   const { setTitle, visible, focusRequest, appSessionId, session } = ctx;
   const title = info?.title ?? null;
   const standing = useSessionStanding(appSessionId, session, TERMINAL.standing);
+  const place = usePlace(appSessionId);
+  const before = useNoTerminal(appSessionId, place); // RW9 F5: null for a session's
   // What fills the tab while it has no terminal: why none can start, else that it is on its way. A tab told which folder
   // to start in needs no record of its session.
   const { cwd } = state.params;
   const placed = cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null;
+  const lostTouch = state.params.there?.machine ?? place.machine;
   const pending: StandingState | null = id
     ? null
+    : confirm.unreached
+      ? { kind: 'failed', title: TERMINAL.unreached(machineName(machines, lostTouch, ipc.localMachine)), reason: TERMINAL.unreachedWhy, retry: () => lookAgain(state, { appSessionId, session }) }
     : confirm.adopting
       ? { kind: 'reading', what: TERMINAL.reconnecting }
-      : ((placed ? null : standing) ?? { kind: 'reading', what: TERMINAL.opening });
+      : ((place.at !== 'session' ? before : placed ? null : standing) ?? { kind: 'reading', what: TERMINAL.opening });
 
-  // A tab restored with no session starts its terminal in the first session shown.
+  // A tab restored with no session starts its terminal in the first session shown, and one of a chat set to another
+  // machine once there is a folder to start in there.
   useEffect(() => {
     if (!id) ensureTerminal(state, { appSessionId, session });
-  }, [id, state, appSessionId, session]);
+  }, [id, state, appSessionId, session, before]);
+
+  // RW9 F5: what kept a shell from starting on another machine is over: the machine is back, or the chat's folder there was
+  // opened again. A tab whose shell never ran, or that couldn't be looked for, tries again by itself, once for each.
+  const chances = `${placeKey(place)}\n${machineUp(machines, info?.machine ?? lostTouch)}`;
+  const tried = useRef(chances);
+  useEffect(() => {
+    if (tried.current === chances) return;
+    tried.current = chances;
+    if (!machineUp(machines, info?.machine ?? lostTouch)) return;
+    if (neverRan(info) && info.machine !== ipc.localMachine) respawn(info.id);
+    else if (id === null) lookAgain(state, { appSessionId, session });
+  });
 
   // Whether the focus effect below focused the terminal since the mount effect last ran. StrictMode's simulated remount
   // (dev builds) unmounts the container right after that focus, dropping it, and the request is already used up; the
@@ -93,6 +116,8 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   const shownDirectory = ctx.session ? workingFolder(ctx.session).path : null; // where the session works (the worktree warning compares against it)
   const gone = useGone(ctx.session);
   const moved = gone === null && info !== null && shownDirectory !== null && info.cwd !== shownDirectory;
+  // RW9 F5: the chat is set to another folder, or another machine, than when this tab's shell started
+  const setElsewhere = info !== null && !neverRan(info) && place.at === 'folder' && (info.machine !== place.machine || info.cwd !== place.folder.path) ? place : null;
 
   const openContextMenu = (ev: ReactMouseEvent<HTMLDivElement>) => {
     ev.preventDefault();
@@ -177,6 +202,19 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
           </button>
         </div>
       ) : null}
+      {setElsewhere !== null && info !== null ? (
+        <div role="status" aria-label="folder notice" className={`${bar} text-fg`}>
+          <span>
+            {TERMINAL.stillIn} <code className="font-mono">{info.cwd}</code>
+            {info.machine === setElsewhere.machine ? '' : ` ${TERMINAL.on(remoteName ?? TERMINAL.thisMac)}`}
+            {TERMINAL.setTo} <code className="font-mono">{setElsewhere.folder.path}</code>
+            {info.machine === setElsewhere.machine ? '' : ` ${TERMINAL.on(setElsewhere.name)}`}.
+          </span>
+          <button type="button" className={barButton} onClick={() => ctx.openTool('terminal', { appSessionId: ctx.appSessionId })}>
+            {TERMINAL.newHere}
+          </button>
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         {pending === null ? (
           <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 overflow-hidden bg-[var(--term-bg)] p-1" />
@@ -188,7 +226,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
         {neverRan(info) ? (
           // over the surface, which stays: the terminal mounts into it and Try again starts it there
           <div data-terminal-failed="" className="absolute inset-0 bg-bg">
-            <Standing state={{ kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
+            <Standing state={before ?? { kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
           </div>
         ) : null}
         {info?.status === 'starting' ? (

@@ -34,6 +34,7 @@ import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
+import { handOver } from '../terminal/before-chat';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
 import { dropTarget, resetSpawnTargets, restoreHeldAttempts, samePlace, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
@@ -239,6 +240,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
   carryArtifactStates(from, spawned, () => useLayout.getState().handOver(from, spawned));
+  void handOver(from, spawned); // RW9 F5: its terminals there, while the chat's choice still says where
   dropTarget(from);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);

@@ -65,13 +65,15 @@ const registry = vi.hoisted(() => {
         listeners.add(cb);
         return () => listeners.delete(cb);
       },
-      open: vi.fn((init: { appSessionId: string; label: string; cwd: string; command?: string }) => {
+      open: vi.fn((init: { appSessionId: string; label: string; cwd: string; command?: string; holder?: { machine: string; chat: string | null } }) => {
         const id = `t${++next}`;
         infos = [
           ...infos,
           {
             id,
             appSessionId: init.appSessionId,
+            machine: init.holder?.machine ?? (init.appSessionId.includes('/') ? init.appSessionId.split('/')[0] : 'TestMachineRef00000000'),
+            chat: init.holder?.chat ?? null,
             label: init.label,
             cwd: init.cwd,
             ptyId: null,
@@ -104,9 +106,9 @@ const registry = vi.hoisted(() => {
         infos = infos.filter((info) => info.id !== id);
         publish();
       }),
-      adopt: vi.fn(async (accept?: (info: PtyInfo) => boolean, onListed?: (adopting: { label: string; id: string; attached: Promise<string | null> }[], listed: boolean) => void, session?: string): Promise<string[]> => {
+      adopt: vi.fn(async (accept?: (info: PtyInfo) => boolean, onListed?: (adopting: { label: string; id: string; attached: Promise<string | null> }[], listed: boolean) => void, holder?: { appSessionId: string; machine: string; chat: string | null }): Promise<string[]> => {
         void accept;
-        void session;
+        void holder;
         onListed?.([], true);
         return [];
       }),
@@ -118,7 +120,7 @@ vi.mock('../../terminal/registry', () => ({ terminals: registry.terminals }));
 // UX wave U6b-5a (M2): the menu's fifth item hands the terminal to the attach (./attach.test.ts holds what it does)
 vi.mock('./attach', () => ({ attachText: vi.fn(async () => {}) }));
 
-const { ADOPTION_TIMEOUT_MS, adoptTerminals, REMOTE_ATTACH_TIMEOUT_MS, REMOTE_LIST_TIMEOUT_MS, resetTerminalAdoption, terminalTool, TERMINAL_TOOL_ID } = await import('./index');
+const { ADOPTION_TIMEOUT_MS, adoptTerminals, lookAgain, REMOTE_ATTACH_TIMEOUT_MS, REMOTE_LIST_TIMEOUT_MS, resetTerminalAdoption, terminalTool, TERMINAL_TOOL_ID } = await import('./index');
 const { REMOTE_ACT_PENDING_MS } = await import('@shared/machine/remote-pending');
 const { attachText } = await import('./attach');
 
@@ -458,7 +460,7 @@ describe('a restored tab of another machine’s session', () => {
     let list!: (labels: string[] | null) => void;
     let attach: () => void = () => {};
     registry.terminals.adopt.mockImplementationOnce(
-      (accept = () => true, onListed, session) =>
+      (accept = () => true, onListed, holder) =>
         new Promise<string[]>((resolveAll) => {
           list = (labels) => {
             if (labels === null) {
@@ -466,9 +468,9 @@ describe('a restored tab of another machine’s session', () => {
               return resolveAll([]);
             }
             const adopting = labels
-              .filter((label) => accept({ label, appSessionId: session } as PtyInfo))
+              .filter((label) => accept({ label, appSessionId: holder!.appSessionId } as PtyInfo))
               .map((label) => {
-                const id = registry.terminals.open({ appSessionId: session!, label, cwd: '/srv/r-wt' });
+                const id = registry.terminals.open({ appSessionId: holder!.appSessionId, holder: holder!, label, cwd: '/srv/r-wt' });
                 const attached = new Promise<string | null>((resolve) => (attach = () => resolve(id)));
                 return { label, id, attached };
               });
@@ -486,7 +488,7 @@ describe('a restored tab of another machine’s session', () => {
     void adoptTerminals();
     const remote = remoteAdoption();
     const state = restoredRemote('terminal:r');
-    expect(registry.terminals.adopt).toHaveBeenLastCalledWith(expect.any(Function), expect.any(Function), R);
+    expect(registry.terminals.adopt).toHaveBeenLastCalledWith(expect.any(Function), expect.any(Function), { appSessionId: R, machine: OTHER_MACHINE, chat: null });
     expect(state.terminalId).toBeNull();
     expect(state.ui.getState().adopting).toBe(true);
     remote.list(['their-tab', 'terminal:r']); // the machine's own app's tab is not taken
@@ -508,7 +510,7 @@ describe('a restored tab of another machine’s session', () => {
     expect(registry.terminals.open).toHaveBeenCalledWith({ appSessionId: R, label: 'terminal:new', cwd: '/srv/r-wt' });
   });
 
-  it('opens a new shell when the machine listed none under its label and says the previous one is gone; a failed list says nothing', async () => {
+  it('opens a new shell when the machine listed none under its label and says the previous one is gone; one that can’t say starts none, and is asked again', async () => {
     const remote = remoteAdoption();
     const state = restoredRemote('terminal:r');
     remote.list(['their-tab']);
@@ -518,8 +520,15 @@ describe('a restored tab of another machine’s session', () => {
     const failed = remoteAdoption();
     const other = restoredRemote('terminal:r2');
     failed.list(null);
+    await vi.waitFor(() => expect(other.ui.getState()).toMatchObject({ unreached: true, adopting: false }));
+    expect(other.terminalId).toBeNull();
+    const again = remoteAdoption();
+    lookAgain(other, { appSessionId: R, session: SESSION_R });
+    again.list(['terminal:r2']);
+    await Promise.resolve();
+    again.attach();
     await vi.waitFor(() => expect(other.terminalId).toBe('t2'));
-    expect(other.ui.getState().lostAtQuit).toBe(false);
+    expect(other.ui.getState()).toMatchObject({ unreached: false, lostAtQuit: false });
   });
 
   it('bounds the list above main’s act bound; a late list leaves the shell it re-adopted running', async () => {
@@ -531,16 +540,16 @@ describe('a restored tab of another machine’s session', () => {
     await vi.advanceTimersByTimeAsync(ADOPTION_TIMEOUT_MS);
     expect(state.terminalId).toBeNull(); // a non-owner may still be at the sheet
     await vi.advanceTimersByTimeAsync(REMOTE_LIST_TIMEOUT_MS - ADOPTION_TIMEOUT_MS);
-    expect(state.terminalId).toBe('t1');
-    expect(state.ui.getState()).toMatchObject({ adopting: false, lostAtQuit: false });
+    expect(state.terminalId).toBeNull(); // its shell may run there: none is started over it
+    expect(state.ui.getState()).toMatchObject({ adopting: false, unreached: true });
     remote.list(['terminal:slow']);
-    expect(registry.terminals.release).toHaveBeenCalledWith('t2');
+    expect(registry.terminals.release).toHaveBeenCalledWith('t1');
     expect(registry.terminals.close).not.toHaveBeenCalled();
     expect(logged).toHaveBeenCalledTimes(2);
     logged.mockRestore();
   });
 
-  it('lets an attach go past main’s whole budget: the shell is left running and the tab opens a new one', async () => {
+  it('lets an attach go past main’s whole budget: the shell is left running and the tab starts none over it', async () => {
     vi.useFakeTimers();
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const remote = remoteAdoption();
@@ -551,7 +560,8 @@ describe('a restored tab of another machine’s session', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(registry.terminals.release).toHaveBeenCalledWith('t1');
     expect(registry.terminals.close).not.toHaveBeenCalled();
-    expect(state.terminalId).toBe('t2');
+    expect(state.terminalId).toBeNull();
+    expect(state.ui.getState().unreached).toBe(true);
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
   });
