@@ -83,13 +83,18 @@ The test says a time up to 200 ms after the frame that shows it. A miss by less 
 |---|---|---|---|---|---|---|
 | Open cold, long | round trip + 300, about 310 | 465 | **924** | 316 | 336 | App: met or within a few ms. Terminal over the relay: missed |
 | Switch back, readable | 100 | 147 | 110 | 103 | 70 | Within the test's own lag |
+| Switch back, current again | none was set | 217 | 180 | 273 | **473** | On hosted Macs 98 to 195 in the middle and at most 252 at the 95th percentile, so the last is slow |
 | Send, first sign | 100 | 196 | 82 | 189 | 122 | Within the test's own lag |
 | Send, the machine's receipt | round trip + 100 | 230 | 121 | 223 | 153 | Within it; the other Mac itself took 1 to 8 |
 | Stop, first sign | 100 | 89 | 84 | 82 | 89 | Met |
 | Stop, the machine's receipt | round trip + 100 | 145 | 170 | 150 | 206 | Within it |
 | Short drop, current and controllable | 1,000 | 270 | 386 | 258 | 491 | Met |
 
-**One thing stands out: a long terminal session's first opening over the relay, 924 ms.** The MacBook had its answer ready after 259 ms, most of it reading the session, and the direct opening with the same reading took 465. So about 450 ms are the way or the window's. One sight can't tell a swing of the Wi-Fi from a rule of ours. On hosted Macs the same opening took 337 in the middle and 508 at the 95th percentile.
+**What stands out most is a long terminal session's first opening over the relay, 924 ms.** The MacBook had its answer ready after 259 ms, most of it reading the session, and the direct opening with the same reading took 465. So about 450 ms are the way or the window's. One sight can't tell a swing of the Wi-Fi from a rule of ours. On hosted Macs the same opening took 337 in the middle and 508 at the 95th percentile.
+
+**The other slow one is an app session's return over the relay: readable after 70 ms, current after 473.** The MacBook answered within 1 ms, so here too the time went to the way or the window. A person sees the text at once and what is new in it half a second later. Again one sight.
+
+**Where those two times went can't be told from this run.** It kept the MacBook's own stages and the totals, nothing between.
 
 **Typing in a remote terminal wasn't timed.** The terminal opened on the MacBook and showed its prompt; the test's own look at it there never found it. RW7 measured typing on one Mac.
 
