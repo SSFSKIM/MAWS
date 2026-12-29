@@ -327,7 +327,7 @@ export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<
     toast({ level: 'info', text: 'Starting…', actions: [], dismissible: true });
     return 'kept';
   }
-  const ends = runningWords(await runningThere(appSessionId));
+  const ends = holdsWork(appSessionId) ? runningWords(await runningThere(appSessionId)) : [];
   if ((holdsWords(intent) || ends.length > 0) && !(await askDiscard(intent, ends))) return 'kept';
   return (await discardIntent(intent)) ? 'closed' : 'kept';
 }
