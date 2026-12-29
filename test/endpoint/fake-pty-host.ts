@@ -155,7 +155,7 @@ export class FakePtyHost {
     const i = (checked.value ?? {}) as Record<string, unknown>;
     switch (name) {
       case 'pty.op':
-        if (this.older && ['pty.spawnIn', 'pty.listBefore', 'pty.handOver'].includes(i.name as string)) return ok({ state: 'refused', reason: 'unavailable' });
+        if (this.older && ['pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore'].includes(i.name as string)) return ok({ state: 'refused', reason: 'unavailable' });
         return ok(await this.#ops!.op(checked.value as CommandInput<'pty.op'>));
       case 'pty.opQuery':
         return ok(this.#ops!.opQuery(checked.value as CommandInput<'pty.opQuery'>));
@@ -246,6 +246,9 @@ export class FakePtyHost {
         const mine = [...this.ptys.values()].filter((p) => p.info.chat === chat);
         for (const p of mine) p.info.appSessionId = appSessionId;
         return { ptys: mine.map((p) => p.info.ptyId as never) };
+      },
+      endBefore: async ({ chat, keep }) => {
+        for (const p of [...this.ptys.values()]) if (p.info.chat === chat && p.info.appSessionId === null && !keep.includes(p.info.label as string)) this.exit(p.info.ptyId as never);
       },
     };
   }
