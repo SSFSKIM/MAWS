@@ -1757,6 +1757,8 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
     const repo = join(bHome, 'studio');
     const folder = join(repo, 'app');
     const ran = join(root, 'ran');
+    const timed = join(bHome, 'timed'); // trusted on B, for a session to run in
+    mkdirSync(timed, { recursive: true });
     const commit = (message: string) => git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.fsmonitor=false', '-c', 'filter.mark.clean=cat', 'commit', '-qam', message);
     const commitEmpty = (message: string) => git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.fsmonitor=false', 'commit', '-q', '--allow-empty', '-m', message);
     const change = (name: string, text: string) => writeFileSync(join(folder, name), text);
@@ -1785,7 +1787,14 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
     let scene: RemoteScene | null = null;
     let a: MawsLaunch | null = null;
     try {
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { HOME: bHome, DISABLE_AUTOUPDATER: '1' } } });
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: {
+        root: '/tmp',
+        env: { HOME: bHome, DISABLE_AUTOUPDATER: '1', MAWS_E2E_ENGINE_BIN: writeCuaEngine(join(root, 'cua-engine'), { ready: true, retry: true, control: true, lifeMs: 600_000 }) },
+        prepare: ({ claudeConfigDir }) => {
+          writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [timed]: { hasTrustDialogAccepted: true } } }));
+          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        },
+      } });
       const { b } = scene;
       route.bindTarget(b.ref);
       a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
@@ -1892,27 +1901,6 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
         expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('');
       });
 
-      await test.step('the same reads by each name, a session’s in the same folder beside the folder’s', async () => {
-        change('notes.txt', Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
-        const { id: projectId } = await b.request<{ id: string }>('session.projects.add', { directory: folder });
-        const { appSessionId } = await b.request<{ appSessionId: string }>('session.create', { projectId, location: { kind: 'directory', path: folder } });
-        await scene!.sminos.list({ engine: appSessionId, app: appSessionId, owners: [scene!.member], project: 'e2e-remote-gf', title: 'B’s session in the folder', cwd: folder });
-        const { binding } = await invoke<{ binding: string }>(page, 'folder.open', { path: folder }, b.ref);
-        const ofSession = { machine: b.ref, session: addressOf(b.ref, appSessionId) } as unknown as MachineRef;
-        const kinds: [string, string, Record<string, unknown>][] = [['diff', 'git.diff', { scope: 'all' }], ['changesSince', 'git.changesSince', { against: 'HEAD' }], ['branchCommits', 'git.branchCommits', { limit: 50 }]];
-        const reads: Record<string, number[]> = {};
-        for (let i = 0; i < 15; i++)
-          for (const [label, name, input] of kinds)
-            for (const folderFirst of [true, false]) {
-              const begun = performance.now();
-              if (folderFirst) await invoke(page, `folder.${name}`, { ...input, binding }, b.ref);
-              else await invoke(page, name, { ...input, directory: folder }, ofSession);
-              (reads[`${label}.${folderFirst ? 'folder' : 'session'}`] ??= []).push(performance.now() - begun);
-            }
-        for (const [label, all] of Object.entries(reads)) took[label] = Math.round([...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!);
-        console.log(`[rw9-f4] ${route.path} on ${process.platform}, ms: ${JSON.stringify(took)}`);
-      });
-
       await test.step('another repository in its place is said, not shown, and taken by one press', async () => {
         renameSync(join(repo, '.git'), join(root, 'was.git'));
         makeRepository('planted');
@@ -1930,6 +1918,39 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
         await quoting(expect(scm.getByText('Another folder is here now')).toBeVisible({ timeout: 90_000 }), said);
       });
       expect(b.log(), 'B’s log names no folder').not.toContain(folder);
+
+      await test.step('the same reads by each name, a session’s in the same folder beside the folder’s', async () => {
+        git(timed, 'init', '-q', '-b', 'main');
+        for (const name of ['notes.txt', 'more.txt']) writeFileSync(join(timed, name), 'one\n');
+        git(timed, 'add', '.');
+        git(timed, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-qm', 'first');
+        writeFileSync(join(timed, 'notes.txt'), Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
+        await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+        const { id: projectId } = await b.request<{ id: string }>('session.projects.add', { directory: timed });
+        const { appSessionId } = await b.request<{ appSessionId: string }>('session.create', { projectId, location: { kind: 'directory', path: timed } });
+        const started = await b.request<{ status: string }>('session.start', { appSessionId, message: { content: 'rw9 f4', display: 'rw9 f4' }, options: { gateway: 'direct' } });
+        expect(started.status, `B's session starts (${JSON.stringify(started)})`).toBe('starting');
+        let engine: string | null = null;
+        await expect
+          .poll(async () => (engine = (await b.request<{ engineSessionId: string | null }>('session.status', { appSessionId }).catch(() => null))?.engineSessionId ?? null), { timeout: 60_000, message: `B's session runs\n${b.log().slice(-3000)}` })
+          .not.toBeNull();
+        await scene!.sminos.list({ engine: engine!, app: appSessionId, owners: [scene!.member], project: 'e2e-remote-gf', title: 'B’s session in the folder', cwd: timed });
+        const { binding } = await invoke<{ binding: string }>(page, 'folder.open', { path: timed }, b.ref);
+        const ofSession = { machine: b.ref, session: addressOf(b.ref, appSessionId) } as unknown as MachineRef;
+        const kinds: [string, string, Record<string, unknown>][] = [['diff', 'git.diff', { scope: 'all' }], ['changesSince', 'git.changesSince', { against: 'HEAD' }], ['branchCommits', 'git.branchCommits', { limit: 50 }]];
+        await expect(async () => void (await invoke(page, 'git.diff', { scope: 'all', directory: timed }, ofSession)), 'A may read B’s session’s checkout, once it is listed').toPass({ timeout: 60_000 });
+        const reads: Record<string, number[]> = {};
+        for (let i = 0; i < 15; i++)
+          for (const [label, name, input] of kinds)
+            for (const ofFolder of i % 2 === 0 ? [true, false] : [false, true]) {
+              const begun = performance.now();
+              if (ofFolder) await invoke(page, `folder.${name}`, { ...input, binding }, b.ref);
+              else await invoke(page, name, { ...input, directory: timed }, ofSession);
+              (reads[`${label}.${ofFolder ? 'folder' : 'session'}`] ??= []).push(performance.now() - begun);
+            }
+        for (const [label, all] of Object.entries(reads)) took[label] = Math.round([...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!);
+        console.log(`[rw9-f4] ${route.path} on ${process.platform}, ms: ${JSON.stringify(took)}`);
+      });
     } finally {
       await a?.cleanup();
       await scene?.stop();
