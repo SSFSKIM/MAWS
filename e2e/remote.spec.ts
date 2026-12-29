@@ -1937,6 +1937,15 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       await expect.poll(() => mainSaid(page)).toContain('quit-guard: 1 unsaved file, auto-answered cancel');
     });
 
+    await test.step('and so does closing its tab', async () => {
+      await page.getByRole('button', { name: `Close ${ED_FILE}`, exact: true }).first().click();
+      const question = page.getByRole('dialog', { name: `Save changes to ${ED_FILE}?` });
+      await expect(question).toBeVisible();
+      await shot('closing-the-tab');
+      await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(viewer).toHaveAttribute('data-dirty', 'true');
+    });
+
     await test.step('another folder in its place: the text isn’t written there; opened, the file says so', async () => {
       const text = `${'unsaved'}\n${onB()}`;
       renameSync(folder, join(root, 'was'));
