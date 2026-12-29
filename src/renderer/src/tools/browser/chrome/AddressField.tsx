@@ -120,8 +120,8 @@ function WebAddress({ appSessionId, surface, tab, inputRef, boxRef }: AddressFie
       }
       target = resolved.url;
     }
-    // RW9 F5: a tab that has shown nothing means the machine the chat is set to now
-    if (tab) navigate(tab.tabId, { url: target, typed: true, ...(tab.url === '' && chatMachine(appSessionId)) });
+    // RW9 F5: a tab that has shown nothing means the machine the chat is set to now, unless the person said which
+    if (tab) navigate(tab.tabId, { url: target, typed: true, ...(tab.url === '' && tab.machine === undefined && chatMachine(appSessionId)) });
     else void openTyped(target);
     inputRef.current?.blur();
   };
@@ -131,7 +131,7 @@ function WebAddress({ appSessionId, surface, tab, inputRef, boxRef }: AddressFie
   const openTyped = async (target: string) => {
     const opened = await openTab(appSessionId, null);
     if (!opened) return;
-    navigate(opened.tabId, { url: target, typed: true });
+    navigate(opened.tabId, { url: target, typed: true, ...chatMachine(appSessionId) });
     if (surface === 'main') openMainTab(appSessionId, opened.tabId);
   };
 

@@ -6,8 +6,8 @@
 // opened by the register once the host holds its directory's lock, so no second process reads or compacts it.
 //
 // `pty.op {opId, opCreated, claim, name, input, action?}` (`machine.op`'s shape):
-//   - runs exactly `pty.spawn`, `pty.attach`, `pty.kill` and `pty.listFor`, and (RW9 F5) `pty.spawnIn`, `pty.listBefore`
-//     and `pty.handOver` (any other name `unavailable`), its input held
+//   - runs exactly `pty.spawn`, `pty.attach`, `pty.kill` and `pty.listFor`, and (RW9 F5) `pty.spawnIn`, `pty.listBefore`,
+//     `pty.handOver` and `pty.endBefore` (any other name `unavailable`), its input held
 //     to the command's schema (`malformed`); the sealed `action` is not kept, since no reader of a terminal's act needs
 //     its proof;
 //   - an attach takes no credit whatever its args say and is kept and answered as `{info, ringStart, nextOffset}`
@@ -46,9 +46,9 @@ export function openPtyOpsLedger(dir: string, log: (line: string) => void = (lin
   return OpLedger.open(dir, PTY_OPS_FILE, { log, orphanAtOpen: true });
 }
 
-export type PtyOpsTable = Pick<PtyTable, 'spawn' | 'spawnIn' | 'kill' | 'attachMetadata' | 'listFor' | 'listBefore' | 'handOver'>;
+export type PtyOpsTable = Pick<PtyTable, 'spawn' | 'spawnIn' | 'kill' | 'attachMetadata' | 'listFor' | 'listBefore' | 'handOver' | 'endBefore'>;
 
-type ActName = 'pty.spawn' | 'pty.attach' | 'pty.kill' | 'pty.listFor' | 'pty.spawnIn' | 'pty.listBefore' | 'pty.handOver';
+type ActName = 'pty.spawn' | 'pty.attach' | 'pty.kill' | 'pty.listFor' | 'pty.spawnIn' | 'pty.listBefore' | 'pty.handOver' | 'pty.endBefore';
 type Run = { target(input: never): string; run(table: PtyOpsTable, input: never): Promise<unknown>; check(output: unknown): { ok: true; value: unknown } | { ok: false; error: IpcError } };
 const checked = (name: Exclude<ActName, 'pty.attach'>) => (output: unknown) => validateCommandOutput(name, output);
 
@@ -61,6 +61,7 @@ const RUNS: Record<ActName, Run> = {
   'pty.spawnIn': { target: (input: PtySpawnPlacedInput) => input.chat, run: (table, input: PtySpawnPlacedInput) => table.spawnIn(input), check: checked('pty.spawnIn') },
   'pty.listBefore': { target: (input: CommandInput<'pty.listBefore'>) => input.chat, run: (table, input: CommandInput<'pty.listBefore'>) => table.listBefore(input), check: checked('pty.listBefore') },
   'pty.handOver': { target: (input: CommandInput<'pty.handOver'>) => input.chat, run: async (table, input: CommandInput<'pty.handOver'>) => table.handOver(input), check: checked('pty.handOver') },
+  'pty.endBefore': { target: (input: CommandInput<'pty.endBefore'>) => input.chat, run: (table, input: CommandInput<'pty.endBefore'>) => table.endBefore(input), check: checked('pty.endBefore') },
   // `credit` is read and never used: the metadata is taken without stepping the flow, whatever the args say
   'pty.attach': {
     target: (input: CommandInput<'pty.attach'>) => input.ptyId,

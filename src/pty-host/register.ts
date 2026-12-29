@@ -64,6 +64,7 @@ export function ptyHostRegister({ hostVersion, capture = captureShellEnvironment
     });
     on('pty.listBefore', (input) => ptys.listBefore(input));
     on('pty.handOver', async (input) => ptys.handOver(input));
+    on('pty.endBefore', (input) => ptys.endBefore(input));
     on('pty.all', async () => ptys.all());
     on('pty.replay', async (input) => ptys.replay(input)); // P5 O7 M3
     const ops = ptyOps({ ledger: opsDir === undefined ? null : openPtyOpsLedger(opsDir), table: ptys }); // P5 O7 M3

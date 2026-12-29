@@ -55,6 +55,7 @@ export interface NavigatorDeps {
   emit: BrowserEmit;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
   refused?(entry: TabEntry, url: string): BrowserTab['failed']; // RW9 F5: why the browser itself refused this load (forwarded.ts)
+  outside?(entry: TabEntry, url: string): string | null; // RW9 F5: the address main may fetch for the tab's page (forwarded.ts)
   now?(): number;
 }
 
@@ -274,7 +275,9 @@ export class Navigator {
       if (!live() || entry.tab.internal) return; // cua #90: an internal tab shows its extension's icon
       const request = (this.faviconRequests.get(entry) ?? 0) + 1;
       this.faviconRequests.set(entry, request);
-      void this.deps.favicons.resolve(entry.tab.partition, favicons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
+      const { outside } = this.deps;
+      const icons = outside === undefined ? favicons : favicons.flatMap((url) => outside(entry, url) ?? []);
+      void this.deps.favicons.resolve(entry.tab.partition, icons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
         if (live() && this.faviconRequests.get(entry) === request) store.update(tabId, { favicon });
       });
     });

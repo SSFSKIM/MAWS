@@ -102,6 +102,7 @@ const registry = vi.hoisted(() => {
       idle: vi.fn(async () => true),
       close: vi.fn(async (id: string): Promise<void> => void id),
       respawn: vi.fn(async () => {}),
+      keepWith: vi.fn(),
       release: vi.fn((id: string) => {
         infos = infos.filter((info) => info.id !== id);
         publish();

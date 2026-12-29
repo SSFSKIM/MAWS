@@ -176,13 +176,14 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     agent: { owns: (entry) => cua.downloads.owns(entry), started: (entry, download) => cua.downloads.started(entry, download) },
   });
   const favicons = new Favicons((partition, url, init) => partitions.session(partition).fetch(url, init));
-  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url) }) });
+  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), outside: (entry: TabEntry, url: string) => forwarded.outside(entry.tab, url) }) });
   const childPreferences = tabWebPreferences();
+  const outside = forwarded ? (entry: TabEntry, url: string) => forwarded.outside(entry.tab, url) : undefined; // RW9 F5
   store.onViewCreated((entry) => {
     navigator.attach(entry);
     guardPage(entry);
-    attachWindowOpen(entry, { store, linkTarget: () => settings().linkTarget, seam, childPreferences });
-    attachContextMenu(entry, { store, navigator, openExternal: seam.openExternal });
+    attachWindowOpen(entry, { store, linkTarget: () => settings().linkTarget, seam, childPreferences, outside });
+    attachContextMenu(entry, { store, navigator, openExternal: seam.openExternal, outside });
     attachKeys(entry, { store, navigator, emit, bookmarksBar: (partition) => canShowBookmarksBar(profiles(), partition) /* cua #90 */ });
     attachInputSeams(entry);
     if (focusEmulation === 'on') attachFocusEmulation(entry, (tab) => views.focusEmulationWanted(tab));
