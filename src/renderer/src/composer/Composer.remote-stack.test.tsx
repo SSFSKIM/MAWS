@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Editor as TiptapEditor } from '@tiptap/react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
 import { SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -49,6 +50,7 @@ let queryClient: QueryClient;
 let claimGate: { promise: Promise<void>; resolve: () => void } | null = null; // the next claim waits here
 let refusal: { promise: Promise<void>; resolve: () => void } | null = null; // main refuses every press, once this resolves
 let settleGate: { promise: Promise<void>; resolve: () => void } | null = null; // the next settling save waits here
+let kept: unknown = null; // the last draft it was given
 let saved: (string | null)[] = []; // each `session.drafts.set`'s `replaces`, in order
 const deferred = () => {
   let resolve!: () => void;
@@ -92,6 +94,7 @@ beforeEach(() => {
     if (name === 'session.drafts.set') {
       const replaces = (input.replaces as string | undefined) ?? null;
       saved.push(replaces);
+      kept = input.draft;
       const gate = replaces === DRAFT_CLAIM ? claimGate : replaces?.startsWith(settles('')) ? settleGate : null;
       if (gate !== null) {
         if (replaces === DRAFT_CLAIM) claimGate = null;
@@ -279,6 +282,72 @@ describe('the press of a message', () => {
     composing = false;
     await waitFor(() => expect(leaving()).toBe(false));
     expect([...editorOf().children].map((block) => block.textContent)).toEqual(['go on', 'and th']);
+  });
+
+  const onWay = async () => {
+    idle(R, 'app-r');
+    const shown = await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.send')).toBe(1));
+    return shown;
+  };
+  const taken = async () => {
+    await remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' });
+    await waitFor(() => expect(leaving()).toBe(false));
+  };
+  const tiptap = () => (editorOf() as unknown as { editor: TiptapEditor }).editor;
+
+  it('keeps what is typed meanwhile when the pane closes before the message is taken', async () => {
+    await onWay();
+    await typed('and then');
+    cleanup();
+    await act(() => remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' }));
+    await waitFor(() => expect(JSON.stringify(kept)).toContain('and then'));
+    expect(JSON.stringify(kept)).not.toContain('go on');
+  });
+
+  it('keeps it too when the pane closes in a composition, the message just refused', async () => {
+    refusal = deferred();
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    await typed('and then');
+    Object.defineProperty(tiptap().view, 'composing', { configurable: true, get: () => true });
+    await act(async () => refusal!.resolve());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    cleanup();
+    await waitFor(() => expect(JSON.stringify(kept)).toContain('and then'));
+    expect(JSON.stringify(kept)).toContain('go on');
+  });
+
+  it('has a history of its own for what is typed meanwhile: no undo or recall brings the message back into it', async () => {
+    await onWay();
+    await act(async () => void tiptap().commands.undo());
+    expect(editorOf().textContent).toBe('');
+    await key(editorOf(), { key: 'ArrowUp' });
+    expect(editorOf().textContent).toBe('');
+    await typed('and then');
+    await key(editorOf(), { key: 'ArrowDown' });
+    await taken();
+    expect(editorOf().textContent).toBe('and then');
+    await act(async () => void tiptap().commands.undo());
+    expect(editorOf().textContent).toBe('');
+  });
+
+  it('leaves the caret and the undo as they were where nothing was typed and the message did not go', async () => {
+    refusal = deferred();
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await act(async () => void tiptap().commands.setTextSelection(3));
+    await key(editorOf(), { key: 'Enter' });
+    await act(async () => refusal!.resolve());
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(tiptap().state.selection.from).toBe(3);
+    await act(async () => void tiptap().commands.undo());
+    expect(editorOf().textContent).toBe('');
   });
 
   it('shows nothing new on a session of this machine', async () => {
