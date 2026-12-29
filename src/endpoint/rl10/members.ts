@@ -357,6 +357,7 @@ export class Members implements RecordSource, CheckoutSource {
   #linked = false;
   /** RW8: when the last link was lost, or this process began without one. */
   #unlinkedAt: number;
+  readonly #onSettled = new Set<() => void>();
   /** MAWS #1098: the restatement of the link still held has closed, whatever it deferred. */
   #restated = false;
   /** MAWS #1098: the frames and prestart words being taken, a replay waiting its turn included: a member they place may not be held yet. */
@@ -417,11 +418,17 @@ export class Members implements RecordSource, CheckoutSource {
     this.#whole();
   }
 
-  /** MAWS #1098: linked, and `done` told, once the link's restatement closed and no listing it deferred is still to be judged or withdrawn. */
+  /**
+   * MAWS #1098: linked, and `done` told, once the link's restatement closed and no listing it deferred is still to be
+   * judged or withdrawn. RW8: settled then, or as the last first member held early is placed.
+   */
   #whole(): void {
-    if (this.#linked || !this.#restated || this.#deferred.size > 0 || this.#placing > 0) return;
-    this.#linked = true;
-    this.#see('done');
+    if (!this.#linked) {
+      if (!this.#restated || this.#deferred.size > 0 || this.#placing > 0) return;
+      this.#linked = true;
+      this.#see('done');
+    }
+    if (!this.settling()) for (const listener of [...this.#onSettled]) listener();
   }
 
   /** MAWS #1098: `listing`, whose withdrawal threw on `link`, judged again after DEFERRED_RETRY_MS while that link is held. */
@@ -470,9 +477,15 @@ export class Members implements RecordSource, CheckoutSource {
     return this.#linked;
   }
 
-  /** RW8 (`RecordSource`): not linked, and not for long. */
+  /** RW8 (`RecordSource`): not linked, or a member's first frame still held early or on its turn (whose it is was said, and isn't known here), and not for long. */
   settling(): boolean {
-    return !this.#linked && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
+    return (!this.#linked || this.#pins.anyEarly || this.#placing > 0) && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
+  }
+
+  /** RW8 (`RecordSource`). */
+  onSettled(listener: () => void): () => void {
+    this.#onSettled.add(listener);
+    return () => void this.#onSettled.delete(listener);
   }
 
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */

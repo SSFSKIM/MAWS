@@ -44,6 +44,8 @@ export interface RecordSource {
    * just lost. Nobody's standing on a session can be told, their own included. Over at SETTLING_MS, sminos there or not.
    */
   settling?(): boolean;
+  /** RW8: told as that ends, at each link, and maybe again after. */
+  onSettled?(listener: () => void): () => void;
   /** The session's record, or null when this machine holds none for it (then nobody holds a rank on it). */
   record(target: SessionTarget): SessionRecord | null;
   /** A record changed or left (M8 re-evaluates subscriptions on it). */
