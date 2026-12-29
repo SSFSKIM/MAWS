@@ -170,8 +170,9 @@ export async function startRemoteScene(opts: {
   attach?: (binding: Binding) => Promise<Producer>;
   elsewhere?: Elsewhere;
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
-  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */ }; directPipe?: boolean }): Promise<RemoteScene> {
+  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean }): Promise<RemoteScene> {
   const { scratch, aUserData, elsewhere } = opts;
+  const name = opts.b?.name ?? B_NAME;
   mkdirSync(scratch, { recursive: true });
   const undo: (() => Promise<void> | void)[] = [];
   const unwind = async () => {
@@ -208,15 +209,15 @@ export async function startRemoteScene(opts: {
       // under `b.root`, B's tmpdir is the scene's root too: a replay seeds its transcripts only where the config home is
       // under the process's tmpdir (src/engine-host/replay-transcript.ts), and the sockets' short fallbacks are made there;
       // whatever B leaves in it goes with the scene
-      env: { MAWS_MACHINE_NAME: B_NAME, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(directPort), ...(bRoot !== null && { TMPDIR: bRoot }), ...opts.b?.env },
+      env: { MAWS_MACHINE_NAME: name, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(directPort), ...(bRoot !== null && { TMPDIR: bRoot }), ...opts.b?.env },
       ...(opts.b?.prepare === undefined ? {} : { prepare: opts.b.prepare }),
       nodeArgs: ['--require', preload, ...(opts.b?.nodeArgs ?? [])],
       ...(opts.b?.buildRoot !== undefined && { buildRoot: opts.b.buildRoot }), // UX wave U6f
     });
     undo.push(() => daemon.stop().then(() => undefined));
     const ref = (await daemon.request<{ ref: MachineRef }>('machine.identity')).ref;
-    const enrolled = await org.enroll(B_NAME, (code) => daemon.cli(['enroll', '--name', B_NAME, '--wait', '60', '--json'], `${code}\n`));
-    expect(JSON.parse(enrolled.stdout), 'B is enrolled and listed').toMatchObject({ enrollment: 'org-listed', name: B_NAME, ref });
+    const enrolled = await org.enroll(name, (code) => daemon.cli(['enroll', '--name', name, '--wait', '60', '--json'], `${code}\n`));
+    expect(JSON.parse(enrolled.stdout), 'B is enrolled and listed').toMatchObject({ enrollment: 'org-listed', name, ref });
     type Status = { hub: { connected: boolean }; listener: { bound: boolean } };
     const endpointStatus = async (): Promise<Status | null> => {
       const ran = await daemon.cli(['endpoint', 'status', '--json']);
@@ -237,9 +238,9 @@ export async function startRemoteScene(opts: {
     const producer = await opts.attach?.({
       endpoint:launch(),
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
-      claudeConfigDir: daemon.claudeConfigDir, machine: B_NAME, member: org.admin.member,
+      claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = () => startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, B_NAME);
+    const attachFake = () => startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');

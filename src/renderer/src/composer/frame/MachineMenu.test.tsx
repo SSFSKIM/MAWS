@@ -269,4 +269,15 @@ describe('the machine menu', () => {
     expect(within(machines).queryAllByRole('menuitemradio')).toEqual([]);
     expect(within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add }).getAttribute('aria-disabled')).toBeNull();
   });
+
+  it('names the machine the chat is set to while it is away, and offers this Mac', async () => {
+    useOrgEnroll.setState({ status: null, view: null });
+    act(() => useMachines.getState().applyRoster([LOCAL, { ...up(OTHER_MACHINE, 'mini'), state: 'down' } as never]));
+    const { container } = view();
+    expect(container.textContent).toBe('');
+    act(() => useRemoteSpawn.getState().choose(TAB, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY }));
+    const user = userEvent.setup();
+    await user.click(within(await openMenu(user, 'mini')).getByRole('menuitemradio', { name: 'This Mac' }));
+    expect(spawnTargetOf(TAB, KEY)).toBeNull();
+  });
 });
