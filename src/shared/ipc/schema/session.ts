@@ -78,8 +78,10 @@ const input = <S extends z.ZodRawShape>(shape: S) => z.strictObject({ appSession
  * RW1's delayed controls: the launch and the open turn a Stop was pressed on, as the window showed them (`turnId` null:
  * no turn was open, a message written whose turn had not started, so the Stop is bound to the launch alone). A Stop that
  * reaches a later launch or a later turn is refused rather than run, and never resumes a process to stop it.
+ * RW8: `message`, with no turn open, a message on its way to another machine that the window showed: main stops the turn
+ * that opens for it, if one does soon (src/main/lane-b/remote.ts, `turnOfMessage`). It never leaves main.
  */
-export const PresentedStopSchema = z.strictObject({ launchId: z.string(), turnId: EventIdSchema.nullable() });
+export const PresentedStopSchema = z.strictObject({ launchId: z.string(), turnId: EventIdSchema.nullable(), message: MessageUuidSchema.optional() });
 export type PresentedStop = z.infer<typeof PresentedStopSchema>;
 /**
  * RW1: the RL2 capability of an endpoint that takes a Stop bound to an identified

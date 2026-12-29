@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueEntry } from '@shared/engine/session-state-store';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { humanTurn, status } from '../../../../../test/support/builders';
-import { isBusy, REATTACHING_STOP_REMOTE, SENDS_AFTER_THIS_TURN, submitState, type SubmitInput } from './submit-state';
+import { awaitedMessage, isBusy, REATTACHING_STOP_REMOTE, SENDS_AFTER_THIS_TURN, submitState, type SubmitInput } from './submit-state';
 
 const APP = 'app-1';
 const entry = (state: QueueEntry['state'], over: Partial<QueueEntry> = {}): QueueEntry => ({
@@ -65,6 +65,14 @@ describe('submitState covers Send, Stop, Resume and the unstarted rows (W10: one
     expect(row({ queue: { entries: [entry('released')], paused: false }, empty: true })[0]).toBe('stop');
     expect(isBusy(idle, [entry('queued')])).toBe(false);
     expect(isBusy(null, [entry('submitting')])).toBe(true);
+  });
+
+  it('names the message a session is busy with before its turn opens: the first written, whatever its place in the queue (RW8)', () => {
+    const written = (name: string, at: string, over: Partial<QueueEntry> = {}) => entry('submitting', { messageUuid: name as MessageUuid, submittedAt: `2026-12-29T00:00:0${at}Z`, ...over });
+    const entries = [entry('queued'), written('late', '2.500'), written('first', '2.100'), written('unsure', '1.000', { uncertain: true })];
+    expect(awaitedMessage(idle, entries)).toBe('first');
+    expect(awaitedMessage(turning, entries)).toBeNull(); // the turn on screen is what a Stop is for
+    expect(awaitedMessage(idle, [entry('queued')])).toBeNull();
   });
 
   it('resumes a paused queue, sends behind waiting entries saying so, and otherwise sends', () => {
