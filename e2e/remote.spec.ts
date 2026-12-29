@@ -2409,6 +2409,8 @@ async function startScene(carrier: 'relay' | 'direct', made: (bHome: string) => 
   mkdirSync(shots, { recursive: true });
   return {
     b, bHome, repo, ways, launch, linkIs, said, running,
+    /** B's MAWS started again after `begun` starts: its replays are counted by a run of it, so it is given those left. */
+    restartB: (begun: number, between?: () => void) => b.restart({ ...(between && { between }), env: { MAWS_E2E_REPLAY_FIXTURES: fixtures.slice(begun).join(',') } }),
     get page() { return page; },
     /** Both looks of what is on screen, or one where the state passes. */
     shot: async (name: string, themes: readonly ('dark' | 'light')[] = ['dark', 'light']) => {
@@ -2530,6 +2532,8 @@ for (const carrier of ['relay', 'direct'] as const) {
           if (!(await tree('src').isVisible())) await files.locator(`[role="treeitem"][data-path="${repo}"]`).click();
           await expect(tree('src')).toBeVisible({ timeout: 2_000 });
         }).toPass({ timeout: 30_000 });
+        await page.mouse.move(700, 400); // the folder's own tooltip lies over its first row
+        await expect(page.locator('[data-radix-popper-content-wrapper]')).toHaveCount(0);
         await tree('src').click();
         await expect(tree('src/main.ts')).toBeVisible({ timeout: 30_000 });
         await tree(START_FILE).click();
@@ -2737,7 +2741,7 @@ for (const carrier of ['relay', 'direct'] as const) {
 
       await test.step('B’s MAWS started again between the two: one chat, and the message once', async () => {
         await press(3);
-        await b.restart();
+        await s.restartB(4);
         await s.linkIs('up');
         const app = await s.session(3);
         await s.moved(app);
@@ -2748,7 +2752,7 @@ for (const carrier of ['relay', 'direct'] as const) {
 
       await test.step('B lost its record of what it was asked: A says it can’t find out, and starts nothing by itself', async () => {
         await press(4);
-        await b.restart({ between: () => rmSync(join(b.userData, 'spine-ops.jsonl')) });
+        await s.restartB(5, () => rmSync(join(b.userData, 'spine-ops.jsonl')));
         await s.linkIs('up');
         await quoting(expect(s.starting()).toContainText(`Couldn’t find out whether the chat started on ${B_NAME}`, { timeout: 90_000 }), said);
         await expect(composerOf(s.page)).toContainText('Go on after no-ledger.');
