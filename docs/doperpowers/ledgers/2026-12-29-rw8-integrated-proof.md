@@ -61,7 +61,7 @@ So the relay was measured again, with a record of every window the pacing sent (
 
 | Target (95th percentile) | Result |
 |---|---|
-| A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68, and what makes the slow ones slow wasn't looked into |
+| A warm session readable in 100 ms | Missed by 14 to 34 ms in all four cells (114 to 134). Before this work: 71 to 131. So this work didn't make the first text faster; the median is 40 to 68. On a calmer Mac it was met; see "Why two targets are missed" |
 | An uncached session's newest text and controls in a round trip + 300 ms (about 355) | App: missed by about 35 ms direct (388) and 220 ms over the relay (577), with medians inside it (278, 328). Terminal: missed by about 560 and 1,115 ms before #1357. With it, the worst of 12 is over by 70 ms direct; over the relay the median is 337 and the second worst of 24 is 490, over by 135 |
 | An unopened session's request seen in a round trip + 250 ms (about 305) | Met in the journey: 268 ms. One sight of it in a play, not a percentile |
 | After a wake, who needs you within 2 s of the link's return | Met in the journey for a lost link: 899 ms. A Mac's real sleep wasn't tried here |
@@ -70,6 +70,19 @@ So the relay was measured again, with a record of every window the pacing sent (
 | Current and controllable 1 s after a short drop | Met in all four (474 to 770) |
 | Typing, editing, previews under a transfer | Not measured here. RW7 measured its own part |
 | Ten times less avoidable delay on the slow paths | Not reached. Short drop: 3 to 4 times. An app session's cold open: 4.5 times |
+
+## Why two targets are missed
+
+Looked at on master `d355abd646`, with a record of each frame and a processor profile of each attempt ([run 52492952768](https://github.com/SSFSKIM/MAWS/actions/runs/52492952768), [run 52499355515](https://github.com/SSFSKIM/MAWS/actions/runs/52499355515)). Nothing was changed.
+
+**Returning to a session.** All of it is the window's own drawing; nothing is asked of the other Mac first. A slow return does the same work as a usual one, only slower (69 against 48 ms under the profile), and no function stands out. The slow ones came in one round, a hosted Mac's first minutes: 126 ms at the 95th percentile there, 67 to 72 in the four other rounds, on either route. Over both runs it was 113 (72 returns) and 72 (48). So this is the shared hosted Mac and not something to mend; the two-Mac check says how it is on a real one.
+
+**An app session's first opening over the relay.** Median 334 and 281 ms, 95th percentile 478 and 554. Two parts of about the same size:
+
+- *Until this Mac has the text:* about 180 ms, of which 60 to 75 are the other Mac's reading and one round trip is 55. In the slow ones the other Mac took 145 to 190.
+- *Drawing it:* about 140 ms of the window's own work, first the pane, then the conversation in a second pass. In the slowest this takes two to three times as long, again spread over everything.
+
+Here too, two machines share one processor of three cores. A mend would be to draw pane and conversation in one pass when the text is already there, which could save perhaps 30 to 60 ms of each opening. It changes how a pane is put together, so it is work of its own and not a small mend.
 
 ## The journey
 
@@ -131,4 +144,3 @@ The groups that RW4 to RW7 touch were run on master as merged, on hosted Macs. A
 - **A connection that found the relay first stays there** though the direct route works (14 of 80 after a short drop). It was made so, and those attempts met the target too.
 - **After a kill, the place it brings a person back to can be up to a minute old**, since the copy is written once a minute.
 - **The other machine takes a message 15 to 20 ms later than before.** It first writes down that it has it, which is what makes a lost answer safe.
-- **The slowest twentieth of returns to a session is 114 to 134 ms**, over the target of 100. What makes those slow wasn't looked into.
