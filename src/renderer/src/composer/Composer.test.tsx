@@ -37,7 +37,7 @@ import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
 import { readerRowsOf, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
-import { folderStandingOf } from '../ipc/place'; // RW9 F1
+import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place'; // RW9
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
 import { unconfirmed } from '../sessions/spawn-target';
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, SPAWN_WORDS, takeFirstSend, useRemoteSpawn } from '../sessions/remote-spawn'; // P5 O7 M4
@@ -65,7 +65,6 @@ import { useTranscriptStore } from '../stores/transcript'; // UX wave U2b
 import { builder } from '../transcript/model/test-events'; // UX wave U2b
 import { resetShellStores } from '../test-support/shell-stores';
 import { resetCatalogStore } from '../stores/catalog';
-import { sayFolder } from '../ipc/place'; // RW9 F2
 import { Composer, FILES_FOR_ANOTHER_MACHINE } from './Composer';
 import { ComposerAppKeys } from './ComposerAppKeys';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
@@ -1107,6 +1106,7 @@ describe('a New chat tab started on another machine', () => {
   const chosen = { projectId: P, label: 'app', path: '/repo', branch: null, worktree: null, choose: async () => ({ ok: true }) as const, newProject: async () => ({ ok: true }) as const, setWorktree: async () => ({ ok: true }) as const };
   beforeEach(() => {
     resetRemoteSpawn();
+    forgetFolders();
     useSessions.setState({ projects: new Map(useSessions.getState().projects).set(P, project(P, 0, { name: 'app', directory: '/repo', org: { key: KEY, name: 'app', source: 'remote', smnsId: null } })) });
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
   });
@@ -1139,6 +1139,7 @@ describe('a New chat tab started on another machine', () => {
     expect([invoked('session.spawn'), editorOf().editor.getText()]).toEqual([[], 'build it']);
     // no answer is no proof either
     await notStarting();
+    act(() => sayFolder(A, target, null)); // RW9 F2: Send waits for the folder till then
     await key(editorOf(), { key: 'Enter' });
     await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
     await waitFor(() => expect(fake.pending('folder.open')).toBe(1));
@@ -1199,7 +1200,6 @@ describe('a New chat tab started on another machine', () => {
   // RW9 F2: the chat's middle says what became of the folder; nothing starts in another one of its name meanwhile
   it('sends nothing into a folder that isn’t the one opened, or whose machine left, keeps what is typed, and sends once it is right', async () => {
     const stub = stubIntent({}, {}, chosen);
-    const target = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null, label: 'site', folder: { path: '/srv/site', id: 'i', binding: 'f1.x' } };
     act(() => useRemoteSpawn.getState().choose(A, target));
     mount([{ index: 0, id: A }]);
     await type('build it');
@@ -1220,8 +1220,8 @@ describe('a New chat tab started on another machine', () => {
     act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 2, carrier: 'relay' }]));
     expect(send().getAttribute('aria-disabled')).not.toBe('true');
     await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
-    await act(() => fake.reply('session.projects.list', { projects: [], revision: 1 }));
+    await answerProjects([]);
+    await answerFolder(standing());
     await waitFor(() => expect(useDialogs.getState().open).not.toBeNull());
     act(() => useDialogs.setState({ open: null }));
   });

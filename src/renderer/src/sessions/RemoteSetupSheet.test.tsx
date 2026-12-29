@@ -26,7 +26,6 @@ import { BEFORE_CHAT, folderNotice } from './folder-words';
 import { isProjectThere, SETUP_WORDS } from './remote-setup';
 import { SessionDialogs } from './SessionDialogs';
 import { beforeCloseUnstarted } from './setup-actions';
-import { useRemoteSpawn } from './spawn-target';
 import { useSetup } from './store';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
