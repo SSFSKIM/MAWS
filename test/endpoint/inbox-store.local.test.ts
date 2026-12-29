@@ -151,15 +151,17 @@ describe.skipIf(!existsSync(MAWSD))('the hosted Messages page’s Mac on the hub
   it('6 and 10: a press reads the message it names and no other, across a restart; what the app reads and sends shows at the hub', async () => {
     const T = session(0x601);
     const m = await machine('inbox-read', [held(T)], [owner.id]);
-    const oldest = Date.now() - 30 * 60_000;
     say(m, T, 1, 'The first is done.', 30);
     say(m, T, 2, 'The second is done.', 20);
     say(m, T, 3, 'The third is done.', 10);
     const first = await copyWhen(m, (copy) => unreadIn(copy).length === 3 && copy.messages.every((message) => wordsIn(copy.texts, message.name) !== null), 'three unread messages at the hub');
     // the hub serves no record past its envelope's `lapses`, the Mac on or off
+    // (a record is of one UTC day, so it goes by the oldest message in it, not by the oldest of all)
     for (const read of first.reads) {
       expect(read.envelope.whose).toEqual({ of: 'machine' });
-      expect(Date.parse(read.envelope.lapses!)).toBeLessThanOrEqual(oldest + INBOX_KEPT_MS + 60_000);
+      const body = read.body as { messages?: { name: string }[]; words?: { name: string }[] };
+      const said = (body.messages ?? body.words)!.map(({ name }) => Date.parse(first.messages.find((message) => message.name === name)!.at));
+      expect(Date.parse(read.envelope.lapses!)).toBeLessThanOrEqual(Math.min(...said) + INBOX_KEPT_MS);
     }
     await sleep(3_000);
 
