@@ -53,9 +53,9 @@ import { SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../pa
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
-import { placeKey, useFolderStanding, usePlace } from '../../../ipc/place'; // RW9 F1
-import { openChosenFolder } from '../../../sessions/chosen-folder';
-import { folderNotice } from '../../../sessions/folder-words';
+import { folderCheckout } from '../../../ipc/git-at'; // RW9 F4
+import { placeKey, usePlace } from '../../../ipc/place'; // RW9 F1
+import { useFolderWhy } from '../../../panel/folder-checkout';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -173,17 +173,8 @@ function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null):
   const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
   const owed = useRecordOwed(appSessionId);
   const place = usePlace(appSessionId);
-  const folder = useFolderStanding(appSessionId);
-  const mark = useMachineMark(addressOf(place.machine, 'none'));
-  if (place.at !== 'session') {
-    const what = folder?.at === 'refused' ? folder.reason : folder !== null ? folder.at : place.at === 'none' ? place.why : null;
-    if (what === null) return null;
-    if (mark.offline && what !== 'choose' && what !== 'home') return { kind: 'away', machine: place.name, since: mark.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) };
-    const { title, detail, again } = folderNotice(what, place.name);
-    const run = () => void openChosenFolder(appSessionId, again?.open === true ? { open: true } : {});
-    if (what === 'opening') return { kind: 'reading', what: title, retry: run };
-    return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(again !== undefined && { act: { label: again.label, run } }) };
-  }
+  const why = useFolderWhy(appSessionId, FILES_COPY.standing.subject);
+  if (place.at !== 'session') return why;
   if (standing === null) return null;
   if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
   return owed !== null || standing.kind === 'away' ? standing : null;
@@ -483,9 +474,10 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // UX wave U6b-3a (M2 decision 1): the git store's watch of the working folder, the drawn tree's while it is drawn, and
   // the status it holds; none: no Changed group and no mark (decision 3).
   const machine = machineFor(appSessionId);
-  const working = folder?.path || null; // '' is a session with no folder: no checkout
-  useHoldsWhileShown(working === null ? [] : [`${checkoutKey(machine, working)}\n${appSessionId}`], () => useGit.getState().watch(machine, working!, appSessionId, 'files', { diff: false })); // perf-under-load M7: while shown
-  const gitKey = working === null ? null : checkoutKey(machine, working);
+  const working = place.at === 'folder' ? place.folder.path : folder?.path || null; // '' is a session with no folder: no checkout
+  const checkout = place.at === 'folder' ? folderCheckout(place.folder) : working; // RW9 F4: what the git store calls it
+  useHoldsWhileShown(checkout === null ? [] : [`${checkoutKey(machine, checkout)}\n${appSessionId}`], () => useGit.getState().watch(machine, checkout!, appSessionId, 'files', { diff: false })); // perf-under-load M7: while shown
+  const gitKey = checkout === null ? null : checkoutKey(machine, checkout);
   const status = useGit((s) => (gitKey === null ? null : (s.entries.get(gitKey)?.status ?? null)));
   const changes = useMemo(() => (status === null ? [] : changedRows(status)), [status]);
   const marks = useMemo(() => marksOf(changes), [changes]);
@@ -595,9 +587,12 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
             ? { kind: 'nothing', title: FILES_COPY.noFiles }
             : { kind: 'reading', what: FILES_COPY.reading, retry: refresh };
 
-  // RW9 F1: a folder before a chat is listed without asking Git what it ignores, and says so rather than drawing an ignored
-  // file as any other
-  const ignoredUnknown = place.at === 'folder' && listed;
+  // RW9 F1: an older machine lists a folder before a chat without asking Git what it ignores, and that is said rather than
+  // an ignored file drawn as any other
+  const ignoredUnknown = place.at === 'folder' && rows.some((row) => {
+    const listing = row.kind !== 'notice' && row.expanded ? listings.get(listingKey(appSessionId, row.path)) : undefined;
+    return listing?.status === 'ok' && (listing.value as { ignoredUnknown?: true }).ignoredUnknown === true;
+  });
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>

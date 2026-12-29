@@ -14,6 +14,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { GitBranchCommits } from '@shared/ipc/schema/git';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../../ipc/client';
+import { gitAt } from '../../../ipc/git-at';
 import { checkoutKey, pathTarget } from '../../../ipc/machine';
 import { failedWith, mapWith, settled, type DiffError } from './held-diffs';
 
@@ -22,7 +23,7 @@ export const BRANCH_READ_EVERY_MS = 2 * 60_000; // asked again this long after t
 
 export interface BranchReadTarget {
   machine: MachineRef;
-  repoRoot: string; // the key, with the machine
+  repoRoot: string; // the key, with the machine (`repositoryOf`: a folder's before a chat is its own)
   directory: string; // what the read is addressed by: the holder's working folder
   session?: AppSessionId; // the session the read is made for (another machine reads a checkout only for a session of it)
 }
@@ -69,7 +70,7 @@ export function createBranchReads(client: MawsBridge): UseBoundStore<StoreApi<Br
       if (h.timer !== null) clearTimeout(h.timer);
       h.timer = null;
       const { machine, directory, session } = h.target;
-      const result = await settled(client.invoke('git.branchCommits', { directory, limit: BRANCH_READ_LIMIT }, pathTarget(machine, session)));
+      const result = await settled(gitAt(client, 'git.branchCommits', { directory, limit: BRANCH_READ_LIMIT }, pathTarget(machine, session)));
       if (entries.get(key) !== h) return; // reset meanwhile: a superseded ask publishes nothing
       h.reading = false;
       const last = get().reads.get(key);

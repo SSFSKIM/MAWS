@@ -47,7 +47,7 @@ const page = (n = 1) => endableClientRef(`channel:${n}`);
 const ask = async (command: FolderAsk, input: unknown, client: ClientRef = page(), by = ME) => {
   const answer = await bus.main('folder.asked', { command, input, by }, client);
   if (!answer.ok) throw new Error(answer.error.message);
-  return commands[command].output.parse(answer.value) as Record<string, unknown> & { value: never };
+  return commands[command].output.parse(answer.value) as unknown as Record<string, unknown>;
 };
 const open = async (path: string) => ((await ask('folder.open', { path })) as unknown as { binding: string }).binding;
 const told = () => bus.emittedOf('folder.git.changed') as FolderGitChanged[];

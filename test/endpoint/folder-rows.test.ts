@@ -150,10 +150,10 @@ describe('the `folder` feed', () => {
     const other = await output(a, 'folder.open', { path: documents, open: true });
     expect(await output(a, 'folder.git.watch', { binding })).toEqual({ status: 'refused', reason: 'no-repository' });
     await feed(a, 'f', binding as string);
-    f.host.emitMachine('folder.git.changed', { id: other.id, status: null, reason: 'files' });
-    f.host.emitMachine('folder.git.changed', { id, status: null, reason: 'files' });
+    f.host.emitMachine('folder.git.changed', { id: other.id, status: null, reason: 'initial' });
+    f.host.emitMachine('folder.git.changed', { id, status: null, reason: 'initial' });
     await waitFor(a, (m) => m.t === 'ev' && m.sub === 'f', 'the change');
-    expect(evs(a, 'f').map((e) => e.body)).toEqual([{ name: 'folder.git.changed', payload: { id, status: null, reason: 'files' } }]);
+    expect(evs(a, 'f').map((e) => e.body)).toEqual([{ name: 'folder.git.changed', payload: { id, status: null, reason: 'initial' } }]);
   });
 
   it('ends when its member no longer owns the machine, and nothing goes between', async () => {

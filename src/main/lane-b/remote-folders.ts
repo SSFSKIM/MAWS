@@ -10,12 +10,13 @@
 //   folder's feed. So main keeps which page watches what, opens the folder's feed before its first watch and waits until
 //   it is open (a change between the two would go unsaid), and closes it after the last. A feed that opened again, or
 //   ended for good, may have missed changes: each watched directory is told `invalidated`, on which the window lists and
-//   watches it again, and hears then what became of the folder.
+//   watches it again, and hears then what became of the folder. The watch of its checkout (RW9 F4) is one more on the
+//   same feed: `folder.git.changed`, and `status: null` where a directory hears `invalidated`.
 // - No path, binding or id goes to the log.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
-import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { folderNeeds } from '@shared/ipc/remote-unavailable';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { FOLDER_ASKS } from '@shared/ipc/schema/folder';
 import { codecOf } from '@shared/ipc/validate';
@@ -45,12 +46,13 @@ export interface RemoteFolders {
   stop(): void;
 }
 
-type Hold = { client: ClientId; path: string; id: string; count: number };
+type Hold = { client: ClientId; path: string | null /* the checkout */; id: string; count: number };
 type Feed = { link: RemoteLink; binding: string; sub: Subscription | null; open: boolean; again: Retry; holds: Hold[]; waiting: ((opened: true | string) => void)[]; queue: Promise<unknown> };
 
 const HANDLED: ReadonlySet<string> = new Set(FOLDER_ASKS);
 const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+const pathOf = (name: CommandName, input: Fields) => (name.startsWith('folder.git.') ? null : String(input.path));
 const refused = (reason: string): Result => ({ ok: true, value: { status: 'refused', reason } }) as Result;
 const refusalOf = (result: Result) => (result.ok ? undefined : (result.error.issues as { refusal?: unknown } | undefined)?.refusal);
 const statusOf = (result: Result) => (result.ok ? (result.value as { status?: unknown } | null | undefined)?.status : undefined);
@@ -64,7 +66,7 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
   async function ask(link: RemoteLink, name: CommandName, fields: Fields): Promise<Result> {
     const peers = link.peerCapabilities();
     if (peers === null) return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${link.name} is not reachable`) };
-    if (!peers.includes(FOLDERS_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
+    if (!peers.includes(folderNeeds(name))) return refusalResult(name, link.name, 'not-offered');
     const result = await callOverLink(link, name, fields, { oneChannel: true });
     return refusalOf(result) === 'owners-only' ? refused('owners-only') : result;
   }
@@ -119,7 +121,16 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
         },
         snapshot: () => {},
         event: (_at, body) => {
-          if (!current(feed) || !isObject(body) || body.name !== 'folder.changed') return;
+          if (!current(feed) || !isObject(body)) return;
+          if (body.name === 'folder.git.changed') {
+            const read = events.readEventPayload('folder.git.changed', body.payload);
+            if (!read.ok) return;
+            if (read.value.status === null) feed.holds = feed.holds.filter((hold) => hold.id !== read.value.id || hold.path !== null);
+            deps.emit(link.machine, 'folder.git.changed', read.value);
+            if (read.value.status === null) closeUnused(feed);
+            return;
+          }
+          if (body.name !== 'folder.changed') return;
           const change = events.readEventPayload('folder.changed', body.payload);
           if (!change.ok) return;
           const { id, path, kind } = change.value;
@@ -153,12 +164,15 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
       // on a new channel the machine holds nothing of these, and an unwatch of nothing does nothing
       for (const hold of holds) await release(feed, hold);
       const told = new Map(holds.map(({ id, path }) => [`${id}\n${path}`, { id, path }]));
-      for (const { id, path } of told.values()) deps.emit(link.machine, 'folder.changed', { id, path, kind: 'invalidated' });
+      for (const { id, path } of told.values()) {
+        if (path === null) deps.emit(link.machine, 'folder.git.changed', { id, status: null, reason: 'initial' });
+        else deps.emit(link.machine, 'folder.changed', { id, path, kind: 'invalidated' });
+      }
     }).then(() => closeUnused(feed));
   }
 
   async function release(feed: Feed, { path, count }: Hold): Promise<void> {
-    for (let i = 0; i < count; i += 1) await ask(feed.link, 'folder.unwatch', { binding: feed.binding, path });
+    for (let i = 0; i < count; i += 1) await (path === null ? ask(feed.link, 'folder.git.unwatch', { binding: feed.binding }) : ask(feed.link, 'folder.unwatch', { binding: feed.binding, path }));
   }
 
   /** `true` once the feed is open, or why it ended. */
@@ -177,16 +191,16 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     });
   }
 
-  function watch(link: RemoteLink, input: Fields, client: ClientRef): Promise<Result> {
+  function watch(link: RemoteLink, name: CommandName, input: Fields, client: ClientRef): Promise<Result> {
     const feed = feedOf(link, String(input.binding));
     return serial(feed, async () => {
       const went = await opened(feed);
       if (went === 'owners-only') return refused(went);
       if (went === 'removed') return refused('enrollment');
-      if (went !== true) return went === 'not-offered' ? refusalResult('folder.watch', link.name, went) : ({ ok: false, error: ipcError('host_unavailable', `folder.watch: machine ${link.name} is not reachable`) } as Result);
-      const result = await ask(link, 'folder.watch', input);
+      if (went !== true) return went === 'not-offered' ? refusalResult(name, link.name, went) : ({ ok: false, error: ipcError('host_unavailable', `${name}: machine ${link.name} is not reachable`) } as Result);
+      const result = await ask(link, name, input);
       if (statusOf(result) !== 'watching' || !result.ok) return result;
-      const hold: Hold = { client: client.id, path: String(input.path), id: (result.value as { id: string }).id, count: 1 };
+      const hold: Hold = { client: client.id, path: pathOf(name, input), id: (result.value as { id: string }).id, count: 1 };
       if (!current(feed) || !follow(client)) {
         await release(feed, hold);
         return result;
@@ -198,16 +212,16 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
     }).finally(() => closeUnused(feed));
   }
 
-  function unwatch(link: RemoteLink, input: Fields, client: ClientRef): Promise<Result> {
+  function unwatch(link: RemoteLink, name: CommandName, input: Fields, client: ClientRef): Promise<Result> {
     const feed = feeds.get(keyOf(link.machine, String(input.binding)));
     const nothing = { ok: true, value: undefined } as Result;
     if (feed === undefined) return Promise.resolve(nothing);
     return serial(feed, async () => {
-      const held = feed.holds.find((one) => one.client === client.id && one.path === String(input.path));
+      const held = feed.holds.find((one) => one.client === client.id && one.path === pathOf(name, input));
       if (held === undefined) return nothing;
       held.count -= 1;
       if (held.count === 0) feed.holds.splice(feed.holds.indexOf(held), 1);
-      return ask(link, 'folder.unwatch', input);
+      return ask(link, name, input);
     }).finally(() => closeUnused(feed));
   }
 
@@ -251,11 +265,11 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
   return {
     handles: (name) => HANDLED.has(name),
     dispatch(link, name, input, client) {
-      if (name === 'folder.watch') {
+      if (name === 'folder.watch' || name === 'folder.git.watch') {
         const peers = link.peerCapabilities();
-        return peers === null || !peers.includes(FOLDERS_CAPABILITY) ? ask(link, name, input) : watch(link, input, client);
+        return peers === null || !peers.includes(folderNeeds(name)) ? ask(link, name, input) : watch(link, name, input, client);
       }
-      if (name === 'folder.unwatch') return unwatch(link, input, client);
+      if (name === 'folder.unwatch' || name === 'folder.git.unwatch') return unwatch(link, name, input, client);
       return name === 'folder.read' ? read(link, input) : ask(link, name, input);
     },
     stop() {

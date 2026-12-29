@@ -20,6 +20,9 @@
 // session's watches back by the session whose feed reopened (src/main/lane-b/remote-checkout.ts), so each session holds
 // its own git.watch and git.unwatch (M4's milestone review): one entry per directory, one hold per session on it, its
 // diffs named by a session still holding it.
+// RW9 F4: a folder on another machine before a chat has no session: its `directory` stands for its binding
+// (../ipc/git-at.ts), its machine tells it `folder.git.changed` (`applyFolder`), and a watch its machine refuses leaves
+// no status standing, since what is there now is not what was read.
 import { create } from 'zustand';
 import type { CommandName, CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { GitDiffFile, GitStatus } from '@shared/ipc/schema/git';
@@ -27,7 +30,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../ipc/client';
+import { gitAt, isFolderCheckout } from '../ipc/git-at';
 import { checkoutKey, pathTarget } from '../ipc/machine';
+import { folderIssue } from '../ipc/place';
 import { sameValue } from './same';
 
 export interface GitEntry {
@@ -57,6 +62,7 @@ export interface GitStore {
   // been taken); at once when nothing watches it. A surface shown again waits on it to read once, after the watch's answer
   answered(machine: MachineRef, directory: string): Promise<void>;
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
+  applyFolder(machine: MachineRef, directory: string, status: GitStatus | null): void; // RW9 F4: the same for the checkout of a folder with no session, which `git.changed` never reaches; null: its machine watches it no more, so every hold asks again
   retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
   reset(): void; // tests: forget every entry, hold and release still finishing, without unwatching
 }
@@ -145,7 +151,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         return;
       }
       w.diffing = true;
-      const result = await settled(client.invoke('git.diff', { directory: w.directory, scope: 'all' }, pathTarget(w.machine, readerOf(w))));
+      const result = await settled(gitAt(client, 'git.diff', { directory: w.directory, scope: 'all' }, pathTarget(w.machine, readerOf(w))));
       w.diffing = false;
       if (watched.get(key) !== w) return; // released meanwhile
       if (get().entries.get(key)?.status?.dirty) {
@@ -184,6 +190,11 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
       if (answer && held?.status && held.error === null && held.root === status.repoRoot && sameValue(held.status, status, CHECKED_AT) && (status.dirty || held.uncommitted === null)) return;
       patch(key, { root: status.repoRoot, status, error: null, ...(status.dirty ? {} : { uncommitted: null }) });
     };
+    const changed = (key: string, w: Watched, status: GitStatus) => {
+      take(key, status);
+      if (status.dirty) schedule(key, w);
+      else w.stale = false;
+    };
     // the diff now, if it is read; else once it is
     const diffNow = (key: string, w: Watched) => {
       if (reads(w)) void diff(key);
@@ -199,14 +210,15 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     };
 
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
-    const install = (key: string, w: Watched, hold: Hold) => {
+    // `again`: asked again after the machine let its watch go, so its answer is news whatever it says (a file dirty before)
+    const install = (key: string, w: Watched, hold: Hold, again = false) => {
       hold.unanswered = false;
       clearTimeout(hold.next);
       const at = epoch;
       const current = () => watched.get(key) === w && w.holds.get(holdKey(hold.session)) === hold;
       // Landing 2 confirming review (board 951): a watch queued behind a release is sent only if its hold is still
       // current, so one let go meanwhile costs no watch and no unwatch, and the next holder's goes right after the release
-      const send = () => (current() ? settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))) : null);
+      const send = () => (current() ? settled(gitAt(client, 'git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))) : null);
       const before = leaving.get(key);
       hold.landed = (before === undefined ? Promise.resolve(send()) : before.then(send)).then((result) => {
         if (result === null || at !== epoch) return; // never sent, or forgotten by a reset: nothing to give back
@@ -215,15 +227,15 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         if (result.ok) hold.refusals = 0;
         else {
           hold.unanswered = UNANSWERED.has(result.error.code);
-          if (w.machine !== client.localMachine && result.error.code === 'host_unavailable') hold.next = setTimeout(() => install(key, w, hold), awayPause((hold.refusals += 1)));
-          if (get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)
+          if (w.machine !== client.localMachine && result.error.code === 'host_unavailable') hold.next = setTimeout(() => install(key, w, hold, again), awayPause((hold.refusals += 1)));
+          if (folderIssue(result.error) === null && get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)
           kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
         }
         // RW8: asked again while another hold's status stood, and overtaken by a `git.changed`
         const held = get().entries.get(key)?.status;
         if (held && !kept.has(key) && result.value.checkedAt < held.checkedAt) return;
-        take(key, result.value, true);
+        take(key, result.value, !again);
         if (result.value.dirty) diffNow(key, w);
       });
     };
@@ -281,7 +293,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           clearTimeout(held.next);
           // after its watch has answered; none for a refused one, whose unit main has already removed (an unwatch would end
           // another). A watch of the checkout taken from here on is sent once this has been answered.
-          const gone = held.landed.then(() => (held.watching ? settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))) : undefined));
+          const gone = held.landed.then(() => (held.watching ? settled(gitAt(client, 'git.unwatch', { directory }, pathTarget(machine, held.session))) : undefined));
           const all = Promise.all([leaving.get(key), gone]);
           leaving.set(key, all);
           void all.then(() => leaving.get(key) === all && leaving.delete(key));
@@ -304,10 +316,20 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
 
       applyChanged({ repoRoot, status }, machine) {
         for (const [key, w] of watched) {
-          if (w.machine !== machine || get().entries.get(key)?.root !== repoRoot) continue;
-          take(key, status);
-          if (status.dirty) schedule(key, w);
-          else w.stale = false;
+          if (w.machine !== machine || isFolderCheckout(w.directory) || get().entries.get(key)?.root !== repoRoot) continue;
+          changed(key, w, status);
+        }
+      },
+
+      applyFolder(machine, directory, status) {
+        const key = checkoutKey(machine, directory);
+        const w = watched.get(key);
+        if (w === undefined) return;
+        if (status !== null) return void (get().entries.get(key)?.status && changed(key, w, status));
+        for (const hold of w.holds.values()) {
+          if (!hold.watching) continue; // one still out, or refused, answers for itself
+          hold.watching = false;
+          install(key, w, hold, true);
         }
       },
 

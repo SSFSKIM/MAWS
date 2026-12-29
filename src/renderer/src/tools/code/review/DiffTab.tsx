@@ -8,6 +8,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { useHeldRecord } from '../../../lane-a/terminal-records';
+import { useFolderCheckout } from '../../../panel/folder-checkout';
 import { useSessionStanding } from '../../../panel/session-standing';
 import { useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
@@ -80,22 +81,25 @@ function Unavailable({ message, detail }: { message: string; detail: string }) {
 export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const ref = parseRef(tab.ref);
   const record = useHeldRecord(tab.appSessionId);
-  const { directory, gone, offered } = useShownFolder(record);
+  const own = useShownFolder(record);
+  const { gone, offered } = own;
+  const before = useFolderCheckout(tab.appSessionId, REVIEW_COPY.standing.subject); // RW9 F4: of a folder on another machine, before the chat
+  const directory = before === null ? own.directory : before.directory;
   const standing = useSessionStanding(tab.appSessionId, record, REVIEW_COPY.standing); // why there is no folder to review
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;
-  if (standing !== null) return <Standing state={standing} />;
+  if (before === null ? standing !== null : before.why !== null) return <Standing state={(before?.why ?? standing)!} />;
   if (gone !== null && directory === null) return <GoneNotice appSessionId={tab.appSessionId} gone={gone} />;
   if (directory === null) return null; // unreachable: no folder always has a standing
   return (
     <OfferedFolder appSessionId={tab.appSessionId} offered={offered}>
-      <DiffTabBody tab={tab} parsed={ref} directory={directory} />
+      <DiffTabBody tab={tab} parsed={ref} directory={directory} folder={before?.path} />
     </OfferedFolder>
   );
 }
 
 // UX wave U8c-2 (M4 decision 5): a change of the session's working folder starts the tab again from its ref there, as
 // the tool starts over; nothing renders until then, so nothing chosen in the old folder is applied to the new one.
-function DiffTabBody({ tab, parsed, directory }: { tab: DiffTabRef; parsed: Ref; directory: string }) {
+function DiffTabBody({ tab, parsed, directory, folder }: { tab: DiffTabRef; parsed: Ref; directory: string; folder?: string | null }) {
   const ui = viewOf(tab, parsed, directory);
   const synced = useStore(ui, (s) => s.directory === directory);
   useEffect(() => {
@@ -104,7 +108,7 @@ function DiffTabBody({ tab, parsed, directory }: { tab: DiffTabRef; parsed: Ref;
   if (!synced) return null;
   return (
     <div data-diff-tab={tab.ref} className="h-full min-h-0">
-      <ReviewShell key={`${tab.id}\0${directory}`} appSessionId={tab.appSessionId} directory={directory} ui={ui} hostId={tab.id} hostMode="tab" chips={false} />
+      <ReviewShell key={`${tab.id}\0${directory}`} appSessionId={tab.appSessionId} directory={directory} folder={folder} ui={ui} hostId={tab.id} hostMode="tab" chips={false} />
     </div>
   );
 }

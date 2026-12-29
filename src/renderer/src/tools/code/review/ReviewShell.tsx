@@ -44,6 +44,7 @@ import { defaultScope, latestTurnWithFiles, totals, uncountedFiles, type ReviewF
 import { diffOf, reviewRead, useReview, useReviewData, type ReviewData } from './review-store';
 import { CardSlot, LineCommentsContext, rowsIn, useCardSlot, useLineComments, type LineCommentsValue } from './LineComments';
 import { UnplacedComments } from './UnplacedComments';
+import { WholeRepository } from './WholeRepository';
 import { Stack, useStack, type HeldFile, type StackSection } from './Stack';
 import { everyFolded } from './stack-model';
 import { Toolbar, totalsWords } from './Toolbar';
@@ -56,6 +57,7 @@ const chip = `rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-mut
 export interface ReviewShellProps {
   appSessionId: AppSessionId;
   directory: string; // the session's working folder: workingFolder(session).path
+  folder?: string | null; // RW9 F4: before a chat, the path of the folder `directory` stands for
   ui: StoreApi<ReviewUi>;
   hostId: string; // the surface's own id, its comment card host's (UX wave U5b, M5)
   hostMode: 'panel' | 'tab';
@@ -100,7 +102,7 @@ const NO_SECTIONS: readonly StackSection[] = [];
 const CARD_FRAME: CardFrame = { scale: 1, offset: { x: 0, y: 0 }, key: 'review' };
 const acceptsNone = () => false; // a Review card is opened on its host by id, never claimed (`targetOf` is null for a line)
 
-export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chips, focusRequest = 0, visible: selected = true }: ReviewShellProps) {
+export function ReviewShell({ appSessionId, directory, folder = null, ui, hostId, hostMode, chips, focusRequest = 0, visible: selected = true }: ReviewShellProps) {
   // perf-under-load M7 (board 951): visible only while on screen too (no page over it, the window not hidden)
   const shown = useShown();
   const visible = selected && shown;
@@ -110,7 +112,7 @@ export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chi
   const requested = useStore(ui, (s) => s.request !== null); // an open() the tool applies next: decide nothing before it
   const listed = useStore(ui, (s) => s.commit?.sha ?? null); // UX wave U5b-2: the commit whose chip is listed
   const commitOf = useStore(ui, (s) => s.commit);
-  const data = useReviewData({ appSessionId, directory, scope, turnId, commit: listed, visible, tab: ui }); // the tab's view state: what the tab keeps (Decision Log 49)
+  const data = useReviewData({ appSessionId, directory, scope, turnId, commit: listed, visible, tab: ui, folder }); // the tab's view state: what the tab keeps (Decision Log 49)
   const files = data.list.phase === 'ready' ? data.list.files : null;
 
   // The default scope, once the status and This branch's availability are known (a new tool, a pinned tool's new
@@ -213,7 +215,8 @@ export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chi
   return (
     <div ref={measured} data-review data-scope={scope ?? ''} data-mode={drawnMode(mode, width)} className="flex h-full min-h-0 flex-col bg-bg">
       {createPortal(<CommentCardHost hostId={hostId} host="review" mode={hostMode} layout="inline" row={row} accepts={acceptsNone} frame={CARD_FRAME} visible={visible} restoreFocus={restoreFocus} subject={appSessionId} />, slot)}
-      {chips ? <ScopeChips ui={ui} data={data} scope={scope} appSessionId={appSessionId} /> : null}
+      {chips ? <ScopeChips ui={ui} data={data} scope={scope} appSessionId={appSessionId} turns={folder === null} /> : null}
+      <WholeRepository folder={folder} repoRoot={data.status?.repoRoot ?? null} />
       {missing && hostMode === 'panel' ? (
         <div role="status" data-review-missing className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-ui-sm text-fg-muted">
           <div className="min-w-0 flex-1">
@@ -239,6 +242,7 @@ export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chi
       ) : files ? (
         <StackView
           appSessionId={appSessionId}
+          comments={folder === null}
           hostId={hostId}
           cardSlot={slot}
           setRow={setRow}
@@ -270,6 +274,7 @@ const drawnMode = (mode: ReviewMode, width: number): ReviewMode => (mode === 'sp
 
 interface StackViewProps {
   appSessionId: AppSessionId;
+  comments: boolean; // a comment is sent to the session: none can be made before there is one (RW9 F4)
   hostId: string;
   cardSlot: HTMLElement; // the card host's element, shown in the toolbar
   setRow(row: HTMLElement | null): void; // the row the card is drawn in: under its line, or under the toolbar
@@ -289,7 +294,7 @@ interface StackViewProps {
 
 // The toolbar over the stack, both from one resolution of the scope's files; the comment card's host shown in the
 // toolbar, and the comments on lines over the stack (M5).
-function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, claimFocus, ui, data, files, placeKey: key, commit, scopeWords, width, reveal, onRevealed, refused }: StackViewProps) {
+function StackView({ appSessionId, comments: takesComments, hostId, cardSlot, setRow, keyboardToCard, claimFocus, ui, data, files, placeKey: key, commit, scopeWords, width, reveal, onRevealed, refused }: StackViewProps) {
   const [held, setHeld] = useState<HeldFile | null>(null);
   const { sections, order } = useStack({ files, target: data.target, placeKey: key, pastCap: data.pastCap, ui, held });
   const scopeDiff = useWhileShown(reviewRead, (s) => (data.target ? diffOf(s, data.target) : undefined)); // perf-under-load M7: heard while shown
@@ -321,7 +326,7 @@ function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, cla
     [keyboardToCard],
   );
   const { rows, card, waiting, addable, add, addToChat } = comments;
-  const value = useMemo<LineCommentsValue>(() => ({ key: comments.key, hostId, card, waiting, rowsOf: (path) => rowsIn(rows, path), addable, add, addToChat, setRow }), [comments.key, hostId, card, waiting, rows, addable, add, addToChat, setRow]);
+  const value = useMemo<LineCommentsValue>(() => ({ key: comments.key, hostId, card, waiting, rowsOf: (path) => rowsIn(rows, path), addable: (path) => takesComments && addable(path), add, addToChat, setRow }), [comments.key, hostId, card, waiting, rows, takesComments, addable, add, addToChat, setRow]);
 
   return (
     <LineCommentsContext.Provider value={value}>
@@ -453,7 +458,7 @@ function useLoadedChat(appSessionId: AppSessionId): { whole: boolean; load: (() 
 // Last turn is always listed (l5-code-12 c): chosen with no turn set, it shows the latest turn of the session's own
 // transcript whose divider lists files; with none it is disabled with its reason, which says so where only a part of the
 // chat is loaded, beside the way to load more of it.
-function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>; data: ReviewData; scope: ReviewScope | null; appSessionId: AppSessionId }) {
+function ScopeChips({ ui, data, scope, appSessionId, turns }: { ui: StoreApi<ReviewUi>; data: ReviewData; scope: ReviewScope | null; appSessionId: AppSessionId; turns: boolean /* false before a chat has begun (RW9 F4) */ }) {
   const turnId = useStore(ui, (s) => s.turnId);
   const latest = useTranscriptStore((s) => latestTurnWithFiles(s.rows(appSessionId)));
   const group = useRef<HTMLDivElement>(null);
@@ -505,10 +510,10 @@ function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>;
     <div ref={group} role="group" aria-label={REVIEW_COPY.title} className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
       {chipOf('uncommitted', false, null)}
       {chipOf('branch', !data.branch.settled || (data.branch.base === null && data.branch.failure === null), branchReason)}
-      {chipOf('turn', !turnAvailable, turnAvailable ? null : chat.whole ? REVIEW_COPY.noTurnChangedFiles : REVIEW_COPY.noLoadedTurnChangedFiles, turnId !== null && turnId !== latest ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes.turn)}
+      {turns && chipOf('turn', !turnAvailable, turnAvailable ? null : chat.whole ? REVIEW_COPY.noTurnChangedFiles : REVIEW_COPY.noLoadedTurnChangedFiles, turnId !== null && turnId !== latest ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes.turn)}
       {stagedShown ? chipOf('staged', !data.staged, data.staged ? null : REVIEW_COPY.nothingStaged) : null}
       {commit ? chipOf('commit', false, null, REVIEW_COPY.commitChip(commit.sha)) : null}
-      {!turnAvailable && chat.load !== null && (
+      {turns && !turnAvailable && chat.load !== null && (
         <Tip content={REVIEW_COPY.loadEarlierTip} description={REVIEW_COPY.loadEarlierTip}>
           <button type="button" data-review-earlier aria-busy={chat.loading || undefined} onClick={chat.load} className={retryButton}>
             {REVIEW_COPY.loadEarlier}
