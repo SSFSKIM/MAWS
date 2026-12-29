@@ -1,0 +1,236 @@
+// Open folder (RW9 F2, docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md): a folder on one of the
+// person's machines opens in a chat that isn't started, once, and nothing of one machine's folder is another's.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { MachineState } from '@shared/ipc/schema/machines';
+import type { MachineRef } from '@shared/machine/ref';
+import type { Location } from '@shared/sessions/intent';
+import { record } from '../../../../test/support/builders';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { forgetFolders, sayFolder } from '../ipc/place';
+import { discardChat, registerEmptyChats, registerSessionCreator, registerCloseGuard, workOf } from '../keymap/actions-runtime';
+import { registerPanelTool } from '../panel/host';
+import { useLayout } from '../stores/layout';
+import { useMachines } from '../stores/machines';
+import { useNotices } from '../stores/notices';
+import { useSessions } from '../stores/sessions';
+import { installFakeMain, ok } from '../test-support/code';
+import { STUDIO } from '../test-support/code-disk';
+import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
+import { resetShellStores } from '../test-support/shell-stores';
+import { filesTool } from '../tools/code/files/FilesTool';
+import { fileOfTab } from '../tools/code/files/tabs';
+import { closeDialog, useDialogs } from './dialogs';
+import { goToFolder, moveFiles, openFolder, openIn, whyNotOpen } from './open-folder';
+import { registerPlaceEnds } from './place-ends';
+import { PlaceLine } from './PlaceLine';
+import { SessionDialogs } from './SessionDialogs';
+import { beforeCloseUnstarted, discardEmptyChat, isBlankChat, isEmptyChat } from './setup-actions';
+import { connectElsewhere, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from './spawn-target';
+import { useSetup } from './store';
+
+const [ONE, TWO] = ['11111111-1111-4111-8111-111111111101', '11111111-1111-4111-8111-111111111102'].map((id) => at(id as AppSessionId)) as [AppSessionId, AppSessionId];
+const MAWS = at('proj-maws' as ProjectId);
+const THERE: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, folder: { path: '/home/dana/code/atlas', id: 'i', binding: 'f1.x' } };
+const studio = (over: Partial<MachineState> = {}) => STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY], ...over });
+const roster = (...machines: MachineState[]) => act(() => useMachines.getState().applyRoster(machines));
+const DRAFT = { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Fix the login' }] }] }, attachments: [], updatedAt: '2026-12-30T00:00:00.000Z' };
+
+let made: { projectId: ProjectId | null; location: Location | null }[];
+let main: ReturnType<typeof installFakeMain>;
+const offs: (() => void)[] = [];
+beforeEach(() => {
+  resetShellStores();
+  resetSetupStore();
+  resetSpawnTargets();
+  forgetFolders();
+  useNotices.setState({ notices: [] });
+  made = [];
+  main = installFakeMain((name) => ok(name === 'session.intent.discard' ? { leftover: null } : name === 'files.list' ? { root: null, path: '', entries: [], truncated: false } : undefined));
+  const next = [ONE, TWO];
+  offs.push(
+    connectElsewhere(),
+    registerPanelTool(filesTool),
+    registerEmptyChats({ isEmpty: isEmptyChat, isBlank: isBlankChat, discard: discardEmptyChat }),
+    registerCloseGuard('session', (ref) => (ref.kind === 'session' ? beforeCloseUnstarted(ref.appSessionId).then((r) => r === 'closed') : Promise.resolve(true))),
+    registerSessionCreator(async (projectId, location) => {
+      made.push({ projectId, location: location ?? null });
+      const id = next.shift()!;
+      putIntent(intent({ appSessionId: id, projectId, location: location ?? null }));
+      return id;
+    }),
+  );
+  roster(studio());
+});
+afterEach(() => {
+  act(() => closeDialog());
+  cleanup();
+  offs.splice(0).forEach((off) => off());
+  resetSpawnTargets();
+  forgetFolders();
+});
+
+const chosen = (id: AppSessionId) => useRemoteSpawn.getState().chosen.get(id);
+const tools = (id: AppSessionId) => workOf(id).map((tab) => (tab.kind === 'tool' ? tab.toolId : tab.kind));
+const shown = () => useLayout.getState().shown;
+const hold = (id: AppSessionId, target: SpawnTarget | null, over: object = {}) => {
+  putIntent(intent({ appSessionId: id, location: null, ...over }));
+  useSessions.getState().addUnstarted(id, { projectId: null, createdAt: '2026-12-30T00:00:00.000Z' });
+  if (target !== null) act(() => useRemoteSpawn.getState().choose(id, target));
+  act(() => {
+    useLayout.getState().goTo(id);
+    useLayout.getState().goTo(null);
+  });
+};
+const FOLDER = { machine: OTHER_MACHINE, path: '/home/dana/code/atlas/', label: 'Atlas' };
+const open = (folder: Parameters<typeof openFolder>[0]) => act(() => openFolder(folder));
+
+describe('Open folder', () => {
+  it('on another machine: a chat set to it with Files beside it, and no session, project or question on this Mac', async () => {
+    expect(await open({ ...FOLDER, registry: 'p-atlas' })).toBe(ONE);
+    expect(made).toEqual([{ projectId: null, location: null }]);
+    expect(chosen(ONE)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, label: 'Atlas', registry: 'p-atlas' });
+    expect([shown(), tools(ONE)]).toEqual([ONE, ['files']]);
+    expect(main.calls.map((call) => call.name).filter((name) => /project|session\.(create|spawn)|files\./.test(name))).toEqual([]);
+  });
+
+  it('on this Mac: a chat in the folder, in its project where it has one', async () => {
+    await open({ machine: TEST_MACHINE, path: '/Users/dana/code/maws', projectId: MAWS });
+    expect(made).toEqual([{ projectId: MAWS, location: { kind: 'directory', path: '/Users/dana/code/maws' } }]);
+    expect([chosen(ONE), tools(ONE)]).toEqual([undefined, ['files']]);
+  });
+
+  it('goes to one that is open, as it was left, however often it is asked', async () => {
+    hold(ONE, THERE);
+    act(() => useLayout.getState().goTo(ONE));
+    act(() => void useLayout.getState().openTab({ kind: 'diagnostics' }));
+    act(() => useLayout.getState().goTo(null));
+    expect(await open(FOLDER)).toBe(ONE);
+    act(() => useLayout.getState().goTo(null));
+    expect(await open(FOLDER)).toBe(ONE);
+    expect([made, shown(), tools(ONE)]).toEqual([[], ONE, ['diagnostics']]);
+  });
+
+  it('goes to one that is open while its machine is away too, and asks nothing of it', async () => {
+    hold(ONE, THERE, { draft: DRAFT });
+    roster(studio({ state: 'down', since: '2026-12-01T00:00:00.000Z' }));
+    expect(await open(FOLDER)).toBe(ONE);
+    expect(shown()).toBe(ONE);
+  });
+
+  it('knows a folder by its machine: this Mac’s of the same path is another, and so is one of a machine of that name', async () => {
+    hold(ONE, THERE);
+    expect(openIn({ machine: TEST_MACHINE, path: '/home/dana/code/atlas' })).toBeNull();
+    expect(openIn({ machine: 'mch_a_new_studio_0001' as MachineRef, path: '/home/dana/code/atlas' })).toBeNull();
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas-old' })).toBeNull();
+    hold(TWO, null, { location: { kind: 'directory', path: '/home/dana/code/atlas' } });
+    expect(openIn({ machine: TEST_MACHINE, path: '/home/dana/code/atlas' })).toBe(TWO);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas' })).toBe(ONE);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/link-to-atlas', id: 'i' }), 'by what the machine calls it').toBe(ONE);
+  });
+
+  it('isn’t a session in the folder, nor a chat that became one', async () => {
+    hold(ONE, THERE);
+    act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(ONE, record(ONE)) })));
+    expect(openIn(FOLDER)).toBeNull();
+  });
+
+  // [the machine, why not]
+  it.each<[Partial<MachineState> | null, string]>([
+    [null, 'studio is no longer one of your machines'],
+    [{ state: 'connecting', generation: 0 }, 'Connecting to studio'],
+    [{ state: 'down', since: '2026-12-01T00:00:00.000Z' }, 'studio'],
+    [{ capabilities: [] }, 'studio'],
+    [{ owner: false }, 'Only studio’s owners can open a folder there'],
+  ])('says why it can’t, and makes no chat: %o', async (over, words) => {
+    useMachines.setState({ machines: new Map(), roster: 'unread', left: new Map() });
+    roster(studio());
+    roster(...(over === null ? [] : [studio(over)]));
+    expect(whyNotOpen(OTHER_MACHINE)).toContain(words);
+    expect(await open(FOLDER)).toBeNull();
+    expect(made).toEqual([]);
+    expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual([whyNotOpen(OTHER_MACHINE)]);
+    expect(whyNotOpen(TEST_MACHINE)).toBeNull();
+  });
+});
+
+describe('a folder that moved', () => {
+  it('takes the files open beside the chat along to where the person says it is, and no tab of another folder or machine', async () => {
+    hold(ONE, THERE);
+    act(() => goToFolder(ONE));
+    const files = workOf(ONE)[0]!.id;
+    const show = (machine: MachineRef, file: string) => act(() => useLayout.getState().setPanelParams(files, { machine, file } as never));
+    const file = () => fileOfTab(useLayout.getState().panelParams[files])?.file;
+    show(OTHER_MACHINE, '/home/dana/code/atlas/src/main.ts');
+    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
+    expect(file(), 'nothing said that it moved').toBe('/home/dana/code/atlas/src/main.ts');
+    act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
+    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
+    expect(file()).toBe('/home/dana/work/atlas/src/main.ts');
+    show(TEST_MACHINE, '/home/dana/code/atlas/src/main.ts');
+    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
+    expect(file()).toBe('/home/dana/code/atlas/src/main.ts');
+  });
+});
+
+describe('Discard of a chat in a folder', () => {
+  const press = async (id: AppSessionId) => {
+    render(<SessionDialogs />);
+    let done!: Promise<boolean>;
+    act(() => void (done = discardChat(id)));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2))));
+    return { done, dialog: screen.queryByRole('alertdialog') ?? screen.queryByRole('dialog') };
+  };
+
+  it('says what goes and that the folder stays', async () => {
+    hold(ONE, THERE, { draft: DRAFT });
+    const { done, dialog } = await press(ONE);
+    expect(dialog?.textContent).toContain('Discard this chat in atlas on studio?');
+    expect(dialog?.textContent).toContain('What you wrote is lost. The folder on studio stays as it is.');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(await act(() => done)).toBe(true);
+    expect(useSessions.getState().unstarted.has(ONE)).toBe(false);
+  });
+
+  it('asks nothing where nothing would be lost', async () => {
+    hold(ONE, THERE);
+    const { done, dialog } = await press(ONE);
+    expect(dialog).toBeNull();
+    expect(await act(() => done)).toBe(true);
+  });
+
+  it('says what still runs there, ends it on the yes alone, and stays where it can’t be ended', async () => {
+    hold(ONE, THERE);
+    const end = vi.fn(async () => false);
+    offs.push(registerPlaceEnds((chat) => (chat === ONE ? [{ words: 'npm run dev is still running in a terminal on studio, and stops.', tabs: [], end }] : [])));
+    expect(isEmptyChat(ONE), 'New chat closes none that runs something').toBe(false);
+    const first = await press(ONE);
+    expect(first.dialog?.textContent).toContain('npm run dev is still running in a terminal on studio, and stops. The folder on studio stays as it is.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await act(() => first.done)).toBe(false);
+    expect(end).not.toHaveBeenCalled();
+    cleanup();
+    const second = await press(ONE);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(await act(() => second.done)).toBe(false);
+    expect([end.mock.calls.length, useSessions.getState().unstarted.has(ONE)]).toEqual([1, true]);
+  });
+});
+
+describe('the line’s press', () => {
+  it('discards a chat whose machine left, and opens the browser for a folder that is gone', async () => {
+    main = installFakeMain((name) => ok(name === 'machine.folders.list' ? { entries: [{ name: 'work', path: '/home/dana/work', protected: false }], cursor: null } : { leftover: null }));
+    hold(ONE, THERE);
+    render(<PlaceLine appSessionId={ONE} />);
+    act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Choose another…' })));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: ONE, machine: OTHER_MACHINE, home: '/home/dana' } });
+    roster();
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Discard' })));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    expect(useSessions.getState().unstarted.has(ONE)).toBe(false);
+  });
+});

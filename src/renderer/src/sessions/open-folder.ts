@@ -107,10 +107,11 @@ export async function openFolder(folder: FolderAt): Promise<AppSessionId | null>
 /** Why a folder on the machine can't be opened now, in words; null where it can. One that is open already can be gone to all the same. */
 export function whyNotOpen(machine: MachineRef, phase = phaseOf(useMachines.getState().machines.get(machine), Date.now())): string | null {
   if (machine === ipc.localMachine) return null;
-  const { machines } = useMachines.getState();
+  const { machines, left } = useMachines.getState();
   const entry = machines.get(machine);
+  if (entry === undefined) return GONE_WORDS.left(left.get(machine) ?? 'That machine');
   const name = machineName(machines, machine, ipc.localMachine);
-  if (entry === undefined || phase === 'removed') return GONE_WORDS.left(name);
+  if (phase === 'removed') return GONE_WORDS.device(name);
   if (phase === 'connecting' || phase === 'reconnecting') return BEFORE_CHAT.connecting(name);
   const words = disabledWords('folder.open', { machine: name, phase, capabilities: entry.capabilities ?? null, owner: entry.owner ?? null }, BEFORE_CHAT.openAct);
   if (words !== null) return words;
