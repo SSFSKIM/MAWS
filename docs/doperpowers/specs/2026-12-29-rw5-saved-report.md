@@ -126,6 +126,7 @@ X that states nothing gives no `under`: no copy. An app put back to RW6's versio
 - **The table is over kinds and fields, and applied three times.** A test puts marked content into every excluded place of an app session, a terminal session, an agent's transcript and an unknown tool, and reads the decrypted bytes.
 - **Files quoted in a message** were in the first draft. The owner keeps "project files, diffs, command output" off the disk, and most of what a reply quotes in a fence is one of these.
 - **Numbers.** 5 s and 10 s for a hand-over, a minute for a write, 256 KB for a session, 30 sessions and 4 MB together. A copy is what a person reads first after a start: 256 KB is several screens above the end even of a session of long replies. A minute is what a crash may cost, and what keeps a session at work all day from being written thousands of times.
+- **The session cards stand beside a copy.** They open for any session this window knows, and a conversation gives way to them by up to 136 px. Without them the text went sideways as X answered. The Environment card says which machine it is and that the details come with it.
 - **No hub, wire or RL2 change.** What X says of whose a session is came with RW6.
 
 ## Reviews

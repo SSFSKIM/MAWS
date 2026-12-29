@@ -15,6 +15,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../app/slots';
 import { SessionTab } from '../main/TabBody';
+import { FloatingSummary } from '../panel/summary/Summary';
 import { SessionPane } from '../session/SessionPane';
 import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
@@ -164,6 +165,15 @@ it('a session main could not place is tried again from the copy', async () => {
   act(() => applyRemoteSession({ address: APP, stream: 'ended', reason: null, controls: {}, link: { phase: 'up', refusal: null } } as never));
   await open();
   expect(words()).toContain('Opening on studio…Retry');
+});
+
+it('the cards stand beside it from the first, as they will with the session’s own word', async () => {
+  start(copyOf(conversation()));
+  render(<FloatingSummary appSessionId={APP} />);
+  expect(words()).toBe('');
+  await open();
+  expect(screen.getByRole('group', { name: 'Session cards' }).textContent).toContain('studio is offline');
+  expect(words()).toContain('Its details come back when studio does.');
 });
 
 it('drawn elsewhere than in a tab it says its age itself, once', async () => {

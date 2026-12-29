@@ -164,6 +164,10 @@ export function useSavedCopy(appSessionId: AppSessionId | null, client: MawsBrid
   return copy;
 }
 
+/** Whether a copy of it is drawn now, for what stands beside it; asks for none. */
+export const isSavedShown = (appSessionId: AppSessionId | null): boolean => appSessionId !== null && useCopies.getState().copies.has(appSessionId);
+export const useIsSavedShown = (appSessionId: AppSessionId | null): boolean => useCopies((s) => appSessionId !== null && s.copies.has(appSessionId));
+
 // ---- Handed over --------------------------------------------------------------------------------------------------------
 
 /** After a change, so that a reply's rows go together; and between two of one session, which cost the window a few ms each. Main writes less often still. */
