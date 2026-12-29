@@ -2532,7 +2532,8 @@ for (const carrier of ['relay', 'direct'] as const) {
           if (!(await tree('src').isVisible())) await files.locator(`[role="treeitem"][data-path="${repo}"]`).click();
           await expect(tree('src')).toBeVisible({ timeout: 2_000 });
         }).toPass({ timeout: 30_000 });
-        await page.mouse.move(700, 400); // the folder's own tooltip lies over its first row
+        await page.mouse.move(300, 200); // the folder's own tooltip lies over its first row, for as long as the row has the focus
+        await page.keyboard.press('Escape');
         await expect(page.locator('[data-radix-popper-content-wrapper]')).toHaveCount(0);
         await tree('src').click();
         await expect(tree('src/main.ts')).toBeVisible({ timeout: 30_000 });
