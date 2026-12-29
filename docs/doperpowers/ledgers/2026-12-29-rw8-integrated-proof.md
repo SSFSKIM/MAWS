@@ -77,11 +77,25 @@ How to play it: `test/support/rw/README.md`, "RW8's journey". **No part of it is
 
 ### What the person saw on the way
 
-@SAW@
+From the plays on the direct route and over the relay. The window is read once a frame.
+
+- **Opening for the first time.** An app session's text came 669 ms after the click, a terminal's after 343 to 459 ms. Until then the pane says "Opening on B…" or "Reading the conversation"; no wait was without words.
+- **Going through eighteen other sessions**, each showed its text after 90 to 260 ms. Back in the first: 40 to 70 ms.
+- **Send** empties the box in the frame of the press, and what is typed next stays.
+- **The link is lost.** "Catching up with B…" stands about a second after the cut, then "Reconnecting to B…". The text stays. The line comes in above the text; a person at the end stays at the end, one reading further up stays at their row.
+- **Leaving and returning during a 16 MB transfer:** text after 55 to 150 ms, at the place that was left.
+- **A request from a session nobody opened** was in A's list after 0.12 to 0.26 s. When the second device had answered, it left that list 0.4 to 2.1 s after the click on that device, whose own page is part of that time. The session was never opened here, and the machine that never answered stayed named beside "nothing needs you".
+- **The app started again with B away:** the kept copy was there about 1.8 s after the start. After B's return its own text took over in 0.5 s and nothing moved.
+- **After a restart of the app** a pane can be empty for 0.3 to 0.6 s with no words. That is the app's own start.
+- **The window stood still** for more than 100 ms mainly as it drew a long conversation for the first time (up to 0.6 s on these Macs) and as the app started.
 
 ### What could not be checked
 
-@UNCHECKED@
+- **A Mac's real sleep.** A cut link stands in for it.
+- **A real input method.** The composition is played by the browser's own input events.
+- **The internet, and two Macs that don't share one processor.** That is the two-Mac check.
+- **A Stop pressed right after Send in a terminal session.** Its button offers no Stop before the turn runs, so there is no such moment.
+- **Typing and previews while a transfer runs**, beyond what RW7 measured.
 
 ## The tests on master
 
@@ -89,4 +103,8 @@ How to play it: `test/support/rw/README.md`, "RW8's journey". **No part of it is
 
 ## Left as it is
 
-@LEFT@
+- **An older MAWS on the other Mac.** After it restarts, the branch and files of an open terminal session there don't come back until this app is restarted. The mend is in the newer MAWS on that Mac (#1351), so an update ends it. A copy isn't kept for such a machine either, by design (RW5); its terminal tab then says "Reading the conversation" beside "B doesn't answer".
+- **A connection that found the relay first stays there** though the direct route works (14 of 80 after a short drop). It was made so, and those attempts met the target too.
+- **After a kill, the place it brings a person back to can be up to a minute old**, since the copy is written once a minute.
+- **The other machine takes a message 15 to 20 ms later than before.** It first writes down that it has it, which is what makes a lost answer safe.
+- **The slowest twentieth of returns to a session is 114 to 134 ms**, over the target of 100. What makes those slow wasn't looked into.
