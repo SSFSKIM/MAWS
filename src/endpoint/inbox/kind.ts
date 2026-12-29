@@ -112,7 +112,7 @@ export class InboxKind {
     if (act === null) return { is: 'refusal', refusal: 'malformed' };
     const { source } = this.#deps;
     if (act.act === 'read') {
-      const read = await source.saw(act.line.names, () => ctx.holds());
+      const read = await source.saw(act.line.names, () => ctx.holds(), Date.parse(ctx.recorded));
       if (read === null) return { is: 'wait', why: 'not-marked' };
       return { is: 'receipt', receipt: { v: 1, key: act.line.key, act: 'read', read } satisfies ReadReceipt };
     }

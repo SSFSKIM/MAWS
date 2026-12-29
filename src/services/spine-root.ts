@@ -92,7 +92,7 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
-import { startMessages } from './messages/register';
+import { followGivenUp, startMessages } from './messages/register';
 import type { MessagesService } from './messages/service';
 import { startTeams } from './teams/service'; // the Fleet page
 import { startTriage } from './triage/service'; // the attention sidebar
@@ -1120,6 +1120,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   settling.push(connectors, signIn);
 
   const messages = startMessages({ index, register: bus.register, emit: bus.emit, onEmitted: bus.onEmitted, sender });
+  if (spineRuns) {
+    const givenUp = followGivenUp(messages, lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null)); // as the held reader's home
+    releasers.push(['undelivered replies', () => givenUp.stop()]);
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['undelivered replies', () => givenUp.stop()]); // stopped before the index it writes closes
+  }
   const root = allSettling(settling);
   return {
     view: spineView.view,

@@ -475,6 +475,14 @@ CREATE TABLE IF NOT EXISTS message_replies (key TEXT PRIMARY KEY, message TEXT N
   state TEXT NOT NULL, why TEXT, read_to INTEGER NOT NULL);
 `,
   },
+  // What sminos says of a reply later (doperpowers#1050): `ref` the id it gave a reply sent from here, `undelivered` how one
+  // it gave up on ended, `told_at` when that was learned here, `seen` whether the person has been shown it.
+  {
+    table: 'message_reply_fates',
+    sql: `
+CREATE TABLE IF NOT EXISTS message_reply_fates (key TEXT PRIMARY KEY, ref TEXT, undelivered TEXT, told_at INTEGER, seen INTEGER NOT NULL);
+`,
+  },
   // The Fleet page (docs/doperpowers/specs/2026-12-27-fleet-page-design.md; src/services/teams/store.ts). `session_stands`:
   // where the person put a session by hand (`stand`, JSON; null once it was given up, its revision kept so that an older
   // Undo matches nothing), by this machine's bare app id or another machine's address. `session_written`: the last account
