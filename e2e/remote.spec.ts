@@ -1846,7 +1846,7 @@ for (const carrier of ['relay', 'direct'] as const) {
           const before = (await terminalRows(page, id)).join('').split('x').length; // not the length: at a row's end the shell writes a space of its own
           const from = performance.now();
           await page.keyboard.press('x');
-          await page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').split('x').length > length, [id, before] as const, { polling: 4, timeout: 30_000 });
+          await quoting(page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').split('x').length > length, [id, before] as const, { polling: 4, timeout: 30_000 }), async () => `key ${i}; the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}\n${await terminalSaid(page, id)}`);
           if (i >= 5) all.push(performance.now() - from);
         }
         await page.keyboard.press('Control+U');
