@@ -138,7 +138,8 @@ const paintedDistanceFromEnd = (page: Page, frames = 30) =>
 const rowSelector = (rowId: string) => `[data-row-id="${rowId}"]`;
 
 // Waits until the list's height and the watched cells' positions have not changed for `quietMs` (async highlighting,
-// diagrams and fonts settle), so the stream window measures the stream and nothing else.
+// diagrams and fonts settle), so the stream window measures the stream and nothing else. Some of that time has to be frames:
+// a hosted Mac can draw one in 300 ms and more, and quiet told by the clock alone then ended before a key's scroll began.
 async function settle(page: Page, quietMs = 1000) {
   await page.evaluate(async (quiet) => {
     const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
@@ -146,14 +147,17 @@ async function settle(page: Page, quietMs = 1000) {
       [scroller.scrollHeight, scroller.scrollTop, ...Array.from(document.querySelectorAll('[data-cell-id][data-expanded]')).map((cell) => cell.getBoundingClientRect().top)].join(',');
     let last = snapshot();
     let since = performance.now();
+    let frames = 0;
     const deadline = performance.now() + 15_000;
-    while (performance.now() - since < quiet) {
+    while (performance.now() - since < quiet || frames < 8) {
       if (performance.now() > deadline) throw new Error('the list did not settle within 15 s');
       await new Promise((resolve) => requestAnimationFrame(resolve));
       const now = snapshot();
+      frames += 1;
       if (now !== last) {
         last = now;
         since = performance.now();
+        frames = 0;
       }
     }
   }, quietMs);
