@@ -1994,9 +1994,9 @@ for (const carrier of ['relay', 'direct'] as const) {
       await test.step('another folder in its place: the shell that runs goes on; once it ended, a new one starts nowhere until the chat’s folder is back', async () => {
         renameSync(folder, join(root, 'was'));
         makeFolder();
+        await stopServer();
         await keep(terminal, 'beside-another-folder');
         await expect.poll(kept, { timeout: 30_000 }).toHaveLength(4);
-        await stopServer();
         await typeInTerminal(page, terminal, 'exit');
         const ended = tool().getByRole('status', { name: 'terminal status' });
         await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);
