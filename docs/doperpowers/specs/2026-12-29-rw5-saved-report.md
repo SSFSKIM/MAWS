@@ -101,6 +101,12 @@ The age stands in the tab's line. Where a session is drawn without one (the floa
 
 No reader of the session's transcript finds the copy, because it isn't that transcript, and its rows name no session, so none of them looks up what the session is or waits for now: the side card, the task list, the Stop, the requests and the sidebar say what they say of a session this window has nothing of. The rows are drawn at rest and withhold every act. The copy holds no request and no status at all.
 
+**A message under a copy** can be left to wait for X, also in a run in which X has said nothing. It is kept under the mark the copy was kept under, while that copy is on the disk, is of the person signed in, and X has said nothing since: any word of X's takes the mark's place, "I can't tell" too. X judges the mark once it is back, and as no view had the end of X's conversation, the message then asks. The box says "Ask a follow-up…", as over any conversation.
+
+**What a line above moves.** The words above a conversation ("X doesn't answer") come and go. A reader who isn't at the end keeps their row where it was on the screen: the list scrolls by what the top of it moved, in the same frame, and over the change from a copy to X's own rows too. Only where nothing is left to scroll to, at the very top or in a conversation shorter than its pane, does the text move.
+
+**The working mark** of a session on a machine out of reach stands still, muted, and is called "Running when last heard", on its row, its tab and its cards; it turned there before RW5 too.
+
 **A row whose content was left out** keeps its place and its words ("Ran a command", "Edited router.ts"), and claims no outcome. One that ran as the copy was made reads "Run the tests · was running then", and its turn draws no end; an agent that worked then says the same. One whose turn ended without its result reads as stopped, as it does in the transcript. Opened, it says "Not saved on this Mac. It’s here once X answers." A turn's line counts no files and no changes. A tool that isn't listed reads "Used a tool".
 
 ### Machines on an older MAWS, and older apps here
@@ -111,7 +117,6 @@ X that states nothing gives no `under`: no copy. An app put back to RW6's versio
 
 - A file quoted in prose, or a short paste without a fence, is kept: nothing tells it from words somebody wrote.
 - The question of whose a session is, is about now. One that was shared and is the person's alone again keeps what others wrote in it, because no event says who sent it.
-- After a start with X away a message can be written and stands as "Not sent"; it doesn't wait by itself, because RW6 needs X's word of this run for that.
 - With X away the place is not written down again: a second start returns to where the reader was when X was last there.
 - After a change of whose the session is, a tab that stays open is not saved again until it is opened anew.
 - A question asked through the sheet or `maws.ask` reads "Used a tool".
@@ -142,7 +147,7 @@ On a hosted Mac at a load near 14, with a session of 3 MB and a quick way to X (
 - **The 100 ms are not met, by a copy or by any tab.** What is left is the window's own start: its first frame is an empty shell, and the lists, the layout and the transcript's code come after it. Main answers the ask for a copy in 16 to 42 ms. A tab from another machine is now as quick after a start as one of this Mac's own, or quicker.
 - With X there, two of the 12 starts had X's own rows before a copy was read, and drew none.
 - The age stands in the same frame as the rows. An earlier build had it 100 to 190 ms before them.
-- **The change to X's own rows**, frame by frame in the end-to-end scene: the reader's row stands at one height in every frame, and no frame is without rows. The line above goes as X answers, as it does for a view kept in memory.
+- **The change to X's own rows**, frame by frame in the end-to-end scene: the reader's row stands at one height of the window in every frame, though the line above it goes, and no frame is without rows.
 
 ## Reviews
 

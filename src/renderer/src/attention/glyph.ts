@@ -26,6 +26,11 @@ export const MESSAGE_BACK: Glyph = glyph('◐', 'warning', 'Message not sent');
 /** The mark, unless it says already that something in the session waits or went wrong. */
 export const withBack = (shown: Glyph, back: boolean): Glyph => (back && ['●', '○', '✓', '⌁'].includes(shown.char) ? MESSAGE_BACK : shown);
 
+/** What is said of a session's work is of when its machine was last heard, while it is out of reach (RW5). */
+export const LAST_HEARD = 'when last heard';
+/** The mark as it is drawn then: still, and what says only that it works, muted. */
+export const outOfReach = (shown: Glyph): Glyph => (!shown.pulse ? shown : { ...shown, pulse: false, ...(shown.tone === 'accent' && { tone: 'faint' as const, label: `${shown.label} ${LAST_HEARD}` }) });
+
 const TROUBLE: Partial<Record<AttentionItem['kind'], string>> = {
   error: 'Needs you: error',
   interrupted: 'Needs you: interrupted',

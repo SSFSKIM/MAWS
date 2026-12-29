@@ -28,6 +28,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { record, remoteRow } from '../../../../test/support/builders';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // P5 O9
+import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { addressOf } from '@shared/machine/address';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -143,6 +144,21 @@ describe('a session tab’s label without its record', () => {
 // P5 O7 M10 (a busy remote session's state): the tab of another machine's lane B session, its record held with no
 // digest, carries its listing's state as the sidebar row does
 describe('a remote lane B session tab’s glyph', () => {
+  it('stands still and muted while its machine is out of reach', () => {
+    const onB = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
+    const roster = (state: 'up' | 'down') => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state, since: '2026-10-28T10:00:00Z', generation: 0 }]);
+    useSessions.setState({ listed: new Map([[onB, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'busy' }), appId: onB }]]) });
+    roster('up');
+    const { result } = renderHook(() => useTabLabel({ id: `session:${onB}`, kind: 'session', appSessionId: onB, pinned: false, title: 'b1' }));
+    expect(result.current.glyph).toMatchObject({ label: 'Working', tone: 'accent', pulse: true });
+    act(() => roster('down'));
+    expect(result.current.glyph).toMatchObject({ label: 'Working when last heard', tone: 'faint', pulse: false });
+    act(() => {
+      useSessions.setState({ listed: new Map() });
+      useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
+    });
+  });
+
   it('is its listing’s state while its record has no digest', () => {
     const onB = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
     const listed = (state: string) => new Map([[onB, { ...remoteRow(OTHER_MACHINE, 'b1', { state }), appId: onB }]]);

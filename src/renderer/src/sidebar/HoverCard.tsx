@@ -42,7 +42,7 @@ import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
 import { BRIDGED_LINE, heldLine, waitingItem } from '../attention/derive';
 import { GlyphMark } from '../attention/GlyphMark';
-import { glyphFor, listedGlyph, withBack, wordAtRest, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, outOfReach, withBack, wordAtRest, type Glyph } from '../attention/glyph';
 import { Tip } from '../ui/tip';
 import { ipc } from '../ipc/client';
 import { branchLabel } from '../sessions/branch-label';
@@ -319,7 +319,8 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const back = useMessageBack(appSessionId); // RW6: as its row's mark
   const gone = useGone(record);
   if (!record) return null;
-  const glyph = withBack(glyphFor(record, digest, pending, listing), back);
+  const said = glyphFor(record, digest, pending, listing);
+  const glyph = withBack(machine.offline ? outOfReach(said) : said, back);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   const waiting = waitingItem(pending);
   const place = placeOf(record, gone);
@@ -408,7 +409,8 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
   const placed = useListing(appId);
   const back = useMessageBack(appId); // RW6: as its row's mark
   if (!listed) return null;
-  const glyph = withBack(listedGlyph(listed.state, pending), back);
+  const said = listedGlyph(listed.state, pending);
+  const glyph = withBack(machine.offline ? outOfReach(said) : said, back);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   // The Task Board's B3: a task shown as the record's card shows it, with no Open (but where its Mac's tasks are here, H8)
   const waiting = waitingItem(pending);

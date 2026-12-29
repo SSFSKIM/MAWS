@@ -56,6 +56,18 @@ describe('keepInPlace', () => {
     expect(s.scrolls).toEqual([1180, 4800]);
   });
 
+  it.each([['a jump’s', { place: 300 }], ['a clicked turn’s', {}]])('keeps %s row where it was on screen as a line above the list comes', (_whose, how) => {
+    const s = scene();
+    Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
+    let above = 0;
+    keepInPlace(s.scroller, 500, { element: () => s.row, ...how, above: () => above, frame: s.frame, scrollTo: s.scrollTo });
+    s.frames.shift()!();
+    above = 31;
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([931]);
+  });
+
   it('a frame that runs past its time reads and writes nothing (a frame delayed in a hidden window never snaps back)', () => {
     const s = scene();
     let now = 1000;

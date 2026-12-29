@@ -31,7 +31,7 @@ import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
 import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTIONS, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
-import { keepInPlace } from './keep-in-place'; // board ticket 789
+import { aboveIn, keepInPlace } from './keep-in-place'; // board ticket 789
 import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { listMounted, RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type MountedList, type TranscriptScroll } from './scroll-carry'; // P4-B3
@@ -194,6 +194,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // other owner of the scroll: what ends an anchor, and any key, a focus moved in the list to anything but the row it
   // holds, and the find bar's inset
   const hold = useRef<{ stop: () => void; row: string } | null>(null);
+  const above = useRef(0); // RW5: what stood above the scroller in its pane, as the reader saw it last
   const dropHold = useCallback(() => {
     hold.current?.stop();
     hold.current = null;
@@ -283,6 +284,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, [changeFollow]);
   // Movement releases only with a witness and a real gap: a key may be consumed elsewhere while this list clamps
   // to its new end. Upward wheel/touch intent releases immediately below.
+  // RW5: a line above that comes or goes (that its machine doesn't answer) moves the scroller's top, and with it all a
+  // reader reads. One who isn't at the end keeps it where it was on screen, in the frame of the change: this runs in the
+  // resize the change makes, and before that wherever new rows or a scroll event could take the offset the browser clamped
+  // to a taller pane's end for theirs. Nothing can be done for one who has nothing left to scroll to.
+  const keepOnScreen = useRef<(element: HTMLElement) => void>(() => {});
+  /** A place as what stands above the list now has it: on screen it is the same. */
+  const asAbove = (at: TranscriptScroll): TranscriptScroll => ({ ...at, within: at.within + above.current - (at.above ?? above.current), above: above.current });
   const readScroll = useCallback((measuredSize: number) => {
     const element = scrollRef.current;
     if (!element) return;
@@ -387,6 +395,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (!element) return;
     remember();
     const scrolled = () => {
+      keepOnScreen.current(element);
       endOpening();
       // a key's scroll the list saw: the virtualiser's own scrolls (`scrollToFn`) leave the offset remembered
       if (movementWitness.current && element.scrollTop !== known.current.offset) moved();
@@ -466,7 +475,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       dropHold();
     };
     element.addEventListener('focusin', focusIn, true);
-    const observer = new ResizeObserver(() => { readScroll(virtualizer.getTotalSize()); });
+    const observer = new ResizeObserver(() => {
+      keepOnScreen.current(element);
+      readScroll(virtualizer.getTotalSize());
+    });
     observer.observe(element);
     element.addEventListener('scroll', scrolled, { passive: true, capture: true });
     element.addEventListener('pointerdown', pointerDown, { passive: true, capture: true });
@@ -533,6 +545,21 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     virtualizer.options.scrollPaddingStart = padding;
     setPaddingStart(padding);
   };
+  useLayoutEffect(() => {
+    keepOnScreen.current = (element) => {
+      if (element.clientHeight === 0) return; // not drawn now
+      const now = aboveIn(element);
+      const by = now - above.current;
+      if (by === 0) return;
+      above.current = now;
+      if (goal.current !== null) goal.current = { ...goal.current, at: asAbove(goal.current.at) }; // also one whose row hasn't come, while the list stands at its end
+      if (followingRef.current || scrollbarPointer.current !== null) return;
+      // As the virtualiser makes a row's growth good, so the two add up: from the offset it knows, which is the reader's
+      // still where the browser has clamped this one. It has no public way to it (3.17: `applyScrollAdjustment`)
+      if (element.scrollTop < element.scrollHeight - element.clientHeight - 1) virtualizer.scrollOffset = element.scrollTop;
+      (virtualizer as unknown as { applyScrollAdjustment(delta: number, behavior: ScrollBehavior): boolean }).applyScrollAdjustment(by, 'instant');
+    };
+  }, [virtualizer]);
   /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
   const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
     const element = scrollRef.current;
@@ -540,6 +567,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     dropHold();
     const stop = keepInPlace(element, ms, {
       place: topInset.current + gap,
+      above: () => above.current,
       element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
       start: () => {
         const at = rowsRef.current.findIndex((row) => row.id === id);
@@ -564,7 +592,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
         at = next;
         break;
       }
-      return { following: followingRef.current, anchor: drawn[at.index]!.id, within: offset - at.start };
+      return { following: followingRef.current, anchor: drawn[at.index]!.id, within: offset - at.start, above: above.current };
     };
   }, [virtualizer]);
   // A transcript opens at its end, and a following reader stays there through every structural change, including a
@@ -578,14 +606,16 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // in that commit before any layout effect mounts (and after every render of it). RW5: it waits for the first rows, and for
   // its own row, which a session read anew has among its older ones.
   useLayoutEffect(() => {
-    const at = takeCarried?.() ?? null;
+    const carried = takeCarried?.() ?? null;
+    if (scrollRef.current !== null) above.current = aboveIn(scrollRef.current);
+    const at = carried === null ? null : asAbove(carried);
     goal.current = at === null || at.following ? null : { at, there: false, until: null };
     const since = at === null ? performance.now() : -Infinity;
     return asMounted?.({
       now: () => whereNow.current(),
       opened: () => !placedByReader.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
       bring(place) {
-        goal.current = { at: place, there: false, until: null };
+        goal.current = { at: asAbove(place), there: false, until: null };
         lookForGoal();
       },
     });
@@ -599,10 +629,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // RW5: the reader's row can go with all above it for a while: what a session missed hides them until its content is
     // read, and a session read again starts from its newest rows. One that went from among those that stay, as by a fold,
     // is not waited for. A session that starts over is without rows for a moment
+    if (scrollRef.current !== null) keepOnScreen.current(scrollRef.current);
     if (goal.current?.there === true && performance.now() >= (goal.current.until ?? Infinity)) goal.current = null;
     if (rows.length === 0) {
       const at = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
-      if (at !== null) goal.current = { at, there: false, until: null };
+      if (at !== null) goal.current = { at: asAbove(at), there: false, until: null };
     }
     const seen = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);
     const before = seen === null ? -1 : rowsRef.current.findIndex((row) => row.id === seen.anchor);
@@ -610,7 +641,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const first = rows.find((row) => !VOLATILE.test(row.id));
       const stays = rowsRef.current.findIndex((row) => row.id === first?.id);
       if (stays >= 0 && stays <= before) giveUp();
-      else goal.current ??= { at: seen!, there: true, until: null };
+      else goal.current ??= { at: asAbove(seen!), there: true, until: null };
     }
     const to = rows.length === 0 ? null : goal.current;
     if (to !== null) to.until ??= performance.now() + RETURN_MS;
@@ -778,6 +809,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       dropAnchor();
       anchor.current = keepInPlace(element, ms, {
         element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(rowId)}"]`),
+        above: () => above.current,
         start,
         scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
       });
