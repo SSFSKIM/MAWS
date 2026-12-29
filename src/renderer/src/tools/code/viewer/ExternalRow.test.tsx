@@ -16,6 +16,7 @@ import { ok } from '../../../test-support/code';
 import { installDisk, leaveRl2, overRl2 } from '../../../test-support/code-disk';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { useFiles } from '../files/store';
+import { fileKey } from '../files/tabs';
 import { forgetOpenedThere, openedThere } from '../files/elsewhere';
 import { ExternalRow, OpenExternally, rowWords } from './ExternalRow';
 import { FileViewer } from './FileViewer';
@@ -162,7 +163,7 @@ describe('what a row says (rowWords)', () => {
     useFiles.getState().reset();
     useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     installDisk({ '/r/ledger.pdf': '%PDF-1.4 invented\n' }, { frames: () => ok({ status: 'row', why: 'unframed' }) });
-    render(<FileViewer tab={{ id: 'file:t:/r/ledger.pdf', kind: 'file', path: '/r/ledger.pdf', line: null, appSessionId: LOCAL, machine: TEST_MACHINE, pinned: false }} />);
+    render(<FileViewer tab={{ id: fileKey(TEST_MACHINE, '/r/ledger.pdf'), kind: 'file', path: '/r/ledger.pdf', line: null, appSessionId: LOCAL, machine: TEST_MACHINE, pinned: false }} />);
     await waitFor(() => expect(screen.getByText('This file stopped loading.')).toBeTruthy()); // the word cut (N12)
     expect(screen.getByRole('button', { name: 'Open again' })).toBeTruthy();
     expect(document.querySelector('[data-external-row]')).toBeNull();

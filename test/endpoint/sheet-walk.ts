@@ -327,7 +327,7 @@ function routeOf(name: string, kind: 'call' | 'act' | 'stream', input: unknown):
   if (kind === 'call' && row.kind === 'act') return 'act-required';
   if ((kind === 'stream') !== (row.kind === 'stream')) return 'not-offered';
   if (row.sminos !== undefined) return 'unavailable'; // no sminos on the walk's RL10
-  if (row.owners === true) return 'owners-only';
+  if (row.owners === true || row.owners === 'member' /* RW9 F1 */) return 'owners-only';
   const spec = row.grade === undefined ? declaredGrade(name) : row.grade;
   if (spec === undefined) return 'ungraded';
   const floor = spec === null || typeof spec === 'string' ? spec : spec.floor;
@@ -377,7 +377,7 @@ export function requests(id: string, appId: string): Request[] {
   for (const executor of ['machine', 'engine-host', 'pty-host', 'endpoint', 'sminos'])
     for (const [what, op, sheet] of ops) out.push({ label: `query ${executor}: ${what}`, sheet: sheet && executor === 'machine', route: null, run: (k) => k.query(executor, op(k)) });
   for (const feed of OFFERS.feeds) {
-    const named = feed === 'checkout' || feed === 'browser.inventory' ? { session: { lane: 'B', id: appId } } : feed === 'channel' ? { project: 'walk-project' } : {};
+    const named = feed === 'checkout' || feed === 'browser.inventory' ? { session: { lane: 'B', id: appId } } : feed === 'channel' ? { project: 'walk-project' } : feed === 'folder' ? { folder: 'f1.walk' } /* RW9 F1 */ : {};
     out.push({ label: `sub feed ${feed}`, sheet: false, route: 'class', run: (k) => k.sub({ feed, ...named }) });
   }
   for (const lane of OFFERS.subscriptions)
