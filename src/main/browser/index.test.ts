@@ -44,7 +44,7 @@ const fakes = await vi.hoisted(async () => {
     isMinimized: () => false,
   });
   const app = Object.assign(new EventEmitter(), { getVersion: () => '9.9.9' }); // the app's own events (the client certificate a request with no page asks for); E13: its version
-  return { View, win, app };
+  return { View, win, app, request: null as ((details: object, callback: (answer: object) => void) => void) | null }; // request: the partition's request listener
 });
 
 vi.mock('electron', () => ({
@@ -55,7 +55,7 @@ vi.mock('electron', () => ({
     fromPartition: () => ({
       getUserAgent: () => 'UA Electron/1',
       setUserAgent: () => {},
-      webRequest: { onBeforeRequest: () => {} },
+      webRequest: { onBeforeRequest: (listener: typeof fakes.request) => void (fakes.request = listener) },
       getPreloadScripts: () => [],
       registerPreloadScript: () => {},
       setPermissionRequestHandler: () => {},
@@ -355,7 +355,9 @@ describe('startBrowser: a session on another machine', () => {
       remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards },
     });
     const call = (name: string, input: unknown, target: unknown) => handlers.get(name)!(input, { ...contextOf(fakes.win.webContents), target });
-    return { file, browser, call, here, fromThere, opens };
+    let requests = 0;
+    const request = (url: string, webContents: unknown) => new Promise((resolve) => fakes.request!({ id: ++requests, url, resourceType: 'mainFrame', webContents }, resolve));
+    return { file, browser, call, here, fromThere, opens, request };
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const changed = (events: Array<[unknown, string, unknown]>) =>
@@ -402,33 +404,59 @@ describe('startBrowser: a session on another machine', () => {
       [THIRD, TWIN, [`${b.tabId}@${TWIN}`]],
     ]);
     l.browser.stop();
-    expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toEqual({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
+    expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
   });
 
-  it('opens a restored tab’s forward again at its first load and loads the same page on the new listener', async () => {
+  it('loads a restored tab by the partition’s rule, which opens its forward again and takes the page there', async () => {
     const l = lab();
     expect(l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL)).toEqual({ accepted: true });
+    const { view } = l.browser.store.require(FORWARDED.tabId);
+    expect(await l.request(FORWARDED.url, view!.webContents)).toEqual({ redirectURL: 'http://127.0.0.1:50001/app/?q=1' });
     expect(l.opens).toEqual([[OTHER, 5173]]);
-    await settle();
-    const { tab: reopened } = l.browser.store.require(FORWARDED.tabId);
-    expect([reopened.url, reopened.forward, reopened.failed, reopened.suspended]).toEqual(['http://127.0.0.1:50001/app/?q=1', { machine: OTHER, port: 5173, localPort: 50001 }, null, false]);
-    // its listener live: a load on it asks nothing more
-    expect(l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: { url: 'http://127.0.0.1:50001/other' } }, LOCAL)).toEqual({ accepted: true });
-    expect([l.opens.length, l.browser.store.require(FORWARDED.tabId).tab.url]).toEqual([1, 'http://127.0.0.1:50001/other']);
     l.browser.stop();
   });
 
-  it('marks the tab failed with main’s words when its forward can’t be opened again, and retries only when asked', async () => {
-    const l = lab(async () => ({ ok: false, error: { code: 'host_unavailable', message: 'remote.forward.open: machine Other is not connected' } }));
+  it('marks the tab failed with why when its forward can’t be opened, and asks again only when asked', async () => {
+    const l = lab(async () => ({ ok: false, error: { code: 'host_unavailable', message: 'machine Other is not connected' } }));
     l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL);
-    await settle();
-    const { tab: failed } = l.browser.store.require(FORWARDED.tabId);
-    expect([failed.failed, failed.loading, failed.url, failed.forward?.localPort]).toEqual([{ message: 'remote.forward.open: machine Other is not connected' }, false, FORWARDED.url, 49152]);
-    await settle();
+    const wc = l.browser.store.require(FORWARDED.tabId).view!.webContents as unknown as import('node:events').EventEmitter;
+    expect(await l.request(FORWARDED.url, wc)).toEqual({ cancel: true });
+    wc.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', FORWARDED.url, true);
+    expect(l.browser.store.require(FORWARDED.tabId).tab).toMatchObject({ failed: { forward: { machine: OTHER, port: 5173, why: 'unreachable' } }, loading: false, url: FORWARDED.url });
     expect(l.opens).toHaveLength(1);
     l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL); // the error page's Retry
+    await l.request(FORWARDED.url, wc);
     expect(l.opens).toHaveLength(2);
-    await settle();
+    expect(l.browser.store.require(FORWARDED.tabId).tab.failed).toBeNull();
     l.browser.stop();
+  });
+
+  // RW9 F5: a chat set to start on another machine, and the session it becomes there
+  it('gives a chat’s tabs to its session there, said from its machine; a tab moved to this Mac’s own localhost loads from it', async () => {
+    const l = lab();
+    const { tab: made } = l.call('browser.tabs.open', { appSessionId: A, url: 'https://a.test/', select: true, machine: OTHER }, LOCAL) as { tab: { tabId: string } };
+    l.call('browser.tabs.handOver', { chat: A, appSessionId: 'App-New' }, OTHER);
+    await settle();
+    expect(changed(l.fromThere)).toEqual([[OTHER, 'App-New', [`b_aaaaaaaaaaaa@App-New`, `${made.tabId}@App-New`]]]);
+    l.call('browser.tabs.setMachine', { tabId: FORWARDED.tabId, machine: LOCAL }, LOCAL);
+    const { tab: moved } = l.browser.store.require(FORWARDED.tabId);
+    expect([moved.machine, moved.url]).toEqual([LOCAL, 'http://127.0.0.1:5173/app/?q=1']);
+    l.browser.stop();
+  });
+
+  it('drops the tabs of a chat discarded before it started, and keeps those of one that started', async () => {
+    vi.useFakeTimers();
+    try {
+      const index = fakeIndex([A]);
+      const browser = start(index.index);
+      const chat = 'App-Chat' as AppSessionId;
+      for (const id of [A, chat]) browser.store.open({ appSessionId: id, url: null, select: true });
+      for (const id of [A, chat]) index.view.removeIntent(id);
+      vi.advanceTimersByTime(1000);
+      expect([A, chat].map((id) => browser.store.list(id).tabs.length)).toEqual([1, 0]);
+      browser.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

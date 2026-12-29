@@ -103,7 +103,7 @@ export function attachContextMenu(entry: TabEntry, { store, navigator, openExter
     if (store.entry(tabId) !== entry || entry.view !== view) return;
     const actions: ContextMenuActions = {
       // Chrome's: in the background; in this page's partition (its cookies), as a window.open child is
-      openInNewTab: (url) => void store.open({ appSessionId: entry.tab.appSessionId, url, select: false, partition: entry.tab.partition }),
+      openInNewTab: (url) => void store.open({ appSessionId: entry.tab.appSessionId, url, select: false, partition: entry.tab.partition, machine: entry.tab.machine }),
       openExternal,
       copyText: (text) => clipboard.writeText(text),
       navigate: (to) => void navigator.navigate(tabId, to),

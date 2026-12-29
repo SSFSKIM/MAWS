@@ -13,10 +13,14 @@ import type { BrowserTab } from '@shared/browser/tab';
 import { validateBrowserUrl } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
 import { IconButton } from '../../../app/IconButton';
+import type { MachineRef } from '@shared/machine/ref';
+import { ipc } from '../../../ipc/client';
+import { usePlace } from '../../../ipc/place';
 import { panelHost } from '../../../panel/host';
-import { copyScreenshot, inspect, openExternal, openMainTab } from '../actions';
+import { copyScreenshot, inspect, openExternal, openMainTab, setMachine } from '../actions';
 import { BROWSER_COPY } from '../copy';
-import { ChevronRightIcon, MoreIcon } from '../icons';
+import { useNamed } from '../forward';
+import { CheckIcon, ChevronRightIcon, MoreIcon } from '../icons';
 import { raiseNotice, requestShow } from '../store';
 import type { Room } from '../viewport';
 import { ViewportChoices } from './ViewportChip';
@@ -103,6 +107,7 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
               </DropdownMenu.SubContent>
             </DropdownMenu.Portal>
           </DropdownMenu.Sub>
+          {tab && tab.internal === null && <LocalhostOf tab={tab} />}
           <Separator />
           {surface === 'panel' ? (
             <Item disabled={tab === null} onSelect={() => tab && showOn('main', tab)}>
@@ -125,6 +130,44 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  );
+}
+
+// RW9 F5: whose `localhost` the tab means, where another machine's is possible: the chat's machine, the tab's, this Mac.
+function LocalhostOf({ tab }: { tab: BrowserTab }) {
+  const chat = usePlace(tab.appSessionId as AppSessionId).machine;
+  const now = tab.machine ?? ipc.localMachine;
+  const machines = [...new Set([chat, now, ipc.localMachine])];
+  if (machines.length === 1) return null;
+  return (
+    <DropdownMenu.Sub>
+      <DropdownMenu.SubTrigger onPointerLeave={preserveSubmenuPointer} data-browser-localhost="" className={`${ITEM} data-[state=open]:bg-bg-hover`}>
+        <span className="flex-1">{BROWSER_COPY.menu.localhost}</span>
+        <ChevronRightIcon className="ml-4 size-3.5 text-fg-muted" />
+      </DropdownMenu.SubTrigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.SubContent sideOffset={4} className="z-50 min-w-40 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
+          <DropdownMenu.RadioGroup value={now}>
+            {machines.map((machine) => (
+              <MachineItem key={machine} machine={machine} onSelect={() => machine !== now && setMachine(tab.tabId, machine)} />
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Sub>
+  );
+}
+
+function MachineItem({ machine, onSelect }: { machine: MachineRef; onSelect(): void }) {
+  return (
+    <DropdownMenu.RadioItem value={machine} data-machine={machine} onSelect={onSelect} className={ITEM}>
+      <span aria-hidden className="flex w-5 shrink-0 text-accent">
+        <DropdownMenu.ItemIndicator>
+          <CheckIcon className="size-3.5" />
+        </DropdownMenu.ItemIndicator>
+      </span>
+      {useNamed(machine)}
+    </DropdownMenu.RadioItem>
   );
 }
 

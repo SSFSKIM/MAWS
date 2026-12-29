@@ -29,13 +29,21 @@
 // (`pty.op`, ops.ts), the info, the ring's oldest offset and `nextOffset`, with no bytes and no checkpoint; `replay` reads
 // the ring from the viewer's own offset (`pty.replay`), independent of the local app's checkpoint. Both flush first, as
 // an attach does, and neither steps the flow. `listFor` is `list` filtered to one session (`pty.listFor`).
+//
+// RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal is held by a session or by a chat that isn't started
+// yet, on another of the person's machines (`spawnIn`). Who holds it is a label beside its id: `handOver` changes the
+// label alone, so the process, its output, its offsets and whoever reads it go on. `spawnIn` starts in the folder that
+// was checked or nowhere: the pty is no terminal of the table until its first process said it stands in that folder, so
+// no key can be typed into one that doesn't.
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import * as nodePty from 'node-pty';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HostEmit } from '@shared/host/runtime';
 import { loginShell } from '@shared/host/shell-env';
-import type { CommandInput, CommandOutput, PtyCheckpoint, PtyId, PtyInfo, PtyOpAttach } from '@shared/ipc/schema';
+import type { CommandInput, CommandOutput, PtyCheckpoint, PtyHeld, PtyId, PtyInfo, PtyOpAttach, PtySpawnPlacedInput } from '@shared/ipc/schema';
 import { FLUSH_BYTES, RING_BYTES } from '@shared/terminal/output-window';
+import { enter, ENTER_MOVED } from '../services/folders/enter';
 import { INITIAL_FLOW, stepFlow, type Flow, type FlowInput } from './flow';
 import { foregroundOf, shellAlone } from './foreground';
 import { RingBuffer } from './ring';
@@ -48,9 +56,17 @@ export const DEAD_ENTRY_TTL_MS = 60 * 60 * 1000;
 const LOGIN_ARGS = ['-l'];
 const FLUSH_INTERVAL_MS = 5;
 const IUTF8_WRAPPER = ['/bin/sh', '-c', 'stty iutf8 2>/dev/null; exec "$0" "$@"'] as const;
+// The same, for a shell that says first (`$0`) that it stands in its folder.
+const SAYS_ENTERED = 'printf %s "$0"; stty iutf8 2>/dev/null; exec "$@"';
+/** How long a terminal's first process may take to compare its folder: a disk that doesn't answer hangs it. */
+const ENTER_MS = 10_000;
+
+/** Who holds a terminal: a session, a chat not started yet, or a session that took it over from that chat. */
+type Holder = Pick<PtyHeld, 'appSessionId' | 'chat'>;
 
 interface PtyEntry {
-  info: Omit<PtyInfo, 'paused' | 'offset'>;
+  info: Omit<PtyInfo, 'paused' | 'offset' | 'appSessionId'>;
+  holder: Holder;
   pty: nodePty.IPty;
   ring: RingBuffer;
   flow: Flow;
@@ -79,6 +95,10 @@ export interface PtyTableOptions {
 
 export interface PtyTable {
   spawn(input: CommandInput<'pty.spawn'>): Promise<CommandOutput<'pty.spawn'>>;
+  spawnIn(input: PtySpawnPlacedInput): Promise<CommandOutput<'pty.spawnIn'>>; // RW9 F5
+  listBefore(input: CommandInput<'pty.listBefore'>): Promise<CommandOutput<'pty.listBefore'>>; // RW9 F5
+  handOver(input: CommandInput<'pty.handOver'>): CommandOutput<'pty.handOver'>; // RW9 F5
+  all(): CommandOutput<'pty.all'>; // RW9 F5
   write(input: CommandInput<'pty.write'>): void;
   resize(input: CommandInput<'pty.resize'>): void;
   kill(input: CommandInput<'pty.kill'>): Promise<void>;
@@ -118,7 +138,16 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     if (!entry.info.alive) throw new Error('pty exited');
     return entry;
   };
-  const infoOf = (entry: PtyEntry): PtyInfo => ({ ...entry.info, paused: entry.flow.mode === 'paused', offset: entry.flow.total });
+  const stateOf = (entry: PtyEntry) => ({ ...entry.info, paused: entry.flow.mode === 'paused', offset: entry.flow.total });
+  const heldOf = (entry: PtyEntry): PtyHeld => ({ ...stateOf(entry), ...entry.holder });
+  // One no session has is a session's nowhere: it is in no `pty.list` and answers no `pty.listFor`.
+  const infoOf = (entry: PtyEntry): PtyInfo[] => (entry.holder.appSessionId === null ? [] : [{ ...stateOf(entry), appSessionId: entry.holder.appSessionId }]);
+  const shownOf = (entry: PtyEntry): PtyInfo | PtyHeld => infoOf(entry)[0] ?? heldOf(entry);
+  const foreground = (entry: PtyEntry): Promise<CommandOutput<'pty.foreground'>> =>
+    entry.info.alive ? foregroundOf({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process }) : Promise.resolve({ process: null, busy: false });
+  const idle = async (entry: PtyEntry): Promise<boolean> => !entry.info.alive || shellAlone({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process });
+  /** The ptys whose folder is still being compared, and the tab each is for. */
+  const entering = new Map<nodePty.IPty, string>();
 
   const remove = (ptyId: string) => {
     const entry = entries.get(ptyId);
@@ -164,85 +193,156 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     return entry.termination;
   };
 
+  const sameTab = (holder: Holder, label: string) => (entry: PtyEntry) =>
+    entry.info.label === label && (holder.appSessionId !== null ? entry.holder.appSessionId === holder.appSessionId : entry.holder.appSessionId === null && entry.holder.chat === holder.chat);
+  /** The tab's place: free, or a dead terminal's under the same tab, which its replacement supersedes. */
+  const takeTab = (holder: Holder, label: string): void => {
+    for (const [id, entry] of entries) {
+      if (!sameTab(holder, label)(entry)) continue;
+      if (entry.info.alive) throw new Error(`${holder.appSessionId !== null ? `session ${holder.appSessionId}` : 'this chat'} already has a live pty labelled ${label}`);
+      remove(id);
+    }
+  };
+  const open = (argv: readonly string[], options: { cwd: string; cols: number; rows: number; env: Record<string, string> }): nodePty.IPty =>
+    nodePty.spawn(argv[0]!, argv.slice(1), {
+      ...options,
+      name: 'xterm-256color',
+      encoding: null, // raw Buffers: the renderer decodes exactly what the program wrote
+      handleFlowControl: false, // the host pauses the pty itself; in-band XOFF/XON is for programs
+    });
+
+  // A pty as the table's own from here on: its entry, its output and its exit. `read` takes the output of its reads.
+  const hold = (pty: nodePty.IPty, holder: Holder, { label, cwd, shell: program, cols, rows }: Pick<PtyInfo, 'label' | 'cwd' | 'shell' | 'cols' | 'rows'>): { ptyId: PtyId; read(chunk: Buffer): void } => {
+    const ptyId = randomUUID() as PtyId;
+    let resolveExit!: () => void;
+    const exited = new Promise<void>((resolve) => { resolveExit = resolve; });
+    const entry: PtyEntry = {
+      exited,
+      resolveExit,
+      termination: null,
+      info: { ptyId, label, pid: pty.pid, cwd, shell: program, cols, rows, spawnedAt: new Date().toISOString(), alive: true, exit: null },
+      holder,
+      pty,
+      ring: new RingBuffer(RING_BYTES),
+      flow: INITIAL_FLOW,
+      checkpoint: null,
+      killed: false,
+      expiry: null,
+      pending: [],
+      pendingBytes: 0,
+      flushTimer: null,
+      lastFlushAt: -Infinity,
+      reads: 0,
+      read: 0,
+    };
+    entries.set(ptyId, entry);
+    tellLive();
+
+    const read = (buffer: Buffer) => {
+      entry.pending.push(buffer);
+      entry.pendingBytes += buffer.byteLength;
+      entry.reads++;
+      entry.read += buffer.byteLength;
+      if (entry.pendingBytes >= FLUSH_BYTES) flush(ptyId, entry);
+      else if (!entry.flushTimer) {
+        const wait = entry.lastFlushAt + FLUSH_INTERVAL_MS - performance.now();
+        if (wait <= 0) {
+          const immediate = setImmediate(() => flush(ptyId, entry));
+          entry.flushTimer = { cancel: () => clearImmediate(immediate) };
+        } else {
+          const timer = setTimeout(() => flush(ptyId, entry), wait);
+          entry.flushTimer = { cancel: () => clearTimeout(timer) };
+        }
+      }
+    };
+    pty.onExit(({ exitCode, signal }) => {
+      flush(ptyId, entry); // the program's last bytes precede its exit
+      const exit = { exitCode, signal: signal || null };
+      entry.info = { ...entry.info, alive: false, exit };
+      emit('pty.exit', { ptyId, ...exit });
+      tellLive();
+      if (entry.killed) remove(ptyId);
+      else if (entries.get(ptyId) === entry) {
+        entry.expiry = setTimeout(() => remove(ptyId), DEAD_ENTRY_TTL_MS);
+        entry.expiry.unref();
+      }
+      entry.resolveExit();
+    });
+    return { ptyId, read };
+  };
+
   return {
     async spawn({ appSessionId, label, cwd, cols, rows, shell, args, command }) {
       refuseWhileClosing();
       const env = await environment;
       refuseWhileClosing(); // nothing has been made yet: the rest of the spawn runs without yielding
-      for (const [id, entry] of entries) {
-        if (entry.info.appSessionId !== appSessionId || entry.info.label !== label) continue;
-        if (entry.info.alive) throw new Error(`session ${appSessionId} already has a live pty labelled ${label}`);
-        remove(id); // a dead terminal under the same tab is superseded by its replacement
-      }
+      const holder: Holder = { appSessionId: appSessionId as AppSessionId, chat: null };
+      takeTab(holder, label);
       const program = shell ?? loginShell(env); // P5 O2 M8: $SHELL, else the passwd entry's, else the platform's default
-      const ptyId = randomUUID() as PtyId;
-      const [wrapper, ...wrapperArgs] = IUTF8_WRAPPER;
-      const pty = nodePty.spawn(wrapper, [...wrapperArgs, program, ...(args ?? LOGIN_ARGS)], {
-        name: 'xterm-256color',
-        cwd,
-        cols,
-        rows,
-        env,
-        encoding: null, // raw Buffers: the renderer decodes exactly what the program wrote
-        handleFlowControl: false, // the host pauses the pty itself; in-band XOFF/XON is for programs
-      });
-      let resolveExit!: () => void;
-      const exited = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const entry: PtyEntry = {
-        exited,
-        resolveExit,
-        termination: null,
-        info: { ptyId, appSessionId: appSessionId as AppSessionId, label, pid: pty.pid, cwd, shell: program, cols, rows, spawnedAt: new Date().toISOString(), alive: true, exit: null },
-        pty,
-        ring: new RingBuffer(RING_BYTES),
-        flow: INITIAL_FLOW,
-        checkpoint: null,
-        killed: false,
-        expiry: null,
-        pending: [],
-        pendingBytes: 0,
-        flushTimer: null,
-        lastFlushAt: -Infinity,
-        reads: 0,
-        read: 0,
-      };
-      entries.set(ptyId, entry);
-      tellLive();
-
-      pty.onData((chunk: string | Buffer) => {
-        const buffer = chunk as Buffer;
-        entry.pending.push(buffer);
-        entry.pendingBytes += buffer.byteLength;
-        entry.reads++;
-        entry.read += buffer.byteLength;
-        if (entry.pendingBytes >= FLUSH_BYTES) flush(ptyId, entry);
-        else if (!entry.flushTimer) {
-          const wait = entry.lastFlushAt + FLUSH_INTERVAL_MS - performance.now();
-          if (wait <= 0) {
-            const immediate = setImmediate(() => flush(ptyId, entry));
-            entry.flushTimer = { cancel: () => clearImmediate(immediate) };
-          } else {
-            const timer = setTimeout(() => flush(ptyId, entry), wait);
-            entry.flushTimer = { cancel: () => clearTimeout(timer) };
-          }
-        }
-      });
-      pty.onExit(({ exitCode, signal }) => {
-        flush(ptyId, entry); // the program's last bytes precede its exit
-        const exit = { exitCode, signal: signal || null };
-        entry.info = { ...entry.info, alive: false, exit };
-        emit('pty.exit', { ptyId, ...exit });
-        tellLive();
-        if (entry.killed) remove(ptyId);
-        else if (entries.get(ptyId) === entry) {
-          entry.expiry = setTimeout(() => remove(ptyId), DEAD_ENTRY_TTL_MS);
-          entry.expiry.unref();
-        }
-        entry.resolveExit();
-      });
+      const pty = open([...IUTF8_WRAPPER, program, ...(args ?? LOGIN_ARGS)], { cwd, cols, rows, env });
+      const { ptyId, read } = hold(pty, holder, { label, cwd, shell: program, cols, rows });
+      pty.onData((chunk: string | Buffer) => read(chunk as Buffer));
       // The tty buffers the command until the shell reads its input, whenever its startup files are done.
       if (command !== undefined) pty.write(`${command}\n`);
       return { ptyId, pid: pty.pid };
+    },
+
+    async spawnIn({ chat, label, cols, rows, folder }) {
+      if ('refused' in folder) return { status: 'refused', reason: folder.refused };
+      refuseWhileClosing();
+      const env = await environment;
+      const program = loginShell(env);
+      const said = randomUUID();
+      const { file, args, cwd } = await enter(folder, '/bin/sh', ['-c', SAYS_ENTERED, said, program, ...LOGIN_ARGS]);
+      refuseWhileClosing(); // nothing has been made yet: from here to the pty nothing yields
+      const holder: Holder = { appSessionId: null, chat };
+      const tab = `${chat}\n${label}`;
+      if ([...entering.values()].includes(tab)) throw new Error(`this chat already has a live pty labelled ${label}`);
+      takeTab(holder, label);
+      const pty = open([file, ...args], { cwd, cols, rows, env });
+      entering.set(pty, tab);
+      let late: ReturnType<typeof setTimeout> | undefined;
+      const entered = await new Promise<PtyId | number | null>((resolve) => {
+        late = setTimeout(() => {
+          resolve(null);
+          pty.kill('SIGKILL');
+        }, ENTER_MS);
+        let before: Buffer = Buffer.alloc(0);
+        let read: ((chunk: Buffer) => void) | null = null;
+        pty.onData((chunk: string | Buffer) => {
+          if (read !== null) return read(chunk as Buffer);
+          before = Buffer.concat([before, chunk as Buffer]);
+          const at = before.indexOf(said);
+          if (at < 0 || !entering.has(pty)) return;
+          const terminal = hold(pty, holder, { label, cwd, shell: program, cols, rows });
+          read = terminal.read;
+          if (before.length > at + said.length) read(before.subarray(at + said.length));
+          resolve(terminal.ptyId);
+        });
+        pty.onExit(({ exitCode }) => resolve(exitCode));
+      });
+      clearTimeout(late);
+      entering.delete(pty);
+      if (typeof entered === 'string') return { status: 'started', ptyId: entered, pid: pty.pid, cwd };
+      refuseWhileClosing();
+      if (entered === ENTER_MOVED) return { status: 'refused', reason: 'replaced' };
+      // It never got into the path, or never came back from it.
+      return { status: 'refused', reason: await stat(cwd).then(() => 'unreadable', (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'gone' : 'unreadable')) };
+    },
+
+    async listBefore({ chat }) {
+      const mine = [...entries.values()].filter((entry) => entry.holder.chat === chat);
+      return { ptys: await Promise.all(mine.map(async (entry) => { const [{ process }, alone] = await Promise.all([foreground(entry), idle(entry)]); return { ...heldOf(entry), process, idle: alone }; })) };
+    },
+
+    handOver({ chat, appSessionId }) {
+      const mine = [...entries.values()].filter((entry) => entry.holder.chat === chat && (entry.holder.appSessionId === null || entry.holder.appSessionId === appSessionId));
+      for (const entry of mine) entry.holder = { appSessionId: appSessionId as AppSessionId, chat };
+      return { ptys: mine.map((entry) => entry.info.ptyId) };
+    },
+
+    all() {
+      return { ptys: [...entries.values()].map(heldOf) };
     },
 
     write({ ptyId, data }) {
@@ -280,8 +380,10 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       flush(ptyId, entry); // nextOffset covers every byte read, and the renderer receives them as a live event
       if (credit) step(ptyId, entry, { kind: 'attach' }); // P5 O2 M4: a non-crediting reader leaves the credit where it is
       const replayFrom = Math.max(entry.checkpoint?.offset ?? 0, entry.ring.start);
+      const [info] = infoOf(entry);
+      if (info === undefined) throw new Error('no session has this pty yet'); // read over the link alone, by its `attachMetadata`
       return {
-        info: infoOf(entry),
+        info,
         checkpoint: entry.checkpoint,
         replay: entry.ring.since(replayFrom),
         replayFrom,
@@ -290,11 +392,11 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     },
 
     list() {
-      return { ptys: [...entries.values()].map(infoOf) };
+      return { ptys: [...entries.values()].flatMap(infoOf) };
     },
 
     listFor({ appSessionId }) {
-      return { ptys: [...entries.values()].filter((entry) => entry.info.appSessionId === appSessionId).map(infoOf) };
+      return { ptys: [...entries.values()].filter((entry) => entry.holder.appSessionId === appSessionId).flatMap(infoOf) };
     },
 
     replay({ ptyId, from }) {
@@ -307,23 +409,21 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     attachMetadata(ptyId) {
       const entry = get(ptyId);
       flush(ptyId, entry);
-      return { info: infoOf(entry), ringStart: entry.ring.start, nextOffset: entry.flow.total };
+      return { info: shownOf(entry), ringStart: entry.ring.start, nextOffset: entry.flow.total };
     },
 
     async foreground({ ptyId }) {
-      const entry = get(ptyId);
-      if (!entry.info.alive) return { process: null, busy: false };
-      return foregroundOf({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process });
+      return foreground(get(ptyId));
     },
 
     async idle({ ptyId }) {
-      const entry = get(ptyId);
-      return { idle: !entry.info.alive || (await shellAlone({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process })) };
+      return { idle: await idle(get(ptyId)) };
     },
 
     async shutdown() {
       closing = true;
       onShutdown?.();
+      for (const pty of entering.keys()) pty.kill('SIGKILL');
       const live = [...entries.values()].filter((entry) => entry.info.alive);
       const ended = await Promise.allSettled(live.map((entry) => end(entry.info.ptyId, entry, 'SIGHUP')));
       for (const [i, result] of ended.entries()) if (result.status === 'rejected') console.error(`[pty-host] ${live[i]!.info.ptyId} did not end at shutdown`, result.reason);

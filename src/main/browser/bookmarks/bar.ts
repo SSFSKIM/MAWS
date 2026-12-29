@@ -73,8 +73,8 @@ export class BookmarkBar {
   }
 
   private openTab(entry: TabEntry, url: string): void {
-    const { appSessionId, partition } = entry.tab;
-    this.deps.tabs.open({ appSessionId, url, select: false, partition });
+    const { appSessionId, partition, machine } = entry.tab;
+    this.deps.tabs.open({ appSessionId, url, select: false, partition, machine });
   }
 
   private live(tabId: string, entry: TabEntry): boolean {

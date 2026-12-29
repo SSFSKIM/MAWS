@@ -9,7 +9,7 @@ import { bindChord } from '../keymap/useKeyChord';
 import { useSettings } from '../stores/settings';
 import { FakeRenderer } from './renderer.fake';
 import type { TerminalTheme } from './renderer';
-import { OUTPUT_LOST, TerminalRegistry, type Adopting } from './registry';
+import { OUTPUT_LOST, TerminalRegistry, type Adopting, type Holder } from './registry';
 import { alignReplay, explicitModes, INITIAL_STREAM } from './replay';
 import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -35,9 +35,9 @@ type Handler = (input: unknown, options?: { machine?: MachineRef }) => unknown;
 
 // A handler returning this answers the command with an error, as the router or a host would.
 class Failure {
-  constructor(readonly code: 'host_unavailable' | 'internal' | 'timeout', readonly message: string) {}
+  constructor(readonly code: 'host_unavailable' | 'internal' | 'timeout', readonly message: string, readonly issues?: unknown) {}
 }
-const fail = (code: Failure['code'], message: string) => new Failure(code, message);
+const fail = (code: Failure['code'], message: string, issues?: unknown) => new Failure(code, message, issues);
 
 // A bridge whose commands answer from handlers (a returned promise holds the reply) and whose events the test emits.
 function fakeBridge() {
@@ -56,7 +56,7 @@ function fakeBridge() {
       calls.push({ name, input, ...(options ? { options } : {}) });
       const handler = handlers[name];
       const value = handler ? await handler(input, options) : undefined;
-      if (value instanceof Failure) return { ok: false, error: { code: value.code, message: value.message } };
+      if (value instanceof Failure) return { ok: false, error: { code: value.code, message: value.message, issues: value.issues } };
       return { ok: true, value };
     },
     on(name: EventName, listener: (payload: unknown, from: { machine: MachineRef }) => void) {
@@ -1121,6 +1121,7 @@ describe('terminal font from the root --font-mono', () => {
 // forwarder first; a chunk that starts past the screen says output was lost.
 describe('terminal registry for another machine’s session', () => {
   const R = addressOf(OTHER_MACHINE, 'session-r' as AppSessionId);
+  const OF_R: Holder = { appSessionId: R, machine: OTHER_MACHINE, chat: null };
   const remotePty = (overrides: Partial<PtyInfo> = {}) => ptyInfo({ ptyId: addressOf(OTHER_MACHINE, 'pty-r' as PtyId), appSessionId: R, label: 'terminal:r', cwd: '/srv/r', ...overrides });
   const STARTING: HostState = { state: 'starting', pid: null, restarts: 0, revision: 3 };
 
@@ -1142,7 +1143,7 @@ describe('terminal registry for another machine’s session', () => {
     const theirs = remotePty({ ptyId: addressOf(OTHER_MACHINE, 'pty-their' as PtyId), label: 'their-tab' }); // the machine's own app's tab
     ipc.handlers['pty.listFor'] = () => ({ ptys: [mine, theirs] });
     ipc.handlers['pty.attach'] = () => ({ info: mine, checkpoint: null, replay: bytes('earlier\r\nprompt$ '), replayFrom: 0, nextOffset: 17 });
-    const ids = await registry.adopt((info) => info.label === 'terminal:r', undefined, R);
+    const ids = await registry.adopt((info) => info.label === 'terminal:r', undefined, OF_R);
     expect(ipc.inputs('pty.listFor')).toEqual([{ appSessionId: R }]);
     expect(ipc.targets('pty.listFor'), 'the session’s address names its machine').toEqual([undefined]);
     expect(ipc.inputs('pty.list')).toEqual([]);
@@ -1156,25 +1157,25 @@ describe('terminal registry for another machine’s session', () => {
   it('asks pty.listFor once per remote session, again only after a spawn or a pty.exit there or a failed list', async () => {
     const registry = makeRegistry();
     const none = () => false;
-    await registry.adopt(none, undefined, R);
-    await registry.adopt(none, undefined, R);
+    await registry.adopt(none, undefined, OF_R);
+    await registry.adopt(none, undefined, OF_R);
     expect(ipc.inputs('pty.listFor'), 'a second tab’s open reads the same list').toHaveLength(1);
     const { ptyId } = await openRemote(registry);
-    await registry.adopt(none, undefined, R);
+    await registry.adopt(none, undefined, OF_R);
     expect(ipc.inputs('pty.listFor'), 'after a spawn').toHaveLength(2);
-    await registry.adopt(none, undefined, R);
+    await registry.adopt(none, undefined, OF_R);
     expect(ipc.inputs('pty.listFor')).toHaveLength(2);
     ipc.emit('pty.exit', { ptyId, exitCode: 0, signal: null }, OTHER_MACHINE);
-    await registry.adopt(none, undefined, R);
+    await registry.adopt(none, undefined, OF_R);
     expect(ipc.inputs('pty.listFor'), 'after an exit').toHaveLength(3);
     ipc.handlers['pty.listFor'] = () => fail('timeout', 'waiting for the owner to confirm');
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     ipc.emit('pty.exit', { ptyId: 'pty-gone' as PtyId, exitCode: 0, signal: null }, OTHER_MACHINE); // an exit of no terminal here, on R's machine
     const onListed = vi.fn();
-    await registry.adopt(none, onListed, R);
+    await registry.adopt(none, onListed, OF_R);
     expect(onListed).toHaveBeenCalledExactlyOnceWith([], false);
     ipc.handlers['pty.listFor'] = () => ({ ptys: [] });
-    await registry.adopt(none, undefined, R);
+    await registry.adopt(none, undefined, OF_R);
     expect(ipc.inputs('pty.listFor'), 'a failed list is not kept').toHaveLength(5);
     log.mockRestore();
   });
@@ -1184,7 +1185,7 @@ describe('terminal registry for another machine’s session', () => {
     ipc.handlers['pty.listFor'] = () => fail('host_unavailable', 'machine disconnected before answering pty.listFor');
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const onListed = vi.fn();
-    await expect(registry.adopt(undefined, onListed, R)).resolves.toEqual([]);
+    await expect(registry.adopt(undefined, onListed, OF_R)).resolves.toEqual([]);
     expect(onListed).toHaveBeenCalledExactlyOnceWith([], false);
     expect(ipc.inputs('pty.listFor')).toHaveLength(1);
     expect(log).toHaveBeenCalledOnce();
@@ -1217,16 +1218,136 @@ describe('terminal registry for another machine’s session', () => {
 
   it('routes a ⌘-clicked link through the page’s forwarder first; one it leaves opens through pty.openLink on the terminal’s machine', async () => {
     const registry = makeRegistry();
-    const forwarded: [AppSessionId, string][] = [];
-    registry.forwardLinksWith((appSessionId, url) => (forwarded.push([appSessionId, url]), url.startsWith('http://localhost')));
+    const forwarded: [MachineRef, AppSessionId, string][] = [];
+    registry.forwardLinksWith(({ appSessionId, machine }, url) => (forwarded.push([machine, appSessionId, url]), url.startsWith('http://localhost')));
     const remote = await openRemote(registry);
     const local = await openRunning(registry);
     remote.renderer.clickLink('http://localhost:5173/app', { metaKey: true });
-    expect(forwarded).toEqual([[R, 'http://localhost:5173/app']]);
+    expect(forwarded).toEqual([[OTHER_MACHINE, R, 'http://localhost:5173/app']]);
     expect(ipc.inputs('pty.openLink')).toEqual([]);
     remote.renderer.clickLink('https://example.com', { metaKey: true });
     local.renderer.clickLink('https://example.org', { metaKey: true });
     expect(ipc.inputs('pty.openLink')).toEqual([{ url: 'https://example.com' }, { url: 'https://example.org' }]);
     expect(ipc.targets('pty.openLink'), 'main refuses a loopback link of another machine there, as a backstop').toEqual([OTHER_MACHINE, undefined]);
+  });
+
+  it('looks for the shell a start may have left there before it starts another, and takes it', async () => {
+    const registry = makeRegistry();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    ipc.handlers['pty.spawn'] = () => fail('timeout', 'mini didn’t say in time');
+    const id = registry.open({ appSessionId: R, label: 'terminal:r', cwd: '/srv/r' });
+    registry.mount(id, parent());
+    await settle();
+    expect(registry.get(id)!.info).toMatchObject({ status: 'exited', error: 'the shell could not start: mini didn’t say in time' });
+    ipc.handlers['pty.listFor'] = () => fail('timeout', 'mini is away'); // it can't say either: nothing is started
+    await registry.respawn(id);
+    expect(registry.get(id)!.info).toMatchObject({ status: 'exited' });
+    ipc.handlers['pty.listFor'] = () => ({ ptys: [remotePty()] });
+    ipc.handlers['pty.attach'] = () => ({ info: remotePty(), checkpoint: null, replay: bytes('$ '), replayFrom: 0, nextOffset: 2 });
+    await registry.respawn(id);
+    expect(registry.get(id)!.info).toMatchObject({ status: 'running', ptyId: remotePty().ptyId, error: null });
+    expect(ipc.inputs('pty.spawn')).toHaveLength(1);
+    log.mockRestore();
+  });
+
+  it('starts another at once after the machine’s own refusal, which it says before anything runs', async () => {
+    const registry = makeRegistry();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    ipc.handlers['pty.spawn'] = () => fail('internal', 'not allowed', { refusal: 'grade' });
+    const id = registry.open({ appSessionId: R, label: 'terminal:r', cwd: '/srv/r' });
+    registry.mount(id, parent());
+    await settle();
+    await registry.respawn(id);
+    expect(ipc.inputs('pty.listFor')).toEqual([]);
+    expect(ipc.inputs('pty.spawn')).toHaveLength(2);
+    log.mockRestore();
+  });
+
+  // RW9 F5
+  describe('of a chat that hasn’t started', () => {
+    const CHAT = 'chat-before' as AppSessionId; // an id of this Mac's: the machine is never read from it
+    const S = addressOf(OTHER_MACHINE, 'session-s' as AppSessionId);
+    const PTY = addressOf(OTHER_MACHINE, 'pty-c' as PtyId);
+    const before = (rest: object = {}) => ({ ptyId: PTY, appSessionId: null, chat: CHAT, label: 'terminal:c', pid: 77, cwd: '/srv/site', shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', alive: true, paused: false, exit: null, offset: 2, process: 'node', idle: false, ...rest });
+    let says: string[];
+    const holder = (start: Holder['start'] = async () => ({ machine: OTHER_MACHINE, binding: 'f1.b', refused: (reason) => (says.push(reason), `words of ${reason}`) })): Holder => ({ appSessionId: CHAT, machine: OTHER_MACHINE, chat: CHAT, start });
+    const openThere = async (registry: TerminalRegistry, h = holder()) => {
+      const id = registry.open({ appSessionId: CHAT, holder: h, label: 'terminal:c', cwd: '~/site' });
+      registry.mount(id, parent());
+      await settle();
+      return id;
+    };
+    beforeEach(() => {
+      says = [];
+      ipc.handlers['pty.spawnIn'] = () => ({ status: 'started', ptyId: PTY, pid: 77, cwd: '/srv/site' });
+    });
+
+    it('starts in its folder on that machine, and nothing of it is asked of this Mac', async () => {
+      const registry = makeRegistry();
+      const id = await openThere(registry);
+      expect(ipc.inputs('pty.spawnIn')).toEqual([{ binding: 'f1.b', chat: CHAT, label: 'terminal:c', cols: 80, rows: 24 }]);
+      expect(ipc.targets('pty.spawnIn')).toEqual([OTHER_MACHINE]);
+      expect(ipc.inputs('pty.spawn')).toEqual([]);
+      expect(registry.get(id)!.info).toMatchObject({ machine: OTHER_MACHINE, chat: CHAT, status: 'running', cwd: '/srv/site', ptyId: PTY });
+      // this Mac's pty host going says nothing of it
+      ipc.emit('pty.hostState', { state: 'crashed', pid: null, restarts: 1, revision: 9 }, TEST_MACHINE);
+      expect(registry.get(id)!.info.status).toBe('running');
+      const forwarded: string[] = [];
+      registry.forwardLinksWith(({ machine }) => (forwarded.push(machine), false));
+      (registry.get(id)!.renderer as FakeRenderer).clickLink('http://localhost:5173/', { metaKey: true });
+      expect(forwarded).toEqual([OTHER_MACHINE]);
+      expect(ipc.targets('pty.openLink')).toEqual([OTHER_MACHINE]);
+    });
+
+    it('says a refusal of the folder in words, and asks for the folder again at the next start', async () => {
+      const registry = makeRegistry();
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      ipc.handlers['pty.spawnIn'] = () => ({ status: 'refused', reason: 'replaced' });
+      const id = await openThere(registry);
+      expect(registry.get(id)!.info).toMatchObject({ status: 'exited', error: 'words of replaced', ptyId: null });
+      expect(says).toEqual(['replaced']);
+      ipc.handlers['pty.spawnIn'] = () => ({ status: 'started', ptyId: PTY, pid: 77, cwd: '/srv/site' });
+      await registry.respawn(id);
+      expect(registry.get(id)!.info).toMatchObject({ status: 'running', error: null });
+      expect(ipc.inputs('pty.listBefore')).toEqual([]); // the machine said nothing ran
+      log.mockRestore();
+    });
+
+    it('asks its machine what runs in it, which it says for no session’s terminal', async () => {
+      const registry = makeRegistry();
+      const id = await openThere(registry);
+      ipc.handlers['pty.listBefore'] = () => ({ ptys: [before()] });
+      expect(await registry.foreground(id)).toEqual({ process: 'node', busy: true });
+      expect(await registry.idle(id)).toBe(false);
+      ipc.handlers['pty.listBefore'] = () => ({ ptys: [before({ process: 'zsh', idle: true })] });
+      expect(await registry.foreground(id)).toEqual({ process: null, busy: false });
+      ipc.handlers['pty.listBefore'] = () => fail('timeout', 'away');
+      await expect(registry.idle(id)).rejects.toThrow();
+    });
+
+    it('is taken again by its chat’s word in a page loaded anew', async () => {
+      const registry = makeRegistry();
+      ipc.handlers['pty.listBefore'] = () => ({ ptys: [before()] });
+      ipc.handlers['pty.attach'] = () => ({ info: remotePty({ ptyId: PTY }), checkpoint: null, replay: bytes('$ '), replayFrom: 0, nextOffset: 2 });
+      const [id] = await registry.adopt((info) => info.label === 'terminal:c', undefined, holder());
+      expect(ipc.targets('pty.listBefore')).toEqual([OTHER_MACHINE]);
+      expect(registry.get(id!)!.info).toMatchObject({ appSessionId: CHAT, machine: OTHER_MACHINE, chat: CHAT, status: 'running', cwd: '/srv/site' });
+    });
+
+    it('goes to the session as it runs: its screen, its pty and what is typed stay, and its next start is the session’s', async () => {
+      const registry = makeRegistry();
+      const id = await openThere(registry);
+      ipc.data(PTY, 0, bytes('$ '));
+      registry.handedOver(CHAT, S, OTHER_MACHINE);
+      const { info, renderer } = registry.get(id)!;
+      expect(info).toMatchObject({ id, appSessionId: S, machine: OTHER_MACHINE, chat: null, ptyId: PTY, status: 'running' });
+      ipc.data(PTY, 2, bytes('more'));
+      expect((renderer as FakeRenderer).writes).toEqual(['$ ', 'more']);
+      (renderer as FakeRenderer).type('q');
+      expect(ipc.inputs('pty.write')).toEqual([{ ptyId: PTY, data: 'q' }]);
+      ipc.emit('pty.exit', { ptyId: PTY, exitCode: 0, signal: null }, OTHER_MACHINE);
+      await registry.respawn(id);
+      expect(ipc.inputs('pty.spawn')).toMatchObject([{ appSessionId: S, label: 'terminal:c', cwd: '/srv/site' }]);
+    });
   });
 });

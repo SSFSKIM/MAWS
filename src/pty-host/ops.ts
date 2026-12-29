@@ -6,7 +6,8 @@
 // opened by the register once the host holds its directory's lock, so no second process reads or compacts it.
 //
 // `pty.op {opId, opCreated, claim, name, input, action?}` (`machine.op`'s shape):
-//   - runs exactly `pty.spawn`, `pty.attach`, `pty.kill` and `pty.listFor` (any other name `unavailable`), its input held
+//   - runs exactly `pty.spawn`, `pty.attach`, `pty.kill` and `pty.listFor`, and (RW9 F5) `pty.spawnIn`, `pty.listBefore`
+//     and `pty.handOver` (any other name `unavailable`), its input held
 //     to the command's schema (`malformed`); the sealed `action` is not kept, since no reader of a terminal's act needs
 //     its proof;
 //   - an attach takes no credit whatever its args say and is kept and answered as `{info, ringStart, nextOffset}`
@@ -28,7 +29,8 @@
 import { thrownError } from '@shared/host/runtime';
 import { namedAnswer, OpLedger } from '@shared/host/op-ledger';
 import { ipcError, type IpcError } from '@shared/ipc/errors';
-import { PtyOpAttachSchema, type CommandInput, type CommandOutput } from '@shared/ipc/schema';
+import { PtyOpAttachSchema, type CommandInput, type CommandOutput, type PtySpawnPlacedInput } from '@shared/ipc/schema';
+import { PtySpawnPlacedInputSchema } from '@shared/ipc/schema/pty';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import type { PtyTable } from './table';
 
@@ -44,17 +46,21 @@ export function openPtyOpsLedger(dir: string, log: (line: string) => void = (lin
   return OpLedger.open(dir, PTY_OPS_FILE, { log, orphanAtOpen: true });
 }
 
-export type PtyOpsTable = Pick<PtyTable, 'spawn' | 'kill' | 'attachMetadata' | 'listFor'>;
+export type PtyOpsTable = Pick<PtyTable, 'spawn' | 'spawnIn' | 'kill' | 'attachMetadata' | 'listFor' | 'listBefore' | 'handOver'>;
 
-type ActName = 'pty.spawn' | 'pty.attach' | 'pty.kill' | 'pty.listFor';
+type ActName = 'pty.spawn' | 'pty.attach' | 'pty.kill' | 'pty.listFor' | 'pty.spawnIn' | 'pty.listBefore' | 'pty.handOver';
 type Run = { target(input: never): string; run(table: PtyOpsTable, input: never): Promise<unknown>; check(output: unknown): { ok: true; value: unknown } | { ok: false; error: IpcError } };
-const checked = (name: 'pty.spawn' | 'pty.kill' | 'pty.listFor') => (output: unknown) => validateCommandOutput(name, output);
+const checked = (name: Exclude<ActName, 'pty.attach'>) => (output: unknown) => validateCommandOutput(name, output);
 
-// The four acts, each with what its claim targets and how it runs.
+// The acts, each with what its claim targets and how it runs.
 const RUNS: Record<ActName, Run> = {
   'pty.spawn': { target: (input: CommandInput<'pty.spawn'>) => input.appSessionId, run: (table, input: CommandInput<'pty.spawn'>) => table.spawn(input), check: checked('pty.spawn') },
   'pty.kill': { target: (input: CommandInput<'pty.kill'>) => input.ptyId, run: (table, input: CommandInput<'pty.kill'>) => table.kill(input), check: checked('pty.kill') },
   'pty.listFor': { target: (input: CommandInput<'pty.listFor'>) => input.appSessionId, run: async (table, input: CommandInput<'pty.listFor'>) => table.listFor(input), check: checked('pty.listFor') },
+  // RW9 F5: a chat's terminals before it runs here
+  'pty.spawnIn': { target: (input: PtySpawnPlacedInput) => input.chat, run: (table, input: PtySpawnPlacedInput) => table.spawnIn(input), check: checked('pty.spawnIn') },
+  'pty.listBefore': { target: (input: CommandInput<'pty.listBefore'>) => input.chat, run: (table, input: CommandInput<'pty.listBefore'>) => table.listBefore(input), check: checked('pty.listBefore') },
+  'pty.handOver': { target: (input: CommandInput<'pty.handOver'>) => input.chat, run: async (table, input: CommandInput<'pty.handOver'>) => table.handOver(input), check: checked('pty.handOver') },
   // `credit` is read and never used: the metadata is taken without stepping the flow, whatever the args say
   'pty.attach': {
     target: (input: CommandInput<'pty.attach'>) => input.ptyId,
@@ -76,7 +82,9 @@ export function ptyOps(deps: { ledger: OpLedger | null; table: PtyOpsTable }): {
     const { opId, opCreated, claim, name } = input;
     if (!isAct(name) || ledger === null) return refused('unavailable');
     const spec = RUNS[name];
-    const args = validateCommandInput(name, input.input);
+    // the endpoint hands `pty.spawnIn` on with the folder its binding was judged to be, in the binding's place
+    const placed = name === 'pty.spawnIn' ? PtySpawnPlacedInputSchema.safeParse(input.input) : null;
+    const args = placed === null ? validateCommandInput(name, input.input) : placed.success ? { ok: true as const, value: placed.data } : { ok: false as const };
     if (!args.ok) return refused('malformed');
 
     const begun = ledger.begin(opId, opCreated, { ...claim, target: spec.target(args.value as never), name }, () => null);

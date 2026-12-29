@@ -7,6 +7,15 @@ export const TERMINAL = {
   lostOnMachine: (machine: string) => `Previous shell no longer runs on ${machine}`, // a restored tab its machine listed no pty for (T269)
   lostRemote: (machine: string) => `Terminal lost, this Mac can no longer reach it on ${machine}`, // the grant withdrawn, the link gone, the stream refused for good
   // the right sidebar's five states: what fills the tab while it has no terminal, and where one could not be opened
+  // RW9 F5: a tab whose machine can't be asked for its shell, which may well run on
+  unreached: (machine: string) => `Can’t reach this terminal on ${machine}`,
+  unreachedWhy: 'Its shell may still be running there. MAWS looks again when the machine is back.',
+  // and one whose chat was set to another folder since
+  stillIn: 'This terminal is in',
+  on: (machine: string) => `on ${machine}`,
+  thisMac: 'this Mac',
+  setTo: '; the chat is now set to',
+  newHere: 'New terminal here',
   reconnecting: 'Looking for the shell this tab had', // a restored tab, on its session's machine
   opening: 'Opening the terminal',
   standing: { subject: 'The terminal', open: 'Open a session to start a terminal', none: 'A terminal needs one to start in.' }, // StandingWords

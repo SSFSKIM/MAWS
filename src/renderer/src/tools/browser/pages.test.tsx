@@ -1,7 +1,7 @@
 // E4a (Task 3.2): the renderer-drawn pages by tab state (Design §4 "The pane", §5, §15) that no e2e scene reaches: the crash
-// page, and a forwarded tab whose view could not be created, with Retry (`reload`, Decision Log 44 (c)). The error,
+// page, and the pages of another machine's port that was not opened or didn't answer, with their Retry (`reload`). The error,
 // suspended and empty pages are e2e/browser.spec.ts's.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -27,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetCovering();
+  useMachines.setState({ machines: new Map() });
 });
 
 const show = (over: Partial<BrowserTab>) => render(<BrowserPane tab={browserTab(T1, A, over)} surface="panel" />);
@@ -40,15 +41,36 @@ describe('the pages', () => {
     expect(navigations()).toEqual([{ tabId: T1, to: 'reload' }]);
   });
 
-  // P5 O7 M3c fix wave 1: a restored forwarded tab whose forward main could not open again at its first load
-  it('a forwarded tab main could not re-forward: the port and machine in the heading, main’s words, and Retry opening it again', () => {
-    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini' } as MachineState]]) });
-    show({ url: 'http://127.0.0.1:54321/app', failed: { message: 'remote.forward.open: machine mini is not reachable' }, forward: { machine: OTHER_MACHINE, port: 5173, localPort: 54321 } });
+  // A page of another machine that could not be brought here, whatever load asked for it (P5 O7 M3; RW9 F5)
+  const named = () => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'up' } as MachineState]]) });
+  it.each([
+    ['grade', BROWSER_COPY.forwarded.notAllowed('mini'), BROWSER_COPY.forwarded.tryAgain],
+    ['unreachable', BROWSER_COPY.forwarded.unreachable('mini'), BROWSER_COPY.forwarded.tryAgain],
+    ['unasked', BROWSER_COPY.forwarded.unasked, BROWSER_COPY.forwarded.open],
+    [null, 'not confirmed yet', BROWSER_COPY.forwarded.tryAgain],
+  ] as const)('a port of another machine not opened (%s): which, whose, why, and asking again', (why, words, button) => {
+    named();
+    show({ url: 'http://localhost:5173/app', failed: { message: 'not confirmed yet', forward: { machine: OTHER_MACHINE, port: 5173, why } } });
     expect(screen.getByRole('heading', { name: 'Couldn’t open port 5173 on mini' })).toBeTruthy();
-    expect(screen.getByText('remote.forward.open: machine mini is not reachable')).toBeTruthy();
-    expect(document.querySelector('[data-browser-page="forward-failed"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(navigations()).toEqual([{ tabId: T1, to: 'reload' }]); // main's reload opens the forward again
-    useMachines.setState({ machines: new Map() });
+    expect(screen.getByText(words)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(navigations()).toEqual([{ tabId: T1, to: 'reload' }]); // main's reload asks for the port again
+  });
+
+  it('an address no port can be opened for offers nothing to try', () => {
+    named();
+    show({ url: 'http://app.localhost:3000/', failed: { message: 'm', forward: { machine: OTHER_MACHINE, port: null, why: 'unnamed' } } });
+    expect(screen.getByRole('heading', { name: BROWSER_COPY.forwarded.refused('mini') })).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a port of another machine that didn’t answer is named as that machine’s, and says when the machine is away', () => {
+    named();
+    const url = 'http://127.0.0.1:54321/app';
+    show({ url, forward: { machine: OTHER_MACHINE, port: 5173, localPort: 54321 }, loadError: { url, host: '127.0.0.1', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
+    expect(screen.getByRole('heading', { name: 'Port 5173 on mini could not be loaded' })).toBeTruthy();
+    expect(screen.getByText(BROWSER_COPY.forwarded.silent)).toBeTruthy();
+    act(() => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'connecting' } as MachineState]]) }));
+    expect(screen.getByText(BROWSER_COPY.forwarded.unreachable('mini'))).toBeTruthy();
   });
 });

@@ -79,8 +79,8 @@ export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, chi
   // body (E11).
   const adoptChild = (opener: TabEntry, url: string, select: boolean, child: WebContents | undefined, load: LoadURLOptions): WebContents => {
     if (!child) {
-      const { appSessionId, partition } = opener.tab;
-      const opened = store.open({ appSessionId, url: url === 'about:blank' ? null : url, select, partition, opener, load });
+      const { appSessionId, partition, machine } = opener.tab;
+      const opened = store.open({ appSessionId, url: url === 'about:blank' ? null : url, select, partition, machine, opener, load });
       return store.entry(opened.tab.tabId)?.view?.webContents as WebContents;
     }
     let adopted: WebContents | undefined;
