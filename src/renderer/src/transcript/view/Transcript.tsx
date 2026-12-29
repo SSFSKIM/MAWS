@@ -286,15 +286,14 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // to its new end. Upward wheel/touch intent releases immediately below.
   // RW5: a line above that comes or goes (that its machine doesn't answer) moves the scroller's top, and with it all a
   // reader reads. One who isn't at the end keeps it where it was on screen, in the frame of the change: this runs in the
-  // resize the change makes, and before any other read of the offset takes the one the browser clamped to a taller pane's
-  // end for theirs. Nothing can be done for one who has nothing left to scroll to.
+  // resize the change makes, and before that wherever new rows or a scroll event could take the offset the browser clamped
+  // to a taller pane's end for theirs. Nothing can be done for one who has nothing left to scroll to.
   const keepOnScreen = useRef<(element: HTMLElement) => void>(() => {});
   /** A place as what stands above the list now has it: on screen it is the same. */
   const asAbove = (at: TranscriptScroll): TranscriptScroll => ({ ...at, within: at.within + above.current - (at.above ?? above.current), above: above.current });
   const readScroll = useCallback((measuredSize: number) => {
     const element = scrollRef.current;
     if (!element) return;
-    keepOnScreen.current(element);
     if ((scrollbarPointer.current !== null || movementWitness.current) && element.scrollTop < known.current.offset) leaveIfAway(measuredSize);
     const movedDown = element.scrollTop > known.current.offset;
     const reachedEnd = element.scrollTop >= Math.min(known.current.end, Math.max(0, element.scrollHeight - element.clientHeight)) - DOM_END_SLACK;
@@ -396,6 +395,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (!element) return;
     remember();
     const scrolled = () => {
+      keepOnScreen.current(element);
       endOpening();
       // a key's scroll the list saw: the virtualiser's own scrolls (`scrollToFn`) leave the offset remembered
       if (movementWitness.current && element.scrollTop !== known.current.offset) moved();
@@ -475,7 +475,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       dropHold();
     };
     element.addEventListener('focusin', focusIn, true);
-    const observer = new ResizeObserver(() => { readScroll(virtualizer.getTotalSize()); });
+    const observer = new ResizeObserver(() => {
+      keepOnScreen.current(element);
+      readScroll(virtualizer.getTotalSize());
+    });
     observer.observe(element);
     element.addEventListener('scroll', scrolled, { passive: true, capture: true });
     element.addEventListener('pointerdown', pointerDown, { passive: true, capture: true });
@@ -551,11 +554,12 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       above.current = now;
       if (goal.current !== null) goal.current = { ...goal.current, at: asAbove(goal.current.at) }; // also one whose row hasn't come, while the list stands at its end
       if (followingRef.current || scrollbarPointer.current !== null) return;
-      const clamped = element.scrollTop >= element.scrollHeight - element.clientHeight - 1;
-      virtualizer.scrollToOffset(Math.max(0, (clamped ? Math.max(known.current.offset, element.scrollTop) : element.scrollTop) + by), { behavior: 'instant' });
-      remember(); // no movement of the reader's
+      // As the virtualiser makes a row's growth good, so the two add up: from the offset it knows, which is the reader's
+      // still where the browser has clamped this one. It has no public way to it (3.17: `applyScrollAdjustment`)
+      if (element.scrollTop < element.scrollHeight - element.clientHeight - 1) virtualizer.scrollOffset = element.scrollTop;
+      (virtualizer as unknown as { applyScrollAdjustment(delta: number, behavior: ScrollBehavior): boolean }).applyScrollAdjustment(by, 'instant');
     };
-  }, [remember, virtualizer]);
+  }, [virtualizer]);
   /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
   const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
     const element = scrollRef.current;
@@ -625,6 +629,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // RW5: the reader's row can go with all above it for a while: what a session missed hides them until its content is
     // read, and a session read again starts from its newest rows. One that went from among those that stay, as by a fold,
     // is not waited for. A session that starts over is without rows for a moment
+    if (scrollRef.current !== null) keepOnScreen.current(scrollRef.current);
     if (goal.current?.there === true && performance.now() >= (goal.current.until ?? Infinity)) goal.current = null;
     if (rows.length === 0) {
       const at = goal.current?.at ?? (followingRef.current ? null : lastSeen.current);

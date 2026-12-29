@@ -280,9 +280,9 @@ export function createKept(deps: KeptDeps): Kept {
         return kept;
       },
       async drop(which) {
-        const before = store.there().length;
-        const dropped = await store.drop(which);
-        if (store.there().length !== before) changes.tell(); // a message may wait by the copy that went (`left`)
+        let any = false;
+        const dropped = await store.drop((header) => which(header) && (any = true));
+        if (any && dropped) changes.tell(); // a message may wait by the copy that went (`left`)
         return dropped;
       },
     },

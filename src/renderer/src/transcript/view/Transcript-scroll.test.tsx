@@ -699,6 +699,17 @@ describe('a line above the list', () => {
     expect(s.handle.current!.following).toBe(false);
   });
 
+  it('adds to what the virtualiser makes good for a row above that grows in the same frame, whichever comes first', async () => {
+    const s = await scene(false, true);
+    s.readerMove(-600);
+    const from = s.scroller.scrollTop;
+    s.lineAbove(31, () => s.resizeRow('first', 40));
+    expect(s.scroller.scrollTop).toBe(from + 71);
+    s.lineAbove(0);
+    s.resizeRow('first', 40);
+    expect(s.scroller.scrollTop).toBe(from + 80);
+  });
+
   it('leaves one who follows at the end', async () => {
     const s = await scene(false, true);
     const end = s.scroller.scrollTop;
@@ -912,6 +923,20 @@ describe('the rows a list mounts as it opens', () => {
     expect(document.querySelector('[data-transcript-scroller]')!.scrollTop).toBe(100 * ROW + 20);
     view.unmount();
     expect(leave.mock.lastCall![0]).toMatchObject({ within: 20, above: 0 });
+  });
+
+  it('one whose rows come in the step the line goes is where it was on screen too', () => {
+    layout();
+    let above = 31;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: this.hasAttribute('data-transcript-scroller') ? above : 0 } as DOMRect;
+    });
+    const { container } = render(<div data-pane-top="" />);
+    const list = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} estimate={() => ROW} takeCarried={() => ({ following: false, anchor: 'row-100', within: 51, above: 31 })} />;
+    const view = render(list([]), { container: container.firstElementChild as HTMLElement });
+    above = 0;
+    view.rerender(list(rows));
+    expect(document.querySelector('[data-transcript-scroller]')!.scrollTop).toBe(100 * ROW + 20);
   });
 
   // RW5: a session read anew draws its newest rows first, and the row the reader left is among what comes above them
