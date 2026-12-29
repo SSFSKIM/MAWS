@@ -27,10 +27,6 @@
 //   machine goes one at a time, so a page's watch made meanwhile is counted after the replay rather than inside it. `removed`, `grade` and `closed` leave the feed closed until the stream opens
 //   again; any other end (`not-offered` from a next channel's peer without feeds, an unknown reason) does too, and says
 //   the session is no longer followed (`unfollowed`), so a stream that waited on the record falls back to its backoff.
-// - A git watch the machine could not take (RW8): not reached, or refused by one whose MAWS just started and can't tell yet
-//   whose its sessions are. Nothing would ask it again, and the window would name no branch until the session was opened
-//   anew. So main asks again on the feeds' backoff, or at the next channel, and answers the page then. A timeout is
-//   answered as it is: the machine may have taken the watch, and another would count beside it.
 // - The record (O5's landing audit). The feed carries the session's `session.changed` too, handed to the session
 //   (`recordChanged`) rather than told: it is how a stream that isn't live learns the session runs again, without a try
 //   on the machine. While a feed is open (`follows`) the session waits for it; each opening is said (`following`), since
@@ -122,8 +118,6 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
   const pages = new Map<ClientId, Page>();
   /** Each machine's watch calls, one at a time: its holds are the channel's, across sessions. */
   const queues = new Map<MachineRef, Promise<unknown>>();
-  /** The waits of the git watches still to be asked again, each ended by its call. */
-  const waits = new Set<() => void>();
   let stopped = false;
 
   function serial<T>(key: MachineRef, run: () => Promise<T>): Promise<T> {
@@ -183,33 +177,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
     }
     const app = sessionOf(name, input, ctx);
     if (app === undefined) return dispatchOverLink(link, name, input, ctx.session);
-    const ask = () => serial(link.machine, () => watchOrUnwatch(link, name, input, ctx, app));
-    return name === 'git.watch' ? untilTaken(link, ctx.client, ask) : ask();
-  }
-
-  /** `ask`'s answer once the machine could be asked, or its last where the page or the link ended first. */
-  async function untilTaken(link: RemoteLink, page: ClientRef, ask: () => Promise<CommandResult<CommandName>>): Promise<CommandResult<CommandName>> {
-    const again = ownerOf(link).retry({ backoffMs: timing.feedRetryMs, first: () => true });
-    let over = false;
-    let go = () => {};
-    const end = () => {
-      over = true;
-      go();
-    };
-    const offs = [page.onGone(end), link.onState(() => void (link.ended() !== null && end()))];
-    waits.add(end);
-    try {
-      for (;;) {
-        const result = await ask();
-        if (result.ok || result.error.code !== 'host_unavailable' || over || stopped || link.ended() !== null) return result;
-        await new Promise<void>((resolve) => again.later((go = resolve)));
-        if (over) return result;
-      }
-    } finally {
-      again.stop();
-      waits.delete(end);
-      for (const off of offs) off();
-    }
+    return serial(link.machine, () => watchOrUnwatch(link, name, input, ctx, app));
   }
 
   async function watchOrUnwatch(link: RemoteLink, name: CommandName, input: Record<string, unknown>, ctx: MainContext, app: string): Promise<CommandResult<CommandName>> {
@@ -385,7 +353,6 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
         const [machine, app] = key.split('\n') as [MachineRef, string];
         close(machine, app);
       }
-      for (const end of [...waits]) end();
       for (const page of pages.values()) page.off();
       pages.clear();
     },

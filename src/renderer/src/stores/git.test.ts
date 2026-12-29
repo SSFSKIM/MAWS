@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitDiff, GitStatus } from '@shared/ipc/schema/git';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -23,6 +23,8 @@ function setup({ holdUnwatch = false } = {}) {
   const store = createGitStore(fake.client, { diffDelayMs: DELAY });
   return { fake, store, entry: () => store.getState().entries.get(checkoutKey(M, DIR)) };
 }
+
+afterEach(() => void vi.useRealTimers());
 
 describe('git store', () => {
   it('two watchers of one directory invoke git.watch once and git.unwatch once after both release', async () => {
@@ -269,6 +271,40 @@ describe('git store', () => {
     expect(fake.invoked('git.watch')).toHaveLength(2);
     store.getState().retryUnanswered(M);
     expect(fake.invoked('git.watch')).toEqual([{ directory: DIR }, { directory: '/work/other' }, { directory: DIR }]);
+  });
+
+  // RW8: no link carries another machine's host.status, so a session opened as its MAWS restarted never named its branch
+  it('asks for a watch another machine could not take again, each time later, until it is taken or let go; never one that timed out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, store } = setup();
+    const there = () => store.getState().entries.get(checkoutKey(OTHER_MACHINE, DIR));
+    const away = () => fake.fail('git.watch', 'machine B is unavailable', 'host_unavailable');
+    const release = store.getState().watch(OTHER_MACHINE, DIR);
+    await away();
+    expect(there()!.error).toBe('machine B is unavailable'); // said meanwhile
+    await vi.advanceTimersByTimeAsync(1_000);
+    await away();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fake.invoked('git.watch')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await fake.reply('git.watch', status({ dirty: false, files: [] }));
+    expect(there()).toMatchObject({ root: '/work/repo', error: null });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.invoked('git.watch')).toHaveLength(3);
+    release();
+
+    await vi.advanceTimersByTimeAsync(0);
+    const other = store.getState().watch(OTHER_MACHINE, DIR);
+    await vi.advanceTimersByTimeAsync(0);
+    await away();
+    other(); // let go: not asked again
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.invoked('git.watch')).toHaveLength(4);
+    store.getState().watch(OTHER_MACHINE, DIR);
+    await vi.advanceTimersByTimeAsync(0);
+    await fake.fail('git.watch', 'machine B did not answer in time', 'timeout');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.invoked('git.watch')).toHaveLength(5);
   });
 });
 

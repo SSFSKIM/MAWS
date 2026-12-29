@@ -12,6 +12,9 @@
 // budget, rather than holding it until the host comes back. Such a watch is asked again whenever that machine's
 // `host.status` is heard (main emits one after re-reading the daemon at each ready of the machine host), so the
 // Environment row recovers with the host's restart; a re-ask while the host is still down is answered at once.
+// RW8: no link carries another machine's `host.status`, and one whose MAWS just started refuses every read until it can
+// tell whose its sessions are. Such a watch is asked again after a pause, each longer (`awayPause`), while it is held. One
+// that timed out is not: that machine may have taken it, and another would count beside it.
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The checkout rule and its boundary"): a watch is
 // made from a session when a panel has one, by which another machine bounds the checkout read. Main gives a remote
 // session's watches back by the session whose feed reopened (src/main/lane-b/remote-checkout.ts), so each session holds
@@ -75,6 +78,8 @@ interface Hold {
   landed: Promise<void>; // the git.watch call settled (unwatch waits for it, or main would count the watch after)
   watching: boolean; // its git.watch answered ok: a refused one left main nothing to give back
   unanswered: boolean; // git.watch was answered host_unavailable or timeout: the machine could not answer it then
+  refusals: number; // RW8: how often in a row another machine could not take it
+  next: ReturnType<typeof setTimeout> | undefined; // RW8: and when it is asked again
 }
 
 interface Watched {
@@ -93,6 +98,8 @@ const readerOf = (w: Watched): AppSessionId | undefined => w.holds.values().next
 
 const EMPTY: GitEntry = { root: null, status: null, uncommitted: null, error: null };
 const UNANSWERED: ReadonlySet<string> = new Set(['host_unavailable', 'timeout']); // the machine could not answer: ask again when it is heard
+/** RW8: the pause before another machine is asked again for a watch it could not take, `refusals` in a row being over. */
+export const awayPause = (refusals: number): number => Math.min(30_000, 1_000 * 2 ** Math.max(0, refusals - 1));
 
 // A bridge that throws (not a command's failure answer) is a failure too, with its message, so nothing stays in flight
 // and nothing escapes as an unhandled rejection.
@@ -194,6 +201,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
     const install = (key: string, w: Watched, hold: Hold) => {
       hold.unanswered = false;
+      clearTimeout(hold.next);
       const at = epoch;
       const current = () => watched.get(key) === w && w.holds.get(holdKey(hold.session)) === hold;
       // Landing 2 confirming review (board 951): a watch queued behind a release is sent only if its hold is still
@@ -204,8 +212,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         if (result === null || at !== epoch) return; // never sent, or forgotten by a reset: nothing to give back
         hold.watching = result.ok;
         if (!current()) return;
-        if (!result.ok) {
+        if (result.ok) hold.refusals = 0;
+        else {
           hold.unanswered = UNANSWERED.has(result.error.code);
+          if (w.machine !== client.localMachine && result.error.code === 'host_unavailable') hold.next = setTimeout(() => install(key, w, hold), awayPause((hold.refusals += 1)));
           if (get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)
           kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
@@ -233,7 +243,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         let hold = w.holds.get(holdKey(session));
         if (hold) hold.count += 1;
         else {
-          hold = { session, count: 1, diffs: 0, landed: Promise.resolve(), watching: false, unanswered: false };
+          hold = { session, count: 1, diffs: 0, landed: Promise.resolve(), watching: false, unanswered: false, refusals: 0, next: undefined };
           w.holds.set(holdKey(session), hold);
           install(key, w, hold);
         }
@@ -265,6 +275,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           if (readsDiff) held.diffs -= 1;
           if (--held.count > 0) return;
           entry.holds.delete(holdKey(session));
+          clearTimeout(held.next);
           // after its watch has answered; none for a refused one, whose unit main has already removed (an unwatch would end
           // another). A watch of the checkout taken from here on is sent once this has been answered.
           const gone = held.landed.then(() => (held.watching ? settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))) : undefined));
@@ -303,7 +314,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
 
       reset() {
         epoch += 1;
-        for (const w of watched.values()) if (w.timer !== null) clearTimeout(w.timer);
+        for (const w of watched.values()) {
+          if (w.timer !== null) clearTimeout(w.timer);
+          for (const hold of w.holds.values()) clearTimeout(hold.next);
+        }
         watched.clear();
         kept.clear();
         keepers.clear();

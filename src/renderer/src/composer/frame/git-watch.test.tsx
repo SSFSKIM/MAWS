@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ShownProvider } from '../../app/shown';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -11,7 +11,10 @@ import { useGitWatch } from './git-watch';
 const APP = addressOf(TEST_MACHINE, 'app-1' as AppSessionId);
 
 const status = (repoRoot: string) => ({ repoRoot, gitDir: `${repoRoot}/.git`, commonDir: `${repoRoot}/.git`, isWorktree: false, branch: 'main', head: 'abc', upstream: null, remoteUrl: null, ahead: 0, behind: 0, dirty: false, files: [], stashCount: 0, checkedAt: '2026-10-02T00:00:00.000Z' });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it('releases a watch only after its pending registration settles on unmount', async () => {
   const fake = fakeClient({ 'git.unwatch': () => undefined });
@@ -173,4 +176,42 @@ it('keeps the newest read time of an answer it did not draw, so an older read do
   expect(result.current).toBe(held); // the same answer: nothing drawn
   await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: '2026-10-02T00:00:02.000Z' })); // clean, read before it
   expect(result.current?.status?.dirty).toBe(true);
+});
+
+// RW8: opened as the other machine's MAWS restarted, its chip named no folder and no branch until the session was opened again
+it('asks for a watch another machine could not take again, each time later, until it is taken or let go; no other refusal', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  const THERE = addressOf(OTHER_MACHINE, 'app-2' as AppSessionId);
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const away = () => act(async () => fake.fail('git.watch', 'machine B is unavailable', 'host_unavailable'));
+  const { result, unmount } = renderHook(() => useGitWatch(THERE, '/repo', fake.client));
+  await away();
+  expect(result.current?.error).toBe('machine B is unavailable'); // said meanwhile
+  await pass(1_000);
+  expect(fake.invoked('git.watch')).toHaveLength(2);
+  await away();
+  await pass(1_000);
+  expect(fake.invoked('git.watch')).toHaveLength(2);
+  await pass(1_000);
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  expect(result.current?.status?.branch).toBe('main');
+  await pass(60_000);
+  expect(fake.invoked('git.watch')).toHaveLength(3);
+  unmount();
+  await pass(0);
+  expect(fake.invoked('git.unwatch')).toHaveLength(1);
+
+  const other = renderHook(() => useGitWatch(THERE, '/repo', fake.client));
+  await away();
+  other.unmount();
+  await pass(60_000);
+  expect(fake.invoked('git.watch')).toHaveLength(4);
+
+  for (const [app, code] of [[THERE, 'timeout'], [APP, 'host_unavailable']] as const) {
+    renderHook(() => useGitWatch(app, '/repo', fake.client));
+    await act(async () => fake.fail('git.watch', 'no answer', code));
+  }
+  await pass(60_000);
+  expect(fake.invoked('git.watch')).toHaveLength(6);
 });

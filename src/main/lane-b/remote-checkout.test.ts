@@ -304,63 +304,6 @@ describe('the watches across a reopening', () => {
     expect(held()).toBe(1);
   });
 
-  // RW8: a session opened as the machine's MAWS restarted named no folder and no branch until it was opened again
-  describe('a git watch the machine could not take', () => {
-    const refuse = (l: ReturnType<typeof lab>, code: string) => l.link.answers.set('git.watch', () => ({ ok: false, error: { code } }));
-    const pending = async (promise: Promise<unknown>) => (await Promise.race([promise, vi.advanceTimersByTimeAsync(0).then(() => 'pending')])) === 'pending';
-
-    it('is asked again on the backoff until the machine takes it, answered then and kept', async () => {
-      const l = lab();
-      refuse(l, 'unavailable');
-      const answer = l.cmd('git.watch', { directory: REPO });
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(l.sent()).toEqual(['git.watch', 'git.watch']);
-      expect(await pending(answer)).toBe(true);
-      l.link.answers.set('git.watch', () => ({ ok: true, output: status() }));
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(await answer).toEqual({ ok: true, value: status() });
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(l.sent()).toEqual(['git.watch', 'git.watch', 'git.watch']);
-      l.page.end(); // kept as any other: given back with its page
-      await vi.advanceTimersByTimeAsync(0);
-      expect(l.sent().at(-1)).toBe('git.unwatch');
-    });
-
-    it('waits for the next channel while there is none, and keeps no other call of the machine waiting', async () => {
-      const l = lab();
-      refuse(l, 'offline');
-      l.link.set('down');
-      const answer = l.cmd('git.watch', { directory: REPO });
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(l.sent()).toEqual(['git.watch']);
-      expect((await l.cmd('files.watch', { appSessionId: APP, path: REPO })).ok).toBe(true);
-      l.link.answers.set('git.watch', () => ({ ok: true, output: status() }));
-      l.link.set('up');
-      await vi.advanceTimersByTimeAsync(0);
-      expect((await answer).ok).toBe(true);
-    });
-
-    it('is answered as it stands once its page ended, its link ended or main stops, and at once for any other refusal', async () => {
-      for (const over of [(l: ReturnType<typeof lab>) => l.page.end(), (l: ReturnType<typeof lab>) => l.link.end('removed'), (l: ReturnType<typeof lab>) => l.checkout.stop()]) {
-        const l = lab();
-        refuse(l, 'unavailable');
-        const answer = l.cmd('git.watch', { directory: REPO });
-        await vi.advanceTimersByTimeAsync(0);
-        over(l);
-        expect(await answer).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(l.sent()).toEqual(['git.watch']);
-      }
-      for (const code of ['timeout', 'internal']) {
-        const l = lab();
-        refuse(l, code);
-        expect((await l.cmd('git.watch', { directory: REPO })).ok).toBe(false);
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(l.sent()).toEqual(['git.watch']);
-      }
-    });
-  });
-
   it('counts a watch made while a reopening gives the watches back after it', async () => {
     const l = lab();
     l.checkout.open(l.link, APP);
