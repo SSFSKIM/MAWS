@@ -1264,6 +1264,12 @@ export function createViewerStore(client: MawsBridge) {
       join(tabId); // RW9 F3
     };
 
+    /** After a save that moved no baseline: a document taken back to its baseline while it was out is not unsaved. */
+    const settleDirty = (tabId: string) => {
+      const entry = get().entries.get(tabId);
+      if (entry?.dirty && !entry.saving && documentOf(tabId) === entry.text) patch(tabId, { dirty: false });
+    };
+
     // E5: a save's conflict: the file is read whole (one hashed read within the editor's caps) and shown as theirs in the
     // merge view, whatever hash the conflict answered, the theirs already shown included; a read answering yet another
     // hash is newer and wins. The read lands only on the incarnation that saved (`current`); answers null when it did not, and whether the disk was read.
@@ -1537,7 +1543,7 @@ export function createViewerStore(client: MawsBridge) {
       // the entry incarnation that saved: a tab closed meanwhile (and perhaps reopened, a fresh entry loading) is left
       // alone, and the save answers 'noop', the entry it was for being gone.
       // `kept`: the text an earlier press asked to save, in place of the document as it is now.
-      async save(tabId, kept) {
+      save: (tabId, kept) => (async (): Promise<SaveResult> => {
         const entry = get().entries.get(tabId);
         if (entry && sessionless(entry)) return entry.saving || !unsaved(entry) ? 'noop' : saveAs(tabId, entry);
         const expectedHash = entry?.theirs?.view === 'merge' ? entry.theirs.hash : (entry?.hash ?? null);
@@ -1604,7 +1610,7 @@ export function createViewerStore(client: MawsBridge) {
         moveBaseline(tabId, { text: content, hash: answer.value.hash, checkout, saving: false });
         if (issuedSince) refresh(tabId);
         return 'ok';
-      },
+      })().finally(() => settleDirty(tabId)),
 
       reload(tabId) {
         const entry = get().entries.get(tabId);
@@ -1634,7 +1640,10 @@ export function createViewerStore(client: MawsBridge) {
         if (theirs?.view === 'notice') patch(tabId, { theirs: { ...theirs, view: 'merge' } });
       },
 
+      // RW9 F3: until a save's end is known, what the document is unsaved against isn't either: taken back to the old text it
+      // may be the new one it differs from
       setDirty(tabId, dirty) {
+        if (!dirty && get().entries.get(tabId)?.saving === true) return;
         if (get().entries.get(tabId)?.dirty === !dirty) patch(tabId, { dirty });
       },
 

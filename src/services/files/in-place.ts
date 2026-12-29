@@ -22,7 +22,7 @@ import { join } from 'node:path';
 const NAME = /^[0-9a-f-]{36}\.(save|back)$/;
 /** Pages are written whole, so what a cut write left is, block by block, the old bytes or the new ones. */
 const BLOCK = 512;
-/** A cut write's file was last changed as it was written, right after its entry: by more than this, someone else wrote it. */
+/** A cut write's file was last changed as it was written, right after its entry (`touch`): by more than this, someone else wrote it. */
 const WRITTEN_WITHIN_MS = 5_000;
 /** Said in place of the text of a file that holds half of a save. */
 export const HALF_SAVED = 'A save of this file was cut off partway, and the file can’t be put right yet. It is tried again each time the file is opened.';
@@ -122,6 +122,12 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
     return { path, real: head.path, kept: Date.now() };
   }
 
+  /** The entry is dated just before its file is written, by a save or by what puts one right: a wait since it was made, or a start cut off too, is no one else's write. */
+  function touch(entry: Entry): void {
+    const now = new Date();
+    fs.utimesSync(entry.path, now, now);
+  }
+
   /** The entries the last run left, each file's mended side by side. */
   async function recover(): Promise<void> {
     if (dir === undefined) return;
@@ -192,6 +198,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
         told(found.equals(now));
       } else if (found !== undefined && (entry.torn === true || Math.abs(Number(stat.mtimeMs) - kept) < WRITTEN_WITHIN_MS) && tornFrom(found, was, now, goal === was)) {
         entry.torn = true; // until the rest is on the disk
+        touch(entry);
         put(handle.fd, goal, found.length);
         await handle.sync();
         told(goal === now);
@@ -226,6 +233,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
           await rename(entry.path, back);
           entry.path = back;
         }
+        if (entry !== null) touch(entry);
         // looked at again, with nothing awaited before the bytes go: what another program wrote meanwhile is not undone
         const { size } = fs.fstatSync(handle.fd);
         const found = size > Math.max(was.length, bytes.length) ? null : readAll(handle.fd, size);
@@ -239,6 +247,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
       try {
         await at('before-write', real);
         if (!(await here())) return { status: 'displaced' };
+        if (entry !== null) touch(entry);
         const now = fs.lstatSync(real, { bigint: true, throwIfNoEntry: false });
         if (now === undefined || now.dev !== stat.dev || now.ino !== stat.ino) return { status: 'displaced' };
         if (readAll(handle.fd, was.length)?.equals(was) !== true) return { status: 'changed' };

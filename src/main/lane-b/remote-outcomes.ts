@@ -35,6 +35,8 @@ const isIpcCode = (code: string): code is IpcErrorCode => (IPC_ERROR_CODES as re
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const failure = (code: IpcErrorCode, message: string, issues?: unknown): CommandResult<CommandName> => ({ ok: false, error: ipcError(code, message, issues) });
 
+/** RW9 F3: a file's save goes whole, in one frame of the channel. */
+const SAVES: ReadonlySet<CommandName> = new Set<CommandName>(['files.write', 'files.writeOutside', 'folder.write']);
 /** The channel's image bound, as the composer words it (MESSAGE_MAX_BYTES less headroom, base64): one sentence, shared. */
 export const TOO_LARGE_WORDS = REMOTE_TOO_LARGE_WORDS;
 
@@ -102,7 +104,7 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       return isIpcCode(code) ? failure(code, message) : failure('internal', message, { refusal: code });
     }
     case 'refused':
-      if (outcome.reason === 'too-large') return failure('invalid_input', TOO_LARGE_WORDS);
+      if (outcome.reason === 'too-large') return failure('invalid_input', SAVES.has(name) ? `it is too large to be saved on ${machine} from here` : TOO_LARGE_WORDS);
       return refusalResult(name, machine, outcome.reason);
     case 'not-sent':
       return refusalResult(name, machine, 'not-sent');

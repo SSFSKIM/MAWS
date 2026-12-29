@@ -753,6 +753,18 @@ describe('files service write', () => {
       expect(await word(A, inRoot('src', 'sub', 'b.ts'))).not.toBe(await word(A, file()));
     });
 
+    it('says another word for the file a link on the path leads to since, in the same checkout', async () => {
+      mkdirSync(inRoot('.git'));
+      for (const version of ['v1', 'v2']) (mkdirSync(inRoot(version)), writeFileSync(inRoot(version, 'a.txt'), 'same\n'));
+      const path = inRoot('now', 'a.txt');
+      fs.symlinkSync(inRoot('v1'), inRoot('now'));
+      const { checkout } = await service().read({ appSessionId: A, path, hash: true });
+      rmSync(inRoot('now'));
+      fs.symlinkSync(inRoot('v2'), inRoot('now'));
+      await expect(service({ journal }).write({ appSessionId: A, path, content: 'mine\n', expectedHash: sha('same\n'), checkout: checkout! })).rejects.toThrow(new Error(FILES_MOVED));
+      expect(readFileSync(inRoot('v2', 'a.txt'), 'utf8')).toBe('same\n');
+    });
+
     it('says one version for every page of an unchanged file, and another once it changed', async () => {
       const files = service();
       const page = async (offset: number) => (await files.read({ appSessionId: A, path: file(), offset, length: 4 })).version;
