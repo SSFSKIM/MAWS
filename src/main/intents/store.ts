@@ -13,6 +13,7 @@
 import { access, mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
+import { MachineRefSchema } from '@shared/machine/ref';
 
 /** A terminal of this Mac: its delivery's, whose end the terminals' driver may name when no ledger can. */
 const KeySchema = z.strictObject({ writer: z.string(), seq: z.number() });
@@ -76,6 +77,21 @@ const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([
 export type KeptIntent = Written | z.infer<typeof KeptWaitingSchema>;
 const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wait' in one;
 
+/** RW9 F6: a chat's start that may have left (./starts.ts); no word of its message, and no path. */
+export const KeptStartSchema = z.object({
+  tab: z.string(),
+  machine: MachineRefSchema,
+  name: z.string(),
+  message: z.string(),
+  draft: z.string().nullable(),
+  pressedAt: z.number(),
+  stands: z.enum(['going', 'started', 'not-started', 'unknown']),
+  session: z.string().nullable(),
+  why: z.object({ from: z.enum(['folder', 'machine', 'link']), reason: z.string() }).nullable(),
+  op: z.object({ opId: z.string(), opCreated: z.string(), ledger: z.string().nullable() }),
+});
+export type KeptStart = z.infer<typeof KeptStartSchema>;
+
 export interface IntentStore {
   load(): Promise<KeptIntent[]>;
   /** Whether `load` found that records are missing: the file, or one of a message that waits, didn't read. */
@@ -91,7 +107,7 @@ const mayGo = (one: KeptIntent): boolean => waits(one) && (one.stands === 'waits
 /** Such a record without its `wait`, as an older version reads it. */
 const PlainSchema = z.object(KeptIntentSchema.shape);
 
-const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]) });
+const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]), starts: z.array(z.unknown()).default([]) });
 
 /** The two lists of the file. */
 function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: KeptIntent[] } {
@@ -104,10 +120,23 @@ function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: Kep
   return { intents, waiting };
 }
 
-export function intentStore(path: string, log: (line: string) => void): IntentStore {
+/** The chats' starts of the same file. */
+export interface StartStore {
+  /** Those the last run left; the file is read once, for both. */
+  starts(): Promise<KeptStart[]>;
+  /** On the disk, and in its place, before it is answered. A start whose message the same write has is left out of it. */
+  saveStarts(now: () => KeptStart[]): Promise<void>;
+}
+
+/** `carried`: the messages whose start a write left out, once it is done. */
+export function intentStore(path: string, log: (line: string) => void, carried: (messages: readonly string[]) => void = () => {}): IntentStore & StartStore {
   type Waiter = { sync: boolean; done(): void; failed(error: unknown): void };
   let waiting: Waiter[] = [];
-  let latest: (() => KeptIntent[]) | null = null;
+  let latest: () => KeptIntent[] = () => loaded;
+  let latestStarts: () => KeptStart[] = () => loadedStarts;
+  let loaded: KeptIntent[] = [];
+  let loadedStarts: KeptStart[] = [];
+  let loading: Promise<KeptIntent[]> | null = null;
   let writing = false;
   let partial = false;
   /** The ids of those that wait in a file that a next run may read: the last one that is surely there, or any that took its place since. */
@@ -147,10 +176,13 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
       const asked = waiting;
       waiting = [];
       try {
-        const intents = latest!();
+        const intents = latest();
+        const all = latestStarts();
+        const starts = all.filter((start) => !intents.some((one) => one.id === start.message));
         const { waiting: kept, ...file } = written(intents);
-        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
+        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }), ...(starts.length > 0 && { starts }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
         for (const one of asked) one.done();
+        if (starts.length < all.length) carried(all.filter((start) => !starts.includes(start)).map(({ message }) => message));
       } catch (error) {
         for (const one of asked) one.failed(error);
       }
@@ -162,43 +194,58 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
     get partial() {
       return partial;
     },
-    async load() {
-      let text: string;
-      try {
-        text = await readFile(path, 'utf8');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          log(`${path} does not read: ${(error as Error).message}`);
-          await aside();
-        } else if (await access(`${path}.unread`).then(() => true, () => false)) partial = true; // set aside, and the run that did ended before it wrote another
-        return [];
-      }
-      try {
-        const kept = new Map<string, KeptIntent>();
-        const file = FileSchema.parse(JSON.parse(text));
-        for (const [schema, list] of [[KeptIntentSchema, file.intents], [KeptWaitingSchema, file.waiting]] as const) {
-          for (const one of list) {
-            const read = schema.safeParse(one);
-            if (read.success) kept.set(read.data.id, read.data);
-            else {
-              log('a record of a message does not read, and is let go');
-              partial ||= list === file.waiting;
-            }
-          }
-        }
-        there = new Set([...kept.values()].filter(mayGo).map(({ id }) => id));
-        return [...kept.values()];
-      } catch {
-        await aside();
-        return [];
-      }
+    load: () => (loading ??= read()),
+    async starts() {
+      await (loading ??= read());
+      return loadedStarts;
     },
     waits: (id) => there.has(id),
-    save: (now, sync) =>
-      new Promise<void>((done, failed) => {
-        latest = now;
-        waiting.push({ sync, done, failed });
-        void drain();
-      }),
+    save: (now, sync) => ((latest = now), asked(sync)),
+    saveStarts: (now) => ((latestStarts = now), asked(true)),
   };
+
+  function asked(sync: boolean): Promise<void> {
+    return new Promise((done, failed) => {
+      waiting.push({ sync, done, failed });
+      void drain();
+    });
+  }
+
+  async function read(): Promise<KeptIntent[]> {
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log(`${path} does not read: ${(error as Error).message}`);
+        await aside();
+      } else if (await access(`${path}.unread`).then(() => true, () => false)) partial = true; // set aside, and the run that did ended before it wrote another
+      return [];
+    }
+    try {
+      const kept = new Map<string, KeptIntent>();
+      const file = FileSchema.parse(JSON.parse(text));
+      for (const [schema, list] of [[KeptIntentSchema, file.intents], [KeptWaitingSchema, file.waiting]] as const) {
+        for (const one of list) {
+          const read = schema.safeParse(one);
+          if (read.success) kept.set(read.data.id, read.data);
+          else {
+            log('a record of a message does not read, and is let go');
+            partial ||= list === file.waiting;
+          }
+        }
+      }
+      loaded = [...kept.values()];
+      loadedStarts = file.starts.flatMap((one) => {
+        const read = KeptStartSchema.safeParse(one);
+        if (!read.success) log('a record of a chat’s start does not read, and is let go');
+        return read.success ? [read.data] : [];
+      });
+      there = new Set([...kept.values()].filter(mayGo).map(({ id }) => id));
+      return loaded;
+    } catch {
+      await aside();
+      return [];
+    }
+  }
 }

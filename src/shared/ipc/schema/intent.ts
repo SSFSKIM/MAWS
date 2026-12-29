@@ -7,6 +7,8 @@
 import * as z from 'zod';
 import { CommandResultEnvelopeSchema } from '../errors';
 import type { CommandSpec } from './common';
+import { SessionSpawnInputSchema } from './session';
+import { MachineRefSchema } from '../../machine/ref';
 
 export const INTENT_KINDS = ['message', 'stop', 'answer'] as const;
 /**
@@ -61,6 +63,32 @@ export type Intent = z.infer<typeof IntentSchema>;
 export const INTENT_SENDS = ['session.send', 'session.steer', 'laneA.send', 'laneA.command'] as const;
 export type IntentSend = (typeof INTENT_SENDS)[number];
 
+/**
+ * RW9 F6: a chat's start on another machine, by the New chat tab it was pressed in (src/main/intents/starts.ts).
+ * - `going`: pressed, or on its way; only asked about once it may have left (`asking`: its machine can't be reached now, or
+ *   is being asked after a restart);
+ * - `started`: the chat is there (`session`), and its first message is still where it was written, under `message` from now on;
+ * - `not-started`: nothing runs, and nothing will; `why`: its folder's own word (a FolderReason), the machine's or the link's;
+ * - `unknown`: nobody can say. Only the person starts another.
+ */
+export const ChatStartSchema = z.strictObject({
+  tab: z.string().min(1),
+  machine: MachineRefSchema,
+  name: z.string(), // the machine's, for words
+  message: IdSchema,
+  draft: z.string().nullable(), // the version of the tab's stored draft that is that message
+  pressedAt: z.number(),
+  stands: z.enum(['going', 'started', 'not-started', 'unknown']),
+  asking: z.boolean(),
+  cut: z.boolean(), // its message doesn't go by itself any more: the page or the app ended, or the machine was away too long
+  session: z.string().nullable(),
+  why: z.strictObject({ from: z.enum(['folder', 'machine', 'link']), reason: z.string() }).nullable(),
+});
+export type ChatStart = z.infer<typeof ChatStartSchema>;
+const ChatStartInputSchema = ChatStartSchema.pick({ tab: true, machine: true, name: true, message: true, draft: true, pressedAt: true }).extend({ spawn: SessionSpawnInputSchema });
+export type ChatStartInput = z.infer<typeof ChatStartInputSchema>;
+const ofTab = z.strictObject({ tab: z.string().min(1) });
+
 const one = z.strictObject({ id: IdSchema });
 /** The uuids of the last rows the window was given of the conversation, as it was pressed; empty where it has none, null where it isn't given any. */
 export const ROWS_MAX = 200;
@@ -108,6 +136,13 @@ export const commands = {
   // the draft after a quit, or what is left of them once its files are in the session (`less`, from then on).
   'intent.words': { input: z.strictObject({ id: IdSchema, of: z.string().optional(), draft: z.string().nullable().optional(), stored: z.boolean().optional(), text: z.string().optional(), doc: z.unknown().optional(), less: z.literal(true).optional() }), output: z.void(), owner: 'main' },
   'intent.list': { input: z.void(), output: z.strictObject({ intents: z.array(IntentSchema) }), owner: 'main' },
+  // RW9 F6: the press of Send in a chat not started yet that is to run on another machine. Joins the start the tab has.
+  'intent.startChat': { input: ChatStartInputSchema, output: z.strictObject({ joined: z.boolean() }), owner: 'main' },
+  // Of a `started` one: one page moves the words into the chat (`won`), and sends them there (`sends`) or leaves them in its box.
+  'intent.startTake': { input: ofTab, output: z.strictObject({ won: z.boolean(), sends: z.boolean() }), owner: 'main' },
+  // Its words are in the chat, or the person has heard that nothing was started: its record goes.
+  'intent.startOver': { input: ofTab, output: z.void(), owner: 'main' },
+  'intent.starts': { input: z.void(), output: z.strictObject({ starts: z.array(ChatStartSchema) }), owner: 'main' },
   // Whether this window holds words for a session that are stored nowhere else: they stand apart from another device's draft.
   'intent.unkept': { input: z.strictObject({ to: z.string().min(1), held: z.boolean() }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`intent.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
@@ -116,4 +151,6 @@ export const events = {
   // `sameDoc`: its `doc` (whole attachments) is the one said last, left out here as null
   'intent.changed': z.strictObject({ intent: IntentSchema, sameDoc: z.boolean() }),
   'intent.gone': z.strictObject({ id: IdSchema }),
+  'intent.startChanged': z.strictObject({ start: ChatStartSchema }),
+  'intent.startGone': ofTab,
 } as const satisfies Record<`intent.${string}`, z.ZodType>;

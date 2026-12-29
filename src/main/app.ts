@@ -807,7 +807,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('kept', () => savedCopies.stop().finally(() => keptHere.stop()));
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
-  const intents = startIntents({
+  const { book: intents, stop: stopIntents } = startIntents({
     userData: app.getPath('userData'),
     local,
     remote: {
@@ -836,7 +836,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     emit: (name, payload) => void emit(name, payload),
     log: (line) => console.log(`[intents] ${line}`),
   });
-  shutdown.add('intents', () => intents.stop()); // the links this quit closes say nothing of a message
+  shutdown.add('intents', () => stopIntents()); // the links this quit closes say nothing of a message
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §B, §F; D8, D28, D32): the connectors are
   // the spine's, in mawsd. The app reports each page's window to them through the router's seam before a lease command,
   // adopts the grants Electron's safeStorage sealed once per launch (at the machine host's first streaming), and at each

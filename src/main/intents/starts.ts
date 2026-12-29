@@ -1,0 +1,232 @@
+// RW9 F6 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F6): a chat's start on another machine, from
+// the press to the chat. It is one act of that machine's (`session.spawn`), and the first message is another, an ordinary
+// message (./book.ts) under an id chosen here with the press; so each has an answer of its own.
+//
+// - The start is written down before it leaves, in the messages' file (./store.ts): its operation, its machine, its tab
+//   and that message's id, and no word of it. Whatever becomes of the answer (a lost link, a quit, that machine's own
+//   restart), the same operation is asked about, by itself, until its machine says; so there is one chat at most.
+// - One start of a tab at a time: another press of it, from whichever window, joins the one that is there.
+// - The chat's first message goes by itself only from the page that was pressed in, while nothing came between: `cut` once
+//   that page or this app ended, or the machine was out of reach for longer than a message waits for it (GRACE_MS). A cut
+//   one brings its words to the chat's box, and the person sends them.
+// - One page moves the words into the chat (`take`); the record goes when it says so, or in the write that first has the
+//   message itself, whichever is first. Until then a new run finds it as it was.
+import type { ClientRef } from '@shared/ipc/client';
+import { ipcError } from '@shared/ipc/errors';
+import type { CommandOutput } from '@shared/ipc/schema';
+import type { ChatStart, ChatStartInput } from '@shared/ipc/schema/intent';
+import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { AppSessionId } from '@shared/graph/ids';
+import { GRACE_MS } from '@shared/intent/words';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
+import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
+import { hasEnded } from './book';
+import type { KeptStart } from './store';
+import { horizonOf, linkBy, reachOf, type RemoteWayDeps } from './ways';
+
+export interface StartsDeps extends Pick<RemoteWayDeps, 'remote' | 'onRemote' | 'now'> {
+  store: { starts(): Promise<KeptStart[]>; saveStarts(now: () => KeptStart[]): Promise<void> };
+  changed(start: ChatStart): void;
+  gone(tab: string): void;
+  log(line: string): void;
+}
+
+type Rec = ChatStart & {
+  op: KeptStart['op'] | null; // null: nothing of it has left
+  /** The page that was pressed in, whose memory has the words as they were. */
+  page: ClientRef | null;
+  /** The page that moves the words into the chat. */
+  taker: ClientRef | null;
+  off: () => void;
+};
+
+const saidOf = ({ op: _op, page: _page, taker: _taker, off: _off, ...said }: Rec): ChatStart => (void [_op, _page, _taker, _off], said);
+const keptOf = (rec: Rec): KeptStart[] => {
+  if (rec.op === null) return [];
+  const { tab, machine, name, message, draft, pressedAt, stands, session, why } = rec;
+  return [{ tab, machine, name, message, draft, pressedAt, stands, session, why, op: rec.op }];
+};
+
+export class ChatStarts {
+  readonly #recs = new Map<string, Rec>();
+  #stopped = false;
+
+  constructor(private readonly deps: StartsDeps) {}
+
+  /** What the last run left, and each start whose end it did not know asked about. */
+  async start(): Promise<void> {
+    for (const kept of await this.deps.store.starts()) {
+      const rec: Rec = { ...kept, asking: false, cut: true, page: null, taker: null, off: () => {} };
+      this.#recs.set(rec.tab, rec);
+      if (rec.stands === 'going') void this.#ask(rec, null);
+    }
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    for (const rec of this.#recs.values()) rec.off();
+  }
+
+  list(): ChatStart[] {
+    return [...this.#recs.values()].map(saidOf);
+  }
+
+  /** The press. `joined`: the tab has a start already, and nothing is made. */
+  begin(input: ChatStartInput, page: ClientRef): { joined: boolean } {
+    const { spawn, ...asked } = input;
+    if (this.#recs.has(asked.tab)) return { joined: true };
+    const rec: Rec = { ...asked, stands: 'going', asking: false, cut: false, session: null, why: null, op: null, page, taker: null, off: () => {} };
+    this.#recs.set(rec.tab, rec);
+    this.#watch(rec, page);
+    this.#say(rec);
+    const link = this.deps.remote(rec.machine);
+    if (link === null) this.#end(rec, { stands: 'not-started', why: { from: 'link', reason: 'offline' } });
+    else void this.#run(rec, link, spawn);
+    return { joined: false };
+  }
+
+  /** A page has the tab, and the chat is there: whether the words are its to move, and whether they go by themselves. */
+  take(tab: string, page: ClientRef): CommandOutput<'intent.startTake'> {
+    const rec = this.#recs.get(tab);
+    if (rec === undefined || rec.stands !== 'started') return { won: false, sends: false };
+    if (!rec.cut && rec.page !== null && rec.page.id !== page.id) return { won: false, sends: false }; // the words are the presser's
+    if (rec.taker !== null && rec.taker.id !== page.id && !hasEnded(rec.taker)) return { won: false, sends: false };
+    rec.taker = page;
+    return { won: true, sends: !rec.cut };
+  }
+
+  /** The words are where they belong, or the person has heard that nothing was started. */
+  over(tab: string): void {
+    const rec = this.#recs.get(tab);
+    if (rec === undefined || rec.stands === 'going') return;
+    this.#forget(rec);
+    void this.#save().catch((error: Error) => this.deps.log(`that a chat's start is over could not be written down: ${error.message}`));
+  }
+
+  /** The message itself has a record that is on the disk: what the start was kept for. */
+  carried(message: string): void {
+    for (const rec of this.#recs.values()) if (rec.message === message) this.#forget(rec);
+  }
+
+  #forget(rec: Rec): void {
+    if (this.#recs.get(rec.tab) !== rec) return;
+    rec.off();
+    this.#recs.delete(rec.tab);
+    this.deps.gone(rec.tab);
+  }
+
+  #save(): Promise<void> {
+    return this.deps.store.saveStarts(() => [...this.#recs.values()].flatMap(keptOf));
+  }
+
+  #say(rec: Rec): void {
+    if (this.#recs.get(rec.tab) === rec) this.deps.changed(saidOf(rec));
+  }
+
+  #end(rec: Rec, to: Pick<Rec, 'stands'> & Partial<Pick<Rec, 'session' | 'why'>>): void {
+    if (this.#recs.get(rec.tab) !== rec) return;
+    Object.assign(rec, { asking: false, ...to });
+    if (rec.op !== null) void this.#save().catch((error: Error) => this.deps.log(`the end of a chat's start could not be written down: ${error.message}`));
+    this.#say(rec);
+  }
+
+  /** What comes between the press and the message: the page's end, and a machine out of reach for too long. */
+  #watch(rec: Rec, page: ClientRef): void {
+    const reach = reachOf(this.deps, rec.machine);
+    const cut = () => {
+      if (rec.cut) return;
+      rec.cut = true;
+      this.#say(rec);
+    };
+    let away: ReturnType<typeof setTimeout> | null = null;
+    const look = () => {
+      const there = reach.channel();
+      if (there && away !== null) {
+        clearTimeout(away);
+        away = null;
+      } else if (!there && away === null) {
+        away = setTimeout(cut, GRACE_MS);
+        away.unref?.();
+      }
+      const asking = !there && rec.op !== null && rec.stands === 'going';
+      if (asking === rec.asking || rec.stands !== 'going') return;
+      rec.asking = asking;
+      this.#say(rec);
+    };
+    const offs = [reach.onChange(look), page.onGone(cut)];
+    rec.off = () => {
+      if (away !== null) clearTimeout(away);
+      offs.forEach((off) => off());
+    };
+    look();
+  }
+
+  async #run(rec: Rec, link: RemoteLink, args: ChatStartInput['spawn']): Promise<void> {
+    const handle = link.act({
+      action: 'session.spawn',
+      args,
+      executor: 'machine',
+      stepUp: 'required',
+      requires: FOLDER_STARTS_CAPABILITY,
+      leaving: async ({ opId, opCreated, ledger }) => {
+        const was = rec.op;
+        rec.op = { opId, opCreated, ledger };
+        await this.#save().catch((error: Error) => {
+          rec.op = was;
+          this.deps.log(`a chat's start could not be written down, so it did not go: ${error.message}`);
+          throw error;
+        });
+      },
+      noted: ({ ledger }) => {
+        if (rec.op !== null) rec.op = { ...rec.op, ledger };
+        void this.#save().catch(() => {}); // it stands as it was written: with another name of the ledger, nothing is proven by it
+      },
+    });
+    await this.#ask(rec, handle);
+  }
+
+  /** The act's own end, or its operation's, asked over each link of its machine's until one says. */
+  async #ask(rec: Rec, handle: ActHandle | null): Promise<void> {
+    for (let spent: RemoteLink | null = null; ; ) {
+      let outcome: ActOutcome;
+      if (handle !== null) {
+        spent = this.deps.remote(rec.machine);
+        outcome = await handle.outcome;
+        handle = null;
+      } else {
+        if (rec.op === null) return this.#end(rec, { stands: 'not-started', why: { from: 'link', reason: 'offline' } });
+        if (!rec.asking) {
+          rec.asking = true;
+          this.#say(rec);
+        }
+        const link = await linkBy(this.deps, rec.machine, horizonOf(rec.op), spent);
+        if (this.#stopped || this.#recs.get(rec.tab) !== rec) return;
+        if (link === null) return this.#end(rec, { stands: 'unknown' });
+        spent = link;
+        outcome = await link.requery({ ...rec.op, executor: 'machine' }).outcome;
+      }
+      if (this.#stopped || this.#recs.get(rec.tab) !== rec) return;
+      if (outcome.state === 'unknown' && outcome.reason === 'closed') continue; // that link ended; the next one is asked
+      return this.#end(rec, this.#endOf(rec, outcome));
+    }
+  }
+
+  #endOf(rec: Rec, outcome: ActOutcome): Parameters<ChatStarts['#end']>[1] {
+    switch (outcome.state) {
+      case 'done': {
+        const said = outcome.result as CommandOutput<'session.spawn'>;
+        if (said.status === 'ok') return { stands: 'started', session: addressOf(rec.machine as MachineRef, said.appSessionId as AppSessionId), why: null };
+        return { stands: 'not-started', why: { from: said.folder === true ? 'folder' : 'machine', reason: said.reason } };
+      }
+      case 'failed':
+        return { stands: 'not-started', why: { from: 'machine', reason: ((outcome.error ?? ipcError('internal', 'the start failed')) as { message: string }).message } };
+      case 'refused':
+        return { stands: 'not-started', why: { from: 'link', reason: outcome.reason } };
+      case 'not-sent':
+        return { stands: 'not-started', why: { from: 'link', reason: 'not-sent' } };
+      default:
+        return { stands: 'unknown' };
+    }
+  }
+}
