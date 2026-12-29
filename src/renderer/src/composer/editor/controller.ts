@@ -4,7 +4,7 @@
 // it the latest props after every render, so the handlers Tiptap captured at creation always act on the current ones.
 import { closeHistory } from '@tiptap/pm/history';
 import type { Node as DocNode } from '@tiptap/pm/model';
-import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, EditorState, Selection, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor as TiptapEditor } from '@tiptap/react';
 import type { HistoryEntry } from '@shared/composer/history-entry';
@@ -308,7 +308,8 @@ export class EditorController {
   private silent = false;
   private replacing = false; // ticket 851, M3's review (finding 10): a setDoc's two transactions tell no edit of their own
   private busy = false;
-  private sent: ComposerDoc | null = null; // RW8: the words on their way, while the box itself has what was typed since
+  // RW8: the words on their way, and the box as they left it, while the box itself has what was typed since
+  private aside: { doc: ComposerDoc; state: EditorState; nav: HistoryNav } | null = null;
   private loaded = false;
   private restoring: Promise<void> = Promise.resolve(); // P3-G: this mount's draft restoration
   // Whether the box has taken in the stored draft, which may come after the person began (./late-draft.ts); until then no
@@ -346,6 +347,11 @@ export class EditorController {
   private writing: DocNode | null = null; // the document of the writer's pending change
   private returning: Returned[] = []; // words given back while the box could not take them
   private cameBack: ComposerDoc | null = null; // the last it took
+
+  /** The box takes nothing: a message is on its way, and the box still has it. */
+  private get locked(): boolean {
+    return this.busy && this.aside === null;
+  }
 
   constructor(
     private readonly client: MawsBridge,
@@ -586,7 +592,7 @@ export class EditorController {
   updated(editor: TiptapEditor, changed: boolean): void {
     // E9: the human edited inside the interim words: they stay as typed over, and the sink ends
     if (this.dictation && interimOf(editor.state)?.settledByEdit) this.endDictation(null);
-    if (this.sent !== null) return; // RW8: told once the words on their way are gone or back (`standBack`)
+    if (this.aside !== null) return; // RW8: told once the words on their way are gone or back (`standBack`)
     const doc = editor.getJSON();
     if (changed) this.storedAs = null;
     const mode = modeOf(doc);
@@ -618,7 +624,7 @@ export class EditorController {
       return taken;
     }
     if (event.isComposing || view.composing) return false;
-    if (this.sent !== null && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && isEmptyDoc(editor.getJSON())) return true; // RW8: the box only seems empty
+    if (this.aside !== null && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && isEmptyDoc(editor.getJSON())) return true; // RW8: the box only seems empty
     if (suggesting(editor) && popupTakesKeys(editor)) return false; // an open list takes Enter and the arrows
     const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     // UX wave U4a (l3-input-08): Enter sends whatever the line count; Shift+Enter (the hard break's own key) and ⌥Enter
@@ -660,9 +666,9 @@ export class EditorController {
     this.stageTold = false;
     this.lifetime += 1;
     this.mountedAt = this.revision;
-    this.sent = null;
+    this.aside = null;
     const { appSessionId } = this.inputs;
-    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.sent ?? this.editor?.getJSON()) : undefined);
+    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.aside?.doc ?? this.editor?.getJSON()) : undefined);
     boxes.set(appSessionId, this);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
@@ -692,6 +698,9 @@ export class EditorController {
       this.liveEdits = null;
       this.endDictation('remove'); // E9: before the flush, so the draft keeps no provisional words
       this.live = false;
+      const next = this.aside === null ? null : (this.editor?.getJSON() ?? null);
+      // RW8: the next message, begun while one is on its way: kept once it is known what became of that one
+      if (next !== null && !isEmptyDoc(next)) void submissions.get(appSessionId)?.done.then(() => giveBackWords(this.client, appSessionId, next, null));
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
@@ -901,30 +910,39 @@ export class EditorController {
     const likeness = editor.view.dom.cloneNode(true) as HTMLElement;
     for (const name of ['contenteditable', 'role', 'aria-label', 'aria-multiline']) likeness.removeAttribute(name);
     const words: LeavingWords = { likeness, scrollTop: editor.view.dom.parentElement?.scrollTop ?? 0, typing: false };
-    this.sent = doc;
+    this.aside = { doc, state: editor.state, nav: this.nav };
+    this.nav = { index: null, draft: null };
     this.setDoc(emptyDoc(), { silently: true, caret: null });
+    // the next message's own undo: a step back there must not bring these words, or their files, into it
+    const { doc: empty, plugins } = editor.state;
+    editor.view.updateState(EditorState.create({ doc: empty, plugins }));
+    this.publishHistory();
     this.view.setLeaving(words);
     const show = () => {
-      if (this.sent !== doc || !this.live) return;
+      if (this.aside?.doc !== doc || !this.live) return;
       if (isEmptyDoc(editor.getJSON())) return void setTimeout(show, COMPOSING_RETRY_MS);
       this.view.setLeaving({ ...words, typing: true });
     };
     setTimeout(show, TYPING_SHOWN_AFTER_MS);
   }
   private standBack(editor: TiptapEditor, doc: ComposerDoc, accepted: boolean): void {
-    this.sent = null;
+    const { state, nav } = this.aside!;
+    this.aside = null;
     const typed = !isEmptyDoc(editor.getJSON());
-    if (!accepted) {
-      if (typed) this.insertBefore(editor, doc); // which tells of it all, and saves it
-      else {
-        this.setDoc(doc, { silently: true, caret: editor.isFocused ? 'end' : null });
-        this.writing = editor.state.doc; // the save its sender made of it is of what is shown again
-      }
-    } else {
+    if (accepted) {
       this.storedAs = null;
       this.updated(editor, typed); // told only now, of an empty box too
+    } else if (typed) {
+      this.cameBack = doc; // a card may yet send them (`takeOut`)
+      this.insertBefore(editor, doc); // which tells of it all, and saves it
+    } else {
+      this.nav = nav;
+      this.setDoc(doc, { silently: true, caret: null });
+      editor.view.updateState(state); // the caret where it was, and what could be undone
+      this.writing = state.doc; // the save its sender made of it is of what is shown again
     }
     this.view.setLeaving(null);
+    this.liveEdits?.resume();
   }
 
   // Mod client repair, U4: a change of the document that is no edit of the person's, its words kept as the draft all the same
@@ -1101,7 +1119,7 @@ export class EditorController {
   }
 
   private insertPasted(text: string, name: string): void {
-    if (this.busy) return;
+    if (this.locked) return;
     this.editor?.chain().focus().insertContent(pastedBlock(text, undefined, name)).run(); // UX wave U6b-5a: the one maker
   }
 
@@ -1192,7 +1210,7 @@ export class EditorController {
   }
 
   private insertMention(path: string): string | null {
-    if (this.busy) return null;
+    if (this.locked) return null;
     const id = mentionPath(path, this.inputs.cwd);
     this.editor
       ?.chain()
@@ -1261,7 +1279,7 @@ export class EditorController {
   }
 
   private setAttachments(next: Attachment[]): void {
-    if (this.busy) return;
+    if (this.locked) return;
     const editor = this.editor;
     if (editor) editor.view.dispatch(editor.state.tr.setDocAttribute('attachments', markPersisted(next)));
   }
@@ -1273,7 +1291,7 @@ export class EditorController {
   // Whether attachments started at `epoch` may still land: the editor live and not busy, no submission or unmount since,
   // and the asker's `signal` (P3-G: Mark-up discarded meanwhile) not aborted.
   private taking(epoch: number, signal?: AbortSignal): boolean {
-    return this.live && !this.busy && this.attachmentEpoch === epoch && !signal?.aborted;
+    return this.live && !this.locked && this.attachmentEpoch === epoch && !signal?.aborted;
   }
 
   // False when the editor stopped taking attachments meanwhile (a submission, an unmount, the asker's cancel); a refused
@@ -1457,8 +1475,8 @@ export class EditorController {
         at.run(); // P3-G: the caret first, so the text before it can be read
         editor().chain().insertContent(inlineContent(needsLeadingSpace(editor().state, editor().state.selection.from) ? ` ${text}` : text)).run();
       },
-      doc: () => this.sent ?? editor().getJSON(),
-      serialize: () => serializeDraft(this.sent ?? editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }),
+      doc: () => this.aside?.doc ?? editor().getJSON(),
+      serialize: () => serializeDraft(this.aside?.doc ?? editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }),
       clear: () => {
         if (this.busy) return;
         this.supersede();
@@ -1510,8 +1528,8 @@ export class EditorController {
       openWidget: (name, args = '' /* C11: the argument a widget opens with */) => this.openWidget(name, args),
       // R2
       promptBox: () => {
-        const text = serializeDraft(editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }).display;
-        const { doc, selection } = editor().state;
+        const { doc, selection } = this.aside?.state ?? editor().state;
+        const text = serializeDraft(doc.toJSON() as ComposerDoc, { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }).display;
         return { text, cursor: Math.min(text.length, offsetAt(flatten(doc), selection.head)) };
       },
       fill: (text, mode, { cursor, runs } = {}) => {
