@@ -141,6 +141,9 @@ test('RW8: the journey', async () => {
       route.restore();
     };
     const inConversation = (text: string) => main(stage.page).locator('[data-kind="user"]:visible').filter({ hasText: text });
+    /** The rows of it the list has drawn, by their ids: it draws only what is near the screen, so a count could stand still
+     * as an earlier row of the same words leaves. */
+    const rowsOf = async (text: string) => new Set(await inConversation(text).evaluateAll((found) => found.map((el) => el.closest('[data-row-id]')?.getAttribute('data-row-id'))));
 
     try {
       // ---- B's day before A looks -----------------------------------------------------------------------------------
@@ -274,6 +277,8 @@ test('RW8: the journey', async () => {
         // ---- 5. lose the connection, 6. recover the outcome -----------------------------------------------------------
         await step('send, and the link is lost before B’s answer comes', lane, async (s) => {
           const text = 'Start the export again.';
+          const start = stage.words(one, text).slice(0, 60);
+          const drawn = await rowsOf(start); // a terminal session is sent the same words each time
           route.dropReplies();
           const had = await send(s, text);
           await lose(2_000, () => onHost(one, text, 1, had));
@@ -284,7 +289,7 @@ test('RW8: the journey', async () => {
           await stage.atRest(one);
           await sleep(6_000);
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
-          s.is('and once on screen', await inConversation(stage.words(one, text).slice(0, 60)).last().isVisible(), true);
+          s.is('and once on screen', [...await rowsOf(start)].filter((id) => !drawn.has(id)).length, 1);
         });
         // a terminal session shows Stop only once its turn runs: it has no such moment
         if (lane === 'app') await step('Stop in the first frame that offers it, right after Send', lane, async (s) => {
@@ -294,10 +299,14 @@ test('RW8: the journey', async () => {
           await message(stage.page).click();
           await stage.page.keyboard.insertText(text);
           const had = stage.entered(one, text);
-          const pressed = primary(stage.page).evaluate((first) => new Promise<number>((done) => {
+          const pressed = primary(stage.page).evaluate((first) => new Promise<number | null>((done) => {
             const from = performance.now();
+            const w = window as Window & { __rwLetGo?: () => void };
+            let over = false;
+            w.__rwLetGo = () => { over = true; done(null); };
             const region = first.closest('[data-region="main"]')!;
             const look = () => {
+              if (over || performance.now() - from > 30_000) return done(null);
               const button = Array.from(region.querySelectorAll<HTMLElement>('[data-submit-state="stop"]')).find((b) => b.offsetParent !== null && b.innerText.trim() === 'Stop');
               if (button === undefined) return void requestAnimationFrame(look);
               button.click();
@@ -305,9 +314,16 @@ test('RW8: the journey', async () => {
             };
             look();
           }));
-          s.did();
-          await stage.page.keyboard.press('Enter');
-          s.note('pressed after ms', await pressed);
+          pressed.catch(() => undefined); // read below, unless Enter throws first
+          try {
+            s.did();
+            await stage.page.keyboard.press('Enter');
+            const at = await pressed;
+            if (at === null) throw new Error('no Stop was offered in 30 s');
+            s.note('pressed after ms', at);
+          } finally {
+            await stage.page.evaluate(() => (window as Window & { __rwLetGo?: () => void }).__rwLetGo?.()).catch(() => undefined);
+          }
           await expect.poll(() => stage.reached(one, 'stop') - stops, { timeout: 10_000, intervals: [50], message: 'the Stop at B’s engine' }).toBe(1);
           s.note('B stopped after ms', s.since());
           await stage.atRest(one);

@@ -244,11 +244,13 @@ export class TwoMachines {
   }
   /** The pointer off the lists, which hold still under it. */
   async rest(page = this.page): Promise<void> { await page.mouse.move(700, 20); }
-  /** Whether A's window holds a reader of this terminal session, or ever put a tab of it on screen. */
+  /** Whether A's window ever put this session on screen: its layout keeps the last 64 shown. A reader opened without that is
+   * not seen here. */
   async openInA(s: Session): Promise<boolean> {
     const known = await this.page.evaluate(async () => {
       const spaces = await window.maws.invoke('layout.get', { key: 'spaces' });
-      return spaces.ok ? JSON.stringify(spaces.value.value) : '';
+      if (!spaces.ok || spaces.value.value === null) throw new Error('A does not say which sessions it has shown');
+      return JSON.stringify(spaces.value.value);
     });
     return known.includes(s.address);
   }
