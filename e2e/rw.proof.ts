@@ -607,28 +607,45 @@ test('RW8: the journey', async () => {
       }
 
       // ---- 13. the saved copy ----------------------------------------------------------------------------------------------
-      // RW5's saved copy (`rw5-saved`) goes here: with B away, the app started again shows what was last seen, and says so.
-      await step('the app starts with B away', 'both', async (s) => {
-        await open(app);
-        await current(app);
-        await stage.tidy();
-        await stage.endApp('quit');
-        route.cut();
-        s.did();
-        await launch();
-        await sleep(6_000);
-        const said = (await main(stage.page).innerText()).replace(/\s+/g, ' ').slice(0, 300);
-        s.note('the pane says', said);
-        s.note('rows on screen', await main(stage.page).locator('[data-row-id]:visible').count());
-        s.is('nothing on screen pretends to be live', await primary(stage.page).count() === 0 || !(await primary(stage.page).innerText()).startsWith('Stop'), true);
-        const back = Date.now();
-        route.restore();
-        await stage.linkUp();
-        await open(app);
-        await current(app);
-        await expect(main(stage.page).locator('[data-row-id]:visible').first()).toBeVisible();
-        s.note('current after the link’s return, ms', Date.now() - back);
-      });
+      for (const one of both) {
+        await step('the app starts with B away: the copy it kept', one.lane, async (s) => {
+          await open(one);
+          await current(one);
+          await stage.tidy();
+          await toEnd();
+          await expect(main(stage.page).getByText(stage.lastRow(one)).last()).toBeAttached();
+          await sleep(1_000);
+          const scroller = () => main(stage.page).locator('[data-transcript-scroller]:visible').first();
+          const end = () => scroller().evaluate((el) => { const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter((r) => r.innerText.trim() !== ''); const row = rows.at(-1)!; return { words: row.innerText.replace(/\s+/g, ' ').trim().slice(-80), top: Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) }; });
+          const was = await end();
+          await stage.endApp('quit');
+          route.cut();
+          s.did();
+          await launch();
+          const copy = main(stage.page).locator('.transcript-saved:visible');
+          await expect(copy.locator('[data-row-id]').first()).toBeVisible();
+          s.note('the kept conversation on screen after ms', s.since());
+          await expect(main(stage.page).getByText(/as of/).first()).toBeVisible();
+          await sleep(6_000);
+          s.note('the pane says', (await main(stage.page).innerText()).replace(/\s+/g, ' ').slice(0, 300));
+          s.is('the conversation’s last row, as it was left', (await end()).words, was.words);
+          s.is('nothing on screen pretends to be live', await primary(stage.page).count() === 0 || !(await primary(stage.page).innerText()).startsWith('Stop'), true);
+          s.is('a request or a message is claimed to wait', (await card(stage.page).count()) + (await line().count()), 0);
+          const kept = await end();
+          const back = Date.now();
+          route.restore();
+          await stage.linkUp();
+          await expect(copy).toHaveCount(0);
+          s.note('B’s own rows after the link’s return, ms', Date.now() - back);
+          await current(one);
+          s.note('current after the link’s return, ms', Date.now() - back);
+          await sleep(1_500);
+          const now = await end();
+          s.is('the row the person was on', now.words, kept.words);
+          s.is('moved by at most 4 px', Math.abs(now.top - kept.top) <= 4, true);
+          s.is('an age is still said', await main(stage.page).getByText(/^This is the conversation as of/).count(), 0);
+        });
+      }
     } finally {
       await read();
       stage.keepLogs(dir);
