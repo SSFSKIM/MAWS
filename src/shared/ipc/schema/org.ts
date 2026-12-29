@@ -42,6 +42,15 @@ const RegisteringSchema = z.strictObject({
   expires: z.string().nullable(), // at `approval`: the pending entry's end (ISO-8601)
 });
 /**
+ * Why the head isn't being renewed, and when the machines stop taking acts on it (`stops`, its issue plus the backstop).
+ * `sign-in`: this Mac signs the org state and its hub sign-in has ended; `unsent`: a state it signed stays unsent;
+ * `unsigned`: it signs, and three weeks passed with no newer state, whatever held it up; `elsewhere`: the same, on a Mac
+ * that doesn't sign.
+ */
+export const OrgHeadWarningSchema = z.strictObject({ why: z.enum(['sign-in', 'unsent', 'unsigned', 'elsewhere']), stops: z.string() });
+export type OrgHeadWarning = z.infer<typeof OrgHeadWarningSchema>;
+
+/**
  * M3 (Interfaces §K): this device as the org's signer. `root`: the held head's `root.keys` holds this device's step-up
  * key id; `maySign`: a root, signed in, its keys carrying the backup mark, signing.json readable. `fingerprint` and
  * `stepUpKid` are what `deployment admin root add` confirms. `due` and `ageDays` are the weekly successor's quiet line.
@@ -50,7 +59,8 @@ const RegisteringSchema = z.strictObject({
  * to sign) and `withheld` the ones no offer carries (this device's own, the last root); `lines` each revocation and
  * each consequence a signature carries, and `warnings` the checks' warnings on that successor, which the Org section
  * shows before it signs (Touch ID shows one line); `digest` names those words, and `org.revokeSuperseded` carries it. `owing` and `abandoned`: the
- * direct deliveries. `rekey`: new keys offered for an unmarked key file (a removed device reads `session: 'removed'`);
+ * direct deliveries. `warning`: the held head nears the backstop and the weekly re-sign won't renew it by itself
+ * (weekly.ts's `warning`), for the sidebar's line and the notification. `rekey`: new keys offered for an unmarked key file (a removed device reads `session: 'removed'`);
  * `rekeying`: one under way; `oldDevice`: a rekey's old device, still listed in the held head.
  */
 export const OrgSignerStatusSchema = z
@@ -61,6 +71,7 @@ export const OrgSignerStatusSchema = z
     stepUpKid: z.string(),
     due: z.boolean(),
     ageDays: z.number().int().nullable(),
+    warning: OrgHeadWarningSchema.nullable(),
     // M4c: `delegation`, the delegation the slot holds (its unsent marker's, else the one its state adds to the head), so
     // a Delegations row offers Discard only for its own slot
     // M4c's fix wave 2: `held`, the slot's unsent marker stands (held for its create's publish, never sent): the

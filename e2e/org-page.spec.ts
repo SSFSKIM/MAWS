@@ -194,6 +194,7 @@ function seededOrg(local: string, userData: string, now: number): { status: Regi
       stepUpKid: view.roots[0]!.kid,
       due: true,
       ageDays: 6,
+      warning: null,
       pending: null,
       offer: null,
       owing: [{ version: view.version, machines: [studio, farm], tooLarge: [farm] }], // each named by the org state's name, never its ref
