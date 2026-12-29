@@ -7,7 +7,7 @@ import { currentMatch, findBar, findField, pickTranscriptRow } from '../find';
 import { arm, card, create, delivered, hostOf, issue, main, message, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { oneStrip } from '../chat';
 import { activeMainTab, mainTabById } from '../shell';
-import { painted, type Native } from './native';
+import { gone, painted, type Native } from './native';
 import { auditWindow, olderWindow } from './terminal';
 import { goAside, letGo } from './warm';
 
@@ -86,7 +86,7 @@ async function place(page:Page) {
 async function current(page: Page, s: Subject) {
   if (await activeMainTab(page).getAttribute('data-tab-id') !== 'session:'+s.address) throw new Error('wrong selected session');
   await painted(main(page).locator(`[data-composer="${s.address}"]:visible`));
-  await main(page).locator('[data-link-phase]:visible').waitFor({ state: 'hidden' });
+  await gone(main(page).locator('[data-link-phase]:visible').first());
   await painted(message(page));
   if (!await message(page).isEditable() || await card(page).isVisible() || (await primary(page).getAttribute('data-submit-state')) !== 'send') {
     throw new Error('view is not controllable');

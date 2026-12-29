@@ -52,7 +52,13 @@ export interface Native {
 
 // A resolved action or DOM insertion can precede presentation. Require the same
 // element at the same visible position across two compositor opportunities.
+// Both look about every frame. Playwright's own waits don't: after some 300 ms `waitFor` looks every 500 ms (an `expect`
+// every 500, then 1000), and a time measured across one is late by up to that.
+const looks = {intervals:[0,16,32],timeout:60_000};
 export async function painted(locator:Locator) {
-  await locator.waitFor({ state:'visible', timeout:60_000 });
-  await expect.poll(() => locator.evaluate(frameProof), {intervals:[0,16,32], timeout:60_000}).toBe(true);
+  await expect.poll(async () => await locator.isVisible() &&
+    await locator.evaluate(frameProof,undefined,{timeout:1000}).catch(()=>false), {...looks,message:String(locator)+' is drawn'}).toBe(true);
+}
+export async function gone(locator:Locator) {
+  await expect.poll(async () => !await locator.isVisible(), {...looks,message:String(locator)+' is gone'}).toBe(true);
 }

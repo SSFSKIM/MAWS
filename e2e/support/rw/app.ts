@@ -6,7 +6,7 @@ import { diagnoseStale, heldEntry, observeResolution, record, recovery, resumedL
 import { approve, arm, card, commandGate, create, delivered, executor, hostOf, issue, main, message, notices, primary, row, state, synchronized, tape, until, type Subject } from './app-session';
 import { expireQueue } from '../../../test/support/rw/app-host';
 import { armWake, select, stream, viewIndex, views, wakeCoverage } from './app-view';
-import { CapabilityMissing, painted, type Native } from './native';
+import { CapabilityMissing, gone, painted, type Native } from './native';
 import { showView } from '../sidebar';
 
 export { prepareApp } from './app-host';
@@ -233,7 +233,7 @@ async function supervise(n: Native, s: Subject, kind: string) {
       o.start();
       await n.host.request('session.answer', { appSessionId:s.id, requestId:'rw-permission-' + n.ordinal, answer:{kind:'permission', decision:'allow', scope:'once'} });
     }
-    await notice.waitFor({state:'hidden'});
+    await gone(notice);
     await painted(page.locator('[data-region="sidebar"]'));
     if (await notice.count() || await approve(page).isVisible()) o.violate('prompt');
     complete(n, 'removed');
