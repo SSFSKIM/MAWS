@@ -122,12 +122,12 @@ Capability `rl2.folder-terminals`, under the machine's `shell` right. A machine 
 | `pty.handOver` `{ chat, appSessionId }` | They are the session's from now on, as they run, one still starting too. It can be asked again |
 | `pty.endBefore` `{ chat, keep }` | The chat was discarded: its terminals end, one still starting too, but for the tabs of `keep` (by label) |
 
-`chat` is the app's word for its unstarted chat, which the host only compares. The checked folder decides where a terminal starts and nothing after that: a running terminal is held under the `shell` right alone, as a session's is, and its stream ends when that right does. A chat's terminals are in no session's list (`pty.list`, `pty.listFor`) and reach no roster; `pty.all`, main's alone, has them for a quit and the output credit.
+`chat` is the app's word for its unstarted chat, which the host only compares. The checked folder decides where a terminal starts and nothing after that: a running terminal is held under the `shell` right alone, as a session's is, and its stream ends when that right does. How a shell ended can be read for 10 minutes after the last one there did, though no app runs on the machine. A chat's terminals are in no session's list (`pty.list`, `pty.listFor`) and reach no roster; `pty.all`, main's alone, has them for a quit and the output credit.
 
 In the app one module speaks for the chat, [`terminal/before-chat.ts`](../../src/renderer/src/terminal/before-chat.ts):
 
 - `runningIn(chat)`: what its discard would end, and the machines that can't be asked now.
-- `hasTerminalsThere(chat)`: whether it has a terminal on another machine at all. A chat that does is not empty.
+- `hasTerminalsThere(chat)`: whether it has a terminal on another machine at all. A chat that does is not empty. With `tabsThere` and `runningIn` this is what Discard and the rules for an empty chat ask (`registerPlaceWork`, `sessions/place-work.ts`).
 - `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)); so it is with a tab closed while its machine is away, which is first asked about. The end is of the shell that ran then: a tab opened again waits for it.
 - `handOver(chat, session)`: gives them to the session. The start calls it.
 
