@@ -24,7 +24,7 @@
 // host's own call) and on another machine there is no tell, and the drill-in relays through the parent.
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { AgentId, AppSessionId, EventId, TaskId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, EventId, MessageUuid, TaskId } from '@shared/graph/ids';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
@@ -45,7 +45,6 @@ import { hostHasThisWire } from '@shared/sessions/host-wire';
 import { HOST_UPDATING } from '../../composer/queue/host-wire';
 import { neutraliseGrant } from '@shared/engine/grant'; // UX wave U1c
 import { tellPresent } from '@shared/maws/tell'; // the direct tell
-import { useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { UNBOUND_ANSWER, type Capability, type ControlKey, type ControlResult, type SessionControls } from './types';
 
@@ -169,16 +168,15 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   // nor a later turn. No status held (a new page, a departed machine's), or none ready, binds nothing, and the Stop is
   // refused here: an unbound Stop would reach whatever launch and turn run when it lands. One pressed with no turn open
   // (a message written, its turn not started) names the launch alone: this Mac's engine host interrupts what was written.
-  // RW8: to another machine it names that message, the last of them, and main stops the turn that opens for it.
-  const presentedNow = (): PresentedStop | null => {
+  // RW8: to another machine it names that message, where it was shown for one, and main stops the turn that opens for it.
+  const presentedNow = (awaited: MessageUuid | null): PresentedStop | null => {
     const status = now().status;
     if (status?.process !== 'ready') return null;
-    if (status.turn != null || !remote) return { launchId: status.launchId, turnId: status.turn?.id ?? null };
-    const message = useQueueStore.getState().bySession.get(appSessionId)?.entries.findLast((e) => e.state !== 'queued' && e.messageUuid !== null)?.messageUuid;
-    return { launchId: status.launchId, turnId: null, ...(message != null && { message }) };
+    const turnId = status.turn?.id ?? null;
+    return { launchId: status.launchId, turnId, ...(remote && turnId === null && awaited !== null && { message: awaited }) };
   };
-  const interrupt = async (args: Parameters<SessionControls['interrupt']>[0], checking?: (words: string) => void): ReturnType<SessionControls['interrupt']> => {
-    const presented = presentedNow();
+  const interrupt = async (args: Parameters<SessionControls['interrupt']>[0], checking?: (words: string) => void, awaited: MessageUuid | null = null): ReturnType<SessionControls['interrupt']> => {
+    const presented = presentedNow(awaited);
     // a remote Stop's refusal is the whole sentence, as main's are; this Mac's takes its "Not stopped: " where it is shown
     const refuse = (reason: string, refusal: string) => ({ ok: false as const, error: ipcError('internal', remote ? failureWords('session.interrupt', reason) : reason, { refusal }) });
     if (presented === null) return refuse('this window hasn’t shown that session’s turn yet; try again once it shows', 'not-presented');

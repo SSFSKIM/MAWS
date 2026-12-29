@@ -8,7 +8,7 @@
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { EventId } from '@shared/graph/ids';
+import type { EventId, MessageUuid } from '@shared/graph/ids';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { ControlResult } from '@shared/ipc/schema/lane-a';
 import type { ControlKey } from '@shared/ipc/schema/remote';
@@ -33,7 +33,8 @@ export interface SessionControls {
   answerCapability(item: AttentionItem, answer: RequestAnswer): Capability; // per option on a card
   send(content: SendContent, options: HumanPromptOptions): Promise<HumanPromptResult>;
   // Stop holds the engine's queue, Esc doesn't. RW6: `checking` hears main's words when the end isn't known in its bound (lane B on another machine)
-  interrupt(args: Args<'session.interrupt'>, checking?: (words: string) => void): Promise<CommandResult<'session.interrupt'>>;
+  // RW8: `awaited`, the message on its way this Stop was shown for, no turn being open (composer/submit/submit-state.ts)
+  interrupt(args: Args<'session.interrupt'>, checking?: (words: string) => void, awaited?: MessageUuid | null): Promise<CommandResult<'session.interrupt'>>;
   // RW1, RW6: `presentedEventId`, the event of the request as the person was shown it (null: none shown). Every port holds
   // the answer to it and, without one, refuses (`UNBOUND_ANSWER`), sending nothing
   answer(item: AttentionItem, answer: RequestAnswer, presentedEventId?: EventId | null): Promise<CommandResult<'session.answer'>>;

@@ -15,7 +15,7 @@ import { resetRemoteLaneBStore } from '../../lane-b/remote-session';
 import { ALL_OPEN, remoteSessionState } from '../../lane-b/test-support/remote-session';
 import { ARCHIVED, ENDED } from '../../composer/submit/submit-state';
 import { resetComposerStore } from '../../stores/composer';
-import { EMPTY_QUEUE, resetQueueStore, useQueueStore, type SessionQueue } from '../../stores/queue';
+import { resetQueueStore } from '../../stores/queue';
 import { useHosts } from '../../stores/hosts';
 import { useSessions } from '../../stores/sessions';
 import { hostStatus, supervisorStatus } from '../../test-support/host-status';
@@ -218,13 +218,11 @@ describe('lane B on another machine', () => {
   it('names the message on its way that a Stop was pressed on, while its turn has not opened (RW8)', async () => {
     useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { engineState: 'idle' }) }, OTHER_MACHINE);
     const { launchId } = useSessions.getState().engine.get(REMOTE)!;
-    const entry = (queueId: string, state: 'queued' | 'submitting', messageUuid: string | null) => ({ queueId, content: 'x', createdAt: '2026-12-29T00:00:00.000Z', state, messageUuid });
-    const entries = [entry('q1', 'submitting', UUID), entry('q2', 'queued', null)] as unknown as SessionQueue['entries'];
-    useQueueStore.setState({ bySession: new Map([[REMOTE, { ...EMPTY_QUEUE, entries, loaded: true }]]) });
     const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
-    await laneBControls(record(REMOTE), remoteInputs(fake.client)).interrupt({ cancelEngineQueued: false });
-    expect(fake.invoked('session.interrupt')).toEqual([{ appSessionId: REMOTE, cancelEngineQueued: false, presented: { launchId, turnId: null, message: UUID } }]);
-    resetQueueStore();
+    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
+    await port.interrupt({ cancelEngineQueued: false }, undefined, UUID);
+    await port.interrupt({ cancelEngineQueued: false }); // shown for something else: it names none
+    expect(fake.invoked('session.interrupt').map((i) => (i as { presented: unknown }).presented)).toEqual([{ launchId, turnId: null, message: UUID }, { launchId, turnId: null }]);
   });
 
   // RW6 (turn-bound Stop): a Stop this page cannot bind (no status held for the session, or one not ready:

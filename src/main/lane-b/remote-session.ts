@@ -530,24 +530,29 @@ export class RemoteSession {
   }
 
   /**
-   * RW8: the turn that opens for `message` in `launchId`, once the stream shows one; null at `deadline` (epoch ms), at
-   * `stop`, or as soon as another launch is there. A turn that doesn't name the message is not it.
+   * RW8: the turn that `message` opened in `launchId`, once the stream shows it; null at `deadline` (epoch ms), at `stop`,
+   * or as soon as another launch is there or this one ended. A turn names first what opened it: one the message joined
+   * is another's, and so is one the engine opened itself.
    */
   turnOfMessage(launchId: string, message: string, deadline: number, now: () => number): Promise<string | null> {
     const found = (): string | null => {
-      const turn = this.state.status?.turn as { userMessageUuids?: unknown } | null | undefined;
-      return Array.isArray(turn?.userMessageUuids) && turn.userMessageUuids.includes(message) ? this.turnId() : null;
+      const turn = this.state.status?.turn as { origin?: unknown; userMessageUuids?: unknown } | null | undefined;
+      return turn?.origin === 'human' && Array.isArray(turn.userMessageUuids) && turn.userMessageUuids[0] === message ? this.turnId() : null;
     };
     return new Promise((resolve) => {
-      const look = () => {
-        const here = this.#running && this.context()?.launchId === launchId;
-        const turn = here ? found() : null;
-        if (here && turn === null && now() < deadline) return;
+      const settle = (turn: string | null) => {
         clearTimeout(timer);
         this.#waiters.delete(look);
         resolve(turn);
       };
-      const timer = setTimeout(look, Math.max(0, deadline - now()));
+      const look = () => {
+        // the engine host attaching to the launch again reads `starting` or `initializing` for a moment
+        const here = this.#running && this.state.status?.launchId === launchId && (this.context() !== null || this.launching());
+        if (!here || now() >= deadline) return settle(null); // a busy process's overdue timer lets no late turn in
+        const turn = this.context() === null ? null : found();
+        if (turn !== null) settle(turn);
+      };
+      const timer = setTimeout(() => settle(null), Math.max(0, deadline - now()));
       this.#waiters.add(look);
       look();
     });

@@ -449,6 +449,37 @@ describe('a Stop bound to what the window showed', () => {
       expect(l.link.acts).toEqual([]);
     });
 
+    it('stops no turn that opened for another and that the message joined, nor one the engine opened itself', async () => {
+      const l = await pressed();
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, '22222222-2222-4222-8222-222222222222'));
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, '22222222-2222-4222-8222-222222222222', M));
+      const own = opened(6, M);
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...own.status, turn: { ...own.status.turn, origin: 'engine' } } });
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await l.stopping).toEqual(NO_TURN);
+      expect(l.link.acts).toEqual([]);
+    });
+
+    it('waits on while the machine attaches to that launch again, and never past its two seconds', async () => {
+      const attaching = { status: { ...statusOf(APP, 'L1'), process: 'initializing' as const } };
+      const l = await pressed();
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, attaching);
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
+      expect(await l.stopping).toMatchObject({ ok: true });
+      const late = await pressed();
+      late.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, attaching);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await late.stopping).toEqual(NO_TURN);
+    });
+
+    it('lets in no turn first seen past its two seconds, though its own timer is late', async () => {
+      const l = await pressed();
+      vi.setSystemTime(Date.now() + 5_000); // the process was held up: the clock is on, no timer has run
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
+      expect(await l.stopping).toEqual(NO_TURN);
+      expect(l.link.acts).toEqual([]);
+    });
+
     it('ends with the link it was pressed on, and stops nothing on the next one', async () => {
       const l = await pressed();
       l.link.lose();

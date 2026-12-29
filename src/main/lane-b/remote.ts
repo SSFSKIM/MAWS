@@ -1055,10 +1055,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (context === null) return presented === undefined ? failure('internal', failureWords('session.interrupt', `the session isn’t running on ${link.name}`), { refusal: 'not-live' }) : staleStop(link);
     if (presented === undefined) return context; // the unbound Stop, as before
     if (presented.launchId !== context.launchId) return staleStop(link);
-    if (presented.turnId === null) return failure('internal', failureWords('session.interrupt', `no turn had started on ${link.name} when you pressed Stop`), { refusal: 'no-turn' });
+    if (presented.turnId === null) return noTurnYet(link);
     if (presented.turnId !== lane.session.turnId()) return staleStop(link);
     if (link.peerCapabilities() !== null && !peerLists(link, TURN_BOUND_STOP_CAPABILITY)) return refusalResult('session.interrupt', link.name, 'not-offered');
     return context;
+  }
+
+  function noTurnYet(link: RemoteLink): CommandResult<CommandName> {
+    return failure('internal', failureWords('session.interrupt', `no turn had started on ${link.name} when you pressed Stop`), { refusal: 'no-turn' });
   }
 
   function requestChanged(link: RemoteLink): CommandResult<CommandName> {
@@ -1087,7 +1091,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       // RW8: Stop pressed on a message on its way means the turn that opens for it, and no other. What it waits here is
       // within the press's own channel (`onThisChannel`), and the context below is judged after it
       const { launchId, message } = shown;
-      presented = { launchId, turnId: shown.turnId ?? (await lane.session.turnOfMessage(launchId, message, Math.min(deadline, now() + TURN_OPENS_MS), now)) as PresentedStop['turnId'] };
+      const turnId = shown.turnId ?? (await lane.session.turnOfMessage(launchId, message, Math.min(deadline, now() + TURN_OPENS_MS), now));
+      if (turnId === null) return lane.session.state.status?.launchId === launchId ? noTurnYet(link) : staleStop(link); // its two seconds are all it waits
+      presented = { launchId, turnId: turnId as PresentedStop['turnId'] };
     }
     const fields: Fields = name === 'session.interrupt' && presented !== undefined ? { ...unbound, presented } : unbound;
     let context = lane.session.context();
