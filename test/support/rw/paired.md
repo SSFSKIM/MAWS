@@ -1,5 +1,10 @@
 # RW1 · paired operator run
 
+**Nothing starts this runner now.** Its slot command and its restage command went with the baseline they were written for;
+`runPaired` and `runPairedRpc` ([e2e/support/rw/paired.ts](../../../e2e/support/rw/paired.ts)), the target's helper
+([paired-target.ts](paired-target.ts)) and the restaging ([staging.ts](staging.ts)) are kept for a check that needs a Linux
+host or enrolled machines. That check brings its own command.
+
 This is a test harness for **already authorized, isolated staging devices**.
 It never signs in, enrolls, repairs or drops a machine, or changes a grant.
 Its one write to a staged profile is a fresh copy for each slot ([below](#a-fresh-profile-for-every-slot)).
@@ -186,15 +191,9 @@ name staging's. This harness neither creates nor removes the hub.
 
 A slot uses up its profile, and preflight refuses a used one. Enroll once, take
 one private master snapshot per actor, and copy a new scratch root from it
-before every slot:
-
-```sh
-# Once per actor, from its pinned harness checkout, after enrollment and with nothing running over the profile.
-node --experimental-strip-types test/support/rw/restage.ts snapshot client /rig/private/client.json       # Mac client
-node --experimental-strip-types test/support/rw/restage.ts snapshot target "$HOME/.rw-paired/target.json" # target
-# Before every slot, on the client. It restages both actors.
-node --experimental-strip-types test/support/rw/restage.ts restage /rig/private/client.json
-```
+before every slot. `snapshot` runs once per actor, from its pinned harness
+checkout, after enrollment and with nothing running over the profile.
+`restageBoth` runs on the client before every slot and restages both actors.
 
 `snapshot` copies only the enrollment files out of the manifest's current root
 into `master-<role>/` beside the manifest, with a digest of every name, mode,
@@ -203,7 +202,7 @@ it as a scratch root. `restage` checks that digest, copies the master into a new
 `/tmp/rw-…` root, writes the binding, runs preflight's own profile checks on the
 copy, then writes `pair.generation` and `roots.scratch` in the manifest. The
 target does the same in its fixed helper, over the runner's SSH channel; the
-command takes no path or program for it. Nothing changes on the client unless
+client sends no path or program for it. Nothing changes on the client unless
 the target agreed, and a run that stopped between the two is put right by the
 next. The output is counts and fixed reasons, never an account, host or key.
 
@@ -211,7 +210,7 @@ The old root is removed when this tool made it and its slot has ended: no proces
 names it, and the runner whose pid it holds is gone. A slot still tearing down is
 given 45 s. An enrolled or hand-staged root is left for you to remove.
 
-`restage` stops, exit 1, rather than take an actor back:
+`restage` stops rather than take an actor back:
 
 * **The org state moved** (or a grant, key or enrollment changed, or the profile
   was signed out) since the snapshot. It reads this offline, from the profile the
@@ -225,7 +224,7 @@ given 45 s. An enrolled or hand-staged root is left for you to remove.
 The first two are put right in the roots the manifests name now, never in the master. For an
 ended sign-in, sign in again with the app over each client profile (`p/` and any
 `control/` and `responder/`), quit it, and take the client's snapshot again with
-`replace` at the end. For a moved org state every profile must first hold the new
+`replace`. For a moved org state every profile must first hold the new
 one: a slot that failed at boot moved only the target, so open the app over each
 client profile until it has synced, and quit it. Then take both snapshots again
 with `replace`, which also writes the new `pair.head`.
@@ -246,7 +245,7 @@ them during setup. A withdrawal is written before it is sent, so a withdrawn one
 goes on for three slots, whose daemons send it again. If the target's last root is
 gone (a restart clears `/tmp`), `restage` refuses, since that list went with it:
 clear that machine's leftover sessions from the hub, then run it once more with
-`lost` after the manifest.
+`lost`.
 
 A peer-RPC pair (`initiator`) also needs a one-use seat key, so `restage` refuses it.
 
@@ -270,9 +269,8 @@ node --experimental-strip-types --input-type=module -e '
 ## Peer RPC staging
 
 For `peer/spawn`, `peer/retire`, `peer/stop`, `peer/busy-stop` and
-`peer/busy-query`, use the native slot command below with the selected
-relay key, e.g. `RW_KEY=peer/busy-query:linux/relay/quick`. Use a producer
-with the [X2 RPC extension](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interfaces.md)
+`peer/busy-query`, on a relay route (e.g. `peer/busy-query:linux/relay/quick`),
+use a producer with the [X2 RPC extension](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-interfaces.md)
 and a plain product build with the private meter. No prior build. The
 registered Mac profile supplies the 20-session, 10-tab background. It must
 see the actual source and target connected and the distinct `pair.silent`
@@ -304,61 +302,21 @@ at the initiating daemon. The initiating peer returns the timed receipt;
 the destination audits the claim independently. Keep a failed receipt
 even if the audit proves that execution succeeded.
 
-## Collect one private native slot
-
-From the Mac harness checkout in an approved measurement window (output
-directory absolute, private and pre-created). Prepare the collection's
-[rig and build declarations](rig-attestation.ts) alongside `header.json`
-beforehand. Obtain hardware fields from the same pinned checkout on each
-actor with `hardware(outputDigest(productRoot))` (exports of `paired.ts`).
-Declare the prior build digest and `oldMaws` when supplied.
+## One slot
 
 After setup, the Mac and all participating actors sample quiet together.
 Each needs two consecutive one-minute loads under 5 at least 30 s apart.
 Each actor arms on its own clock before the Mac's measurement window opens;
 the final paint freezes the Mac window before the finish requests go out.
-The same private control pipes return the target and, for peer actions, initiator
-readings for `<shard>.meta.target`. No manual verdicts or clock subtraction.
-Keep this file private: it includes admission and interval samples, the
-terminal reading, Rule B result and swap-out delta. Missing evidence, a
-void window or any swap-out invalidates the slot.
+The same private control pipes return the target's and, for peer actions, the initiator's
+readings. No manual verdicts or clock subtraction. Missing evidence, a void window
+or any swap-out invalidates the slot.
 
-```sh
-RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
-RW_KEY='A/cold-small:linux/direct/quick' \
-RW_COLLECTION=0123456789abcdef0123456789abcdef RW_ORDINAL=0 \
-RW_OUTPUT=/rig/private/evidence \
-pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
-```
+`runPaired` takes `RW_MODE=paired` and the client manifest in `RW_PAIRED_MANIFEST`. `short-drop` needs the `control/`
+profile; `cold-long`, `switch`, `send` and `stop` need only `p/`.
 
-For the [small baseline](README.md#the-small-baseline) the slots come from
-`collect.ts small-schedule` and the header names `rw-small.1` and its hub. A slot
-that exits nonzero is recorded as void, or missing if it was refused before its
-claim, and the run goes on. A refused `restage` stops the run. After fixing its
-reason start the same commands again: given the evidence directory, the plan holds
-only the slots not claimed yet.
-
-```sh
-set -e
-node --experimental-strip-types test/support/rw/collect.ts small-schedule /rig/private/evidence >/rig/private/plan.jsonl
-while IFS= read -r slot <&3; do
-  node --experimental-strip-types test/support/rw/restage.ts restage /rig/private/client.json </dev/null
-  RW_KEY="$(jq -r .key <<<"$slot")" RW_ORDINAL="$(jq -r .ordinal <<<"$slot")" \
-  RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
-  RW_COLLECTION=0123456789abcdef0123456789abcdef RW_OUTPUT=/rig/private/evidence \
-  pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot' || true
-done 3</rig/private/plan.jsonl
-node --experimental-strip-types test/support/rw/collect.ts small-report /rig/private/evidence
-```
-
-`short-drop` needs the `control/` profile; the other four journeys need only `p/`.
-The first round of 20 is the pilot: each sidecar's `phases` gives that slot's
-setup, measurement, audit and teardown time.
-
-Pilot a fresh `A/lost-reply:linux/relay/quick` separately. Use the actual
-catalog OS and path for each slot. Keep the collection constant across its
-schedule, never reuse a failed ordinal. Restage before the next
-slot; the operator owns the enrollment and its masters. The fixture
+Use the actual catalog OS and path for each slot, and restage before the
+next; the operator owns the enrollment and its masters. The fixture
 closes its apps, pressure origin, producer and owned daemon/hosts and removes
 its run directories. On disconnect the SSH helper also stops on EOF or its
 15-minute lifetime (25 minutes for RPC, including post-timeout audit). Treat teardown failure as an invalid run; inspect only

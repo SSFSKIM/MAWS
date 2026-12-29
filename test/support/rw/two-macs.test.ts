@@ -10,7 +10,7 @@ import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
 import { ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
-import { runSlots } from './small-run';
+import { runSlots } from './run-slots';
 import { endOf, exitAfter } from './two-macs-run';
 
 const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick', cold = 'A/cold-long:macos/relay/quick';
