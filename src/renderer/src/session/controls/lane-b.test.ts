@@ -215,6 +215,16 @@ describe('lane B on another machine', () => {
     ]);
   });
 
+  it('names the message on its way that a Stop was pressed on, while its turn has not opened (RW8)', async () => {
+    useSessions.getState().applyStatus({ appSessionId: REMOTE, status: status(REMOTE, { engineState: 'idle' }) }, OTHER_MACHINE);
+    const { launchId } = useSessions.getState().engine.get(REMOTE)!;
+    const fake = fakeClient({ 'session.interrupt': { stillQueued: [], cancelled: [] } });
+    const port = laneBControls(record(REMOTE), remoteInputs(fake.client));
+    await port.interrupt({ cancelEngineQueued: false }, undefined, UUID);
+    await port.interrupt({ cancelEngineQueued: false }); // shown for something else: it names none
+    expect(fake.invoked('session.interrupt').map((i) => (i as { presented: unknown }).presented)).toEqual([{ launchId, turnId: null, message: UUID }, { launchId, turnId: null }]);
+  });
+
   // RW6 (turn-bound Stop): a Stop this page cannot bind (no status held for the session, or one not ready:
   // a new page, a link down, a launch starting) is refused here and never invoked, so main never sends it unbound
   it('refuses a Stop whose turn this page has not shown, invoking nothing', async () => {
