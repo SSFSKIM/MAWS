@@ -677,17 +677,19 @@ describe('files service write', () => {
       expect(kept()).toEqual([]);
     });
 
-    it('puts the old bytes back when the write fails in the middle', async () => {
+    it.each([false, true])('puts the old bytes back when the write fails in the middle, as the file is next read when it can’t at once (%s)', async (stuck) => {
       const write = fs.writeSync.bind(fs) as (fd: number, buffer: Buffer, offset: number, length: number, position: number) => number;
       let calls = 0;
       vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buffer: Buffer, offset: number, length: number, position: number) => {
         calls += 1;
         if (calls === 1) return write(fd, buffer, offset, 3, position);
-        if (calls === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+        if (calls === 2 || (calls === 3 && stuck)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
         return write(fd, buffer, offset, length, position);
       }) as never);
-      await expect(save('a much longer text than the one before\n')).rejects.toThrow('ENOSPC');
-      expect(readFileSync(file(), 'utf8')).toBe(ORIGINAL);
+      const files = service({ journal });
+      await expect(files.write({ appSessionId: A, path: file(), content: 'a much longer text than the one before\n', expectedHash: sha(ORIGINAL) })).rejects.toThrow('ENOSPC');
+      if (stuck) expect(readFileSync(file(), 'utf8')).not.toBe(ORIGINAL);
+      expect((await files.read({ appSessionId: A, path: file() })).content).toBe(ORIGINAL);
       expect(kept()).toEqual([]);
     });
 

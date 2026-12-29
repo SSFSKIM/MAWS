@@ -1,10 +1,11 @@
 // What a cut-off save leaves, and what a start makes of it (./in-place.ts; RW9 F3).
+import { createHash } from 'node:crypto';
 import fs, { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createInPlace, tornFrom } from './in-place';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createInPlace, tornFrom, type Ending } from './in-place';
 
 let home: string;
 let dir: string;
@@ -14,7 +15,7 @@ beforeEach(() => {
   home = fs.realpathSync.native(mkdtempSync(join(tmpdir(), 'in-place-')));
   dir = join(home, 'maws', 'saves');
   file = join(home, 'a.txt');
-  lines.length = 0;
+  [lines.length, endings.length] = [0, 0];
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -27,13 +28,15 @@ async function cut(was: Buffer, now: Buffer, left: Buffer): Promise<void> {
   const down = new Promise<void>((done) => (written = done));
   const place = createInPlace({ dir, at: () => (written(), never) });
   const handle = await open(file, 'r+');
-  void place.write({ handle, stat: await handle.stat({ bigint: true }), real: file }, was, now, () => Promise.resolve(true));
+  void place.write({ handle, stat: await handle.stat({ bigint: true }), real: file }, was, now, () => Promise.resolve(true), 'op-1');
   await down;
   await handle.close();
   fs.writeSync(fs.openSync(file, 'r+'), left, 0, left.length, 0);
   truncateSync(file, left.length);
 }
-const start = () => createInPlace({ dir, log: (line) => lines.push(line) }).recovered();
+const endings: Ending[] = [];
+const start = () => createInPlace({ dir, log: (line) => lines.push(line), ended: (ending) => endings.push(ending) }).ready(file);
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const kept = () => readdirSync(dir);
 
 describe('a start after a save was cut off', () => {
@@ -50,6 +53,7 @@ describe('a start after a save was cut off', () => {
     expect(statSync(file).ino).toBe(ino);
     expect(kept()).toEqual([]);
     expect(lines).toEqual(['a save cut off earlier was finished']);
+    expect(endings).toEqual([{ op: 'op-1', saved: true, hash: sha(now) }]);
   });
 
   it('does nothing where it hadn’t begun, or had ended', async () => {
@@ -60,27 +64,59 @@ describe('a start after a save was cut off', () => {
       expect(kept()).toEqual([]);
     }
     expect(lines).toEqual([]);
+    expect(endings).toEqual([{ op: 'op-1', saved: false, hash: sha(was) }, { op: 'op-1', saved: true, hash: sha(text('n', 9000)) }]);
   });
 
-  it('leaves a file another program has written since, keeps what it wrote down for a week, and names no path in the log', async () => {
+  it('goes back, and says so, where the save had been told as failed', async () => {
+    await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
+    renameSync(join(dir, kept()[0]!), join(dir, kept()[0]!.replace('.save', '.back')));
+    await start();
+    expect(readFileSync(file)).toEqual(was);
+    expect(endings).toEqual([{ op: 'op-1', saved: false, hash: sha(was) }]);
+  });
+
+  it('leaves a file another program has written since, keeps nothing of it, says nothing of the save, and names no path in the log', async () => {
     const left = Buffer.concat([text('n', 4096), text('o', 904), Buffer.from('someone’s line\n')]);
     await cut(was, text('n', 9000), left);
     await start();
     expect(readFileSync(file)).toEqual(left);
-    expect(kept()).toHaveLength(1);
+    expect(kept()).toEqual([]);
+    expect(endings).toEqual([]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain('a.txt');
+  });
+
+  it('leaves a file someone wrote later, though the cut write could have left the very same', async () => {
+    await cut(Buffer.from('x=1\n'), Buffer.from('x=2\ny=3\n'), Buffer.from('x=2\n'));
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(file, later, later);
+    await start();
+    expect(readFileSync(file, 'utf8')).toBe('x=2\n');
+    expect([kept(), endings]).toEqual([[], []]);
+  });
+
+  it('waits a week for a file whose disk is away, and mends it as it is next asked for', async () => {
+    await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
+    renameSync(file, `${file}.away`);
+    const place = createInPlace({ dir });
+    await place.ready(file);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(kept()).toHaveLength(1);
+    renameSync(`${file}.away`, file);
+    await place.ready(file);
+    expect(readFileSync(file)).toEqual(text('n', 9000));
+    expect(kept()).toEqual([]);
+    place.dispose();
+
+    await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
+    renameSync(file, `${file}.away`);
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     utimesSync(join(dir, kept()[0]!), old, old);
     await start();
-    expect(kept()).toEqual([]);
+    await vi.waitFor(() => expect(kept()).toEqual([]));
   });
 
-  it('leaves another file at the path, and makes none', async () => {
-    await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
-    renameSync(file, `${file}.away`);
-    await start();
-    expect(fs.existsSync(file)).toBe(false);
+  it('leaves another file at the path', async () => {
     await cut(was, text('n', 9000), Buffer.concat([text('n', 4096), text('o', 904)]));
     const torn = readFileSync(file);
     renameSync(file, `${file}.away2`);
@@ -103,7 +139,8 @@ describe('a start after a save was cut off', () => {
 it('tells the blocks of a cut write from anything else', () => {
   const [was, now] = [text('o', 1000), text('n', 1000)];
   expect(tornFrom(Buffer.concat([text('o', 512), text('n', 488)]), was, now)).toBe(true);
-  expect(tornFrom(Buffer.concat([text('o', 500), text('n', 500)]), was, now)).toBe(false); // no page ends there
+  expect(tornFrom(Buffer.concat([text('o', 500), text('n', 500)]), was, now)).toBe(false); // no page begins there
+  expect(tornFrom(Buffer.concat([text('n', 700), text('o', 300)]), was, now)).toBe(true); // it stopped there
   expect(tornFrom(text('n', 999), was, now)).toBe(false);
   expect(tornFrom(text('n', 1001), was, now)).toBe(false);
 });

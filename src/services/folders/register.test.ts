@@ -236,6 +236,29 @@ describe('a watch', () => {
     expect(files.watching()).toEqual([]);
   });
 
+  it('tells nothing of a directory that is in another folder now, a session’s watch on it going on', async () => {
+    const { binding, id } = await open(site);
+    const src = join(site, 'src');
+    await ask('folder.watch', { binding, path: src });
+    await files.watch('A' as AppSessionId, src, 'window:1');
+    swap();
+    rmSync(src, { recursive: true });
+    renameSync(join(`${site}.was`, 'src'), src); // the same directory, at the same path, in the folder that replaced it
+    writeFileSync(join(src, 'b.txt'), 'b');
+    await vi.waitFor(() => expect(changes).toContainEqual({ id, path: src, kind: 'invalidated' }), { timeout: 6000 });
+    expect(changes.filter((change) => change.kind !== 'invalidated')).toEqual([]);
+    expect(files.watching()).toEqual([src]);
+  });
+
+  it('tells nothing once the folder’s files are given no more', async () => {
+    const { binding, id } = await open(site);
+    await ask('folder.watch', { binding, path: site });
+    own.push(site);
+    writeFileSync(join(site, 'b.txt'), 'b');
+    await vi.waitFor(() => expect(changes).toEqual([{ id, path: site, kind: 'invalidated' }]), { timeout: 6000 });
+    expect(files.watching()).toEqual([]);
+  });
+
   it('is given back though the folder is gone', async () => {
     const client = channel();
     const { binding } = await open(site);

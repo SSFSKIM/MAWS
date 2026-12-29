@@ -22,6 +22,8 @@ import { join } from 'node:path';
 const NAME = /^[0-9a-f-]{36}\.(save|back)$/;
 /** Pages are written whole, so what a cut write left is, block by block, the old bytes or the new ones. */
 const BLOCK = 512;
+/** A cut write's file was last changed as it was written, right after its entry: by more than this, someone else wrote it. */
+const WRITTEN_WITHIN_MS = 5_000;
 /** An entry whose file can't be looked at (its disk is away) is kept so long, and no longer: it holds a file's bytes. */
 const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** `open` without a link at the end or a file made. */
@@ -63,8 +65,9 @@ function put(fd: number, bytes: Buffer, over: number): void {
 }
 
 /**
- * Whether `found` is what a write of `now` over `was` can leave: each block as it was, or as it was to be. Past the old
- * end nothing was, which reads as zeros; past the new end the old bytes stand until the length is set.
+ * Whether `found` is what a write of `now` over `was` can leave: each block as it was, or as it was to be, or the one in
+ * which it stopped, new up to there. Past the old end nothing was, which reads as zeros; past the new end the old bytes
+ * stand until the length is set.
  */
 export function tornFrom(found: Buffer, was: Buffer, now: Buffer): boolean {
   if (found.length < Math.min(was.length, now.length) || found.length > Math.max(was.length, now.length)) return false;
@@ -73,8 +76,11 @@ export function tornFrom(found: Buffer, was: Buffer, now: Buffer): boolean {
     const old = Buffer.alloc(block.length);
     was.subarray(from).copy(old);
     if (block.equals(old)) continue;
-    now.subarray(from).copy(old);
-    if (!block.equals(old)) return false;
+    const fresh = Buffer.from(old);
+    now.subarray(from).copy(fresh);
+    let same = 0;
+    while (same < block.length && block[same] === fresh[same]) same += 1;
+    if (!block.subarray(same).equals(old.subarray(same))) return false;
   }
   return true;
 }
@@ -147,7 +153,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
     if (under !== undefined) return under;
     const run = (async () => {
       for (const entry of held.get(real) ?? []) {
-        const done = await mend(entry.path).catch((error: unknown) => {
+        const done = await mend(entry).catch((error: unknown) => {
           log(`a save cut off earlier can’t be looked at yet: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
           return false;
         });
@@ -159,7 +165,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
   }
 
   /** Whether the entry is done with. */
-  async function mend(path: string): Promise<boolean> {
+  async function mend({ path, kept }: Entry): Promise<boolean> {
     const entry = await readEntry(path);
     if (entry === null) return true;
     const { head, was, now } = entry;
@@ -177,7 +183,7 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
       const told = (saved: boolean) => head.op !== undefined && ended({ op: head.op, saved, hash: hashOf(saved ? now : was) });
       if (found.equals(now) || found.equals(was)) {
         told(found.equals(now));
-      } else if (tornFrom(found, was, now)) {
+      } else if (Math.abs(Number(stat.mtimeMs) - kept) < WRITTEN_WITHIN_MS && tornFrom(found, was, now)) {
         put(handle.fd, goal, found.length);
         await handle.sync();
         told(goal === now);

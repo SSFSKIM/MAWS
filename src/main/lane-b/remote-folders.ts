@@ -132,7 +132,12 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
         event: (_at, body) => {
           if (!current(feed) || !isObject(body) || body.name !== 'folder.changed') return;
           const change = events.readEventPayload('folder.changed', body.payload);
-          if (change.ok) deps.emit(link.machine, 'folder.changed', change.value);
+          if (!change.ok) return;
+          const { id, path, kind } = change.value;
+          // the machine holds that watch no more: nothing is left to give back, and a window that watches again begins anew
+          if (kind === 'invalidated') feed.holds = feed.holds.filter((hold) => hold.id !== id || hold.path !== path);
+          deps.emit(link.machine, 'folder.changed', change.value);
+          if (kind === 'invalidated') closeUnused(feed);
         },
         paused: () => {},
         resumed: () => {},
@@ -171,11 +176,15 @@ export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
   function opened(feed: Feed): Promise<true | string> {
     if (feed.open) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve('unavailable'), deps.feedWithinMs ?? 10_000);
-      feed.waiting.push((went) => {
+      const go = (went: true | string) => {
         clearTimeout(timer);
         resolve(went);
-      });
+      };
+      const timer = setTimeout(() => {
+        feed.waiting = feed.waiting.filter((one) => one !== go); // a feed nobody waits for is closed
+        resolve('unavailable');
+      }, deps.feedWithinMs ?? 10_000);
+      feed.waiting.push(go);
     });
   }
 

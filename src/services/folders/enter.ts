@@ -7,8 +7,8 @@
 // elsewhere it ends with ENTER_MOVED and starts nothing.
 //
 // A process for Git starts at the checkout's top and names the Git directory itself, so Git never searches upwards into
-// another repository. Git opens that directory by its path, after the comparison: the few milliseconds between are what
-// this doesn't close.
+// another repository. Git opens that directory by its path, after the comparison, and names below the checkout's
+// top, the chosen folder's among them, by theirs: the few milliseconds between are what this doesn't close.
 import { execFile } from 'node:child_process';
 import type { Anchor } from '@shared/machine/registry';
 import type { CheckedFolder } from './bindings';
@@ -48,7 +48,7 @@ const tellsBirth = ({ path, anchor }: CheckedFolder): Promise<boolean> => {
 export async function enter(folder: CheckedFolder, file: string, args: readonly string[]): Promise<Entered> {
   const tells = await tellsBirth(folder);
   const repo = folder.repository;
-  const places = repo === undefined ? [{ path: '.', anchor: folder.anchor }] : [{ path: '.', anchor: repo.top.anchor }, repo.gitDir, repo.commonDir];
+  const places = repo === undefined ? [{ path: '.', anchor: folder.anchor }] : [{ path: '.', anchor: repo.top.anchor }, repo.gitDir, repo.commonDir, ...(folder.path === repo.top.path ? [] : [{ path: folder.path, anchor: folder.anchor }])];
   const compared = places.map(({ path, anchor }) => {
     const dated = tells && anchor.birth !== '0';
     return [dated ? DATED : UNDATED, path, wordOf(anchor, dated)];

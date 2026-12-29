@@ -48,6 +48,7 @@ import { listenLoopback, type ListenLoopback } from './connectors/oauth-callback
 import { createRelayedCallbacks } from './connectors/relayed-callback'; // P5 O7 M5c
 import { startSignIn } from './connectors/sign-in';
 import { startDelivery } from './delivery';
+import { ipcError } from '@shared/ipc/errors';
 import { followView, openFileGrants } from './files/grants';
 import { openFileLinks } from './files/links';
 import { ownFolders } from './files/own';
@@ -999,8 +1000,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // P5 O3-D M4 (Interfaces §H; O3X7): the services' operation ledger, a spine file under the lock, none in a refused run;
   // a remote act on the spine is claimed and run once through it (machine-ops.ts)
   // P5 O7 M4: a claim the last process left with no result is orphaned; a spawn's is read back from the record it launched
+  let ledger: OpLedger | null = null;
   if (spineRuns) {
-    const ledger = OpLedger.open(profile, 'spine-ops.jsonl', { log: (line) => console.warn(`[spine-ops] ${line}`), orphanAtOpen: true });
+    ledger = OpLedger.open(profile, 'spine-ops.jsonl', { log: (line) => console.warn(`[spine-ops] ${line}`), orphanAtOpen: true });
     registerMachineOps(bus, ledger, (name, opId) => {
       if (name !== 'session.spawn') return null;
       let launched;
@@ -1055,7 +1057,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
     grants,
     links, // U6b-4c
-    journal: spineRuns ? join(sessionsDir, 'saves') : null, // RW9 F3
+    // RW9 F3: in mawsd's own directory, which Time Machine leaves out (daemon.ts) and, by its name's end, Spotlight does
+    // too; what a save cut off came to is kept as its operation's outcome, for whoever asks about it
+    journal: spineRuns ? join(profile, DAEMON_FILES.dir, 'saves.noindex') : null,
+    saveEnded: ({ op, saved, hash }) =>
+      void ledger?.finish(op, saved ? { ok: true, value: { status: 'ok', hash } } : { ok: false, error: ipcError('internal', 'the save was cut off, and the file holds what it held before') }),
     // U6e (decision 20): a File artifact of the Library whose maker is a session of the asking session's line, compared
     // by real path as `fileAdmission` compares the linked ones; none while the index is not read
     sent: async (appSessionId, real) => {

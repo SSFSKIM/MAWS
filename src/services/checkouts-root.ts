@@ -18,6 +18,7 @@ import { allowlistOf } from './files/allowlist';
 import type { FileGrants } from './files/grants';
 import type { FileLinks } from './files/links';
 import { createIgnoreCheck } from './files/ignored';
+import type { Ending } from './files/in-place';
 import { createNamedPaths, type NamedTextProvider } from './files/named';
 import { registerFilesHandlers } from './files/register';
 import { FolderBindings } from './folders/bindings';
@@ -60,6 +61,8 @@ export interface CheckoutsDeps {
   // RW9 F3: the folder a file's save is written down in before it touches the file (./files/in-place.ts); null in a run
   // refused the spine, whose saves another process may be keeping there
   journal?: string | null;
+  /** What a save cut off by the end of an earlier run came to, by its operation. */
+  saveEnded?: (ending: Ending) => void;
   sent: (appSessionId: AppSessionId, real: string) => Promise<boolean>;
   own: () => readonly string[];
   // UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, §B): the machine's home
@@ -81,7 +84,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, journal = null, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
@@ -121,7 +124,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
     ...(grants === null ? {} : { grants }), // U6e
     ...(links === null ? {} : { links }), // U6b-4c: a link followed, from a Markdown file or a subagent's transcript
     agentNames: named.namesInAgent, // U6b-4c
-    ...(journal === null ? {} : { journal }), // RW9 F3
+    ...(journal === null ? {} : { journal, saveEnded }), // RW9 F3
     log: filesLog, // U6b-4c: one line per link recorded, the session and the time
     sent,
     own,
@@ -133,7 +136,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   });
   // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
   // members the endpoint judged; its files through the same service, over the folder the one check gave
-  const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().map((row) => row.directory), own });
+  const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().filter((row) => row.discovered !== true && row.hidden !== true).map((row) => row.directory) /* registered, and not only seen in a past session */, own });
   if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files });
   const stopUploadSweep = uploadRoots ? scheduleUploadSweep(uploadRoots, { log: filesLog }) : () => {};
   // E6: source control over the session's checkout (reader R15); mutations through the mutating runner under the

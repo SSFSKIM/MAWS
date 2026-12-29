@@ -121,7 +121,7 @@ import type { FileLinks, LinkWhy } from './links';
 import { fileMime, isTextMime } from './mime';
 import { NAMED_PATH_MAX, NAMED_WAIT_MS, type AgentOf, type Naming } from './named';
 import { checkoutOf } from './checkout'; // RW9 F3
-import { createInPlace } from './in-place'; // RW9 F3
+import { createInPlace, type Ending } from './in-place'; // RW9 F3
 import { listOutsideFolder, refused as refusedListing, walkOutside } from './outside-list';
 import { sameIdentity, WatchTable, type Holder, type Identity, type Installation } from './watch';
 
@@ -172,7 +172,10 @@ export interface FilesServiceOptions {
   links?: Pick<FileLinks, 'add' | 'get'>;
   agentNames?: (appSessionId: AppSessionId, agent: AgentOf, path: string, signal?: AbortSignal, located?: () => void) => Promise<Naming>;
   log?: (line: string) => void;
-  journal?: string; // RW9 F3: MAWS's own folder a save is written down in before it touches its file (./in-place.ts); absent, none is
+  // RW9 F3: MAWS's own folder a save is written down in before it touches its file (./in-place.ts; absent, none is), and
+  // what one cut off by the end of an earlier run came to, by its operation
+  journal?: string;
+  saveEnded?: (ending: Ending) => void;
 }
 
 /**
@@ -180,7 +183,7 @@ export interface FilesServiceOptions {
  * root, and nothing outside it is admitted. `still`, whether its path holds that folder now, is asked between a
  * descriptor's open and the confirmation that the path names it, so what is read or written is that folder's.
  */
-export type RootFolder = { readonly id: string; readonly path: string; still(): Promise<boolean> };
+export type RootFolder = { readonly id: string; readonly path: string; still(): Promise<boolean>; /** Asked before each batch of a watch on it: the whole check again. */ stands?(): Promise<boolean> };
 /** Whose files: a session's, or a folder's. */
 export type FilesOf = AppSessionId | RootFolder;
 const isFolder = (of: FilesOf): of is RootFolder => typeof of !== 'string';
@@ -241,7 +244,7 @@ export interface FilesService {
   // answers the version of the file its bytes are of; a listing asks nothing of Git
   listIn(folder: RootFolder, path?: string): Promise<FilesListOutput>;
   readIn(folder: RootFolder, input: { path: string; offset?: number; length?: number; hash?: boolean }): Promise<FilesReadOutput & { version: string }>;
-  writeIn(folder: RootFolder, input: Omit<FilesWriteInput, 'appSessionId'>): Promise<FilesWriteOutput>; // RW9 F3
+  writeIn(folder: RootFolder, input: Omit<FilesWriteInput, 'appSessionId'>, op?: string): Promise<FilesWriteOutput>; // RW9 F3
   watchIn(folder: RootFolder, path: string, owner: string): Promise<void>;
   unwatchIn(folder: Pick<RootFolder, 'id'>, path: string, owner: string): Promise<void>;
   list(input: { appSessionId: AppSessionId; path?: string }, remote?: boolean): Promise<FilesListOutput>;
@@ -252,7 +255,7 @@ export interface FilesService {
   // P5 O7 M5a: `linkFree`, the path must be its own real path (no link anywhere on it) or the read is refused, so a caller
   // that resolved a path inside a directory it owns reads that file and nothing a link leads to (`library.read`'s export).
   readResolved(input: FilesReadResolvedInput, options?: { linkFree?: boolean }): Promise<FilesReadOutput>;
-  write(input: FilesWriteInput, remote?: boolean): Promise<FilesWriteOutput>; // E5
+  write(input: FilesWriteInput, remote?: boolean, op?: string /* RW9 F3 */): Promise<FilesWriteOutput>; // E5
   writeOutside(input: FilesWriteOutsideInput, caller?: FilesCaller, signal?: AbortSignal): Promise<FilesWriteOutput>; // U6e; U6f: another machine's under a claim alone
   grant(appSessionId: AppSessionId, path: string, caller?: FilesCaller): Promise<FilesGrantOutput>; // U6e; U6f: another machine's under a claim alone
   listOutside(input: FilesListOutsideInput, caller: FilesCaller): Promise<FilesListOutsideOutput>; // U6f: another machine's under a claim alone
@@ -318,12 +321,11 @@ interface Confirmed {
   mark: Mark | null; // U6e: what admitted it by the outside rule; null for a root's file and for a delivered one read without the key
 }
 
-export function createFilesService({ records, hooks, emit = () => {}, emitFolder = () => {} /* RW9 F1 */, port, env = process.env, admitted /* E2 */, homes = machineHomes, named /* U6c */, grants, sent, own /* U6e */, ignored /* U6b-3a */, outsideLog, home = machineHome, platform = process.platform /* U6f */, links, agentNames, log /* U6b-4c */, journal /* RW9 F3 */ }: FilesServiceOptions): FilesService {
+export function createFilesService({ records, hooks, emit = () => {}, emitFolder = () => {} /* RW9 F1 */, port, env = process.env, admitted /* E2 */, homes = machineHomes, named /* U6c */, grants, sent, own /* U6e */, ignored /* U6b-3a */, outsideLog, home = machineHome, platform = process.platform /* U6f */, links, agentNames, log /* U6b-4c */, journal, saveEnded /* RW9 F3 */ }: FilesServiceOptions): FilesService {
   const at = async (point: BoundaryPoint, path: string) => {
     await hooks?.at?.(point, path);
   };
-  const place = createInPlace({ dir: journal, log, at });
-  void place.recovered();
+  const place = createInPlace({ dir: journal, log, at, ended: saveEnded });
   const watches = new WatchTable({ emit, emitFolder, beforeBatch: (real) => at('before-batch', real) });
   // Per confirmed file identity (`dev:ino`), the tail of its writes' chain: two writes of one file (two tabs, two
   // sessions, a hard-link alias) compare and write one after the other. Removed when its chain drains.
@@ -522,6 +524,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // closes the handle.
   async function openConfirmed(of: FilesOf, path: string, kind: 'file' | 'write' | 'dir', purpose: Purpose = ROOTS_ONLY, caller: FilesCaller = THIS_MACHINE, asked: Asked = {}): Promise<Confirmed> {
     const { roots, real0, mark } = isFolder(of) ? await precheckIn(of, path) : await precheck(of, path, purpose, caller, asked);
+    if (kind !== 'dir') await place.ready(real0); // RW9 F3: what a cut save left is mended before anyone is shown it
     await at('before-open', path);
     // U6b-4c: an ended follow's open starts no further file system call (its refusal, which says nothing of the file)
     const halt = () => {
@@ -610,7 +613,6 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   async function read({ appSessionId, path, offset = 0, length = FILES_READ_DEFAULT_LENGTH, hash = false, named: asksNamed, agent, raw: asksRaw, open }: FilesReadInput, caller: FilesCaller = THIS_MACHINE, signal?: AbortSignal): Promise<FilesReadOutput> {
     // E2: a delivered file is read; U6c: a named one too, and its every answer says so; U6e: every file the outside rule
     // admits, its every answer saying what it is (`outside`), and a file of MAWS's own saying so for every caller
-    await place.recovered(); // RW9 F3: what a cut save left is mended before anyone is shown it
     const { handle, stat, real, roots, mark } = await openConfirmed(appSessionId, path, 'file', DELIVERED_OR_OUTSIDE, caller, { named: asksNamed, agent, signal, open });
     const checkout = mark === null ? await checkoutOf(real, roots) : null; // RW9 F3
     let version = '';
@@ -724,14 +726,13 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // inside the file's critical section, the compare against the bytes read through the descriptor and the write in
   // place through it (./in-place.ts).
   // RW9 F3: `checkout`, the word its read gave of where the file is, compared once the file is open.
-  async function write({ appSessionId, path, content, expectedHash, checkout }: FilesWriteInput, remote = false): Promise<FilesWriteOutput> {
-    return writeOf(appSessionId, { path, content, expectedHash, checkout }, callerOf(remote));
+  async function write({ appSessionId, ...input }: FilesWriteInput, remote = false, op?: string): Promise<FilesWriteOutput> {
+    return writeOf(appSessionId, input, callerOf(remote), op);
   }
 
-  async function writeOf(of: FilesOf, { path, content, expectedHash, checkout }: Omit<FilesWriteInput, 'appSessionId'>, caller: FilesCaller): Promise<FilesWriteOutput> {
+  async function writeOf(of: FilesOf, { path, content, expectedHash, checkout }: Omit<FilesWriteInput, 'appSessionId'>, caller: FilesCaller, op?: string): Promise<FilesWriteOutput> {
     const bytes = sized(content);
-    await place.recovered();
-    return save(of, await openConfirmed(of, path, 'write', ROOTS_ONLY, caller), path, bytes, expectedHash, checkout === undefined ? {} : { checkout });
+    return save(of, await openConfirmed(of, path, 'write', ROOTS_ONLY, caller), path, bytes, expectedHash, { ...(checkout !== undefined && { checkout }), ...(op !== undefined && { op }) });
   }
 
   // U6e (§B): the save of a file the outside rule admits for a save (or of a root's file), the real path it was shown
@@ -741,9 +742,8 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     if (caller.remote && caller.claim === null) throw new Refusal();
     const saved = async (): Promise<{ answer: FilesWriteOutput; real: string; bytes: number }> => {
       const bytes = sized(content);
-      await place.recovered();
       const confirmed = await openConfirmed(appSessionId, path, 'write', OUTSIDE_SAVE, caller, { signal, open: open === true });
-      return { answer: await save(appSessionId, confirmed, path, bytes, expectedHash, { real, signal }), real: confirmed.real, bytes: bytes.length };
+      return { answer: await save(appSessionId, confirmed, path, bytes, expectedHash, { real, signal, ...(caller.remote && caller.claim !== null && { op: caller.claim.opId }) }), real: confirmed.real, bytes: bytes.length };
     };
     const claim = claimOf(caller);
     if (claim === null) return (await saved()).answer;
@@ -776,9 +776,9 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
 
   // The writes' shared part, over a confirmed read-write descriptor it closes: MAWS's own folders refused (U6e, write
   // rule line 5), what the caller was shown of the place compared when given (`real`, `checkout`), then the file's
-  // section. `signal`: the outside save's client end, which refuses the save before the section and again inside it,
+  // section. `op`: the operation it runs under, by which its end is asked about. `signal`: the outside save's client end, which refuses the save before the section and again inside it,
   // before anything is written (S4).
-  async function save(of: FilesOf, { handle, stat, real, roots }: Confirmed, path: string, bytes: Buffer, expectedHash: string, shown: { real?: string; checkout?: string; signal?: AbortSignal }): Promise<FilesWriteOutput> {
+  async function save(of: FilesOf, { handle, stat, real, roots }: Confirmed, path: string, bytes: Buffer, expectedHash: string, shown: { real?: string; checkout?: string; signal?: AbortSignal; op?: string }): Promise<FilesWriteOutput> {
     const tooLarge = () => new Error(`too large to edit: ${path}`);
     const ended = () => {
       if (shown.signal?.aborted === true) throw new Refusal();
@@ -801,7 +801,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
         if (shown.checkout !== undefined && (await checkoutOf(real, roots)) !== shown.checkout) throw new Error(FILES_MOVED);
         if (current.equals(bytes)) return { status: 'ok', hash: sha256(bytes) };
         const here = () => confirmIn(of, path, roots, stat).then((now) => now === real, () => false);
-        const saved = await place.write({ handle, stat, real }, current, bytes, here);
+        const saved = await place.write({ handle, stat, real }, current, bytes, here, shown.op);
         if (saved.status === 'ok') return { status: 'ok', hash: sha256(bytes) };
         if (saved.status === 'changed') return conflict(await content(handle, Number((await handle.stat()).size)));
         // The path leads to another file now, or to none, which this says: what it holds is another program's
@@ -1138,7 +1138,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
 
   async function watch(of: FilesOf, path: string, owner: string, remote = false): Promise<void> {
     const { handle, stat, real, roots } = await openConfirmed(of, path, 'dir', ROOTS_ONLY, callerOf(remote));
-    const holder: Holder = { owner, of: holdOf(of), path };
+    const holder: Holder = { owner, of: holdOf(of), path, ...(isFolder(of) && { stands: () => (of.stands ? of.stands() : of.still()) }) };
     try {
       const identity: Identity = { dev: stat.dev, ino: stat.ino };
       const existing = watches.identityOf(real);
@@ -1225,7 +1225,6 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // RW9 F1: `version` is the descriptor's before the bytes and must be after them too, so each page says which version of
   // the file it is of, and one page never holds two
   async function readIn(folder: RootFolder, { path, offset = 0, length = FILES_READ_DEFAULT_LENGTH, hash = false }: { path: string; offset?: number; length?: number; hash?: boolean }): Promise<FilesReadOutput & { version: string }> {
-    await place.recovered();
     const { handle, stat, real, roots } = await openConfirmed(folder, path, 'file', ROOTS_ONLY, UNCLAIMED);
     const checkout = await checkoutOf(real, roots); // RW9 F3
     let version = '';
@@ -1251,7 +1250,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     unwatch: (appSessionId, path, owner) => unwatch({ session: appSessionId }, path, owner),
     listIn: (folder, path = folder.path) => listOf(folder, path, UNCLAIMED),
     readIn,
-    writeIn: (folder, input) => writeOf(folder, input, UNCLAIMED), // RW9 F3
+    writeIn: (folder, input, op) => writeOf(folder, input, UNCLAIMED, op), // RW9 F3
     watchIn: (folder, path, owner) => watch(folder, path, owner, true),
     unwatchIn: ({ id }, path, owner) => unwatch({ folder: id }, path, owner),
     openExternal,
@@ -1261,7 +1260,10 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
       watches.release(owner);
     },
     watching: () => watches.watching(),
-    dispose: () => watches.dispose(),
+    dispose: () => {
+      place.dispose();
+      watches.dispose();
+    },
   };
 }
 

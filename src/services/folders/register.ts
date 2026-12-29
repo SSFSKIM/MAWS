@@ -63,7 +63,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     }
   }
 
-  const answers: { [N in FolderAsk | FolderAct]: (input: CommandInput<N>, by: FolderAsker, client: ClientRef) => Promise<CommandOutput<N>> } = {
+  const answers: { [N in FolderAsk | FolderAct]: (input: CommandInput<N>, by: FolderAsker, client: ClientRef, op?: string) => Promise<CommandOutput<N>> } = {
     'folder.open': async ({ path, binding, open }, by) => {
       if (binding !== undefined && path === undefined) return opened(await bindings.reopen(binding, by));
       if (path !== undefined && binding === undefined) return opened(await bindings.open(path, by, { open }));
@@ -71,11 +71,11 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     },
     'folder.list': ({ binding, path }, by) => on(binding, path, by, async (folder) => ({ status: 'listed' as const, ...(await files.listIn(folder, path)), ignoredUnknown: true as const })),
     'folder.read': ({ binding, ...asked }, by) => on(binding, asked.path, by, async (folder) => ({ status: 'read' as const, ...(await files.readIn(folder, asked)) })),
-    'folder.write': ({ binding, ...asked }, by) => on(binding, asked.path, by, (folder) => files.writeIn(folder, asked)),
+    'folder.write': ({ binding, ...asked }, by, _client, op) => on(binding, asked.path, by, (folder) => files.writeIn(folder, asked, op)),
     'folder.watch': ({ binding, path }, by, client) =>
       on(binding, path, by, async (folder) => {
         follow(client);
-        await files.watchIn(folder, path, client.id);
+        await files.watchIn({ ...folder, stands: async () => 'folder' in (await bindings.check(binding, by)) }, path, client.id);
         if (!followed.has(client.id)) await files.unwatchIn(folder, path, client.id);
         return { status: 'watching' as const, id: folder.id };
       }),
@@ -86,10 +86,10 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     },
   };
 
-  async function asked<N extends FolderAsk | FolderAct>(name: N, input: unknown, by: FolderAsker, client: ClientRef): Promise<CommandOutput<N>> {
+  async function asked<N extends FolderAsk | FolderAct>(name: N, input: unknown, by: FolderAsker, client: ClientRef, op?: string): Promise<CommandOutput<N>> {
     const read = commands[name].input.safeParse(input);
     if (!read.success) throw invalid(`${name}: ${read.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
-    return answers[name](read.data as CommandInput<N>, by, client);
+    return answers[name](read.data as CommandInput<N>, by, client, op);
   }
   register('folder.asked', async ({ command, input, by }, { client }) => {
     const name = FOLDER_ASKS.find((ask) => ask === command);
@@ -100,7 +100,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     const name = FOLDER_ACTS.find((act) => act === command);
     if (name === undefined) throw invalid(`folder.acted: no such command: ${command.slice(0, 64)}`);
     if (op === undefined) throw new HostCommandError(ipcError('internal', 'folder.acted runs under an operation'));
-    return asked(name, input, by, client);
+    return asked(name, input, by, client, op.opId);
   });
   // The names an app calls are its own machine's to send to another one. Here nobody has judged who asks.
   for (const name of [...FOLDER_ASKS, ...FOLDER_ACTS]) {

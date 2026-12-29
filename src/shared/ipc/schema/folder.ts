@@ -71,6 +71,9 @@ export const FolderWriteOutputSchema = z.discriminatedUnion('status', [...FilesW
 export const FolderAskerSchema = z.strictObject({ enrollment: z.string().min(1), opened: z.array(z.string()).max(64) });
 export type FolderAsker = z.infer<typeof FolderAskerSchema>;
 
+type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | void;
+type ActAnswer = z.infer<typeof FolderWriteOutputSchema>;
+
 export const commands = {
   'folder.open': { input: FolderOpenInputSchema, output: FolderOpenOutputSchema, owner: 'machine' },
   'folder.list': { input: FolderListInputSchema, output: FolderListOutputSchema, owner: 'machine' },
@@ -79,10 +82,11 @@ export const commands = {
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
   'folder.write': { input: FolderWriteInputSchema, output: FolderWriteOutputSchema, owner: 'machine' }, // RW9 F3
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
-  // command's own schema; the answer is that command's
-  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.union([FolderOpenOutputSchema, FolderListOutputSchema, FolderReadOutputSchema, FolderWatchOutputSchema, z.void()]), owner: 'machine' },
+  // command's own schema; the answer is that command's too, and is read by it in the app that asked. On the wire it is
+  // anything: named one by one here, each new ask would change what an older reader takes (docs/protocol/folder-binding.md)
+  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<AskAnswer>, owner: 'machine' },
   // RW9 F3: the same for an act (`FOLDER_ACTS`), which `machine.op` alone runs: under its operation, kept and asked about
-  'folder.acted': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: FolderWriteOutputSchema, owner: 'machine' },
+  'folder.acted': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<ActAnswer>, owner: 'machine' },
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */

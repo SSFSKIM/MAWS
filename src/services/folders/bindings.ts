@@ -102,7 +102,7 @@ export class FolderBindings {
     const text = encodeBinding(binding);
     if (text === null) return { refused: 'unreadable' };
     if (at.birth === '0') this.#made.add(digest(text));
-    await this.#hold(binding.folder);
+    for (const placed of [binding.folder, ...Object.values(binding.repository ?? {})]) await this.#hold(placed);
     return { binding: text, id: idOf(binding), path: place.real, name: basename(place.real) || place.real, repository: repository?.said ?? null, tools: !(await this.#outOfReach(place.real, opened)) };
   }
 
