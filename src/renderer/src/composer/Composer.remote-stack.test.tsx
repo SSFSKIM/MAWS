@@ -307,6 +307,21 @@ describe('the press of a message', () => {
     expect(JSON.stringify(kept)).not.toContain('go on');
   });
 
+  it('keeps it too when the pane closes in a composition, the message just refused', async () => {
+    refusal = deferred();
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    await typed('and then');
+    Object.defineProperty(tiptap().view, 'composing', { configurable: true, get: () => true });
+    await act(async () => refusal!.resolve());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    cleanup();
+    await waitFor(() => expect(JSON.stringify(kept)).toContain('and then'));
+    expect(JSON.stringify(kept)).toContain('go on');
+  });
+
   it('has a history of its own for what is typed meanwhile: no undo or recall brings the message back into it', async () => {
     await onWay();
     await act(async () => void tiptap().commands.undo());

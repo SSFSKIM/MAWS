@@ -309,7 +309,7 @@ export class EditorController {
   private replacing = false; // ticket 851, M3's review (finding 10): a setDoc's two transactions tell no edit of their own
   private busy = false;
   // RW8: the words on their way, and the box as they left it, while the box itself has what was typed since
-  private aside: { doc: ComposerDoc; state: EditorState; nav: HistoryNav } | null = null;
+  private aside: { flight: Submission; state: EditorState; nav: HistoryNav } | null = null;
   private loaded = false;
   private restoring: Promise<void> = Promise.resolve(); // P3-G: this mount's draft restoration
   // Whether the box has taken in the stored draft, which may come after the person began (./late-draft.ts); until then no
@@ -668,7 +668,7 @@ export class EditorController {
     this.mountedAt = this.revision;
     this.aside = null;
     const { appSessionId } = this.inputs;
-    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.aside?.doc ?? this.editor?.getJSON()) : undefined);
+    const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.aside?.flight.doc ?? this.editor?.getJSON()) : undefined);
     boxes.set(appSessionId, this);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
@@ -698,9 +698,10 @@ export class EditorController {
       this.liveEdits = null;
       this.endDictation('remove'); // E9: before the flush, so the draft keeps no provisional words
       this.live = false;
-      const next = this.aside === null ? null : (this.editor?.getJSON() ?? null);
+      const onWay = this.aside?.flight.done;
+      const next = onWay === undefined ? null : (this.editor?.getJSON() ?? null);
       // RW8: the next message, begun while one is on its way: kept once it is known what became of that one
-      if (next !== null && !isEmptyDoc(next)) void submissions.get(appSessionId)?.done.then(() => giveBackWords(this.client, appSessionId, next, null));
+      if (next !== null && !isEmptyDoc(next)) void onWay!.then(() => giveBackWords(this.client, appSessionId, next, null));
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
@@ -870,7 +871,7 @@ export class EditorController {
     this.busy = true;
     this.view.setBusy(true);
     const typing = this.inputs.marksPress === true && this.editor !== null;
-    if (typing) this.standAside(this.editor!, flight.doc);
+    if (typing) this.standAside(this.editor!, flight);
     else this.editor?.setEditable(false);
     const accepted = await flight.done;
     // a composition is left alone: words that come back wait for its end, as those given back do
@@ -888,7 +889,7 @@ export class EditorController {
       this.inputs.onSuggestionTaken?.();
       this.nav = { index: null, draft: null };
     }
-    if (typing) this.standBack(this.editor!, flight.doc, accepted);
+    if (typing) this.standBack(this.editor!, accepted);
     else if (accepted) this.setDoc(emptyDoc(), { silently: true, caret: back ? 'end' : null });
     // P5 O7 M8: a refused send (a greyed `!` or `#`, a failed send) keeps its text, and the caret where it was
     else if (back) this.editor?.view.focus();
@@ -906,11 +907,11 @@ export class EditorController {
   // RW8: the press of a message whose fate is a round trip away. The box empties and stays the person's, who may be typing
   // the next words already, in a composition even, which no change of the document or the focus must cut; a likeness of the
   // words stands over it until they are gone.
-  private standAside(editor: TiptapEditor, doc: ComposerDoc): void {
+  private standAside(editor: TiptapEditor, flight: Submission): void {
     const likeness = editor.view.dom.cloneNode(true) as HTMLElement;
     for (const name of ['contenteditable', 'role', 'aria-label', 'aria-multiline']) likeness.removeAttribute(name);
     const words: LeavingWords = { likeness, scrollTop: editor.view.dom.parentElement?.scrollTop ?? 0, typing: false };
-    this.aside = { doc, state: editor.state, nav: this.nav };
+    this.aside = { flight, state: editor.state, nav: this.nav };
     this.nav = { index: null, draft: null };
     this.setDoc(emptyDoc(), { silently: true, caret: null });
     // the next message's own undo: a step back there must not bring these words, or their files, into it
@@ -919,14 +920,14 @@ export class EditorController {
     this.publishHistory();
     this.view.setLeaving(words);
     const show = () => {
-      if (this.aside?.doc !== doc || !this.live) return;
+      if (this.aside?.flight !== flight || !this.live) return;
       if (isEmptyDoc(editor.getJSON())) return void setTimeout(show, COMPOSING_RETRY_MS);
       this.view.setLeaving({ ...words, typing: true });
     };
     setTimeout(show, TYPING_SHOWN_AFTER_MS);
   }
-  private standBack(editor: TiptapEditor, doc: ComposerDoc, accepted: boolean): void {
-    const { state, nav } = this.aside!;
+  private standBack(editor: TiptapEditor, accepted: boolean): void {
+    const { flight: { doc }, state, nav } = this.aside!;
     this.aside = null;
     const typed = !isEmptyDoc(editor.getJSON());
     if (accepted) {
@@ -1362,7 +1363,7 @@ export class EditorController {
     for (;;) {
       const lifetime = this.lifetime;
       await this.restoring;
-      if (!this.live || signal?.aborted) return false;
+      if (!this.live || signal?.aborted || this.busy) return false; // a message on its way: they come again after it, with their words
       if (this.lifetime === lifetime) return this.addFiles(files, undefined, signal);
     }
   }
@@ -1475,8 +1476,8 @@ export class EditorController {
         at.run(); // P3-G: the caret first, so the text before it can be read
         editor().chain().insertContent(inlineContent(needsLeadingSpace(editor().state, editor().state.selection.from) ? ` ${text}` : text)).run();
       },
-      doc: () => this.aside?.doc ?? editor().getJSON(),
-      serialize: () => serializeDraft(this.aside?.doc ?? editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }),
+      doc: () => this.aside?.flight.doc ?? editor().getJSON(),
+      serialize: () => serializeDraft(this.aside?.flight.doc ?? editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }),
       clear: () => {
         if (this.busy) return;
         this.supersede();
