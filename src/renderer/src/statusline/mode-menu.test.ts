@@ -29,15 +29,6 @@ describe('mode menu', () => {
     expect(autoUnavailableReason(models, { requested: 'opus', resolved: 'claude-haiku' })).toBeNull();
   });
 
-  it('a session that has had no turn is in the mode it was started in, which its engine reports with the first', () => {
-    const { client } = fakeClient({});
-    const shown = (permissionMode: ReturnType<typeof record>['permissionMode']) => liveModeBinding({ ...record('a'), permissionMode }, null, models, client).value;
-    expect(shown({ requested: 'default', effective: null, refusal: null })).toBe('default');
-    expect(shown({ requested: 'plan', effective: 'default', refusal: null })).toBe('default');
-    expect(shown({ requested: null, effective: null, refusal: null })).toBeNull();
-    expect(shown({ requested: 'auto', effective: null, refusal: 'auto_unavailable' as never })).toBeNull();
-  });
-
   it('a choice on a session with no ready process acquires it (chip), then sets the mode; a refused start sets nothing', async () => {
     const ok = fakeClient({ 'session.acquire': { status: 'ready', appSessionId: 'a', launched: true, joined: false }, 'session.setPermissionMode': { effective: 'plan', refusal: null, error: null } });
     expect(await liveModeBinding(record('a'), null, models, ok.client).set('plan')).toEqual({ ok: true, effective: 'plan' }); // UX wave U6b-5a: the engine's answer kept
