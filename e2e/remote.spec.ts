@@ -2015,6 +2015,8 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       await quitAnswer(a.app, 'quit');
     });
   } finally {
+    // a step that failed leaves unsaved text, and the quit it asks about would be kept waiting for good
+    await a?.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
     await a?.cleanup();
     await scene?.stop();
     rmSync(aUserData, { recursive: true, force: true });
