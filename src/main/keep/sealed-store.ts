@@ -11,6 +11,7 @@
 // - Whether a thing may be kept is `stands`'s to say, synchronously, of its header: `yes`; `no`, and it goes; `unknown`,
 //   when it can't be told now: what is there stays, and nothing new is written. It is asked before a write, and again in
 //   the step in which the written file takes its place, so a write under way when a "no" comes puts nothing back.
+//   One user may be allowed to write where nobody can tell (`may`, index.ts says when).
 // - `look` deletes, in the step it is called in, all that stands no more. Whoever hears of a change calls it.
 // - The name of a file says nothing; its header is not secret: machine and session ids stand in other files too.
 // - Values come and go whole. How many and how large is the user's of each kind to bound (`headers`, `drop`).
@@ -53,6 +54,8 @@ export interface KeptStore {
   read(address: KeptAddress): Promise<KeptValue>;
   /** What is there, once it was read from the disk. */
   headers(): Promise<readonly KeptHeader[]>;
+  /** The same as far as it was read by now. */
+  there(): readonly KeptHeader[];
   /** Deletes what `which` names; true once it is off the disk. */
   drop(which: (header: KeptHeader) => boolean): Promise<boolean>;
   /** Deletes what stands no more. */
@@ -67,6 +70,8 @@ export interface KeptStoreDeps {
   ensure(): Promise<boolean>;
   keychain: Keychain;
   stands(header: Pick<KeptHeader, 'kind' | 'machine' | 'session' | 'mark' | 'binding'>): Stands;
+  /** Whether it may be written; by default, where it stands. */
+  may?(header: Pick<KeptHeader, 'kind' | 'machine' | 'session' | 'mark' | 'binding'>): boolean;
   /** Told of each thing deleted because it stands no more, or because nobody can open it. */
   lost?(header: KeptHeader): void;
   now(): number;
@@ -225,7 +230,7 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
       const at = era; // as it was asked: a clearing since then is about it too
       return inTurn(async () => {
         const file = fileOf(address);
-        const may = () => at === era && still() && deps.stands({ ...address, ...under }) === 'yes';
+        const may = () => at === era && still() && (deps.may?.({ ...address, ...under }) ?? deps.stands({ ...address, ...under }) === 'yes');
         await load();
         if (loaded === null || !may()) return false;
         try {
@@ -275,6 +280,7 @@ export function createKeptStore(deps: KeptStoreDeps): KeptStore {
         }
       }),
 
+    there: () => [...held.values()],
     headers: () => inTurn(async () => (await load(), [...held.values()])),
     drop: (which) => inTurn(async () => (await load(), loaded !== null && remove(which, false))),
     look() {

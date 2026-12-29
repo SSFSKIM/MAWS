@@ -859,6 +859,18 @@ describe('listed rows from another machine', () => {
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 
+  it('one that worked as its machine was last heard has its mark still and muted while that is out of reach', () => {
+    fill([listedOn('b1', { title: 'Studio build', state: 'busy' })]);
+    expandAll();
+    render(<Sidebar />);
+    const mark = (title: string) => row(title).querySelector('[role="img"]')!;
+    expect(mark('Studio build').getAttribute('aria-label')).toBe('Running');
+    expect(mark('Studio build').querySelector('.animate-spin')).not.toBeNull();
+    act(() => roster('down'));
+    const still = mark('Studio build, machine offline');
+    expect([still.getAttribute('aria-label'), still.querySelector('.animate-spin'), still.className.includes('text-fg-faint')]).toEqual(['Running when last heard', null, true]);
+  });
+
   // The UX wave, U9 (S-02, O-48; Interfaces §6): every lane B listed row opens the session menu, with its acts over the link
   // from the listing alone: Rename… and Archive for a session you own, Fork for any; a terminal session's listed row has
   // none. Each is drawn disabled with the helper's sentence where the act can't work: on a machine whose build doesn't

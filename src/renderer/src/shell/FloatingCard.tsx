@@ -283,7 +283,7 @@ function Card({ host, appSessionId, area, bounds, column }: { host: CardHost; ap
           when the card is shorter than the pane's floor (a docked card and the composer at the minimum size): the
           transcript shrinks to nothing and every control stays reachable, the header and the resize edges in place. A
           child wider than the card is clipped, never scrolled sideways (P3-F L132). */}
-      <div data-pane="card" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+      <div data-pane="card" data-pane-top className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <SessionPane appSessionId={appSessionId} paneIndex={paneIndex} />
       </div>
       {EDGES.filter((edge) => !column || edge.name === 'left').map((edge) => (
