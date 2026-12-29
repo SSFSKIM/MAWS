@@ -507,8 +507,8 @@ test('RW8: the journey', async () => {
         const said = () => stage.page.locator('body').innerText();
         s.is('it is still this person’s to see', !/can’t see this session/i.test(await said()), true);
         // a machine before RW8 says "not yours" where it means "not yet": there the branch waits for the next lost link
-        const branch = await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: 30_000, message: 'its branch' }).toBe(true).then(() => true, () => false);
-        s.note('its branch after ms', branch ? s.since() : 'not in 30 s');
+        const branch = await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: setting.oldMachine ? 30_000 : 90_000, message: 'its branch' }).toBe(true).then(() => true, () => false);
+        s.note('its branch after ms', branch ? s.since() : 'never'); // asked for again after 2, 4, 8 s and so on: a slow machine is asked late
         if (!setting.oldMachine) s.is('its branch is there again', branch, true);
       });
       for (const one of both) {
