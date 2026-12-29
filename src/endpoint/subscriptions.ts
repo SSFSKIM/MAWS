@@ -97,10 +97,10 @@ export interface Plane<S extends Subscription = Subscription> {
 /**
  * A queued stream message: its credit cost (`subbed` costs none) and size; a snapshot page, its snapshot and kind; an
  * `ev` (or, the question sheet's C6.1, a snapshot's page) true only while a condition stands, that condition; RW5: one
- * that goes packed, what goes, null until it is made, which the stream waits for.
+ * that goes packed, what goes, null until it is made, which the stream waits for; `uncounted`, left out of the backlog.
  */
-type Out = { message: EndpointMessage; packed?: PackedMessage | null; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean; lapsed?: () => void };
-const backlogOf = (out: Out): number => (out.packed === undefined ? out.cost : 0);
+type Out = { message: EndpointMessage; packed?: PackedMessage | null; uncounted?: true; cost: number; bytes: number; group?: number; key?: string; stands?: () => boolean; lapsed?: () => void };
+const backlogOf = (out: Out): number => (out.uncounted ? 0 : out.cost);
 
 /** One subscription of one channel. */
 /** Who holds a subscription's stream (`Subscription.hold`). */
@@ -140,6 +140,7 @@ export class Subscription implements StreamSource {
   #credit: number;
   readonly #out: Out[] = [];
   #backlog = 0;
+  #packing = 0;
   #ended = false;
   /** RW7: a ready mark went: what comes now is what happens. */
   #opened = false;
@@ -175,6 +176,16 @@ export class Subscription implements StreamSource {
 
   get ended(): boolean {
     return this.#ended || this.channel.closed;
+  }
+
+  /** RW8: something of it is being packed, so what waits behind says nothing yet of the device's credit. */
+  get packing(): boolean {
+    return this.#packing > 0;
+  }
+
+  /** RW8: its device reads what comes packed (`packed`), whatever it asked for. */
+  get readsPacked(): boolean {
+    return this.channel.capabilities.includes('rl2.light-opening');
   }
 
   /** RW7 (X6): what opens a view that is not on screen, to its first ready mark, and its state go with the bulk; what happens in it later, and all of one that is, does not. */
@@ -252,18 +263,21 @@ export class Subscription implements StreamSource {
   }
 
   /**
-   * RW5: one value at `at`, its pages packed before they are sealed, for a `light` one's device. None replaces another, and
-   * each costs the credit its JSON is, as the device counts it.
+   * RW5: one value at `at`, its pages packed before they are sealed, for a device that reads them so. None replaces
+   * another, and each costs the credit its JSON is, as the device counts it. `counted`: it is part of the backlog as any
+   * state is; a lane B opening is not (`backlog`).
    */
-  packed(at: Position, value: unknown): void {
+  packed(at: Position, value: unknown, counted = false): void {
     if (this.ended) return;
     const group = ++this.#groups;
     for (const page of pagesOf(JSON.stringify(value), (body, n, last): EndpointMessage => ({ t: 'snap', sub: this.id, ...at, page: n, last, body }), PACKED_PAGE_BYTES)) {
       const bytes = byteLength(page);
-      const out: Out = { message: page, packed: null, cost: bytes, bytes, group };
+      const out: Out = { message: page, packed: null, ...(counted ? {} : { uncounted: true }), cost: bytes, bytes, group };
       this.#push(out);
+      this.#packing++;
       packMessage(page).then(
         (packed) => {
+          this.#packing--;
           out.packed = packed;
           out.bytes = packed.packed.length;
           this.#window.ready(this);
