@@ -1953,6 +1953,7 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
       renameSync(folder, join(root, 'was'));
       makeFolder('another folder’s\n');
       await quoting(expect(files.getByText('Another folder is here now').first()).toBeVisible({ timeout: 60_000 }), said);
+      await expect(viewer.locator('.cm-content .cm-line').first(), 'the text stays in view').toHaveText('unsaved');
       await shot('folder-replaced');
       await files.getByRole('button', { name: 'Open this one', exact: true }).first().click();
       await quoting(expect(controls.locator('[data-theirs-notice]')).toHaveText('Another folder is here now', { timeout: 60_000 }), said);
