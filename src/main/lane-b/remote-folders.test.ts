@@ -9,7 +9,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 const BINDING = 'f1.binding';
-const DIR = '/Users/new/Code/site';
+const DIR = '/Users/me/Code/site';
 const flush = () => vi.advanceTimersByTimeAsync(1);
 
 function lab() {

@@ -1,0 +1,121 @@
+# A folder on another machine, before a chat runs in it
+
+Contract X7: `rl2.folders`, IPC 119, RL2 1.28. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
+
+## In one exchange
+
+The app asks B, over the link it holds to B:
+
+```jsonc
+// folder.open
+{ "path": "~/studio" }
+// →
+{ "status": "open",
+  "binding": "f1.eyJtYWNoaW5lIjoibS03ZjNhIiwi…",          // kept and shown back, never read by the app
+  "id": "KY0XkZR8Oa43CLp3AEFsxSS03exl0KmlDBYbK9OgPu8",    // what events call this folder
+  "path": "/Users/alice/studio", "name": "studio",
+  "repository": { "top": "/Users/alice/studio", "branch": "main",
+    "head": "f71117d32a1f0fc7e0d2c8a9c2dcf1e5cf5926ec",   // null before the first commit
+    "index": "137d3c3d5e5d527e…",                         // stands for the index file's bytes
+    "linked": false },                                    // true: a linked worktree
+  "tools": true }                                         // false: a chat can start here, its files aren't shown
+
+// folder.list   (no path: the folder itself)
+{ "binding": "f1.…" }
+// →
+{ "status": "listed", "root": "/Users/alice/studio", "path": "/Users/alice/studio",
+  "entries": [ { "name": "a.txt", "path": "/Users/alice/studio/a.txt", "kind": "file", "size": 6, "mtimeMs": 1798569645859.2854, "target": null } ],
+  "truncated": false,
+  "ignoredUnknown": true }                                // Git wasn't asked: no entry is said to be ignored or not
+
+// folder.read
+{ "binding": "f1.…", "path": "/Users/alice/studio/a.txt", "hash": true }
+// →
+{ "status": "read", "encoding": "utf8", "content": "hello\n", "bytes": 6, "offset": 0, "length": 6, "truncated": false,
+  "mime": "text/plain", "hash": "5891b5b5…", "utf8": null,
+  "version": "16777231:801000605:6:1798569645859285423:1798569645859285423" }  // the same on every page of an unchanged file
+
+// folder.watch, a directory in it
+{ "binding": "f1.…", "path": "/Users/alice/studio" }
+// →
+{ "status": "watching", "id": "KY0XkZR8…" }
+// and on the feed `folder` (sub: { feed: "folder", folder: "f1.…" }), until folder.unwatch or the link ends:
+{ "id": "KY0XkZR8…", "path": "/Users/alice/studio/b.txt", "kind": "created" }  // or changed, removed, invalidated (watch again)
+```
+
+The folder is moved away and another put at its path, with the same files and the same remote:
+
+```jsonc
+// folder.list
+{ "binding": "f1.…" }
+// →
+{ "status": "refused", "reason": "replaced" }
+```
+
+Asking by `path` again gives the folder there now a binding of its own. An app does that only when the person says so.
+
+A refusal is about the **folder**. What is wrong with one file (missing, too large) fails the call as `files.read` fails it.
+
+## Later: is it still that folder?
+
+`folder.open { "binding": "f1.…" }` answers `open` with the same binding, or `refused`. It opens nothing new and confirms nothing. It is the question to ask after a reload, a reconnect or a restart.
+
+| `reason` | What it is | What helps |
+|---|---|---|
+| `gone` | nothing is at the path | choose, or look again |
+| `replaced` | another folder is at the path | the person opens this one (`path`) |
+| `unconfirmed` | the same place, but the disk has no birth times, or was mounted anew, and the host restarted | the person says yes once (`path`) |
+| `unreadable` | its disk isn't mounted, or it can't be read now | later |
+| `protected` | macOS guards it and this person hasn't opened it since the host started | the person opens it (`path`, `open: true`) |
+| `enrollment` | the machine's entry in the organization changed, or the member's, or the binding is another person's or machine's | the person opens it again (`path`) |
+| `repository-replaced` | still that folder, not that checkout; only for acts of Git | the person opens it again (`path`) |
+| `outside-home`, `symlink-escape`, `no-folder` | no folder that can be opened there | choose another |
+| `out-of-reach` | a home, or MAWS's own folder, or a repository whose top is one | nothing; a chat can still start there |
+
+`reason` is a string: take one you don't know for `unreadable`.
+
+Who isn't a member owner of the machine gets no such answer. The call fails `owners-only` before its input is read, whatever it names.
+
+## On the host: one check, then act on what it gave
+
+Everything arrives as `folder.asked { command, input, by }` from the endpoint, which has judged the caller. A new command goes the same way: a row with `owners: 'member'`, a name in `FOLDER_ASKS`, a handler in [`register.ts`](../../src/services/folders/register.ts). The handler asks:
+
+```ts
+const checked = await bindings.check(binding, by);                       // files
+const checked = await bindings.check(binding, by, { repository: true }); // Git
+if ('refused' in checked) return refused(checked.refused);
+```
+
+`checked.folder` is what to act on. It is of this moment: check at every act, and keep nothing for the next.
+
+**Files** go through the files service (`listIn`, `readIn`, `watchIn`), which asks `folder.still()` between opening a file and using it. A write has to do the same.
+
+**A process** starts through [`enter`](../../src/services/folders/enter.ts):
+
+```ts
+const { file, args, cwd, env } = await enter(checked.folder, 'git', ['status']);
+spawn(file, args, { cwd, env: { ...process.env, ...env } });   // or pty.spawn
+```
+
+It begins as a two-line shell that compares where it stands with the folder that was checked, and then becomes the program: the same process, so its terminal, signals and exit are the program's. If the folder was swapped, it exits `111` (`ENTER_MOVED`) and nothing ran. With a repository it runs at the checkout's top with `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` set. Don't start one with `cwd: folder.path` directly.
+
+**What the act was asked on.** A save names the file's `hash`, a Git act the `head`, `branch` and `index` it was shown. The folder being the same says nothing about its contents.
+
+## In the app: ask the place
+
+[`ipc/place.ts`](../../src/renderer/src/ipc/place.ts) says where a chat's tools work. A chat's id names this Mac until the chat starts, so never read the machine from the id.
+
+```ts
+placeOf(tab)   // { at: 'session', machine }
+               // { at: 'folder', machine, name, folder: { path, id, binding } }
+               // { at: 'none', machine, name, why }
+filesAt(tab)   // list, read, watch, unwatch, bound to the place it was taken at
+```
+
+Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `sayFolder`.
+
+The choice is on the chat's setup intent, `intent.elsewhere`, which the daemon keeps: `{ machine, name, checkout, key, label?, registry?, folder?: { path, id, binding } }`. While it stands the chat has no folder on this Mac.
+
+A host without `rl2.folders` is asked nothing (`opensFolders(machine) === false`).
+
+Nothing of a folder is logged: no path, no binding, no id.

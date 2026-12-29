@@ -50,7 +50,7 @@ describe('intents', () => {
   // RW9 F1: where a chat runs on another machine. The intent is read strictly, so a build without the field would leave
   // out a chat whose file held it, with its draft
   describe('elsewhere', () => {
-    const elsewhere: Elsewhere = { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: '/Users/new/Code/site', key: null, folder: { path: '/Users/new/Code/site', id: 'id', binding: 'f1.x' } };
+    const elsewhere: Elsewhere = { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: '/Users/me/Code/site', key: null, folder: { path: '/Users/me/Code/site', id: 'id', binding: 'f1.x' } };
     const intents = () => join(dir.path, 'intents');
     const fresh = async () => {
       const store = new FileIntentStore(intents());
@@ -82,7 +82,7 @@ describe('intents', () => {
     it('is no more once an earlier build put the chat in another project here', async () => {
       await (await fresh()).put(intentFor(A, { elsewhere }));
       const file = join(intents(), `${A}.json`);
-      writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), location: { kind: 'directory', path: '/Users/new/Code/other' } }));
+      writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), location: { kind: 'directory', path: '/Users/me/Code/other' } }));
       expect((await fresh()).get(A)?.elsewhere).toBeUndefined();
     });
 

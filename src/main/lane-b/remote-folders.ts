@@ -53,7 +53,7 @@ const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
 const refused = (reason: string): Result => ({ ok: true, value: { status: 'refused', reason } }) as Result;
 const refusalOf = (result: Result) => (result.ok ? undefined : (result.error.issues as { refusal?: unknown } | undefined)?.refusal);
-const statusOf = (result: Result) => (result.ok && isObject(result.value) ? result.value.status : undefined);
+const statusOf = (result: Result) => (result.ok ? (result.value as { status?: unknown } | null | undefined)?.status : undefined);
 
 export function createRemoteFolders(deps: RemoteFoldersDeps): RemoteFolders {
   const feeds = new Map<string, Feed>();

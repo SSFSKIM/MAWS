@@ -293,7 +293,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             if (w.grace !== null) clearTimeout(w.grace);
             watched.delete(key);
             drop(key);
-            void w.ready.then(() => w.state === 'installed' && settled(files.unwatch(w.path)));
+            void w.ready.then(() => { if (w.state === 'installed') void settled(files.unwatch(w.path)); });
           } else if (w.state === 'installing') {
             w.reinstall = true; // its answer gives the old watch back and installs it where the chat is now
           } else {

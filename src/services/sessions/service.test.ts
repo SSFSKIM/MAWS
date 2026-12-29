@@ -1075,12 +1075,12 @@ describe('RW9 F1: a New chat that is to run on another machine', () => {
     h = await new SessionHarness({}).start();
   });
   afterEach(() => h.dispose());
-  const there: Elsewhere = { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: '/Users/new/Code/site', key: null };
+  const there: Elsewhere = { machine: 'studio-machine-ref-1' as MachineRef, name: 'Studio', checkout: '/Users/me/Code/site', key: null };
   const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
 
   it('keeps where, with the draft, across a restart of the services; null brings it back', async () => {
     const id = await create();
-    const folder = { path: '/Users/new/Code/site', id: 'x', binding: 'f1.x' };
+    const folder = { path: '/Users/me/Code/site', id: 'x', binding: 'f1.x' };
     expect((await h.service.patch(id, { elsewhere: { ...there, folder } })).elsewhere).toEqual({ ...there, folder });
     const draft = { doc: 'words', attachments: [], updatedAt: 'now' };
     expect((await h.service.patch(id, { draft })).elsewhere).toEqual({ ...there, folder });

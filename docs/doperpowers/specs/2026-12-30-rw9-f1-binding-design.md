@@ -31,7 +31,7 @@ Two halves, each where its facts are. Nothing is asked of the second until the f
 
 **The services: which folder, and is it still it** (`FolderBindings.check`, `src/services/folders/`). Every later tool goes through it. In order:
 
-1. The enrollment word and the machine are the binding's, else `enrollment`.
+1. The enrollment word and the machine are the binding's, else `enrollment`. The word stands for the machine's whole entry in the organization, so another owner added changes it too. The person did nothing then, so the app says so ("Who can use studio changed") and one press opens the folder again; its tabs stay.
 2. The place is allowed (next section). Judged from the path before the disk is touched, so a protected folder raises no prompt.
 3. What stands there is compared:
 
@@ -41,11 +41,12 @@ Two halves, each where its facts are. Nothing is asked of the second until the f
 | nothing or an empty mount point, its disk not mounted; or not permitted, or a read error | `unreadable` | can't be read just now |
 | macOS's protected folder, not opened by this person since the host started | `protected` | open it again |
 | another inode, or the same with another birth time | `replaced` | another folder is there now; choose |
-| device and inode agree, a birth time is missing on a side, and this run of the host hasn't held the folder open all along | `unconfirmed` | the same place, but not proven; confirm |
-| inode and birth time agree, the device's number doesn't (a disk mounted again gets a new one) | `unconfirmed` | the same |
+| device and inode agree, there is no birth time, and this run of the host didn't open the folder for someone | `unconfirmed` | the same place, but not proven; confirm |
+| inode and birth time agree, the device's number doesn't, on another disk than the home's | `unconfirmed` | the same |
+| the same on the home's own disk, whose number can change at a restart; no other disk can have come in its place | the checked folder | |
 | all agree | the checked folder | |
 
-Where a file system has no birth times, the host keeps the folder open from the moment it is bound: an inode in use isn't used again. When the host stops, that proof ends, and the person confirms once by opening the path again. That gives a new statement and never happens by itself.
+Where a file system has no birth times, the host keeps the folder open from the moment it is bound: an inode in use isn't used again. It does so only on the disk the home is on, since a held folder keeps another disk from ejecting; on that other disk a folder without birth times is taken by its inode while the host runs. When the host stops, the proof ends. The person confirms once, with one press, by opening the path again. That gives a new statement and never happens by itself, and the same folder isn't asked about twice in one run.
 
 A repository is compared only for acts that need it. A plain folder that becomes a repository, or one cloned again in place, is still that folder for its files; a Git act on it is refused `repository-replaced` and shown again.
 
@@ -53,15 +54,15 @@ A repository is compared only for acts that need it. A plain folder that becomes
 
 What the folder browser offers: under the account's home, no link leading out, protected ones once opened. And the location of a project registered on that machine, by its own path. Anything else is `outside-home`, without looking whether it exists.
 
-Out of reach for tools, though a chat or terminal can start there: the home and what holds it, `~/MAWS`, a chat's own folder, MAWS's own folders (its profile, its app) and anything in them, and any folder whose repository's top is one of these. Opening one succeeds and says `tools: 'none'` with the reason; a file call on it is `out-of-reach`. This is asked at every call, so a `.git` that appears in the home later counts. A folder that *contains* MAWS's profile opens; writes into the profile stay refused per file, as for a session.
+Out of reach for tools, though a chat or terminal can start there: the home and what holds it, `~/MAWS`, a chat's own folder, MAWS's own folders (its profile, its app) and anything in them, and any folder whose repository's top is one of these. Opening one succeeds and says `tools: false`; a file call on it is `out-of-reach`. This is asked at every call, so a `.git` that appears in the home later counts. A folder that *contains* MAWS's profile opens; writes into the profile stay refused per file, as for a session.
 
 ## How an effect acts on what was checked
 
 The check gives a `CheckedFolder`, not a path.
 
-- **A file.** The existing boundary (`src/services/files/service.ts`) opens a descriptor with no link on its way and proves it by a fresh lookup. A folder adds one comparison between the open and that lookup: what stands at the folder's path is the bound folder. Then bytes are read from, or later written to, the descriptor. To slip through, the folder must be swapped three times in a few hundred microseconds, each time between two particular system calls. The same for a listing and a watch. Neither macOS nor Linux gives Node an open relative to a held folder; this is the residue, and it is measured.
+- **A file.** The existing boundary (`src/services/files/service.ts`) opens a descriptor with no link on its way and proves it by a fresh lookup. A folder adds one comparison between the open and that lookup: what stands at the folder's path is the bound folder. Then bytes are read from, or later written to, the descriptor. To slip through, the folder must be swapped three times in a few hundred microseconds, each time between two particular system calls. A watch is the same. A listing opens and compares the folder before and after, and reads the names between by path, as a session's does. Neither macOS nor Linux gives Node an open relative to a held folder; this is the residue, and it is measured.
 - **A process** (`enter`). It is started *in* the folder by a two-line shell that compares where it stands (device, inode, birth second) and then `exec`s Git, a shell or the engine. A working directory follows the folder and not its name, so nothing lies between. On a mismatch it ends 111 without starting anything. It costs about 5 ms.
-- **A linked worktree's Git act** also compares the two Git directories, after entering, and names them to Git by environment. Git then opens them by path. What could land wrongly in that gap of a few milliseconds: a commit's objects and ref in another repository put at the same path that has a worktree entry of the same name. The gap is measured. For a plain checkout there is none, since `.git` is named relative to the folder.
+- **A Git act** also compares the Git directories, after entering, and names them to Git by environment, so Git searches no folder above. Git then opens them by path. What could land wrongly in that gap of a few milliseconds: a commit's objects and ref in another repository put at the same path that has a worktree entry of the same name. For a plain checkout, only a `.git` swapped in that gap inside the same folder.
 
 ## Versions
 
@@ -75,11 +76,11 @@ IPC 119, RL2 1.28, capability `rl2.folders`. No field of an existing command cha
 | Name | In | Out |
 |---|---|---|
 | `folder.open` | a `path`, or a `binding` to ask about; `open` for a protected one | the binding, id, path, name, repository, whether tools work; or `refused` with a reason |
-| `folder.list`, `folder.read` | binding, path, as `files.*` | as `files.*`, or `refused` |
-| `folder.watch`, `folder.unwatch` | binding, path | nothing, or `refused` |
+| `folder.list`, `folder.read` | binding, path, as `files.*` | as `files.*`, or `refused`; a listing says `ignoredUnknown`, since Git isn't asked before the folder is trusted, and the app says so under the tree |
+| `folder.watch`, `folder.unwatch` | binding, path | the id its changes are told by, or `refused` |
 | `folder.changed` | | id, path, kind, as `files.changed` |
 
-A refusal about the folder is part of the answer (`{status: 'refused', reason}`), so each side tells it from a missing file. Changes come on a new machine feed, `folder`, that names its binding. It opens only for a member owner and a folder that passes the check, and ends when either stops. Watches stay shared by real folder; a holder is a session or a folder's id, and hears only its own.
+A refusal about the folder is part of the answer (`{status: 'refused', reason}`), so each side tells it from a missing file. Changes come on a new machine feed, `folder`, that names its binding. It opens only for a member owner on a binding of theirs, and ends when they stop being one. It doesn't look at the folder: a watch does, before each batch it forwards. Watches stay shared by real folder; a holder is a session or a folder's id, and hears only its own.
 
 An older host doesn't list the capability: the app asks it nothing, and says what is missing in the words older hosts get today. An older app never asks. Reads are calls: no operation is kept in a ledger, and no path, binding or id is written to a log.
 
@@ -91,7 +92,7 @@ One type, in shared code, that can be stored:
 type Elsewhere = { machine: MachineRef; name: string; checkout: string | null; …today's SpawnTarget; folder?: { path: string; binding: string } };
 ```
 
-It lives on the chat's setup intent (`intent.elsewhere`), not only in the window: the daemon keeps it, every window hears it, and a reload keeps it. F2 gets it across a restart for nothing. An intent with `elsewhere` has no folder on this Mac: the local files service answers nothing for it, so a mistake above it can't show this Mac's files.
+It lives on the chat's setup intent (`intent.elsewhere`), not only in the window: the daemon keeps it, every window hears it, and a reload keeps it. F2 gets it across a restart for nothing. On the disk it is in a file of its own beside the intents, so a build that doesn't know the field still reads the chat. An intent with `elsewhere` has no folder on this Mac: the local files service answers nothing for it, so a mistake above it can't show this Mac's files.
 
 The window resolves a chat's **place** in one module (`src/renderer/src/ipc/place.ts`):
 
@@ -99,11 +100,11 @@ The window resolves a chat's **place** in one module (`src/renderer/src/ipc/plac
 type Place = { machine: MachineRef } & ({ at: 'session' } | { at: 'folder'; folder } | { at: 'none'; why });
 ```
 
-`machine` is always there. `machineFor` asks it. The Files store and the viewer ask it for their calls (`place.files.list`, `.read`, `.watch`) and know nothing of sessions or folders below that. A place is taken once, when a tool starts something, and what it started ends on the same one: an unwatch never goes to the machine chosen since.
+`machine` is always there. `machineFor` asks it. The Files store and the viewer ask it for their calls (`filesAt(tab)`: `list`, `read`, `watch`, `unwatch`) and know nothing of sessions or folders below that. `followPlaces` tells them when a chat's place changed. A file opened in a side tab keeps its machine with it, so a tab opened on one machine is never read on the next. A place is taken once, when a tool starts something, and what it started ends on the same one: an unwatch never goes to the machine chosen since.
 
 ## What the person sees in F1
 
-New chat, another machine: its place menu gets **Open folder…**, the same browser as New project, that registers nothing. The Files tool lists the folder. A project already there opens the same way when chosen. Saving, Git and Reveal say "not here yet". Send on a folder that isn't registered does today's steps first (trust, then registering it with Touch ID), until F6 starts the chat from the binding.
+New chat, another machine: its place menu gets **Open folder…**, the same browser as New project, that registers nothing. The Files tool lists the folder. A project already there opens the same way when chosen. Saving, Git and Reveal say "not here yet". Send on a folder that isn't registered first says that this adds it as a project there, whose name and place others in the organization can see; then come trust and Touch ID. That stands until F6 starts the chat from the binding.
 
 ## What the others get
 
