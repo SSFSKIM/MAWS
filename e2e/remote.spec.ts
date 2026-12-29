@@ -1770,7 +1770,7 @@ for (const direct of [false, true]) {
     const site = join(root, 'site'); // this Mac's own
     makeFolder(site);
     let scene: RemoteScene | null = null;
-    let a: MawsLaunch | null = null;
+    let a = null as MawsLaunch | null; // set in `launch`, which a narrowing doesn't see
     try {
       scene = await startRemoteScene({
         scratch: join(root, 'scene'),
