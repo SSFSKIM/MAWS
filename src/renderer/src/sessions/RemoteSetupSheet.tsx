@@ -226,11 +226,12 @@ function FolderSetup({ request }: { request: FolderRequest }) {
         goToFolder(open);
         return void discardChat(request.tab);
       }
-      moveFiles(request.tab, folder!.path);
+      const went = moveFiles(request.tab, folder!.path);
       useRemoteSpawn.getState().choose(request.tab, opening.target);
       sayFolder(request.tab, opening.target, null); // what was said of a folder at that path before
       if (!opening.tools) return sayNoTools(request.tab, opening.target, true);
-      return showFiles(request.tab);
+      if (!went) showFiles(request.tab); // else the file that was open stays in front
+      return;
     }
     setStep({ kind: 'busy', words: SETUP_WORDS.checking(name), quiet: true });
     const read = await checkTrust(machine, name, directory);

@@ -145,24 +145,33 @@ export async function chooseAnother(chat: AppSessionId): Promise<void> {
 /**
  * The person says where a folder that is gone went: the files open beside the chat are the ones there of the same place in
  * it. One with unsaved text stays with the folder it was begun in, and so does a tab another chat has of the file too.
+ * True: one went along, so what the person had open is still what they see.
  */
-export function moveFiles(chat: AppSessionId, to: string): void {
+export function moveFiles(chat: AppSessionId, to: string): boolean {
   const said = folderStandingOf(chat);
   const target = elsewhereFor(chat);
   const from = target === null ? null : placedAt(target);
-  if (target === null || said?.at !== 'refused' || said.reason !== 'gone' || from === null || from === to) return;
+  if (target === null || said?.at !== 'refused' || said.reason !== 'gone' || from === null || from === to) return false;
   const { machine } = target;
+  let went = false;
   const moved = (at: MachineRef | null | undefined, file: string): string | null =>
     at === machine && file.startsWith(`${from}/`) && useViewer.getState().entries.get(fileKey(machine, file))?.dirty !== true ? `${to}${file.slice(from.length)}` : null;
   for (const tab of workOf(chat)) {
     const layout = useLayout.getState();
     if (tab.kind === 'file') {
       const path = tab.appSessionId === chat ? moved(tab.machine, tab.path) : null;
-      if (path !== null && !heldFiles(layout).some((held) => held.tabId === tab.id && held.space !== chat)) layout.retargetTab(tab.id, { kind: 'file', path, line: tab.line, appSessionId: chat, machine });
+      if (path !== null && !heldFiles(layout).some((held) => held.tabId === tab.id && held.space !== chat)) {
+        layout.retargetTab(tab.id, { kind: 'file', path, line: tab.line, appSessionId: chat, machine });
+        went = true;
+      }
     } else if (tab.kind === 'tool' && tab.toolId === FILES) {
       const held = fileOfTab(layout.panelParams[tab.id]);
       const file = held === null ? null : moved(held.machine, held.file);
-      if (file !== null) layout.setPanelParams(tab.id, { ...held, file });
+      if (file !== null) {
+        layout.setPanelParams(tab.id, { ...held, file });
+        went = true;
+      }
     }
   }
+  return went;
 }

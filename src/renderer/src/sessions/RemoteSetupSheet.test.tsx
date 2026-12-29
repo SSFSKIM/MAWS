@@ -13,8 +13,8 @@ import type { TrustState } from '@shared/sessions/trust';
 import { project } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { registerCloseGuard } from '../keymap/actions-runtime';
-import { registerPanelTool } from '../panel/host';
+import { registerCloseGuard, workOf } from '../keymap/actions-runtime';
+import { panelHost, registerPanelTool } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { intent, MESSAGE, putIntent } from '../test-support/setup-intents';
 import { filesTool } from '../tools/code/files/FilesTool';
@@ -234,6 +234,26 @@ describe('a folder opened on another machine', () => {
     await go();
     expect(spawnTargetOf(TAB, null)).toMatchObject({ checkout: APP, folder });
     expect(fake.invoked('session.intent.discard')).toHaveLength(2);
+  });
+
+  it('where a folder that moved is now: the file open beside the chat is the one there, and stays in front', async () => {
+    install({ 'machine.folders.list': { entries: [], cursor: null }, 'folder.open': opened });
+    putIntent(intent({ appSessionId: TAB, location: null, message: MESSAGE }));
+    act(() => useLayout.setState({ hydrated: true }));
+    act(() => useLayout.getState().goTo(TAB));
+    const was = { machine: OTHER_MACHINE, name: 'mini', checkout: `${HOME}/before`, key: null, folder: { ...folder, path: `${HOME}/before` } };
+    act(() => useRemoteSpawn.getState().choose(TAB, was));
+    let held = '';
+    act(() => void (held = panelHost.addTool('files', { appSessionId: TAB, params: { file: `${HOME}/before/a.ts`, line: null, machine: OTHER_MACHINE } })));
+    act(() => sayFolder(TAB, was, { at: 'refused', reason: 'gone' }));
+    openSheet();
+    fireEvent.click(screen.getByRole('button', { name: '~/Developer/GitHub/app' }));
+    await waitFor(() => expect(screen.getByText(SETUP_WORDS.empty)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: BEFORE_CHAT.open }));
+    await waitFor(() => expect(useDialogs.getState().open).toBeNull());
+    expect(spawnTargetOf(TAB, null)).toMatchObject({ checkout: APP });
+    expect(workOf(TAB).map(({ id }) => id)).toEqual([held]);
+    expect(useLayout.getState().panelParams[held]).toMatchObject({ file: `${APP}/a.ts` });
   });
 
   it('says why a folder isn’t opened, and stays', async () => {

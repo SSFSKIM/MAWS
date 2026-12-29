@@ -267,7 +267,9 @@ describe('what the review found', () => {
     act(() => useLayout.getState().goTo(TWO));
     act(() => void useLayout.getState().openTab({ ...tab('/home/user/code/atlas/b.ts'), appSessionId: TWO }));
     act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
-    act(() => moveFiles(ONE, '/home/user/work/atlas'));
+    let went = false;
+    act(() => void (went = moveFiles(ONE, '/home/user/work/atlas')));
+    expect(went).toBe(true);
     const paths = (id: AppSessionId) => workOf(id).flatMap((one) => (one.kind === 'file' ? [one.path] : []));
     expect([paths(ONE), paths(TWO)]).toEqual([['/home/user/work/atlas/a.ts', '/home/user/code/atlas/b.ts'], ['/home/user/code/atlas/b.ts']]);
   });
