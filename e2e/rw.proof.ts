@@ -490,8 +490,10 @@ test('RW8: the journey', async () => {
         await sleep(3_000);
         const said = () => stage.page.locator('body').innerText();
         s.is('it is still this person’s to see', !/can’t see this session/i.test(await said()), true);
-        await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: 30_000, message: 'its branch' }).toBe(true);
-        s.note('its branch after ms', s.since());
+        // a machine before RW8 says "not yours" where it means "not yet": there the branch waits for the next lost link
+        const branch = await expect.poll(async () => /B\s*·\s*master/.test(await said()), { timeout: 30_000, message: 'its branch' }).toBe(true).then(() => true, () => false);
+        s.note('its branch after ms', branch ? s.since() : 'not in 30 s');
+        if (!setting.oldMachine) s.is('its branch is there again', branch, true);
       });
       for (const one of both) {
         await step('after B’s restart, send', one.lane, async (s) => {
@@ -679,6 +681,17 @@ test('RW8: the journey', async () => {
           s.did();
           await launch();
           const copy = main(stage.page).locator('.transcript-saved:visible');
+          if (setting.oldMachine) {
+            // it says nothing of whose the session is, so no copy was kept
+            await expect(main(stage.page).getByText('B doesn’t answer').first()).toBeVisible();
+            await sleep(3_000);
+            s.is('a copy of a session of an older machine', await copy.count(), 0);
+            route.restore();
+            await stage.linkUp();
+            await current(one);
+            await expect(main(stage.page).locator('[data-row-id]:visible').first()).toBeVisible();
+            return;
+          }
           await expect(copy.locator('[data-row-id]').first()).toBeVisible();
           s.note('the kept conversation on screen after ms', s.since());
           await expect(main(stage.page).getByText(/as of/).first()).toBeVisible();
@@ -696,6 +709,9 @@ test('RW8: the journey', async () => {
           await current(one);
           s.note('current after the link’s return, ms', Date.now() - back);
           await sleep(1_500);
+          // the engine's own word at each start, a line above the box, isn't the change being looked at
+          const notice = main(stage.page).getByRole('button', { name: /dismiss/i }).first();
+          if (await notice.isVisible()) { await notice.click(); await stage.rest(); await sleep(500); }
           const now = await end();
           s.is('the row the person was on', now.words, kept.words);
           s.is('moved by at most 4 px', Math.abs(now.top - kept.top) <= 4, true);
