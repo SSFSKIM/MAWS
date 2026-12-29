@@ -22,6 +22,7 @@ import { verifyPin } from './x2.ts';
 
 // e2e/rw.slot.ts gives a slot 15 minutes; the rest is for Playwright to end it and what it started.
 export const slotMinutes = 17;
+export const timeLimit = 'time limit'; // the one `stop` that is nobody's fault
 
 type Pins = {harness:string;product:string;sminos:string};
 type Work = {key:string;ordinal:number};
@@ -61,16 +62,19 @@ const system={
   load:()=>+loadavg()[0]!.toFixed(2),
 };
 
-/** Runs the slots there is time for. Exit 0 when they are done or the time is up, 1 for the harness, 3 for the Mac's load. */
-export async function runSlots(work:Work[],{minutes,run,clear,say,now,sleep,load}:{
-  minutes:number;run:(item:Work)=>Promise<End>;clear:()=>Promise<{ended:string[];left:string[]}>;say:(line:string)=>void;
-}&typeof system) {
-  const last=now()+(minutes-slotMinutes)*60_000; // the last moment a slot may start
+/**
+ * Runs the slots there is time for. Exit 0 when they are done or the time is up, 1 for the harness, 3 for the Mac's load.
+ * `stop` says why it ended before the last of them, or right after it for a reason that bars whatever would come next.
+ */
+export async function runSlots(work:Work[],{minutes,slot=slotMinutes,run,clear,say,now,sleep,load}:{
+  minutes:number;slot?:number;run:(item:Work)=>Promise<End>;clear:()=>Promise<{ended:string[];left:string[]}>;say:(line:string)=>void;
+}&typeof system):Promise<{faults:number;exit:number;stop?:string}> {
+  const last=now()+(minutes-slot)*60_000; // the last moment a slot may start
   let faults=0;
   const row={fault:0,load:0}; // with no result between them
   const stopped=(exit:number,why:string,rest:number)=>{
     say('stopped: '+why+'; '+rest+' '+(rest===1 ? 'slot' : 'slots')+' of this call not started');
-    return {faults,exit};
+    return {faults,exit,stop:why};
   };
   // What the last slot started is gone before the next one, or the call ends here: another call's slot too, if it was killed.
   const leftover=async()=>{
@@ -78,12 +82,13 @@ export async function runSlots(work:Work[],{minutes,run,clear,say,now,sleep,load
     if (ended.length) say('ended what the last slot left running: '+ended.join('; '));
     return left.join('; ');
   };
-  let left=await leftover();
+  let left=await leftover(), stop:string|undefined;
   if (left) return stopped(1,'still running from the last slot: '+left,work.length);
   for (const [i,item] of work.entries()) {
     const rest=work.length-i;
     if (now()>last) {
       say('time limit: '+rest+' slots of this call not started');
+      stop=timeLimit;
       break;
     }
     // Before the claim, while waiting costs no slot. One quiet read is enough: the slot's own admission is still the rule.
@@ -100,11 +105,11 @@ export async function runSlots(work:Work[],{minutes,run,clear,say,now,sleep,load
     left=await leftover();
     if (left) return stopped(1,'still running from the last slot: '+left,rest-1);
     if (end.cleanup) return stopped(1,'that slot\'s cleanup failed',rest-1);
-    if (end.refused) break; // so would every later one be, and none has been used up
+    if (end.refused) { stop='refused'; break; } // so would every later one be, and none has been used up
     if (row.fault===2) return stopped(1,'two harness faults in a row',rest-1);
     if (row.load===2) return stopped(3,'the Mac was too loaded for two slots in a row',rest-1);
   }
-  return {faults,exit:faults ? 1 : 0};
+  return {faults,exit:faults ? 1 : 0,...(stop && {stop})};
 }
 
 const root=fileURLToPath(new URL('../../..',import.meta.url));

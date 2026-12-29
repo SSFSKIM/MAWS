@@ -303,7 +303,6 @@ export async function views(n: Native, kind: string, s: Subject) {
     if (saved || long) o.mark(kind==='switch' ? 'warm' : kind==='reopen' ? 'recent' : 'readable');
     if (saved) {
       const now = await place(page);
-      if (!(await message(page).textContent())?.includes('RW draft')) o.violate('lost-draft');
       if (!now.anchor || !saved.anchor || saved.anchor.id!==now.anchor.id ||
         Math.abs(saved.anchor.offset-now.anchor.offset)>2 || saved.tool!==now.tool) o.violate('jump');
       // A cached page and a ready composer cannot prove the stream resumed.
@@ -314,6 +313,8 @@ export async function views(n: Native, kind: string, s: Subject) {
     }
     await current(page,s);
     o.mark(cold ? 'cold' : kind==='short-drop' ? 'controllable' : 'current');
+    // B keeps the draft: it is back a round trip after the rows, and by the time the page follows B again
+    if (saved && !(await message(page).textContent())?.includes('RW draft')) o.violate('lost-draft');
     if (!await auditWindow(page,s.ordinal,s.size-1)) o.violate('gap');
     if (long) {
       try {

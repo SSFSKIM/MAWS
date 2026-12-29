@@ -75,7 +75,8 @@ export function applicability(cell: Cell) {
   return { window: !peer, route: remote, endpoint: remote && !offline, daemon, bridge, inbox, uplink: daemon && remote };
 }
 
-export function readAttempt(cell: Cell, index: number, raw: unknown, collection: string) {
+// `unshaped`: a cell taken over a real network (two-macs.ts), whose round trip is whatever that network's is.
+export function readAttempt(cell: Cell & { unshaped?: true }, index: number, raw: unknown, collection: string) {
   const parsed = attemptSchema.safeParse(raw);
   requireEvidence(parsed.success, 'invalid attempt shape');
   const { sender, executor, probe, outcome, end, violations } = parsed.data;
@@ -87,7 +88,7 @@ export function readAttempt(cell: Cell, index: number, raw: unknown, collection:
   const barrier = collection + ':' + key + '#' + index;
   requireEvidence([sender, executor, probe].every(side => side.barrier === barrier), 'unmatched barrier');
   requireEvidence(probe.path === path && probe.rtt.length === (remote ? 5 : 0), 'missing same-path calibration');
-  const minimumRTT = roundTripMs(path);
+  const minimumRTT = cell.unshaped ? 0 : roundTripMs(path);
   requireEvidence(probe.rtt.every(t => t + 1 >= minimumRTT), 'probe bypassed shaper');
   requireEvidence(executor.repeated <= Math.max(0, executor.reads - 1), 'invalid repeated reads');
   requireEvidence(executor.owner === scene.owner && sender.start === scene.start &&

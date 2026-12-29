@@ -61,10 +61,10 @@ type Member = {
 type LocalHubModule = {
   LOCAL_ADMIN: string;
   keyId(pub: string): Promise<string>;
-  endorseDevice(org: string, member: string, device: Record<string, unknown>, key: CryptoKey, pub: string): Promise<unknown>; startLocalHub(options?: { heartbeatMs?: number }): Promise<{ url: string; admin(): Promise<Member>; stop(): Promise<void> }> };
+  endorseDevice(org: string, member: string, device: Record<string, unknown>, key: CryptoKey, pub: string): Promise<unknown>; startLocalHub(options?: { heartbeatMs?: number; port?: number }): Promise<{ url: string; admin(): Promise<Member>; stop(): Promise<void> }> };
 
-/** The org, its hub on a free port; the bundle is written under `scratch`. `heartbeatMs` as local-hub.ts takes it. */
-export async function startLocalOrg(scratch: string, options: { heartbeatMs?: number } = {}): Promise<LocalOrg> {
+/** The org, its hub on a free port; the bundle is written under `scratch`. `heartbeatMs` and `port` as local-hub.ts takes them. */
+export async function startLocalOrg(scratch: string, options: { heartbeatMs?: number; port?: number } = {}): Promise<LocalOrg> {
   const outfile = join(scratch, 'local-hub.cjs');
   await build({
     // local-hub.ts, and org-protocol's device endorsement for listDevice (the admin's device signs the new one in)

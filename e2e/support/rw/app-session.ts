@@ -153,6 +153,7 @@ interface Invocation {
   seen: boolean;
   returned: boolean;
   admitted: boolean;
+  refused?: string; // what the command said, where it did not do it
   release: () => void;
 }
 interface GateGlobal { __rwGate: Invocation }
@@ -160,32 +161,39 @@ interface GateGlobal { __rwGate: Invocation }
 export async function commandGate(n: Native, s: Subject, command: string, mode: 'observe' | 'hold' | 'lose') {
   const electron = n.app.app;
   await electron.evaluate(({ ipcMain }, { command, id, address, mode }) => {
-    type Response = { ok: boolean; value?: { disposition?: string; outcome?: string } };
-    type Handler = (event: unknown, input: {appSessionId:string}, ...args: unknown[]) => Promise<Response>;
+    type Response = { ok: boolean; value?: { disposition?: string; outcome?: string; reason?: string }; error?: { message?: string } };
+    type Input = {appSessionId?:string; name?:string; input?:{appSessionId?:string}};
+    type Handler = (event: unknown, input: Input, ...args: unknown[]) => Promise<Response>;
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
-    const channel = 'maws:cmd:session.' + command;
+    // RW6: a person's message goes as main's record of it, which names the command and answers with that command's result.
+    const message = command === 'send' || command === 'steer';
+    const channel = 'maws:cmd:' + (message ? 'intent.send' : 'session.' + command);
     const handler = handlers.get(channel);
     if (!handler) throw new Error('missing session handler');
     const gate: Invocation = { seen: false, returned: false, admitted: false, release: () => {} };
     (globalThis as unknown as GateGlobal).__rwGate = gate;
     const ready = new Promise<void>(resolve => { gate.release = resolve; });
     handlers.set(channel, async (event, input, ...args) => {
-      if (input?.appSessionId !== id && input?.appSessionId !== address) return handler(event, input, ...args);
+      const to = message ? input?.input?.appSessionId : input?.appSessionId;
+      if ((to !== id && to !== address) || (message && input.name !== 'session.' + command)) return handler(event, input, ...args);
       handlers.set(channel, handler);
       gate.seen = true;
       if (mode === 'hold') await ready;
       const answer = await handler(event, input, ...args);
       if (mode === 'lose') await ready;
       gate.returned = true;
-      gate.admitted = answer.ok && (command === 'answer' ? answer.value?.outcome === 'delivered' :
-        command === 'send' ? answer.value?.disposition === 'sent' : true);
+      // main's record answers with the command's own result inside its own
+      const result = message && answer.ok ? answer.value as unknown as Response : answer;
+      gate.admitted = result.ok && (command === 'answer' ? result.value?.outcome === 'delivered' :
+        command === 'send' ? result.value?.disposition === 'sent' : true);
+      if (!gate.admitted) gate.refused = result.ok ? JSON.stringify(result.value) : result.error?.message;
       return answer;
     });
   }, { command, id: s.id, address:s.address, mode });
   return {
     read: () => electron.evaluate(() => {
-      const { seen, returned, admitted } = (globalThis as unknown as GateGlobal).__rwGate;
-      return { seen, returned, admitted };
+      const { seen, returned, admitted, refused } = (globalThis as unknown as GateGlobal).__rwGate;
+      return { seen, returned, admitted, refused };
     }),
     release: () => electron.evaluate(() => (globalThis as unknown as GateGlobal).__rwGate.release()),
   };

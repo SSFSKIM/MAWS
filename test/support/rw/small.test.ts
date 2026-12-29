@@ -11,7 +11,7 @@ import { evaluate } from './run';
 import { attempts, roster, roundTripMs, smallAttempts, smallRoster, smallVersion, version, type Cell } from './scenarios';
 import { Observation } from './observation';
 import { slotEnd, smallReport, smallSchedule, smallWitness } from './small';
-import { owed, runSlots, slotMinutes, stage } from './small-run';
+import { owed, runSlots, slotMinutes, stage, timeLimit } from './small-run';
 
 const dirs:string[]=[];
 afterEach(()=>{ for (const dir of dirs.splice(0)) rmSync(dir,{recursive:true,force:true}); });
@@ -405,11 +405,11 @@ test('a call takes whole rounds in order, finishing a stopped one first', () => 
 
 type End=Partial<Awaited<ReturnType<Parameters<typeof runSlots>[1]['run']>>>;
 /** A call over the round's first six slots on a clock of its own: 3 minutes a slot, and the Mac's load as `load` has it. */
-async function call(minutes:number,ends:End[],{load=()=>0,sweeps=[]}:{load?:(now:number)=>number;sweeps?:{ended?:string[];left?:string[]}[]}={}) {
+async function call(minutes:number,ends:End[],{load=()=>0,sweeps=[],slot}:{load?:(now:number)=>number;sweeps?:{ended?:string[];left?:string[]}[];slot?:number}={}) {
   let now=0;
   const ran:string[]=[], said:string[]=[];
   let swept=0;
-  const outcome=await runSlots(smallSchedule().slice(0,6),{minutes,now:()=>now,say:line=>{ said.push(line); },
+  const outcome=await runSlots(smallSchedule().slice(0,6),{minutes,slot,now:()=>now,say:line=>{ said.push(line); },
     load:()=>load(now),sleep:async ms=>{ now+=ms; },
     clear:async()=>({ended:[],left:[],...sweeps[swept++]}),
     run:async item=>{
@@ -432,6 +432,16 @@ test('no slot starts that the time left cannot finish, and only a harness fault 
   expect(twice.said.at(-1)).toMatch(/two harness faults in a row.*2/);
   // Refused before its claim: every later slot would be, and none has been used up.
   expect(await call(600,[{},{fault:true,refused:true}])).toMatchObject({faults:1,exit:1,ran:2});
+});
+
+test('a call says why it stopped, on its last slot too, and holds back only the time its own slots may take', async () => {
+  expect((await call(600,[{},{},fault])).stop).toBeUndefined(); // gone through, one fault and all
+  expect(await call(slotMinutes+4,[])).toMatchObject({ran:2,stop:timeLimit});
+  expect(await call(slotMinutes+4,[],{slot:8})).toMatchObject({ran:5,stop:timeLimit});
+  expect(await call(600,[{},{},{},{},{},{cleanup:true}])).toMatchObject({exit:1,ran:6,stop:expect.stringMatching(/cleanup failed/)});
+  expect(await call(600,[{},{},{},{},fault,fault])).toMatchObject({exit:1,ran:6,stop:expect.stringMatching(/two harness faults/)});
+  expect(await call(600,[],{sweeps:[{},{},{},{},{},{},{left:['7 zsh /tmp/mrb-abc123']}]})).toMatchObject({exit:1,ran:6,stop:expect.stringMatching(/still running/)});
+  expect(await call(600,[{fault:true,refused:true}])).toMatchObject({exit:1,ran:1,stop:'refused'});
 });
 
 test('a loaded Mac is waited out before a slot is claimed, for as long as the call could still finish one', async () => {

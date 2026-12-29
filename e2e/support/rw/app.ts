@@ -34,9 +34,25 @@ async function running(n: Native, s: Subject, action: string) {
     await painted(card(page).filter({hasText:marker(n).trim()}));
     await painted(approve(page));
   } else if (['stop', 'steer', 'old-peer'].includes(action)) {
+    const turn = await turnShown(page, s);
     await issue(n, s, 'rw work');
     await painted(working(page));
+    // The button reads Stop from the message's write on; a Stop before its turn began is refused on another machine
+    // ('no-turn'), and is another act than stopping work.
+    await until(turn);
   }
+}
+
+/** Whether the window has heard, from now on, of an open turn of this session. */
+async function turnShown(page: Page, s: Subject): Promise<() => Promise<boolean>> {
+  await page.evaluate(({ id, address }) => {
+    const seen = window as unknown as { __rwTurn?: boolean };
+    seen.__rwTurn = false;
+    window.maws.on('session.status', ({ appSessionId, status }) => {
+      if (appSessionId === id || appSessionId === address) seen.__rwTurn = !!status.turn;
+    });
+  }, { id: s.id, address: s.address });
+  return () => page.evaluate(() => (window as unknown as { __rwTurn?: boolean }).__rwTurn === true);
 }
 
 async function press(page: Page, action: string) {
@@ -110,11 +126,17 @@ async function send(n: Native, s: Subject, action: string) {
   o.start();
   if (wake && !wake.valid) return wake.prove();
   await press(page, action);
-  await Promise.all([
-    feedback(page, action).then(() => o.mark('feedback')),
-    until(async () => (await gate.read()).returned).then(() => o.mark('callback')),
-  ]);
-  if (!(await gate.read()).admitted) { o.fail(); return wake ? wake.prove() : delivered(n,s); }
+  const fed = feedback(page, action).then(() => o.mark('feedback'));
+  fed.catch(() => undefined); // of an act that was refused, whose control may never change
+  await until(async () => (await gate.read()).returned);
+  o.mark('callback');
+  const { admitted, refused } = await gate.read();
+  if (!admitted) {
+    n.diagnostics?.({ refused: refused ?? 'no reason given' });
+    o.fail();
+    return wake ? wake.prove() : delivered(n,s);
+  }
+  await fed;
   if (action === 'send') {
     await painted(main(page).locator('[data-kind="user"]:visible').filter({ hasText:marker(n).trim() }).last());
     o.mark('receipt');
