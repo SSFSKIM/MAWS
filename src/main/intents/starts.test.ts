@@ -31,6 +31,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 class Machine {
   chats = 0;
   how: 'done' | 'working' | { refused: string; folder?: true } = 'done';
+  /** Who asks is not the member who started it, or may no longer see it. */
+  tells = true;
   readonly ops = new Map<string, Record<string, unknown>>();
   hear(message: DeviceMessage): Record<string, unknown>[] {
     if (message.t === 'act') {
@@ -48,6 +50,7 @@ class Machine {
     }
     if (message.t !== 'query') return [];
     const { opId } = message;
+    if (!this.tells) return [{ t: 'queried', opId, state: 'refused', reason: 'grade' }];
     return [{ t: 'queried', opId, ...(this.ops.get(opId) ?? { state: 'not-received', ledger: 'L1' }) }];
   }
   /** Its own ledger settles what it was at, as it starts again. */
@@ -222,6 +225,18 @@ describe('a chat’s start on another machine', () => {
     app.loses = 'nothing';
     app.linked();
     await until(() => app.now?.stands, 'started');
+    expect(app.machine.chats).toBe(1);
+  });
+
+  it('is never said not to have been to one its machine doesn’t tell: another member by now, or one who lost the right', async () => {
+    const app = new App(new Machine());
+    app.loses = 'coming';
+    app.starts.begin(INPUT, app.page);
+    await until(() => app.machine.chats, 1);
+    app.machine.tells = false;
+    app.cut();
+    app.back();
+    await until(() => app.now?.stands, 'unknown');
     expect(app.machine.chats).toBe(1);
   });
 
