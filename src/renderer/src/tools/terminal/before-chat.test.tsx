@@ -353,6 +353,19 @@ describe('the chat’s end and its start', () => {
     expect(useLayout.getState().panelParams[ref.id]).toMatchObject({ there: { session: S } });
   });
 
+  it('starts by itself once the folder that was replaced is back at its place and opened', async () => {
+    choose(TARGET);
+    await waitFor(() => expect(useRemoteSpawn.getState().chosen.get(A)?.folder?.binding).toBe('f1.one'));
+    there.now = 'two';
+    const tab = newTab();
+    const press = await screen.findByRole('button', { name: 'Open this one' });
+    expect(asked('pty.spawnIn')).toBe(1);
+    there.now = 'one';
+    fireEvent.click(press);
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running', cwd: '/r' }));
+    expect(asked('pty.spawnIn')).toBe(2);
+  });
+
   it('asks before it closes one that may run where the start wasn’t answered', async () => {
     there.unheard = 1;
     choose(TARGET);

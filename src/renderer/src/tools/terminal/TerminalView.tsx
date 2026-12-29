@@ -78,13 +78,13 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
 
   // RW9 F5: what kept a shell from starting on another machine is over: the machine is back, or the chat's folder there was
   // opened again. A tab whose shell never ran, or that couldn't be looked for, tries again by itself, once for each.
-  const chances = `${placeKey(place)}\n${machineUp(machines, info?.machine ?? lostTouch)}`;
+  const chances = `${placeKey(place)}\n${machineUp(machines, info?.machine ?? lostTouch)}\n${before === null}`; // the same folder, back at its place, is the same place
   const tried = useRef(chances);
   useEffect(() => {
     if (tried.current === chances) return;
     tried.current = chances;
     if (!machineUp(machines, info?.machine ?? lostTouch)) return;
-    if (neverRan(info) && info.machine !== ipc.localMachine) respawn(info.id);
+    if (neverRan(info) && info.machine !== ipc.localMachine) void (before === null && respawn(info.id));
     else if (id === null) lookAgain(state, { appSessionId, session });
   });
 
@@ -217,14 +217,15 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
       ) : null}
       <div className="relative min-h-0 flex-1">
         {pending === null ? (
-          <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 overflow-hidden bg-[var(--term-bg)] p-1" />
+          <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 isolate overflow-hidden bg-[var(--term-bg)] p-1" />
         ) : (
           <div data-terminal-pending="" className="h-full">
             <Standing state={pending} />
           </div>
         )}
         {neverRan(info) ? (
-          // over the surface, which stays: the terminal mounts into it and Try again starts it there
+          // over the surface, which stays: the terminal mounts into it and Try again starts it there. The surface is
+          // `isolate`, or the emulator's own layers would lie over this and take its presses.
           <div data-terminal-failed="" className="absolute inset-0 bg-bg">
             <Standing state={before ?? { kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
           </div>

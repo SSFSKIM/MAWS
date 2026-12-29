@@ -2251,7 +2251,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await a!.cleanup();
         a = null;
         page = await launch();
-        await openSurface(page, 'Terminal');
+        await expect(tool(), 'the panel comes back as it was, with the terminal').toBeVisible({ timeout: 60_000 }); // asked for by its icon meanwhile, it would be hidden
         terminal = await shownTerminal(page);
         await answers(terminal, 'ready at', 'what the shell printed before is there');
         await stopServer();
