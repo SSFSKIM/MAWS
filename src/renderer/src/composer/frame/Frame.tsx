@@ -41,9 +41,9 @@ export function Frame({ appSessionId, bindings, cwd, unstarted = false, machine,
           {bar && strip}
           <div
             data-composer-box
-            className={bar
+            className={`has-[[data-leaving]]:[&_[data-submit-state=send]]:opacity-50 ${bar
               ? 'flex min-h-11 min-w-0 items-end gap-2 rounded-2xl border border-border-strong bg-bg-raised pr-2 pl-3 shadow-float'
-              : 'flex min-w-0 flex-col gap-2 rounded-2xl border border-transparent bg-bg-raised p-2 shadow-composer focus-within:border-border-strong'}
+              : 'flex min-w-0 flex-col gap-2 rounded-2xl border border-transparent bg-bg-raised p-2 shadow-composer focus-within:border-border-strong'}`}
           >
             {!bar && attachments.length > 0 && <div className="min-w-0 px-1 pt-1">{strip}</div>}
             {/* Give the actual contenteditable the entire start field so the empty area accepts a click or a drop. */}
