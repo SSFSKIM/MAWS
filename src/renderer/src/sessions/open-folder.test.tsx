@@ -29,7 +29,6 @@ import { PlaceLine } from './PlaceLine';
 import { SessionDialogs } from './SessionDialogs';
 import { beforeCloseUnstarted, discardEmptyChat, isBlankChat, isEmptyChat } from './setup-actions';
 import { connectElsewhere, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from './spawn-target';
-import { useSetup } from './store';
 
 const [ONE, TWO] = ['11111111-1111-4111-8111-111111111101', '11111111-1111-4111-8111-111111111102'].map((id) => at(id as AppSessionId)) as [AppSessionId, AppSessionId];
 const MAWS = at('proj-maws' as ProjectId);
