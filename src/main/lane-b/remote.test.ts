@@ -411,6 +411,63 @@ describe('a Stop bound to what the window showed', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  // RW8: Stop pressed on a message on its way, whose turn has not opened yet
+  describe('pressed on a message whose turn has not opened', () => {
+    const M = '11111111-1111-4111-8111-111111111111';
+    const onMessage = { ...stop('L1', null), presented: { launchId: 'L1', turnId: null, message: M } };
+    const opened = (seq: number, ...messages: string[]) => ({ status: { ...running('L1', seq), turn: { ...turnOf('L1', seq), userMessageUuids: messages } } });
+    const NO_TURN = { ok: false, error: { code: 'internal', message: 'Not stopped: no turn had started on mini when you pressed Stop', issues: { refusal: 'no-turn' } } };
+    const pressed = async () => {
+      const l = boundLab();
+      const sub = await live(l);
+      l.link.onAct = settleWith(STOPPED);
+      const stopping = l.cmd('session.interrupt', onMessage);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(l.link.acts).toEqual([]);
+      return { ...l, sub, stopping };
+    };
+
+    it('waits for the turn that opens for that message, and stops it by its name', async () => {
+      const l = await pressed();
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
+      expect(await l.stopping).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
+      expect(l.link.acts.map((a) => a.request)).toEqual([expect.objectContaining({ action: 'session.interrupt', args: stop('L1', 5), atOnce: true, requires: BOUND })]);
+    });
+
+    it('stops no other turn, and says after two seconds that none had started', async () => {
+      const l = await pressed();
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, '22222222-2222-4222-8222-222222222222'));
+      await vi.advanceTimersByTimeAsync(1_499);
+      const early = vi.fn();
+      void l.stopping.then(early);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(early).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await l.stopping).toEqual(NO_TURN);
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(6, M)); // too late: the person has been told
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(l.link.acts).toEqual([]);
+    });
+
+    it('ends with the link it was pressed on, and stops nothing on the next one', async () => {
+      const l = await pressed();
+      l.link.lose();
+      expect(await l.stopping).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+      l.link.relink();
+      l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(l.link.acts).toEqual([]);
+    });
+
+    it('ends at once where another launch took the place of the one it was pressed on', async () => {
+      const l = await pressed();
+      l.sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+      l.sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: { ...running('L2', 1), turn: { ...turnOf('L2', 1), userMessageUuids: [M] } } });
+      expect(await l.stopping).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+      expect(l.link.acts).toEqual([]);
+    });
+  });
+
   it('refuses a bound Stop with an update’s words where the endpoint does not take the binding, and never sends it unbound', async () => {
     const l = boundLab(['rl2.executor.machine']); // an endpoint older than the binding
     const sub = await live(l);

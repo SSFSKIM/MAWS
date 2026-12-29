@@ -529,6 +529,30 @@ export class RemoteSession {
     return typeof turn?.id === 'string' ? turn.id : null;
   }
 
+  /**
+   * RW8: the turn that opens for `message` in `launchId`, once the stream shows one; null at `deadline` (epoch ms), at
+   * `stop`, or as soon as another launch is there. A turn that doesn't name the message is not it.
+   */
+  turnOfMessage(launchId: string, message: string, deadline: number, now: () => number): Promise<string | null> {
+    const found = (): string | null => {
+      const turn = this.state.status?.turn as { userMessageUuids?: unknown } | null | undefined;
+      return Array.isArray(turn?.userMessageUuids) && turn.userMessageUuids.includes(message) ? this.turnId() : null;
+    };
+    return new Promise((resolve) => {
+      const look = () => {
+        const here = this.#running && this.context()?.launchId === launchId;
+        const turn = here ? found() : null;
+        if (here && turn === null && now() < deadline) return;
+        clearTimeout(timer);
+        this.#waiters.delete(look);
+        resolve(turn);
+      };
+      const timer = setTimeout(look, Math.max(0, deadline - now()));
+      this.#waiters.add(look);
+      look();
+    });
+  }
+
   /** Whether a launch is on its way to `ready` (`starting`, `initializing`): an act waits for it rather than resuming. */
   launching(): boolean {
     const process = this.state.status?.process;

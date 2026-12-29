@@ -414,6 +414,8 @@ export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['sess
 export const TARGETED_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['fs.tasks', 'fs.unfollow', 'fs.agentEvents']);
 /** RW6: a Stop or an answer goes on the channel it was pressed on, and only this soon, however long it takes to write down. */
 const PRESSED_WAITS_MS = 2_000;
+/** RW8: how long a Stop pressed on a message whose turn has not opened waits for that turn. */
+const TURN_OPENS_MS = 2_000;
 const takenBack = (name: CommandName, machine: string): CommandResult<CommandName> => outcomeAsResult(name, machine, { state: 'refused', reason: 'withdrawn' });
 const SENDS: ReadonlySet<CommandName> = new Set<CommandName>(['session.send', 'session.steer']);
 /** Engine-host acts that act on a live launch alone: with none, nothing is acquired and nothing is sent. */
@@ -1079,7 +1081,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const pressed = held !== null;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
-    const { resume, presented, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
+    const { resume, presented: shown, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
+    let presented = shown;
+    if (name === 'session.interrupt' && shown?.message !== undefined) {
+      // RW8: Stop pressed on a message on its way means the turn that opens for it, and no other. What it waits here is
+      // within the press's own channel (`onThisChannel`), and the context below is judged after it
+      const { launchId, message } = shown;
+      presented = { launchId, turnId: shown.turnId ?? (await lane.session.turnOfMessage(launchId, message, Math.min(deadline, now() + TURN_OPENS_MS), now)) as PresentedStop['turnId'] };
+    }
     const fields: Fields = name === 'session.interrupt' && presented !== undefined ? { ...unbound, presented } : unbound;
     let context = lane.session.context();
     const resuming = context === null;

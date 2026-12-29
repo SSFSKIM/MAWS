@@ -45,6 +45,7 @@ import { hostHasThisWire } from '@shared/sessions/host-wire';
 import { HOST_UPDATING } from '../../composer/queue/host-wire';
 import { neutraliseGrant } from '@shared/engine/grant'; // UX wave U1c
 import { tellPresent } from '@shared/maws/tell'; // the direct tell
+import { useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { UNBOUND_ANSWER, type Capability, type ControlKey, type ControlResult, type SessionControls } from './types';
 
@@ -167,11 +168,14 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   // checked again directly before the interrupt is written, so one delayed past them reaches neither a successor launch
   // nor a later turn. No status held (a new page, a departed machine's), or none ready, binds nothing, and the Stop is
   // refused here: an unbound Stop would reach whatever launch and turn run when it lands. One pressed with no turn open
-  // (a message written, its turn not started) names the launch alone: this Mac's engine host interrupts what was written,
-  // and main refuses another machine's (stopContext).
+  // (a message written, its turn not started) names the launch alone: this Mac's engine host interrupts what was written.
+  // RW8: to another machine it names that message, the last of them, and main stops the turn that opens for it.
   const presentedNow = (): PresentedStop | null => {
     const status = now().status;
-    return status?.process === 'ready' ? { launchId: status.launchId, turnId: status.turn?.id ?? null } : null;
+    if (status?.process !== 'ready') return null;
+    if (status.turn != null || !remote) return { launchId: status.launchId, turnId: status.turn?.id ?? null };
+    const message = useQueueStore.getState().bySession.get(appSessionId)?.entries.findLast((e) => e.state !== 'queued' && e.messageUuid !== null)?.messageUuid;
+    return { launchId: status.launchId, turnId: null, ...(message != null && { message }) };
   };
   const interrupt = async (args: Parameters<SessionControls['interrupt']>[0], checking?: (words: string) => void): ReturnType<SessionControls['interrupt']> => {
     const presented = presentedNow();
