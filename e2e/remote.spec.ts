@@ -1936,7 +1936,7 @@ for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direc
           .not.toBeNull();
         await scene!.sminos.list({ engine: engine!, app: appSessionId, owners: [scene!.member], project: 'e2e-remote-gf', title: 'B’s session in the folder', cwd: timed });
         const { binding } = await invoke<{ binding: string }>(page, 'folder.open', { path: timed }, b.ref);
-        const ofSession = { machine: b.ref, session: addressOf(b.ref, appSessionId) } as unknown as MachineRef;
+        const ofSession = { machine: b.ref, session: appSessionId } as unknown as MachineRef;
         const kinds: [string, string, Record<string, unknown>][] = [['diff', 'git.diff', { scope: 'all' }], ['changesSince', 'git.changesSince', { against: 'HEAD' }], ['branchCommits', 'git.branchCommits', { limit: 50 }]];
         await expect(async () => void (await invoke(page, 'git.diff', { scope: 'all', directory: timed }, ofSession)), 'A may read B’s session’s checkout, once it is listed').toPass({ timeout: 60_000 });
         const reads: Record<string, number[]> = {};
