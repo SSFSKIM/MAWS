@@ -11,7 +11,7 @@ import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
 import { RELAY_COPY } from '../copy';
 import { parseMessageAgent } from '../../../transcript/model/sminos';
-import { RELAY_CONTINUE } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
+import { RELAY_CONTINUE, RELAY_OPENINGS } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
 export type RelayState =
   | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; sentSeq: number | null; parentTurnOpenAtSend: boolean; childEndedAt: string | null } // (a) session.steer answered with the uuid; whether the parent had a turn open when it was sent (the line's clause); childEndedAt: the agent turned terminal or exited before the parent forwarded (the line then warns that the forward may resume it)
@@ -57,7 +57,6 @@ function slotted(name: string | null): string | null {
 // Ticket 733a (its document, Design 5 and §D): a relay's text read by its own form, as an edit of its row begins: one of
 // the three openings the writer begins with at the text's start, and its closing words after it; `head` is the text up to
 // and with those words, MAWS's sentence around the names. Null for any other text.
-const RELAY_OPENINGS = ['Relay to agent ', 'Send a message to ', 'Reply to the cross-session message from '] as const;
 export function readRelay(text: string): { head: string } | null {
   if (!RELAY_OPENINGS.some((opening) => text.startsWith(opening))) return null;
   const close = text.indexOf(RELAY_CONTINUE);

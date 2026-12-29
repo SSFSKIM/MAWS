@@ -9,7 +9,7 @@
 // only returning to the bottom or Jump to latest resumes it. While following, structural changes and measurements
 // keep the end pinned.
 import { elementScroll, measureElement, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
@@ -34,7 +34,7 @@ import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
 import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
-import { RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type TranscriptScroll } from './scroll-carry'; // P4-B3
+import { listMounted, RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type MountedList, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
 import { useMoreAbove, useReadBack, useSourcePages } from './source-pages'; // the long-transcript window; mod client repair, U4: `useMoreAbove`
 import { useTranscriptWaiting, WaitingViewProvider } from './waiting-view'; // UX wave U1b
@@ -152,6 +152,7 @@ export interface TranscriptListProps {
   takeCarried?: () => TranscriptScroll | null;
   // where this list leaves the reader as it unmounts, and its rows' heights as it last measured them, by row id
   onLeave?: (scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void;
+  asMounted?: (list: MountedList) => () => void; // RW5: told of the list as it mounts, for a place asked for or brought between
   // ticket 1046, additive: the heights an earlier mount of the same transcript measured, its rows' first guesses here;
   // read once, as the list mounts
   sizes?: ReadonlyMap<string, number>;
@@ -181,7 +182,7 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, asMounted, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const scrollbarPointer = useRef<number | null>(null);
@@ -225,7 +226,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     dropHold();
   }, [dropHold, endOpening, giveUp]);
   useEffect(() => dropAnchor, [dropAnchor]);
+  const placedByReader = useRef(false); // RW5: the reader, or a command, has said where the list stands
   const changeFollow = useCallback((next: boolean) => {
+    if (!next) placedByReader.current = true;
     if (followingRef.current === next) return;
     followingRef.current = next;
     onFollowChange?.(next);
@@ -235,6 +238,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     movedBy.current = onMoved;
   });
   const moved = useCallback(() => {
+    placedByReader.current = true;
     giveUp();
     lastSeen.current = null;
     movedBy.current?.();
@@ -576,8 +580,19 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   useLayoutEffect(() => {
     const at = takeCarried?.() ?? null;
     goal.current = at === null || at.following ? null : { at, there: false, until: null };
+    const since = at === null ? performance.now() : -Infinity;
+    return asMounted?.({
+      now: () => whereNow.current(),
+      opened: () => !placedByReader.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
+      bring(place) {
+        goal.current = { at: place, there: false, until: null };
+        lookForGoal();
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
   }, []);
+  const [looked, lookForGoal] = useReducer((n: number) => n + 1, 0);
+  const whereNow = useRef<() => TranscriptScroll | null>(() => null);
   const opened = useRef(false);
   const rowsRef = useRef(rows); // as last committed, until the last of the rows' layout effects
   useLayoutEffect(() => {
@@ -621,7 +636,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     opened.current = true;
     if (index >= 0 && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per row list, reading the follow mode of the moment
-  }, [rows]);
+  }, [rows, looked]);
 
   // Ticket 1046: the end a list opens at is first placed on its rows' guesses, and the rows mounted there then measure:
   // each commit moves the end, and the virtualiser's own correction covers the rows above its old offset alone. So until
@@ -652,10 +667,24 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   }, [rows]);
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    return () => {
-      if (!onLeave || !element) return;
-      const at = goal.current?.there === false ? goal.current.at : placeNow.current(element);
+    if (!element) return;
+    whereNow.current = () => (goal.current?.there === false ? goal.current.at : placeNow.current(element));
+    if (!onLeave) return;
+    const left = () => {
+      const at = whereNow.current();
       if (at !== null) onLeave(at, measured);
+    };
+    // RW5: and as the reader comes to rest there, for a window that ends with no unmount
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const rests = () => {
+      clearTimeout(rest);
+      rest = setTimeout(left, RESTS_MS);
+    };
+    element.addEventListener('scroll', rests, { passive: true });
+    return () => {
+      clearTimeout(rest);
+      element.removeEventListener('scroll', rests);
+      left();
     };
   }, [onLeave, virtualizer, measured]);
 
@@ -836,6 +865,7 @@ const RowSlot = memo(function RowSlot({ row, renderRow }: { row: Row; renderRow:
 
 export interface TranscriptProps {
   source: TranscriptSource;
+  place?: string; // RW5, additive: the source is a saved copy, drawn in the place of the transcript with this key, whose reader's place it keeps
   variant: 'session' | 'child';
   actions?: Partial<TranscriptActions>;
   rewind?: RewindInterface;
@@ -924,6 +954,7 @@ const focusIsHereOrNowhere = (root: HTMLElement | null) => {
 // the top; how long after a pointer press on a message its focus counts as the pointer's (Desktop's test); how long the
 // prompt's tint lasts, past its 1.2 s fade, before it is taken off where no animation ended it
 const KEYED_GAP = 20;
+const RESTS_MS = 500; // RW5: how long a list is still before its reader's place is recorded
 const POINTER_FOCUS_MS = 500;
 const TINT_MS = 1300;
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -949,9 +980,9 @@ const NOTHING_WITHDRAWN: ReadonlySet<string> = new Set();
 // The rows the mirror runs over (UX wave U2b): the key's rows as a mount composes them, at rest or not, with its placed
 // rows, then the session's browser activity and the queue's tail. The list draws them; the store's jump reads the same
 // composition (`mountView`), so it opens the stretch the list draws.
-interface Composition { atRest: boolean; placed: readonly Row[]; activity: BrowserActivityAttachment; withdrawn: ReadonlySet<string>; tail: readonly Row[]; waiting?: 'stacked' }
-const placedRows = (state: TranscriptState | undefined, stored: Row[], { atRest, placed }: Pick<Composition, 'atRest' | 'placed'>) => withPlacedRows(atRest && state ? restingRows(state, stored) : stored, placed);
-const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Composition, 'atRest' | 'placed'>) => withQueueTail(withBrowserActivityRows(rows, activity), withdrawn, tail, waiting);
+interface Composition { atRest: boolean; asOf: boolean; placed: readonly Row[]; activity: BrowserActivityAttachment; withdrawn: ReadonlySet<string>; tail: readonly Row[]; waiting?: 'stacked' }
+const placedRows = (state: TranscriptState | undefined, stored: Row[], { atRest, asOf, placed }: Pick<Composition, 'atRest' | 'asOf' | 'placed'>) => withPlacedRows(atRest && state ? restingRows(state, stored, asOf) : stored, placed);
+const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Composition, 'atRest' | 'asOf' | 'placed'>) => withQueueTail(withBrowserActivityRows(rows, activity), withdrawn, tail, waiting);
 
 // UX wave U2b (the flag's outside term, R5): whether the rows each mounted view of a key hands in from outside the store
 // hold a message. The key's term is any mount's, so a mount holding none never clears another's, and a mount that
@@ -970,13 +1001,14 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
   return null;
 }
 
-export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
+export function Transcript({ source, place, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
+  const asOf = place !== undefined; // RW5: a saved copy, in its session's place
   const derived = useMemo(() => {
     const state = atRest ? useTranscriptStore.getState().entries[storeKey]?.state : undefined; // read when the rows change, as the rows are
-    return placedRows(state, stored, { atRest, placed });
-  }, [stored, atRest, storeKey, placed]);
+    return placedRows(state, stored, { atRest, asOf, placed });
+  }, [stored, atRest, asOf, storeKey, placed]);
   // E13: a session's browser activity as rows, under the `js` call each happened in or at its time (a child's transcript
   // shows none: the session's rows carry them); what main kept is listed on mount, so a reload shows them again
   const activitySession = browserActivity && variant === 'session' && source.key ? (source.key as AppSessionId) : null;
@@ -991,9 +1023,9 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   const drawnActivity = useMemo(() => (firstDrawn === null ? activity : { ...activity, standalone: activity.standalone.filter((entry) => Date.parse(entry.at) >= Date.parse(firstDrawn)) }), [activity, firstDrawn]);
   const queued = useMemo(() => queuedRows(derived, { activity: drawnActivity, withdrawn, tail, waiting }), [derived, drawnActivity, withdrawn, tail, waiting]);
   // The same composition, handed to the store for its jumps while this view is mounted (read when a jump is asked for)
-  const composition = useRef<Composition>({ atRest, placed, activity: drawnActivity, withdrawn, tail, waiting });
+  const composition = useRef<Composition>({ atRest, asOf, placed, activity: drawnActivity, withdrawn, tail, waiting });
   useLayoutEffect(() => {
-    composition.current = { atRest, placed, activity: drawnActivity, withdrawn, tail, waiting };
+    composition.current = { atRest, asOf, placed, activity: drawnActivity, withdrawn, tail, waiting };
   });
   useLayoutEffect(
     () =>
@@ -1169,13 +1201,15 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   useLayoutEffect(checkReveal, [revealed, checkReveal]);
   // P4-B3 (its Decision Log 14): where the last mount left the reader, and where this one does (RW5: a mount that shows
   // part of the session, or another's in the Peers tool, has a place of its own, which is not kept)
-  const keepsPlace = startAt === undefined && withheld === undefined;
-  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(storeKey) : null), [storeKey, keepsPlace]);
+  const keepsPlace = startAt === undefined && (withheld === undefined || place !== undefined);
+  const placeKey = place ?? storeKey; // RW5
+  const takeCarried = useCallback(() => (keepsPlace ? transcriptScrollOf(placeKey) : null), [placeKey, keepsPlace]);
+  const asMounted = useCallback((list: MountedList) => (keepsPlace ? listMounted(placeKey, list) : () => {}), [placeKey, keepsPlace]);
   // Ticket 1046: and the heights its rows had, which the next mount places them at
   const leave = useCallback((scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => {
-    if (keepsPlace) recordTranscriptScroll(storeKey, scroll);
-    recordRowSizes(storeKey, sizes);
-  }, [storeKey, keepsPlace]);
+    if (keepsPlace) recordTranscriptScroll(placeKey, scroll);
+    recordRowSizes(placeKey, sizes);
+  }, [placeKey, keepsPlace]);
 
   useEffect(() => {
     const store = useTranscriptStore.getState();
@@ -1370,7 +1404,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} sizes={rowSizesOf(storeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} asMounted={asMounted} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}

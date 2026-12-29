@@ -94,7 +94,7 @@ export const TurnSummarySchema = z.strictObject({
 
 const base = { id: z.string(), turnId: nullable(z.string()), at: z.string() };
 const LineCountsSchema = z.strictObject({ added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }); // UX wave U2
-const SubagentStatusSchema = z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped']);
+const SubagentStatusSchema = z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped', 'unknown']);
 const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'command', 'own', 'wake', 'consent', 'plugin'] as const; // U3: `Arrival['class']`
 // E7 start: a message between sessions (rows.ts's PeerMessage)
 const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'held', 'failed', 'unknown']), why: nullable(z.string()) });

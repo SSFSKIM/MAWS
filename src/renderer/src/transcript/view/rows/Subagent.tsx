@@ -24,8 +24,8 @@ export function SubagentGlyph({ agent, className }: { agent: SubagentRef; classN
   return <span className={className}>{SUBAGENT_GLYPHS[agent.glyph % SUBAGENT_GLYPHS.length]}</span>;
 }
 
-const ENDED = new Set<SubagentStatus>(['finished', 'finished_with_errors', 'stopped']);
-const MARK: Record<SubagentStatus, string | null> = { started: null, working: null, finished: '✓', finished_with_errors: '✕', stopped: '–' };
+const ENDED = new Set<SubagentStatus>(['finished', 'finished_with_errors', 'stopped', 'unknown']);
+const MARK: Record<SubagentStatus, string | null> = { started: null, working: null, finished: '✓', finished_with_errors: '✕', stopped: '–', unknown: '–' };
 
 function AgentLine({ row, agent, turn, now, live }: { row: SubagentRowData; agent: SubagentRef; turn: ReturnType<typeof useShapeTurn>; now: number; live: boolean }) {
   const { storeKey, actions } = useTranscriptContext();
@@ -65,7 +65,7 @@ export function SubagentRow({ row }: { row: SubagentRowData }) {
     return <div className="transcript-subagent" data-status={row.status}><div className="transcript-subagent-one"><GutterMark name="agents" />{lines}</div></div>;
   }
   const count = (...of: SubagentStatus[]) => row.agents.filter((agent) => of.includes(row.statuses[agent.taskId] ?? 'started')).length;
-  const [atWork, failed, stopped] = [count('started', 'working'), count('finished_with_errors'), count('stopped')];
+  const [atWork, failed, stopped, unknown] = [count('started', 'working'), count('finished_with_errors'), count('stopped'), count('unknown')];
   return (
     <div className="transcript-subagent" data-status={row.status}>
       <button type="button" className="transcript-run-line" aria-expanded={open} onClick={toggle}>
@@ -74,6 +74,7 @@ export function SubagentRow({ row }: { row: SubagentRowData }) {
         {atWork > 0 && <FactText>{AGENTS.working(atWork)}</FactText>}
         {failed > 0 && <FactText tone="bad">{AGENTS.failed(failed)}</FactText>}
         {stopped > 0 && <FactText>{AGENTS.stopped(stopped)}</FactText>}
+        {unknown > 0 && <FactText>{AGENTS.unknown(unknown)}</FactText>}
         <Chevron />
       </button>
       <DisclosureBody open={open}>

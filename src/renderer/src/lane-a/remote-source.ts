@@ -30,6 +30,7 @@ import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { terminalRows } from '../intents/rows'; // RW6
 import { ipc } from '../ipc/client';
+import { terminalOlder } from '../lane-b/saved-copy'; // RW5
 import { noteServed } from '../sessions/share/served-for'; // Peers, scalpel-1#1
 import { useTranscriptStore } from '../stores/transcript';
 import { PlaneTranscript } from './plane-transcript';
@@ -131,6 +132,7 @@ export function holdRemoteTranscript(appSessionId: AppSessionId, transcript: Pla
   entry.holders += 1;
   if (entry.holders === 1) transcript.open();
   terminalRows.set(appSessionId, () => rowsOf(transcript));
+  terminalOlder.set(appSessionId, () => transcript.state.getState().more);
   const holding = entry;
   return () => {
     holding.holders -= 1;
@@ -139,6 +141,7 @@ export function holdRemoteTranscript(appSessionId: AppSessionId, transcript: Pla
     if (held.get(appSessionId) !== holding) return;
     held.delete(appSessionId);
     terminalRows.delete(appSessionId);
+    terminalOlder.delete(appSessionId);
   };
 }
 
@@ -198,6 +201,7 @@ export function resetRemoteTranscripts(): void {
   for (const { transcript } of held.values()) transcript.close();
   held.clear();
   terminalRows.clear();
+  terminalOlder.clear();
   for (const { transcript } of agentsHeld.values()) transcript.close();
   agentsHeld.clear();
 }
