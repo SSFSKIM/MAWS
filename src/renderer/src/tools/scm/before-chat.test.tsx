@@ -168,6 +168,16 @@ describe('Source control of a folder before its chat', () => {
     await waitFor(() => expect(last('folder.git.branchCommits')).toBeGreaterThan(last('folder.git.watch'))); // not before: a commit between the two would show nowhere
   });
 
+  it('shows no more what it was, where its machine let the watch go and can’t give another', async () => {
+    open(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    const answer = there.answer;
+    there.answer = (name, input) => (name === 'folder.git.watch' ? fail('its status is too large') : answer(name, input));
+    told(null, 'initial');
+    await waitFor(() => expect(screen.getByText(SCM_COPY.gitUnavailable('its status is too large'))).toBeTruthy());
+    expect(document.querySelector('[data-scm-where-branch]')).toBeNull();
+  });
+
   it('says a plain folder is no repository, and that one became one', async () => {
     there.refuse = 'no-repository';
     open(SCM_TOOL_ID);

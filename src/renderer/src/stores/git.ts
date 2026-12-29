@@ -235,7 +235,9 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         else {
           hold.unanswered = UNANSWERED.has(result.error.code);
           if (w.machine !== client.localMachine && result.error.code === 'host_unavailable') hold.next = setTimeout(() => install(key, w, hold, again), awayPause((hold.refusals += 1)));
-          if (folderIssue(result.error) === null && get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)
+          // another hold's status stands (a kept one is no current status). RW9 F4: what its machine let go isn't so any more, unless it is only away
+          const stands = again ? result.error.code === 'host_unavailable' || [...w.holds.values()].some((one) => one.watching) : folderIssue(result.error) === null;
+          if (stands && get().entries.get(key)?.status && !kept.has(key)) return;
           kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
         }

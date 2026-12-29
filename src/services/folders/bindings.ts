@@ -232,6 +232,8 @@ export class FolderBindings {
   async #placed(path: string, opened: (folder: string) => boolean): Promise<{ repo: GitRepo; placed: NonNullable<Binding['repository']> } | null> {
     const repo = await discoverRepo(path, this.#files(opened));
     if (repo === null || repo.workTree === null) return null; // none, or a bare one: nothing is checked out
+    // a work tree elsewhere (`core.worktree`) that doesn't lead back to it: Git run there reads another repository, or none
+    if (repo.workTree !== path && (await discoverRepo(repo.workTree, this.#files(opened)))?.gitDir !== repo.gitDir) return null;
     const placed = async (at: string): Promise<Placed> => {
       const anchor = await this.#at(at);
       if (typeof anchor === 'string') throw new GitLayoutError(`not there: ${at}`);

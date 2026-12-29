@@ -32,9 +32,9 @@ const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', r
 
 export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
   const holds = new Map<string, Hold>(); // by owner
+  const joining = new Set<{ top: string; change: GitChanged | null }>(); // watches being made, and what their root was found to be since
   const telling = new Map<string, Promise<void>>(); // by checkout: its statuses go in the order they were read
   const ownerOf = (client: ClientId, binding: string) => `${client}\n${binding}`;
-  const holdOf = (client: ClientId, binding: string): Hold | undefined => holds.get(ownerOf(client, binding));
 
   async function on<T>(binding: string, by: FolderAsker, read: (top: string) => Promise<T>): Promise<T | FolderRefused> {
     const checked = await bindings.check(binding, by, { repository: true });
@@ -56,6 +56,13 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     git.release(owner);
   }
 
+  function giveBack(owner: string): void {
+    const held = holds.get(owner);
+    if (held === undefined) return;
+    held.count -= 1;
+    if (held.count === 0) release(owner);
+  }
+
   /** `change` null: only whether the checkout still stands. Told as ended, it ends for each that holds it: whoever still may asks again. */
   async function tell(id: string, change: GitChanged | null): Promise<void> {
     const mine = [...holds.values()].filter((hold) => hold.id === id);
@@ -69,6 +76,7 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     emit({ id, status: null, reason: change?.reason ?? 'worktree' });
   }
   function each(root: string, change: GitChanged | null): void {
+    if (change !== null) for (const one of joining) if (one.top === root) one.change = change;
     for (const id of new Set([...holds.values()].filter((hold) => hold.top === root).map((hold) => hold.id))) {
       const next = (telling.get(id) ?? Promise.resolve()).then(() => tell(id, change)).catch(() => {});
       telling.set(id, next);
@@ -83,24 +91,33 @@ export function createFolderGit({ bindings, git, emit }: FolderGitDeps) {
     'folder.git.branchCommits': read<CommandInput<'folder.git.branchCommits'>, Awaited<ReturnType<GitService['branchCommits']>>>((input) => git.branchCommits(input)),
 
     async 'folder.git.watch'({ binding }: { binding: string }, by: FolderAsker, client: ClientRef, lives: () => boolean) {
+      const owner = ownerOf(client.id, binding);
+      let made = false;
       const answer = await on(binding, by, async (top) => {
-        const [owner, id] = [ownerOf(client.id, binding), checkoutIdOf(decodeBinding(binding)!)];
-        const value = await git.watch(top, owner, true, true);
-        const held = holds.get(owner);
-        if (held === undefined) holds.set(owner, { owner, client: client.id, id, binding, by, top, count: 1 });
-        else held.count += 1;
-        return { status: 'watching' as const, id, value };
+        const id = checkoutIdOf(decodeBinding(binding)!);
+        const joined = { top, change: null as GitChanged | null };
+        joining.add(joined);
+        try {
+          const value = await git.watch(top, owner, true, true);
+          made = true;
+          const held = holds.get(owner);
+          if (held === undefined) holds.set(owner, { owner, client: client.id, id, binding, by, top, count: 1 });
+          else held.count += 1;
+          // told to those who watched the checkout already, while this one's first status was still being read
+          const since = joined.change?.status;
+          return { status: 'watching' as const, id, value: since !== undefined && since.checkedAt > value.checkedAt ? since : value };
+        } finally {
+          joining.delete(joined);
+        }
       });
-      const held = answer.status === 'refused' || !lives() ? holdOf(client.id, binding) : undefined;
-      if (held !== undefined) release(held.owner); // refused: none of the binding's holds stands any more
+      if (made && (answer.status === 'refused' || !lives())) giveBack(owner);
+      const others = answer.status === 'refused' ? holds.get(owner) : undefined;
+      if (others !== undefined) each(others.top, null); // another window's of the same app: it is told what this one was
       return answer;
     },
     // a hold is the client's own, so it is given back whatever became of the folder or of the person's rights
     'folder.git.unwatch'({ binding }: { binding: string }, _by: FolderAsker, client: ClientRef): void {
-      const held = holdOf(client.id, binding);
-      if (held === undefined) return;
-      held.count -= 1;
-      if (held.count === 0) release(held.owner);
+      giveBack(ownerOf(client.id, binding));
     },
 
     /** The Git service's `git.changed`, for each folder that watches its checkout. */

@@ -28,12 +28,12 @@ export function oldEnough(run: GitRun): (directory: string) => Promise<void> {
 
 const BY_NUL = ['worktree', 'list', '--porcelain', '-z'];
 const BY_LINE = BY_NUL.slice(0, -1);
-const SAYS = /^(?:worktree |HEAD |branch |detached$|bare$|locked(?: |$)|prunable(?: |$)|$)/;
+/** Its entries as Git writes them, each with its lines in their one order: a path with a line break fits no other way than by posing as whole entries. */
+const ENTRIES = /^(?:worktree .+\n(?:bare\n|HEAD [0-9a-f]{40,64}\n(?:branch .+|detached)\n)(?:locked(?: .*)?\n)?(?:prunable(?: .*)?\n)?\n)*$/;
 
 /** The list by line as the list by NUL would be; null where a path in it has a line break. */
 function byNul(lines: string): string | null {
-  const all = lines.split('\n');
-  return all.every((line) => SAYS.test(line)) ? all.join('\0') : null;
+  return ENTRIES.test(lines) ? lines.replaceAll('\n', '\0') : null;
 }
 
 /** `git worktree list --porcelain -z`'s answer, from a git without the `-z` too. */

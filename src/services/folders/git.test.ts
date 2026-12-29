@@ -116,6 +116,15 @@ describe('a checkout read', () => {
     expect((await ask('folder.git.branchCommits', { binding, limit: 5 })).value).toMatchObject({ commits: [], base: null });
   });
 
+  it('is refused where the repository’s work tree is another folder that doesn’t lead back to it', async () => {
+    const [away, apart] = [join(home, 'away'), join(site, 'apart')];
+    mkdirSync(away);
+    mkdirSync(apart);
+    await runGit(away, ['init', '-q']);
+    await runGit(away, ['config', 'core.worktree', apart]); // Git run in `apart` finds the checkout around it
+    expect(await ask('folder.git.branchCommits', { binding: await open(away), limit: 5 })).toEqual({ status: 'refused', reason: 'no-repository' });
+  });
+
   it('is refused for a folder in no repository, one that became a repository, and one whose top is a home', async () => {
     const plain = join(home, 'plain');
     mkdirSync(plain);
@@ -190,6 +199,30 @@ describe('a checkout watched', { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(told()).toContainEqual({ id, status: null, reason: expect.any(String) }), 10_000);
     await vi.waitFor(() => expect(told()).toContainEqual({ id: now.id, status: expect.objectContaining({ dirty: true }), reason: expect.any(String) }), 10_000);
     expect(told().filter((change) => change.id === id && change.status !== null)).toEqual([]);
+  });
+
+  it('refused to a second window tells the first, whose watch it was too', async () => {
+    const app = page();
+    const binding = await open(site);
+    const { id } = await watch(binding, app);
+    bus.emitted.splice(0);
+    swap();
+    expect(await watch(binding, app)).toEqual({ status: 'refused', reason: 'replaced' });
+    await vi.waitFor(() => expect(told()).toEqual([{ id, status: null, reason: expect.any(String) }]), 5_000);
+    expect(logs.at(-1)).toBe('[git] released a folder');
+  });
+
+  it('answers with what a session’s watch there was told while its own first status was read', async () => {
+    const binding = await open(site);
+    await git.watch(site, 'a session’s');
+    const first = git.watch.bind(git);
+    const later = { head: 'later', checkedAt: '2999-01-01T00:00:00.000Z' };
+    vi.spyOn(git, 'watch').mockImplementation(async (...args) => {
+      const status = await first(...args);
+      bus.emit('git.changed', { repoRoot: site, status: { ...status, ...later }, reason: 'head' });
+      return status;
+    });
+    expect((await watch(binding)).value).toMatchObject(later);
   });
 
   it('is held as often as it was asked for, by each client for itself', async () => {

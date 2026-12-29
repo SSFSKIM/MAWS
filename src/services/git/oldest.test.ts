@@ -37,6 +37,7 @@ describe('the worktrees from a git without `-z`', () => {
     const split = `worktree /r\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/main\n\nworktree /r/x\ny\nHEAD ${'a'.repeat(40)}\ndetached\n\n`;
     await expect(worktreeListed((_d, args) => (args.includes('-z') ? older(root, args) : Promise.resolve(split)), root)).rejects.toThrow('2.36');
     expect(worktreesOf((args) => (args.includes('-z') ? null : split))).toBeNull();
+    expect(worktreesOf((args) => (args.includes('-z') ? null : split.replace('\ny\n', '\nlocked\n')))).toBeNull(); // named like a line of Git's
     await expect(worktreeListed(real, home)).rejects.toThrow('not a git repository');
   });
 });
