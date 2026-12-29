@@ -1839,14 +1839,14 @@ for (const carrier of ['relay', 'direct'] as const) {
         await answers(id, new RegExp(`${mark}-\\d+-`), 'the shell says which it is');
         return new RegExp(`${mark}-(\\d+)-`).exec(await written(id))![1];
       };
-      // ms from a key to the screen that shows it, as the page has it; a warm-up first
+      // ms from a key to the terminal that has it, on the page; a warm-up first
       const echoes = async (id: string, count = 40) => {
         const all: number[] = [];
         for (let i = 0; i < count + 5; i++) {
           const before = (await terminalRows(page, id)).join('').length;
           const from = performance.now();
           await page.keyboard.press('x');
-          await page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').length > length, [id, before] as const, { polling: 'raf', timeout: 30_000 });
+          await page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').length > length, [id, before] as const, { polling: 4, timeout: 30_000 });
           if (i >= 5) all.push(performance.now() - from);
         }
         await page.keyboard.press('Control+U');
