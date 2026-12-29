@@ -34,7 +34,7 @@ export type Slot = {
   admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
   endLoad?:()=>void;
   hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
-  // The small run's alone (small.ts): given, a failed route is an attempt's outcome; absent, it is refused as X1 has it.
+  // The two-Mac check's alone (rw.pair.ts): given, a failed route is an attempt's outcome; absent, it is refused.
   started?:()=>void;
   witnessed?:(trials:Trial[],route:string|null)=>void;
 };
@@ -263,7 +263,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       };
       await slot.admit?.();
       await n.recalibrate();
-      // For the small run, what its route did after the action is read as the paired runner reads it.
+      // For the two-Mac check, what its route did after the action is read as the paired runner reads it.
       const carried = scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
       const subject = slot.witnessed ? carried : null;
       const meter = () => ({...route!.traffic,revision:route!.revision});

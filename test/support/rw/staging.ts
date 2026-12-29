@@ -60,7 +60,7 @@ function headOf(role:Role,profile:string) {
   return {digest:stateDigest(state),state};
 }
 
-// Longer than a slot's own limit (rw.slot.ts), so a sign-in cannot end inside the slot this root is for.
+// Longer than a slot takes, so a sign-in cannot end inside the slot this root is for.
 const SLOT_MS = 25*60_000;
 const WEEKLY_MS = 7*86_400_000 - 2*3_600_000;
 function usable(m:Manifest,stage:Stage,master:string) {

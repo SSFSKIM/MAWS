@@ -329,9 +329,9 @@ describe('acts', () => {
   });
 });
 
-// RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; the stale Stop
-// journeys in e2e/rw.journey.ts): a Stop is bound to the launch and turn the window showed when it was pressed
-// (`presented`), and is checked here before anything is acquired or sent. A Stop never wakes a process to stop it.
+// RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"): a Stop is
+// bound to the launch and turn the window showed when it was pressed (`presented`), and is checked here before anything
+// is acquired or sent. A Stop never wakes a process to stop it.
 describe('a Stop bound to what the window showed', () => {
   const turnOf = (launch: string, seq: number) => ({ id: `${APP}:${launch}:${seq}:0`, origin: 'human' as const, startedAt: '2026-10-31T00:00:00.000Z', acceptedAt: '2026-10-31T00:00:00.000Z', userMessageUuids: [] });
   const running = (launch: string, seq: number) => ({ ...statusOf(APP, launch), engineState: 'running', turn: turnOf(launch, seq) });
