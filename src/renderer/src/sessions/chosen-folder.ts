@@ -163,7 +163,11 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
   const offs = [
     useRemoteSpawn.subscribe(sweep),
     useMachines.subscribe(sweep),
-    useLayout.subscribe((s, before) => void (s.shown !== before.shown && s.shown !== null && lookAgain([s.shown]))),
+    // the chat comes in front: from another one, or from a page or the settings over it
+    useLayout.subscribe((s, before) => {
+      const uncovered = s.shown !== before.shown || s.destination !== before.destination || s.settings !== before.settings;
+      if (uncovered && s.shown !== null && s.destination === null && s.settings === null) lookAgain([s.shown]);
+    }),
     () => window.removeEventListener('focus', focused),
   ];
   return () => {

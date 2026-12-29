@@ -34,7 +34,7 @@ import { connectElsewhere, resetSpawnTargets, useRemoteSpawn, type SpawnTarget }
 
 const [ONE, TWO] = ['11111111-1111-4111-8111-111111111101', '11111111-1111-4111-8111-111111111102'].map((id) => at(id as AppSessionId)) as [AppSessionId, AppSessionId];
 const MAWS = at('proj-maws' as ProjectId);
-const THERE: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, folder: { path: '/home/dana/code/atlas', id: 'i', binding: 'f1.x' } };
+const THERE: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/home/user/code/atlas', key: null, folder: { path: '/home/user/code/atlas', id: 'i', binding: 'f1.x' } };
 const studio = (over: Partial<MachineState> = {}) => STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY], ...over });
 const roster = (...machines: MachineState[]) => act(() => useMachines.getState().applyRoster(machines));
 const DRAFT = { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Fix the login' }] }] }, attachments: [], updatedAt: '2026-12-30T00:00:00.000Z' };
@@ -85,21 +85,21 @@ const hold = (id: AppSessionId, target: SpawnTarget | null, over: object = {}) =
     useLayout.getState().goTo(null);
   });
 };
-const FOLDER = { machine: OTHER_MACHINE, path: '/home/dana/code/atlas/', label: 'Atlas' };
+const FOLDER = { machine: OTHER_MACHINE, path: '/home/user/code/atlas/', label: 'Atlas' };
 const open = (folder: Parameters<typeof openFolder>[0]) => act(() => openFolder(folder));
 
 describe('Open folder', () => {
   it('on another machine: a chat set to it with Files beside it, and no session, project or question on this Mac', async () => {
     expect(await open({ ...FOLDER, registry: 'p-atlas' })).toBe(ONE);
     expect(made).toEqual([{ projectId: null, location: null }]);
-    expect(chosen(ONE)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, label: 'Atlas', registry: 'p-atlas' });
+    expect(chosen(ONE)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/user/code/atlas', key: null, label: 'Atlas', registry: 'p-atlas' });
     expect([shown(), tools(ONE)]).toEqual([ONE, ['files']]);
     expect(main.calls.map((call) => call.name).filter((name) => /project|session\.(create|spawn)|files\./.test(name))).toEqual([]);
   });
 
   it('on this Mac: a chat in the folder, in its project where it has one', async () => {
-    await open({ machine: TEST_MACHINE, path: '/Users/dana/code/maws', projectId: MAWS });
-    expect(made).toEqual([{ projectId: MAWS, location: { kind: 'directory', path: '/Users/dana/code/maws' } }]);
+    await open({ machine: TEST_MACHINE, path: '/Users/me/code/maws', projectId: MAWS });
+    expect(made).toEqual([{ projectId: MAWS, location: { kind: 'directory', path: '/Users/me/code/maws' } }]);
     expect([chosen(ONE), tools(ONE)]).toEqual([undefined, ['files']]);
   });
 
@@ -123,13 +123,13 @@ describe('Open folder', () => {
 
   it('knows a folder by its machine: this Mac’s of the same path is another, and so is one of a machine of that name', async () => {
     hold(ONE, THERE);
-    expect(openIn({ machine: TEST_MACHINE, path: '/home/dana/code/atlas' })).toBeNull();
-    expect(openIn({ machine: 'mch_a_new_studio_0001' as MachineRef, path: '/home/dana/code/atlas' })).toBeNull();
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas-old' })).toBeNull();
-    hold(TWO, null, { location: { kind: 'directory', path: '/home/dana/code/atlas' } });
-    expect(openIn({ machine: TEST_MACHINE, path: '/home/dana/code/atlas' })).toBe(TWO);
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas' })).toBe(ONE);
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/link-to-atlas', id: 'i' }), 'by what the machine calls it').toBe(ONE);
+    expect(openIn({ machine: TEST_MACHINE, path: '/home/user/code/atlas' })).toBeNull();
+    expect(openIn({ machine: 'mch_a_new_studio_0001' as MachineRef, path: '/home/user/code/atlas' })).toBeNull();
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/code/atlas-old' })).toBeNull();
+    hold(TWO, null, { location: { kind: 'directory', path: '/home/user/code/atlas' } });
+    expect(openIn({ machine: TEST_MACHINE, path: '/home/user/code/atlas' })).toBe(TWO);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/code/atlas' })).toBe(ONE);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/link-to-atlas', id: 'i' }), 'by what the machine calls it').toBe(ONE);
   });
 
   it('isn’t a session in the folder, nor a chat that became one', async () => {
@@ -164,15 +164,15 @@ describe('a folder that moved', () => {
     const files = workOf(ONE)[0]!.id;
     const show = (machine: MachineRef, file: string) => act(() => useLayout.getState().setPanelParams(files, { machine, file } as never));
     const file = () => fileOfTab(useLayout.getState().panelParams[files])?.file;
-    show(OTHER_MACHINE, '/home/dana/code/atlas/src/main.ts');
-    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
-    expect(file(), 'nothing said that it moved').toBe('/home/dana/code/atlas/src/main.ts');
+    show(OTHER_MACHINE, '/home/user/code/atlas/src/main.ts');
+    act(() => moveFiles(ONE, '/home/user/work/atlas'));
+    expect(file(), 'nothing said that it moved').toBe('/home/user/code/atlas/src/main.ts');
     act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
-    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
-    expect(file()).toBe('/home/dana/work/atlas/src/main.ts');
-    show(TEST_MACHINE, '/home/dana/code/atlas/src/main.ts');
-    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
-    expect(file()).toBe('/home/dana/code/atlas/src/main.ts');
+    act(() => moveFiles(ONE, '/home/user/work/atlas'));
+    expect(file()).toBe('/home/user/work/atlas/src/main.ts');
+    show(TEST_MACHINE, '/home/user/code/atlas/src/main.ts');
+    act(() => moveFiles(ONE, '/home/user/work/atlas'));
+    expect(file()).toBe('/home/user/code/atlas/src/main.ts');
   });
 });
 
@@ -229,13 +229,13 @@ describe('Discard of a chat in a folder', () => {
 
 describe('the line’s press', () => {
   it('discards a chat whose machine left, and opens the browser for a folder that is gone', async () => {
-    main = installFakeMain((name) => ok(name === 'machine.folders.list' ? { entries: [{ name: 'work', path: '/home/dana/work', protected: false }], cursor: null } : { leftover: null }));
+    main = installFakeMain((name) => ok(name === 'machine.folders.list' ? { entries: [{ name: 'work', path: '/home/user/work', protected: false }], cursor: null } : { leftover: null }));
     hold(ONE, THERE);
     render(<PlaceLine appSessionId={ONE} />);
     act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Choose another…' })));
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
-    expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: ONE, machine: OTHER_MACHINE, home: '/home/dana' } });
+    expect(useDialogs.getState().open).toMatchObject({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: ONE, machine: OTHER_MACHINE, home: '/home/user' } });
     roster();
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Discard' })));
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
@@ -246,30 +246,30 @@ describe('the line’s press', () => {
 describe('what the review found', () => {
   it('another folder at the path of one a chat holds is not that one', () => {
     hold(ONE, THERE);
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas', id: 'another' })).toBeNull();
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/code/atlas', id: 'another' })).toBeNull();
     hold(TWO, { ...THERE, folder: undefined }); // not opened yet: its path is all there is
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas', id: 'another' })).toBe(TWO);
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/code/atlas', id: 'another' })).toBe(TWO);
   });
 
   it('a chat that starts in a worktree not made yet isn’t in the folder the worktree is made from', () => {
     putIntent(intent({ appSessionId: ONE, projectId: 'p-1' as never, location: { kind: 'newWorktree', repoRoot: '/r/atlas', name: 'fix', base: null } as never }));
     act(() => useRemoteSpawn.getState().choose(ONE, { ...THERE, key: 'k-atlas' as never }));
-    expect(openIn({ machine: OTHER_MACHINE, path: '/home/dana/code/atlas' })).toBeNull();
+    expect(openIn({ machine: OTHER_MACHINE, path: '/home/user/code/atlas' })).toBeNull();
   });
 
   it('a file in a tab of its own moves along too, and one that another space shows stays', () => {
     hold(ONE, THERE);
     const tab = (path: string) => ({ kind: 'file', path, line: null, appSessionId: ONE, machine: OTHER_MACHINE }) as const;
     act(() => useLayout.getState().goTo(ONE));
-    act(() => void useLayout.getState().openTab(tab('/home/dana/code/atlas/a.ts')));
-    act(() => void useLayout.getState().openTab(tab('/home/dana/code/atlas/b.ts')));
+    act(() => void useLayout.getState().openTab(tab('/home/user/code/atlas/a.ts')));
+    act(() => void useLayout.getState().openTab(tab('/home/user/code/atlas/b.ts')));
     hold(TWO, null);
     act(() => useLayout.getState().goTo(TWO));
-    act(() => void useLayout.getState().openTab({ ...tab('/home/dana/code/atlas/b.ts'), appSessionId: TWO }));
+    act(() => void useLayout.getState().openTab({ ...tab('/home/user/code/atlas/b.ts'), appSessionId: TWO }));
     act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
-    act(() => moveFiles(ONE, '/home/dana/work/atlas'));
+    act(() => moveFiles(ONE, '/home/user/work/atlas'));
     const paths = (id: AppSessionId) => workOf(id).flatMap((one) => (one.kind === 'file' ? [one.path] : []));
-    expect([paths(ONE), paths(TWO)]).toEqual([['/home/dana/work/atlas/a.ts', '/home/dana/code/atlas/b.ts'], ['/home/dana/code/atlas/b.ts']]);
+    expect([paths(ONE), paths(TWO)]).toEqual([['/home/user/work/atlas/a.ts', '/home/user/code/atlas/b.ts'], ['/home/user/code/atlas/b.ts']]);
   });
 
   it('a folder there stays open where Files is shown in every session, and is no New chat for this Mac', async () => {

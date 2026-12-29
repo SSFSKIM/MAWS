@@ -1807,8 +1807,8 @@ for (const direct of [false, true]) {
       const chatsThere = async () => (await invoke<{ intents: HeldChat[] }>(page, 'session.intent.list', undefined)).intents.filter((i) => i.elsewhere != null);
       const row = () => sidebarOf(page).getByRole('treeitem', { name: new RegExp(`^atlas on ${CB_NAME}`) });
       const away = async () => { // somewhere else in the app, with no chat made for it
-        await sidebarOf(page).getByRole('button', { name: 'New chat', exact: true }).click();
-        await expect(line()).toHaveCount(0);
+        await sidebarOf(page).getByRole('button', { name: 'Fleet', exact: true }).click();
+        await expect(page.getByRole('heading', { level: 1, name: 'Fleet', exact: true })).toBeVisible();
       };
       const openMenu = async (project: string, item: string) => {
         await showProjectList(page);

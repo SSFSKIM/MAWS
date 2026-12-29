@@ -20,7 +20,7 @@ import { holdsSend, placeStateOf } from './place-state';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from './spawn-target';
 
 const CHAT = at('draft-1' as AppSessionId);
-const OPEN: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/Users/dana/code/atlas', key: null, folder: { path: '/Users/dana/code/atlas', id: 'i', binding: 'f1.x' } };
+const OPEN: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/Users/me/code/atlas', key: null, folder: { path: '/Users/me/code/atlas', id: 'i', binding: 'f1.x' } };
 const NOW = Date.parse('2026-12-30T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const machine = (over: Partial<MachineState> = {}) => STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY], ...over });
@@ -76,7 +76,7 @@ describe('a folder on another machine, before the chat starts', () => {
     choose(OPEN);
     roster(machine({ state: 'down', since: ago(3_600_000) }));
     const [words, press, held] = said();
-    expect(words).toMatch(/^studio doesn’t answer.*\. This folder opens again when it’s back$/);
+    expect(words).toMatch(/^studio doesn’t answer/);
     expect([press, held]).toEqual([null, true]);
   });
 
@@ -100,13 +100,13 @@ describe('a folder on another machine, before the chat starts', () => {
   it.each<[FolderReason, string, string | null, boolean]>([
     ['gone', 'This folder isn’t on studio any more', 'Choose another… (choose)', true],
     ['replaced', 'Another folder is at ~/code/atlas now', 'Open this one (again)', true],
-    ['unconfirmed', 'Is this still your folder? studio can’t tell since it restarted', 'Yes, open it (again)', true],
+    ['unconfirmed', 'Is this still your folder?', 'Yes, open it (again)', true],
     ['unreadable', 'studio can’t read this folder right now', 'Try again (again)', true],
     ['enrollment', 'Who can use studio changed', 'Open again (again)', true],
     ['owners-only', 'Only studio’s owners can open a folder there', null, true],
     ['protected', 'macOS protects this folder on studio', 'Open it (again)', true],
     ['no-folder', 'There is no folder there on studio', 'Choose another… (choose)', true],
-    ['outside-home', 'studio opens only folders in its home folder', 'Choose another… (choose)', true],
+    ['outside-home', 'This isn’t in studio’s home folder', 'Choose another… (choose)', true],
     ['symlink-escape', 'This folder links out of the home folder', 'Choose another… (choose)', true],
     ['out-of-reach', WHERE, null, false], // a chat starts there all the same
     ['repository-replaced', 'Another repository is here now', 'Open again (again)', false],
@@ -127,7 +127,7 @@ describe('a folder on another machine, before the chat starts', () => {
 
   it.each<[NoFolder, Partial<SpawnTarget>, Partial<MachineState>, string, boolean]>([
     ['home', { checkout: HOME_CHECKOUT }, {}, 'studio’s home folder', false],
-    ['older', {}, { capabilities: [] }, 'Update MAWS on studio to work in this folder before the chat starts', false], // it starts there as before
+    ['older', {}, { capabilities: [] }, 'Update MAWS on studio to open this folder', false], // it starts there as before
   ])('%s: a chat can start there', (what, target, over, words, held) => {
     choose({ ...OPEN, folder: undefined, ...target });
     roster(machine(over));

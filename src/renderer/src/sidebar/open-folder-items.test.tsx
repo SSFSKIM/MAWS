@@ -33,8 +33,8 @@ const MINI = 'mch_mini_0000000000001' as MachineRef;
 const machine = (over: Partial<MachineState> = {}) => STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY], ...over });
 const location = (ref: MachineRef, path: string, over: Partial<OrgProjectLocation> = {}): OrgProjectLocation => ({ machine: ref, pid: 'p-atlas', path, key: 'k' as OrgKey, name: 'atlas', source: 'folder', acts: true, ...over });
 const registered = (...locations: OrgProjectLocation[]): RegistryProject => ({ id: 'reg-atlas', name: 'Atlas', hub: true, renamable: true, locations });
-const LOCAL = location(TEST_MACHINE, '/Users/dana/code/atlas');
-const REMOTE = location(OTHER_MACHINE, '/home/dana/code/atlas');
+const LOCAL = location(TEST_MACHINE, '/Users/me/code/atlas');
+const REMOTE = location(OTHER_MACHINE, '/home/user/code/atlas');
 const P = at('p-atlas' as ProjectId);
 const RECORD = project(P, 0, { name: 'Atlas', directory: LOCAL.path });
 
@@ -98,7 +98,7 @@ describe('in a project’s menu', () => {
   });
 
   it('asks which where there are several, this Mac first, and leaves out a folder that is missing or no machine of yours', async () => {
-    const away = location(MINI, '/Users/dana/atlas');
+    const away = location(MINI, '/Users/me/atlas');
     const folders = foldersOf(RECORD, registered(REMOTE, away, LOCAL, location(OTHER_MACHINE, '/gone', { state: 'missing' }), location(OTHER_MACHINE, '/theirs', { acts: false })));
     expect(folders.map((f) => [f.machine, f.path])).toEqual([[TEST_MACHINE, LOCAL.path], [OTHER_MACHINE, REMOTE.path], [MINI, away.path]]);
     const [sub] = await menu(folders);
@@ -115,9 +115,9 @@ describe('in a project’s menu', () => {
 
 describe('beside a project’s locations', () => {
   it('is on each folder that can be opened now, and opens that machine’s', async () => {
-    render(<ProjectLocations project={registered(LOCAL, REMOTE, location(MINI, '/Users/dana/atlas'))} view={{ machine: (ref) => ({ name: ref === TEST_MACHINE ? 'This Mac' : ref === OTHER_MACHINE ? 'studio' : 'mini', local: ref === TEST_MACHINE, up: ref !== MINI, since: null }), seen: {} }} />);
-    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open folder, ~/code/atlas on This Mac', 'Open folder, /home/dana/code/atlas on studio']);
-    fireEvent.click(screen.getByRole('button', { name: 'Open folder, /home/dana/code/atlas on studio' }));
+    render(<ProjectLocations project={registered(LOCAL, REMOTE, location(MINI, '/Users/me/atlas'))} view={{ machine: (ref) => ({ name: ref === TEST_MACHINE ? 'This Mac' : ref === OTHER_MACHINE ? 'studio' : 'mini', local: ref === TEST_MACHINE, up: ref !== MINI, since: null }), seen: {} }} />);
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open folder, ~/code/atlas on This Mac', 'Open folder, /home/user/code/atlas on studio']);
+    fireEvent.click(screen.getByRole('button', { name: 'Open folder, /home/user/code/atlas on studio' }));
     await settle();
     expect(chosen()).toMatchObject({ machine: OTHER_MACHINE, checkout: REMOTE.path, registry: 'reg-atlas' });
   });
@@ -131,14 +131,14 @@ describe('in a started session’s location', () => {
   };
 
   it('opens the folder on the session’s own machine', async () => {
-    fireEvent.click(show(addressOf(OTHER_MACHINE, 's1' as AppSessionId), { directory: '/home/dana/code/atlas', projectId: addressOf(OTHER_MACHINE, 'p-atlas' as ProjectId) })!);
+    fireEvent.click(show(addressOf(OTHER_MACHINE, 's1' as AppSessionId), { directory: '/home/user/code/atlas', projectId: addressOf(OTHER_MACHINE, 'p-atlas' as ProjectId) })!);
     await settle();
     expect(made).toEqual([{ projectId: null, location: null }]);
-    expect(chosen()).toMatchObject({ machine: OTHER_MACHINE, checkout: '/home/dana/code/atlas', key: null });
+    expect(chosen()).toMatchObject({ machine: OTHER_MACHINE, checkout: '/home/user/code/atlas', key: null });
   });
 
   it('opens a worktree on this Mac as that worktree', async () => {
-    const repoRoot = '/Users/dana/code/atlas';
+    const repoRoot = '/Users/me/code/atlas';
     fireEvent.click(show(at('s1' as AppSessionId), { directory: `${repoRoot}/.claude/worktrees/tabs`, projectId: P })!);
     await settle();
     expect(made).toEqual([{ projectId: P, location: { kind: 'existingWorktree', repoRoot, path: `${repoRoot}/.claude/worktrees/tabs` } }]);

@@ -55,8 +55,8 @@ afterEach(() => {
 });
 
 describe('the title of a draft', () => {
-  const named = (over: Partial<SetupIntent>, target: SpawnTarget | null = null, project?: { name: string }) => draftName(intent(ONE, over), target, project, '/Users/dana');
-  const studio = (over: Partial<SpawnTarget> = {}): SpawnTarget => ({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, ...over });
+  const named = (over: Partial<SetupIntent>, target: SpawnTarget | null = null, project?: { name: string }) => draftName(intent(ONE, over), target, project, '/Users/me');
+  const studio = (over: Partial<SpawnTarget> = {}): SpawnTarget => ({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/user/code/atlas', key: null, ...over });
 
   it('is its first line with text in it, else the message held back', () => {
     expect(named({ draft: text('', '  Rework the tab strip  ', 'and its menu') }).title).toBe('Rework the tab strip');
@@ -64,10 +64,10 @@ describe('the title of a draft', () => {
   });
 
   it('is the folder it works in while nothing is typed, and New chat where it has none', () => {
-    expect(named({ location: { kind: 'directory', path: '/Users/dana/code/maws' } }, null, { name: 'MAWS' }).title).toBe('MAWS');
+    expect(named({ location: { kind: 'directory', path: '/Users/me/code/maws' } }, null, { name: 'MAWS' }).title).toBe('MAWS');
     expect(named({ location: { kind: 'existingWorktree', repoRoot: '/r', path: '/r/.claude/worktrees/tab-strip' } }, null, { name: 'MAWS' }).title).toBe('tab-strip');
-    expect(named({ projectId: null, location: { kind: 'directory', path: '/Users/dana/notes' } }).title).toBe('notes');
-    expect(named({ projectId: null, location: { kind: 'directory', path: '/Users/dana' } }).title).toBe(NEW_CHAT);
+    expect(named({ projectId: null, location: { kind: 'directory', path: '/Users/me/notes' } }).title).toBe('notes');
+    expect(named({ projectId: null, location: { kind: 'directory', path: '/Users/me' } }).title).toBe(NEW_CHAT);
     expect(named({ projectId: null, location: null, draft: text('') }).title).toBe(NEW_CHAT);
   });
 
@@ -134,7 +134,7 @@ describe('which chats have a row', () => {
 // RW9 F2 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md)
 describe('a chat set to a folder on another machine', () => {
   const THERE = addressOf(OTHER_MACHINE, 'p-atlas' as ProjectId);
-  const elsewhere = (over: object = {}) => ({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/dana/code/atlas', key: null, folder: { path: '/home/dana/code/atlas', id: 'i', binding: 'f1.x' }, ...over });
+  const elsewhere = (over: object = {}) => ({ machine: OTHER_MACHINE, name: 'studio', checkout: '/home/user/code/atlas', key: null, folder: { path: '/home/user/code/atlas', id: 'i', binding: 'f1.x' }, ...over });
   const studio = (over: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: '2026-12-22T08:00:00.000Z', generation: 1, carrier: 'direct', capabilities: [FOLDERS_CAPABILITY], owner: true, ...over });
   const chat = (over: object = {}) => intent(ONE, { projectId: null, location: null, elsewhere: elsewhere(over), ...(over as Partial<SetupIntent>) } as never);
   const put = (one: SetupIntent) => act(() => {
@@ -177,12 +177,12 @@ describe('a chat set to a folder on another machine', () => {
 
   it('sits under its project on that machine, the deepest that holds it, and in Chats where it has none', () => {
     openBeside();
-    act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(THERE, project(THERE, 9, { name: 'Atlas', directory: '/home/dana/code/atlas' })), projectsVersion: s.projectsVersion + 1 })));
-    put(chat({ checkout: '/home/dana/code/atlas/web', folder: undefined }));
+    act(() => useSessions.setState((s) => ({ projects: new Map(s.projects).set(THERE, project(THERE, 9, { name: 'Atlas', directory: '/home/user/code/atlas' })), projectsVersion: s.projectsVersion + 1 })));
+    put(chat({ checkout: '/home/user/code/atlas/web', folder: undefined }));
     openBeside();
-    expect(drafts()[0]!.group).toBe(sessionRowOf('/home/dana/code/atlas/web'));
+    expect(drafts()[0]!.group).toBe(sessionRowOf('/home/user/code/atlas/web'));
     expect(drafts()[0]!.group).not.toBe(CHATS);
-    put({ ...chat({ checkout: '/home/dana/code/atlas-old', folder: undefined }), updatedAt: '2026-12-22T09:00:01.000Z' });
+    put({ ...chat({ checkout: '/home/user/code/atlas-old', folder: undefined }), updatedAt: '2026-12-22T09:00:01.000Z' });
     expect(drafts()[0]!.group).toBe(CHATS); // a name that only begins the same
   });
   const sessionRowOf = (path: string) => rowOfFolder(useSessions.getState(), TEST_MACHINE, { machine: OTHER_MACHINE, path });

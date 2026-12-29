@@ -74,7 +74,7 @@ export function placeWords(state: PlaceState): PlaceWords {
     case 'waiting':
       return where;
     case 'away':
-      return { words: state.path === null || state.path === HOME_CHECKOUT ? state.words : `${state.words}. ${AWAY_RETURNS}`, act: null }; // waiting is what helps
+      return { words: state.words, act: null }; // waiting is what helps
     case 'left':
       return { words: state.words, act: state.signIn ? null : { does: 'discard', label: 'Discard' } };
     case 'no':
@@ -91,11 +91,13 @@ export function placeWords(state: PlaceState): PlaceWords {
     case 'out-of-reach': // a chat starts there all the same, and Files says why it shows nothing
       return where;
     case 'older':
-      return say(`Update MAWS on ${name} to work in this folder before the chat starts`);
+      return say(`Update MAWS on ${name} to open this folder`);
     case 'unconfirmed':
-      return say(`Is this still your folder? ${name} can’t tell since it restarted`);
+      return say('Is this still your folder?');
     case 'replaced':
       return say(`Another folder is at ${state.path === null ? 'this place' : fromHome(state.path)} now`);
+    case 'outside-home':
+      return say(`This isn’t in ${name}’s home folder`);
     case 'protected':
       return say(`macOS protects this folder on ${name}`);
     default:
@@ -115,7 +117,6 @@ export function runningWords({ running, unreached }: StillRunning): string[] {
   });
   return [...ends, ...unreached.map((machine) => `${machine} doesn’t answer, so what runs in a terminal there may go on.`)];
 }
-const AWAY_RETURNS = 'This folder opens again when it’s back';
 
 export const PLACE = {
   /** Under a tree drawn before its machine went away. */

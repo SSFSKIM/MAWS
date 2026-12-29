@@ -8,7 +8,7 @@ import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
-import { forgetFolders, folderStandingOf, sayFolder } from '../ipc/place';
+import { elsewhereFor, forgetFolders, folderStandingOf, sayFolder } from '../ipc/place';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { installFakeMain, ok } from '../test-support/code';
@@ -212,5 +212,21 @@ describe('answers out of their time', () => {
     await settle();
     expect(asked()).toEqual([{ binding: 'f1.one' }]);
     expect(hooks.returned).toHaveBeenCalledExactlyOnceWith(CHAT);
+  });
+
+  it('a refused folder is asked after as the person comes back to the chat from a page over it', async () => {
+    choose(OPENED);
+    roster(machine());
+    act(() => useLayout.getState().goTo(CHAT));
+    start();
+    await settle();
+    act(() => sayFolder(CHAT, elsewhereFor(CHAT)!, { at: 'refused', reason: 'gone' }));
+    main = installFakeMain(() => ok({ status: 'open', binding: 'f1.one', id: 'id-one', path: '/r/atlas', name: 'atlas', repository: null, tools: true }));
+    act(() => useLayout.getState().openDestination({ kind: 'fleet' }));
+    await settle();
+    expect(asked()).toEqual([]);
+    act(() => useLayout.getState().goTo(CHAT));
+    await settle();
+    expect([asked(), folderStandingOf(CHAT)]).toEqual([[{ binding: 'f1.one' }], null]);
   });
 });

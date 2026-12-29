@@ -551,7 +551,7 @@ describe('the unstarted title and the creator', () => {
     const studio = { machine: OTHER_MACHINE, name: 'studio', key: null };
     act(() => useRemoteSpawn.getState().choose(A, { ...studio, checkout: null }));
     expect(unstartedTitle(A)).toEqual({ title: 'New chat', project: null, projectId: null, there: { machine: OTHER_MACHINE, path: null } });
-    act(() => useRemoteSpawn.getState().choose(A, { ...studio, checkout: '/home/dana/code/atlas' }));
-    expect(unstartedTitle(A)).toEqual({ title: 'atlas', project: 'atlas', projectId: null, there: { machine: OTHER_MACHINE, path: '/home/dana/code/atlas' } });
+    act(() => useRemoteSpawn.getState().choose(A, { ...studio, checkout: '/home/user/code/atlas' }));
+    expect(unstartedTitle(A)).toEqual({ title: 'atlas', project: 'atlas', projectId: null, there: { machine: OTHER_MACHINE, path: '/home/user/code/atlas' } });
   });
 });

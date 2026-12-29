@@ -71,7 +71,15 @@ export function DraftRow({ id, ...row }: RowProps) {
         </NamedGlyph>
       }
     >
-      <RowTitle title={title} owners={words} offline={away !== null} strong={false} />
+      {words === null ? (
+        <RowTitle title={title} owners={null} offline={away !== null} strong={false} />
+      ) : (
+        // the folder's name keeps its room before what was typed does
+        <span className="flex min-w-0 flex-[1_1_6ch] items-center gap-[5px]">
+          <span data-session-title className={`min-w-0 truncate text-ui ${away !== null ? 'text-fg-faint' : 'text-fg'}`}>{title}</span>
+          <span className={`min-w-0 shrink-[1000] truncate text-ui-sm ${away !== null ? 'text-fg-faint' : 'text-fg-muted'}`}>{words}</span>
+        </span>
+      )}
       {machine !== null && <MachineChip address={addressOf(machine.ref, 'none')} name={machine.name} className="max-w-[40%] shrink!" />}
     </RowShell>
   );
