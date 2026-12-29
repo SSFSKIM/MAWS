@@ -7,6 +7,7 @@ import { BROWSER_SUGGESTIONS_MAX, type BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName } from '@shared/ipc/schema';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserWindow, NativeImage, WebContents } from 'electron';
 import type { BrowserBookmarksStore } from './data/bookmarks';
@@ -45,7 +46,7 @@ export interface BrowserHandlerDeps {
   register: typeof registerMainHandler;
   // P5 O7 M3: a session of another machine's tabs (machines.ts), and a tab opened at a forward's listener (forwarded.ts)
   sessions?: Pick<SessionMachines, 'keyOf' | 'machineOf' | 'bareOf'>;
-  forwarded?: Pick<ForwardedTabs, 'opened'>;
+  forwarded?: Pick<ForwardedTabs, 'opened' | 'meant' | 'here'>;
   now?(): number; // U12a: the clock `browser.agent.show` reads the person's input against
   writeImage(image: NativeImage): Promise<void>; // U12a: Copy screenshot's write, to this Mac's clipboard
 }
@@ -104,7 +105,10 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
     };
   });
   register('browser.tabs.open', (request, { target }) => {
-    const opened = store.open({ ...request, appSessionId: keyOf(request.appSessionId, target) });
+    const appSessionId = keyOf(request.appSessionId, target);
+    const machine = request.machine ?? sessions?.machineOf(appSessionId);
+    const url = request.url === null || forwarded === undefined ? request.url : forwarded.here(machine, request.url); // RW9 F5: so a tab already on it is found
+    const opened = store.open({ ...request, url, appSessionId });
     forwarded?.opened(opened.tab);
     return { ...opened, tab: said(store.entry(opened.tab.tabId)?.tab ?? opened.tab) };
   });
@@ -112,6 +116,14 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   // the tab must be the session's, on the invoke's machine (the store refuses another key's tab as unknown)
   register('browser.tabs.select', knownTabs(({ appSessionId, tabId }, { target }) => store.select(keyOf(appSessionId, target), tabId)));
   register('browser.tabs.navigate', knownTabs(({ tabId, to }) => ({ accepted: navigator.navigate(tabId, to) })));
+  // RW9 F5: whose `localhost` the tab means from now on (forwarded.ts), and its page from there when it shows one
+  register('browser.tabs.setMachine', knownTabs(({ tabId, machine }) => {
+    const { tab } = store.require(tabId);
+    const url = forwarded?.meant(tab) ?? tab.url;
+    store.update(tabId, { machine });
+    if (isLoopbackLink(url)) store.load(tabId, url);
+  }));
+  register('browser.tabs.handOver', ({ chat, appSessionId }, { target }) => store.handOver(session(chat), keyOf(appSessionId, target))); // RW9 F5
   register('browser.tabs.zoom', knownTabs(({ tabId, action }) => ({ zoom: navigator.zoom(tabId, action) })));
   // U12a (Interfaces §D, §K): the tab's device size, from any window by tab id, as zoom; an extension's options tab has none
   register('browser.tabs.setViewport', knownTabs(({ tabId, viewport }) => {

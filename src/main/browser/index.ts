@@ -4,7 +4,7 @@
 // `window.open`, the context menu, the keyboard), the input attribution over each tab's TabDebugger (with focus
 // emulation when it is on), the memory sample and its soft cap, `browser.*`, and under MAWS_E2E=1 the e2e's seam
 // (inspect.ts). Tabs belong to sessions (P-21): a session whose record is deleted closes its tabs, and at boot a tab
-// whose session the spine does not know is dropped from the file. Main never waits on the renderer. The history,
+// whose session (or chat not started) the spine does not know is dropped from the file. Main never waits on the renderer. The history,
 // bookmarks and agent activity are the browser's own database since P5 O3-A (data/), opened by main before the browser
 // starts and told here the sessions the spine knows. P5 O3-C (readers R6, R7): the spine is read through its view.
 import { mkdirSync } from 'node:fs';
@@ -17,11 +17,12 @@ import type { BrowserSettings } from '@shared/ipc/schema/settings';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserData } from './data';
 import type { registerMainHandler } from '../ipc/router';
+import { PANEL_DROP_DELAY_MS } from '../layout/store';
 import { isAppWindow } from '../windows';
 import { attachContextMenu } from './context-menu';
 import { Downloads, e2eSaveDir } from './downloads';
 import { Favicons } from './favicon';
-import { forwardedTabs, type BrowserForwards } from './forwarded';
+import { forwardedTabs, withMachines, type BrowserForwards } from './forwarded';
 import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
@@ -33,7 +34,7 @@ import { guardPage, preparePermissions } from './permissions';
 import { readTabsFile, TabsFileWriter, type TabsFile } from './persist';
 import { registerBrowserHandlers } from './register';
 import { browserSeam } from './seam';
-import { TabStore, type BrowserEmit } from './tabs';
+import { TabStore, type BrowserEmit, type TabEntry } from './tabs';
 import { createTabView, registerBrowserPreload, tabWebPreferences, ViewManager } from './view';
 import { attachFocusEmulation, focusEmulationMode, setFocusEmulation } from './visibility';
 import { attachWindowOpen } from './window-open';
@@ -65,7 +66,7 @@ export interface BrowserDeps {
   // Settings 11's `browser` section, read when a tab opens (the profile: a change applies to tabs opened afterwards) and
   // when a page opens a window (`linkTarget`, at the moment of the open).
   settings(): BrowserSettings;
-  view: Pick<SpineView, 'record' | 'records' | 'unavailable' | 'on' | 'engineStatuses'>; // the spine's view (P5 O3-C)
+  view: Pick<SpineView, 'known' | 'record' | 'records' | 'unavailable' | 'on' | 'engineStatuses'>; // the spine's view (P5 O3-C)
   // P5 O3-A: the history, bookmarks and agent activity (data/index.ts), and the snapshot and changes of the spine's
   // sessions it keeps the activity by
   data: Pick<BrowserData, 'history' | 'bookmarks' | 'activity' | 'reattach' | 'sessionChanged'>;
@@ -116,7 +117,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
   // with its bare id (machines.ts)
   const machines = remote ? new SessionMachines(remote.local, file.machines, [...file.tabs.map((tab) => tab.appSessionId), ...Object.keys(file.selected)]) : null;
   const emit: BrowserEmit = machines && remote ? machines.stamped(emitHere, remote.emitFrom) : emitHere;
-  const restored = knownSessionsOnly(file, view, machines);
+  const kept = knownSessionsOnly(file, view, machines);
+  const restored = remote && machines ? withMachines(kept, remote.local, (key) => machines.machineOf(key)) : kept; // RW9 F5
   // Each partition's browser preload (Decision Log 56), permission and download handlers. The last two close over `store`
   // and `downloads`, declared below: a partition is first opened by a tab's open or load (resolvePartition,
   // createTabView), never while startBrowser runs, so both exist by then (startBrowser opens no tab, and a restored tab is
@@ -145,10 +147,12 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     newTabId: e2eTabIds(env, restored.tabs),
     // E4c end
     driven: (tabId) => cua.holds(tabId), // E13: the cap never suspends a tab an agent drives through cua
-    routeLoad: (tab, url) => (forwarded ? forwarded.route(tab, url) : url), // P5 O7 M3: a forwarded port's tab past a relaunch
+    // RW9 F5: a tab of another machine's session means that machine by `localhost`
+    ...(machines && remote && { machineOf: (key: AppSessionId) => (machines.machineOf(key) === remote.local ? undefined : machines.machineOf(key)) }),
     reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, never the person's input
   });
-  const forwarded = remote ? forwardedTabs({ store, forwards: remote.forwards, log: (line) => console.warn(line) }) : null;
+  const forwarded = remote ? forwardedTabs({ store, forwards: remote.forwards, local: remote.local, log: (line) => console.warn(line) }) : null;
+  if (forwarded) partitions.registerRequestRule((details) => forwarded.rule(details)); // RW9 F5: every load's `localhost`
   if (restored.tabs.length !== file.tabs.length) writer.markDirty();
   const focusEmulation = focusEmulationMode(env);
   const windowOf = (sender: Electron.WebContents) => {
@@ -172,7 +176,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     agent: { owns: (entry) => cua.downloads.owns(entry), started: (entry, download) => cua.downloads.started(entry, download) },
   });
   const favicons = new Favicons((partition, url, init) => partitions.session(partition).fetch(url, init));
-  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam });
+  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url) }) });
   const childPreferences = tabWebPreferences();
   store.onViewCreated((entry) => {
     navigator.attach(entry);
@@ -267,6 +271,17 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     store.removeSession(appSessionId);
     cua.closeSession(appSessionId); // E13
   });
+  // RW9 F5: a chat discarded before it started takes its pages with it. One that starts drops its intent too, before or
+  // after its record arrives, or gives its pages to its session elsewhere: asked once that has settled
+  const discarded = new Set<ReturnType<typeof setTimeout>>();
+  const stopChats = view.on('intent', (appSessionId, intent) => {
+    if (intent !== null) return;
+    const timer = setTimeout(() => {
+      discarded.delete(timer);
+      if (!view.known(appSessionId)) store.removeSession(appSessionId);
+    }, PANEL_DROP_DELAY_MS);
+    discarded.add(timer);
+  });
   const stopAvailability = view.on('availability', () => {
     data.reattach(sessionSnapshot(view));
     engineStatusesSeen();
@@ -351,6 +366,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       controls?.dispose(); // E13
       app.removeListener('select-client-certificate', refuseUnownedCertificate);
       stopSessions();
+      stopChats();
+      for (const timer of discarded) clearTimeout(timer);
       stopAvailability();
       memory.stop();
       views.dispose();
@@ -370,7 +387,7 @@ function sessionSnapshot(view: BrowserDeps['view']): string[] | null {
 // P5 O7 M3: a session of another machine (`machines`) is never the spine's: its tabs are kept.
 function knownSessionsOnly(file: TabsFile, view: BrowserDeps['view'], machines: SessionMachines | null): TabsFile {
   if (view.unavailable() !== null) return file;
-  const knows = (appSessionId: string) => (machines?.away(appSessionId) ?? null) !== null || file.machines?.[appSessionId as AppSessionId] !== undefined || view.record(appSessionId as AppSessionId) !== null;
+  const knows = (appSessionId: string) => (machines?.away(appSessionId) ?? null) !== null || file.machines?.[appSessionId as AppSessionId] !== undefined || view.known(appSessionId as AppSessionId); // RW9 F5: a chat not started is known
   const tabs = file.tabs.filter((tab) => knows(tab.appSessionId));
   const selected = Object.fromEntries(Object.entries(file.selected).filter(([appSessionId]) => knows(appSessionId)));
   return { ...file, tabs, selected };

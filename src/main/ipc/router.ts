@@ -181,7 +181,7 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
   // the tool's commands name a tab alone and come here already. An explicit list: any other `browser.*` (the agent's
   // control of a page above all: a remote session's agent never drives this Mac's browser) stays refused for another
   // machine until it is listed on purpose.
-  const BROWSER_TOOL_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['browser.tabs.list', 'browser.tabs.open', 'browser.tabs.select']);
+  const BROWSER_TOOL_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['browser.tabs.list', 'browser.tabs.open', 'browser.tabs.select', 'browser.tabs.handOver' /* RW9 F5 */]);
   // P5 O17 M9b (docs/doperpowers/plans/2026-11-01-p5-o17-browser.md, Interfaces §K, "The app's bridge"): the remote view of
   // the agent's tabs on another machine is this app's own bridge to that machine's link (src/main/browser/remote-view.ts),
   // answered here with the session's machine as `ctx.target`; never offered remotely

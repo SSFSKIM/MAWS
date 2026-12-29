@@ -180,6 +180,7 @@ import { writeSeam } from '../render/policies'; // UX wave U6b-2: the file frame
 // P3-L start
 import { registerLibraryFiles } from './library/files'; // P5 O3-C (D22): the client's, beside the spine's derived index; P5 O4 M3: the export formats and Save as alone
 import type { ServicesBus } from '@shared/spine/bus'; // P5 O3-C
+import { everyPty } from '@shared/terminal/every-pty';
 // P3-L end
 // P3-B start
 import { resolveExportHumanName } from '@shared/artifacts/export-author'; // P5 O5 M3: every kind's exporters are the render library's, composed by startArtifacts
@@ -1404,9 +1405,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // C12 start
     pty: {
       list: async () => {
-        const result = await hosts.dispatch('pty-host', 'pty.list', undefined);
+        const result = await everyPty((name) => hosts.dispatch('pty-host', name, undefined)); // a chat's that hasn't started too
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
-        return (result.value as { ptys: { ptyId: string; alive: boolean }[] }).ptys;
+        return result.ptys;
       },
       foreground: async (ptyId) => {
         const result = await hosts.dispatch('pty-host', 'pty.foreground', { ptyId });

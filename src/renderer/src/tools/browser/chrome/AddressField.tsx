@@ -16,6 +16,7 @@ import { navigate, openMainTab, openTab } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { holdCover } from '../covering';
 import { InsecureIcon, LockIcon, PuzzleIcon } from '../icons';
+import { chatMachine } from '../forward';
 import { useSearchUrl } from '../settings';
 import { raiseNotice } from '../store';
 import { optionId, Suggestions } from './Suggestions';
@@ -119,7 +120,8 @@ function WebAddress({ appSessionId, surface, tab, inputRef, boxRef }: AddressFie
       }
       target = resolved.url;
     }
-    if (tab) navigate(tab.tabId, { url: target, typed: true });
+    // RW9 F5: a tab that has shown nothing means the machine the chat is set to now
+    if (tab) navigate(tab.tabId, { url: target, typed: true, ...(tab.url === '' && chatMachine(appSessionId)) });
     else void openTyped(target);
     inputRef.current?.blur();
   };

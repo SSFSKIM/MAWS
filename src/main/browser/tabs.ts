@@ -27,6 +27,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { classifyLoadError } from '@shared/browser/errors';
 import { BROWSER_LOADED_TABS_MAX, UNKNOWN_BROWSER_TAB, type BrowserControl, type BrowserOpenPage, type BrowserTab, type BrowserViewport } from '@shared/browser/tab';
 import { hostOf, validateBrowserUrl } from '@shared/browser/url';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
+import type { MachineRef } from '@shared/machine/ref';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { personHolds, personUses } from './agent/control';
 import { TabDebugger } from './debugger';
@@ -132,9 +134,8 @@ export interface TabStoreDeps {
   // E13 (the in-app browser spec of 2026-10-08, Decision Log M2): a tab an agent drives through cua (under a debugger
   // lease) is never a cap victim: suspending it would end the agent's attachment under it
   driven?(tabId: string): boolean;
-  // P5 O7 M3: where a load of the tab goes (forwarded.ts's `route`): the URL, moved to a forwarded port's new listener, or
-  // null when the forward is being opened again and the load is made once it answers
-  routeLoad?(tab: BrowserTab, url: string): string | null;
+  // RW9 F5: whose `localhost` a new tab of the session means unless it is said; absent, or undefined: this Mac's
+  machineOf?(appSessionId: AppSessionId): MachineRef | undefined;
   // U12a: the reload `show_pane` asks for (navigation.ts `reloadForAgent`), which is not the person's input. Absent where
   // nothing asks for one (the daemon's tab engine): a loaded tab is then shown without reloading.
   reloadForAgent?(tabId: string): boolean;
@@ -156,6 +157,7 @@ export interface OpenRequest {
   reload?: true; // U12a: show_pane's open; the session's tab already at the URL is loaded again unless the person uses it
   partition?: string; // a tab opened from a page (its context menu) opens in that page's partition, not the setting's
   opener?: TabEntry; // a tab a page opened itself (a modifier-clicked link): that page's, never suspended for it
+  machine?: MachineRef; // RW9 F5: whose `localhost` the tab means: a tab out of another's page is given that tab's
   load?: LoadURLOptions; // E11: such a tab's first load, with the link's referrer and post body (window-open.ts)
   // cua #90: an extension's options page (extensions/pages.ts): `url` is its `chrome-extension://` page, which only this
   // path loads in a tab, and the tab is titled and marked as `internal` says
@@ -340,6 +342,7 @@ export class TabStore {
       createdAt: tab.createdAt,
       lastShownAt: tab.lastShownAt,
       ...(tab.forward !== undefined && { forward: tab.forward }),
+      ...(tab.machine !== undefined && { machine: tab.machine }),
     }));
     const selected = [...this.selected].map(([appSessionId, tabId]) => [appSessionId, tabId === null ? null : this.keptSelection(appSessionId, tabId)]);
     return { version: 1, tabs, selected: Object.fromEntries(selected) };
@@ -369,7 +372,10 @@ export class TabStore {
     if (earlier && this.entries.has(earlier.tabId)) return { tab: this.require(earlier.tabId).tab, reused: true, ...(earlier.page !== undefined && { page: earlier.page }) };
 
     const url = request.url === null ? null : normalised(request.url);
-    const same = url !== null && reuse === 'url' ? this.all().find(({ tab }) => tab.appSessionId === appSessionId && tab.url !== '' && normalised(tab.url) === url) : undefined;
+    const machine = request.machine ?? this.deps.machineOf?.(appSessionId);
+    // RW9 F5: the same loopback address of two machines is two pages
+    const samePage = (tab: BrowserTab) => tab.url !== '' && normalised(tab.url) === url && (tab.machine === machine || !isLoopbackLink(tab.url));
+    const same = url !== null && reuse === 'url' ? this.all().find(({ tab }) => tab.appSessionId === appSessionId && samePage(tab)) : undefined;
     if (same) {
       if (select) this.setSelected(appSessionId, same.tab.tabId);
       let page: BrowserOpenPage | undefined;
@@ -385,7 +391,7 @@ export class TabStore {
     }
 
     const tabId = this.mintTabId();
-    const entry = this.blankEntry(this.newTab(tabId, appSessionId, request.partition ?? this.deps.resolvePartition(appSessionId, tabId)));
+    const entry = this.blankEntry({ ...this.newTab(tabId, appSessionId, request.partition ?? this.deps.resolvePartition(appSessionId, tabId)), ...(machine !== undefined && { machine }) });
     if (request.internal) entry.tab = { ...entry.tab, internal: request.internal, title: request.internal.title }; // cua #90
     entry.openerTabId = request.opener?.tab.tabId ?? null;
     this.entries.set(tabId, entry);
@@ -405,10 +411,10 @@ export class TabStore {
   // When the view cannot be made or wired, the tab is marked failed with no view and the child is left open for the
   // caller to close once Electron has it back (closing it inside `createWindow` would pull it from under Electron).
   adoptChild(opener: TabEntry, { url, select, webContents }: AdoptRequest): TabEntry {
-    const { appSessionId, partition } = opener.tab;
+    const { appSessionId, partition, machine } = opener.tab;
     const blank = url === 'about:blank';
     const tabId = this.mintTabId();
-    const entry = this.blankEntry({ ...this.newTab(tabId, appSessionId, partition), url: blank ? '' : url, loading: !blank });
+    const entry = this.blankEntry({ ...this.newTab(tabId, appSessionId, partition), url: blank ? '' : url, loading: !blank, ...(machine !== undefined && { machine }) });
     entry.openerTabId = opener.tab.tabId;
     this.entries.set(tabId, entry);
     this.changed(entry);
@@ -450,13 +456,26 @@ export class TabStore {
     this.markSession(appSessionId);
   }
 
+  // RW9 F5: one session's tabs as another's (a chat that has started on another machine): the same pages in the same views,
+  // nothing loaded, after whatever the other has; what was selected stays so unless the other had a selection.
+  handOver(from: AppSessionId, to: AppSessionId): void {
+    const moving = this.all().filter(({ tab }) => tab.appSessionId === from);
+    const selected = this.selected.get(from);
+    this.selected.delete(from);
+    this.markSession(from);
+    for (const entry of moving) {
+      entry.tab = { ...entry.tab, appSessionId: to };
+      this.changed(entry);
+    }
+    if (selected != null && this.selected.get(to) == null) this.setSelected(to, selected);
+  }
+
   // Loads a URL (already validated) into the tab: the view created first when there is none (the cap applies), then
   // the navigation commanded and `loadURL` voided, since tab state comes from the view's events alone (Decision Log 23).
   // False when the tab could not be loaded: left suspended by the cap, or its view could not be created.
   load(tabId: string, url: string): boolean {
     const entry = this.require(tabId);
-    const routed = this.deps.routeLoad ? this.deps.routeLoad(entry.tab, url) : url;
-    return routed === null || this.loadInto(entry, routed); // P5 O7 M3: null: loaded once its forward opens again
+    return this.loadInto(entry, url);
   }
 
   // cua #90: what a cap does to its victim: an ordinary tab is suspended; an internal tab, which has no page to come back

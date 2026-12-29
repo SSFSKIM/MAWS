@@ -233,9 +233,10 @@ describe('TabStore: the device size (U12a)', () => {
   const MOBILE = { width: 375, height: 812 };
 
   it('the file written with a Mobile tab has exactly the keys build F’s reader knows', () => {
-    // build F (`f1852de3a`) reads tabs.json strictly, with these ten keys (`forward` only for a forwarded port's tab)
+    // build F (`f1852de3a`) reads tabs.json strictly, with these ten keys (`forward` only for a forwarded port's tab); RW9
+    // F5's `machine` is written for a tab that means another machine alone, so this Mac's own tabs read there as before
     const KNOWN = ['tabId', 'appSessionId', 'partition', 'url', 'title', 'favicon', 'zoom', 'createdAt', 'lastShownAt', 'forward'];
-    expect(Object.keys(PersistedTabSchema.shape)).toEqual(KNOWN);
+    expect(Object.keys(PersistedTabSchema.shape)).toEqual([...KNOWN, 'machine']);
     const h = harness();
     const t = open(h, 'https://a.test/').tab;
     h.store.setViewport(t.tabId, MOBILE);

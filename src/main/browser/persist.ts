@@ -24,6 +24,7 @@ export const PersistedTabSchema = BrowserTabSchema.pick({
   createdAt: true,
   lastShownAt: true,
   forward: true, // P5 O7 M3: a forwarded port's tab, opened again at its first load past the relaunch
+  machine: true, // RW9 F5: whose `localhost` the tab means
 });
 export type PersistedTab = z.infer<typeof PersistedTabSchema>;
 
