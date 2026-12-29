@@ -70,6 +70,8 @@ export const FolderPlaceOutputSchema = z.discriminatedUnion('status', [PlacedSch
 export const FolderAskerSchema = z.strictObject({ enrollment: z.string().min(1), opened: z.array(z.string()).max(64) });
 export type FolderAsker = z.infer<typeof FolderAskerSchema>;
 
+type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | void;
+
 export const commands = {
   'folder.open': { input: FolderOpenInputSchema, output: FolderOpenOutputSchema, owner: 'machine' },
   'folder.list': { input: FolderListInputSchema, output: FolderListOutputSchema, owner: 'machine' },
@@ -77,8 +79,9 @@ export const commands = {
   'folder.watch': { input: FolderPathSchema, output: FolderWatchOutputSchema, owner: 'machine' },
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
-  // command's own schema; the answer is that command's
-  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.union([FolderOpenOutputSchema, FolderListOutputSchema, FolderReadOutputSchema, FolderWatchOutputSchema, z.void()]), owner: 'machine' },
+  // command's own schema; the answer is that command's too, and is read by it in the app that asked. On the wire it is
+  // anything: named one by one here, each new ask would change what an older reader takes (docs/protocol/folder-binding.md)
+  'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<AskAnswer>, owner: 'machine' },
   'folder.place': { input: z.strictObject({ binding: BindingString, by: FolderAskerSchema }), output: FolderPlaceOutputSchema, owner: 'machine' }, // main-only, the endpoint's
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 

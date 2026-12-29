@@ -178,7 +178,7 @@ export interface FilesServiceOptions {
  * root, and nothing outside it is admitted. `still`, whether its path holds that folder now, is asked between a
  * descriptor's open and the confirmation that the path names it, so what is read or written is that folder's.
  */
-export type RootFolder = { readonly id: string; readonly path: string; still(): Promise<boolean> };
+export type RootFolder = { readonly id: string; readonly path: string; still(): Promise<boolean>; /** Asked before each batch of a watch on it: the whole check again. */ stands?(): Promise<boolean> };
 /** Whose files: a session's, or a folder's. */
 export type FilesOf = AppSessionId | RootFolder;
 const isFolder = (of: FilesOf): of is RootFolder => typeof of !== 'string';
@@ -1104,7 +1104,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
 
   async function watch(of: FilesOf, path: string, owner: string, remote = false): Promise<void> {
     const { handle, stat, real, roots } = await openConfirmed(of, path, 'dir', ROOTS_ONLY, callerOf(remote));
-    const holder: Holder = { owner, of: holdOf(of), path };
+    const holder: Holder = { owner, of: holdOf(of), path, ...(isFolder(of) && { stands: () => (of.stands ? of.stands() : of.still()) }) };
     try {
       const identity: Identity = { dev: stat.dev, ino: stat.ino };
       const existing = watches.identityOf(real);

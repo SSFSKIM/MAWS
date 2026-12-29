@@ -11,6 +11,9 @@
 // `intents/elsewhere/<appSessionId>.json`. The intent is parsed strictly, so an earlier build would leave out a chat whose
 // file held the field, with its draft; this way it reads the chat as one on this machine. It is kept with the `location`
 // it was chosen beside, and counts only while that is the intent's: an earlier build may have moved the chat meanwhile.
+// One that is there and can't be read (a later build's, a damaged one) leaves the chat in no place, for the person to
+// choose again: read as one on this machine it would start in a folder here that nobody chose for it.
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
@@ -56,6 +59,11 @@ export class FileIntentStore implements IntentStore {
         continue;
       }
       const kept = elsewhere.get(id);
+      if (kept === undefined && existsSync(fileOf(this.elsewhere, id))) {
+        this.warn(`${fileOf(this.elsewhere, id)} says on which machine the chat is to run and could not be read; it is in no place now`);
+        this.intents.set(parsed.data.appSessionId, { ...parsed.data, location: null, projectId: null });
+        continue;
+      }
       const stands = kept !== undefined && JSON.stringify(kept.location) === JSON.stringify(parsed.data.location);
       this.intents.set(parsed.data.appSessionId, stands ? { ...parsed.data, elsewhere: kept.elsewhere } : parsed.data);
     }
@@ -81,8 +89,8 @@ export class FileIntentStore implements IntentStore {
   }
 
   async remove(appSessionId: AppSessionId): Promise<void> {
+    await rm(fileOf(this.dir, appSessionId), { force: true }); // first: stopped between the two, no chat is left without where it was to run
     await rm(fileOf(this.elsewhere, appSessionId), { force: true });
-    await rm(fileOf(this.dir, appSessionId), { force: true });
     this.intents.delete(appSessionId);
   }
 }

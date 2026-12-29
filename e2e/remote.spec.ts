@@ -1572,6 +1572,7 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
     mkdirSync(join(at, 'src'), { recursive: true });
     writeFileSync(join(at, OF_FILE), `${OF_TEXT}\n`);
     writeFileSync(join(at, 'src', 'main.ts'), 'export const here = true;\n');
+    writeFileSync(join(at, 'dot.png'), Buffer.from(PNG, 'base64'));
     git(at, 'init', '-q', '-b', 'main');
     git(at, 'remote', 'add', 'origin', 'https://example.invalid/studio.git');
     git(at, 'add', '.');
@@ -1648,6 +1649,14 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await page.screenshot({ path: join(shots, `folder-before-chat-${theme}.png`) });
       }
+    });
+
+    await test.step('a picture opens', async () => {
+      await treeRow('dot.png').click();
+      const picture = page.locator(`[data-file-viewer][data-path="${join(folder, 'dot.png')}"] img`).first();
+      await quoting(expect(picture).toBeVisible({ timeout: 30_000 }), said);
+      expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth), 'drawn from B’s bytes').toBe(1);
+      await treeRow(OF_FILE).click();
     });
 
     await test.step('a file written on B shows with no click', async () => {

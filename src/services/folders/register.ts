@@ -74,7 +74,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     'folder.watch': ({ binding, path }, by, client) =>
       on(binding, path, by, async (folder) => {
         follow(client);
-        await files.watchIn(folder, path, client.id);
+        await files.watchIn({ ...folder, stands: async () => 'folder' in (await bindings.check(binding, by)) }, path, client.id);
         if (!followed.has(client.id)) await files.unwatchIn(folder, path, client.id);
         return { status: 'watching' as const, id: folder.id };
       }),

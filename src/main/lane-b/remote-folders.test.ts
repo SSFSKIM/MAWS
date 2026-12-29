@@ -175,5 +175,26 @@ describe('a watch', () => {
     const made = l.ask('folder.watch', { path: DIR });
     await vi.advanceTimersByTimeAsync(10_001);
     expect(await made).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    await flush();
+    expect(l.link.open()).toEqual([]); // and it leaves no feed behind
+  });
+
+  it('the machine ended is held no more: its feed closes, and watched again it is one watch', async () => {
+    const l = lab();
+    const made = l.ask('folder.watch', { path: DIR });
+    await flush();
+    l.subbed();
+    await made;
+    l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { name: 'folder.changed', payload: { id: 'site', path: DIR, kind: 'invalidated' } });
+    await flush();
+    expect(l.told).toEqual([{ id: 'site', path: DIR, kind: 'invalidated' }]);
+    expect(l.link.open()).toEqual([]); // nobody watches
+    const again = l.ask('folder.watch', { path: DIR });
+    await flush();
+    l.subbed();
+    await again;
+    await l.ask('folder.unwatch', { path: DIR });
+    await flush();
+    expect(l.link.open()).toEqual([]);
   });
 });

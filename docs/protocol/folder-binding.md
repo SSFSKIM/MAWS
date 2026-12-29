@@ -101,6 +101,14 @@ It begins as a two-line shell that compares where it stands with the folder that
 
 **What the act was asked on.** A save names the file's `hash`, a Git act the `head`, `branch` and `index` it was shown. The folder being the same says nothing about its contents.
 
+## Adding an ask
+
+A new ask is one more entry in `commands` of `schema/folder.ts`, with an input and output of its own, and changes nothing that is there. It takes the next IPC minor and `pnpm wire:manifest`. `folder.asked` takes any name, input and answer on the wire for that reason: the handler reads the input by the ask's own schema, and the asking app reads the answer by it. TypeScript keeps what the handlers return to the asks listed in `AskAnswer`, so add yours there.
+
+What does break the wire, and takes a major: another member in an ask's output union, another value in an enum (`folder.changed`'s `kind`), another required field in `by`. Give a new answer to a new ask, and a new reason to `refused`, whose `reason` is a string.
+
+An older host doesn't know the ask. Give it a capability of its own (`src/endpoint/capabilities.ts`, with the next RL2 minor) and ask only a machine that lists it.
+
 ## In the app: ask the place
 
 [`ipc/place.ts`](../../src/renderer/src/ipc/place.ts) says where a chat's tools work. A chat's id names this Mac until the chat starts, so never read the machine from the id.
