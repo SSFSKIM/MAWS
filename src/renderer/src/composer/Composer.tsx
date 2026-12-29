@@ -97,7 +97,7 @@ import { routeOf, useListModels, useModelCatalogue, type Route } from './list-mo
 import { heldModel, useModelRequests } from '../widgets/model'; // P2-F S chip (review)
 import { locationPath, useSetupIntent, type SetupIntentHook } from './setup-intent';
 import { useMachineMawsTools } from '../settings-tab/maws-tools-default'; // board ticket 421
-import { isBusy, PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, submitState } from './submit/submit-state';
+import { awaitedMessage, isBusy, PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, submitState } from './submit/submit-state';
 import { SubmitControl } from './submit/SubmitControl';
 import { ViewSwitch } from '../owner/view/Switch'; // UX wave U2b
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
@@ -533,7 +533,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // The plain stop (the Stop button): nothing runs after it (W1). The UX wave, U9 (S-01): followed, so a failed one says so
   // and one on its way past 300 ms (at once on another machine) reads "Stopping…"
-  const stop = () => followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking));
+  // RW8: pressed while a message is on its way and no turn open, it is for that message, as this frame shows it
+  const stop = () => followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }, checking, awaitedMessage(status, queue.entries)));
   // Lane A's Esc: the bridge holds no MAWS queue, so it just interrupts
   const interrupt = () => followStop(appSessionId, (checking) => controls?.interrupt({ cancelEngineQueued: false }, checking));
   // P5 O16 M3b fix wave 1: the re-attaching session's Stop ends the session (its ladder), as the slow notice says
