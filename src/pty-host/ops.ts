@@ -54,7 +54,7 @@ const checked = (name: Exclude<ActName, 'pty.attach'>) => (output: unknown) => v
 
 // The acts, each with what its claim targets and how it runs.
 const RUNS: Record<ActName, Run> = {
-  'pty.spawn': { target: (input: CommandInput<'pty.spawn'>) => input.appSessionId, run: (table, input: CommandInput<'pty.spawn'>) => table.spawn(input), check: checked('pty.spawn') },
+  'pty.spawn': { target: (input: CommandInput<'pty.spawn'>) => input.appSessionId, run: (table, input: CommandInput<'pty.spawn'>) => table.spawn(input, true), check: checked('pty.spawn') },
   'pty.kill': { target: (input: CommandInput<'pty.kill'>) => input.ptyId, run: (table, input: CommandInput<'pty.kill'>) => table.kill(input), check: checked('pty.kill') },
   'pty.listFor': { target: (input: CommandInput<'pty.listFor'>) => input.appSessionId, run: async (table, input: CommandInput<'pty.listFor'>) => table.listFor(input), check: checked('pty.listFor') },
   // RW9 F5: a chat's terminals before it runs here

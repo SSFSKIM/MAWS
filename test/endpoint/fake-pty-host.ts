@@ -163,7 +163,7 @@ export class FakePtyHost {
         return ok({ ptys: [...this.ptys.values()].filter((p) => p.info.appSessionId !== null).map((p) => this.#shown(p.info)) });
       case 'pty.all':
         if (this.older) return no('unknown_command');
-        return ok({ ptys: [...this.ptys.values()].map((p) => ({ chat: null, ...p.info })) });
+        return ok({ ptys: [...this.ptys.values()].map((p) => ({ chat: null, ...p.info })), elsewhere: [] });
       case 'pty.replay': {
         // A held replay answers at its release, from the ring as it stands then: frames emitted meanwhile reach the
         // endpoint first, as the real host flushes its output before it replies.

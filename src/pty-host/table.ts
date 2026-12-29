@@ -67,6 +67,7 @@ type Holder = Pick<PtyHeld, 'appSessionId' | 'chat'>;
 interface PtyEntry {
   info: Omit<PtyInfo, 'paused' | 'offset' | 'appSessionId'>;
   holder: Holder;
+  elsewhere: boolean; // another machine started it: this Mac's app may never read it
   pty: nodePty.IPty;
   ring: RingBuffer;
   flow: Flow;
@@ -94,7 +95,7 @@ export interface PtyTableOptions {
 }
 
 export interface PtyTable {
-  spawn(input: CommandInput<'pty.spawn'>): Promise<CommandOutput<'pty.spawn'>>;
+  spawn(input: CommandInput<'pty.spawn'>, elsewhere?: boolean): Promise<CommandOutput<'pty.spawn'>>; // RW9 F5: `elsewhere`: another machine starts it
   spawnIn(input: PtySpawnPlacedInput): Promise<CommandOutput<'pty.spawnIn'>>; // RW9 F5
   listBefore(input: CommandInput<'pty.listBefore'>): Promise<CommandOutput<'pty.listBefore'>>; // RW9 F5
   handOver(input: CommandInput<'pty.handOver'>): CommandOutput<'pty.handOver'>; // RW9 F5
@@ -221,7 +222,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     });
 
   // A pty as the table's own from here on: its entry, its output and its exit. `read` takes the output of its reads.
-  const hold = (pty: nodePty.IPty, holder: Holder, { label, cwd, shell: program, cols, rows }: Pick<PtyInfo, 'label' | 'cwd' | 'shell' | 'cols' | 'rows'>): { ptyId: PtyId; read(chunk: Buffer): void } => {
+  const hold = (pty: nodePty.IPty, holder: Holder, { label, cwd, shell: program, cols, rows }: Pick<PtyInfo, 'label' | 'cwd' | 'shell' | 'cols' | 'rows'>, elsewhere: boolean): { ptyId: PtyId; read(chunk: Buffer): void } => {
     const ptyId = randomUUID() as PtyId;
     let resolveExit!: () => void;
     const exited = new Promise<void>((resolve) => { resolveExit = resolve; });
@@ -231,6 +232,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       termination: null,
       info: { ptyId, label, pid: pty.pid, cwd, shell: program, cols, rows, spawnedAt: new Date().toISOString(), alive: true, exit: null },
       holder,
+      elsewhere,
       pty,
       ring: new RingBuffer(RING_BYTES),
       flow: INITIAL_FLOW,
@@ -281,7 +283,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
   };
 
   return {
-    async spawn({ appSessionId, label, cwd, cols, rows, shell, args, command }) {
+    async spawn({ appSessionId, label, cwd, cols, rows, shell, args, command }, elsewhere = false) {
       refuseWhileClosing();
       const env = await environment;
       refuseWhileClosing(); // nothing has been made yet: the rest of the spawn runs without yielding
@@ -289,7 +291,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       takeTab(holder, label);
       const program = shell ?? loginShell(env); // P5 O2 M8: $SHELL, else the passwd entry's, else the platform's default
       const pty = open([...IUTF8_WRAPPER, program, ...(args ?? LOGIN_ARGS)], { cwd, cols, rows, env });
-      const { ptyId, read } = hold(pty, holder, { label, cwd, shell: program, cols, rows });
+      const { ptyId, read } = hold(pty, holder, { label, cwd, shell: program, cols, rows }, elsewhere);
       pty.onData((chunk: string | Buffer) => read(chunk as Buffer));
       // The tty buffers the command until the shell reads its input, whenever its startup files are done.
       if (command !== undefined) pty.write(`${command}\n`);
@@ -325,7 +327,7 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
           const at = before.indexOf(said);
           if (at < 0 || !entering.has(pty)) return;
           if (discarded.get(chat)?.includes(label) === false) return pty.kill('SIGKILL');
-          const terminal = hold(pty, chatsHolder(chat), { label, cwd, shell: program, cols, rows });
+          const terminal = hold(pty, chatsHolder(chat), { label, cwd, shell: program, cols, rows }, true); // only another machine asks for one
           read = terminal.read;
           if (before.length > at + said.length) read(before.subarray(at + said.length));
           resolve(terminal.ptyId);
@@ -361,7 +363,8 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
     },
 
     all() {
-      return { ptys: [...entries.values()].map(heldOf) };
+      const every = [...entries.values()];
+      return { ptys: every.map(heldOf), elsewhere: every.filter((entry) => entry.elsewhere).map((entry) => entry.info.ptyId) };
     },
 
     write({ ptyId, data }) {
