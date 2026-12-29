@@ -127,8 +127,12 @@ export class FolderBindings {
     let repository: CheckedRepository | undefined;
     if (options.repository === true) {
       const now = await this.#placed(path, opened).catch(() => null);
-      if (binding.repository === undefined) return { refused: now === null ? 'no-repository' : 'repository-new' };
-      if (now === null || !this.#sameRepository(binding.repository, now.placed)) return { refused: 'repository-replaced' };
+      if (binding.repository === undefined || now === null || !this.#sameRepository(binding.repository, now.placed)) {
+        // the folder itself may have gone meanwhile, and then what was found is no word on its repository
+        const again = await this.#find(text, by);
+        if ('refused' in again) return again;
+        return { refused: binding.repository !== undefined ? 'repository-replaced' : now === null ? 'no-repository' : 'repository-new' };
+      }
       repository = { ...now.placed, linked: now.repo.gitDir !== now.repo.commonDir };
     }
     const still = async () => {
