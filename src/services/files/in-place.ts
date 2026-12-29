@@ -3,9 +3,11 @@
 // In place, since the file is more than its bytes: a new file renamed over it would lose its owner, its extended
 // attributes and its hard links, turn a link's target into a file of its own, and leave a program that has it open
 // looking at the old one. What renaming gives is that nobody ever finds half a file. Here a journal gives that: before
-// the file is touched, its old bytes and its new ones are on the disk in MAWS's own folder. A write that fails puts the
-// old bytes back; one cut off by the end of this process or of the machine is finished when the host starts again
-// (`recover`), and only where the file is provably what that write left. Until then the half file stands.
+// the file is touched, its old bytes and its new ones are on the disk in MAWS's own folder, for this user alone. A write
+// that fails puts the old bytes back; one cut off by the end of this process or of the machine is finished when the host
+// starts again, before anyone is shown the file, and only where the file is exactly what that write can leave. What it
+// came to is told to who asks about the save (`ended`), so that is what stands on the disk. Until that start the half
+// file stands. A file another program has written since is left alone, and what was kept of it is removed.
 //
 // Another program's write between the compare and ours is looked for as late as it can be: the file is read once more and
 // written in one turn of this thread, with nothing awaited in between. What is left is the time from the end of that read
@@ -13,32 +15,36 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs, { type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { open, readdir, readFile, rm } from 'node:fs/promises';
+import { open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const NAME = /^[0-9a-f-]{36}\.save$/;
+/** An entry: `.save` is to be finished with the new bytes, `.back` with the old ones. */
+const NAME = /^[0-9a-f-]{36}\.(save|back)$/;
 /** Pages are written whole, so what a cut write left is, block by block, the old bytes or the new ones. */
 const BLOCK = 512;
-/** How long a start, or a read that comes before it, waits for a disk that doesn't answer. */
-const RECOVER_WAIT_MS = 5_000;
-/** An entry whose file someone else has written since is of no use, and holds a file's bytes. */
-const LEFT_MS = 7 * 24 * 60 * 60 * 1000;
-/** `open` without a link on the way or a file made; the numbers of the platform. */
+/** An entry whose file can't be looked at (its disk is away) is kept so long, and no longer: it holds a file's bytes. */
+const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** `open` without a link at the end or a file made. */
 const FLAGS = fs.constants.O_RDWR | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW;
 
-type Head = { path: string; dev: string; ino: string; was: number; now: number; sum: string };
+type Head = { path: string; dev: string; ino: string; was: number; now: number; sum: string; op?: string };
+type Entry = { path: string; real: string; kept: number };
 export type Saved = { status: 'ok' } | { status: 'changed' } | { status: 'displaced' };
+/** What a save cut off earlier came to: the file holds its text, or what it held before. */
+export type Ending = { op: string; saved: boolean; hash: string };
 export interface InPlace {
   /**
    * `bytes` in place of `was`, the whole content read through `handle`. `changed`: the file no longer held `was`, and
    * nothing was written. `displaced`: the path stopped leading to the file while it was written (`here`), and it holds
    * what it held.
    */
-  write(file: { handle: FileHandle; stat: BigIntStats; real: string }, was: Buffer, bytes: Buffer, here: () => Promise<boolean>): Promise<Saved>;
-  /** Settles when what a cut write left has been mended, or a disk has kept it waiting too long. */
-  recovered(): Promise<void>;
+  write(file: { handle: FileHandle; stat: BigIntStats; real: string }, was: Buffer, bytes: Buffer, here: () => Promise<boolean>, op?: string): Promise<Saved>;
+  /** Before the file at `real` is opened: settles once what a cut write left in it is mended, or can't be. */
+  ready(real: string): Promise<void>;
+  dispose(): void;
 }
 
+const hashOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const sumOf = (was: Buffer, now: Buffer) => createHash('sha256').update(was).update(now).digest('hex');
 
 /** The whole of `fd`, or null when it isn't `size` bytes. */
@@ -73,10 +79,22 @@ export function tornFrom(found: Buffer, was: Buffer, now: Buffer): boolean {
   return true;
 }
 
-/** `dir`: where the journal is kept; absent, a cut write isn't mended (a suite's). `log` is told no path. */
-export function createInPlace({ dir, log = () => {}, at = async () => {} }: { dir?: string; log?: (line: string) => void; at?: (point: 'before-write' | 'after-write', path: string) => Promise<void> }): InPlace {
-  async function begin(head: Head, was: Buffer, now: Buffer): Promise<() => Promise<void>> {
-    if (dir === undefined) return async () => {};
+export interface InPlaceOptions {
+  /** Where the journal is kept: read by no session's tools, indexed and backed up by nothing. Absent, a cut write isn't mended (a suite's). */
+  dir?: string;
+  /** Told no path. */
+  log?(line: string): void;
+  ended?(ending: Ending): void;
+  at?(point: 'before-write' | 'after-write', path: string): Promise<void>;
+}
+
+export function createInPlace({ dir, log = () => {}, ended = () => {}, at = async () => {} }: InPlaceOptions): InPlace {
+  const held = new Map<string, Entry[]>(); // by the file's path: what is still to be mended
+  const mending = new Map<string, Promise<void>>();
+  const timers = new Set<NodeJS.Timeout>();
+
+  async function begin(head: Head, was: Buffer, now: Buffer): Promise<Entry | null> {
+    if (dir === undefined) return null;
     await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, `${randomUUID()}.save`);
     const entry = await open(path, 'wx', 0o600);
@@ -91,72 +109,110 @@ export function createInPlace({ dir, log = () => {}, at = async () => {} }: { di
     }
     const folder = await open(dir, 'r');
     await folder.sync().catch(() => {}).finally(() => folder.close()); // its name, on the disk too
-    return () => rm(path, { force: true });
+    return { path, real: head.path, kept: Date.now() };
   }
 
+  /** The entries the last run left, each file's mended side by side. */
   async function recover(): Promise<void> {
     if (dir === undefined) return;
     const names = (await readdir(dir).catch(() => [])).filter((name) => NAME.test(name));
     for (const name of names) {
       const path = join(dir, name);
-      const settled = await mend(path).catch((error: unknown) => {
-        log(`a save cut off earlier could not be looked at: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
-        return false;
-      });
-      const old = await fs.promises.stat(path).then(({ mtimeMs }) => Date.now() - mtimeMs > LEFT_MS, () => false);
-      if (settled || old) await rm(path, { force: true });
+      const [entry, stat] = await Promise.all([readEntry(path), fs.promises.stat(path).catch(() => null)]);
+      if (entry === null || stat === null) await rm(path, { force: true }); // cut while it was written: its file wasn't touched yet
+      else hold({ path, real: entry.head.path, kept: stat.mtimeMs });
     }
+    for (const real of held.keys()) void mendAll(real);
+  }
+
+  function hold(entry: Entry): void {
+    held.set(entry.real, [...(held.get(entry.real) ?? []), entry]);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      void drop(entry);
+    }, Math.max(0, entry.kept + KEPT_MS - Date.now()));
+    timer.unref();
+    timers.add(timer);
+  }
+
+  async function drop(entry: Entry): Promise<void> {
+    const left = (held.get(entry.real) ?? []).filter((one) => one !== entry);
+    if (left.length > 0) held.set(entry.real, left);
+    else held.delete(entry.real);
+    await rm(entry.path, { force: true });
+  }
+
+  function mendAll(real: string): Promise<void> {
+    const under = mending.get(real);
+    if (under !== undefined) return under;
+    const run = (async () => {
+      for (const entry of held.get(real) ?? []) {
+        const done = await mend(entry.path).catch((error: unknown) => {
+          log(`a save cut off earlier can’t be looked at yet: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
+          return false;
+        });
+        if (done) await drop(entry).catch(() => {});
+      }
+    })().finally(() => mending.delete(real));
+    mending.set(real, run);
+    return run;
   }
 
   /** Whether the entry is done with. */
   async function mend(path: string): Promise<boolean> {
-    const entry = await readFile(path);
-    const line = entry.indexOf(0x0a);
-    let head: Head;
-    try {
-      head = JSON.parse(entry.subarray(0, line).toString('utf8')) as Head;
-    } catch {
-      return true; // cut while it was written: the file wasn't touched yet
-    }
-    const [was, now] = [entry.subarray(line + 1, line + 1 + head.was), entry.subarray(line + 1 + head.was)];
-    if (now.length !== head.now || sumOf(was, now) !== head.sum) return true;
+    const entry = await readEntry(path);
+    if (entry === null) return true;
+    const { head, was, now } = entry;
     const handle = await open(head.path, FLAGS).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ELOOP') return null;
-      throw error;
+      if (error.code === 'ELOOP') return null; // something else by now
+      throw error; // not there: moved, or its disk is
     });
-    if (handle === null) return true; // gone, or something else by now
+    if (handle === null) return true;
     try {
       const stat = await handle.stat({ bigint: true });
       if (!stat.isFile() || String(stat.dev) !== head.dev || String(stat.ino) !== head.ino) return true;
       const found = readAll(handle.fd, Number(stat.size));
-      if (found === null) return false;
-      if (found.equals(now) || found.equals(was)) return true;
-      if (!tornFrom(found, was, now)) {
-        log('a file whose save was cut off has been written by another program since; it is left as it is');
-        return false;
-      }
-      put(handle.fd, now, found.length);
-      await handle.sync();
-      log('a save cut off earlier was finished');
+      if (found === null) return false; // it is being written
+      const goal = path.endsWith('.back') ? was : now;
+      const told = (saved: boolean) => head.op !== undefined && ended({ op: head.op, saved, hash: hashOf(saved ? now : was) });
+      if (found.equals(now) || found.equals(was)) {
+        told(found.equals(now));
+      } else if (tornFrom(found, was, now)) {
+        put(handle.fd, goal, found.length);
+        await handle.sync();
+        told(goal === now);
+        log('a save cut off earlier was finished');
+      } else log('a file whose save was cut off has been written by another program since: it is left as it is');
       return true;
     } finally {
       await handle.close();
     }
   }
 
-  let mended: Promise<void> | undefined;
-  const recovered = () => (mended ??= Promise.race([recover().catch(() => {}), new Promise<void>((done) => setTimeout(done, RECOVER_WAIT_MS).unref())]));
+  const listed = recover().catch(() => {});
 
   return {
-    recovered,
-    async write({ handle, stat, real }, was, bytes, here) {
-      const done = await begin({ path: real, dev: String(stat.dev), ino: String(stat.ino), was: was.length, now: bytes.length, sum: sumOf(was, bytes) }, was, bytes);
-      let undone = true; // whether the file holds what it held, or what it was to hold: then the journal is done with
+    async ready(real) {
+      await listed;
+      if (held.has(real)) await mendAll(real);
+    },
+    dispose() {
+      for (const timer of timers) clearTimeout(timer);
+    },
+    async write({ handle, stat, real }, was, bytes, here, op) {
+      const entry = await begin({ path: real, dev: String(stat.dev), ino: String(stat.ino), was: was.length, now: bytes.length, sum: sumOf(was, bytes), ...(op !== undefined && { op }) }, was, bytes);
+      let whole = true; // whether the file holds what it held or what it was to hold: then the entry is done with
       const restore = async () => {
-        undone = false;
+        whole = false;
+        if (entry !== null) {
+          // the save is told as failed from here on, so a start that finds this goes back too
+          const back = entry.path.replace(/save$/, 'back');
+          await rename(entry.path, back);
+          entry.path = back;
+        }
         put(handle.fd, was, fs.fstatSync(handle.fd).size);
         await handle.sync();
-        undone = true;
+        whole = true;
       };
       try {
         await at('before-write', real);
@@ -168,7 +224,7 @@ export function createInPlace({ dir, log = () => {}, at = async () => {} }: { di
           put(handle.fd, bytes, was.length);
           await handle.sync();
         } catch (error) {
-          await restore();
+          await restore().catch(() => {});
           throw error;
         }
         await at('after-write', real);
@@ -177,8 +233,21 @@ export function createInPlace({ dir, log = () => {}, at = async () => {} }: { di
         if (readAll(handle.fd, bytes.length)?.equals(bytes) === true) await restore();
         return { status: 'displaced' };
       } finally {
-        if (undone) await done().catch(() => {});
+        if (entry !== null && whole) await rm(entry.path, { force: true }).catch(() => {});
+        else if (entry !== null) hold(entry); // tried again when the file is next asked for
       }
     },
   };
+}
+
+async function readEntry(path: string): Promise<{ head: Head; was: Buffer; now: Buffer } | null> {
+  const entry = await readFile(path);
+  const line = entry.indexOf(0x0a);
+  try {
+    const head = JSON.parse(entry.subarray(0, line).toString('utf8')) as Head;
+    const [was, now] = [entry.subarray(line + 1, line + 1 + head.was), entry.subarray(line + 1 + head.was)];
+    return now.length === head.now && sumOf(was, now) === head.sum ? { head, was, now } : null;
+  } catch {
+    return null;
+  }
 }
