@@ -1132,5 +1132,6 @@ export const terminals = new TerminalRegistry({
   createRenderer: (opts) => createRenderer('xterm', opts),
   readTheme: readDocumentTheme,
   readFont: readDocumentFont,
-  runAction,
+  // read at the press: the actions lead here (a chat’s start hands over its terminals) and may still be loading
+  runAction: (id) => runAction(id),
 });
