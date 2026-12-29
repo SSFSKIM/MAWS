@@ -1,7 +1,9 @@
 // X2 `browser.*` names without their schemas, which the preload bridges (`../names.ts`). Exactly the keys of
 // `../schema/browser.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`.
 export const commands = [
-  'browser.tabs.list', 'browser.tabs.open', 'browser.tabs.close', 'browser.tabs.select', 'browser.tabs.navigate', 'browser.tabs.zoom',
+  'browser.tabs.list', 'browser.tabs.open', 'browser.tabs.close', 'browser.tabs.select', 'browser.tabs.navigate',
+  'browser.tabs.setMachine', 'browser.tabs.handOver', // RW9 F5
+  'browser.tabs.zoom',
   'browser.tabs.find', 'browser.tabs.dismiss', 'browser.tabs.devtools', 'browser.tabs.revealDownload', 'browser.view.place',
   'browser.view.cover', 'browser.control.handBack', 'browser.history.suggest', 'browser.profiles.list',
   // E4d start
@@ -15,7 +17,6 @@ export const commands = [
   'browser.agent.activities.list', // E13
   'browser.agent.show', // U12a
   'browser.tabs.setViewport', 'browser.view.copyScreenshot', // U12a
-  'browser.tabs.setMachine', 'browser.tabs.handOver', // RW9 F5
   // cua #90 start
   'browser.bookmarks.tree', 'browser.bookmarks.sync', 'browser.bookmarks.open', 'browser.bookmarks.menu', 'browser.bookmarks.favicons',
   'browser.extensions.actions', 'browser.extensions.action.click', 'browser.extensions.action.options', 'browser.extensions.action.menu', 'browser.extensions.puzzle',

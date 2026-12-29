@@ -14,7 +14,7 @@ import type { BrowserBookmarksStore } from './data/bookmarks';
 import type { BrowserHistoryStore, BrowserSuggestion } from './data/history';
 import { pageOf } from '../ipc/clients';
 import { CommandFailure, type MainHandler, type registerMainHandler } from '../ipc/router';
-import type { Navigator } from './navigation';
+import type { Navigator, NavigateTo } from './navigation';
 import type { Downloads } from './downloads';
 import type { ForwardedTabs } from './forwarded';
 import type { SessionMachines } from './machines';
@@ -106,21 +106,21 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   });
   register('browser.tabs.open', (request, { target }) => {
     const appSessionId = keyOf(request.appSessionId, target);
-    const machine = request.machine ?? sessions?.machineOf(appSessionId);
-    const url = request.url === null || forwarded === undefined ? request.url : forwarded.here(machine, request.url); // RW9 F5: so a tab already on it is found
-    const opened = store.open({ ...request, url, appSessionId });
+    const machine = request.machine as MachineRef | undefined; // the schema's ref, validated at the boundary
+    const url = request.url === null || forwarded === undefined ? request.url : forwarded.here(machine ?? sessions?.machineOf(appSessionId), request.url); // RW9 F5: so a tab already on it is found
+    const opened = store.open({ ...request, url, appSessionId, machine });
     forwarded?.opened(opened.tab);
     return { ...opened, tab: said(store.entry(opened.tab.tabId)?.tab ?? opened.tab) };
   });
   register('browser.tabs.close', knownTabs(({ tabId }) => store.close(tabId)));
   // the tab must be the session's, on the invoke's machine (the store refuses another key's tab as unknown)
   register('browser.tabs.select', knownTabs(({ appSessionId, tabId }, { target }) => store.select(keyOf(appSessionId, target), tabId)));
-  register('browser.tabs.navigate', knownTabs(({ tabId, to }) => ({ accepted: navigator.navigate(tabId, to) })));
+  register('browser.tabs.navigate', knownTabs(({ tabId, to }) => ({ accepted: navigator.navigate(tabId, to as NavigateTo) })));
   // RW9 F5: whose `localhost` the tab means from now on (forwarded.ts), and its page from there when it shows one
   register('browser.tabs.setMachine', knownTabs(({ tabId, machine }) => {
     const { tab } = store.require(tabId);
     const url = forwarded?.meant(tab) ?? tab.url;
-    store.update(tabId, { machine });
+    store.update(tabId, { machine: machine as MachineRef });
     if (isLoopbackLink(url)) store.load(tabId, url);
   }));
   register('browser.tabs.handOver', ({ chat, appSessionId }, { target }) => store.handOver(session(chat), keyOf(appSessionId, target))); // RW9 F5
