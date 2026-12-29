@@ -47,6 +47,7 @@ let remote: FakeClient;
 let disconnect: () => void;
 let queryClient: QueryClient;
 let claimGate: { promise: Promise<void>; resolve: () => void } | null = null; // the next claim waits here
+let refusal: { promise: Promise<void>; resolve: () => void } | null = null; // main refuses every press, once this resolves
 let settleGate: { promise: Promise<void>; resolve: () => void } | null = null; // the next settling save waits here
 let saved: (string | null)[] = []; // each `session.drafts.set`'s `replaces`, in order
 const deferred = () => {
@@ -74,6 +75,7 @@ beforeEach(() => {
   saved = [];
   claimGate = null;
   settleGate = null;
+  refusal = null;
   remote = fakeClient({
     'session.queue.list': { entries: [], paused: false, pauseReason: null },
     'session.history.list': { entries: [] },
@@ -83,6 +85,10 @@ beforeEach(() => {
   });
   const answer = remote.client.invoke.bind(remote.client);
   (remote.client as { invoke: unknown }).invoke = async (name: string, input: Record<string, unknown>, opts?: unknown) => {
+    if (name === 'intent.begin' && refusal !== null) {
+      await refusal.promise;
+      return { ok: false, error: { code: 'internal', message: 'no room for it' } };
+    }
     if (name === 'session.drafts.set') {
       const replaces = (input.replaces as string | undefined) ?? null;
       saved.push(replaces);
@@ -227,6 +233,18 @@ describe('the press of a message', () => {
     expect(leaving()).toBe(false);
   });
 
+  it('ends with the words back in full where the message did not go', async () => {
+    refusal = deferred();
+    idle(R, 'app-r');
+    await ready(THIS_BUILD);
+    await typed('go on');
+    await key(editorOf(), { key: 'Enter' });
+    expect(leaving()).toBe(true);
+    await act(async () => refusal!.resolve());
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(editorOf().textContent).toBe('go on');
+  });
+
   it('shows nothing new on a session of this machine', async () => {
     const HERE = at('app-here' as AppSessionId);
     useSessions.setState((s) => ({ records: new Map(s.records).set(HERE, { ...record('app-here'), appId: HERE }), recordsVersion: s.recordsVersion + 1 }));
@@ -238,5 +256,7 @@ describe('the press of a message', () => {
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
     expect(editorOf().textContent).toBe('go on');
     expect(leaving()).toBe(false);
+    await remote.reply('session.send', { messageUuid: S, disposition: 'sent', queueId: 'q1' });
+    await waitFor(() => expect(editorOf().textContent).toBe(''));
   });
 });

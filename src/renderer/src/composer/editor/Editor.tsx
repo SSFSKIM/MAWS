@@ -180,7 +180,7 @@ export function Editor(props: EditorProps) {
       >
         <ModeChrome appSessionId={appSessionId} mode={mode} />
         {/* W2 (C1, Codex's): the prose's size on a 20px line, growing to a quarter of the window before it scrolls */}
-        <EditorContent editor={editor} className={`max-h-[25vh] overflow-y-auto text-prose leading-5 ${leaving ? 'text-fg-muted' : 'text-fg'} ${mode === 'bash' ? 'font-mono' : ''} ${PLACEHOLDER}`} />
+        <EditorContent editor={editor} className={`max-h-[25vh] overflow-y-auto text-prose leading-5 ${leaving ? 'text-fg-muted **:text-fg-muted' : 'text-fg'} ${mode === 'bash' ? 'font-mono' : ''} ${PLACEHOLDER}`} />
         {historyLine !== null && (
           <p role="status" aria-label="Prompt history" className="m-0 truncate px-1 text-ui-sm text-fg-muted">
             {historyLine}
