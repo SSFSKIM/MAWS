@@ -138,6 +138,11 @@ export class LiveEdits {
     look();
   }
 
+  /** The box is the person's again, with no change of it to say so. */
+  resume(): void {
+    this.sync.resume();
+  }
+
   stop(): void {
     this.sync.stop();
     for (const off of this.offs.splice(0)) off();

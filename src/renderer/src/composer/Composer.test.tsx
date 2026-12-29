@@ -1616,9 +1616,11 @@ describe('a lane B session on another machine', () => {
     await type('over there');
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('session.send')).toBe(1));
-    expect(editorOf().editor.getText()).toBe('over there');
+    const leaving = () => document.querySelector('[data-leaving-words]')?.textContent ?? null;
+    expect(leaving()).toBe('over there');
     await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
-    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await waitFor(() => expect(leaving()).toBeNull());
+    expect(editorOf().editor.getText()).toBe('');
     expect(lineOf()).toBeNull();
     expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
   });
