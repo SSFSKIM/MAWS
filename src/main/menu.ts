@@ -130,6 +130,16 @@ function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow
   emitTo(host.webContents, 'layout.action', payload);
 }
 
+// RW9 F3: the page loaded again loses what was typed and not saved, which `reload` asks about first
+type Reload = (hard: boolean) => void;
+const reloads = (reload: Reload | null): Item[] =>
+  reload === null
+    ? [{ role: 'reload' }, { role: 'forceReload' }]
+    : [
+        { label: 'Reload', accelerator: 'Cmd+R', click: () => reload(false) },
+        { label: 'Force Reload', accelerator: 'Cmd+Shift+R', click: () => reload(true) },
+      ];
+
 export function menuTemplate(
   actions: ActionTable,
   overrides: KeymapOverrides,
@@ -137,6 +147,7 @@ export function menuTemplate(
   emit: Emit,
   theme: ThemeSetting | null = null,
   developer = true, // the rows a packaged app leaves out (`DEVELOPER_ACTIONS`)
+  reload: Reload | null = null, // RW9 F3; Electron's own roles without it
 ): Item[] {
   const item = (id: ActionId, label: string, accelerator: string | null, arg: number | null, extra: Partial<Item> = {}): Item => ({
     id: arg === null ? id : `${id}:${arg}`,
@@ -229,7 +240,7 @@ export function menuTemplate(
       // which the page runs as every action. U6a: the developer roles under Developer ▸, the menu's own
       submenu: [
         ...section('view'), { type: 'separator' },
-        { label: 'Developer', submenu: [{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }] },
+        { label: 'Developer', submenu: [...reloads(reload), { role: 'toggleDevTools' }] },
         { type: 'separator' }, { role: 'togglefullscreen' },
       ],
     },
@@ -240,8 +251,8 @@ export function menuTemplate(
   ];
 }
 
-export function buildMenu(actions: ActionTable, overrides: KeymapOverrides, enabled: ReadonlySet<ActionId>, emit: Emit, theme: ThemeSetting | null = null, developer = true): Menu {
-  return Menu.buildFromTemplate(menuTemplate(actions, overrides, enabled, emit, theme, developer));
+export function buildMenu(actions: ActionTable, overrides: KeymapOverrides, enabled: ReadonlySet<ActionId>, emit: Emit, theme: ThemeSetting | null = null, developer = true, reload: Reload | null = null): Menu {
+  return Menu.buildFromTemplate(menuTemplate(actions, overrides, enabled, emit, theme, developer, reload));
 }
 
 export interface AppMenu {
@@ -250,10 +261,10 @@ export interface AppMenu {
 }
 
 // Installs the menu now (every action disabled until the page reports its handlers) and keeps it current.
-export function startMenu(deps: { settings(): Settings; emit: Emit; developer?: boolean }): AppMenu {
+export function startMenu(deps: { settings(): Settings; emit: Emit; developer?: boolean; reload?: Reload }): AppMenu {
   let settings = deps.settings();
   let enabled = new Set<ActionId>();
-  const install = () => Menu.setApplicationMenu(buildMenu(ACTIONS, settings.keymap, enabled, deps.emit, settings.theme, deps.developer));
+  const install = () => Menu.setApplicationMenu(buildMenu(ACTIONS, settings.keymap, enabled, deps.emit, settings.theme, deps.developer, deps.reload));
   const off = onEmitted('settings.changed', (state) => {
     settings = state.settings;
     install();
