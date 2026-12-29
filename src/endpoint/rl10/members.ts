@@ -477,9 +477,9 @@ export class Members implements RecordSource, CheckoutSource {
     return this.#linked;
   }
 
-  /** RW8 (`RecordSource`): not linked, or a member's first frame still held early (whose it is was said, and isn't known here), and not for long. */
+  /** RW8 (`RecordSource`): not linked, or a member's first frame still held early or on its turn (whose it is was said, and isn't known here), and not for long. */
   settling(): boolean {
-    return (!this.#linked || this.#pins.anyEarly) && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
+    return (!this.#linked || this.#pins.anyEarly || this.#placing > 0) && this.#ctx.now() - this.#unlinkedAt < SETTLING_MS;
   }
 
   /** RW8 (`RecordSource`). */

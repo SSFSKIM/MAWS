@@ -334,15 +334,16 @@ describe('a member held early at `restated` (the engine host not answering at st
     }
   });
 
-  it('a committed member whose replay waits its turn is not judged gone, nor the link done, before it is processed (MAWS #1098)', async () => {
+  it.each([true, false])('a committed member whose replay waits its turn is not judged gone, nor the machine settled, before it is processed: listed %s (MAWS #1098, RW8)', async (listed) => {
     const disk = freshDisk();
     const before = start(disk, { live: { [ENG]: APP } });
     await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    if (!listed) disk.listed.clear();
     const turns: Array<() => Promise<void>> = [];
     const machine = { live: {} as Record<string, string>, away: true, inTurn: (take: () => Promise<void>) => new Promise<void>((resolve, reject) => void turns.push(() => take().then(resolve, reject))) };
     const { members, withdrawn } = start(disk, machine);
     const at: Array<string | null> = [];
-    members.onSeen((what) => void (what === 'done' && at.push(members.appSessionId(ENG))));
+    members.onSettled(() => at.push(members.appSessionId(ENG)));
     members.welcome();
     await members.member(memberFrame(ENG)); // held early
     await members.restated();
@@ -351,7 +352,7 @@ describe('a member held early at `restated` (the engine host not answering at st
     const committed = members.prestart({ engineSessionId: ENG, state: 'committed' }); // its replay queued behind the turn in flight
     await members.member(memberFrame(OTHER, { lane: 'A' })); // that turn's frame, which judges at its end
     expect(withdrawn).toEqual([]);
-    expect(members.linked()).toBe(false);
+    expect([members.linked(), members.settling(), at], 'linked where nothing listed waits').toEqual([!listed, true, []]);
     for (const turn of turns.splice(0)) await turn();
     await committed;
     expect(withdrawn).toEqual([]);
