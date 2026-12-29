@@ -1124,8 +1124,10 @@ describe('a New chat tab started on another machine', () => {
     if (open?.kind === 'remoteSetup' && open.request.kind === 'add') open.request.then();
     await waitFor(() => expect(fake.pending('session.projects.list')).toBe(1));
     await act(() => fake.reply('session.projects.list', { projects: [project(P, 0, { name: 'site', directory: '/srv/site' })], revision: 2 }));
-    await waitFor(() => expect(invoked('session.spawn')).toHaveLength(1));
+    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
     act(() => useDialogs.setState({ open: null }));
+    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' })); // settled, so nothing is left starting
+    await waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
   });
 
   // Board ticket 421 (D11): `session.spawn` carries no set, so a chat that will start on another machine offers no Tools

@@ -86,14 +86,18 @@ describe('intents', () => {
       expect((await fresh()).get(A)?.elsewhere).toBeUndefined();
     });
 
-    it('unread, leaves the chat and its draft on this machine', async () => {
-      await (await fresh()).put(intentFor(A, { elsewhere }));
+    // a chat that was to run elsewhere and can't say where doesn't become one in a folder of this machine
+    it('unread, leaves the chat and its draft in no place', async () => {
+      const draft = { doc: { text: 'keep me' }, attachments: [], updatedAt: '2026-12-30T00:00:00Z' };
+      await (await fresh()).put(intentFor(A, { draft, elsewhere }));
       writeFileSync(join(intents(), 'elsewhere', `${A}.json`), '{ torn');
       const warn = vi.fn();
       const store = new FileIntentStore(intents(), warn);
       await store.load();
-      expect(store.get(A)).toEqual(intentFor(A));
-      expect(warn).toHaveBeenCalledOnce();
+      expect(store.get(A)).toEqual(intentFor(A, { draft, location: null, projectId: null }));
+      expect(warn).toHaveBeenCalled();
+      writeFileSync(join(intents(), 'elsewhere', `${A}.json`), JSON.stringify({ elsewhere: { ...elsewhere, later: true }, location: null })); // a later build's
+      expect((await fresh()).get(A)).toEqual(intentFor(A, { draft, location: null, projectId: null }));
     });
   });
 

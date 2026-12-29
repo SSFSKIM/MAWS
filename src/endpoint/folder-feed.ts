@@ -18,7 +18,7 @@ export type FolderFeedsContext = {
   machine?(): string | null;
   backlogBytes?: number;
 };
-type Open = { sub: Subscription; id: string; enrollment: string; seq: number; reads: number };
+type Open = { sub: Subscription; id: string; enrollment: string; seq: number; reads: number; held: boolean; stands: boolean /* the first reading said so, and `subbed` went */ };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -34,9 +34,9 @@ export class FolderFeeds {
   open(sub: Subscription): void {
     const binding = 'folder' in sub.message && sub.message.folder !== undefined ? decodeBinding(sub.message.folder) : null;
     if (binding === null || binding.machine !== this.#ctx.machine?.()) return void sub.end('removed');
-    const open: Open = { sub, id: idOf(binding), enrollment: binding.enrollment, seq: 0, reads: 0 };
+    const open: Open = { sub, id: idOf(binding), enrollment: binding.enrollment, seq: 0, reads: 0, held: false, stands: false };
     this.#open.set(sub, open);
-    void this.#read(open, () => sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 }));
+    void this.#read(open);
   }
 
   close(sub: Subscription): void {
@@ -49,27 +49,33 @@ export class FolderFeeds {
 
   accessChanged(): void {
     for (const open of this.#open.values()) {
+      open.held = true;
       open.sub.hold();
-      void this.#read(open, () => open.sub.unhold());
+      void this.#read(open);
     }
   }
 
   event(owner: string, { name, payload }: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || name !== 'folder.changed' || !isObject(payload)) return;
     for (const open of this.#open.values()) {
-      if (open.id !== payload.id || open.sub.ended) continue;
+      if (open.id !== payload.id || !open.stands || open.sub.ended) continue;
       if (open.sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) open.sub.end('behind');
       else open.sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload });
     }
   }
 
-  /** `stands` run once the member is found to own the machine under the binding's enrollment; only the latest reading counts. */
-  async #read(open: Open, stands: () => void): Promise<void> {
+  /** Whether the member owns the machine under the binding's enrollment; only the latest reading counts, and the first that says so opens the feed. */
+  async #read(open: Open): Promise<void> {
     const n = ++open.reads;
     const asker = await (this.#ctx.folderAsker?.(open.sub.channel.member) ?? Promise.resolve(null)).catch(() => undefined);
     if (n !== open.reads || this.#open.get(open.sub) !== open || open.sub.ended) return;
     if (asker === undefined) return void open.sub.end('unavailable');
     if (asker?.enrollment !== open.enrollment) return void open.sub.end('removed');
-    stands();
+    if (!open.stands) {
+      open.stands = true;
+      open.sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 });
+    }
+    if (open.held) open.sub.unhold();
+    open.held = false;
   }
 }

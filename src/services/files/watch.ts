@@ -32,6 +32,8 @@ export interface Holder {
   owner: string;
   of: { session: AppSessionId } | { folder: string };
   path: string;
+  /** RW9 F1, a folder's: whether it is still that folder, and its files still given. */
+  stands?: () => Promise<boolean>;
 }
 
 export interface WatchTableOptions {
@@ -248,7 +250,27 @@ export class WatchTable {
     }
     const changes = (await Promise.all(names.map((name) => this.classify(entry, name)))).flat();
     if (entry.closed) return;
+    await this.dropMoved(entry);
+    if (entry.closed) return;
     for (const change of changes) this.tell(entry, change);
+  }
+
+  // RW9 F1: the watched directory is the one it was, and may stand in another folder by now, or in one whose files aren't
+  // given any more: a folder's holder hears of nothing in it before that folder is found to stand. A session's, and
+  // another folder's, on the same watch go on.
+  private async dropMoved(entry: Entry): Promise<void> {
+    const asked = [...entry.holders.values()].filter((held) => held.stands !== undefined);
+    const stood = await Promise.all(asked.map((held) => held.stands!().catch(() => false)));
+    if (entry.closed) return;
+    const gone = new Set<string>();
+    for (const [key, held] of entry.holders) {
+      const at = asked.indexOf(held);
+      if (at === -1 || stood[at]) continue;
+      entry.holders.delete(key);
+      if ('folder' in held.of) gone.add(held.of.folder);
+    }
+    if (entry.holders.size === 0) this.close(entry);
+    for (const id of gone) this.options.emitFolder({ id, path: entry.real, kind: 'invalidated' });
   }
 
   // Classified by the full path the name gives under the directory: present, it is that child created or changed;
