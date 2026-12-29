@@ -17,10 +17,10 @@ A person picks another of their machines and a folder on it, and works there at 
 
 On two machines, a Mac and a Linux host, over the direct route and the relay, with no chat in the folder:
 
-1. New chat, that machine, that folder: the files are there. Open one, edit, save. Look at the diff, stage, commit. Run a command. Start a server and see its page. No session was made on the host for any of this.
+1. New chat, that machine, that folder: the files are there. Open one, edit, save. Look at the diff. Run a command, a commit included, and see it in the log. Start a server and see its page. No session was made on the host for any of this.
 2. Quit MAWS and start it again, or let the machine go away and come back. The row is there, and pressing it brings back the folder with what was open. What can't come back (a process that ended, an edit after a quit) is said, not left out.
 3. Send the first message. The chat runs in exactly that folder, a linked worktree or a folder that is no project included. The open files, an unsaved edit, the terminal with its running command and the page stay where they were.
-4. While the folder is open, put another checkout with the same path and the same bytes in its place. No save, Git act, keystroke or first message lands there. The person is told, and chooses.
+4. While the folder is open, put another checkout with the same path and the same bytes in its place. No save, keystroke or first message lands there. The person is told, and chooses.
 5. Someone who isn't an owner of the machine can't open a folder on it, whatever sessions on it are shared with them.
 6. No tool is slower here than the same tool in a session on that machine, on the same route, and a large transfer beside it changes that no more than it does there (X6).
 
@@ -45,8 +45,8 @@ Read on `40251e4257`; nothing measured yet.
 - *What it names:* the machine and its enrollment, the folder's canonical path, the folder itself (device, inode, birth time where the system has one), and, in a repository, which checkout it is. The host makes it when the folder is opened. The app keeps it and shows it back; it is opaque to the app.
 - *It is evidence, not a permission.* Each call checks the member, the machine's policy and the folder again. A binding that outlives the host's memory, a restart included, is judged from those facts, never from "I handed this out once".
 - *When it stops holding:* another folder at that path, a new enrollment, a member who is no owner any more. The host then refuses with which of these it was. A folder that can't be read just now (an unmounted disk, a protected folder) is "can't tell", not "replaced" and not "gone". So is one that only device and inode speak for after the host was down, since an inode is used again: without a birth time on both sides the person confirms the folder once more, and nothing is written until then.
-- *An effect acts on the thing that was checked.* Checking a path and then using the path again leaves a gap in which the folder can be swapped. A write, a Git act, a terminal's start and a chat's start act on the folder they compared, or refuse. (Advisory: a process that enters the folder first, compares where it stands, and only then starts Git or the shell has no such gap, since a working directory follows the folder and not its name. A linked worktree also points to a Git directory elsewhere, which belongs to the comparison.) Where a system leaves a gap all the same, the child measures it and says what could land where.
-- *A version beside the identity.* A read that a later act depends on carries what it showed: a file's content, the index, the commit. The act names it, and the host refuses when that has changed.
+- *An effect acts on the thing that was checked.* Checking a path and then using the path again leaves a gap in which the folder can be swapped. A write, a Git command, a terminal's start and a chat's start act on the folder they compared, or refuse. (Advisory: a process that enters the folder first, compares where it stands, and only then starts Git or the shell has no such gap, since a working directory follows the folder and not its name. A linked worktree also points to a Git directory elsewhere, which belongs to the comparison.) Where a system leaves a gap all the same, the child measures it and says what could land where.
+- *A version beside the identity.* A read that a later act depends on carries what it showed, a file's content above all. The act names it, and the host refuses when that has changed.
 - *Who:* the members who own the machine. For a machine the organization owns, nobody yet: being an administrator isn't ownership here. The machine's own policy, read-only included, still applies, and so does each act's confirmation as it stands today.
 - *Which folders:* what the machine's folder browser offers today: folders under the account's home, with macOS's protected ones asked for, and no link that leads out. Also a location of a project registered on that machine, wherever it is, by its own path. What a remote session's tools may not reach stays out of reach: the home folder and what holds it, MAWS's own folder, the folders of chats with no project, and a repository whose top is one of these, also when a folder below it was chosen (`src/shared/machine/machine-home.ts`). Such a place can still start a terminal and a chat. The app says so when it is chosen, not when a tool fails.
 - *Opening registers nothing.* A registered project shows in lists others can read, so it stays an act of its own. Before the first message nothing of the folder is in any list. After it, others see what they would see of a chat started in that folder today, and the binding adds nothing: no location published, no folder opened to other people's spawns that such a chat wouldn't have opened.
@@ -85,9 +85,9 @@ Read on `40251e4257`; nothing measured yet.
 
 ### F4 · Git and review — direct
 
-- **Purpose.** See and commit what changed without a chat.
-- **Acceptance.** Status, branches, log, diffs of the working tree, the index, a commit and a branch; stage, unstage, discard, commit, push and a pull request, each bound to the checkout shown. Discard and commit act on what the person was shown: when the file, the staged set or the branch has changed since, they stop and show it again. This holds for sessions too. A folder inside a repository says that Git speaks for the whole repository. What only a chat has, the changes of one turn, isn't offered. A commit made in a terminal there shows by itself. An act against a replaced checkout is refused. The journey starts from a repository the machine hasn't been told to trust: the trust question of today's chat start is asked at the first act that needs it, and answered by the same means. If that can't be done without a session others would see, F4 stops there and brings the choice back.
-- **Edges.** Blocked by F1. **Contracts:** X5, X7. **Required.**
+- **Purpose.** See what changed there without a chat.
+- **Acceptance.** Status, branches, log, and the diffs of the working tree, the index, a commit and a branch, each of the checkout shown, in the Source control page and the review tool. **It is read only,** as that page is on this Mac by the owner's ruling (charter, 2026-11-13): a commit is made in the terminal there or by the chat. It shows by itself once made, on a slow route too. A folder inside a repository says that Git speaks for the whole repository. What only a chat has, the changes of one turn, isn't offered. In a folder nobody has trusted on that machine, reading runs nothing of the repository's own. A replaced checkout is said, never read as the old one.
+- **Edges.** Blocked by F1. **Contracts:** X7. **Required.**
 
 ### F5 · Terminal, ports and pages — direct
 
@@ -126,17 +126,17 @@ This document gets one architectural review. F1 gets a spec of its own and a rev
 ## Deferred / Out of Scope
 
 - **Deferred:** the live browser on the other machine without a chat; folders on machines the organization owns; any folder outside home that isn't a registered location; several chats beside one folder's place.
-- **Out of scope:** sharing a folder; keeping file edits across a quit; mobile and web.
+- **Out of scope:** staging, committing and pushing by buttons (the owner's ruling of 2026-11-13 stands); sharing a folder; keeping file edits across a quit; mobile and web.
 
 ## Tracking Map
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| F1 | spec | — | — | not-dispatched | — |
-| F2 | direct | — | — | not-dispatched | F1 |
-| F3 | direct | — | — | not-dispatched | F1 |
-| F4 | direct | — | — | not-dispatched | F1 |
-| F5 | direct | — | — | not-dispatched | F1 |
+| F1 | spec | `5ac96d8b8c` | [spec](2026-12-30-rw9-f1-binding-design.md), `rw9-f1` | in-flight | Seams stand; review's fixes under way |
+| F2 | direct | `5ac96d8b8c` | `rw9-f2` | in-flight | On F1's branch |
+| F3 | direct | `5ac96d8b8c` | `rw9-f3` | in-flight | On F1's branch |
+| F4 | direct | `5ac96d8b8c` | `rw9-f4` | in-flight | Reading only since the correction of 30 December |
+| F5 | direct | `5ac96d8b8c` | `rw9-f5` | in-flight | On F1's branch. A terminal's holder is a label beside its one id, so F6 can pass it on |
 | F6 | direct | — | — | not-dispatched | F1; ends after F3 and F5 |
 | F7 | direct | — | — | not-dispatched | F2–F6 |
 
