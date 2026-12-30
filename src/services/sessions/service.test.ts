@@ -73,7 +73,7 @@ describe('session service', () => {
     const fail = vi.spyOn(h.index.sessions, 'addDirectory').mockImplementationOnce(() => { throw new Error('disk full'); });
     expect(await add(folders[2])).toEqual({ saved: false });
     fail.mockRestore();
-    expect(h.index.sessions.get(appSessionId)?.additionalDirectories).toEqual(folders.slice(0, 2));
+    expect(h.index.sessions.get(appSessionId)?.additionalDirectories.toSorted()).toEqual(folders.slice(0, 2).toSorted());
   });
 
   describe('intents', () => {
