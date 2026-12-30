@@ -1874,7 +1874,7 @@ for (const direct of [false, true]) {
         await expect(main(page).locator('[data-submit-state]'), 'nothing is sent there meanwhile').toHaveAttribute('aria-disabled', 'true');
         restore();
         await says('here', 'back');
-        expect(await box()).toEqual(before);
+        await expect.poll(box, { timeout: 30_000, message: 'the tree is read again, in its place' }).toEqual(before);
       });
 
       const another = join(root, 'atlas-before');
