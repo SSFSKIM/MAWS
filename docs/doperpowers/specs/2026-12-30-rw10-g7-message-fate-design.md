@@ -10,7 +10,7 @@ After this work an agent, and the person reading its conversation, can say of ea
 
 ## Progress
 
-- [ ] This document reviewed; findings folded.
+- [x] (2026-12-30) Approved baseline `2c3aa59b5f` by the coordinator, with three additions; architectural review folded.
 - [ ] sminos: once in the conversation (its own pull request).
 - [ ] sminos: the fate is read, asked for and told (readers).
 - [ ] sminos: the receiving machine reports (writers).
@@ -35,8 +35,8 @@ Checked on doperpowers `b92a1cd3e` and MAWS `b7884c3a7a`. The survey's leads hel
 
 | `step` | It means | The evidence |
 |---|---|---|
-| `kept` | written on the sender's machine, hasn't left it | the machine's own upload mark is short of it |
-| `left` | has left the sender's machine; nothing is known since | the upload mark has passed it |
+| `kept` | written on the sender's machine; that it has left isn't confirmed | it stands in the machine's log |
+| `left` | has left the sender's machine; nothing is known since | the hub's own statement of what it holds of this machine's covers it. What the machine handed to its endpoint proves nothing: the endpoint keeps it while the hub is away |
 | `there` | on the recipient's machine and not handed over; that passes by itself | that machine says so |
 | `held` | on its machine; waits for something that doesn't pass by itself | that machine says so |
 | `undelivered` | known not to have arrived, and nothing will deliver it any more | the hub withheld it, or that machine gave it up or refused it |
@@ -45,7 +45,7 @@ Checked on doperpowers `b92a1cd3e` and MAWS `b7884c3a7a`. The survey's leads hel
 | `answered` | the recipient wrote to the sender after it had entered | a later message of it to the sender, by the recipient machine's clock |
 | `unknown` | nothing proves any of these | |
 
-`kept < left < there, held < handed < entered < answered`, and `undelivered` ends it. A later step replaces an earlier one; `there` and `held` may alternate, and a message proven lost goes back from `handed` to `there` while it is owed again. `why` is a code. An unknown `why` is drawn as the plain step, an unknown `step` as `unknown`.
+`kept < left < there, held < handed < entered < answered`, and `undelivered` ends it. A later step replaces an earlier one; `there` and `held` may alternate, and a message proven lost goes back from `handed` to `there` while it is owed again. The one other way back is a right that ended or a session that went: whatever was shown before, every surface then answers `kept` or `left`, the same for both, and none keeps the further step it had. `why` is a code. An unknown `why` is drawn as the plain step, an unknown `step` as `unknown`.
 
 What makes each word safe to act on:
 
@@ -60,9 +60,9 @@ What makes each word safe to act on:
 **[binding — the parent's X11, P5's D3]**
 
 - A refusal by the recipient's machine because its session isn't the sender's to reach is never reported, and never noted as anything that could be.
-- The report is written by the recipient's session *to* the sender's, through the same choice of audience as any message (`stream_for`). If that session could not write to the sender now, nothing is written. The endpoint judges it again when it signs, the hub when it takes it. So a report can't outrun a share that ended.
-- The sender's machine judges once more each time it answers or tells: could this session send to that one now, by the test a new message has to pass? If not, only what the sender's own side knows is said: `kept`, `left`, or the hub's refusal. A session the sender may not reach, one that closed to them afterwards and one that is gone then answer alike, and like one that never answered: `left`, "nothing is known since".
-- The hub's refusal stays what it is, `undelivered` with `not-reachable`, the same for a hidden and a missing session. Whether a closing falls before or after the hub's acceptance decides which of the two answers comes; each of them is given for all three causes.
+- The report is written by the recipient's session *to* the sender's, through the same choice of audience as any message (`stream_for`). If that session could not write to the sender now, or the message had an audience and the report's would be wider, nothing is written. The endpoint judges it again when it signs. A report signed just before its session was closed can still reach the log, like anything that session said last; the next rule keeps the sender from being told of it.
+- The sender's machine judges once more each time it answers or tells: could this session send to that one now, by the test a new message has to pass? If not, only what the sender's own side knows is said: `kept`, `left`, or the hub's refusal. A session the sender may not reach, one that closed to them afterwards and one that is gone then answer alike, and like one that never answered: `kept` or `left`, "nothing is known since".
+- The hub's refusal stays what it is, `undelivered` with `not-reachable`, the same for a hidden and a missing session. So there are two answers, and the hub's acceptance decides between them: hidden, closed or missing when the hub judged the message is `not-reachable`; hidden, closed or gone after it had taken it is `left`. Within each the causes read alike.
 - A report carries no code about the session. `held` goes bare. The reason is taken, at the moment it is told, from what the recipient's machine already publishes about the stopped session, and only where both sessions have the same owner. What `say` prints at once for a session known to be held follows the same rule. The codes a report does carry are about the message or the machine: `read-only`, `ended`, `lost`, `failed`.
 - A machine that is silent is said to be silent. No answer names sleep, and none is inferred.
 
@@ -77,7 +77,7 @@ What makes each word safe to act on:
 
 - `n` is the recipient's place in the message's own `to`. The recipient is never named: an id inside `of` would be a reference that no reader's audience check sees.
 - There is no `to`, so no version ever delivers it.
-- A reader believes it only from the session at that place, or from the one that continues it.
+- A reader believes it only from the session at that place, or the one that continues it, and only when it is signed by a machine that the hub has taken a snapshot of that session from. The hub binds snapshots to a session's machine and doesn't bind a report, so another machine could else write one under the same session id.
 - It is written for messages of sessions on another machine. Broadcasts, a person's words and a program's notices have none.
 
 **What it costs the shared log.** A step is reported when it has stood: an arrival or an end after 5 s, so that several go in one event; `there`, `held` and `handed` only after 30 s. A message that arrives normally costs one event of about 300 bytes, one that waits costs two or three, and no more than one of each step in a row. Nothing is written while the machine has no link to the hub: what changes meanwhile is told as its last state. At rest there are no wakes and no bytes.
@@ -89,10 +89,13 @@ What makes each word safe to act on:
 **[binding]** The receiving machine writes, durably and before the write to the session, that it is about to hand this message over and where the conversation ended then. After an interruption it does not hand it over again until it knows:
 
 - it finds it in the conversation: settled, `entered`;
-- a later message arrived there, another process runs the session, or the session has sat idle for a minute, watched for at least half a minute since the restart, with the conversation read to its end: it was never handed over, so it goes now;
-- otherwise it waits, `there`, and what the same sender wrote later waits behind it.
+- a later message arrived there, or no process or another one runs the session now: it is not on its way, so it goes now;
+- the session is idle a quarter of an hour later, the conversation is read to its end, and the watching process has itself been awake that long: the same. An engine that stands still was seen to take a message up seven minutes late, so a minute's idleness proves nothing;
+- otherwise it waits, nothing is reported of it, and what the same sender wrote later waits behind it. The window is the few milliseconds between the mark and the write, so the wait is rare.
 
-Where it can't look (the owner turned the arrival check off, no daemon runs, an older copy of sminos on the machine picks the message up), the message is settled as uncertain and not sent anew by itself. The mark is therefore the one that older copies already obey (`pushed` with `sent?` in the delivery record). For a session run by MAWS the receipt is marked handed before the write; its own release and admission settle it as today, and one that is found nowhere under the same conditions as above is handed over again.
+Where it can't look (the owner turned the arrival check off, no daemon runs, an older copy of sminos on the machine picks the message up), the message is settled as uncertain and not sent anew by itself. The mark is therefore the one that older copies already obey (`pushed` with `sent?` in the delivery record). For a session run by MAWS the receipt is marked handed before the write; its own release and admission settle it as today, and one that is found nowhere under the same conditions as above is handed over again. A run of several messages, which only an operator's `send` makes, is marked at its first; an older copy would hand the rest over again.
+
+A message given up on stays given up: a session that moves to another machine isn't owed it again, since its sender may have been told to send another.
 
 *Weighed:* asking the engine whether it has a message would need an answer the engine's inbox doesn't give. An id the engine drops doubles by doesn't exist.
 
@@ -100,16 +103,16 @@ Where it can't look (the owner turned the arrival check off, no daemon runs, an 
 
 **[binding wording, except where a review finds clearer]**
 
-- At once, for a session on another machine: `planner: written here, on its way to mini; not known yet whether it arrives`. Once a call, after the recipients: ``note: `sminos fate 51c2a9d0:12` says what became of it; you are told if mini says it did not arrive``. A session known to be held keeps today's sentence.
-- Asked: `sminos fate <ref>` for one message; `sminos fate` alone for this session's messages of the last day that are neither entered nor answered. One line a recipient: what is known, since when, and, where there is one, what the agent can do next. For example: `planner on mini: left this machine 14:02; nothing is known since. mini may be off, or run a sminos that doesn't say. Sent again it may arrive twice.` `--json` gives the fates as above.
-- Unasked: one notice for each message that is known not to have arrived, or that is held though the sender wasn't told so when it was sent. It goes by the way of today's notice of the hub's refusal, which becomes one of these: to the sender's session while that is live, within a day, several in one frame, no answer wanted, waking no one. Arrivals, answers and passing waits are never told unasked.
+- At once, for a session on another machine: `planner: written here, on its way to mini; not known yet whether it arrives`. Once a call, after the recipients: ``note: `sminos fate atlas/51c2a9d0:12` says what became of it; you are told if mini says it did not arrive``. A session known to be held keeps today's sentence.
+- Asked: `sminos fate <project>/<ref>` for one message (a ref can name one in each audience a sender writes under; all of the sender's that it names are given, each with its time and first words, and `--json` has the full position as `id`); `sminos fate` alone for this session's messages of the last day that are neither entered nor answered. One line a recipient: what is known, since when, and, where there is one, what the agent can do next. For example: `planner on mini: left this machine 14:02; nothing is known since. Sent again it may arrive twice.` `--json` gives the fates as above.
+- Unasked: one notice for each message that is known not to have arrived, or that is held though the sender wasn't told so when it was sent. It goes by the way of today's notice of the hub's refusal, which becomes one of these: to the sender's session while that is live, several in one frame, no answer wanted, waking no one. What couldn't be told within a day is said once in the text sminos writes at the session's next start, for the 14 days the evidence is kept: three lines at most, and `sminos fate` for the rest. A crash at the moment of telling may repeat one notice; none is dropped for it. Arrivals, answers and passing waits are never told unasked.
 - Within one machine `sent` stays; `sminos fate` answers for these too, from the evidence itself.
 
 ### In MAWS
 
 **[binding]** "Sent" is never said for "written here", in the row, in the reply line and in what an earlier failure counts as mended by. A later message mends an earlier failure only if it is *known* to have reached the same session, by address and not by name.
 
-The sender's machine keeps a small listing, `$SMINOS_HOME/fates/<session>.json`, published as `sminos/types/fates/`, rewritten whole by a rename: the newest 200 messages to other machines of the last 14 days. MAWS on that machine follows it and offers it as a read of a session with a "changed" beside it, both at `view`, behind a capability; a terminal session and an app session answer alike. A reader who isn't the session's owner gets it without the codes. The open conversation joins it to its rows by the message's ref, which the tool's own answer holds. Where the machine or the app there is older, the row shows what the tool said at once and no more.
+The sender's machine keeps a small listing, `$SMINOS_HOME/fates/<session>.json`, published as `sminos/types/fates/`, rewritten whole by a rename: the newest 200 messages to other machines of the last 14 days. MAWS on that machine follows it and offers it as a read of a session with a "changed" beside it, behind a capability; a terminal session and an app session answer alike. Both are for the sending session's owner alone: someone who may only read that conversation may have no right to know that the recipient exists, let alone what it does. They see what the tool said at once, which stands in the conversation. The open conversation joins it to its rows by the message's ref, which the tool's own answer holds. Where the machine or the app there is older, the row shows what the tool said at once and no more.
 
 A row says one thing for a message, the least far of its recipients, and lists each when opened: written here, on its way · not known · waiting on mini · held on mini · handed over · in its conversation · answered · not delivered. Arrival is quiet: the row of a message that is in the conversation looks as a sent message does today.
 
@@ -132,9 +135,9 @@ Every landing is safe alone. Order: MAWS's reading of today's words, and the han
 Two sminos homes that share a log as the hub shares it, then two real machines through a real hub and endpoint (a Mac and a Linux host), with engines that are recorded or stood in for. For a recipient that is at work, idle, stopped and woken, stopped and held, whose machine is away, on an older sminos, read-only, and that refuses the sender:
 
 1. The sender's tool says at once only that it was written here. `sminos fate` then gives the step of the table, and moves with the evidence. The sender is off while the message arrives, and restarted: it learns it on return. One message to four recipients in four states gives four answers.
-2. A message given up on, refused by a read-only machine, or whose session ended is told to its sender once, across a restart of either daemon at any point. Three of them come in one notice. An arrival comes in none.
-3. The receiving daemon is killed before the mark, after it, after the write, after the note and after the settlement, for a terminal session and for one MAWS runs, working and idle. Each time the conversation has the message once, and the fate ends as `entered`.
-4. For a session the sender may not reach, one closed after the message was accepted, and one that is gone: the answers of every surface (the tool, `sminos fate` with and without `--json`, the listing, MAWS) are the same text but for name, ref and time, and no notice comes for one that did not come for the others. The receiving machine's log holds no report for the first two.
+2. A message given up on, refused by a read-only machine, or whose session ended is told to its sender across a restart of either daemon at any point, once but for a crash while telling. To a sender stopped meanwhile and resumed three days later it is told at its start. Three of them come in one notice. An arrival comes in none.
+3. The receiving daemon is killed before the mark, after it, after the write, after the note and after the settlement, for a terminal session and for one MAWS runs, working, idle, and idle by its record but minutes late to take the message up. Each time the conversation has the message once, and the fate ends as `entered`. An older copy that finds the mark hands nothing over again, and the sender reads that it isn't known, never that it arrived or didn't.
+4. For a session the sender may not reach, one that was closed and one that is gone, each once before the hub judged the message and once after: within each of the two groups the answers of every surface (the tool, `sminos fate` with and without `--json`, the listing, MAWS) are the same text but for name, ref and time, and no notice comes for one that did not come for the others. The receiving machine writes no report for a session closed to the sender, a report already in the log is no longer told, and one written under the session's id by another machine is never believed.
 5. Bytes and events: 100 messages that arrive make at most 100 reports and, in bursts, fewer; at rest nothing is written and nothing wakes.
 6. MAWS, for a sender here and on another machine over both routes, terminal and app: the sent message and the reply line show the same steps as they change, survive a restart of the app, and show what the tool said where the other side is older. Pictures, light and dark.
 
