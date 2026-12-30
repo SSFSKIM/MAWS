@@ -10,8 +10,8 @@ Somebody opens a session to see what it is doing now. That takes the same time w
 
 - [x] Approved by RW10's coordinator (2026-12-30, at `dbdbf9791e`), with Find's row and local openings.
 - [x] The first pull request is built: contract, host, endpoint, main, window, paging. Three reviews (11, 17 and 13 findings) and a generated test of the whole chain (200 orders of 40 steps) are worked in.
-- [ ] After-figures of the opening and of paging, on the baseline's rig.
-- [ ] The second pull request, cut by those figures.
+- [x] After-figures of the opening and of paging, on the baseline's rig (Outcomes).
+- [x] The second pull request is not built: the figures leave too little to win (2026-12-30, agreed with RW10's coordinator).
 
 **What the build settled.** Most faults the reviews found were of two sorts, and each now has one place that rules it out. *Which opening is this of?* One value, `OpeningBasis` (session, launch, the host's build), is made where an answer is received and nowhere else; everything that was read of a launch holds it, and it is compared there alone. *Was nothing there, or could it not be read?* Every read of a launch answers what was read, that it is gone, or that it failed, and an answer covers a stretch only where it says so.
 
@@ -121,19 +121,18 @@ Capabilities, not numbers: `engine.first-answer` for the host, `rl2.first-answer
 
 ## Memory
 
-- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table of places adds 9 MB of heap at 300 MB ordinary and 22 MB dense, more than the few MB this design expected. So that a page far back doesn't read the journal from its start, the host also writes where the reading stood, every 2,500 rows, to its scratch folder: 5 and 46 MB at 300 MB. The second pull request moves light events older than the newest 4 MiB to a file; the places and message ids stay in memory and are stated.
+- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table of places adds 9 MB of heap at 300 MB ordinary and 22 MB dense, more than the few MB this design expected. So that a page far back doesn't read the journal from its start, the host also writes where the reading stood, every 2,500 rows, to its scratch folder: 5 and 46 MB at 300 MB. Moving light events older than the newest 4 MiB to a file would save most of that, and isn't built.
 - **Main and the window:** the first answer, what came live since, and what somebody paged in. Today it is the whole light form in each.
 
-## In two pull requests
+## In one pull request
 
-1. **The first answer:** the contract, the host's table, pages and tally, the endpoint and main, every reader's `first` and `more`, paging. It removes the cliff and most of the growth.
-2. **The rest of the time and memory:** what the page draws before it is seen, the first opening after the app's launch (twice the ordinary one today), the light form's older part on disk, documents made in the tally. Cut by the per-stage figures taken after the first.
+The contract, the host's table, pages and tally, the endpoint and main, every reader's `first` and `more`, paging. A second one was to follow for the rest of the time and memory: what the page draws before it is seen, the first opening after the app's launch, the light form's older part on disk, documents made in the tally. It was to be cut by the per-stage figures, and those say to leave it (Outcomes).
 
 ## Acceptance
 
 On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over both routes:
 
-1. **Opening.** 3, 30 and 300 MB in one launch, press to newest work on screen: medians within 100 ms of each other, ordinary and dense; ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it. The first opening after the app's launch is held to it after the second pull request. A first screen filled with whole rows is measured beside it and doesn't grow either.
+1. **Opening.** 3, 30 and 300 MB in one launch, press to newest work on screen: medians within 100 ms of each other, ordinary and dense; ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it. The first opening after the app's launch is held to it too. A first screen filled with whole rows is measured beside it and doesn't grow either.
 2. **Paging back.** The next screen of older work within one round trip + 300 ms of the ask at the median, the same at 3, 30 and 300 MB and as far back as somebody goes; the row under the reader's eyes doesn't move by a pixel when it comes.
 3. **The bound.** The events never pass `FIRST_ANSWER_BYTES`: generated launches, with one turn of 300 MB, a thousand agents at work, a prompt of 9 MB, a question of a megabyte. What comes down before the paint is the same at 30 and 300 MB within 10%.
 4. **The same present.** Launches generated from every real event kind (the generator fails when a kind has no case), cut at every place: the fold of a first answer equals the whole launch's for every reader, and still does after every later event, live rewind and retraction, and page. Where `short` isn't empty, nothing false is said. **Each rule of the table is taken out once, and the test fails**; that run is kept with the test.
@@ -145,3 +144,20 @@ On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over bo
 
 - An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits.
 - What was paged in stays in the window until its tab closes.
+- A page scrolled back costs more the more is already here, since every page makes the rows anew.
+
+## Outcomes & Retrospective
+
+Hosted Macs, 100 Mbit/s and 40 ms, 24 launches a route, 288 of 288 openings (runs 52707327818 and 52707897794, at `4029a1ba3a`):
+
+| Acceptance | Measured |
+|---|---|
+| 1. Opening, 3 to 300 MB | direct 136 to 146 ms at the median, relay 247 to 301 ms, dense and ordinary: met. It was 230 to 423 ms at 3 MB, 678 to 1,351 at 30 MB dense, and 73 s at 300 MB ordinary |
+| 1. The first after the app's launch | direct 175 ms: met. **Relay 412 ms against 340: not met to the letter.** The Mac that ran the relay's cells was slower in every stage; the way itself adds about 20 ms |
+| 2. Paging back at 300 MB | 102 to 153 ms at the median; the row being read never moved |
+| 2. As far back as somebody goes | the far machine answers a page in 17 to 29 ms at any depth. **Drawing it grows with what is here:** about 70 ms at first, 230 ms after 100 pages, 1.2 s after 550 (a pool machine under heavy load, job 22415). Read to the very first prompt: none missing, none twice, nothing moved |
+| 3 to 7 | as the tests named in the pull request say; a session's memory as under Memory |
+
+**Why there is no second pull request.** Of a direct opening's 143 ms, 45 to 70 are the way here and about 70 the drawing, on a slow hosted Mac: 30 to 50 ms are left to win, which nobody sees. The light form's older part on disk would save 29 MB (up to twice that as strings) for a session of 300 MB, and 3 MB for one of 30 MB. The cost of a page far back is the one worth building should somebody meet it; a jump and Find read back in one step and don't have it.
+
+**What it taught.** Hand-picked cases found few of the faults that mattered. The generated test of the whole chain did (40 of 56 short runs failed on code two reviews had passed), and so did the scenes in the real app: the pool's own found a row that ended 31 px off after a cut link, which no figure had shown. For a protocol that several processes play in any order, that generator belongs at the beginning, not after the reviews.
