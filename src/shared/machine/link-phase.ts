@@ -20,3 +20,15 @@ export function phaseOf(entry: Pick<MachineState, 'state' | 'since' | 'generatio
 
 /** Whether a machine in `phase` is shown offline: greyed, and its items out of every count. */
 export const showsOffline = (phase: LinkPhase): boolean => phase === 'offline' || phase === 'removed';
+
+/**
+ * When a machine was last heard from, as far as anything here knows; null: nothing says, or it can be heard now. The one
+ * rule for every place that names the time. `lost`: when its own word stopped standing, where the asker had it in this run.
+ * `seen`: when the org's rows last had something of it. How long ago a time must be to be worth a word is the asker's.
+ */
+export function lastWord({ state, since, generation }: Pick<MachineState, 'state' | 'since' | 'generation'>, lost: number | null, seen: string | undefined): number | null {
+  if (lost !== null) return lost;
+  if (state === 'up') return null; // since when what is missing is missing, nobody noted
+  const at = Date.parse((state === 'down' && generation > 0 ? since : seen) ?? '');
+  return Number.isFinite(at) ? at : null;
+}

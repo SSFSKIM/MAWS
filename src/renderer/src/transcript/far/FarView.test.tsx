@@ -201,13 +201,14 @@ describe('a far window over its tab', () => {
     expect(far()).toBeNull();
   });
 
-  it('says of an ended conversation when and where it ended, and has no way back', async () => {
+  it('says of an ended conversation when and where it ended, and goes back to the present under it', async () => {
     host.keep(C, talk(1, 9)).ended = { at: '2026-12-01T12:00:00.000Z', title: 'Old work' };
     await shown(talk(8, 9));
     await go('m2-u0');
     expect(within(far()).getByRole('heading').textContent).toBe('Old work');
     expect(far().textContent).toMatch(/Ended .*Dec.* · on /);
-    expect(within(far()).queryByRole('button', { name: /Back to now/ })).toBeNull();
+    fireEvent.click(within(far()).getByRole('button', { name: /Back to now/ }));
+    expect(far()).toBeNull();
   });
 });
 

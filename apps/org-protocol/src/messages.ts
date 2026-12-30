@@ -65,8 +65,10 @@ export type SessionFeed = 'checkout' | 'browser.inventory';
 /* RW9 F1 (behind `rl2.folders`; RL2_PROTOCOL 1.28; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): `folder`,
  * the changes in a folder no session is in, which names it (`folder`) by the binding the machine gave the device and is
  * the only feed that does; sent only to an endpoint that listed the capability. */
-export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet' | 'folder';
-const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet', 'folder'] satisfies readonly MachineFeed[];
+/* RW11 H1 (behind `rl2.machine-says`; docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): `machine`, what
+ * the machine says of its own parts, cut for the member; sent only to an endpoint that listed the capability. */
+export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet' | 'folder' | 'machine';
+const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet', 'folder', 'machine'] satisfies readonly MachineFeed[];
 const SESSION_FEEDS: readonly string[] = ['checkout', 'browser.inventory'] satisfies readonly SessionFeed[];
 const FEEDS: readonly string[] = [...SESSION_FEEDS, ...MACHINE_FEEDS];
 /** Whether `feed` is one of the machine's own feeds, which name no session. */
@@ -80,7 +82,7 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  * `light` (behind `rl2.light-opening`; RL2_PROTOCOL 1.25; docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): on
  * a lane B session's `full` stream, that its first `snap` after a `subbed` that starts over carries the launch as one
  * `opening`, up to the `subbed` position, and that the device reads messages that come packed (sealed-channel.ts).
- * `first` (rl2.first-answer, 1.35) opts into sparse openings; `build` is the engine build that gave the cursor.
+ * `first` (rl2.first-answer, 1.36) opts into sparse openings; `build` is the engine build that gave the cursor.
  */
 export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; light?: true; first?: true; build?: string; cursor: Cursor | null; credit: number; as?: SendClass };
 /**
