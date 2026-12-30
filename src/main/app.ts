@@ -119,6 +119,7 @@ import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
 import { createKeptSessions } from './sessions/kept'; // RW5
+import { withOlderRows } from './sessions/older-rows'; // RW10 G13
 import { createSavedCopies } from './sessions/saved'; // RW5
 import { createStatedSessions } from './sessions/stated';
 import { appInterest, attendedKnownBy, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy; M14: attendedKnownBy
@@ -630,6 +631,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       const older: Record<string, unknown> = { ...(input as Record<string, unknown>) };
       delete older.provisional;
       return hosts.dispatch(owner, name, older, client);
+    }
+    if (owner === 'engine-host' && name === 'session.earlier') { // RW10 G13: the spine's rows beside the engine host's page
+      const rows = hosts.dispatch('machine', 'session.appEvents', { appSessionId: (input as { appSessionId?: unknown } | null)?.appSessionId }, client);
+      return withOlderRows(hosts.dispatch(owner, name, input, client), rows.then((read) => (read.ok ? (read.value as CommandOutput<'session.appEvents'>).events : null)));
     }
     if (owner === 'machine' && client !== undefined && watchReplay?.owns(name)) return watchReplay.dispatch(name as 'git.watch' | 'git.unwatch', input, client);
     if (owner === 'machine') forwardedToMachine?.(name, input, client);

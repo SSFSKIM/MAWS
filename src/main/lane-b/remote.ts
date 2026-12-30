@@ -136,6 +136,7 @@ import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
 import { onThisChannel } from '../machines/remote/this-channel';
+import { withOlderRows } from '../sessions/older-rows'; // RW10 G13
 import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -410,7 +411,7 @@ export { MACHINE_CALLS } from './remote-connectors';
  */
 export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
-export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
+export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent', 'session.earlier']); // RW10 G13: session.earlier
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
 export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.events', 'files.read']); // files.read: M4's milestone review
 /**
@@ -1437,6 +1438,29 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return { ok: true, value: { page: null } };
   }
 
+  /**
+   * RW10 G13: the page of a launch before what a window holds of it, from its machine, with the app's own rows of its
+   * time. Null, as `content` is, of a launch or a build that is gone there: the window opens the session again.
+   */
+  async function earlier(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
+    const app = String(fields.appSessionId);
+    const turn = inTurn(link, () => shown(link.machine, app), 'bulk');
+    const session = laneNow(link, app)?.session;
+    const rows = session?.olderRows(async () => {
+      const read = await dispatchOverLink(turn, 'session.appEvents', { appSessionId: app });
+      return read.ok ? (read.value as CommandOutput<'session.appEvents'>).events : null;
+    });
+    const answer = await withOlderRows(
+      readHistory(link, app, () => dispatchOverLink(turn, 'session.earlier', { ...fields, maxBytes: Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES) }), false),
+      rows ?? Promise.resolve(null),
+    );
+    const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
+    const gone = answer.ok ? (answer.value as CommandOutput<'session.earlier'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
+    if (!gone) return answer;
+    laneNow(link, app)?.session.lost(String(fields.launchId));
+    return { ok: true, value: { page: null } };
+  }
+
   /** RW5: the newest of a transcript as it was kept, until its machine answers; a window that comes back asks before its tab is open here, too. */
   function keptHistory(link: RemoteLink, app: string): ReadHistory | null {
     const lane = laneNow(link, app);
@@ -1531,6 +1555,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       return { ok: true, value: { opened } };
     }
     if (name === 'session.content') return content(link, fields);
+    if (name === 'session.earlier') return earlier(link, fields);
     if (name === 'session.recentContent') {
       const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
       return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes)();

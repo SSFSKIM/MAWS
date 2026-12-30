@@ -82,6 +82,12 @@
 //   mark its view says `kept`, on which no control acts, and no status is told. Another launch, a lost cursor or an end
 //   is the null opening above: the windows start over. A window can draw from its own store what main keeps no more
 //   (`seen`), which is `kept` all the same.
+// - RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): from a machine that listed
+//   `rl2.first-answer` that opening is bounded: the newest of the launch, with the witnesses of what is older. The copy
+//   held here is as sparse as it came: it is told to a window as such (`first`), never as the whole launch, and what is
+//   older is the machine's to give (`session.earlier`), which nothing here keeps. An opening that replaces it has a gap to
+//   what the windows hold, so they start over from it. What a rewind or a retraction leaves standing only the machine
+//   knows (@shared/graph/takes-back.ts): the copy is let go, and the stream opened anew.
 // - A replay (`replay`): the record, the last of each part and `remote.session` said again, for a page that has just
 //   subscribed (a reload, a second window); what it said before was said to no one listening.
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -91,8 +97,11 @@ import { waits } from '@shared/attention/kinds';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { EventId } from '@shared/graph/ids';
 import { marked, marksApart, OPENING_MAX_BYTES, spelled, type OpeningEvent } from '@shared/graph/light-event';
-import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch';
-import { OpeningSchema } from '@shared/ipc/schema/session';
+import { LightLaunch, type FirstOpening, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch';
+import { OpeningSchema, type LaunchTally, type OpeningAnswer } from '@shared/ipc/schema/session';
+import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
+import { HeldMessages } from '@shared/graph/takes-back';
+import { beginsAt, firstRows } from '@shared/host/first-rows';
 import { sanitiseListId } from '@shared/engine/task-list';
 import type { SessionRecord } from '@shared/graph/session';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -228,7 +237,11 @@ export interface KeptApp {
 export interface HeldLaunch {
   launchId: string;
   launch: LightLaunch;
-  before: { earlier?: EventId; olderMessage?: true };
+  before: { earlier?: EventId; olderMessage?: true; olderMessageKnown?: boolean };
+  /** RW10 G13: the engine host's build that placed its events, where the machine bounds an opening; null where it told all of it. */
+  build: string | null;
+  /** RW10 G13: of one held from a place on. */
+  messages: HeldMessages | null;
   /** Its process exited: whatever launch comes next follows it with nothing between. */
   over: boolean;
   /** Where events of it stand that this build can't read. */
@@ -241,6 +254,8 @@ interface ReadOpening {
   after: LaunchPlace | null;
   lightThrough: number | null;
   before: HeldLaunch['before'];
+  /** RW10 G13: as the machine sent it, its events marked; null from one that says nothing of its kind. */
+  bounded: OpeningAnswer | null;
   unread: { seq: number } | null;
 }
 const OpeningFrameSchema = OpeningSchema.omit({ events: true });
@@ -277,7 +292,7 @@ export class RemoteSession {
   #offs: Array<() => void> = [];
   #said = '';
   /** The last queue, catalog (with its launch) and waiting items the stream gave, said again by a replay. */
-  #lastParts: { queue?: Record<string, unknown>; catalog?: { launchId: string; catalog: Record<string, unknown> }; items?: AttentionItem[] } = {};
+  #lastParts: { queue?: Record<string, unknown>; catalog?: { launchId: string; catalog: Record<string, unknown> }; items?: AttentionItem[]; tally?: LaunchTally } = {};
   /** P5 O7 M8: the operations heard of, oldest first. */
   #ops = new Map<string, Op>();
   /** m8-3 review (B): where the stream stood at its last `behind`, and the reopens in a row since that made no progress. */
@@ -319,6 +334,8 @@ export class RemoteSession {
   #returned = false;
   /** RW5: the subscription out has gone on since it was answered, with no pause: a launch that starts now follows the last. */
   #unbroken = false;
+  /** RW10 G13: the app's rows older than what an opening has room for, read once for the pages of an older launch. */
+  #olderRows: Promise<readonly SessionEvent[] | null> | null = null;
   /** RW5: what was asked with the opening, for the first window that wants it. */
   #recent: (() => Promise<CommandResult<CommandName>>) | null = null;
 
@@ -589,10 +606,11 @@ export class RemoteSession {
     const app = this.state.app;
     if (this.state.record !== null) this.#deps.emit(this.state.machine, 'session.changed', { record: this.state.record, cause: 'live', revision: this.#deps.revision() });
     if (this.state.status !== null) this.#emit('session.status', { appSessionId: app, status: this.state.status });
-    const { queue, catalog, items } = this.#lastParts;
+    const { queue, catalog, items, tally } = this.#lastParts;
     if (queue !== undefined) this.#emit('session.queue', { ...queue, appSessionId: app });
     if (catalog !== undefined) this.#emit('session.catalogChanged', { appSessionId: app, ...catalog });
     if (items !== undefined && this.#deps.attentionFed?.() !== true) this.#emit('attention.changed', { appSessionId: app, items });
+    if (tally !== undefined) this.#emit('session.tally', { appSessionId: app, tally });
     this.publish(true);
   }
 
@@ -831,8 +849,9 @@ export class RemoteSession {
         this.#ended(reason, why);
       },
     };
-    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const }) }, sink);
-    if (this.#held === null && this.#cursor === null && this.#mayOpen()) this.#recent = this.#deps.recentContent?.() ?? null; // of this opening, whatever became of the last
+    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const, first: true as const, build: this.#held?.build ?? null }) }, sink);
+    // RW10 G13: from one that bounds its openings it is read once what comes first is painted
+    if (this.#held === null && this.#cursor === null && this.#mayOpen() && !peerLists(this.link, FIRST_ANSWER_CAPABILITY)) this.#recent = this.#deps.recentContent?.() ?? null; // of this opening, whatever became of the last
     if (this.state.record !== null) this.#deps.subscribed?.();
   }
 
@@ -866,6 +885,17 @@ export class RemoteSession {
     return asked?.() ?? null;
   }
 
+  /** RW10 G13: the app's own rows as the machine has them now, for a page of an older launch. */
+  olderRows(read: () => Promise<readonly SessionEvent[] | null>): Promise<readonly SessionEvent[] | null> {
+    this.#olderRows ??= read();
+    const asked = this.#olderRows;
+    return asked.then((rows) => {
+      if (rows === null && this.#olderRows === asked) this.#olderRows = null;
+      const known = new Set(rows?.map((row) => row.id));
+      return rows === null ? null : [...rows, ...this.#rows.filter((row) => !known.has(row.id))];
+    });
+  }
+
   /** Whether the machine may answer with an opening: it listed that it does, or no channel says yet what it lists. */
   #mayOpen(): boolean {
     return !this.#unlit && (this.link.peerCapabilities() === null || peerLists(this.link, LIGHT));
@@ -895,12 +925,13 @@ export class RemoteSession {
   #tell(): boolean {
     this.#flush();
     if (this.#held === null) return this.#refuse(); // what was on its way ended it (`#yield`)
-    const { launchId, launch, before, gaps } = this.#held;
-    const text = launch.text();
-    if (text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
+    const { launchId, launch, before, gaps, build } = this.#held;
+    const text = build === null ? launch.text() : launch.first();
+    if ('text' in text && text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
     for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
-    this.#sayOpened(launchId, text, before, this.#rows, this.#returned);
+    const rows = 'kind' in text && text.kind === 'first' ? firstRows(this.#rows, beginsAt(text)) : this.#rows;
+    this.#sayOpened(launchId, text, { ...before, ...(build !== null && { build }) }, rows, this.#returned);
     if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
     return true;
@@ -918,8 +949,8 @@ export class RemoteSession {
     for (const answer of [...this.#asks]) answer(told);
   }
 
-  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, ...told }: Opening | OpeningText, more: HeldLaunch['before'] & { after?: LaunchPlace }, rows: SessionEvent[], lastKnown = false): void {
-    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...('text' in told ? { events: [], light: [], text: told.text } : marksApart(told.events)), lastSeq, lastIdx, lightThrough, ...more }, rows, ...(lastKnown && { lastKnown }) });
+  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, bytes: _, ...told }: Opening | OpeningText | FirstOpening, more: HeldLaunch['before'] & { after?: LaunchPlace; build?: string }, rows: SessionEvent[], lastKnown = false): void {
+    this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...more, ...told, ...('text' in told ? { events: [], light: [] } : marksApart(told.events)), lastSeq, lastIdx, lightThrough }, rows, ...(lastKnown && { lastKnown }) });
   }
 
   #sayAskAgain(): void {
@@ -927,21 +958,27 @@ export class RemoteSession {
   }
 
   /** An opening the stream brought: held, and what of it the windows lack told. False when they have to ask again. */
-  #take({ launchId, events: opened, after, lightThrough, before, unread }: ReadOpening): boolean {
+  #take({ launchId, events: opened, after, lightThrough, before, bounded, unread }: ReadOpening): boolean {
     const held = this.#held;
+    const build = after === null ? (bounded?.build ?? null) : (held?.build ?? null);
     const since = held?.launchId === launchId ? held.launch.place : null;
     if (after !== null && since === null) {
       this.#reopen(); // what it goes on from is not held
       return false;
     }
-    const launch = after === null ? new LightLaunch() : held!.launch;
-    launch.push(opened, lightThrough);
-    this.#held = { launchId, launch, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
+    // RW10 G13: what replaces the launch as it was held has a gap to it, or is of another build's places
+    const replaces = after === null && (bounded?.kind === 'first' || (since !== null && (build !== null || held!.build !== null)));
+    const sparse = after === null && bounded?.kind === 'first' ? bounded : null;
+    const launch = sparse !== null ? LightLaunch.of(sparse) : after === null ? new LightLaunch() : held!.launch;
+    if (sparse === null) launch.push(opened, lightThrough);
+    const messages = sparse?.from !== undefined ? new HeldMessages(sparse.from, opened) : after === null ? null : held!.messages;
+    if (after !== null) messages?.push(opened);
+    this.#held = { launchId, launch, build, messages, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
     this.#plain = false;
     this.#history = null;
     if (this.#yield(true)) return false;
     let follows = true;
-    if (this.#windows === 'here' && (since !== null || held === null || (held.over && this.#unbroken))) {
+    if (this.#windows === 'here' && !replaces && (since !== null || held === null || (held.over && this.#unbroken))) {
       if (unread !== null) this.#sayGap(launchId, unread);
       this.#tellSince(launch.opening(since), since);
     } else if (this.#windows !== 'nothing') {
@@ -990,13 +1027,15 @@ export class RemoteSession {
       return null;
     });
     if (unread !== null) this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: an opening holds events that don't read, the first at ${JSON.stringify(unread)}; a gap there`);
-    const { launchId, light, lightThrough, after, earlier, olderMessage } = frame.value;
+    const { launchId, light, lightThrough, after, earlier, olderMessage, olderMessageKnown } = frame.value;
+    const events = marked(read as SessionEvent[], light.filter(({ at }) => read[at] != null)).filter((event) => event !== null);
     return {
       launchId,
-      events: marked(read as SessionEvent[], light.filter(({ at }) => read[at] != null)).filter((event) => event !== null),
+      events,
       after: after ?? null,
       lightThrough,
-      before: { ...(earlier !== undefined && { earlier: earlier as EventId }), ...(olderMessage === true && { olderMessage }) },
+      before: { ...(earlier !== undefined && { earlier: earlier as EventId }), ...(olderMessage === true && { olderMessage }), ...(olderMessageKnown !== undefined && { olderMessageKnown }) },
+      bounded: frame.value.kind === undefined ? null : { ...frame.value, ...marksApart(events) },
       unread,
     };
   }
@@ -1073,6 +1112,7 @@ export class RemoteSession {
     this.#rowsOwed = [];
     this.#recent = null;
     this.#ran = this.#history = null;
+    this.#olderRows = null;
     this.#returned = false;
     this.#starting = null;
     this.#windows = quiet && this.#windows !== 'nothing' ? 'unsure' : 'nothing';
@@ -1167,6 +1207,10 @@ export class RemoteSession {
       this.#deps.attentionChanged?.();
     }
     if (Array.isArray(value.rows)) this.#readRows(value.rows); // RW5
+    if (value.tally !== undefined) { // RW10 G13
+      delete this.#lastParts.tally;
+      if (value.tally !== null) this.#lastParts.tally = this.#emit('session.tally', { appSessionId: app, tally: value.tally })?.tally;
+    }
     // P5 O7 M8: the notices; `side` is its completion's `operation` already (the header)
     if (isObject(value.operation)) this.#operation(value.operation);
     if (isObject(value.subagents)) {
@@ -1377,10 +1421,22 @@ export class RemoteSession {
     this.#batch = [];
     if (this.#held !== null) {
       this.#held.launch.push(batch);
+      this.#held.messages?.push(batch);
       this.#held.over ||= batch.some((event) => event.kind === 'process.exited');
     }
     this.#sayBatches(this.#withRows(batch));
-    this.#yield(true);
+    if (this.#yield(true) || this.#held === null) return;
+    const { messages, launchId } = this.#held;
+    if (messages === null || !batch.some((event) => messages.asks(event))) return;
+    // RW10 G13: nothing is told of it from here on; its stream opens anew once whoever flushed is done with this one
+    this.#held = null;
+    this.#windows = 'unsure';
+    const token = this.#token;
+    queueMicrotask(() => {
+      if (this.#token !== token || !this.#running || this.#sub === null) return;
+      this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: something of ${launchId} was taken back; its opening is asked for anew`);
+      this.#reopen();
+    });
   }
 
   #sayBatches(all: SessionEvent[]): void {

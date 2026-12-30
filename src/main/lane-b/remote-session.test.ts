@@ -817,6 +817,107 @@ describe('the launch held here', () => {
     expect(subscribed).toHaveBeenCalled();
   });
 
+  // RW10 G13
+  describe('from a place on', () => {
+    const from = { seq: 5, idx: 0 };
+    const begun = (seq: number) => ({ ...said(seq), kind: 'turn.started', userMessageUuid: 'm-1', origin: 'human' }) as unknown as SessionEvent; // the turn that runs: a witness
+    const bounded = (seqs: number[], more: Record<string, unknown> = {}) => ({ launchId: 'L1', kind: 'first', build: 'B1', from, short: {}, olderMessageKnown: false, events: [begun(seqs[0]!), ...seqs.slice(1).map(said)], light: [], lastSeq: seqs.at(-1), lastIdx: 0, lightThrough: null, ...more });
+    const rewind = (seq: number) => ({ ...said(seq), kind: 'boundary.rewind', targetMessageUuid: 'm-1', precedingAssistantUuid: null, prefillText: null }) as unknown as SessionEvent;
+    const openings = (l: ReturnType<typeof lab>) => l.of('session.opened').map(({ opening }) => opening as { kind?: string; from?: unknown; build?: string; events: SessionEvent[] } | null);
+    const seqs = (opening: { events: SessionEvent[] } | null) => opening?.events.map(({ seq }) => seq);
+    async function first(l: ReturnType<typeof lab>, opening = bounded([1, 5, 6]), more: Record<string, unknown> = {}) {
+      l.link.peers = [...l.link.peers, 'rl2.first-answer'];
+      l.session.start();
+      const asked = l.session.open();
+      const sub = l.link.open()[0];
+      const end = { epoch: 'L1', seq: opening.lastSeq as number, idx: 0 };
+      sub.sink.subbed('snapshot', end);
+      sub.sink.snapshot(end, state([], { opening, ...more }));
+      sub.sink.ready?.(end, []);
+      expect(await asked).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      return sub;
+    }
+
+    it('asks for the first answer, and for no content with it', async () => {
+      const recentContent = vi.fn(() => async () => ({ ok: true, value: { recent: null } }) as const);
+      const l = light({ recentContent });
+      const sub = await first(l);
+      expect(sub.request).toMatchObject({ light: true, first: true });
+      expect(recentContent).not.toHaveBeenCalled();
+      expect(l.session.recent()).toBeNull();
+    });
+
+    it('tells it as it came, with what came since, never as the whole launch', async () => {
+      const l = light();
+      const sub = await first(l);
+      deliver(sub, { epoch: 'L1', seq: 7, idx: 0 }, said(7));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await l.session.open()).toBe(true);
+      expect(openings(l).map((opening) => [opening?.kind, opening?.from, opening?.build, seqs(opening)])).toEqual([['first', from, 'B1', [1, 5, 6]], ['first', from, 'B1', [1, 5, 6, 7]]]);
+    });
+
+    it('has the windows ask again when a first answer comes in the place of what it holds', async () => {
+      const l = light();
+      const sub = await first(l);
+      sub.sink.paused('offline');
+      sub.sink.subbed('snapshot', { epoch: 'L1', seq: 9, idx: 0 });
+      sub.sink.snapshot({ epoch: 'L1', seq: 9, idx: 0 }, state([], { opening: bounded([1, 8, 9], { from: { seq: 8, idx: 0 } }) }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openings(l).at(-1)).toBeNull();
+      expect(await l.session.open()).toBe(true);
+      expect(seqs(openings(l).at(-1)!)).toEqual([1, 8, 9]);
+    });
+
+    it('opens its stream anew once something is taken back, and tells no window what it held', async () => {
+      const l = light();
+      const sub = await first(l);
+      deliver(sub, { epoch: 'L1', seq: 7, idx: 0 }, rewind(7));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map(({ kind }) => kind), 'heard as it came').toEqual(['boundary.rewind']);
+      const asked = l.session.open();
+      const next = l.link.open().at(-1)!;
+      expect(next).not.toBe(sub);
+      expect(next.request.cursor).toBeNull();
+      next.sink.subbed('snapshot', { epoch: 'L1', seq: 7, idx: 0 });
+      next.sink.snapshot({ epoch: 'L1', seq: 7, idx: 0 }, state([], { opening: { ...bounded([2, 5, 6]), events: [begun(2), said(5), said(6), rewind(7)], lastSeq: 7 } }));
+      expect(await asked).toBe(true);
+      expect(seqs(openings(l).at(-1)!)).toEqual([2, 5, 6, 7]);
+    });
+
+    it('goes on with what came since a short outage, as from any place', async () => {
+      const l = light();
+      const sub = await first(l);
+      sub.sink.paused('offline');
+      sub.sink.subbed('snapshot', { epoch: 'L1', seq: 7, idx: 0 });
+      sub.sink.snapshot({ epoch: 'L1', seq: 7, idx: 0 }, state([], { opening: { launchId: 'L1', kind: 'after', build: 'B1', after: { seq: 6, idx: 0 }, events: [said(7)], light: [], lastSeq: 7, lastIdx: 0, lightThrough: null } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openings(l).includes(null)).toBe(false);
+      expect(await l.session.open()).toBe(true);
+      expect(seqs(openings(l).at(-1)!)).toEqual([1, 5, 6, 7]);
+    });
+
+    it('tells the tally as it stands, and again to a page that comes later', async () => {
+      const none = { running: 0, completed: 0, failed: 0, stopped: 0, exited: 0, unknown: 0 };
+      const tally = { launchId: 'L1', agents: { ...none, failed: 2 }, tasks: none, reviews: { evaluated: 1, flagged: 0 }, blocked: 0, prompts: 40 };
+      const l = light();
+      const sub = await first(l, bounded([1, 5, 6]), { tally });
+      sub.sink.snapshot({ epoch: 'L1', seq: 6, idx: 0 }, { tally: { ...tally, prompts: 41 } });
+      l.session.replay();
+      expect(l.of('session.tally').map(({ tally: said }) => (said as { prompts: number }).prompts)).toEqual([40, 41, 41]);
+    });
+
+    it('reads the app’s older rows once for its pages', async () => {
+      const l = light();
+      await first(l);
+      const row = { ...said(1), id: `${APP}:side:1`, seq: null, kind: 'side.thread.summarised', childAppSessionId: 'app-2', text: 'Done', isError: false, turns: 1 } as unknown as SessionEvent;
+      const read = vi.fn(async () => [row]);
+      expect(await l.session.olderRows(read)).toEqual([row]);
+      expect(await l.session.olderRows(read)).toEqual([row]);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // "Coming back to a session": its last tab let it go, and one opens it again
   describe('come back to', () => {
     const batches = (l: ReturnType<typeof lab>) => l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.id);
