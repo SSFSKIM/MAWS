@@ -24,6 +24,7 @@ import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
 import { siteKey, type SiteAddress } from './registry';
+import { rosterOf } from '../transcript/model/plugins';
 import { heldPane, holdPane, letGo, letGoAll, useHeldPanes } from './held-panes';
 import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
@@ -254,8 +255,7 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
   const hear = (id: AppSessionId, events: readonly SessionEvent[]) => {
     const process = useSessions.getState().engine.get(id)?.process;
     if (process === 'exiting' || process === 'exited') return; // a buffered batch cannot revive the ended surface
-    let latest: PaneRoster | null = null;
-    for (const event of events) if (event.kind === 'plugin.panes') latest = { panes: event.panes, shownId: event.shownId, focusedId: event.focusedId, focusRequestedId: event.focusRequestedId };
+    const latest = rosterOf(events);
     if (latest === null) return;
     pushed.set(id, (pushed.get(id) ?? 0) + 1);
     setRoster(id, latest);
