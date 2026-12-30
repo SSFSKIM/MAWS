@@ -4632,6 +4632,10 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a permission: under Needs attention, and allowed from its card there', async () => {
+        // B follows the terminal's bridge already: what is timed is one request, not B's first look at it
+        const asB = async () => (await b.request<{ states: { bridge: string }[] }>('laneA.list')).states.map((state) => state.bridge);
+        console.log(`[e2e-remote] G1 bridge at the start: ${JSON.stringify(await asB())}`);
+        await expect.poll(asB, { timeout: 30_000 }).toEqual(['live']);
         measured.permission = await quoting(drawn(() => bridge.raise({ request: 'toolu_ls', tool: 'Bash', input: { command: 'ls -la' } }), waits), said);
         await expect(waitingRow(page, address, 'Needs approval')).toBeVisible();
         await badge('1');
