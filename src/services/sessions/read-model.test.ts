@@ -164,6 +164,9 @@ describe('digest liveness', () => {
     expect(current()).toMatchObject({ lastAssistantLine: 'Before', from: [last, next] });
     src.writer.fold(A, replayedTurn().map((event) => ({ ...event, sessionId: next })));
     expect(current()).toMatchObject({ lastAssistantLine: 'Replayed answer', from: [next] });
+    // the same words again are whose they are now
+    src.writer.fold(A, [ev('assistant.block.complete', { seq: null, block: { type: 'text', text: 'Replayed answer' } }), ev('context.sample', { seq: null, totalTokens: 1, maxTokens: 2, percentage: 0.5, autoCompactThreshold: null })].map((event) => ({ ...event, sessionId: last })));
+    expect(current().from, 'the line’s, then the activity’s').toEqual([last, next]);
   });
 
   it('a crash through C3’s stop ladder reads failed with the final turn’s end: exiting is still live for the fold', () => {

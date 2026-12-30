@@ -65,7 +65,7 @@ export async function sendReply(id: AppSessionId): Promise<string | null> {
   let end: ReturnType<typeof endOf>;
   let line: string | null = null;
   try {
-    const result = await sendReplyTo(id, value);
+    const result = await sendReplyTo(id, value, () => sends.get(id) === send);
     end = endOf(result);
     if (result.disposition === 'unconfirmed') line = result.intent ?? null;
   } catch (error) {

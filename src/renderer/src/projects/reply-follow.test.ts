@@ -115,6 +115,17 @@ describe('a reply not sent', () => {
     expect([takeReply(A), takeReply(B), takeReply(here)]).toEqual(['Mine', null, 'of this Mac']);
   });
 
+  it('is not sent for the next person where it still waited for the session', async () => {
+    writeReply(A, 'Go on');
+    const sent = sendReply(A);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    forgetUnsent();
+    useSessions.getState().holdUnlisted([record(A)], OTHER_MACHINE);
+    act(() => applyRemoteSession(remoteSessionState(A)));
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(await sent).toBeNull();
+    expect(fake.invoked('session.send')).toEqual([]);
+  });
   it('is in the composer once the session is brought before the person, and in the field no more', () => {
     const off = connectReplyHandOver(ipc);
     writeReply(A, 'Half a thought');

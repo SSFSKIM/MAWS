@@ -184,9 +184,11 @@ describe('the summaries of a machine’s sessions, to another machine', () => {
     m.digest(APP, { lastAssistantLine: 'said before', from: [RUN] as never });
     m.digest(APP, { phase: 'idle' }); // a digest of the next one, which still has the last one's line
     await expect.poll(() => [...held(first, b).keys()]).toEqual([E]);
-    m.digest(APP, { lastAssistantLine: 'and its own again', from: [NEXT] as never });
-    await expect.poll(() => held(first, b).get(APP)?.says?.line).toBe('and its own again');
     expect(JSON.stringify(frames(b))).not.toContain('said before');
+    m.digest(APP, { from: [NEXT] as never }); // the very words, said again there
+    await expect.poll(() => held(first, b).get(APP)?.says?.line).toBe('said before');
+    m.digest(APP, { from: [RUN] as never });
+    await expect.poll(() => [...held(first, b).keys()]).toEqual([E]);
   });
 
   it('what waits for credit is judged by the engine session it was made of, though its row is of the next one as it leaves', async () => {
@@ -222,10 +224,15 @@ describe('the summaries of a machine’s sessions, to another machine', () => {
     const asked = open(a);
     await settle();
     m.f.host.emitMachine('session.removed', { appSessionId: P, revision: 9 });
+    m.changed(APP, { archived: true });
+    m.record('app-other', NEXT);
+    m.s.send({ t: 'member', ...laneAMember({ session: NEXT, policyRev: 1 }) });
     await settle();
     answer();
     expect(await asked).toMatchObject({ t: 'subbed' });
-    expect(names(readSummaries((await snapshot(a, 'sum')).body)!.sessions)).toEqual([APP]);
+    expect(readSummaries((await snapshot(a, 'sum')).body)!.sessions).toEqual([]);
+    for (let i = 0; i < 5; i += 1) await settle().then(() => answer());
+    expect(frames(a).flatMap(({ sessions }) => sessions.map(({ session }) => session))).not.toContain(APP);
   });
 
   it('says a terminal’s and an app session’s record that name one engine session once, under the terminal', async () => {

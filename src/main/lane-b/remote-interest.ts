@@ -125,13 +125,14 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
         else {
           if (entry.linger !== null) clearTimeout(entry.linger);
           entry.linger = null;
-          if (others.has(key)) entry.reply = false;
+          entry.reply = !others.has(key);
         }
         deps.open(machine, app);
       }
     }
     let replies = [...held.values()].filter(({ reply }) => reply).length;
-    for (const [key, entry] of held) {
+    // those let go already first, in the order they were
+    for (const [key, entry] of [...held].sort(([, a], [, b]) => Number(a.linger === null) - Number(b.linger === null))) {
       if (now.has(key)) continue;
       const over = entry.reply && replies > REPLIES_MAX; // the one let go first makes room
       if (over || !deps.isRemote(entry.machine) || deps.isLaneA(entry.machine, entry.app)) {
@@ -141,6 +142,8 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
         deps.close(entry.machine, entry.app);
       } else if (entry.linger === null) {
         deps.left?.(entry.machine, entry.app);
+        held.delete(key);
+        held.set(key, entry);
         entry.linger = setTimeout(() => {
           if (held.get(key) !== entry) return;
           held.delete(key);

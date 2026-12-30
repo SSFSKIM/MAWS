@@ -89,12 +89,13 @@ async function reached(id: AppSessionId): Promise<string | null> {
   });
 }
 
-/** The reply, sent as any message is once the session is followed. */
-export async function sendReplyTo(id: AppSessionId, words: string): Promise<HumanPromptResult> {
+/** The reply, sent as any message is once the session is followed, if the person who wrote it is still who is here (`theirs`). */
+export async function sendReplyTo(id: AppSessionId, words: string, theirs: () => boolean = () => true): Promise<HumanPromptResult> {
   const done = followToReply(id);
   try {
     const why = await reached(id);
     if (why !== null) return { disposition: 'refused', started: false, reason: why };
+    if (!theirs()) return { disposition: 'refused', started: false, reason: STATUS.notSent };
     // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
     return await sendToSession(id, neutraliseGrant(words), { origin: 'reply' });
   } finally {

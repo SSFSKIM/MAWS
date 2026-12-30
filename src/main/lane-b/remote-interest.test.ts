@@ -79,7 +79,7 @@ describe('createRemoteInterest', () => {
 
   it('holds no more than two for a reply, those just let go among them; one a tab holds is none of them (RW10 G3)', () => {
     let replying: string[] = [];
-    const { calls, interest } = harness(tabs(session(at(MINI, 'tab'))), new Set(), [], () => replying);
+    const { store, calls, interest } = harness(tabs(session(at(MINI, 'tab'))), new Set(), [], () => replying);
     const reply = (...apps: string[]) => {
       calls.length = 0;
       replying = apps.map((app) => at(MINI, app));
@@ -94,6 +94,13 @@ describe('createRemoteInterest', () => {
     calls.length = 0;
     vi.advanceTimersByTime(10_000);
     expect(calls).toEqual([`close ${MINI}/c`]);
+    // one whose tab closed while it was replied to is held for that alone
+    expect(reply('tab')).toEqual([]);
+    store.write(tabs());
+    expect(reply('d')).toEqual(['open d', 'close b']);
+    expect(calls).not.toContain(`close ${MINI}/tab`);
+    expect(reply('e')).toEqual(['open e']);
+    expect(calls).toContain(`close ${MINI}/tab`);
   });
 
   it('leaves a tab of a session the org rows list as lane A to lane A’s adapter, and lets one go at once when the rows say so', () => {

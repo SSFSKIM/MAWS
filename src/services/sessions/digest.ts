@@ -147,8 +147,9 @@ export type MessageCalls = Map<string, string | null>;
 export interface DigestSources { line?: SessionId; activity?: SessionId; context?: SessionId }
 const SAID = { line: 'lastAssistantLine', activity: 'activity', context: 'context' } as const;
 const PARTS = Object.keys(SAID) as (keyof DigestSources)[];
-/** What moved from `prev` to `next` was said by `session`; what is as it was is still whose it was. */
-export function noteSources(sources: DigestSources, prev: Omit<SessionDigest, 'availability'>, next: Omit<SessionDigest, 'availability'>, session: SessionId): void {
+/** What moved from `prev` to `next` was said by `session`, and the line where it was said anew (`line`), the same words or not; what stands is still whose it was. */
+export function noteSources(sources: DigestSources, prev: Omit<SessionDigest, 'availability'>, next: Omit<SessionDigest, 'availability'>, session: SessionId, line = false): void {
+  if (line) sources.line = session;
   for (const part of PARTS) if (next[SAID[part]] !== prev[SAID[part]]) sources[part] = session;
 }
 /** The digest with whose its words are. */
@@ -171,8 +172,9 @@ const ofOwnAgent = (event: SessionEvent): boolean =>
 /** With no process there is no agent of it that runs. */
 const withoutAgents = (d: SessionDigest): SessionDigest => (d.childAgents.active === 0 ? d : { ...d, childAgents: { ...d.childAgents, active: 0 } });
 
-// `ledger` is the session's cost ledger after this event (`foldCost`).
-function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLedger, messages: MessageCalls): SessionDigest {
+// `ledger` is the session's cost ledger after this event (`foldCost`); `spoke` is called where it says a last line.
+function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLedger, messages: MessageCalls, spoke: () => void = () => {}): SessionDigest {
+  const says = (line: string): SessionDigest => (spoke(), { ...d, lastAssistantLine: line });
   const pending = REQUESTED.has(event.kind) ? 1 : RESOLVED.has(event.kind) ? -1 : 0;
   const d = pending === 0 ? prev : { ...prev, pendingRequests: Math.max(0, prev.pendingRequests + pending) };
 
@@ -195,16 +197,16 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
       if (!messages.has(event.toolUseId)) return { ...d, activity: 'Working' };
       const line = messages.get(event.toolUseId);
       messages.delete(event.toolUseId);
-      return line != null && !event.isError ? { ...d, lastAssistantLine: line } : d;
+      return line != null && !event.isError ? says(line) : d;
     }
     case 'subagent.message': {
       const relayed = relayedMessageOf(event);
       const line = relayed === null ? null : messageLine(relayed.text, LAST_LINE_MAX);
-      return line === null ? d : { ...d, lastAssistantLine: line };
+      return line === null ? d : says(line);
     }
     case 'assistant.block.complete': {
       const line = firstLine(event.block);
-      return line === null ? d : { ...d, lastAssistantLine: line };
+      return line === null ? d : says(line);
     }
     case 'session.state':
       // C12: the engine's `idle` follows every result (X6 emits the frames from C12 M5 on), so it keeps a failed turn failed
@@ -282,12 +284,13 @@ export function foldEvents(
     seen.add(event.id);
     if (seen.size > SEEN_WINDOW) seen.delete(seen.values().next().value as string);
     Object.assign(ledger, foldCost(ledger, event));
-    const next = foldWithLedger(digest, event, ledger, messages);
+    let spoke = false;
+    const next = foldWithLedger(digest, event, ledger, messages, () => (spoke = true));
     const was = digest;
     digest = live
       ? next
       : { ...next, phase: digest.phase, activity: digest.activity, turnStartedAt: digest.turnStartedAt, lastTurnEndedAt: digest.lastTurnEndedAt, childAgents: digest.childAgents };
-    noteSources(sources, was, digest, event.sessionId);
+    noteSources(sources, was, digest, event.sessionId, spoke);
   }
   return digest;
 }

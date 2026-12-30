@@ -261,6 +261,7 @@ export class SummaryFeeds {
       const told = feed.since.get(read.appId);
       if (told === 'removed') continue; // since it was read
       const row = rows.get(read.appId);
+      if (told === 'changed' && row === undefined) continue; // asked for again already, as it is now
       const record = told === 'changed' && row !== undefined ? row.record : read; // the row has the newer one
       // a digest told of while this was read may be the newer one (its revision only rises)
       const latest = row?.digest != null && (digest === null || row.digest.revision > digest.revision) ? row.digest : digest;
@@ -281,15 +282,17 @@ export class SummaryFeeds {
     const placement = recordedPlacement(record.appId, record);
     if (placement?.target.session !== row.seen.at(-1)?.target.session) row.seen = [...row.seen, placement];
     if (digest !== row.digest) row.seen = [row.seen.at(-1) ?? null];
+    const of = JSON.stringify(ofRow(row));
     row.record = record;
     row.digest = digest;
+    const another = of !== JSON.stringify(ofRow(row)); // its words are of others now: who may be told of it may be too
     row.whose.at = -1;
     const was = row.parts;
     row.parts = wireOf(record, digest);
     const moved = SUMMARY_PARTS.filter((part) => was[part] !== row.parts[part]);
-    if (moved.length === 0 && record.archived === false) return;
+    if (moved.length === 0 && !another && record.archived === false) return;
     if (this.#whose(feed, row) === null && !this.#told(feed, row)) return; // of a session they are told nothing of
-    this.#due(feed, record.archived || moved.some((part) => !SLOW_PARTS.has(part)));
+    this.#due(feed, record.archived || another || moved.some((part) => !SLOW_PARTS.has(part)));
   }
 
   /** Whether the device holds a row that this one may be, or may have been. */
