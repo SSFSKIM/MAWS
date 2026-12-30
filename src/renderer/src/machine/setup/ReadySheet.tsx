@@ -157,7 +157,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
             <Steps
               steps={ready.steps}
               grouped={!well}
-              last={(added || lead !== undefined) && ready.chat !== 'no' && setsUp(found!.entry) ? <LikeThisMac entry={found!.entry} onSee={() => (openSetup(machine), close())} /> : null}
+              last={(added || lead !== undefined) && ready.chat !== 'no' && setsUp(found!.entry) ? <LikeThisMac key={`${machine} ${found!.entry.bound ?? ''}`} entry={found!.entry} onSee={() => (openSetup(machine), close())} /> : null}
               row={(step) => (
                 <Row
                   key={step.id} step={step} next={!well} machine={machine} name={name} run={run} may={may} elsewhere={elsewhere}

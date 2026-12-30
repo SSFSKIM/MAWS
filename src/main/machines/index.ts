@@ -167,7 +167,13 @@ export function startMachines(deps: MachinesDeps): Machines {
         }));
         // RW10 G11: another machine's setup beside this Mac's, asked of both as the page does
         const looks = createCustomized({ ...shared, mine: (machine) => ownsItself(deps.session, machine), ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
-        deps.register('customization.beside', ({ machine }) => looks.look(machine as MachineRef));
+        deps.register('customization.beside', async ({ machine, bound }) => {
+          const ref = machine as MachineRef;
+          const gone = { is: 'unread', why: 'gone' } as const;
+          if (bound === undefined || word?.(ref) !== bound) return gone;
+          const answer = await looks.look(ref);
+          return word?.(ref) === bound ? answer : gone;
+        });
         // P2: and what is changed there by it
         const changes = (setups = createMachineSetups({
           ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held, files: createSetupFiles(homedir()),

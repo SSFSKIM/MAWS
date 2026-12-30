@@ -307,6 +307,20 @@ describe('its last row, a setup like this Mac’s', () => {
   const things = [{ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null }];
   const asked = (name: string) => main!.callsOf(name as never).length;
 
+  it('closes the private list when the same machine ref belongs to someone else', async () => {
+    roster(mine({ bound: 'first' }));
+    replies.set('customization.beside', { is: 'read', at: iso(), beside: beside(twoSetups(Date.now()).here, twoSetups(Date.now()).there) });
+    replies.set('customization.list', { is: 'list', question: 'q', things });
+    sheet();
+    await past(10);
+    fireEvent.click(button(READY.seeList)!);
+    await past(10);
+    expect(document.querySelector('[data-setup-change]')).toBeTruthy();
+    roster(mine({ bound: 'second' }));
+    await past(10);
+    expect(document.querySelector('[data-setup-change]')).toBeNull();
+  });
+
   it('is there for the machine’s own people once it answered, reads nothing until it is pressed, and tells how it went', async () => {
     roster(mini({}));
     sheet();

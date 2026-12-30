@@ -129,7 +129,7 @@ export const commands = {
   'customization.text': { input: TextInputSchema, output: TextAnswerSchema, owner: 'engine-host' }, // P4, the endpoint's: an instruction as it is here, for an owner who asks to see both
   'customization.applied': { input: z.void(), output: z.void(), owner: 'engine-host' },
   // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
-  'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },
+  'customization.beside': { input: z.strictObject({ machine: MachineRefSchema, bound: z.string().optional() }), output: BesideAnswerSchema, owner: 'main' },
   // P2: a list of changes to it, made from that look and held by main; its press; and how far the last one is (src/main/machines/setups.ts)
   'customization.list': { input: ListInputSchema, output: ListAnswerSchema, owner: 'main' },
   'customization.change': { input: ChangeInputSchema, output: ChangeAnswerSchema, owner: 'main' },

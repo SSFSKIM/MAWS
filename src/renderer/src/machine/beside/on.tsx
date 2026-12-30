@@ -2,7 +2,7 @@
 // looked at, where nobody looked in the last minute, and what it would be asked for is main's own list, told under the boxes
 // before the press. One that can't be ticked says why. Where the person has no other machine of their own there is no such
 // field, and the sheet is as it always was.
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Listed } from '@shared/customized/list';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
@@ -15,7 +15,7 @@ import { conditionNow } from '../condition';
 import { LOOK_AGAIN_MS } from '../look-again';
 import { listOf } from './ChangeSheet';
 import { CHANGE, lineOf, whyNot } from './change-words';
-import { freshLook, lookAt, seenOf, useLooks } from './looks';
+import { freshLook, lookAt, seenOf, stillOwn, useLooks } from './looks';
 import { addOf, ON, olderFor, whereOf, type What } from './on-words';
 import { useOwnMachines } from './OnMachines';
 import { send, type Going } from './sending';
@@ -42,31 +42,33 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
   const looks = useLooks();
   const now = useNow();
   const [here, setHere] = useState(true);
-  const [picks, setPicks] = useState<ReadonlyMap<MachineRef, Pick>>(new Map());
-  const asked = useRef(new Map<MachineRef, number>());
-  const set = (machine: MachineRef, pick: Pick | null) => setPicks((all) => new Map(pick === null ? [...all].filter(([each]) => each !== machine) : [...all, [machine, pick]]));
+  const [picks, setPicks] = useState<ReadonlyMap<MachineRef, { entry: MachineState; pick: Pick }>>(new Map());
+  // Even if a machine leaves and returns between two draws, it needs a new tick.
+  useEffect(() => useMachines.subscribe(({ machines }) => setPicks((all) => {
+    const left = [...all].filter(([, { entry }]) => stillOwn(entry, machines));
+    return left.length === all.size ? all : new Map(left);
+  })), []);
 
-  if (what === null || own.length === 0) return { field: null, here: true, ready: true, label: null, begin: () => {} };
+  if (what === null || (own.length === 0 && here)) return { field: null, here, ready: here, label: null, begin: () => {} };
 
   const look = async (entry: MachineState): Promise<Pick> => {
     const { ref: machine, name } = entry;
     const read = await freshLook(entry);
     if (typeof read === 'string') return { is: 'not', words: read === 'not-offered' ? BESIDE.older : unreadHead(name, read, null).words };
     if (what.kind === 'connector') return { is: 'ready', question: null, line: null }; // its name is typed here, so its list is made once it is final
-    const list = await listOf(machine, read.at, addOf(what), async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; }, { catalog });
+    const list = await listOf(machine, read.at, addOf(what), async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; }, { catalog });
     if (list?.is !== 'list') return { is: 'not', words: whyNot(list?.why ?? 'failed', name) };
     const line = list.things[0]!;
     return line.no !== null ? { is: 'not', words: lineOf(line, name).words } : { is: 'ready', question: list.question, line };
   };
   const tick = async (entry: MachineState) => {
     const { ref: machine } = entry;
-    const mine = (asked.current.get(machine) ?? 0) + 1;
-    asked.current.set(machine, mine);
-    const was = picks.get(machine);
-    if (was !== undefined && was.is !== 'not') return set(machine, null);
-    set(machine, { is: 'looking' });
+    const was = picks.get(machine)?.pick;
+    if (was !== undefined && was.is !== 'not') return setPicks((all) => { const left = new Map(all); left.delete(machine); return left; });
+    const request = { entry, pick: { is: 'looking' } as const };
+    setPicks((all) => new Map(all).set(machine, request));
     const pick = await look(entry);
-    if (asked.current.get(machine) === mine) set(machine, pick);
+    setPicks((all) => all.get(machine) === request ? new Map(all).set(machine, { entry, pick }) : all);
   };
 
   const rows = own.map((entry) => {
@@ -74,7 +76,8 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
     const has = seen === null ? null : whereOf(seen.read.beside, what, entry.name, now).has;
     const fresh = seen !== null && now - seen.at < LOOK_AGAIN_MS;
     const already = has !== true ? null : what.kind === 'connector' ? ON.named : ON.already;
-    const pick = picks.get(entry.ref);
+    const held = picks.get(entry.ref);
+    const pick = held !== undefined && stillOwn(held.entry, machines) ? held.pick : undefined;
     const cant = conditionNow(entry.ref)?.phase !== 'up' ? ON.awayLater : (olderFor(entry, what) ?? (fresh ? already : null)); // an older look is made anew as it is ticked
     const words = cant ?? (pick?.is === 'not' ? pick.words : pick === undefined && already !== null ? ON.as(already, atWords(seen!.at, now)) : null);
     return { entry, cant, words, pick: cant !== null || pick?.is === 'not' ? undefined : pick };
@@ -100,7 +103,7 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
         <legend className="sr-only">{ON.on}</legend>
         <span aria-hidden className="mb-1 text-ui-sm text-fg-muted">{ON.on}</span>
         <Box label={ON.here} checked={here} disabled={false} onTick={() => setHere(!here)} words={null} />
-        {rows.map(({ entry, cant, pick, words }) => <Box key={entry.ref} label={entry.name} checked={pick !== undefined} disabled={cant !== null} onTick={() => void tick(entry)} words={pick?.is === 'looking' ? ON.looking : words} waits={pick?.is === 'looking'} />)}
+        {rows.map(({ entry, cant, pick, words }) => <Box key={`${entry.ref} ${entry.bound ?? ''}`} label={entry.name} checked={pick !== undefined} disabled={cant !== null} onTick={() => void tick(entry)} words={pick?.is === 'looking' ? ON.looking : words} waits={pick?.is === 'looking'} />)}
         {others.length > 0 && <p className="m-0 pt-1 text-ui-sm text-fg-muted">{ON.ownersOnly(others)}</p>}
         {[...lines].map(([said, { names, line }]) => {
           const { words, runs, label = CHANGE.runs } = lineOf(line, names[0]!);

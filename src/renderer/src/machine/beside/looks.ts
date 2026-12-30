@@ -9,7 +9,7 @@ import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
-import { useMachines } from '../../stores/machines';
+import { isListed, useMachines } from '../../stores/machines';
 import { LOOK_AGAIN_MS } from '../look-again';
 import { setsUp } from './SetupRow';
 import type { Why } from './words';
@@ -19,40 +19,50 @@ interface Seen { read: Read; at: number; under: string | undefined }
 interface Looks {
   seen: ReadonlyMap<MachineRef, Seen>;
   /** Those that are being looked at. */
-  out: ReadonlySet<MachineRef>;
+  out: ReadonlyMap<MachineRef, symbol>;
   /** Why the last look of one saw nothing. */
   why: ReadonlyMap<MachineRef, Why>;
 }
-export const useLooks = create<Looks>(() => ({ seen: new Map(), out: new Set(), why: new Map() }));
+export const useLooks = create<Looks>(() => ({ seen: new Map(), out: new Map(), why: new Map() }));
 
-const underNow = (machine: MachineRef): string | undefined => useMachines.getState().machines.get(machine)?.bound;
+type Owner = Pick<MachineState, 'ref' | 'bound'>;
+export function stillOwn({ ref, bound }: Owner, machines = useMachines.getState().machines): boolean {
+  const entry = machines.get(ref);
+  return entry !== undefined && isListed(entry) && setsUp(entry) && entry.bound === bound;
+}
 const without = <T,>(of: ReadonlyMap<MachineRef, T>, machine: MachineRef): ReadonlyMap<MachineRef, T> => new Map([...of].filter(([each]) => each !== machine));
 
 /** One look at both, and what came of it. */
-export async function lookAt(machine: MachineRef): Promise<BesideAnswer> {
-  const under = underNow(machine);
-  useLooks.setState(({ out }) => ({ out: new Set([...out, machine]) }));
-  const answer = await ipc.invoke('customization.beside', { machine });
+export async function lookAt(machine: MachineRef, entry: Owner | undefined = useMachines.getState().machines.get(machine)): Promise<BesideAnswer> {
+  const gone = { is: 'unread', why: 'gone' } as const;
+  if (entry === undefined || !stillOwn(entry)) return gone;
+  const under = entry.bound;
+  const request = Symbol();
+  useLooks.setState(({ out }) => ({ out: new Map([...out, [machine, request]]) }));
+  const answer = await ipc.invoke('customization.beside', { machine, bound: under });
+  if (useLooks.getState().out.get(machine) !== request || !stillOwn(entry)) return gone;
   const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
   useLooks.setState(({ seen, out, why }) => ({
-    out: new Set([...out].filter((each) => each !== machine)),
+    out: without(out, machine),
     ...(said.is === 'read' ? { seen: new Map([...seen, [machine, { read: said, at: Date.now(), under }]]), why: without(why, machine) }
       : { why: new Map([...why, [machine, said.why]]), ...((said.why === 'gone' || said.why === 'not-offered') && { seen: without(seen, machine) }) }),
   }));
   return said;
 }
-useMachines.subscribe(({ machines, roster }) => {
-  if (roster !== 'answered') return;
-  const { seen } = useLooks.getState();
-  const left = [...seen].filter(([machine, { under }]) => { const entry = machines.get(machine); return entry !== undefined && setsUp(entry) && entry.bound === under; });
-  if (left.length < seen.size) useLooks.setState({ seen: new Map(left) });
+useMachines.subscribe(({ machines }, before) => {
+  if (machines === before.machines) return;
+  const { seen, out, why } = useLooks.getState();
+  const gone = new Set([...before.machines.values()].filter((entry) => !stillOwn(entry, machines)).map(({ ref }) => ref));
+  const keep = <T,>(all: ReadonlyMap<MachineRef, T>) => new Map([...all].filter(([ref]) => !gone.has(ref)));
+  if ([...gone].some((ref) => seen.has(ref) || out.has(ref) || why.has(ref))) useLooks.setState({ seen: keep(seen), out: keep(out), why: keep(why) });
 });
 
 export const seenOf = ({ ref, bound }: Pick<MachineState, 'ref' | 'bound'>, { seen }: Looks = useLooks.getState()): Seen | null => { const one = seen.get(ref); return one !== undefined && one.under === bound ? one : null; };
 /** The last look, where it is recent enough to begin a change with, else a new one: when it was, or why there is none. */
 export async function freshLook(entry: Pick<MachineState, 'ref' | 'bound'>): Promise<Read | Why> {
+  if (!stillOwn(entry)) return 'gone';
   const seen = seenOf(entry);
   if (seen !== null && Date.now() - seen.at < LOOK_AGAIN_MS) return seen.read;
-  const said = await lookAt(entry.ref);
+  const said = await lookAt(entry.ref, entry);
   return said.is === 'read' ? said : said.why;
 }

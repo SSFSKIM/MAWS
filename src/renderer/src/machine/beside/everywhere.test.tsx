@@ -30,7 +30,7 @@ import { listOf } from './ChangeSheet';
 import { useOn } from './on';
 import { ON, whereOf } from './on-words';
 import { OnMachines, useOwnMachines } from './OnMachines';
-import { useLooks } from './looks';
+import { freshLook, lookAt, useLooks } from './looks';
 import { SentSheet } from './Sent';
 import { closeSending } from './sending';
 
@@ -50,7 +50,8 @@ const drawn = (): Beside => { const { here, there } = twoSetups(NOW); return bes
 const line = (over: Partial<Listed> = {}): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'asked', ticked: true, from: 'github.com/cartographers/maps', runs: ['hooks', 'servers'], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...over });
 
 let fake: ReturnType<typeof fakeClient>;
-let list: (input: { machine: MachineRef }) => ListAnswer;
+let read: () => unknown;
+let list: (input: { machine: MachineRef }) => ListAnswer | Promise<ListAnswer>;
 let change: (input: { machine: MachineRef; question: string }) => ChangeAnswer | Promise<ChangeAnswer>;
 let last: Map<MachineRef, Changing>;
 let catalog: CatalogItem[];
@@ -61,8 +62,9 @@ beforeEach(() => {
   change = () => ({ is: 'sent' });
   last = new Map();
   catalog = [];
+  read = () => ({ is: 'read', at: new Date().toISOString(), beside: drawn() });
   fake = fakeClient({
-    'customization.beside': () => ({ is: 'read', at: new Date().toISOString(), beside: drawn() }),
+    'customization.beside': () => read(),
     'customization.list': (input: { machine: MachineRef }) => list(input),
     'customization.change': (input: { machine: MachineRef; question: string }) => change(input),
     'customization.changing': (input: { machine: MachineRef }) => last.get(input.machine) ?? null,
@@ -158,6 +160,39 @@ describe('a thing’s own page', () => {
     expect(askedOf('customization.beside')).toEqual([]);
   });
 
+  it('drops a look with ownership, even when the same binding returns before the answer', async () => {
+    const entry = studio({ bound: 'mine' });
+    roster(entry);
+    let finish!: (answer: unknown) => void;
+    read = () => new Promise((done) => void (finish = done));
+    const pending = freshLook(entry);
+    roster(studio({ mine: false }));
+    roster(entry);
+    expect(useLooks.getState().out.has(OTHER_MACHINE)).toBe(false);
+    finish({ is: 'read', at: AT, beside: drawn() });
+    expect(await pending).toBe('gone');
+    expect(useLooks.getState().seen.size).toBe(0);
+  });
+
+  it('an old failure cannot finish a newer look or erase the next owner’s comparison', async () => {
+    roster(studio({ bound: 'first' }));
+    const finish: ((answer: unknown) => void)[] = [];
+    read = () => new Promise((done) => void finish.push(done));
+    const old = lookAt(OTHER_MACHINE);
+    roster(studio({ bound: 'second' }));
+    const middle = lookAt(OTHER_MACHINE);
+    finish[0]!({ is: 'unread', why: 'gone' });
+    await old;
+    expect(useLooks.getState().out.has(OTHER_MACHINE)).toBe(true);
+    const last = lookAt(OTHER_MACHINE);
+    finish[2]!({ is: 'read', at: AT, beside: drawn() });
+    await last;
+    finish[1]!({ is: 'unread', why: 'gone' });
+    await middle;
+    expect(useLooks.getState().seen.get(OTHER_MACHINE)?.under).toBe('second');
+    expect(useLooks.getState().why.size).toBe(0);
+  });
+
   it('forgets what was seen with the right to it', async () => {
     roster(studio({ bound: 'one' }));
     render(<OnMachines what={what} />);
@@ -189,6 +224,38 @@ describe('“On” in the sheet that adds a thing', () => {
     render(<Adds />);
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add' })).toHaveProperty('disabled', false);
+  });
+
+  it('keeps This Mac unticked even when the last other machine goes away', async () => {
+    roster(studio());
+    render(<Adds />);
+    await tick('This Mac');
+    await tick('studio');
+    roster();
+    expect(screen.getByRole('button', { name: 'Add' })).toHaveProperty('disabled', true);
+    expect(box('This Mac').checked).toBe(false);
+    await tick('This Mac');
+    expect(screen.getByRole('button', { name: 'Add' })).toHaveProperty('disabled', false);
+  });
+
+  it('forgets a preview and its tick on rebind and on losing a machine, even with an answer out', async () => {
+    roster(studio({ bound: 'first' }));
+    render(<Adds />);
+    await tick('studio');
+    expect(document.querySelector('[data-on-line]')).toBeTruthy();
+    const second = studio({ bound: 'second' });
+    roster(second);
+    expect(box('studio').checked).toBe(false);
+    expect(document.querySelector('[data-on-line]')).toBeNull();
+    let finish!: (answer: ListAnswer) => void;
+    list = () => new Promise<ListAnswer>((done) => void (finish = done));
+    await tick('studio');
+    roster();
+    roster(second);
+    finish({ is: 'list', question: 'old', things: [line()] });
+    await settle();
+    expect(box('studio').checked).toBe(false);
+    expect(document.querySelector('[data-on-line]')).toBeNull();
   });
 
   it('says why a machine can’t be ticked, and names those that aren’t the person’s', () => {
