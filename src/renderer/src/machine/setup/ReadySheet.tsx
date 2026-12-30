@@ -20,6 +20,7 @@ import { StepMark } from '../../machines-add/StepMark';
 import { newChatOn } from '../acts';
 import { useCondition } from '../condition';
 import { MACHINE } from '../copy';
+import { ToDoThere } from '../ToDoThere';
 import { openMachine } from '../open';
 import { checkMachine } from '../presses';
 import { READY } from './copy';
@@ -161,6 +162,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
               </button>
             </div>
           )}
+          {repair !== null && restart.told?.there != null && <ToDoThere {...restart.told.there} />}
           {restart.dialog}
           {ready !== null && ready.steps.length > 0 && (
             <Steps

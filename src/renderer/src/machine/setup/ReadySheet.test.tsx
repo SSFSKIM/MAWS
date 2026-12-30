@@ -15,7 +15,7 @@ import { READY } from './copy';
 import { ReadySheet } from './ReadySheet';
 import { useSetupRuns } from './run';
 import { tryEvery } from './sheet';
-import { AWAY, BARE, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, PEERS, prints, pty, roster, written } from './there.fake';
+import { AWAY, BARE, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, PEERS, prints, pty, replies, roster, written } from './there.fake';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
@@ -161,7 +161,11 @@ describe('what is missing on it', () => {
     await past(50);
     expect(pty.alive).toBe(false);
     expect(button('Sign in…')).toBeNull();
-    expect(button('Restart terminals')).toBeTruthy();
+    replies.set('machines.stops', { answered: true, question: 'q', can: 'yes', stops: [], goesOn: [], known: { stops: true, goesOn: true } });
+    replies.set('machines.restart', { is: 'refused', why: 'unavailable' });
+    fireEvent.click(button('Restart terminals')!);
+    await past(50);
+    expect(document.querySelector('[data-machine-there] code')?.textContent).toBe('mawsd restart');
     roster(mini(out));
     await past(50);
     expect(pty.alive).toBe(true);

@@ -444,7 +444,7 @@ describe('the keys of a removed session, another machine’s too', () => {
   });
 
   // RW11 H3: told of the org's machines once (../ipc/departures.ts)
-  it('removes the machine’s own page and Customize from parked main and side tabs, including on relaunch', async () => {
+  it.each([false, true])('removes the machine’s own page and Customize from parked main and side tabs, including on relaunch (closed: %s)', async (closed) => {
     const first = over(await ours());
     await first.hydrate();
     for (const [session, place, view] of [[A, 'main', undefined], [B, 'side', 'customize']] as const) {
@@ -452,12 +452,16 @@ describe('the keys of a removed session, another machine’s too', () => {
       const id = `page-machine:${place}`;
       first.store.getState().placeTab(session, { id, kind: 'tool', toolId: 'page-machine', pinned: false }, { place }, true);
       first.store.getState().setPanelParams(id, { at: { kind: 'machine', ref: OTHER_MACHINE, view } });
+      if (closed) first.store.getState().removeTools(new Set([id]), session);
     }
     first.store.getState().openSession(C);
     await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
     const { store, hydrate, after } = over(first.after());
     await hydrate();
-    const pages = (state: LayoutState) => [...tabsIn(state, A), ...state.effectivePanelTabs(B).map((tab) => tab.id)].filter((id) => id.startsWith('page-machine:'));
+    const pages = (state: LayoutState) => [
+      ...tabsIn(state, A), ...state.effectivePanelTabs(B).map((tab) => tab.id),
+      ...[A, B].flatMap((key) => stripOfSpace(state, key)?.closedTabs.map(({ tab }) => tab.id) ?? []),
+    ].filter((id) => id.startsWith('page-machine:'));
     const tell = (is: 'enrolled' | 'removed', version: number) => store.getState().tellDepartures(new Map([[OTHER_MACHINE as string, { is, name: 'studio' }]]), { version, hash: 'h', certified: {} }, () => false);
     tell('enrolled', 4);
     expect(pages(store.getState())).toEqual(['page-machine:main', 'page-machine:side']);
