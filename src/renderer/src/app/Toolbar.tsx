@@ -43,6 +43,7 @@ import { OWNER, SHARE } from '../sessions/share/copy'; // P5 O8 M6b, M5b
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { useOtherMachine } from '../open-in/open'; // UX wave U6b-4a
 import { readable, useWhileShown } from './shown'; // perf-under-load M7
+import { useMachines } from '../stores/machines'; // RW11 H1
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The room the usage ring takes from the surface icons' count: its 28 px button (UX wave U7b, M7 decision 1).

@@ -823,10 +823,10 @@ describe('the sidebar across machines', () => {
     fill();
     opened('repo:maws');
     render(<Sidebar />);
-    expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'Studio']);
+    expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'No project on Studio']);
     expect([chip('Studio build'), chip('Sidebar pass')]).toEqual(['@Studio', null]);
     act(() => roster('down'));
-    expect(projectRows()).toEqual(['MAWS', 'notes, machine offline', 'tmp, machine offline', 'No project', 'Studio, machine offline']); // the order unchanged
+    expect(projectRows()).toEqual(['MAWS', 'notes, machine offline', 'tmp, machine offline', 'No project', 'No project on Studio, machine offline']); // the order unchanged
     const offline = row('Studio build, machine offline');
     expect(offline.dataset.offline).toBe('true');
     expect(chip('Studio build, machine offline')).toBe('offline');
@@ -1070,7 +1070,7 @@ describe('owners and the People toggle', () => {
     render(<Sidebar />);
     expect(drawn(row('MAWS'))).toEqual(['Sidebar pass']);
     expandAll(STUDIO_ROW);
-    expect(drawn(row('Studio'))).toEqual(['Theirs elsewhere']); // restored
+    expect(drawn(row('No project on Studio'))).toEqual(['Theirs elsewhere']); // restored
     expandAll();
 
     const show = within(row('MAWS')).getByRole('button', { name: 'Show people’s sessions in MAWS' });
@@ -1088,11 +1088,11 @@ describe('owners and the People toggle', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: /Show people’s sessions/ }).getAttribute('aria-checked')).toBe('true');
     await userEvent.keyboard('{Escape}');
 
-    fireEvent.contextMenu(row('Studio'));
+    fireEvent.contextMenu(row('No project on Studio'));
     const item = within(await screen.findByRole('menu')).getByRole('menuitemcheckbox', { name: /Show people’s sessions/ });
     expect(item.getAttribute('aria-checked')).toBe('true');
     await userEvent.click(item);
-    expect(within(row('Studio')).getByLabelText('1 other')).toBeTruthy();
+    expect(within(row('No project on Studio')).getByLabelText('1 other')).toBeTruthy();
     await vi.waitFor(() => expect(fake.invoked('layout.set').at(-1)).toEqual({ key: 'sidebar.people', value: { version: 1, on: [ORG] } }));
   });
 });

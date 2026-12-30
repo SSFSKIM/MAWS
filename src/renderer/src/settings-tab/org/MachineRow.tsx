@@ -39,7 +39,7 @@ type Shown = Extract<GrantsView, { ok: true }>;
 type Sheet = { at: 'grant'; draft: GrantDraft | null; signIn: string } | { at: 'regrant'; signIn: string };
 
 /** The machine's grants as main last answered them under `signIn`, and a read of them again. */
-function useGrantsView(ref: string, signIn: string | null): { view: GrantsView | null; failed: boolean; reload(): void } {
+export function useGrantsView(ref: string, signIn: string | null): { view: GrantsView | null; failed: boolean; reload(): void } {
   // `failed`: the last read failed as a command (said by its toast), so a view never answered can't pass for one still read
   const [held, setHeld] = useState<{ signIn: string | null; view: GrantsView | null; failed: boolean }>({ signIn, view: null, failed: false });
   if (held.signIn !== signIn) setHeld({ signIn, view: null, failed: false }); // another sign-in: nothing read under the last one shows
@@ -173,7 +173,7 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
 
 type RightsProps = { machine: ViewMachine; view: OrgView; shown: Shown; mayGrant: boolean; signAgain(draft: GrantDraft): void; regrant(): void };
 
-function Rights({ machine, view, shown, mayGrant, signAgain, regrant }: RightsProps) {
+export function Rights({ machine, view, shown, mayGrant, signAgain, regrant }: RightsProps) {
   const { name } = machine;
   return (
     <>

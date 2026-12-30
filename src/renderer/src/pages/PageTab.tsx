@@ -91,7 +91,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   const box = useRef<HTMLDivElement>(null);
   const address = JSON.stringify(to);
   const machine = useMachines((s) => (to.kind === 'machine' ? (s.machines.get(to.ref)?.name ?? s.left.get(to.ref)) : undefined));
-  useEffect(() => void (machine !== undefined && setName(state.id, { title: machine })), [machine, state.id]);
+  useEffect(() => void (machine !== undefined && setName(state.id, { title: machine, by: PAGES.names.machine })), [machine, state.id]);
   const held = useKeyboard(box, to);
   const onScroll = useScrolled(box, state, address, covered);
   useEffect(() => {
