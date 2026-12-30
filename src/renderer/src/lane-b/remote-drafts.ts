@@ -577,8 +577,8 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
     recovery.base = kept;
     sending(appSessionId, draft);
     // A lost acknowledgement is not another edit. The read proved this exact write is there.
-    const result = own && kept.revision === draft?.updatedAt
-      ? { ok: true, value: undefined } as const
+    const result: Awaited<ReturnType<typeof writeDraft>> = own && kept.revision === draft?.updatedAt
+      ? { ok: true, value: undefined }
       : await writeDraft(client, appSessionId, sent, olderStore && kept.revision === DRAFT_CLAIM ? undefined : kept.revision);
     if (!current()) return null;
     if (overLink(client, appSessionId)) heardReaderRows(appSessionId, result);
