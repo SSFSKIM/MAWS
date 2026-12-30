@@ -120,7 +120,15 @@ function PageTitle({ destination }: { destination: Destination }) {
       <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
         <ChevronLeftIcon />
       </NamedGlyph>
-      <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
+      <h1 id={PAGE_TITLE_ID} className="m-0 flex min-w-0 items-baseline text-ui font-semibold text-fg">
+        {destination.kind === 'machine' && destination.view !== undefined ? (
+          <>
+            <button type="button" className="min-w-0 cursor-default truncate rounded-sm font-semibold outline-focus hover:underline hover:underline-offset-3 focus-visible:outline-2" onClick={() => useLayout.getState().openDestination({ kind: 'machine', ref: destination.ref })}>{name}</button>
+            <span aria-hidden className="mx-1.5 font-normal text-fg-muted">›</span>
+            <span className="shrink-0">{DESTINATION.names.customize}</span>
+          </>
+        ) : <span className="min-w-0 truncate">{name}</span>}
+      </h1>
     </div>
   );
 }

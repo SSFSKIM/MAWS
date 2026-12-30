@@ -306,6 +306,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { shown: false };
     case 'machine.browserControl':
       return { appSessionId: appId, epoch: 'walk-epoch' };
+    case 'machine.customized':
+      return { key: 'a'.repeat(64), programs: [] };
     case 'machine.stops':
       return { of: 'chats' };
     case 'machine.restart':

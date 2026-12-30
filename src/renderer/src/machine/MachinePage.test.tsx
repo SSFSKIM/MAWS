@@ -18,7 +18,8 @@ import { useSessions } from '../stores/sessions';
 import { useTerminals } from '../stores/terminals';
 import { ShownProvider } from '../app/shown';
 import { resetShellStores } from '../test-support/shell-stores';
-import { forgetLooks, LOOK_AGAIN_MS, MachinePage } from './MachinePage';
+import { LOOK_AGAIN_MS } from './look-again';
+import { forgetLooks, MachinePage } from './MachinePage';
 import { openMachine } from './open';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');

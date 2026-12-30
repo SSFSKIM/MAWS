@@ -81,6 +81,7 @@ export const EntryRowSchema = z.strictObject({ key: Name, entry: z.string().max(
 export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), mark: Mark });
 
 export const LookSchema = z.strictObject({
+  folder: z.string().max(4096), // Claude's folder on it, for its owner to open
   plugins: kind(PluginRowSchema),
   marketplaces: kind(MarketplaceRowSchema),
   skills: kind(SkillRowSchema),

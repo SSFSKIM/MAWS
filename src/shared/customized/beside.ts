@@ -48,6 +48,7 @@ const MawsSchema = z.strictObject({ id: z.string(), is: z.enum(['same', 'differe
 
 export const BesideSchema = z.strictObject({
   differs: z.number(), extra: z.number(),
+  folder: z.string(), // Claude's, there
   plugins: part(PluginSchema), marketplaces: part(MarketplaceSchema), skills: part(SkillSchema), instructions: part(InstructionSchema), connectors: part(ConnectorSchema),
   settings: z.strictObject({ read: z.strictObject({ here: z.boolean(), there: z.boolean() }), values: z.array(SettingSchema), entries: z.array(EntriesSchema), runs: z.array(RunSchema), variables: z.array(SettingSchema) }),
   maws: part(MawsSchema),
@@ -191,5 +192,5 @@ export function beside(here: Customized, there: Customized): Beside {
   };
   const { values, entries, runs: started, variables } = parts.settings;
   const all: { is: string; withPlugin?: boolean }[] = [...parts.plugins.rows, ...parts.marketplaces.rows, ...parts.skills.rows, ...parts.instructions.rows, ...parts.connectors.rows, ...values, ...entries, ...started, ...variables, ...parts.maws.rows];
-  return { differs: all.filter(({ is, withPlugin }) => is === 'different' || (is === 'absent' && withPlugin !== true)).length, extra: all.filter(({ is, withPlugin }) => is === 'extra' && withPlugin !== true).length, ...parts };
+  return { differs: all.filter(({ is, withPlugin }) => is === 'different' || (is === 'absent' && withPlugin !== true)).length, extra: all.filter(({ is, withPlugin }) => is === 'extra' && withPlugin !== true).length, folder: t.folder, ...parts };
 }

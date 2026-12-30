@@ -17,6 +17,7 @@ import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
 import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
+import type { HostOn } from '@shared/host/runtime';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plugins';
 import { walk, within, type Home } from '@shared/machine/home-folders';
@@ -25,6 +26,8 @@ import type { PluginListRow } from '../plugins/cli-result';
 
 export const FILES_BOUND = { skill: 20 * 1024 * 1024, file: 1024 * 1024, all: 96 * 1024 * 1024, depth: 12 } as const;
 const JSON_MAX = 16 * 1024 * 1024;
+/** A kind that isn't read by then is said not to be: the whole answer is within a host request's own bound. */
+export const KIND_MS = 7_000;
 
 export interface LookDeps {
   captureEnv(): Promise<Record<string, string>>;
@@ -33,6 +36,7 @@ export interface LookDeps {
   marketplaces(cwd: string): Promise<Marketplace[]>;
   manifests(cwd: string, items: ManifestItemRef[]): Promise<PluginManifestView[]>;
   platform?: NodeJS.Platform;
+  kindMs?: number; // tests
 }
 type Why = (typeof UNTOLD)[number];
 type Kind<K extends 'plugins' | 'marketplaces' | 'skills' | 'instructions' | 'connectors'> = Look[K];
@@ -258,8 +262,7 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
 
 const OF_THE_ACCOUNT = /@(?:builtin|synced|session|skills-dir|inline)$/; // Claude Code's own, those of the claude.ai account, and those read as skills
 async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<string, unknown>): Promise<Kind<'plugins'>> {
-  let listed: PluginListRow[];
-  try { listed = (await deps.plugins(cwd)).filter((row) => row.scope === 'user' && !OF_THE_ACCOUNT.test(row.id) && named(row.id)); } catch { return NONE; }
+  const listed = (await deps.plugins(cwd)).filter((row) => row.scope === 'user' && !OF_THE_ACCOUNT.test(row.id) && named(row.id));
   const items = listed.slice(0, 256).map((row): ManifestItemRef => ({ kind: 'installation', id: row.id, scope: row.scope, projectPath: row.projectPath }));
   const views = await deps.manifests(cwd, items).catch(() => []);
   const runsOf = (at: number): Runs[] | null => {
@@ -285,17 +288,15 @@ const sourceOf = (source: string, locator: string | null): (string | null)[] => 
 };
 const LOCAL_SOURCES: ReadonlySet<string> = new Set(['directory', 'file']);
 async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Kind<'marketplaces'>> {
-  try {
-    const rows = (await deps.marketplaces(cwd)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
-    return {
-      read: rows.length <= LOOK_BOUNDS.rows,
-      rows: rows.slice(0, LOOK_BOUNDS.rows).sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, source, locator, ref }) => {
-        const local = LOCAL_SOURCES.has(source);
-        const from = local || locator === null ? null : /^[\w.-]+\/[\w.-]+$/.test(locator) ? plainText(locator) : plainAddress(locator) ? plainText(locator.replace(/^https?:\/\//, '').replace(/\.git$/, '')) : hostOf(locator);
-        return { name, from, local, mark: l.mark(['marketplace', name], [...sourceOf(source, l.tilde(locator)), ref ?? null]) };
-      }),
-    };
-  } catch { return NONE; }
+  const rows = (await deps.marketplaces(cwd)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
+  return {
+    read: rows.length <= LOOK_BOUNDS.rows,
+    rows: rows.slice(0, LOOK_BOUNDS.rows).sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, source, locator, ref }) => {
+      const local = LOCAL_SOURCES.has(source);
+      const from = local || locator === null ? null : /^[\w.-]+\/[\w.-]+$/.test(locator) ? plainText(locator) : plainAddress(locator) ? plainText(locator.replace(/^https?:\/\//, '').replace(/\.git$/, '')) : hostOf(locator);
+      return { name, from, local, mark: l.mark(['marketplace', name], [...sourceOf(source, l.tilde(locator)), ref ?? null]) };
+    }),
+  };
 }
 
 /** The statement. Each kind answers for itself: one that can't be read says so and takes no other with it. */
@@ -311,24 +312,31 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
   const l = new Looking(home, root ?? written, written, env, marksUnder(key), platform);
   const has: Look['has'] = {};
   for (const program of programs) has[program] = (await l.has(program)) === true;
-  if (root === null) return { ...nothing, has };
+  if (root === null) return { folder: written, ...nothing, has };
 
   const configured = { ...env, HOME: home };
   const globalFile = configFileOf(configured);
   const legacy = legacyConfigFileOf(configured);
   const alone = legacy !== null && !(await nodeSourceFiles.exists(legacy).catch(() => true)); // with the older file beside it, which one counts isn't known
   const [own, global] = await Promise.all([l.json(join(root, 'settings.json')), globalFile !== null && alone ? l.json(globalFile) : null]);
-  const failed = <T>(none: T) => (): T => none;
-  const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = [
-    await skills(l).catch(failed<Look['skills']>(NONE)),
-    await instructions(l).catch(failed<Look['instructions']>(NONE)),
-    global === null ? NONE : await connectors(l, global.value).catch(failed<Look['connectors']>(NONE)),
-    own === null ? null : await settings(l, own.value ?? {}, global?.value ?? {}).catch(() => null),
-    await plugins(l, deps, whole.ok ? root : home, own?.value ?? {}),
-    await marketplaces(l, deps, whole.ok ? root : home),
-  ];
+  const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => {
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<N>((resolve) => { timer = setTimeout(() => resolve(none), deps.kindMs ?? KIND_MS); });
+    return Promise.race([reading.catch(() => none), late]).finally(() => clearTimeout(timer));
+  };
+  const cwd = whole.ok ? root : home;
+  const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = await Promise.all([
+    kind(skills(l), NONE),
+    kind(instructions(l), NONE),
+    global === null ? NONE : kind(connectors(l, global.value), NONE),
+    own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
+    kind(plugins(l, deps, cwd, own?.value ?? {}), NONE),
+    kind(marketplaces(l, deps, cwd), NONE),
+  ]);
   return {
-    plugins: pluginRows, marketplaces: marketplaceRows, skills: skillRows, instructions: instructionRows, connectors: connectorRows,
+    folder: written, plugins: pluginRows, marketplaces: marketplaceRows, skills: skillRows, instructions: instructionRows, connectors: connectorRows,
     settings: settingRows === null ? nothing.settings : { read: global !== null, ...settingRows }, has,
   };
 }
+
+export const registerLook = (on: HostOn, deps: LookDeps): void => on('customization.look', (input) => lookAt(input, deps));
