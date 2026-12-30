@@ -475,14 +475,15 @@ describe('session info for another machine’s terminal session', () => {
       ['Stop a background shell', LANE_A_WORDS.remoteStopTask],
       ['Take over in MAWS', LANE_A_WORDS.remoteTakeOver],
       ['Reopen', LANE_A_WORDS.remoteReopen],
-      ['Attachments', LANE_A_WORDS.remoteMedia],
+      ['Attachments', expect.stringMatching(/update MAWS on mini/i)],
     ]));
     cleanup();
-    machine(['rl2.feeds', 'rl2.agent-scope']);
+    machine(['rl2.feeds', 'rl2.agent-scope', 'rl2.terminal-media']);
     mount({ ...ctxOf(REMOTE), session: null });
     unfold();
     const terms = within(screen.getByRole('region', { name: 'Not available here' })).getAllByRole('term').map((term) => term.textContent);
     expect(terms).not.toContain('Subagent rows');
+    expect(terms).not.toContain('Attachments');
     expect(terms).toContain('Take over in MAWS');
   });
 

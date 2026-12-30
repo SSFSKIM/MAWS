@@ -27,6 +27,7 @@ export const KeptAttemptSchema = z.union([
     executor: z.enum(['engine-host', 'sminos', 'machine', 'endpoint', 'pty-host']),
     ledger: z.string().nullable(),
     name: z.string(), // the command it went as
+    caption: z.literal(true).optional(), // a media commit leaves a separate message of words
     key: KeySchema.optional(),
   }),
 ]);
@@ -40,7 +41,7 @@ export const KeptIntentSchema = z.strictObject({
   to: z.string(),
   machine: z.string().nullable(),
   pressedAt: z.number(),
-  stands: z.enum(['out', 'taken', 'landed', 'unknown']),
+  stands: z.enum(['out', 'taken', 'landed', 'unknown', 'not-sent']),
   conversation: z.string().nullable(),
   /** The name its machine stated for that branch of the conversation at the press (../sessions/stated.ts); null where it stated none. */
   named: z.string().nullable(),
@@ -72,7 +73,7 @@ const WaitSchema = z.object({
   back: z.boolean(),
 });
 export type KeptWait = z.infer<typeof WaitSchema>;
-const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks', 'not-sent']), wait: WaitSchema });
+const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks']), wait: WaitSchema });
 /** A record as it is written down; `wait` of one whose words are on the disk. */
 export type KeptIntent = Written | z.infer<typeof KeptWaitingSchema>;
 const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wait' in one;
@@ -113,6 +114,7 @@ function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: Kep
   const waiting = all.filter(waits);
   const intents = all.flatMap((one) => {
     if (!waits(one)) return [one];
+    if (one.stands === 'not-sent') return []; // only the separate caption of a confirmed upload lives here in this state
     const plain = PlainSchema.safeParse(one);
     return plain.success ? [plain.data] : [];
   });
