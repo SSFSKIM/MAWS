@@ -883,6 +883,11 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 /* UX wave U3b, landing 2 (M7; decision 24): the bubble a prompt chord brought to the pane's top, tinted with the accent and
    fading back over 1.2 s; none under reduced motion */
 .transcript-row[data-tint] .transcript-user-bubble { animation: transcript-prompt-tint 1.2s ease-out; }
+/* RW10 P2: the message of the place last gone to: a quiet bar in the column's left margin for as long as it is in reach, and
+   the words the place names */
+.transcript-row[data-landed] { position: relative; }
+.transcript-row[data-landed]::before { content: ''; position: absolute; inset: 4px auto 8px -14px; width: 2px; border-radius: 1px; background: var(--accent); }
+::highlight(transcript-place) { background-color: var(--find-mark); color: var(--fg); }
 @keyframes transcript-prompt-tint { from { background-color: var(--accent-soft); } }
 @media (prefers-reduced-motion: reduce) { .transcript-row[data-tint] .transcript-user-bubble { animation: none; } }
 .transcript-not-in-context { padding-top: 6px; color: var(--fg-faint); font-size: var(--text-ui-sm); }
@@ -930,6 +935,26 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   color: var(--danger);
   font-size: var(--text-ui);
 }
+
+/* RW10: a far window over the tab's transcript, and what the way to a place says. Its heading is a line of the transcript's
+   own top, in the reading column; "Back to now" stands where a reader looks for the end, in the middle of its foot. */
+.far { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--bg); outline: none; }
+.far-heading { flex: none; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-ui-sm); }
+.far-heading > div { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.far-heading h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: inherit; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.far-heading [data-far-note] { flex: 1 1 auto; min-width: 0; text-align: end; }
+.far-back-up { flex: none; margin-left: -6px; padding: 2px 6px; border-radius: var(--radius-sm); color: var(--fg-muted); outline-color: var(--accent); }
+.far-back-up:hover { background: var(--bg-hover); color: var(--fg); }
+.far-now { position: absolute; bottom: 16px; left: 50%; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 12px; transform: translateX(-50%); border: 1px solid var(--border-strong); border-radius: 16px; background: var(--bg-overlay); background-clip: padding-box; box-shadow: var(--shadow-strip); color: var(--fg); font-size: var(--text-ui-sm); white-space: nowrap; outline-color: var(--accent); }
+.far-now:hover { background-color: var(--rail); }
+.far-now svg { color: var(--fg-muted); }
+.far-now[data-says="new"] svg { color: var(--accent); }
+.far-now[data-says="waiting"], .far-now[data-says="waiting"] svg { color: var(--warning); }
+.far-now:focus-visible, .far-back-up:focus-visible, .far-goes-on:focus-visible { outline-width: 2px; outline-style: solid; }
+.far-goes-on { flex: none; max-width: 70%; padding: 2px 8px; border-radius: var(--radius-sm); color: var(--fg-muted); font-size: var(--text-ui-sm); outline-color: var(--accent); }
+.far-goes-on:hover { background: var(--bg-hover); color: var(--fg); }
+.far-foot { min-height: 72px; } /* what the present's own foot leaves free under its last row is Back to now's here */
+.far-foot > .transcript-boundary { padding-top: 12px; }
 
 /* Jump to latest (W2, B3: Codex's scroll-to-bottom button): a 32px round button positioned by the transcript root, never a
    measured row; right of the column with a 12px gap where the pane has room, else 12px in from the pane's edge, so it

@@ -2,6 +2,7 @@
 // list the same messages with the same blocks in the same order, each finished. Two rows of one name prove nothing by
 // themselves: a group is named by its first call alone, and one side can hold a call the other took back.
 import type { EventId } from '@shared/graph/ids';
+import { isRanThen } from '../model/cut';
 import { lightFrom } from '../model/derive';
 import { nameOfRow } from '../model/keys';
 import type { TranscriptState } from '../model/reduce';
@@ -25,7 +26,7 @@ export function listOf(state: TranscriptState, part?: ReadonlyMap<EventId, unkno
     for (const event of turn.events) {
       if (event.kind === 'boundary.retraction') for (const uuid of event.retractedMessageUuids) back.add(uuid);
       else if (event.kind === 'assistant.block.complete') for (const uuid of event.supersedes) back.add(uuid);
-      else if (event.kind === 'tool.result') results.add(event.toolUseId);
+      else if (event.kind === 'tool.result' && !isRanThen(event)) results.add(event.toolUseId);
     }
     for (const event of turn.events) {
       if (!('messageUuid' in event) || (event.messageUuid !== null && back.has(event.messageUuid))) continue;

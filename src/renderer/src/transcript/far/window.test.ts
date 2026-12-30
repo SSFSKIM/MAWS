@@ -27,7 +27,7 @@ async function farAt(message: string, agent?: string): Promise<FarWindow> {
   const first = (await host.ask('here', { of: { conversation: C }, from, ...(agent && { agent: agent as AgentId }) })) as HistoryStretch;
   const window = new FarWindow('here', first, { ...(agent && { agent: agent as AgentId }) });
   open.push(window);
-  window.reader = () => message as MessageUuid;
+  window.readBy(() => message as MessageUuid);
   void useTranscriptStore.getState().attach(window.key, window, { agentId: window.agentId ?? null });
   await settled();
   return window;
@@ -188,6 +188,24 @@ describe('a far window', () => {
     const row = useTranscriptStore.getState().entries[window.key]!.rows.find((each) => each.id === 'user:u2');
     expect(row).toMatchObject({ text: long });
     expect(drawn(window)).toEqual(all());
+  });
+  it('says of a call without a result that it had not finished, never that it runs, and takes the result once there is one', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'sleep 9' });
+    const kept = b.events.length;
+    b.result('t1', 'done');
+    b.text('m1', 0, 'answer');
+    host.keep(C, b.events.slice(0, kept));
+    const window = await farAt('u1');
+    const call = () => useTranscriptStore.getState().entries[window.key]!.rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []))[0]!;
+    expect(call().status).not.toBe('running');
+    expect(call().large?.ranThen).toBe(true);
+    host.append(C, b.events.slice(kept));
+    window.loadNewer();
+    await settled();
+    expect(call().large).toBeUndefined();
+    expect(call().status).toBe('done');
   });
   it('says when the session has ended', async () => {
     host.keep(C, talk(1, 9)).ended = { at: '2026-12-01T00:00:00Z', title: 'Old work' };

@@ -8,7 +8,7 @@ import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
 import type { HistoryFrom, HistoryStretch, PlaceGone } from '@shared/graph/history-place';
 import type { AgentId, MessageUuid } from '@shared/graph/ids';
-import { asLeftOut } from '../model/cut';
+import { asLeftOut, asNotFinished } from '../model/cut';
 import { farKeyOf } from '../model/keys';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import { historyHost } from './ask';
@@ -22,6 +22,7 @@ export interface FarState {
   lost: PlaceGone['why'] | 'unavailable' | null; // it can't be read on: what is drawn stays
 }
 
+const ASKS: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const READING_MS = 500;
 let made = 0;
 
@@ -31,13 +32,13 @@ export class FarWindow implements TranscriptSource {
   held: Stretch;
   readonly state;
   readonly older: OlderPages;
-  /** The message being read, as its view knows it: what it is asked for anew around. */
-  reader: () => MessageUuid | null = () => null;
+  private reader: () => MessageUuid | null = () => null;
   private readonly listeners = new Set<(events: SessionEvent[]) => void>();
   private readonly rebuilds = new Set<() => void>();
   private readonly asking = new Set<Side>();
   private readonly waiting = new Set<Side>(); // asked for while the machine was away
   private run = 0; // an answer of an earlier one is dropped
+  private open = false; // the rows say of a call that it had not finished: what comes after is read with them
   private offBack: (() => void) | null = null;
 
   constructor(readonly machine: string, first: HistoryStretch, options: { agent?: AgentId } = {}) {
@@ -55,7 +56,7 @@ export class FarWindow implements TranscriptSource {
     return () => void this.listeners.delete(listener);
   }
   snapshot(): Promise<SessionEvent[]> {
-    return Promise.resolve(this.drawn(this.held.events));
+    return Promise.resolve([...this.drawn(this.held.events), ...this.unfinished()]);
   }
   onRebuild(listener: () => void): () => void {
     this.rebuilds.add(listener);
@@ -65,6 +66,11 @@ export class FarWindow implements TranscriptSource {
   /** What is written after it; also when it ends with the last thing written, since there may be more by now. */
   loadNewer(): void {
     void this.page('after');
+  }
+
+  /** Told by its view how to find the message being read, around which it is asked for anew. */
+  readBy(reader: () => MessageUuid | null): void {
+    this.reader = reader;
   }
 
   close(): void {
@@ -77,6 +83,15 @@ export class FarWindow implements TranscriptSource {
   private drawn(events: readonly SessionEvent[]): SessionEvent[] {
     const { omitted } = this.held;
     return events.map((event) => ((event.kind === 'tool.result' || event.kind === 'tool.use') && omitted.has(event.id) ? asLeftOut(event) : event));
+  }
+
+  /** Of the calls no result is held of, that they had not finished; not of a question, whose row says it was not answered. */
+  private unfinished(): SessionEvent[] {
+    const over = new Set(this.held.events.flatMap((event) => (event.kind === 'tool.result' ? [event.toolUseId] : [])));
+    const since = this.held.events.findLastIndex((event) => event.kind === 'turn.ended' || event.kind === 'process.exited');
+    const calls = this.held.events.slice(since + 1).flatMap((event) => (event.kind === 'tool.use' && !over.has(event.toolUseId) && !ASKS.has(event.toolName) ? [event] : []));
+    this.open = calls.length > 0;
+    return calls.map(asNotFinished);
   }
 
   private ask(from: HistoryFrom) {
@@ -105,7 +120,7 @@ export class FarWindow implements TranscriptSource {
     const joined = edge === null ? joinPast(this.held, heard) : join(this.held, side, edge, heard);
     if (joined.is === 'other') return this.anew();
     if (joined.is === 'joined') this.held = joined.stretch;
-    if (joined.is === 'joined' && (joined.text || (side === 'before' && joined.added.length > 0))) this.rebuild(side === 'before' && joined.text);
+    if (joined.is === 'joined' && (joined.text || ((side === 'before' || this.open) && joined.added.length > 0))) this.rebuild(side === 'before' && joined.text);
     else if (joined.is === 'joined' && joined.added.length > 0) for (const listener of [...this.listeners]) listener(this.drawn(joined.added));
     this.tell();
   }

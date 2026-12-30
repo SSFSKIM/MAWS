@@ -3,10 +3,11 @@
 // present where that is known to be this conversation and draws the message on its branch; else it opens as the tab's far
 // window; and where it comes to nothing, what became of it is said where the person is, with nothing opened or moved.
 import type { HistoryStretch, Place } from '@shared/graph/history-place';
-import type { AppSessionId, MessageUuid, SessionId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, MessageUuid, SessionId, ToolUseId } from '@shared/graph/ids';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
+import { isRemoteLaneA } from '../../lane-a/remote-session';
 import { conversationOf } from '../../sessions/runs-where';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
@@ -17,9 +18,9 @@ import { conversationsInView } from '../../stores/spaces';
 import { useTranscriptStore } from '../../stores/transcript';
 import { cellId } from '../model/keys';
 import type { CellId, TurnId } from '../model/rows';
-import { historyHost } from './ask';
+import { historyHost, type HistoryAsk, type HistoryHeard } from './ask';
 import { FAR, noPlaceWords, type NoPlace } from './copy';
-import { leaveFar, openFar, setFar } from './store';
+import { leaveFar, openFar, openFarAgent, setFar } from './store';
 import { FarWindow } from './window';
 
 export interface WayTo {
@@ -44,7 +45,7 @@ export const nameOfMachine = (machine: string): string => machineName(useMachine
 
 /** The conversation the tab's session is in now, as this window knows it. A terminal session's own id is its conversation. */
 export const conversationIn = (tab: AppSessionId): SessionId | null =>
-  (conversationOf(tab) ?? (useSessions.getState().listed.has(tab) ? bareOf(tab) : null)) as SessionId | null;
+  (isRemoteLaneA(tab) ? bareOf(tab) : conversationOf(tab)) as SessionId | null;
 
 /** To a call the tab's session made, from outside its transcript: of the conversation the call itself is in, as its transcript or its history's own list has it. */
 export function goToCall(tab: AppSessionId, link: { messageUuid: MessageUuid | null; toolUseId: ToolUseId; turnId: TurnId }): void {
@@ -98,6 +99,26 @@ function presentRead(tab: AppSessionId, ms: number, ended: AbortSignal): Promise
     const timer = setTimeout(finish, ms);
     ended.addEventListener('abort', finish, { once: true });
   });
+}
+
+/** The machine's answer, through its first reading of the transcript and a link that is down, each told of; null once called off. */
+async function answerOf(tab: AppSessionId, machine: string, ask: HistoryAsk, ended: AbortSignal): Promise<Exclude<HistoryHeard, { is: 'reading' | 'away' }> | null> {
+  for (;;) {
+    const heard = await historyHost().ask(machine, ask);
+    if (ended.aborted) return null;
+    if (heard.is === 'reading') {
+      setFar(tab, { going: { is: 'finding', share: heard.share } });
+      await new Promise((resolve) => setTimeout(resolve, READING_MS));
+    } else if (heard.is === 'away') {
+      setFar(tab, { going: { is: 'waiting', machine } });
+      await new Promise<void>((resolve) => {
+        const off = historyHost().back(machine, resolve);
+        ended.addEventListener('abort', () => (off(), resolve()), { once: true });
+      });
+      if (!ended.aborted) setFar(tab, { going: { is: 'finding', share: null } });
+    } else return heard;
+    if (ended.aborted) return null;
+  }
 }
 
 export function stopGoing(tab: AppSessionId): void {
@@ -159,26 +180,11 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
     return place.conversation !== undefined && now !== null && now !== place.conversation;
   };
 
-  const ask = async (machine: string) => {
-    const { conversation, ...around } = place;
-    const of = conversation === undefined ? { appSessionId: tab } : { conversation };
-    if (historyHost().serves(machine) === false) return { is: 'older' as const };
-    for (;;) {
-      const heard = await historyHost().ask(machine, { of, from: { around } });
-      if (over()) return null;
-      if (heard.is === 'reading') {
-        setFar(tab, { going: { is: 'finding', share: heard.share } });
-        await new Promise((resolve) => setTimeout(resolve, READING_MS));
-      } else if (heard.is === 'away') {
-        setFar(tab, { going: { is: 'waiting', machine } });
-        await new Promise<void>((resolve) => {
-          const off = historyHost().back(machine, resolve);
-          ended.signal.addEventListener('abort', () => (off(), resolve()), { once: true });
-        });
-        if (!over()) setFar(tab, { going: { is: 'finding', share: null } });
-      } else return heard;
-      if (over()) return null;
-    }
+  const ask = (machine: string) => {
+    // a terminal session is no app session: an old input's own id names its conversation
+    const { conversation = isRemoteLaneA(tab) ? conversationIn(tab)! : undefined, ...around } = place;
+    if (historyHost().serves(machine) === false) return Promise.resolve({ is: 'older' as const });
+    return answerOf(tab, machine, { of: conversation === undefined ? { appSessionId: tab } : { conversation }, from: { around } }, ended.signal);
   };
 
   // P9, and P2's `unread`: the present, read back to the message, which its own bar tells of and lets the person stop
@@ -224,4 +230,22 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
   if (heard.is === 'unread') return walk();
   if (heard.is === 'gone') return say(heard.why, way.machine);
   return say(movedOn() ? 'moved-on' : 'unavailable', way.machine);
+}
+
+/** What an agent of a far window's conversation did, as history over that window: its own right to be read is judged for it. */
+export async function goToAgent(tab: AppSessionId, from: FarWindow, agent: { agentId: AgentId | null; name: string }): Promise<Arrival> {
+  stopGoing(tab);
+  const ended = new AbortController();
+  going.set(tab, { stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
+  setFar(tab, { said: null, going: { is: 'finding', share: null } });
+  const heard = agent.agentId === null ? ({ is: 'unavailable' } as const) : await answerOf(tab, from.machine, { of: { conversation: from.held.conversation }, agent: agent.agentId, from: { end: true } }, ended.signal);
+  if (heard === null) return 'stopped';
+  going.delete(tab);
+  setFar(tab, { going: null });
+  if (heard.is === 'window') {
+    openFarAgent(tab, new FarWindow(from.machine, heard, { agent: agent.agentId! }), agent.name);
+    return 'window';
+  }
+  setFar(tab, { said: { why: heard.is === 'older' ? 'older' : 'agent', machine: from.machine, open: null } });
+  return 'said';
 }

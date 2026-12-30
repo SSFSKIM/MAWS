@@ -352,6 +352,7 @@ export interface TranscriptContextValue {
   // acts that change the session (a bubble's Edit, a message's Reply, a listing's Message): 'answers' leaves only a
   // waiting request's answer, 'none' leaves none; absent, every act is drawn as before
   acts?: 'answers' | 'none';
+  landed?: { row: RowId; words: string | null } | null; // RW10 P2: the row of the place last gone to, while it is in reach
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
   editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
   findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked

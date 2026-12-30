@@ -33,12 +33,13 @@ export interface JumpRequest {
   // shown once it has scrolled); `gap`, the pixels kept above a row brought to `start`
   keepFocus?: true;
   gap?: number;
+  place?: { words?: string }; // RW10 P2: the reader asked for this message: it is marked, and the words in it where any were named
 }
 
 // `jumpTo`'s options: `turnId` names the owning turn when the caller knows it (the search then derives that turn alone);
 // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): `focus: false` leaves the keyboard where it is, `gap` keeps
 // pixels above a row brought to `start`.
-export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number }
+export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number; place?: JumpRequest['place'] }
 
 export interface TranscriptEntry {
   state: TranscriptState;
@@ -162,10 +163,13 @@ export interface TranscriptStore {
   // M6 (2026-10-10): a jump to the assistant text with this message uuid and block index (a mark's anchor), wherever its
   // turn has it; false when the key has no such text (not attached, not hydrated yet, or another session's)
   jumpToMessage(key: string, anchor: MessageAnchor): boolean;
+  // RW10 P4: what the reader opened and folded in one transcript is so in the other, of the turns both hold: one is about
+  // to stand in the other's place
+  carryChoices(from: string, to: string): void;
   // RW10 P2: a jump to the message a place names, if the key draws it on its current branch: to its block or its call
   // where that is named and drawn, else to the first of it; never to a turn that was taken back, shown or not. `near`:
   // where none of the message is drawn by itself, to the turn it is in
-  landAt(key: string, place: { message: MessageUuid; block?: number; cell?: CellId; turnId?: TurnId }, options?: { near?: boolean }): boolean;
+  landAt(key: string, place: { message: MessageUuid; block?: number; words?: string; cell?: CellId; turnId?: TurnId }, options?: { near?: boolean }): boolean;
   // P2-C end
   // The long-transcript window's jumps into history: whether a source is attached to the key (its history is the
   // source's, not one kept from an earlier mount); a jump to the text wherever it is in the history, the pages back to
@@ -393,7 +397,7 @@ interface Attached {
   restartUi: TranscriptUi | null;
   // The last jump asked for while staging: it opened rows of the old state only, so it is resolved again on the
   // installed one, whether or not the view has handled it meanwhile.
-  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap'> | null;
+  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap' | 'place'> | null;
   // Since when (performance.now) the drawn rows are held for an older page (RETURN_HOLD_MS), over each page of one wait
   holdingSince: number | null;
   holding: (() => void) | null; // while they are held: looks again whether the wait is over
@@ -555,7 +559,7 @@ export function createTranscriptStore() {
           const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
           attached.stagedJump = null;
           put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
-          if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
+          if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }), ...(pending.place && { place: pending.place }) }, true);
         } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
         readAhead(key, attached); // RW5
       };
@@ -649,7 +653,7 @@ export function createTranscriptStore() {
     const jump = (key: string, id: RowId | CellId, options: JumpOptions, reissued: boolean) => {
       const current = entry(key);
       if (!current) return;
-      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }) }; // UX wave U3b, landing 2 (M7)
+      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }), ...(options.place && { place: options.place }) }; // UX wave U3b, landing 2 (M7)
       const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}), ...asked });
       const attached = attachments.get(key);
       if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center', ...asked }; // staging: resolved again at install
@@ -1051,7 +1055,27 @@ export function createTranscriptStore() {
       },
       attached: (key) => attachments.has(key),
 
-      landAt(key, { message, block, cell, turnId }, { near = false } = {}) {
+      carryChoices(from, to) {
+        const [source, target] = [entry(from)?.state, entry(to)?.state];
+        if (source === undefined || target === undefined) return;
+        const both = source.order.filter((id) => target.turns.has(id));
+        const { ui } = source;
+        const own = new Set<string>(both.flatMap((id) => expandedTurnRows(source, id).flatMap((row) => [row.id, disclosureKeyOf(row) ?? row.id, ...(row.kind === 'group' ? row.cells.map((cell) => cell.id) : [])])));
+        const carry = <T extends string>(at: ReadonlySet<T>, into: Set<T>, about: (id: T) => boolean) => {
+          for (const id of [...into]) if (about(id) && !at.has(id)) into.delete(id);
+          for (const id of at) if (about(id)) into.add(id);
+        };
+        const shared = new Set(both);
+        changeUi(to, () => both, (next) => {
+          carry(ui.expandedTurns, next.expandedTurns, (id) => shared.has(id));
+          carry(ui.collapsedTurns, next.collapsedTurns, (id) => shared.has(id));
+          carry(ui.expandedGroups, next.expandedGroups, (id) => own.has(id));
+          carry(ui.expandedCells, next.expandedCells, (id) => own.has(id));
+          for (const stretch of ui.openStretches ?? []) next.openStretches!.add(stretch);
+        });
+      },
+
+      landAt(key, { message, block, words, cell, turnId }, { near = false } = {}) {
         const state = entry(key)?.state;
         const turn = state?.index.messages.get(message) ?? state?.index.hooks.get(message);
         if (state === undefined || turn === undefined || state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
@@ -1072,7 +1096,7 @@ export function createTranscriptStore() {
           return cells.find((each) => nameOfRow(each.id) === name || each.reads?.some((read) => read === call))?.id ?? rows.find((row) => row.kind !== 'group' && nameOfRow(row.id) === name)?.id ?? [];
         })[0] ?? (near ? rows.find((row) => row.kind !== 'time' && row.kind !== 'divider')?.id : undefined);
         if (found === undefined) return false;
-        jump(key, found, { turnId: turn }, false);
+        jump(key, found, { turnId: turn, place: { ...(words !== undefined && { words }) } }, false);
         return true;
       },
 

@@ -2,7 +2,7 @@
 import type { PlaceGone } from '@shared/graph/history-place';
 
 /** Why a place came to nothing: the host's reasons, and the window's own. */
-export type NoPlace = PlaceGone['why'] | 'unavailable' | 'moved-on' | 'elsewhere' | 'older';
+export type NoPlace = PlaceGone['why'] | 'unavailable' | 'moved-on' | 'elsewhere' | 'older' | 'agent';
 
 export const FAR = {
   heading: 'Earlier in this conversation',
@@ -15,10 +15,10 @@ export const FAR = {
   backToConversation: 'Back to the conversation',
   newMessages: 'New messages',
   waiting: 'Waiting for you',
+  startedOver: 'This session started over here',
   goesOn: 'The conversation goes on now',
-  startedOver: 'The session started over here',
   away: (machine: string) => `${machine} isn’t answering. This goes on once it does.`,
-  lookingUp: 'Loading…',
+  loading: 'Loading…',
   finding: (share: number | null) => `Finding the message${share === null ? '…' : ` · ${Math.round(share * 100)}%`}`,
   findingAway: (machine: string) => `Finding the message · waiting for ${machine}`,
   cancel: 'Cancel',
@@ -36,6 +36,7 @@ export function noPlaceWords(why: NoPlace, machine: string): string {
     case 'moved-on': return 'This session has started over since. The message is in its earlier conversation.';
     case 'elsewhere': return 'This conversation has moved.';
     case 'older': return `${machine} needs a newer MAWS for this.`;
+    case 'agent': return 'This subagent’s transcript can’t be opened.';
     case 'unavailable': return 'This conversation can’t be opened.';
   }
 }
