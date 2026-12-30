@@ -6,8 +6,8 @@
 // it is asked for anew around the message being read.
 import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
-import type { HistoryFrom, HistoryStretch, PlaceGone } from '@shared/graph/history-place';
-import type { AgentId, MessageUuid } from '@shared/graph/ids';
+import type { HistoryFrom, HistoryStretch, Place, PlaceGone } from '@shared/graph/history-place';
+import type { AgentId } from '@shared/graph/ids';
 import { asLeftOut, asNotFinished } from '../model/cut';
 import { farKeyOf } from '../model/keys';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
@@ -22,6 +22,9 @@ export interface FarState {
   lost: PlaceGone['why'] | 'unavailable' | null; // it can't be read on: what is drawn stays
 }
 
+/** What the reader has at the top of their view: a message, and the block of it where the row is one's. */
+export type BeingRead = Pick<Place, 'message' | 'block'>;
+
 const ASKS: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const READING_MS = 500;
 let made = 0;
@@ -32,7 +35,7 @@ export class FarWindow implements TranscriptSource {
   held: Stretch;
   readonly state;
   readonly older: OlderPages;
-  private reader: () => MessageUuid | null = () => null;
+  private reader: () => BeingRead | null = () => null;
   private readonly listeners = new Set<(events: SessionEvent[]) => void>();
   private readonly rebuilds = new Set<() => void>();
   private readonly asking = new Set<Side>();
@@ -69,7 +72,7 @@ export class FarWindow implements TranscriptSource {
   }
 
   /** Told by its view how to find the message being read, around which it is asked for anew. */
-  readBy(reader: () => MessageUuid | null): void {
+  readBy(reader: () => BeingRead | null): void {
     this.reader = reader;
   }
 
@@ -143,8 +146,9 @@ export class FarWindow implements TranscriptSource {
     this.asking.add('before').add('after');
     this.older.state.setState({ loadingOlder: true });
     this.state.setState({ loadingNewer: false });
-    const message = this.reader() ?? this.held.events.map(messageOf).find((each) => each !== null) ?? null;
-    const heard = await this.heard(message === null ? { end: true } : { around: { message } });
+    const first = this.held.events.map(messageOf).find((each) => each !== null) ?? null;
+    const around = this.reader() ?? (first === null ? null : { message: first });
+    const heard = await this.heard(around === null ? { end: true } : { around });
     if (heard === null) return;
     this.asking.clear();
     if (heard.is === 'away') return this.wait('anew');

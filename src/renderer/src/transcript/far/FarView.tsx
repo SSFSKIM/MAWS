@@ -27,7 +27,7 @@ import { conversationIn, goToAgent, nameOfMachine } from './go';
 import { handOver, rowsInView, seamAt } from './seam';
 import { closeFarAgent, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
 import { messageOf } from './stretch';
-import type { FarWindow } from './window';
+import type { BeingRead, FarWindow } from './window';
 
 const NEAR_PX = 800; // of the window's end: what comes after is asked for, so that a reader seldom meets it
 const INTENT_MS = 1_000; // a scroll this soon after the reader's own hand is theirs, its glide included
@@ -35,18 +35,20 @@ const AGAIN_MS = 80; // between two tries at a handover, each of which lays the 
 const HEARD_MS = 700; // the present has something new: the transcript has it a moment later
 const DOWN_KEYS = new Set(['ArrowDown', 'PageDown', 'End', ' ']);
 
-/** The message the row at the top of the reader's view is of. */
-function messageRead(window: FarWindow, list: TranscriptListHandle | null): MessageUuid | null {
+/** What the row at the top of the reader's view is of. */
+function beingRead(window: FarWindow, list: TranscriptListHandle | null): BeingRead | null {
   const state = useTranscriptStore.getState().entries[window.key]?.state;
   if (state === undefined || !list?.scrollElement) return null;
   for (const { id } of rowsInView(list.scrollElement)) {
     const name = nameOfRow(id);
     if (name === null) continue;
     const [kind, rest] = [name.slice(0, name.indexOf(':')), name.slice(name.indexOf(':') + 1)];
-    if (kind === 'user') return rest as MessageUuid;
-    const event = window.held.events.find((each) => (kind === 'call' ? each.kind === 'tool.use' && each.toolUseId === rest : each.kind === 'assistant.block.complete' && `${each.apiMessageId}:${each.blockIndex}` === rest));
+    if (kind === 'user') return { message: rest as MessageUuid };
+    const { events } = window.held;
+    const block = events.find((each) => each.kind === 'assistant.block.complete' && (kind === 'call' ? each.block.type === 'tool_use' && each.block.id === rest : `${each.apiMessageId}:${each.blockIndex}` === rest));
+    const event = block ?? events.find((each) => kind === 'call' && each.kind === 'tool.use' && each.toolUseId === rest);
     const message = event === undefined ? null : messageOf(event);
-    if (message !== null) return message;
+    if (message !== null) return { message, ...(block?.kind === 'assistant.block.complete' && { block: block.blockIndex }) };
   }
   return null;
 }
@@ -200,7 +202,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   const presents = session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine
   const apart = useOnwards(tab, window, root, list, presents && !agent);
 
-  useLayoutEffect(() => window.readBy(() => messageRead(window, list.current)), [window]);
+  useLayoutEffect(() => window.readBy(() => beingRead(window, list.current)), [window]);
   useEffect(() => {
     const { setLive } = useTranscriptStore.getState();
     setLive(key, false);

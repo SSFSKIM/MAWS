@@ -1,6 +1,8 @@
 // Where the far window meets the present (RW10 P4): whether, from a row both draw to a last thing both hold, both sides
-// list the same messages with the same blocks in the same order, each finished. Two rows of one name prove nothing by
-// themselves: a group is named by its first call alone, and one side can hold a call the other took back.
+// list the same messages with the same blocks in the same order. Two rows of one name prove nothing by themselves: a group
+// is named by its first call alone, and one side can hold a call the other took back. The first, at which the present
+// takes over, is finished on both sides. What follows need not be: a result, or the rest of a text, that the window has
+// not read yet is the present's to have, which is what is drawn from there on.
 import type { EventId } from '@shared/graph/ids';
 import { isRanThen } from '../model/cut';
 import { lightFrom } from '../model/derive';
