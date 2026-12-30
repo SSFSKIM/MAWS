@@ -12,7 +12,7 @@ import { SKILL_MAX } from '@shared/customized/act-files';
 import { GLOBAL_SETTINGS, PLAIN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { Asked } from './apply-files';
 import type { Looking } from './look';
-import { absoluteRule, commandOf, fieldMark, fields, foldersOf, keyPath, object, withScript, type Path } from './settings';
+import { absoluteRule, commandOf, fieldMark, fields, foldersOf, hookIdentity, keyPath, object, withScript, type Path } from './settings';
 import { available, current, Halt, invalid, location, MAX_SETTINGS, put, readAt, type Place, type Reading } from './settings-file';
 import { settingsText, type Edit } from './settings-text';
 import { configure, type Config } from './settings-config';
@@ -49,6 +49,7 @@ function goal(item: SettingsItem, l: Looking): unknown {
     if (Array.isArray(v)) return v.map(move);
     return object(v) ? Object.fromEntries(Object.entries(v).map(([key, each]) => [key, move(each)])) : v;
   };
+  if (item.do === 'run-put' && item.on !== null && object(value)) return { when: value.when, handler: move(value.handler) };
   return move(value);
 }
 
@@ -66,7 +67,7 @@ function at(data: unknown, path: Path) {
   }
   return data;
 }
-function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): Edit & { split?: Edit } {
+function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): Edit {
   const { id, was } = item;
   const kind = 'on' in item ? 'run' : item.do.startsWith('variable-') ? 'variable' : item.do.startsWith('entry-') ? 'entry' : 'setting';
   const on = 'on' in item ? item.on : null;
@@ -93,20 +94,18 @@ function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): 
   const hooks = group && at(data, [...group, 'hooks']);
   if (value === undefined && row) return { path: Array.isArray(hooks) && hooks.length === 1 ? group! : row.path };
   if (!object(value) || !object(value.when)) throw invalid();
-  if (group && row && Array.isArray(hooks) && hooks.length > 1) {
-    if (!object(row.value) || l.mark([], row.value.when) !== l.mark([], value.when)) {
-      // A new matcher belongs to this handler alone. Keep its siblings under theirs.
-      return { path: row.path, split: { path: add, value: { ...value.when, hooks: [value.handler] } } };
-    }
+  if (row) {
+    const hook = hookIdentity(l, on, value);
+    if (!hook || hook !== hookIdentity(l, on, row.value)) throw changed();
     return { path: row.path, value: value.handler };
   }
-  return { path: group ?? add, value: { ...value.when, hooks: [value.handler] } };
+  return { path: add, value: { ...value.when, hooks: [value.handler] } };
 }
 function edit(read: Reading, l: Looking, item: SettingsItem): { bytes: Buffer } {
   const doc = document(read);
   const change = editOf(l, doc.data, item);
   try {
-    const text = change.split ? settingsText(doc.change({ path: change.path })).change(change.split) : doc.change(change);
+    const text = doc.change(change);
     return { bytes: Buffer.from(text) };
   } catch { throw invalid(); }
 }
@@ -147,16 +146,23 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
     const folder = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
     if (folder !== asked.folder) throw changed();
     const place = { key: asked.key, where: { home, folder, platform: deps.platform ?? process.platform }, stopped };
+    const dual = GLOBAL_SETTINGS.has(item.id) && item.do.startsWith('setting-');
+    let inSettings = item.do === 'setting-put' ? item.inSettings : undefined;
     const check = async () => {
       const l = await current(place);
       const read = await readAt(await available(l, 'settings.json'));
-      if (!GLOBAL_SETTINGS.has(item.id) || !item.do.startsWith('setting-')) edit(read, l, item);
-      else document(read);
+      if (dual) {
+        const own = Object.hasOwn(document(read).data, item.id);
+        inSettings ??= own;
+        if (inSettings !== own || (!own && item.do === 'setting-remove')) throw changed();
+        if (!own) return;
+      }
+      edit(read, l, item);
     };
     if (stopped()) throw new Halt({ is: 'stopped' });
     if (item.do === 'setting-put' || item.do === 'setting-remove') {
       await check();
-      if (PLAIN_SETTINGS.has(item.id)) {
+      if (PLAIN_SETTINGS.has(item.id) && !(dual && inSettings)) {
         const outcome = await configure(place, env, item, deps.config, check);
         if (outcome !== null) return outcome;
       }

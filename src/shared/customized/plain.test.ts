@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainCommand, plainEntry, plainSetting, plainText, plainWords, programOf, scriptOf } from './plain';
+import { EFFECTS, settingEffect } from './setting-effects';
+import { PLAIN_SETTINGS, holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainCommand, plainEntry, plainSetting, plainText, plainWords, programOf, scriptOf } from './plain';
 
 describe('what may hold a key', () => {
   it.each([
@@ -100,4 +101,13 @@ it('knows the files that hold keys', () => {
   expect(holdsKeyForm('const token = read();')).toBe(false);
   for (const words of ['Use skill-reviewer or sk-learn-something-long.', 'Clone ssh://git@host.test/x.git', 'an `sk-…` key', 'npm-run-all']) expect(holdsKeyForm(words), words).toBe(false);
   for (const key of [`ghp_${'aB1'.repeat(12)}`, `sk-ant-api03-${'aB1'.repeat(12)}`, 'postgres://me:pw@db.test/x', '-----BEGIN PRIVATE KEY-----']) expect(holdsKeyForm(`KEY = "${key}"`), key).toBe(true);
+});
+
+it('classifies every plain choice explicitly, and treats an unknown change as a possible grant', () => {
+  expect([...EFFECTS.keys()].sort()).toEqual([...PLAIN_SETTINGS.keys()].sort());
+  for (const value of [null, undefined, false, true]) expect(settingEffect('futureSetting', value, null).wider).toBeTruthy();
+  expect(settingEffect('crossSessionInbound', 'refuse', 'accept')).toEqual({});
+  expect(settingEffect('disableAllHooks', false, true).starts).toMatch(/hooks/);
+  expect(settingEffect('syncClaudeAiPlugins', undefined, false).starts).toMatch(/plugins/);
+  expect(settingEffect('permissions.defaultMode', 'default', 'plan').wider).toBeTruthy();
 });

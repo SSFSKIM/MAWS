@@ -45,7 +45,7 @@ const ConnectorSchema = z.strictObject({
   names: z.array(z.string()), // the headers and variables that are set on one side alone, or otherwise
   sets: z.array(z.string()), // all that are set there, or here where only this Mac has it
 });
-const SettingSchema = z.strictObject({ id: z.string(), is: Is, here: Plain.nullable(), there: Plain.nullable() });
+const SettingSchema = z.strictObject({ id: z.string(), is: Is, inSettings: z.literal(true).optional(), here: Plain.nullable(), there: Plain.nullable() });
 /** A list setting's entries of one state. An entry that isn't said is null. */
 const EntriesSchema = z.strictObject({ id: z.string(), is: Is, entries: z.array(z.string().nullable()) });
 const Starts = z.strictObject({ program: z.string().nullable(), script: z.string().nullable() }).nullable();
@@ -146,8 +146,15 @@ export function runPairs(here: Look, there: Look, read = both(here.settings, the
   const take = (which: (row: Run) => boolean): Run | null => { const at = others.findIndex(which); return at < 0 ? null : others.splice(at, 1)[0]!; };
   const mine = once(here.settings.runs);
   const exact = new Map(mine.map((row) => [row, take((each) => each.key === row.key && each.mark === row.mark)]));
+  const replacement = (row: Run) => {
+    if (row.on === null) return take((each) => each.key === row.key && each.on === null);
+    // More than one handler can call the same script. Don't choose between them by order.
+    if (!row.hook || mine.filter((each) => !exact.get(each) && each.hook === row.hook).length !== 1 ||
+      others.filter((each) => each.hook === row.hook).length !== 1) return null;
+    return take((each) => each.hook === row.hook);
+  };
   const rows = [
-    ...mine.map((row): [Run, Run | null] => [row, exact.get(row) ?? take((each) => each.key === row.key && each.on === row.on && (row.on === null || (each.program === row.program && each.script === row.script)))]),
+    ...mine.map((row): [Run, Run | null] => [row, exact.get(row) ?? replacement(row)]),
     ...others.map((row): [null, Run] => [null, row]),
   ].filter(([h, t]) => (h === null ? read.here : t !== null || read.there));
   return rows;
@@ -170,7 +177,7 @@ function settings(here: Look, there: Look): Beside['settings'] {
   const read = both(here.settings, there.settings);
   type Row = Look['settings']['values'][number];
   const beside = (h: readonly Row[], t: readonly Row[]) => pairs(h, t, read, (row) => row.key).map(({ id, here: a, there: b }) => (
-    { id, is: a === null || b === null ? alone(a) : a.mark === b.mark ? ('same' as const) : ('different' as const), here: a?.value ?? null, there: b?.value ?? null }));
+    { id, ...(b?.inSettings && { inSettings: true as const }), is: a === null || b === null ? alone(a) : a.mark === b.mark ? ('same' as const) : ('different' as const), here: a?.value ?? null, there: b?.value ?? null }));
   const entries = pairs(here.settings.entries, there.settings.entries, read, (row) => `${row.key} ${row.mark}`);
   const lines = new Map<string, Beside['settings']['entries'][number]>();
   for (const { here: h, there: t } of entries) {

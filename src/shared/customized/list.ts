@@ -42,7 +42,7 @@ export const ListedSchema = ThingSchema.extend({
   no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace', 'form' /* a connector with something in it that can't be given to another */, 'large' /* a skill of more than goes */]).nullable(),
   setting: z.strictObject({
     here: z.union([z.string(), z.number(), z.boolean()]).nullable(), there: z.union([z.string(), z.number(), z.boolean()]).nullable(),
-    wider: z.boolean(), private: z.boolean(), script: z.string().nullable(), replaces: z.boolean(), event: z.string().nullable(),
+    wider: z.boolean(), private: z.boolean(), script: z.string().nullable(), replaces: z.boolean(), replacesHook: z.literal(true).optional(), event: z.string().nullable(),
   }).optional(),
   file: ListedFileSchema.optional(), // of a skill or an instruction
 });

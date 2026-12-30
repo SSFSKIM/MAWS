@@ -366,7 +366,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
-      const settings = at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY) ? await planSettings(held, deps.home, thing).catch(() => null) : [];
+      const settings = at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY) ? await planSettings(held, deps.home, thing).catch(() => thing ? null : []) : [];
       if (settings === null) return none('look');
       const shown = { connectors, settings, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
       if (at.files) {

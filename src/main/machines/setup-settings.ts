@@ -6,32 +6,21 @@ import { join } from 'node:path';
 import { ItemSchema, type Item } from '@shared/customized/act';
 import { SKILL_MAX } from '@shared/customized/act-files';
 import { isSettingDo, type SettingDo } from '@shared/customized/act-settings';
+import { mawsEffect, settingEffect } from '@shared/customized/setting-effects';
 import { runPairs } from '@shared/customized/beside';
 import type { LookFile } from '@shared/customized/contract';
 import type { Listed, Thing } from '@shared/customized/list';
-import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, isKeyFile, plainAddress, plainCommand, scriptOf, scriptPath } from '@shared/customized/plain';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, isKeyFile, plainAddress, plainCommand, plainText, scriptOf, scriptPath } from '@shared/customized/plain';
 import { bytesOf, lookingAt } from '../../engine-host/customization/files';
 import { commandOf, fields, foldersOf, object } from '../../engine-host/customization/settings';
-import { settingsText } from '../../engine-host/customization/settings-text';
 import type { HeldLook } from './customized';
 import type { Planned } from './setup-list';
 
 type Detail = NonNullable<Listed['setting']>;
-type Plain = Detail['here'];
 const empty: Detail = { here: null, there: null, event: null, wider: false, private: false, script: null, replaces: false };
 const emptyBundle = { sha256: '0'.repeat(64), from: 0 };
-const less = (mode: Plain) => mode !== 'plan' && mode !== 'default';
-const opens = (id: string, value: Plain) => {
-  if (id === 'permissions.defaultMode' || id === 'autoFallback') return less(value);
-  if (id === 'permissions.ask' || id === 'permissions.deny') return false;
-  if (id === 'permissions.allow' || id === 'permissions.additionalDirectories' || id === 'sandbox.excludedCommands' || id === 'claudeMdExcludes') return true;
-  if (/^sandbox\.(network|filesystem)\.(allow|exclude)/.test(id)) return true;
-  if (id.startsWith('sandbox.')) return ['sandbox.enabled', 'sandbox.failIfUnavailable'].includes(id) ? value !== true : value === true;
-  if (id.startsWith('permissions.')) return value !== true;
-  return /^(skip|autoInstall|enableAllProject|useAutoMode|remoteControlAtStartup|claudeInChrome|autoConnectIde)/.test(id) && value === true;
-};
-const runs = (id: string, value: Plain) => (['disableAllHooks', 'disableSkillShellExecution', 'disableWorkflows', 'disableBundledSkills'].includes(id) && value !== true) ||
-  (['enableAllProjectMcpServers', 'enableWorkflows', 'hooks', 'toHuman'].includes(id) && value === true) || id === 'pluginsOff';
+const grants = (id: string) => !['permissions.ask', 'permissions.deny', 'sandbox.network.deniedDomains',
+  'sandbox.filesystem.denyRead', 'sandbox.filesystem.denyWrite', 'sandbox.filesystem.ask'].includes(id);
 
 /** Only a simple command, with no private arguments or extra fields, can go by itself. */
 function plainRun(value: unknown, script: string | null): boolean {
@@ -43,7 +32,7 @@ function plainRun(value: unknown, script: string | null): boolean {
   if (!object(value)) return false;
   if ('handler' in value && (!object(value.when) || Object.keys(value).length !== 2)) return false;
   const handler = value.handler ?? value;
-  if (value.when !== undefined && (!object(value.when) || !Object.entries(value.when).every(([key, match]) => key === 'matcher' && typeof match === 'string' && /^[\w|*.-]*$/.test(match)))) return false;
+  if (value.when !== undefined && (!object(value.when) || !Object.entries(value.when).every(([key, match]) => key === 'matcher' && typeof match === 'string' && plainText(match) !== null && /^[\w|*.-]*$/.test(match)))) return false;
   return object(handler) && Object.entries(handler).every(([k, v]) => k === 'command' || (k === 'type' && v === 'command') || (['timeout', 'padding'].includes(k) && typeof v === 'number') || (k === 'async' && typeof v === 'boolean'));
 }
 
@@ -53,21 +42,22 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
   const mine = here.look.settings;
   const theirs = there.look.settings;
   const folder = here.look.folder;
-  const l = await lookingAt({ home, folder, platform: process.platform }, key);
-  const text = (mine.entries.length || mine.runs.length || mine.variables.length || mine.values.some((row) => row.value === undefined)) && l && await l.words(join(l.root, 'settings.json'));
-  const read = text && typeof text === 'object' ? settingsText(text.text).data : {};
-  const ownFields = new Map((l ? fields(l, read) : []).map((row) => [row.mark, row.value]));
-  const raw = (word: string) => {
-    if (!ownFields.has(word)) throw new Error('changed');
-    return ownFields.get(word);
+  // We never splice the source. Read it just as the look did (the last occurrence of a name wins).
+  const read = async () => {
+    const l = await lookingAt({ home, folder, platform: process.platform }, key);
+    const data = l && (await l.json(join(l.root, 'settings.json')))?.value;
+    return l && data ? fields(l, data) : [];
   };
+  const needed = mine.entries.length || mine.runs.length || mine.variables.length || mine.values.some((row) => row.value === undefined);
+  const ownFields = new Map((needed ? await read().catch(() => []) : []).map((row) => [row.mark, row.value]));
+  const raw = (word: string) => ownFields.get(word);
   const asked = (act: SettingDo, id: string) => of?.do === act && of.id === id;
   const offer = (act: SettingDo, id: string, is: string) => of ? asked(act, id) : is === 'different' || is === 'absent';
   const add = (item: Item, details: Partial<Detail>, more: Partial<Listed> = {}, file?: LookFile, name = item.id) => {
     const setting = { ...empty, ...details };
     const no = more.no ?? (ItemSchema.safeParse(item).success ? null : 'form');
     const group = of ? 'asked' : item.was === 'absent' && !setting.replaces ? 'added' : 'otherwise';
-    const ticked = no === null && !setting.private && !setting.wider && !more.lacks && (group === 'asked' || group === 'added');
+    const ticked = no === null && !setting.private && !setting.wider && !more.lacks && (!more.starts || item.do === 'run-put') && (group === 'asked' || group === 'added');
     const listed: Listed = { do: item.do, id: name, at: 0, group, ticked, no, setting, from: null, starts: null, runs: null, needs: [], versions: null, on: false, command: null, options: [], lacks: null, ...more };
     if (file?.key) {
       listed.ticked = false;
@@ -81,21 +71,24 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
     const variable = kind === 'variables';
     const put = variable ? 'variable-put' : 'setting-put';
     const remove = variable ? 'variable-remove' : 'setting-remove';
-    for (const { id, here: h, there: t, is } of beside.settings[kind]) {
+    for (const { id, here: h, there: t, is, inSettings } of beside.settings[kind]) {
       const was = theirs[kind].find((row) => row.key === id)?.mark ?? 'absent';
-      if (asked(remove, id) && was !== 'absent' && (variable || !GLOBAL_SETTINGS.has(id))) {
-        add({ do: remove, id, was }, { there: t, wider: !variable && (id.startsWith('sandbox.') || id.startsWith('permissions.')) }, { starts: runs(id, null) ? 'hooks or plugins' : null });
+      if (asked(remove, id) && was !== 'absent' && (variable || !GLOBAL_SETTINGS.has(id) || inSettings)) {
+        const effect = variable ? {} : settingEffect(id, undefined, t);
+        add({ do: remove, id, was }, { there: t, wider: !!effect.wider }, { starts: effect.starts ?? null });
       }
       if (!offer(put, id, is)) continue;
       const row = mine[kind].find((each) => each.key === id);
       if (!row) continue;
-      if (!variable && GLOBAL_SETTINGS.has(id) && h === null) {
+      const value = h ?? raw(row.mark);
+      if (value === undefined) {
         add({ do: put, id, was, json: 'null' }, {}, { no: 'form' });
         continue;
       }
-      const value = h ?? raw(row.mark);
-      add({ do: put, id, was, json: JSON.stringify(value), home }, { here: h, there: t, wider: !variable && opens(id, h), private: h === null },
-        { starts: !variable && runs(id, h) ? 'hooks or plugins' : null });
+      const effect = variable ? {} : settingEffect(id, h, t);
+      const source = !variable && GLOBAL_SETTINGS.has(id) ? { inSettings: !!inSettings } : {};
+      add({ do: put, id, was, json: JSON.stringify(value ?? null), home, ...source }, { here: h, there: t, wider: !!effect.wider, private: h === null },
+        { starts: effect.starts ?? null });
     }
   }
   // A folded page row holds one state of a list. Its sorted entries are the
@@ -110,37 +103,39 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
     for (const [i, row] of rows.entries()) {
       const name = id + ' ' + is + ' ' + i;
       if (is !== 'absent') {
-        if (asked('entry-remove', name)) add({ do: 'entry-remove', id, was: row.mark }, { there: row.entry, wider: !opens(id, null) }, {}, undefined, name);
+        if (asked('entry-remove', name)) add({ do: 'entry-remove', id, was: row.mark }, { there: row.entry, wider: !grants(id) }, {}, undefined, name);
       } else if (offer('entry-add', name, is)) {
         const value = raw(row.mark);
         const hidden = row.entry === null || row.entry.includes('…');
-        add({ do: 'entry-add', id, was: 'absent', json: JSON.stringify(value), home }, { here: row.entry, private: hidden, wider: opens(id, null) }, typeof value !== 'string' ? { no: 'form' } : {}, undefined, name);
+        add({ do: 'entry-add', id, was: 'absent', json: JSON.stringify(value ?? null), home }, { here: row.entry, private: hidden, wider: grants(id) }, typeof value !== 'string' ? { no: 'form' } : {}, undefined, name);
       }
     }
   }
   for (const [i, [h, t]] of runPairs(here.look, there.look).entries()) {
     const { id: name, is } = beside.settings.runs[i]!;
     const { key: id, on } = (h ?? t)!;
-    if (asked('run-remove', name) && t) add({ do: 'run-remove', id, on, was: t.mark }, { there: t.program, event: on }, {}, undefined, name);
+    if (asked('run-remove', name) && t) add({ do: 'run-remove', id, on, was: t.mark }, { there: t.program, event: on, wider: on !== null }, {}, undefined, name);
     if (!h || !offer('run-put', name, is)) continue;
     const value = raw(h.mark);
     const probe = there.look.scripts?.find(({ path }) => path === h.script);
     const other = probe?.file ?? (h.script === t?.script ? t.file : null);
     const file = h.file && h.file.mark !== other?.mark ? h.file : undefined;
-    const bad = h.why !== undefined || probe?.unread === true || (file && !scriptPath(file.path));
+    const bad = value === undefined || h.why !== undefined || probe?.unread === true || (file && !scriptPath(file.path));
     const script = file ? { path: file.path, size: file.size, was: other?.mark ?? 'absent', program: file.program === true } : undefined;
     const direct = h.byPath === true && h.script !== null && h.file?.program === true && firstWord(commandOf(value) ?? '')?.endsWith('/' + h.script) === true;
     const has = direct || (h.byPath !== true && h.program !== null && there.look.has[h.program] === true);
+    const replacesHook = on !== null && t !== null && h.mark !== t.mark;
     const missing = (h.script !== null && h.file === null && !other) || !has;
-    add({ do: 'run-put', id, on, was: t?.mark ?? 'absent', json: JSON.stringify(value), home, source: folder, ...(h.script && h.file && { uses: { path: h.script, was: h.file.mark } }), ...(script && { script, ...(script.size && { bundle: emptyBundle }) }) },
-      { here: h.program, there: t?.program ?? null, private: !plainRun(value, h.script), event: on, script: file?.path ?? null, replaces: !!(file && other) },
+    add({ do: 'run-put', id, on, was: t?.mark ?? 'absent', json: JSON.stringify(value ?? null), home, source: folder, ...(h.script && h.file && { uses: { path: h.script, was: h.file.mark } }), ...(script && { script, ...(script.size && { bundle: emptyBundle }) }) },
+      { here: h.program, there: t?.program ?? null, private: !plainRun(value, h.script), event: on, script: file?.path ?? null, replaces: !!(file && other), wider: replacesHook || !!(file && other), ...(replacesHook && { replacesHook: true }) },
       { starts: h.program ?? 'a program', lacks: missing ? h.program ?? 'its program' : null, ...(bad && { no: 'form' as const }) }, file, name);
   }
   for (const { id, is, here: h, there: t } of beside.maws.rows) {
     if (is !== 'different' || !offer('maws-set', id, is)) continue;
     const was = there.maws.rows.find((row) => row.key === id && row.compared)?.mark;
     const value = h ?? (id === 'pluginsOff' ? own?.settings.engine.launchProfile.plugins.off.slice().sort().join(' ') : id === 'agentModel' ? own?.settings.engine.subagentModel : undefined);
-    if (was && value != null) add({ do: 'maws-set', id, was, value }, { here: h, there: t, private: h === null, wider: opens(id, h) || (id.startsWith('tools.') && h === true) }, { starts: runs(id, h) ? 'hooks or plugins' : null });
+    const effect = mawsEffect(id, h, t);
+    if (was && value != null) add({ do: 'maws-set', id, was, value }, { here: h, there: t, private: h === null, wider: !!effect.wider }, { starts: effect.starts ?? null });
   }
   for (const row of beside.connectors.rows) {
     const { id, is } = row;

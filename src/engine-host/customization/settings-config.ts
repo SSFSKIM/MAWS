@@ -72,6 +72,7 @@ export async function configure(place: Place, env: Record<string, string>, item:
     if (!names.includes(field)) return unknown;
     const choice = id === 'switchModelsOnFlag' ? value ? 'Switch automatically' : 'Ask each time' : value;
     const result = await ask('/config ' + field + '=' + choice);
+    if (global) await check(); // A setting in settings.json now would win over the choice we just made.
     const row = stage === undefined ? await globalRow() : fields(l, await read(join(stage, 'settings.json'))).find((each) => each.key === id);
     if (row?.value === value || (row === undefined && implicit.get(id) === value && /^Set /m.test(result ?? ''))) return global ? { is: 'done' } : null;
     if (place.stopped()) return { is: 'stopped' };

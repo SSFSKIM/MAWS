@@ -78,11 +78,11 @@ export const ConnectorRowSchema = z.strictObject({
 });
 /** `value`: one that is plainly no secret. Without it the setting is told by its name alone. */
 const Plain = z.union([z.string().max(200), z.number(), z.boolean()]);
-export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), mark: Mark });
+export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), inSettings: z.literal(true).optional(), mark: Mark });
 /** One entry of a list setting, `…` in it for what isn't said, so it is no copy of it; null: it may hold a key, so that there is one is all that is said. */
 export const EntryRowSchema = z.strictObject({ key: Name, entry: z.string().max(200).nullable(), mark: Mark });
 /** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names, and `file` that one; null: it isn't there, or `why` it isn't known. */
-export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional(), mark: Mark });
+export const RunRowSchema = z.strictObject({ hook: Mark.optional(), key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional(), mark: Mark });
 
 export const LookSchema = z.strictObject({
   folder: z.string().max(4096), // Claude's folder on it, for its owner to open

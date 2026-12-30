@@ -50,13 +50,24 @@ export function absoluteRule(key: string, rule: string, home: string, target: st
 }
 export const entryHere = (l: Looking, key: string, value: string) => absoluteRule(key, value, l.home, '~') ?? l.tilde(value);
 
+/** Only a script below Claude's folder and the same conditions identify a hook across edits.
+ * The matcher can be private. It is not a path to rewrite. */
+export function hookIdentity(l: Looking, on: string, value: unknown): string | undefined {
+  const script = scriptOf(commandOf(value) ?? '', foldersOf(l));
+  if (!script || !object(value) || !object(value.when)) return undefined;
+  return l.mark(['hook', on, script.below], value.when);
+}
+
 /** Keep the original look's word for standard hook groups. Unknown group
  * fields and a handler's own matcher must remain distinct. */
 export function fieldMark(l: Looking, kind: Field['kind'], key: string, on: string | null, value: unknown) {
   if (kind === 'run') value = withScript(value, foldersOf(l), '~/.claude');
   const place = kind === 'run' ? [kind, key, on ?? ''] : [kind, key];
-  if (on !== null && object(value) && object(value.when) && object(value.handler) &&
-    Object.keys(value.when).every((name) => name === 'matcher') && !Object.hasOwn(value.handler, 'matcher')) return l.mark(place, l.tilde({ ...value.when, ...value.handler }));
+  if (on !== null && object(value) && object(value.when) && object(value.handler)) {
+    const handler = l.tilde(value.handler);
+    if (Object.keys(value.when).every((name) => name === 'matcher') && !Object.hasOwn(handler, 'matcher')) return l.mark(place, { ...value.when, ...handler });
+    return l.mark(place, { when: value.when, handler });
+  }
   return l.mark(place, kind === 'entry' && typeof value === 'string' ? entryHere(l, key, value) : l.tilde(value));
 }
 
@@ -75,7 +86,7 @@ export function fields(l: Looking, own: Record<string, unknown>, global: Record<
     } else add(RUN_SETTINGS.has(key) ? 'run' : 'setting', key, value, path);
   };
   for (const [key, value] of Object.entries(own)) take(key, value, [key]);
-  for (const key of GLOBAL_SETTINGS) if (Object.hasOwn(global, key)) add('setting', key, global[key], [key]);
+  for (const key of GLOBAL_SETTINGS) if (!Object.hasOwn(own, key) && Object.hasOwn(global, key)) add('setting', key, global[key], [key]);
   if (object(own.env)) for (const [key, value] of Object.entries(own.env)) add('variable', key, value, ['env', key]);
   if (object(own.hooks)) for (const [on, groups] of Object.entries(own.hooks)) {
     if (!Array.isArray(groups) || !on || on.length > 256) continue;

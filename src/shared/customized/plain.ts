@@ -150,7 +150,7 @@ export const PLAIN_SETTINGS: ReadonlyMap<string, SettingForm> = new Map([
     autoConnectIde autoInstallIdeExtension claudeInChromeDefaultEnabled copyFullResponse copyOnSelect defaultToAgentsView externalEditorContext leftArrowOpensAgents
     permissionExplainerEnabled prStatusFooterEnabled showNotificationPreviews`),
 ]);
-/** Of those, the ones Claude Code keeps in its own file (`.claude.json`) and not in `settings.json`. */
+/** Of those, the ones Claude Code keeps in `.claude.json` unless overridden in `settings.json`. */
 export const GLOBAL_SETTINGS: ReadonlySet<string> = new Set(`autoConnectIde autoInstallIdeExtension claudeInChromeDefaultEnabled copyFullResponse copyOnSelect defaultToAgentsView
   diffTool externalEditorContext leftArrowOpensAgents permissionExplainerEnabled prStatusFooterEnabled respectGitignore workflowSizeGuideline showNotificationPreviews teammateDefaultModel`.trim().split(/\s+/));
 /** Settings read by their parts, each part a setting of its own. */

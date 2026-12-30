@@ -333,3 +333,43 @@ it.each([true, false])('rolls back a failed keep only if the published file is s
   if (edited) expect(await kept()).toEqual([old]);
   expect(await contents()).toBe(edited ? theirs : old);
 });
+
+it.each([
+  ['respectGitignore', true, false],
+  ['workflowSizeGuideline', 'small', 'large'],
+] as const)('edits and removes %s where settings.json overrides the global choice', async (id, value, next) => {
+  const global = join(home, '.claude.json');
+  const before = JSON.stringify({ [id]: next });
+  await writeFile(global, before);
+  await writeFile(file, JSON.stringify({ [id]: value, keep: 1 }));
+  const rows = (await look()).values.filter((row) => row.key === id);
+  expect(rows).toMatchObject([{ value }]);
+  expect(await act({ do: 'setting-put', id, json: JSON.stringify(next), was: rows[0]!.mark })).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ [id]: next, keep: 1 });
+  const was = (await look()).values.find((row) => row.key === id)!.mark;
+  expect(await act({ do: 'setting-remove', id, was })).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ keep: 1 });
+  expect(await readFile(global, 'utf8')).toBe(before);
+});
+
+it('does not write the global file after a setting appeared in settings.json while waiting', async () => {
+  const config: NonNullable<SettingsDeps['config']> = async (line, _cwd, before) => {
+    if (line === '/config') return '  gitignore=true|false';
+    await writeFile(file, '{"respectGitignore":true}');
+    await before();
+    throw new Error('must not start');
+  };
+  expect(await act({ do: 'setting-put', id: 'respectGitignore', was: 'absent', json: 'false' }, { config })).toEqual({ is: 'changed' });
+});
+
+it('refuses a hook replacement if the marked handler does not run the same script under the same matcher', async () => {
+  const before = '{"hooks":{"PreToolUse":[{"matcher":"Edit", "hooks":[{"command":"sh ~/.claude/guard.sh"},{"command":"audit"}]}]}}';
+  await writeFile(file, before);
+  const was = (await look()).runs[0]!.mark;
+  const putHook = (matcher: string, command: string) => act({ do: 'run-put', id: 'hooks', on: 'PreToolUse', was, json: JSON.stringify({ when: { matcher }, handler: { command } }) });
+  expect(await putHook('Bash', 'sh ~/.claude/guard.sh')).toMatchObject({ is: 'changed' });
+  expect(await putHook('Edit', 'sh ~/other.sh')).toMatchObject({ is: 'changed' });
+  expect(await contents()).toBe(before);
+  expect(await putHook('Edit', 'sh ~/.claude/guard.sh --strict')).toMatchObject({ is: 'done' });
+  expect(await contents()).toBe(before.replace('guard.sh', 'guard.sh --strict'));
+});

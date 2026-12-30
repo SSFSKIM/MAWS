@@ -19,8 +19,8 @@ import { TextIdSchema } from '@shared/customized/act-files';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
-import { firstWord, holdsKeyForm, hostOf, isKeyFile, namesPath, NOT_THE_PERSONS, plainAddress, plainEntry, plainSetting, plainText, plainWords, programOf, scriptOf } from '@shared/customized/plain';
-import { commandOf, entryHere, fields, foldersOf } from './settings';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, namesPath, NOT_THE_PERSONS, plainAddress, plainEntry, plainSetting, plainText, plainWords, programOf, scriptOf } from '@shared/customized/plain';
+import { commandOf, entryHere, fields, foldersOf, hookIdentity } from './settings';
 import type { HostOn } from '@shared/host/runtime';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plugins';
@@ -292,7 +292,7 @@ async function settings(l: Looking, pending: ReadonlySet<string>, own: Record<st
     if (kind === 'variable') variables.push({ key, mark });
     else if (kind === 'setting') {
       const plain = plainSetting(key, value);
-      values.push({ key, ...(plain !== undefined && { value: plain }), mark });
+      values.push({ key, ...(GLOBAL_SETTINGS.has(key) && Object.hasOwn(own, key) && { inSettings: true as const }), ...(plain !== undefined && { value: plain }), mark });
     } else if (kind === 'entry') {
       if (!seen.has(mark)) entries.push({ key, entry: typeof value === 'string' ? plainEntry(key, entryHere(l, key, value)) : null, mark });
       seen.add(mark);
@@ -302,7 +302,8 @@ async function settings(l: Looking, pending: ReadonlySet<string>, own: Record<st
       const script = command === null ? null : scriptOf(command, foldersOf(l));
       const at = script === null ? null : await l.settled(script.path.replace(/^~/, l.home), pending);
       const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script.below, ['script']);
-      runs.push({
+      const hook = on === null ? undefined : hookIdentity(l, on, value);
+      runs.push({ ...(hook && { hook }),
         key, on, program, ...(program !== null && namesPath(command!) && { byPath: true as const }), found: program === null ? null : await l.has(firstWord(command!)!),
         script: script?.below ?? null, file: typeof file === 'string' ? null : file, ...(typeof at === 'string' ? { why: at } : typeof file === 'string' && { why: file }), mark,
       });

@@ -494,6 +494,96 @@ describe('skills and instructions', () => {
   };
   afterEach(() => vi.useFakeTimers());
 
+  const settingsApp = async () => {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced');
+    const [here, there] = [await looked('here'), await looked('there')];
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    return app;
+  };
+
+  it('reads repeated names here like Claude Code, and isolates a later unreadable value from the rest of the list', async () => {
+    file('here', 'settings.json', '{"model":"first","model":"last","env":{"A":"PLANTED"}}');
+    file('here', 'CLAUDE.md', 'keep');
+    const app = await settingsApp();
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'model', setting: expect.objectContaining({ here: 'last' }) }),
+      expect.objectContaining({ id: 'A', no: null, ticked: false }),
+      expect.objectContaining({ id: 'CLAUDE.md' }),
+    ]));
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    file('here', 'settings.json', '{');
+    const changed = await app.list();
+    if (changed.is !== 'list') throw new Error(changed.why);
+    expect(changed.things.find(({ id }) => id === 'CLAUDE.md')).toMatchObject({ no: null });
+    expect(changed.things.find(({ id }) => id === 'A')).toMatchObject({ no: 'form', ticked: false });
+  });
+
+  it('offers removal only for the effective setting in settings.json', async () => {
+    file('there', 'settings.json', '{"respectGitignore":true}');
+    file('there', '../.claude.json', '{"respectGitignore":false,"workflowSizeGuideline":"small"}');
+    const app = await settingsApp();
+    expect(await app.list({ do: 'setting-remove', id: 'respectGitignore' })).toMatchObject({ is: 'list', things: [{ setting: { there: true } }] });
+    expect((await app.list({ do: 'setting-remove', id: 'workflowSizeGuideline' })).is).toBe('none');
+  });
+
+  it('pairs hooks only by their script and matcher, and sends additions for the others', async () => {
+    for (const side of ['here', 'there'] as const) {
+      const here = side === 'here';
+      const command = (line: string) => ({ type: 'command', command: line });
+      file(side, 'settings.json', JSON.stringify({ hooks: { PreToolUse: [
+        { matcher: 'Edit', hooks: [command('python3 ~/bin/' + (here ? 'log' : 'guard') + '.py')] },
+        { hooks: [{ type: 'http', url: 'https://' + side + '.example' }] },
+        { matcher: here ? 'Bash' : 'Edit', hooks: [command('sh ~/.claude/a.sh')] },
+        { matcher: 'PLANTED-shared', hooks: [command('sh ~/.claude/guard.sh ' + side)] },
+      ] } }));
+      file(side, 'guard.sh', 'same');
+      file(side, 'a.sh', 'same');
+    }
+    const app = await settingsApp();
+    const held = app.held!;
+    const rows = held.beside.settings.runs;
+    expect(rows.map(({ is }) => is)).toEqual(['absent', 'absent', 'absent', 'different', 'extra', 'extra', 'extra']);
+    expect(JSON.stringify(held.there)).not.toContain('PLANTED');
+    const only = await app.list({ do: 'run-put', id: rows[3]!.id });
+    expect(only).toMatchObject({ is: 'list', things: [{ ticked: false, setting: { replacesHook: true } }] });
+    expect(JSON.stringify(only)).not.toContain('PLANTED');
+    const all = await app.list();
+    if (all.is !== 'list') throw new Error(all.why);
+    await app.setups.change(MINI, all.question, all.things.map(({ at }) => at));
+    expect(app.machine.asked[0]?.items.map(({ was }) => was)).toEqual(['absent', 'absent', 'absent', held.there.look.settings.runs[3]!.mark]);
+  });
+
+  it('requires a tick for losing guards, taking messages, loading code and unknown settings, also on a single row', async () => {
+    file('here', 'settings.json', JSON.stringify({
+      disableAllHooks: true, crossSessionInbound: 'accept', syncClaudeAiPlugins: true,
+      unknownChoice: 'PLANTED', disableSkillShellExecution: false, askUserQuestionTimeout: '5m',
+      worktree: { bgIsolation: 'none' }, enableAllProjectMcpServers: true,
+    }));
+    file('there', 'settings.json', JSON.stringify({
+      crossSessionInbound: 'hold', syncClaudeAiPlugins: false, disableWorkflows: true,
+      permissions: { deny: ['Read'] }, hooks: { PreToolUse: [{ hooks: [{ command: 'guard' }] }] },
+    }));
+    const app = await settingsApp();
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things).toHaveLength(8);
+    expect(answer.things.filter(({ ticked }) => ticked)).toEqual([]);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    for (const id of ['disableAllHooks', 'crossSessionInbound', 'unknownChoice', 'askUserQuestionTimeout', 'worktree.bgIsolation', 'enableAllProjectMcpServers']) {
+      expect(await app.list({ do: 'setting-put', id }), id).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
+    }
+    for (const id of ['syncClaudeAiPlugins', 'disableSkillShellExecution']) {
+      expect(await app.list({ do: 'setting-put', id }), id).toMatchObject({ things: [{ ticked: false, starts: expect.any(String) }] });
+    }
+    expect(await app.list({ do: 'setting-remove', id: 'disableWorkflows' })).toMatchObject({ things: [{ ticked: false, starts: expect.any(String) }] });
+    for (const thing of [{ do: 'run-remove', id: 'hooks 0' }, { do: 'entry-remove', id: 'permissions.deny extra 0' }, { do: 'setting-remove', id: 'crossSessionInbound' }] as const) {
+      expect(await app.list(thing)).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
+    }
+  });
+
   it('lists settings by entry, never ticking a grant or exposing a value, and only where offered', async () => {
     file('here', 'settings.json', JSON.stringify({
       permissions: { allow: ['Bash(git *)', 'Read'], ask: ['Write'], deny: ['Edit'], defaultMode: 'auto', additionalDirectories: ['/other'] },
@@ -529,15 +619,18 @@ describe('skills and instructions', () => {
     const own = { settings: machineSettingsDefaults(), version: 1 };
     own.settings.engine.mcpServers.push({ name: 'places', type: 'http', url: 'https://map.example/mcp' }, { name: 'private', type: 'http', url: 'https://secret.example/?key=PLANTED' });
     const other = machineSettingsDefaults();
+    own.settings.engine.launchProfile.hooks = 'none';
+    other.engine.launchProfile.hooks = 'user';
     other.engine.binaryPath = '/private/bin/claude';
     other.engine.memoryBudgetMiB = 9999;
     other.sessions.archiveInactiveDays = own.settings.sessions.archiveInactiveDays === 7 ? 14 : 7;
     here.maws = mawsOf(own, marksUnder(KEY));
     there.maws = mawsOf({ settings: other, version: 1 }, marksUnder(KEY));
     app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, own, beside: beside(here, there) };
+    expect(await app.list({ do: 'maws-set', id: 'hooks' })).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
     const answer = await app.list();
     if (answer.is !== 'list') throw new Error(answer.why);
-    expect(answer.things.map(({ id }) => id).sort()).toEqual(['archiveDays', 'places', 'private']);
+    expect(answer.things.map(({ id }) => id).sort()).toEqual(['archiveDays', 'hooks', 'places', 'private']);
     expect(JSON.stringify(answer)).not.toContain('PLANTED');
     const which = (id: string) => answer.things.find((each) => each.id === id)!.at;
     expect(await app.setups.change(MINI, answer.question, [which('private')])).toMatchObject({ is: 'refused' });

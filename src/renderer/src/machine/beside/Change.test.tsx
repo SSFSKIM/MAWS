@@ -259,3 +259,26 @@ it('looks once more at a machine whose change ended after the look that is shown
   while (fake.pending('customization.changing') > 0) await answers('customization.changing', over(NOW + 1_000));
   expect(fake.invoked('customization.beside'), 'once of each').toHaveLength(looks);
 });
+
+it('names a hook replacement even when the script itself stays, and offers removal of settings.json overrides only', () => {
+  const setting = { here: 'sh', there: 'sh', event: 'PreToolUse', private: false, wider: true, script: null, replaces: false, replacesHook: true as const };
+  const { words } = lineOf(line({ id: 'hooks 0', do: 'run-put', setting }), 'studio');
+  expect(words).toMatch(/replace.*hook/i);
+  const { here, there } = twoSetups(NOW);
+  const view = beside(here, there);
+  view.settings.values = [
+    { id: 'respectGitignore', is: 'extra', here: null, there: true, inSettings: true },
+    { id: 'workflowSizeGuideline', is: 'extra', here: null, there: 'small' },
+  ];
+  const acts = actsOf(view, { connectors: false, settings: true, files: null });
+  expect(acts.get('setting value respectGitignore')).toMatchObject([{ thing: { do: 'setting-remove' } }]);
+  expect(acts.has('setting value workflowSizeGuideline')).toBe(false);
+});
+
+it('explains what is no longer checked when hooks are disabled or messages are accepted', () => {
+  const words = (id: string, here: boolean | string, what: 'maws-set' | 'setting-put' = 'setting-put') =>
+    lineOf(line({ id, do: what, setting: { here, there: null, event: null, private: false, wider: true, script: null, replaces: false } }), 'studio').words;
+  expect(words('disableAllHooks', true)).toMatch(/hooks.*(block|stop|ask)/i);
+  expect(words('hooks', false, 'maws-set')).toMatch(/hooks.*(block|stop|ask)/i);
+  expect(words('crossSessionInbound', 'accept')).toMatch(/messages from .*sessions/i);
+});
