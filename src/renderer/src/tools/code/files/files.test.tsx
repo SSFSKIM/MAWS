@@ -1180,6 +1180,31 @@ describe('a file beside the chat as an editor', () => {
     resetRemoteDrafts();
   });
 
+  it('a removed machine’s chat with unsent words, not the one shown, comes into the space shown: a tab where it stood, or one more', async () => {
+    const drop = () => {
+      act(() => [A, B].forEach((id) => rememberRemoteDraft(id, docOf([paragraph({ type: 'text', text: 'and the tests' })]))));
+      act(() => layoutDepartures.tell(new Map([[TEST_MACHINE as string, { is: 'removed', name: 'studio' }]]), { version: 4, hash: 'h', certified: {} }));
+      return heldTabs(useLayout.getState()).map(({ space, tab }) => [space, tab.id]);
+    };
+    const shown = (id: AppSessionId) => {
+      act(() => useLayout.getState().goTo(A));
+      act(() => useLayout.getState().goTo(id));
+      act(() => useLayout.getState().openSession(B, { here: true }));
+    };
+    const other = addressOf(OTHER_MACHINE, 'other' as AppSessionId);
+    shown(other);
+    expect(drop()).toEqual([[other, `session:${other}`], [other, `session:${B}`], [other, `session:${A}`]]);
+    expect([useLayout.getState().shown, useLayout.getState().main.panes[0].activeTabId]).toEqual([other, `session:${B}`]);
+
+    // the one shown goes too, and has no words
+    shown(at('app-c'));
+    const tabs = drop();
+    const now = useLayout.getState().shown;
+    expect(tabs).toEqual(expect.arrayContaining([[now ?? HOME, `session:${A}`], [now ?? HOME, `session:${B}`]]));
+    expect(tabs.flat().join(' ')).not.toContain('app-c');
+    resetRemoteDrafts();
+  });
+
   it('a session that goes while its file saves leaves the file to the home space; the save lands there', async () => {
     render(<TestHost />);
     await openBeside(APP, { keep: true });

@@ -99,6 +99,7 @@ export function forgetRemembered(appSessionId: AppSessionId, version: string): b
 }
 export const resetRemoteDrafts = (): void => {
   remoteDrafts.clear();
+  writtenIn.clear();
   resetRemoteDraftSaves();
 }; // for suites
 // P5 O7 M4: a session spawned on another machine from a New chat tab takes that tab's document as its draft, whole (its
@@ -142,6 +143,17 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
       return true; // taken in hand: the session's saves go one after another, and stand apart from another device's
     },
   };
+}
+
+/**
+ * RW11 H3: what was written in a session's box as it closed, as text, sent or saved by nobody: its machine may have the draft,
+ * and the machine may be gone before the box is back. For this run.
+ */
+const writtenIn = new Map<AppSessionId, string>();
+export const writtenHere = (appSessionId: AppSessionId): string | null => writtenIn.get(appSessionId) ?? null;
+export function leaveWritten(appSessionId: AppSessionId, text: string | null): void {
+  if (text === null || text.trim() === '') writtenIn.delete(appSessionId);
+  else writtenIn.set(appSessionId, text);
 }
 
 // Close guards read the editor before persistence catches up. Until it loads or changes, use the stored draft.

@@ -117,25 +117,25 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - **[binding]** Each store has its own mark (the last state it was told of, by version and hash) and moves it in the same write as the clearing it belongs to. So a store that couldn't answer is told again and no other is, and nothing made since is cleared twice. After a recovery that rewound the chain, the walk begins at the last state both lines share.
 - A missing mark (the first run of this build, a lost file) begins at the head held then and tells nothing.
 - A certified machine isn't in the chain's `machines`, so the mark also carries those as last seen, with their delegations. One leaves when no certificate and no delegation the head lists stands for it any more, and then counts as removed.
-- A mark moves only when there is something to clear, or other certified machines to remember: walking the same quiet states again tells nothing. Where an older build reads the store's file strictly, the mark is kept in a place it passes over, so a version put back loses nothing.
+- A mark moves only when there is something to clear, or other certified machines to remember: walking the same quiet states again tells nothing. Where an older build reads the store's file strictly, the mark is kept in a place it passes over, so a version put back reads the file as ever. Half of the stores lose their mark at that version's next write; a removal while it ran is then not told to them after the update (a missing mark). That is accepted.
 - What a window holds (the layout, the terminal ends) asks the same walk through main (`machines.departures`), each with its own mark.
 - Signed out, or a certificate that lapsed, is not a removal, and nothing is told.
 
 I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer joins this list, from whichever of H1 and H3 lands second: with `machines.departures.add` in main, or `followDepartures` in a window.
 
-Four rows came out of the building otherwise than first approved, and were approved so on 30 December: the SSH link, New chat's place, the sidebar removals owed and the sent-words records.
+Rows that came out of the building otherwise than first approved, and were approved so on 30 December: the SSH link, New chat's place, the sidebar removals owed, the sent-words records, and that a chat whose unsent words are only here stays to show them.
 
 | Store | Re-enrolled | Removed |
 |---|---|---|
 | kept conversations, waiting words | go (the sealed store, as today), with a word where a waiting message of the person's goes | the same |
-| unsaved edits, drafts held here | stay as text here | stay as text here |
+| unsaved edits, drafts held here | stay as text here | stay as text here; so do, for this run, the words of a chat's box that was open in it, though the machine had saved them |
 | remembered questions | go | go |
-| layout and browser tabs, folder rows | stay | go, said once. A session whose unsent words are only here keeps its chat, which shows them |
+| layout and browser tabs, folder rows | stay | go, said once. A chat with unsent words of the person's here stays and shows them: where it was shown, else as a tab of the space shown |
 | page storage | goes (as F5 built it) | goes |
 | SSH link | stays; its next use compares the key there with the listed one | goes, judged by the head at each reading, with no mark: one that outlived a removal nobody saw is checked at its next use like a re-enrolled machine's |
 | New chat's place | stays, must be opened again (X7) | stays, named as no longer one of the person's machines, with Discard; added again, it must be opened again. Cleared, the chat would be one of this Mac without a word |
 | terminal ends owed, sidebar removals owed | go; the person is told which folder was not removed | go |
-| sent-words records | stay: the machine's ledger still says what became of a message, and a waiting one's line says why it wasn't sent | go; how many messages were not sent is said |
+| sent-words records | stay: the machine's ledger still says what became of a message, and a waiting one's line says why it wasn't sent | go; how many waiting messages were not sent is said. One that didn't go, or that nobody can say arrived, stays with its words in its chat for this run |
 | grants this Mac gave, and the one this member has there | stay | go: never offered again |
 
 Words a person typed are theirs, not the old enrollment's. Unsaved edits and drafts are never sent or saved by themselves; a save or a send to the machine's new enrollment is checked as after any reopening (X7), and they end as they do today.

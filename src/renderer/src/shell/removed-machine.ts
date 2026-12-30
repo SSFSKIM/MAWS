@@ -18,7 +18,7 @@ export const layoutDepartures: WindowStore = {
   tell(told, mark) {
     const lost = useLayout.getState().tellDepartures(told, mark, (space, tab) => {
       const session = sessionOfSpace(space);
-      if (tab === null) return session !== null && wordsLeftHere(session) !== null;
+      if (tab === null) return session !== null && wordsLeftHere(session).length > 0;
       if (tab.kind === 'artifact') return artifactUnsaved({ surface: 'main', space, tabId: tab.id });
       const entry = tab.kind === 'file' ? useViewer.getState().entries.get(documentOf(session, tab.id)) : undefined;
       return entry !== undefined && (entry.dirty || entry.theirs !== null || entry.saving);

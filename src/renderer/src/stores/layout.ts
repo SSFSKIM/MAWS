@@ -550,19 +550,29 @@ export function createLayoutStore() {
           const machine = ref as MachineRef;
           const before = space.heldTabs(get()).length;
           const moved = new Set<string>();
-          // one session after another: what is unsaved in two of them is handed from the first to the second
-          for (const id of space.sessionsOn(get(), machine)) {
-            const [stays, shown] = [holds(id, null), get().shown === id];
+          // one session after another: what is unsaved in two of them is handed from the first to the second. Those with words
+          // of the person's last, the one shown before the others, which come into its space: nothing else lists them any more
+          const ids = space.sessionsOn(get(), machine);
+          const held = new Set(ids.filter((id) => holds(id, null)));
+          const left = new Set([...ids.filter((id) => !held.has(id)), ...held]);
+          while (left.size > 0) {
+            const [next] = left;
+            const now = get().shown;
+            const id = held.has(next!) && now !== null && left.has(now) ? now : next!;
+            left.delete(id);
+            const [stays, shown] = [held.has(id), now === id];
             act((s) => {
+              const at = space.shownKey(s);
+              const [place, front] = [space.placeOfTab(s, at, space.chatId(id)), [...space.mainInView(s), ...space.sideInView(s)].some((tab) => tab.id === space.chatId(id))];
               const without = space.withoutSession(s, id, (tab) => {
                 const kept = outliving(tab, id);
                 if (kept !== null) moved.add(kept.id);
                 return kept;
               }, archived);
-              return !stays ? without : shown ? space.visit(without, id) : space.withSpace(without, id); // its chat alone
+              return !stays ? without : shown ? space.visit(without, id) : space.placed(without, at, model.toRef({ kind: 'session', appSessionId: id }), { place: place ?? 'main' }, front); // its chat alone
             });
           }
-          act((s) => space.withoutMachine(s, machine, (at, tab) => (at === space.HOME && moved.has(tab.id)) || (tab.kind === 'session' && tab.appSessionId === at) || holds(at, tab)));
+          act((s) => space.withoutMachine(s, machine, (at, tab) => (at === space.HOME && moved.has(tab.id)) || (tab.kind === 'session' && held.has(tab.appSessionId)) || holds(at, tab)));
           if (space.heldTabs(get()).length < before) lost.push(machine);
         }
         set({ departed: mark }); // in the same step as what went, so in the same write (./layout-persist.ts)

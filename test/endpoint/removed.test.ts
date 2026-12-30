@@ -69,6 +69,16 @@ describe('a state that lists the machine no more', () => {
     expect(parts(f).state.removed).toBeNull(); // the head lists it: not a removed machine, one whose key is another's now
   });
 
+  it('read under an enrollment made since: the grants end, and that one waits to be listed as any does', async () => {
+    const f = await startEndpoint(org, started);
+    await grant(f, org.B);
+    const { state } = parts(f);
+    const jwk = await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])).privateKey);
+    state.setMachineKey({ ...state.machineKey!, jwk: { ...state.machineKey!.jwk, x: jwk.x!, y: jwk.y!, d: jwk.d! } }); // as an app without attempts enrolls it again
+    await adopt(f, [await successor(f.chain.at(-1)!, [org.a1], removes(f.ref))]);
+    expect([state.ledger!.grants, state.removed]).toEqual([{}, null]);
+  });
+
   it('is said to the hub once it is on the disk, and again after the next read where the hub didn’t hear it', async () => {
     const f = await startEndpoint(org, started);
     const without = await successor(f.chain.at(-1)!, [org.a1], removes(f.ref));

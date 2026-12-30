@@ -979,6 +979,7 @@ export class Registry extends DurableObject<Env> {
   /** The removed machine has it on disk: its credential goes. */
   async departed(caller: DepartedCaller): Promise<Result<Departed>> {
     await this.sweepDepartures();
+    if (this.departures.leaving(caller.enrollment)) return fail(409, 'busy', 'its row has not gone yet; say it again'); // or its token would outlive the word
     for (const token of this.departures.told({ enrollment: caller.enrollment })) this.orphan(token);
     await this.sweepOrphans();
     await this.scheduleAlarm();

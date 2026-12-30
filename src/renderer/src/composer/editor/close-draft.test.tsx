@@ -14,6 +14,7 @@ import { applyStart, startOf, useStarts } from '../../stores/starts';
 import { ID, intent, putIntent, resetSetupStore } from '../../test-support/setup-intents';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { docOf, paragraph, textNode } from './doc';
+import { writtenHere } from './drafts';
 import { Editor, type EditorHandle } from './Editor';
 
 const APP = at(ID); // P5 O6 M2: the page's id of setup-intents' `ID`
@@ -35,6 +36,22 @@ it('confirms closing text typed before the draft writer debounce has saved', asy
   closeDialog();
   expect(await closing).toBe('kept');
   expect(fake.invoked('session.intent.discard')).toEqual([]);
+});
+
+// RW11 H3: its machine may have the draft, and be removed while no box shows it
+it('leaves what was written in it, as text, until it is open again or was cleared', async () => {
+  const fake = fakeClient({ 'session.history.list': () => ({ entries: [] }) });
+  window.maws = fake.client as unknown as PreloadBridge;
+  const handle = createRef<EditorHandle>();
+  const box = () => render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} client={fake.client} drafts={{ load: async () => null, save: vi.fn(async () => true) }} handle={handle} />);
+  const first = box();
+  await act(async () => handle.current!.insertText('saved there'));
+  expect(writtenHere(APP)).toBeNull();
+  first.unmount();
+  expect(writtenHere(APP)).toBe('saved there');
+  const second = box();
+  expect(writtenHere(APP)).toBeNull();
+  second.unmount();
 });
 
 it('confirms closing a persisted attachment-only draft', async () => {

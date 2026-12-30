@@ -211,7 +211,6 @@ describe('a session tab of another machine through an outage', () => {
     only('Studio is no longer one of your machines');
     // RW11 H3: what the person wrote here and didn't send is said under it, and no other time
     const wrote = () => document.querySelector('[data-left-words]')?.textContent ?? null;
-    expect(wrote()).toBeNull();
     act(() => rememberRemoteDraft(TERMINAL, docOf([paragraph({ type: 'text', text: 'and run' }), paragraph({ type: 'text', text: 'the tests' })])));
     act(() => useIntents.setState((s) => ({ intents: new Map(s.intents) })));
     expect(wrote()).toBe('and run\nthe tests');
@@ -219,6 +218,8 @@ describe('a session tab of another machine through an outage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(writeText.mock.calls).toEqual([['and run\nthe tests']]);
     expect(statusLine()?.textContent).toBe('Studio is no longer one of your machines');
+    act(() => useIntents.setState({ intents: new Map([['i', { ...useIntents.getInitialState().intents.get('i')!, id: 'i', kind: 'message', to: TERMINAL, machine: 'Studio', stands: 'unknown', why: null, text: 'stop it', hidden: false }]]) }));
+    expect([...document.querySelectorAll('[data-left-words]')].map((left) => [left.parentElement!.getAttribute('aria-label'), left.textContent])).toEqual([['Studio can’t say whether this arrived', 'stop it'], ['You wrote this and didn’t send it', 'and run\nthe tests']]);
     act(() => useHubAccess.setState({ standing: 'signed-out' }));
     expect(wrote()).toBeNull();
     only('This Mac is signed out. Sign in to open this session');

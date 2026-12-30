@@ -59,6 +59,10 @@ export class Departures {
     for (const { enrollment } of due) this.sql.exec('UPDATE departures SET due = ? WHERE enrollment = ?', now + RETRY_MS, enrollment);
     return due;
   }
+  /** Whether its row is still to go. */
+  leaving(enrollment: string): boolean {
+    return this.sql.exec('SELECT 1 FROM departures WHERE enrollment = ? AND due IS NOT NULL', enrollment).toArray().length > 0;
+  }
   /** Its row went: whether its token stays, for the machine to learn of it. */
   gone(enrollment: string): boolean {
     return this.sql.exec('UPDATE departures SET due = NULL WHERE enrollment = ?', enrollment).rowsWritten > 0;

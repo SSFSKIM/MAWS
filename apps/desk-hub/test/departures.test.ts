@@ -98,6 +98,7 @@ it('a revocation whose object did not answer is tried again until it is done, an
   await removed(m);
   expect(await refusal(await machineFetch(hub.url, m.credentials, '/machine/enrollment'))).toBe('403 not-enrolled');
   expect(await row('stubborn')).toBeDefined();
+  expect(await refusal(await said(m)), 'heard only once its row can go').toBe('409 busy');
   await hub.backdate({ departure: { ref: m.ref, due: 0 } });
   await hub.registrySweep();
   expect(await row('stubborn')).toBeUndefined();

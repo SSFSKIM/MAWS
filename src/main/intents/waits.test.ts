@@ -1067,6 +1067,31 @@ describe('X is no longer the machine it was', () => {
     expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'only here' });
   });
 
+  it('removed: a message nobody can say arrived, and one whose waiting the person ended, stay with their words for this run, off the disk', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    machine.loses = 'going';
+    app.back();
+    await pass(1_000);
+    app.down();
+    machine.loses = 'nothing';
+    machine.ledger = 'L2';
+    app.back();
+    await pass(5 * 60_000);
+    app.down();
+    const second = app.press('no more');
+    await pass();
+    await app.wait(second, 'no more');
+    await pass();
+    expect(await app.cancel(second)).toBe(true);
+    expect(await app.book.departed(new Map([[MINI as string, { is: 'removed', name: 'mini' }]]), mark)).toEqual(new Map());
+    await pass();
+    expect([app.said.get(id), app.said.get(second)]).toMatchObject([{ stands: 'unknown', text: 'hello' }, { stands: 'not-sent', text: 'no more' }]);
+    expect(app.book.lost().messages).toBe(2); // so a quit asks first
+    expect(disk.words).toEqual([]);
+    app.quit();
+    expect(reopen(true).said.size).toBe(0);
+  });
+
   it('enrolled again: the words are off the disk, the line says so, and it goes to nobody', async () => {
     const { app, machine, disk, id } = await waiting();
     app.session.set(signedInAs('m1', 'pub-2'));

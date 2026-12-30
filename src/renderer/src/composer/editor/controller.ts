@@ -29,7 +29,7 @@ import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attac
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
 import { clearLineDraft } from './line-draft'; // RW6
-import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
+import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, leaveWritten, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { awaitStored, boxTook, forgetReaders, forgetWords, holdsWordsHere, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
@@ -684,6 +684,7 @@ export class EditorController {
     const { appSessionId } = this.inputs;
     const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.aside?.flight.doc ?? this.editor?.getJSON()) : undefined);
     boxes.set(appSessionId, this);
+    leaveWritten(appSessionId, null);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
     this.returning.push(...takeReturned(appSessionId));
@@ -719,7 +720,11 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
-      if (boxes.get(appSessionId) === this) boxes.delete(appSessionId);
+      if (boxes.get(appSessionId) === this) {
+        boxes.delete(appSessionId);
+        const left = this.search?.draft ?? this.nav.draft ?? this.editor?.getJSON();
+        leaveWritten(appSessionId, submissions.has(appSessionId) || this.aside !== null || !left ? null : plainTextOf(left)); // one on its way is its line's to say
+      }
       this.returning.splice(0).forEach((returned) => leaveReturned(appSessionId, this.drafts, returned));
       stopWaiting(appSessionId, this.waiting);
       if (this.takenIn) return this.writer.flush();

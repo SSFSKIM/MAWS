@@ -7,32 +7,38 @@ import { useWordsLeftHere } from '../lane-b/left-words';
 import { LinkMiddleWords } from '../lane-b/link-status';
 import { SECONDARY } from '../sessions/ui';
 
-export const NOT_SENT_HERE = 'You wrote this and didn’t send it';
-
 export function GonePane({ appSessionId, words }: { appSessionId: AppSessionId; words: string }) {
   const left = useMachineLeft(appSessionId);
   const wrote = useWordsLeftHere(left ? appSessionId : null);
-  const [copied, setCopied] = useState<string | null>(null);
-  const copy = () =>
-    void navigator.clipboard.writeText(wrote ?? '').then(
-      () => setCopied(wrote),
-      (error: unknown) => console.error('[session] the unsent words were not copied', error),
-    );
-  if (wrote === null) return <LinkMiddleWords phase="removed" words={words} />;
+  if (wrote.length === 0) return <LinkMiddleWords phase="removed" words={words} />;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="min-h-24 flex-1">
         <LinkMiddleWords phase="removed" words={words} />
       </div>
-      <section aria-label={NOT_SENT_HERE} className="thread-column flex flex-col gap-1 p-6 text-ui">
-        <div className="flex items-center justify-between gap-3">
-          <p className="m-0 text-ui-sm text-fg-muted">{NOT_SENT_HERE}</p>
-          <button type="button" className={SECONDARY} onClick={copy}>
-            {copied === wrote ? 'Copied' : 'Copy'}
-          </button>
-        </div>
-        <p data-left-words="" className="m-0 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{wrote}</p>
-      </section>
+      {wrote.map(({ said, text }, i) => (
+        <Left key={`${i}:${text}`} said={said} text={text} />
+      ))}
     </div>
+  );
+}
+
+function Left({ said, text }: { said: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    void navigator.clipboard.writeText(text).then(
+      () => setCopied(true),
+      (error: unknown) => console.error('[session] the unsent words were not copied', error),
+    );
+  return (
+    <section aria-label={said} className="thread-column flex flex-col gap-1 p-6 text-ui">
+      <div className="flex items-center justify-between gap-3">
+        <p className="m-0 text-ui-sm text-fg-muted">{said}</p>
+        <button type="button" className={SECONDARY} onClick={copy}>
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <p data-left-words="" className="m-0 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{text}</p>
+    </section>
   );
 }

@@ -118,6 +118,8 @@ type Rec = {
   appearance: string | null;
   lane: Intent['lane'];
   attempt: KeptAttempt | null;
+  /** RW11 H3: its machine was removed: the record is this run's alone, for the words in it. */
+  here?: true;
   /** `asks`, `not-sent`: it waited, and the person hasn't decided yet. */
   back: boolean;
   /** Where the conversation stood in the view it was pressed in. */
@@ -511,7 +513,7 @@ export class IntentBook {
   }
 
   #onDisk(rec: Rec): boolean {
-    return onDisk(rec) || ((rec.stands === 'landed' || rec.hidden) && this.deps.pinned?.(rec.id) === true);
+    return rec.here !== true && onDisk(rec) || ((rec.stands === 'landed' || rec.hidden) && this.deps.pinned?.(rec.id) === true);
   }
 
   /** Whether a terminal may still say what became of it. */
@@ -597,14 +599,21 @@ export class IntentBook {
 
   /**
    * RW11 H3: the records of machines the org removed go, in one write with `mark`; how many messages each had that waited
-   * or asked, and are sent to nobody now. A chat's start keeps its own, and words that are on no disk stay with their
-   * window. One enrolled again keeps its records: its ledger still says what became of them.
+   * or asked, and are sent to nobody now. A chat's start keeps its own. A message that didn't go, or that nobody can say
+   * went, stays with its window while that has its words (`here`), and leaves the disk, which never had them or loses them.
+   * One enrolled again keeps its records: its ledger still says what became of them.
    */
   async departed(told: Departures, mark: Mark): Promise<Map<string, number>> {
     const unsent = new Map<string, number>();
     for (const rec of [...this.#recs.values()]) {
       const machine = isAddress(rec.to) ? machineOf(rec.to) : null;
-      if (machine === null || told.get(machine)?.is !== 'removed' || !(this.#onDisk(rec) || rec.back) || this.deps.pinned?.(rec.id) === true) continue;
+      if (machine === null || told.get(machine)?.is !== 'removed' || this.deps.pinned?.(rec.id) === true) continue;
+      if (rec.kind === 'message' && rec.text !== null && !rec.back && !rec.hidden && ['not-sent', 'unknown', 'out'].includes(rec.stands)) {
+        rec.here = true;
+        if (rec.wait !== null && rec.stands !== 'out') this.#forget(rec);
+        continue;
+      }
+      if (!this.#onDisk(rec) && !rec.back) continue;
       if (rec.stands === 'waits' || rec.back) unsent.set(machine, (unsent.get(machine) ?? 0) + 1);
       this.#drop(rec);
     }
