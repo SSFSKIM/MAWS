@@ -112,6 +112,22 @@ describe('a panels stream’s side log read', () => {
   });
 });
 
+it('streams the launch from its first row even before a disk transcript is bound', async () => {
+  const host = new FakeEngineHost();
+  host.add(APP);
+  const first = host.row(APP, 2, { live: false });
+  // session.events with no cursor asks for history before the launch too. The host cannot place that seam yet.
+  const read: StreamRead = async (name, input) => name === 'session.events' && input.afterSeq === null ? { ok: false } : host.answer(name, input);
+  const sent: string[] = [];
+  const sink: StreamSink = { ended: false, backlog: 0, subbed() {}, snap() {}, ev: (_at, event) => void sent.push(event.id), paused() {}, resumed() {}, end() {} };
+  const streams = new SessionStreams({ available: true, log() {}, read });
+  streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start' }, sink);
+  await vi.waitFor(() => expect(sent).toEqual(first.map((event) => event.id)));
+  const more = host.row(APP, 1);
+  streams.liveEvent('session.eventBatch', { appSessionId: APP, events: more });
+  expect(sent).toEqual([...first, ...more].map((event) => event.id));
+});
+
 // One journal row yields several events, and a live batch may cut it.
 describe('a stream whose link drops between two events of one row', () => {
   it('sends the row’s other events once the link is back, each event once', async () => {
