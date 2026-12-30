@@ -76,8 +76,8 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   // while one is being parsed only a person's input goes out: xterm says input is one just before it sends it, on an
   // internal event (without which, on another xterm, a replay's few milliseconds would drop typing too). A mode a replay
   // restores is no question, though: with focus reporting left on, the program hears the focus as it is now.
-  const dataListeners = new Set<(input: string) => void>();
-  const send = (data: string) => dataListeners.forEach((cb) => cb(data));
+  const dataListeners = new Set<(input: string, byPerson: boolean) => void>();
+  const send = (data: string, byPerson: boolean) => dataListeners.forEach((cb) => cb(data, byPerson));
   let replays = 0; // written and not yet parsed
   let replaying = false; // one is being parsed
   let typed = false;
@@ -86,7 +86,7 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   terminal.onData((data) => {
     const byPerson = typed;
     typed = false;
-    if (!replaying || byPerson) send(data);
+    if (!replaying || byPerson) send(data, byPerson);
     else if (data === FOCUS_IN || data === FOCUS_OUT) focusReport = data;
   });
   const replay = (data: Uint8Array | string, onParsed: () => void) => {
@@ -96,7 +96,7 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
       replaying = false;
       replays -= 1;
       if (replays === 0) {
-        if (focusReport !== null && terminal.modes.sendFocusMode) send(focusReport);
+        if (focusReport !== null && terminal.modes.sendFocusMode) send(focusReport, false);
         focusReport = null;
       }
       onParsed();
@@ -185,6 +185,7 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
       dataListeners.add(cb);
       return () => dataListeners.delete(cb);
     },
+    onWriteParsed: (cb) => terminal.onWriteParsed(cb).dispose,
     onTitle: (cb) => terminal.onTitleChange(cb).dispose,
     onBell: (cb) => terminal.onBell(cb).dispose,
     onAccelerationChange(cb) {

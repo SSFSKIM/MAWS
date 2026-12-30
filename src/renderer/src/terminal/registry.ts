@@ -18,6 +18,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, EventPayload, HostState, IpcError, MawsBridge, PtyAttach, PtyBefore, PtyExit, PtyId, PtyInfo } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
+import { inputRefusal, REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
 import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import type * as z from 'zod';
 import { ipc } from '../ipc/client';
@@ -61,6 +62,7 @@ export interface TerminalInfo {
   reconnect: 'exact' | 'lossy' | null; // which reattach path ran after a reload; null for a terminal this page spawned
   error: string | null; // why the terminal could not start (spawn or renderer failure), for the tool's bar
   keysAway: 'none' | 'let-go' | null; // RW9: its machine takes no keys now, and whether it left some of the last unanswered (`pty.keys`)
+  inputRefusal: ReturnType<typeof inputRefusal>;
 }
 
 export interface TerminalHandle {
@@ -130,6 +132,8 @@ class Entry implements TerminalHandle {
   readonly container: HTMLDivElement;
   command: string | undefined;
   disposed = false;
+  inputSequence = 0;
+  inputAnswered = 0;
   // The stream. `generation` changes on every reset, so parse callbacks of a previous stream are ignored.
   generation = 0;
   bound = false; // chunks for `info.ptyId` go to the renderer; until then they are held
@@ -183,6 +187,7 @@ class Entry implements TerminalHandle {
       reconnect: null,
       error: null,
       keysAway: null,
+      inputRefusal: null,
     };
   }
 
@@ -454,7 +459,7 @@ export class TerminalRegistry {
     if (entry.info.ptyId) this.byPty.delete(entry.info.ptyId);
     entry.resetStream();
     entry.renderer?.reset();
-    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null, keysAway: null });
+    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null, keysAway: null, inputRefusal: null });
     if (!entry.renderer && !(await this.startRenderer(entry))) throw new Error(entry.info.error ?? 'the terminal renderer could not start');
     await this.spawn(entry); // the spawn a mounted terminal's first fit already started, or a new one
   }
@@ -620,14 +625,32 @@ export class TerminalRegistry {
     return entry.ready;
   }
 
+  // xterm sends a paste in one write, delimiters included. Don't ship an arbitrarily large string across IPC;
+  // main counts the UTF-8 bytes and knows how much of the limit is already spoken for.
+  private async writeInput(entry: Entry, data: string, byPerson: boolean): Promise<void> {
+    const { ptyId, status } = entry.info;
+    if (!ptyId || status !== 'running' || !data) return;
+    if (!byPerson || !this.isRemote(entry)) {
+      await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      return;
+    }
+    const sequence = ++entry.inputSequence;
+    let refusal: TerminalInfo['inputRefusal'] = 'too-large';
+    if (data.length <= REMOTE_INPUT_MAX) {
+      const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      refusal = result.ok ? null : inputRefusal(result.error.issues);
+      if (!result.ok && refusal === null) return; // a different failure isn't evidence of acceptance
+    }
+    if (entry.disposed || entry.info.ptyId !== ptyId || sequence < entry.inputAnswered) return;
+    entry.inputAnswered = sequence;
+    if (refusal !== entry.info.inputRefusal) this.update(entry, { inputRefusal: refusal });
+  }
+
   private attachRenderer(entry: Entry, renderer: TerminalRenderer): void {
     if (entry.disposed) return renderer.dispose();
     entry.renderer = renderer;
     entry.container.append(renderer.element);
-    renderer.onData((data) => {
-      const { ptyId, status } = entry.info;
-      if (ptyId && status === 'running') void this.deps.ipc.invoke('pty.write', { ptyId, data });
-    });
+    renderer.onData((data, byPerson) => void this.writeInput(entry, data, byPerson));
     renderer.onTitle((title) => this.update(entry, { title: title || null }));
     renderer.onAccelerationChange((acceleration) => this.update(entry, { acceleration }));
     renderer.setKeyFilter((ev) => {

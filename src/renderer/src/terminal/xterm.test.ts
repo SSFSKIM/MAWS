@@ -209,6 +209,17 @@ describe('xterm adapter', () => {
   // reports, mode and setting requests, colours.
   const QUERIES = ['\x1b[c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1bP$qm\x1b\\', '\x1b]4;1;?\x07', '\x1b]10;?\x07', '\x1b]11;?\x07', '\x1b]12;?\x07'];
 
+  it('a bracketed paste is one user input; a terminal reply is not the person typing again', async () => {
+    const renderer = createXtermRenderer(options);
+    const sent = vi.fn();
+    renderer.onData(sent);
+    await write(renderer, '\x1b[?2004h');
+    renderer.paste('one\ntwo');
+    await write(renderer, '\x1b[5n');
+    expect(sent.mock.calls).toEqual([['\x1b[200~one\rtwo\x1b[201~', true], ['\x1b[0n', false]]);
+    renderer.dispose();
+  });
+
   it('answers a program’s queries, and none of them in a replay', async () => {
     const renderer = createXtermRenderer(options);
     const sent: string[] = [];
