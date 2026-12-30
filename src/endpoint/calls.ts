@@ -1113,11 +1113,14 @@ export class Calls {
           const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
           if (session === null || named.has(session.address)) continue;
           if (terminals && isText(hit.sessionId, 512) && launches.get(hit.sessionId) !== ranks.terminal?.(hit.sessionId)?.launch) continue;
-          if (places && isObject(hit.place) && hit.place.conversation !== hit.sessionId) continue;
+          // A title alone opens a listed session normally. A first message is
+          // supplied for the read-only tab of a dropped conversation only.
+          const atWords = places && hit.snippet !== null;
+          if (atWords && isObject(hit.place) && hit.place.conversation !== hit.sessionId) continue;
           named.set(session.address, {
             appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }),
-            ...(places && isObject(hit.place) && { place: hit.place }),
-            ...(places && isText(hit.locate, 64) && { locate: hit.locate }),
+            ...(atWords && isObject(hit.place) && { place: hit.place }),
+            ...(atWords && isText(hit.locate, 64) && { locate: hit.locate }),
           });
         }
         return [...named.values()];

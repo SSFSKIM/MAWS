@@ -200,3 +200,33 @@ it('expires the narrowing evidence even while the fresh answer is in flight', as
   expect(await answer).toMatchObject({ hits: [], ended: 'filling' });
   expect(scopes).toEqual([[], [one], []]);
 });
+
+it('does not promise single-store coverage without a store statement', async () => {
+  const { f, ask } = await setup();
+  f.spine.records.clear();
+  expect(await ask()).toMatchObject({ hits: [], ended: 'partial' });
+});
+
+it('uses the first message for an ended title, never for a listed title on the same page', async () => {
+  const { f, ask, fill, check } = await setup();
+  f.spine.set('live', 'live-id', { appId: 'live' });
+  f.records.set({ lane: 'B', session: 'live-id', owners: [org.A], access: 'private' }, 'live');
+  await ask();
+  await fill(nobody, mine(org.B));
+  f.spine.handle('session.search', () => ({
+    hits: [
+      { appSessionId: 'a', sessionId: one, title: 'Earlier title', snippet: null, place: { conversation: one, message: 'old' } },
+      { appSessionId: 'live', sessionId: 'live-id', title: 'Current title', snippet: null, place: { conversation: 'live-id', message: 'first' }, locate: 'old' },
+    ],
+    indexing: false, incomplete: false,
+  }));
+  const answer = ask('title');
+  await check(one, nobody);
+  expect(await answer).toEqual({
+    hits: [
+      { appSessionId: one, ended: true, title: 'Earlier title', snippet: null, place: { conversation: one, message: 'old' } },
+      { appSessionId: 'live', snippet: null },
+    ],
+    indexing: false, incomplete: false, ended: 'complete',
+  });
+});

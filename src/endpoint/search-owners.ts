@@ -105,7 +105,8 @@ export class SearchOwners {
       if (!wanted.has(id) || entry.until <= now || entry.read?.current() === false) this.#entries.delete(id);
     }
     // P6: say whether unnamed history can be covered, not whether any exists.
-    scope.coverage = mode === 'many' && ranks.theirsAlone?.() ? 'complete' : 'partial';
+    // No batch means there is no statement about other configuration folders.
+    scope.coverage = candidates.size > 0 && mode === 'many' && ranks.theirsAlone?.() ? 'complete' : 'partial';
     let filling = false;
     for (const [app, session] of candidates) {
       let entry = this.#entries.get(session);
