@@ -7,7 +7,7 @@ import { useSessions } from '../../../stores/sessions';
 import { displayTitle } from '../../../sessions/title';
 import { SIDE_COPY, sideRowStatus } from '../../../side/copy';
 import type { Row } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useGiven, useRowSession } from '../context';
 import { ThreadIcon } from './icons';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -15,7 +15,7 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: read while s
 type SideThreadRowData = Extract<Row, { kind: 'side_thread' }>;
 
 export function SideThreadRow({ row }: { row: SideThreadRowData }) {
-  const actions = useActions();
+  const openSideThread = useGiven('openSideThread');
   const parent = useRowSession();
   const child = useWhileShown(sessionsStore, (s) => s.records.get(row.childAppSessionId) ?? null);
   const label = row.label ?? (row.openedBy === null && child !== null ? displayTitle(child) : SIDE_COPY.label(null, row.openedBy));
@@ -25,9 +25,11 @@ export function SideThreadRow({ row }: { row: SideThreadRowData }) {
       <p className="transcript-side-thread-text">
         {SIDE_COPY.row.lead} <code className="transcript-side-thread-label">{label}</code> {sideRowStatus(row)}
       </p>
-      <button type="button" className="transcript-quiet-button" disabled={parent === null} onClick={() => parent !== null && actions.openSideThread(parent, row.childAppSessionId)}>
-        {SIDE_COPY.row.open}
-      </button>
+      {openSideThread !== null && (
+        <button type="button" className="transcript-quiet-button" disabled={parent === null} onClick={() => parent !== null && openSideThread(parent, row.childAppSessionId)}>
+          {SIDE_COPY.row.open}
+        </button>
+      )}
     </section>
   );
 }

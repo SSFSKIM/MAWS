@@ -189,6 +189,8 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.session.appEvents.output.events[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
   'commands.session.applyFlagSettings.input.settings': "the engine's flag-settings keys",
   'commands.session.engineStatuses.output.statuses[].modelOverrides': MODEL_OVERRIDES,
+  'commands.history.window.output.events[]<kind=question.answered>.answers': ANSWERS,
+  'commands.history.window.output.events[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
   'commands.session.events.output.events[]<kind=question.answered>.answers': ANSWERS,
   'commands.session.events.output.events[]<kind=usage.sample>.modelUsage': MODEL_USAGE,
   'commands.session.events.output.cronHistory[]<kind=question.answered>.answers': ANSWERS,

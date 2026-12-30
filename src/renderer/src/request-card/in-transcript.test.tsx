@@ -25,6 +25,8 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { TranscriptSlot, useTranscriptStore } from '../transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { builder, request, tool } from '../transcript/model/test-events';
+import { NO_ACTIONS } from '../transcript/view/context';
+import { registerTranscriptActions } from '../transcript/view/registry';
 import { connectRequestCard } from './index';
 import { askItemFor, askOpened, itemFor, type RequestEvent } from './test-requests';
 
@@ -66,7 +68,7 @@ beforeEach(() => {
     'attention.request': (input: { requestId: string }) => ({ event: requests.get(input.requestId) ?? null }),
   });
   window.maws = fake.client as unknown as PreloadBridge;
-  offs = [connectKeys(), connectRequestCard()];
+  offs = [connectKeys(), connectRequestCard(), registerTranscriptActions({ ...NO_ACTIONS, openAsk: () => {} })]; // an ask's `Open beside`, as the app supplies it
 });
 afterEach(() => {
   offs.forEach((off) => off());

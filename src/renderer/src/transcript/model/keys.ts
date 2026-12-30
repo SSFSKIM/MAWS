@@ -8,6 +8,10 @@ import type { CellId, RowId, TurnId } from './rows';
 // given nothing of what the session is, has or waits for now. `savedCopyOf` says whose copy it is, for what names it.
 export const savedKeyOf = (appSessionId: AppSessionId): string => `saved:${appSessionId}`;
 export const savedCopyOf = (storeKey: string): AppSessionId | null => (storeKey.startsWith('saved:') ? (storeKey.slice('saved:'.length) as AppSessionId) : null);
+// RW10 P3: the key of a far window (../far/window.ts), which is no session's either: nothing under it can look up what a
+// session waits for, runs or owns.
+export const farKeyOf = (n: number): string => `history:${n}`;
+export const isFarKey = (storeKey: string): boolean => storeKey.startsWith('history:');
 
 const row = (id: string) => id as RowId;
 const cell = (id: string) => id as CellId;
@@ -102,4 +106,19 @@ export function endRequestOf(requestId: RequestId): { appSessionId: AppSessionId
   } catch {
     return null; // a malformed escape: no id this module made
   }
+}
+
+// RW10 P4: every id a row of a call can have
+const CALLS = /^(?:cell|cell:reads|plan|question|sheet|ask|delivery|to-human|artifact|browser|agents):(?!think:|reads:)(.+)$/;
+/**
+ * What a row or a cell is of, by the engine's own id and whichever way it is drawn: `user:<message>`, `text:` or `think:`
+ * with its block, `call:<tool use>`; a group and a cell of several reads by their first. Null for one that isn't the
+ * engine's own by name (a boundary, a turn's line).
+ */
+export function nameOfRow(id: RowId | CellId): string | null {
+  const cell: string = id.startsWith('group:') ? id.slice('group:'.length) : id;
+  if (/^(user|text|think):/.test(cell)) return cell;
+  if (cell.startsWith('cell:think:')) return cell.slice('cell:'.length);
+  const call = CALLS.exec(cell);
+  return call === null ? null : `call:${call[1]}`;
 }
