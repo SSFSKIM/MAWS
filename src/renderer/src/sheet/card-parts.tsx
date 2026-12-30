@@ -201,7 +201,7 @@ export interface CardSource {
  * object once the sheet is drawn afresh, when a file whose read failed is tried again (`useCardFiles`): the question
  * itself, unless it is read apart from the sheet's model.
  */
-export function useCardSource({ session, question, host, plays = true, model = question }: { session: string; question: SheetQuestion; model?: unknown; host: Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'file'>; plays?: boolean }): CardSource {
+export function useCardSource({ session, question, host, plays = true, model = question }: { session: string; question: SheetQuestion; model?: unknown; host: Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'file' | 'elsewhereName'>; plays?: boolean }): CardSource {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // files open, by the captured file's identity (`rowIdsOf`), so a revise that drops one opens no other
   // C9's E7: the files the context's drawing placed (by `fileKeyOf`), for what decided it: the context and its files
   const [placedIn, setPlacedIn] = useState<{ key: string; placed: ReadonlySet<string> } | null>(null);

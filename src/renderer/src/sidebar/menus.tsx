@@ -23,6 +23,7 @@ import { ipc } from '../ipc/client';
 import { toast } from '../stores/notices';
 import { discardChat, newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { openDialog } from '../sessions/dialogs';
+import { useRecord } from '../sessions/record-ops';
 import { idKey, machineKey } from '@shared/machine/org-key';
 import { selectOrgIndex, sessionsOfRow, type RowKey } from '../stores/org-projects';
 import { useLayout } from '../stores/layout'; // P5 O8 M7a
@@ -168,12 +169,19 @@ function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: 
       <TeamMenuItems id={appSessionId} />
       <Rule />
       {rest.map(item)}
+      {record === undefined && listing?.lane === 'B' && mine && <ListedWorktree key={appSessionId} appSessionId={appSessionId} />}
       {record !== undefined && <Item onSelect={() => void setSessionUnread(appSessionId, !record.unread)}>{record.unread ? READING.markRead : READING.markUnread}</Item>}
       {kept !== undefined && !foreign && <KeepItem appSessionId={appSessionId} kept={kept} />}
       {shareable && <ShareItem appSessionId={appSessionId} />}
       {ownable && <AddOwnerItem appSessionId={appSessionId} />}
     </>
   );
+}
+
+// A listing has no directory. Read the record only while its menu is open.
+function ListedWorktree({ appSessionId }: { appSessionId: AppSessionId }) {
+  const record = useRecord(appSessionId);
+  return record?.worktree ? <SessionItem id="removeWorktree" appSessionId={appSessionId} label={SESSION_ACTIONS.removeWorktree} /> : null;
 }
 
 // A chat not started yet: its space, its conversation as a tab here, and its end.

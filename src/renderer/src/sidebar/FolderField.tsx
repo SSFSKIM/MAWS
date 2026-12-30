@@ -67,7 +67,7 @@ export function FolderField({ machine, name, local, value, onChange, disabled = 
 }
 
 // Another machine's folders from its home, a page at a time; Use this folder takes the one shown.
-function FolderBrowser({ machine, name, onUse }: { machine: MachineRef; name: string; onUse(path: string): void }) {
+export function FolderBrowser({ machine, name, onUse }: { machine: MachineRef; name: string; onUse(path: string): void }) {
   const [path, setPath] = useState<string | null>(null); // the folder shown; null: the home
   const [home, setHome] = useState<string | null>(null);
   const [page, setPage] = useState<FolderPage | null>(null);

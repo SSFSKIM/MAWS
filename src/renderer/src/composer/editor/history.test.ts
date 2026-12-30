@@ -68,6 +68,14 @@ describe('history recall rebuilds pasted atoms and marks unresolved ones', () =>
     expect(s.display).toBe('see [Pasted text #1 +2 lines] and [Pasted text #2 +40 lines] [Image #3]');
   });
 
+  it('puts an unconfirmed command behind a newer prompt on recall, preserving the command as literal text', () => {
+    const prompt = userRow('u1', 't1', 'newer');
+    const uncertain = [{ text: '!echo @words', at: Date.parse('2026-09-29T09:59:00Z') }];
+    const recalled = recallEntries([prompt], [turn('t1', 'human')], [], uncertain);
+    expect(recalled.map(recallText)).toEqual(['!echo @words', 'newer']);
+    expect(serializeDraft(recallDoc(recalled[0]), ctx)).toMatchObject({ mode: 'bash', text: 'echo @words' });
+  });
+
   it("lists the session's human prompts newest last, then earlier history not already among them", () => {
     const rows = [
       userRow('u1', 't1', 'first'),

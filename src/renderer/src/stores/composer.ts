@@ -111,10 +111,13 @@ export interface MemoryTarget {
 }
 export const DEFAULT_MEMORY_TARGET: MemoryTarget = Object.freeze({ kind: 'project', path: null }) as MemoryTarget;
 
+export interface UnconfirmedMode { text: string; at: number; target?: MemoryTarget }
+
 export interface ComposerState {
   prefills: ReadonlyMap<AppSessionId, Prefill>;
   focusTargets: ReadonlyMap<AppSessionId, FocusTarget>;
   focusOnMount: ReadonlySet<AppSessionId>; // W9 (H3): a new tab's composer takes the keyboard when it mounts, once
+  uncertain: ReadonlyMap<AppSessionId, readonly UnconfirmedMode[]>; // ! and # with no known outcome, for ↑ in this window
   memoryTargets: ReadonlyMap<AppSessionId, MemoryTarget>; // M3: the `#` target chosen per session
   starting: ReadonlySet<AppSessionId>; // M4: an unstarted session's first send is with C10's `start`
   inlineEdits: ReadonlyMap<AppSessionId, InlineEdit>; // W3 (B6): the bubble each session edits in place
@@ -166,6 +169,7 @@ const initial = (): ComposerState => ({
   prefills: new Map(),
   focusTargets: new Map(),
   focusOnMount: new Set(),
+  uncertain: new Map(),
   memoryTargets: new Map(),
   starting: new Set(),
   inlineEdits: new Map(),

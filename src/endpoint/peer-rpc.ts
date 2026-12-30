@@ -641,6 +641,7 @@ export class PeerRpc {
     connection.send({
       t: 'peer-welcome',
       protocol: RL10_PROTOCOL,
+      capabilities: ['peer-caller'], // G8: recovery holds the caller to the same session-owner check as dispatch
       ref: identity?.ref ?? null,
       name: identity?.name ?? null,
       hub_connected: this.presence.ready,
@@ -727,15 +728,17 @@ export class PeerRpc {
       if (ref === identity.ref) throw new PeerCallError('wrong-machine', 'cannot peer-RPC self');
       if (!this.presence.hubConnected) throw new PeerCallError('hub-disconnected', 'endpoint is disconnected from the hub');
       if (!this.presence.peersSupported) throw new PeerCallError('hub-updating', 'hub does not advertise peer relay capability');
-      const caller = action ? frame.caller : undefined;
+      const caller = frame.caller;
       if (caller !== undefined && (!record(caller) || (caller.session !== undefined && !nonempty(caller.session)))) {
         return refuse('malformed', 'invalid caller');
       }
       const session = record(caller) && typeof caller.session === 'string' ? caller.session : undefined;
       await bounded(this.#authorizeInitiator(identity, ref, undefined, session), budget);
-      await this.#pool.use({ ref, hub, identity, org, now: () => new Date(this.#ctx.now()) }, budget, async ({ channel, capabilities, next, identity: authenticated }) => {
+      const lane = recovery ? 'ledger' : frame.rpc === 'peer.stop' ? 'stop' : 'spawn';
+      await this.#pool.use({ ref, hub, identity, org, now: () => new Date(this.#ctx.now()) }, lane, budget, async ({ channel, capabilities, next, identity: authenticated }) => {
         // A queued call or p2 catch-up may have moved the head. Reauthorize the actual channel before sending.
-        const epoch = await this.#authorizeInitiator(authenticated, ref, channel.responderPub, session);
+        const authorize = () => this.#authorizeInitiator(authenticated, ref, channel.responderPub, session);
+        const epoch = await authorize();
         if (channel.closed || this.#stopped || epoch !== this.#standingEpoch) throw new PeerCallError('removed', 'local standing changed');
         if (!capabilities.includes('peer-rpc')) throw new PeerCallError('sminos-no-peer-rpc', 'target lacks peer-rpc support');
         if (action) {
@@ -758,6 +761,8 @@ export class PeerRpc {
           if (ack.state === 'refused') return refuse(ack.code, ack.message);
           const done = await next(remaining(budget));
           if (done.t !== 'peer-done' || done.opId !== opId) throw new PeerCallError('protocol', 'expected peer-done');
+          // Local membership can change without moving the org head. Check it again before releasing an outcome.
+          if (session) await authorize();
           const outcome = done.outcome;
           if (record(outcome)) {
             if (outcome.state === 'done' && 'result' in outcome) return result('done', { outcome });
@@ -775,9 +780,11 @@ export class PeerRpc {
         if ((answer.t !== 'peer-queried' && answer.t !== 'peer-tombstoned') || answer.opId !== opId ||
             (answer.t === 'peer-tombstoned') !== tombstone) throw new PeerCallError('protocol', 'unexpected ledger reply');
         if (answer.t === 'peer-tombstoned' && answer.ok) return result('tombstoned', { ok: true });
-        if (terminalLedger(answer.state) && !record(answer.outcome)) {
+        let outcome = answer.outcome;
+        if (terminalLedger(answer.state) && !record(outcome)) {
           if (!tombstone) return result('unavailable');
           // A pre-upgrade endpoint may itself have forwarded a lost race without looking up its winner.
+          if (session) await authorize();
           if (epoch !== this.#standingEpoch) return result('unavailable');
           remaining(budget);
           await channel.send({ t: 'peer-query', opId, opCreated });
@@ -785,14 +792,15 @@ export class PeerRpc {
           if (winner.t !== 'peer-queried' || winner.opId !== opId || winner.state !== answer.state || !record(winner.outcome)) {
             throw new PeerCallError('protocol', 'missing durable ledger verdict');
           }
-          return result(winner.state, { outcome: winner.outcome });
+          outcome = winner.outcome;
         }
         if (answer.t === 'peer-tombstoned' && !['done', 'in-progress', 'refused', 'expired', 'unavailable'].includes(answer.state)) {
           throw new PeerCallError('protocol', 'invalid tombstone state');
         }
+        if (session && outcome !== undefined) await authorize();
         return result(answer.state, {
           ...(answer.t === 'peer-tombstoned' ? { ok: answer.ok } : {}),
-          ...(answer.outcome !== undefined ? { outcome: answer.outcome } : {}),
+          ...(outcome !== undefined ? { outcome } : {}),
         });
       });
     } catch (error) {

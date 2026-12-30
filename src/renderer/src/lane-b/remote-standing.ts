@@ -12,6 +12,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { keptWords } from '@shared/machine/view-words';
 import { awayReasonNow, linkPhaseNow, useAwayReason, useLinkPhase } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
+import { useSessions } from '../stores/sessions';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { isOverRl2, remoteViewOf, useIsOverRl2, useRemoteView } from './remote-session';
@@ -26,7 +27,7 @@ export function remoteStandingOf(appSessionId: AppSessionId): RemoteStanding | n
   const machine = machineOfSession(appSessionId);
   if (machine === null || !isOverRl2(appSessionId)) return null;
   const entry = useMachines.getState().machines.get(machine);
-  return withKept({ machine: nameOf(machine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null, away: awayReasonNow(machine, nameOf(machine)) }, remoteViewOf(appSessionId));
+  return withKept({ machine: nameOf(machine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null, shell: entry?.rights?.includes('shell'), admin: entry?.rights?.includes('machine-admin'), manages: useSessions.getState().listed.get(appSessionId)?.mine, away: awayReasonNow(machine, nameOf(machine)) }, remoteViewOf(appSessionId));
 }
 
 /** RW5: with why nothing acts on what the tab shows, while that is what was kept of the session. */
@@ -43,9 +44,11 @@ export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | 
   const phase = useLinkPhase(machine ?? NONE);
   const listed = useMachines((s) => (machine === null ? undefined : s.machines.get(machine)?.capabilities?.join('\n')));
   const owner = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.owner ?? null)));
+  const rights = useMachines((s) => machine === null ? undefined : s.machines.get(machine)?.rights);
+  const manages = useSessions((s) => s.listed.get(appSessionId)?.mine);
   const away = useAwayReason(machine ?? NONE, name);
   const view = useRemoteView(appSessionId);
-  return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner, away }, view) : null), [remote, machine, name, phase, listed, owner, away, view]);
+  return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner, away, shell: rights?.includes('shell'), admin: rights?.includes('machine-admin'), manages }, view) : null), [remote, machine, name, phase, listed, owner, rights, manages, away, view]);
 }
 
 /**

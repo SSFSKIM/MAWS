@@ -831,6 +831,19 @@ export class Members implements RecordSource, CheckoutSource {
     }
   }
 
+  // The index is authoritative for a deleted conversation. Withdraw it as for Archive even if the
+  // session's last member report is still here. A later discovery will say what stands then.
+  async recordRemoved(app: string): Promise<void> {
+    // A member restated after restart must not rejoin by the old binding, even if sminos was
+    // away when the record went. A restored transcript can join again by its new index binding.
+    const kept = [...(this.#keptJoins() ?? [])].filter(([, id]) => id === app);
+    for (const [engine] of kept) this.#forgetJoin(engine);
+    const joined = this.sessions().some((id) => this.#members.get(id)?.lane === 'B' && this.listingId(id) === app);
+    if (joined) this.#records.set(app, { archived: true, title: null });
+    else if (kept.length === 0) return;
+    await this.#ctx.listings.gone(app);
+  }
+
   /** The appSessionId a lane B member was joined to, or null. */
   appSessionId(session: string): string | null {
     return this.#apps.get(session) ?? null;
@@ -1654,7 +1667,7 @@ export class Members implements RecordSource, CheckoutSource {
     // U9: a lane B session's listing follows its record: withdrawn while archived, under the record's title
     const says = member.lane === 'B' ? await this.#recordOf(session) : null;
     if (!current()) return;
-    if (says?.archived === true) return this.#ctx.listings.gone(session);
+    if (says?.archived === true || this.#records.get(session)?.archived) return this.#ctx.listings.gone(session);
     if (listingWithdrawn(member)) return this.#ctx.listings.gone(session);
     await this.#ctx.listings.report({
       session,

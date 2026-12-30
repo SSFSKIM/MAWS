@@ -27,6 +27,7 @@ import { claudeConfigDir } from '@shared/engine/config-dir';
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import { OpLedger } from '@shared/host/op-ledger';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY } from '@shared/host/socket-protocol';
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O7 M5c
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import { exportHeldFor } from '@shared/delivery/export-hold'; // P5 O7 M5c
@@ -214,6 +215,7 @@ export interface SpineDeps {
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 8): the app bundles the
   // attached apps told (mawsd's front); none when absent
   appBundles?: () => readonly string[];
+  checkTrash?(): Promise<void>;
   trash(path: string): Promise<void>; // the OS trash; the root applies the e2e seam (trashFor) itself
   shell: ShellSource; // the login shell's environment, this process's one owner of it (LoginShell)
   env: NodeJS.ProcessEnv;
@@ -686,9 +688,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
   }));
   if (spineRuns) {
-    bus.register('session.history.list', async ({ appSessionId, limit }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit) }));
-    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => {
-      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)));
+    bus.register('session.history.list', async ({ appSessionId, limit }, { reader }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit, reader) }));
+    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project, conversation }) => {
+      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)), conversation);
     });
   }
 
@@ -756,6 +758,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       shellAnswered: () => deps.shell.answered(),
       env: lastingEnv, // and each answer of the shell after it (setEnvironment, below)
       emit: bus.emit,
+      checkTrash: deps.checkTrash,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash
       port: deps.clientPort, // session.revealPath
       replay: ReplaySeam.fromEnv(deps.env, deps.devRoot), // the e2e seam (MAWS_E2E_REPLAY_FIXTURES)
@@ -1123,6 +1126,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const connectors = startConnectors({ hosts, bus, view: spineView.view, port: deps.clientPort, custody: fileKeyCustody(oauthDirectory), directory: oauthDirectory, listen, relayed });
   const signIn = startSignIn({
     bus,
+    hostPinsSignIn: () => hosts.snapshot('engine-host').state === 'ready' && hosts.peer?.('engine-host')?.capabilities.includes(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true,
     host: { call: (name, input) => hosts.dispatch('engine-host', name, input) as never },
     onSessionStatus: (listener) => hosts.onEvent('session.status', (payload) => listener(payload)),
     onHostLost: (listener) => hosts.onState('engine-host', (state) => (state.state === 'ready' ? undefined : listener())),

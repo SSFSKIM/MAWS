@@ -7,8 +7,7 @@
 // The UX wave, U9 (S-02, A9, A14): a machine reached over RL2 is asked only while its link is up and its build lists
 // `rl2.session-acts` (it answers the archived read cut to what the member may manage); any other says why as that
 // machine's line (UC-7.5's words for "list archived sessions", else the link's phase) and is asked nothing. Unarchive there
-// returns the session to this sidebar at once (the sessions store's `noteUnarchived`); removing a worktree there is not
-// offered.
+// returns the session to this sidebar at once (the sessions store's `noteUnarchived`).
 // The UX wave, U9 (the architect's ruling (A) of 2026-11-13; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-
 // machines.md, Decision Log): the footer's sheet (no project, no machine named) reaches every machine's own row, since a
 // machine's row leaves the sidebar with its last listed session and its menu with it: this Mac's section first, then
@@ -197,15 +196,15 @@ function Reading({ error }: { error: string | null }) {
 // "No archived sessions." unless a machine's line says why it wasn't asked.
 const NoneArchived = ({ saidElsewhere }: { saidElsewhere: boolean }) => (saidElsewhere ? null : <p className="m-0 text-fg-muted">No archived sessions.</p>);
 
-// P5 O7 M8: deleting a session of a machine reached over RL2 is declared not offered there (lane-b/remote-unavailable.ts):
-// the item stays, greyed with the declared words. The UX wave, U9: Unarchive is offered there, behind the capability.
+// Each action follows its own capability on the session's machine.
 // The word cut (W151): Remove worktree… and Delete… are the row's "…" menu, Unarchive its one button.
 function ArchivedRow({ record: r, onUnarchive }: { record: SessionRecord; onUnarchive(): void }) {
   const unarchiveUnavailable = useRemoteUnavailable(r.appId, 'session.update');
   const deleteUnavailable = useRemoteUnavailable(r.appId, 'session.delete');
-  const elsewhere = useIsOverRl2(r.appId); // the UX wave, U9: removing a worktree on another machine is not offered
+  const elsewhere = useIsOverRl2(r.appId);
+  const whyNotRemove = useRemoteUnavailable(r.appId, 'session.worktree.remove');
   const title = displayTitle(r);
-  const removable = !elsewhere && r.worktree !== null && isManagedWorktree(r.worktree.path);
+  const removable = r.worktree !== null && isManagedWorktree(r.worktree.path);
   return (
     <li aria-label={title} className="flex items-center gap-2 border-b border-border py-1.5 last:border-b-0">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -220,7 +219,8 @@ function ArchivedRow({ record: r, onUnarchive }: { record: SessionRecord; onUnar
       </UnavailableButton>
       <ArchivedRowMenu
         label={ARCHIVED_WORDS.actions(title)}
-        removeWorktree={removable ? () => openDialog({ kind: 'cleanup', target: cleanupTargetOf(r)! }) : null}
+        removeWorktree={removable ? () => openDialog(elsewhere ? { kind: 'removeThere', appSessionId: r.appId } : { kind: 'cleanup', target: cleanupTargetOf(r)! }) : null}
+        whyNotRemove={whyNotRemove}
         remove={() => openDialog({ kind: 'delete', appSessionId: r.appId })}
         refused={deleteUnavailable}
       />
@@ -234,7 +234,7 @@ const MENU_ITEM = 'flex h-7 cursor-default items-center rounded-sm px-2 outline-
 
 // The row's "…" menu, its trigger named and tipped by the session it acts on (Settings' row menus' form). Choosing an
 // item hands the keyboard back to the trigger before the sheet opens, so the sheet returns it there.
-function ArchivedRowMenu({ label, removeWorktree, remove, refused }: { label: string; removeWorktree: (() => void) | null; remove(): void; refused: string | null }) {
+function ArchivedRowMenu({ label, removeWorktree, whyNotRemove, remove, refused }: { label: string; whyNotRemove: string | null; removeWorktree: (() => void) | null; remove(): void; refused: string | null }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const run = (action: () => void) => {
     trigger.current?.focus({ preventScroll: true });
@@ -251,11 +251,13 @@ function ArchivedRowMenu({ label, removeWorktree, remove, refused }: { label: st
       </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
-          {removeWorktree !== null && (
+          {removeWorktree !== null && (whyNotRemove !== null ? (
+            <RefusedMenuItem kit={DropdownMenu} label={ARCHIVED_WORDS.removeWorktree} reason={whyNotRemove} className={MENU_ITEM} />
+          ) : (
             <DropdownMenu.Item className={MENU_ITEM} onSelect={() => run(removeWorktree)}>
               {ARCHIVED_WORDS.removeWorktree}
             </DropdownMenu.Item>
-          )}
+          ))}
           {refused !== null ? (
             <RefusedMenuItem kit={DropdownMenu} label={ARCHIVED_WORDS.delete} reason={refused} className={`${MENU_ITEM} text-fg-faint`} />
           ) : (

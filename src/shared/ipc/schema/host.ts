@@ -7,7 +7,7 @@
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
 import { IpcErrorSchema } from '../errors';
-import { HostStateSchema, JsonValueSchema, type CommandSpec } from './common';
+import { HostStateSchema, JsonValueSchema, LaunchContextSchema, type CommandSpec } from './common';
 import { DaemonStatusSchema } from './daemon'; // P5 O2 M7
 import { MAX_IDLE_MINUTES } from './settings';
 
@@ -118,7 +118,7 @@ export const HostOpInputSchema = z.strictObject({
   ...OpBindingShape,
   name: z.string().min(1),
   input: JsonValueSchema, // the action's args, which crossed the channel as JSON: never undefined, so no JSON copy drops it
-  context: z.strictObject({ launchId: z.string().min(1), engineSessionId: z.string().min(1) }),
+  context: LaunchContextSchema,
   requestDigest: OpRequestDigestSchema.optional(),
 });
 // P5 O7 M5a (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M5 "Artifact writes are engine-host acts with no

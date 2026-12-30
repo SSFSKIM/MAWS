@@ -10,6 +10,7 @@
 // filed under each engine session it ran as, so the current id's file is read, then each earlier one's (`continuedFrom`,
 // newest first), and the runs are answered oldest first, a run a later file restates once. One file it cannot read
 // answers `runs: null` for all.
+import { createHash } from 'node:crypto';
 import { open as openFile, type FileHandle } from 'node:fs/promises';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDS_FILE_MAX_BYTES, STORED_RUNS_MAX, foldsFileOf, storedRunsOf, type StoredRun } from '@shared/owner/folds';
@@ -21,11 +22,15 @@ export interface StoredFoldsDeps {
   open?: (path: string) => Promise<FileHandle>; // the tests' seam: which names are opened
 }
 
-export async function storedFolds(deps: StoredFoldsDeps, appSessionId: AppSessionId): Promise<{ runs: StoredRun[] | null }> {
+export async function storedFolds(deps: StoredFoldsDeps, appSessionId: AppSessionId, scope: { conversation?: string; known?: string } = {}): Promise<{ runs: StoredRun[] | null; version?: string }> {
   let chain: string[];
   try {
     const record = deps.sessions.get(appSessionId);
-    chain = record?.engineSessionId == null ? [] : [record.engineSessionId, ...[...(record.continuedFrom ?? [])].reverse()];
+    // A remote reader holds view of this conversation. That says nothing about its predecessors.
+    if (scope.conversation !== undefined) {
+      if (record?.engineSessionId !== scope.conversation) return { runs: [] };
+      chain = [scope.conversation];
+    } else chain = record?.engineSessionId == null ? [] : [record.engineSessionId, ...[...(record.continuedFrom ?? [])].reverse()];
   } catch {
     return { runs: null }; // the index cannot be read
   }
@@ -37,6 +42,11 @@ export async function storedFolds(deps: StoredFoldsDeps, appSessionId: AppSessio
     const runs = path === null ? null : await readRuns(deps, path);
     if (runs === null) return { runs: null };
     files.unshift(runs);
+  }
+  if (scope.conversation !== undefined) {
+    const runs = files[0];
+    const version = createHash('sha256').update(JSON.stringify(runs)).digest('hex');
+    return { runs: scope.known === version ? null : runs, version };
   }
   if (files.length === 1) return { runs: files[0] };
   const all = files.flat();

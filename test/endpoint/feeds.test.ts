@@ -346,6 +346,10 @@ describe('a session’s checkout feed', () => {
     await until(() => evs(a, 'f1').length >= 1, 'the record’s change');
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(names(a, 'f1')).toEqual([['session.changed', live]]);
+    f.host.emitMachine('session.removed', { appSessionId: 'app-2', revision: 3 });
+    f.host.emitMachine('session.removed', { appSessionId: 'app-1', revision: 4 });
+    await until(() => evs(a, 'f1').length >= 2, 'the removal');
+    expect(names(a, 'f1').slice(1)).toEqual([['session.removed', { appSessionId: 'app-1', revision: 4 }]]);
     expect(f.host.calls.filter((c) => c.name === 'session.status')).toHaveLength(engineReads);
     expect(f.interest.filter(([kind, , sessions]) => kind === 'report' && (sessions ?? []).includes('app-1'))).toEqual([]);
   });
