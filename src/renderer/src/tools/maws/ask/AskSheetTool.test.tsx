@@ -505,9 +505,9 @@ describe('a session on a machine that doesn’t offer the answer', () => {
     await fake.reply('maws.asks.list', { asks: [{ ...ASK, questions }] });
 
     expect(screen.queryByRole('button', { name: /^Choose f/ })).toBeNull();
-    expect(screen.getAllByText('You can’t choose from mini’s files here yet. Write the path in a note.')).toHaveLength(2);
-    expect(screen.getByText('You can’t choose from mini’s projects here yet. Write its folder in a note.')).toBeTruthy();
-    expect(screen.getByText('You can’t choose from mini’s design systems here yet. Name it in a note.')).toBeTruthy();
+    expect(screen.getAllByText('mini’s files can’t be chosen from here. Write the path in a note.')).toHaveLength(2);
+    expect(screen.getByText('mini’s projects can’t be chosen from here. Write the folder in a note.')).toBeTruthy();
+    expect(screen.getByText('mini’s design systems can’t be chosen from here. Write the name in a note.')).toBeTruthy();
     expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Build one with me']);
     expect(fake.invoked('library.list')).toEqual([]);
 
