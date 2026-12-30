@@ -1,33 +1,43 @@
 // Every tool open at once in a folder on B before a chat runs there, as a person works at it (RW9 F7): a file being
 // written, Source control, Review, one terminal, the page of a server started in it and the words in the box; and what
 // each shows, read back from the window and from B's disk.
+import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { expect, type Locator } from '@playwright/test';
+import { DEV_SERVER } from './dev-server';
 import { q, type Held, type startScene } from './remote-folder';
 import { main, quoting, shownTerminal, terminalRows, terminalSaid, typeInTerminal } from './remote-page';
 import { openSurface, sideColumn, surface } from './shell';
 
-// Says where it stands; `/journey` tells its pages from any other in the app
-const SERVER = `import { appendFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-const [, , port, asked] = process.argv;
-createServer((req, res) => {
-  appendFileSync(asked, req.url + '\\n');
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end('<title>Dev server</title><h1>Served from ' + process.cwd() + '</h1>');
-}).listen(Number(port), '127.0.0.1', () => console.log('ready-on-' + port));
-`;
 const SURFACES = { files: 'Files', 'source-control': 'Source control', review: 'Review', terminal: 'Terminal', browser: 'Browser' } as const;
 export type ToolId = keyof typeof SURFACES;
 
-/** The tools beside the chat whose folder on B is `name`, its file `notes.txt` the one that is written. */
-export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, name: string, port: number) {
+/**
+ * This Mac's own servers under the numbers of B's, which no page of B's may ever reach; what they were asked is `asked`.
+ * With B on this computer they are on `::1`, which Chromium asks first for `localhost`, and B's on 127.0.0.1, which B
+ * asks first: a page that didn't come through B would be theirs.
+ */
+export async function ownPorts(ports: readonly number[], far: boolean) {
+  const asked: string[] = [];
+  const servers: Server[] = [];
+  for (const port of ports)
+    for (const host of far ? ['127.0.0.1', '::1'] : ['::1']) {
+      const server = createServer((req, res) => (asked.push(`${port} ${req.url}`), void res.end('this Mac’s own port')));
+      await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
+      servers.push(server);
+    }
+  return { asked, close: () => servers.forEach((server) => (server.close(), server.closeAllConnections())) };
+}
+
+/** The tools beside the chat whose folder on B is `name`, its file `notes.txt` the one that is written, its server's page on `port` and its API on `api`. */
+export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, name: string, port: number, api: number) {
   const { ground } = s;
   const folder = join(s.bHome, name);
   const at = (file: string) => join(folder, file);
   const asked = join(ground.root, `asked-${port}.log`);
   const server = join(ground.root, 'server.mjs');
-  ground.sh(`cat > ${q(server)} <<'END'\n${SERVER}END`);
+  ground.sh(`cat > ${q(server)} <<'END'\n${DEV_SERVER}END`);
+  const home = `http://localhost:${port}/`;
   const tool = (id: ToolId): Locator => surface(s.page, id);
   const show = async (id: ToolId) => {
     await openSurface(s.page, SURFACES[id]);
@@ -39,6 +49,7 @@ export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, na
   const commits = (subject: string) => tool('source-control').locator('[data-scm-commit]').filter({ hasText: subject });
   let terminal = '';
   let marks = 0;
+  let signedIn = 'nobody';
   const said = async () => {
     const of = async (id: ToolId) => `${id}: ${(await tool(id).innerText({ timeout: 500 }).catch(() => 'not shown')).slice(0, 500)}`;
     const all = [];
@@ -109,29 +120,45 @@ export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, na
 
     /** What the page of B's server says, as it is drawn now. */
     served: () =>
-      held.a!.app.evaluate(async ({ webContents }) => {
-        const view = webContents.getAllWebContents().find((w) => w.getURL().includes('/journey'));
+      held.a!.app.evaluate(async ({ webContents }, url) => {
+        const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(url));
         return view === undefined ? '' : ((await view.executeJavaScript('document.body ? document.body.innerText : ""', true)) as string);
-      }).catch(() => ''),
-    page: (what: string) => quoting(expect.poll(desk.served, { timeout: 60_000, message: what }).toContain(`Served from ${folder}`), said),
-    /** How often the server was asked. */
-    asks: () => (ground.read(asked) ?? '').split('\n').filter(Boolean).length,
+      }, home).catch(() => ''),
+    /** The page as it is on B: at its own address, of the shell's folder, its API and its socket on another port speaking to it; and who is signed in to it. */
+    async page(what: string, who = signedIn) {
+      for (const text of [`Served from ${folder}`, `Signed in: ${who}`, `API for http://localhost:${port}`, `Socket live for http://localhost:${port}`])
+        await quoting(expect.poll(desk.served, { timeout: 60_000, message: `${what}: ${text}` }).toContain(text), said);
+      await expect(tool('browser').locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
+    },
+    /** Signs in to the page, by a redirect that sets its cookie. */
+    async signIn() {
+      await held.a!.app.evaluate(async ({ webContents }, url) => {
+        const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(url))!;
+        await view.executeJavaScript('document.getElementById("sign-in").click()', true);
+      }, home);
+      signedIn = 'round=trip';
+      await desk.page('signed in');
+    },
+    /** How often the page was asked for. */
+    asks: () => (ground.read(asked) ?? '').split('\n').filter((line) => line.endsWith(' /front')).length,
+    /** What B's servers were asked by another name than their own. */
+    misnamed: () => (ground.read(asked) ?? '').split('\n').filter((line) => line !== '' && !line.startsWith(`localhost:${port} `) && !line.startsWith(`localhost:${api} `)),
     async reload() {
       await show('browser');
       const before = desk.asks();
       await tool('browser').getByRole('button', { name: 'Reload page' }).click();
       await quoting(expect.poll(desk.asks, { timeout: 60_000, message: 'B’s server is asked again' }).toBeGreaterThan(before), said);
-      await desk.page('its page');
+      await desk.page('its page, loaded again');
     },
-    async browse(address = `localhost:${port}/journey`) {
+    async browse(address = `localhost:${port}/front`) {
       await show('browser');
       await tool('browser').getByRole('combobox', { name: 'Address' }).click();
       await s.page.keyboard.type(address);
       await s.page.keyboard.press('Enter');
     },
     async serve() {
-      await desk.shell(`${q(ground.node)} ${q(server)} ${port} ${q(asked)} &`);
-      await desk.printed(`ready-on-${port}`, 'the server listens');
+      await desk.shell(`${q(ground.node)} ${q(server)} ${port} ${q(asked)} ${api} ${home}front &`);
+      await desk.printed(`ready at ${home}`, 'the server listens');
     },
 
     /** Every byte and every commit of what is at the path now. */

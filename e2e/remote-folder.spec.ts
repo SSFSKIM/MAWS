@@ -14,11 +14,10 @@
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1), once a route. `[rw9-f7]` lines are its times.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { deskAt } from './support/remote-desk';
+import { deskAt, ownPorts } from './support/remote-desk';
 import { q, startScene, START_REPO, type Held } from './support/remote-folder';
 import { chatText, composerOf, invoke, mainSaid, quietPort, quoting } from './support/remote-page';
 import { farMachine } from './support/rw/far-machine';
@@ -38,7 +37,7 @@ for (const carrier of ['relay', 'direct'] as const) {
     const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-fl-'));
     const held: Held = { scene: null, a: null };
     const far = await farMachine();
-    let decoy: Server | null = null;
+    let own: Awaited<ReturnType<typeof ownPorts>> | null = null;
     try {
       const engine = process.env.MAWS_E2E_REAL_ENGINE;
       const s = await startScene(carrier, (bHome, ground) => {
@@ -50,13 +49,9 @@ for (const carrier of ['relay', 'direct'] as const) {
         return [{ folder: join(bHome, NAME), reply: REPLY }];
       }, held, { root, aUserData, shots: 'rw9-f7', trusted: [START_REPO], ...(far && { far }), ...(engine !== undefined && { engine }) });
       const { b, ground, ways } = s;
-      const port = await quietPort();
-      if (far) {
-        // this Mac's own port under the same number, which no page of B's may ever reach
-        decoy = createServer((_req, res) => res.end('this Mac’s own port'));
-        await new Promise<void>((done) => decoy!.listen(port, '127.0.0.1', done));
-      }
-      const d = deskAt(s, held, NAME, port);
+      const ports = [await quietPort(), await quietPort()] as const;
+      own = await ownPorts(ports, far !== undefined);
+      const d = deskAt(s, held, NAME, ...ports);
       const { folder, said } = d;
       const took: Record<string, number> = {};
       const since = async (what: string, from: number, wait: Promise<unknown>) => {
@@ -66,9 +61,11 @@ for (const carrier of ['relay', 'direct'] as const) {
       const inFolder = (script: string) => ground.sh(`cd ${q(folder)} && ${script}`);
       const noChat = async () => expect((await s.running()).filter(Boolean), 'no session on B').toEqual([]);
       let pid = '';
+      /** Every page so far was B's own, asked for by its own name. */
+      const itsOwn = () => expect([own!.asked, d.misnamed()], 'this Mac’s own ports are never asked, nor B’s by another name').toEqual([[], []]);
       const sameShell = async () => expect(await d.pid(), 'the same shell').toBe(pid);
 
-      await test.step('all of it opens in the folder: a file with unsaved text, a terminal, a commit made there in the log, the change in Review, a page, words in the box', async () => {
+      await test.step('all of it opens in the folder: a file with unsaved text, a terminal, a commit made there in the log, the change in Review, a page with its API and its socket on another port and a sign-in, words in the box', async () => {
         const from = Date.now();
         await since('folder', from, s.openFolder(NAME));
         await d.openFile();
@@ -83,6 +80,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await d.serve();
         await d.browse();
         await d.page('B’s page');
+        await d.signIn();
         await s.write(ASKED);
         pid = await d.pid();
         await d.show('files');
@@ -112,6 +110,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await d.save();
         await d.saved('typed on A\nfirst line\n');
         await d.reload();
+        itsOwn();
         await sameShell();
         await expect(composerOf(s.page)).toContainText(ASKED);
       });
@@ -150,6 +149,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await d.save();
         await d.saved('typed before the swap\ntyped on A\nfirst line\n');
         await sameShell(); // and its server: they run on in the folder they were started in
+        await d.reload();
       });
 
       await test.step('MAWS started again on B: unsaved text and all the rest are there, and work', async () => {
@@ -164,6 +164,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await sameShell();
         inFolder("git commit -q --allow-empty -m 'Made after B started again'");
         await d.committed('Made after B started again');
+        await d.reload();
       });
 
       await test.step('and on A: the same tools, the same shell, the page, the words', async () => {
@@ -182,6 +183,8 @@ for (const carrier of ['relay', 'direct'] as const) {
         const before = d.asks();
         await d.tool('browser').locator('[data-browser-page="suspended"]').getByRole('button').click();
         await quoting(expect.poll(d.asks, { timeout: 60_000 }).toBeGreaterThan(before), said);
+        await d.page('the page after a restart, still signed in');
+        itsOwn();
       });
 
       await test.step('nothing of the folder is where another member could read it', async () => {
@@ -218,6 +221,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         inFolder("git commit -q --allow-empty -m 'Made beside the chat'");
         await d.committed('Made beside the chat');
         await d.reload();
+        itsOwn();
       });
       console.log(`[rw9-f7] ${carrier} on ${process.platform}${far ? ' against another computer' : ''}, ms: ${JSON.stringify(took)}`);
     } finally {
@@ -225,7 +229,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       await held.a?.cleanup();
       await held.scene?.stop();
       far?.close();
-      decoy?.close();
+      own?.close();
       rmSync(aUserData, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
     }

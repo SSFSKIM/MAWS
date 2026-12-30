@@ -67,6 +67,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
 import { B_LOGIN, B_ORGANIZATION, START_FILE, START_REPO, startScene, TRUST_BOOTSTRAP, type Held } from './support/remote-folder';
+import { DEV_SERVER } from './support/dev-server';
 import { chatText, chooseMachine, composerOf, dropTextFile, git, invoke, keepMainLines, listening, machineOf, main, mainSaid, movedTo, newChatInNoProject, paneSaid, placeItem, placesMenu, projectChip, quietPort, quoting, shownTerminal, terminalRows, terminalSaid, typeInTerminal, uploadMention, uploadedFiles } from './support/remote-page';
 import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
@@ -2074,45 +2075,6 @@ const OT_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d2';
 const OT_BRIEF = 'Go on in the folder with the server.';
 const OT_REPLY = 'Going on in the folder on B.';
 const SIGN_IN = 'signin.test';
-// A dev server as one is written for its own machine: the page names `localhost`, its API is on another port and lets that
-// origin alone read it, and a sign-in on another site comes back to `localhost`.
-const HOST_SERVER = `import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-const [, , port, asked, apiPort, signIn] = process.argv;
-const api = createServer((req, res) => {
-  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
-  res.setHeader('Access-Control-Allow-Origin', 'http://localhost:' + port);
-  res.end('for ' + req.headers.origin);
-}).listen(Number(apiPort), '127.0.0.1');
-api.on('upgrade', (req, socket) => {
-  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
-  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-  const text = Buffer.from('live for ' + req.headers.origin);
-  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n');
-  socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
-  socket.on('error', () => {});
-});
-createServer((req, res) => {
-  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  if (req.url === '/front') {
-    return res.end('<title>Front end</title><p id="api"></p><p id="live"></p><a id="sign-in" href="/sign-in">Sign in</a><script>'
-      + 'const say = (id) => (text) => { document.getElementById(id).textContent = text; };'
-      + 'fetch("http://localhost:' + apiPort + '/data").then((r) => r.text()).then((t) => say("api")("API " + t), (e) => say("api")(String(e)));'
-      + 'new WebSocket("ws://localhost:' + apiPort + '/live").onmessage = (m) => say("live")("Socket " + m.data);'
-      + '</script>');
-  }
-  if (req.url === '/sign-in') return res.writeHead(302, { 'Set-Cookie': 'round=trip; Path=/; HttpOnly', Location: signIn }).end();
-  if (req.url === '/form') {
-    let sent = '';
-    req.on('data', (chunk) => { sent += chunk; });
-    return req.on('end', () => res.end('<title>Sent</title><p>Sent ' + req.method + ' ' + req.headers['content-type'] + ' ' + sent.trim() + '</p>'));
-  }
-  if (req.url.startsWith('/back?')) return res.end('<title>Signed in</title><p>Back with ' + (req.headers.cookie ?? 'no cookie') + '</p>');
-  res.end('<title>Dev server</title><h1>Served from ' + process.cwd() + '</h1><p>' + req.url + '</p><a id="next" href="http://localhost:' + port + '/next">next</a>');
-}).listen(Number(port), '127.0.0.1', () => console.log('ready at http://localhost:' + port + '/'));
-`;
 for (const carrier of ['relay', 'direct'] as const) {
   test(`a folder first, over the ${carrier} route: a terminal in it and its server’s page, across a cut link, both sides started again and another folder in its place; Send hands both to the session as they are`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-ot-')));
@@ -2124,7 +2086,7 @@ for (const carrier of ['relay', 'direct'] as const) {
     const askedLog = join(root, 'asked.log');
     const server = join(root, 'server.mjs');
     mkdirSync(journals);
-    writeFileSync(server, HOST_SERVER);
+    writeFileSync(server, DEV_SERVER);
     const makeFolder = () => {
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, OF_FILE), `${OF_TEXT}\n`);
