@@ -41,6 +41,12 @@ export const SHEET = {
   chooseFolders: 'Choose folders…',
   remove: (path: string) => `Remove ${path}`,
   noProjects: 'MAWS has no projects yet.',
+  // a question of a session on another machine, whose files, projects and systems this Mac's own would stand in for
+  notHere: (machine: string) => ({
+    paths: `You can’t choose from ${machine}’s files here yet. Write the path in a note.`,
+    projects: `You can’t choose from ${machine}’s projects here yet. Write its folder in a note.`,
+    systems: `You can’t choose from ${machine}’s design systems here yet. Name it in a note.`,
+  }),
   incomplete: 'Type your Other answer, or clear Other',
   // P2-C3: the note beside an answer, and a choice's previews
   addNote: 'Add note',

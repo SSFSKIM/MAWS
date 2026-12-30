@@ -487,6 +487,37 @@ describe('a capsule’s ask, read-only', () => {
 // P5 O7 M8 ("An older peer"): a machine heard refusing `maws.ask.answer` as not offered greys Submit for its sessions,
 // with the reason in place of the draft's (lane-b/remote-unavailable.ts)
 describe('a session on a machine that doesn’t offer the answer', () => {
+  // RW10 G10: what a question about X asks for is X's. This Mac's picker, projects and library name nothing there, so
+  // none is offered, and nothing of this Mac's goes in the answer.
+  it('offers nothing of this Mac’s for a file, a folder, a project or a design system of another machine', async () => {
+    const remote = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
+    useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-a'), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    const questions: AskQuestion[] = [
+      { id: 'f', question: 'Which file?', modality: 'file' },
+      { id: 'd', question: 'Which folder?', modality: 'folder' },
+      { id: 'r', question: 'Which project?', modality: 'repository' },
+      { id: 's', question: 'Which design system?', modality: 'design_system' },
+    ];
+    const state = askSheetTool.createState({ appSessionId: remote, session: record(remote), instanceId: 'ask-sheet:t', params: { askId: 'toolu_a' } });
+    const Body = askSheetTool.render;
+    render(<Body state={state} ctx={ctx({ appSessionId: remote, session: record(remote) })} />);
+    await fake.reply('maws.asks.list', { asks: [{ ...ASK, questions }] });
+
+    expect(screen.queryByRole('button', { name: /^Choose f/ })).toBeNull();
+    expect(screen.getAllByText('You can’t choose from mini’s files here yet. Write the path in a note.')).toHaveLength(2);
+    expect(screen.getByText('You can’t choose from mini’s projects here yet. Write its folder in a note.')).toBeTruthy();
+    expect(screen.getByText('You can’t choose from mini’s design systems here yet. Name it in a note.')).toBeTruthy();
+    expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Build one with me']);
+    expect(fake.invoked('library.list')).toEqual([]);
+
+    await userEvent.click(within(screen.getByRole('region', { name: 'Which file?' })).getByRole('button', { name: 'Add note' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Note on Which file?' }), '/srv/data.csv');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    const { answers } = fake.invoked('maws.ask.answer')[0] as { answers: AskAnswer[] };
+    expect(answers[0]).toEqual({ id: 'f', question: 'Which file?', status: 'skipped', note: '/srv/data.csv' });
+  });
+
   it('greys Submit with the machine’s reason', async () => {
     const remote = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
