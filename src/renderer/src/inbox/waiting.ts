@@ -45,6 +45,8 @@ export interface Away { mac: string; n: number }
 /** A task's project: the one it was assigned in, else its session's. Null, one whose words did not come here, names neither. */
 export type TaskFiler = (task: BoardTask | null, on: MachineRef) => InboxProject;
 export interface InboxWaiting { items: readonly WaitingItem[]; away: readonly Away[]; filer: Filer; ofTask: TaskFiler }
+/** `reported`: the machines whose word these items are of, as the attention store had it when they were read. */
+export interface InboxRead extends InboxWaiting { reported: ReadonlySet<MachineRef> | null }
 
 export interface Sources {
   local: MachineRef;
@@ -211,8 +213,8 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
   return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ mac: machineName(machines, ref, local), n })), filer, ofTask };
 }
 
-const EMPTY: InboxWaiting = { items: [], away: [], filer: { ofRow: () => 'chats', ofSminos: () => 'chats', knows: () => false, ofPlace: () => 'chats' }, ofTask: () => 'chats' };
-export const useInboxWaiting = create<InboxWaiting>()(() => EMPTY);
+const EMPTY: InboxRead = { reported: null, items: [], away: [], filer: { ofRow: () => 'chats', ofSminos: () => 'chats', knows: () => false, ofPlace: () => 'chats' }, ofTask: () => 'chats' };
+export const useInboxWaiting = create<InboxRead>()(() => EMPTY);
 
 const SETTLE_MS = 80; // several stores move for one event: they are read once
 
@@ -235,7 +237,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
     const [attention, sessions, board, others, sheets, places, { machines }] = [useAttention.getState(), useSessions.getState(), useTaskBoard.getState(), useOtherMacs.getState(), useSheets.getState(), placesStore.getState(), useMachines.getState()] as const;
     const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id), places.of.get(id)?.group]);
     const blocked = [...places.of.values()].flatMap(({ id, inAttention, placed }) => (inAttention && placed.place === 'attention' && placed.why === 'blocked' ? [id, placed.since] : [])); // the map is a new one with each transcript's growth
-    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, attention.requests, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
+    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, attention.requests, attention.reported, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
     if (now.length === inputs.length && now.every((value, i) => value === inputs[i])) return;
     inputs = now;
     const held = useInboxWaiting.getState();
@@ -246,7 +248,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
     const items = next.items.map((item) => (sameValue(before.get(item.id), item) ? before.get(item.id)! : item));
     const same = items.length === held.items.length && items.every((item, i) => item === held.items[i]);
     const filed = projectsMoved(sessions);
-    if (!same || filed || !sameValue(held.away, next.away)) useInboxWaiting.setState({ items: same ? held.items : items, away: sameValue(held.away, next.away) ? held.away : next.away, filer: filed ? next.filer : held.filer, ofTask: filed ? next.ofTask : held.ofTask });
+    if (!same || filed || held.reported !== attention.reported || !sameValue(held.away, next.away)) useInboxWaiting.setState({ reported: attention.reported, items: same ? held.items : items, away: sameValue(held.away, next.away) ? held.away : next.away, filer: filed ? next.filer : held.filer, ofTask: filed ? next.ofTask : held.ofTask });
   };
   let projects: readonly unknown[] = [];
   const projectsMoved = (sessions: SessionsState): boolean => {
