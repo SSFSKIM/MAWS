@@ -95,6 +95,27 @@ it('Stop, even followed by an empty Resume, invalidates the mark but keeps the n
   await next.session.detach('exit');
 });
 
+// RW10 G2: also what MAWS from before it left on a session it had put away by itself, so such a one asks once
+it('words sent after a stop take its mark away: the next Send asks nothing', async () => {
+  const first = await launch();
+  const stopped = first.session.stop('stop');
+  first.transport.exit(0);
+  await stopped;
+  expect(kept().left).toBe('stopped');
+  const { session, transport } = await launch(null);
+  await session.send('go on');
+  await vi.waitFor(() => expect(transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const { uuid } = transport.writes.find((f) => f.type === 'user')!;
+  transport.push({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'lc-1', session_id: sessionId });
+  appendFileSync(transcript, `{"type":"user","uuid":"${uuid}"}\n{"type":"assistant","uuid":"answer"}\n`);
+  transport.push({ type: 'result', subtype: 'success', session_id: sessionId, is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', result: 'done', origin: { kind: 'human' }, user_message_uuids: [uuid] });
+  await vi.waitFor(() => expect(session.status().conversation?.mark).toBe('answer'), { timeout: 10000 });
+  const released = session.stop('stop', { yields: true });
+  transport.exit(0);
+  await released;
+  expect(kept().left).toBe('rest');
+});
+
 const message = (run: Awaited<ReturnType<typeof launch>>) => ({
   point: run.session.status().conversation! as { name: string; mark: string }, text: 'only the engine gets these words',
   standing: 'mine', until: Date.now() + 60000, by: Date.now() + 3000,
