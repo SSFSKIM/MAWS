@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateSigningKey, keyId, NO_CERTIFICATES, type Grant, type SigningKey, signRecord, SIGNING_DOMAINS } from 'org-protocol';
+import { generateSigningKey, keyId, NO_CERTIFICATES, type Grant, type SignedOrgState, type SigningKey, signRecord, SIGNING_DOMAINS } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HeldAttempt, listsAttempt, lookEvery } from '../../src/endpoint/attempt';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
@@ -111,7 +111,7 @@ const keysOnDisk = (dir: string) =>
     return value.keyId ?? value.machineKey?.keyId;
   });
 
-const WRITES = ['setOrg', 'setAttempt', 'claimRecords', 'setMachineKey', 'setLedger', 'setEnrollment', 'removeAttempt'] as const;
+const WRITES = ['setOrg', 'setAttempt', 'claimRecords', 'setMachineKey', 'setLedger', 'setEnrollment', 'joinOwner', 'removeAttempt'] as const;
 
 describe.each(['same', 'other', 'none'] as const)('the change, with %s in force before', (kind) => {
   /** Runs the change on a fresh scene, stopped before or after its `n`th write; null when it made fewer. */
@@ -196,44 +196,86 @@ describe('an attempt', () => {
     expect(machine.state.attempt).toBeNull();
   });
 
-  it.each([['somebody else’s before', true], ['one person’s always', false]] as const)('takes with it what its own chain said of the machine’s owners: %s', async (_what, shared) => {
-    const s = await scene('none');
-    const first = s.chain[0]!;
-    const [owner, other] = [first.state.members[0]!.id, memberId()];
-    const theirs = await newDevice('b');
-    const at = { name: 'studio', ref: s.file.ref, pub: s.newKey.pub };
-    const listing = (owners: string[], pub = at.pub) => (state: { machines: unknown[]; machineNames: unknown[] }) => {
-      state.machines = [{ ...at, pub, owners }];
-      state.machineNames = [{ name: at.name, ref: at.ref }];
-    };
-    const old = await generateSigningKey();
-    const two = await successor(first, [s.admin], (state) => {
-      state.members.push({ id: other, email: 'b@example.com', role: 'member', devices: [theirs.device] });
-      listing([shared ? other : owner], old.pub)(state);
+  describe('what the states read for it said of the machine’s owners goes with it', () => {
+    const LATER = 40 * 86_400_000; // the states before the last are pruned from what is kept
+    /** `s`, and its org's states after `from`: the machine somebody else's (`shared`) or one person's, then that person's, then with the attempt's key. */
+    async function owned(s: Awaited<ReturnType<typeof scene>>, from: SignedOrgState, shared: boolean, oldKey?: string) {
+      const [owner, other] = [from.state.members[0]!.id, memberId()];
+      const [theirs, key] = [await newDevice('b'), oldKey ?? (await generateSigningKey()).pub];
+      const at = { name: 'studio', ref: s.file.ref };
+      const listing = (owners: string[], pub: string) => (state: { machines: unknown[]; machineNames: unknown[] }) => {
+        state.machines = [{ ...at, pub, owners }];
+        state.machineNames = [at];
+      };
+      const two = await successor(from, [s.admin], (state) => {
+        state.members.push({ id: other, email: 'b@example.com', role: 'member', devices: [theirs.device] });
+        listing([shared ? other : owner], key)(state);
+      });
+      const three = await successor(two, [s.admin], listing([owner], key));
+      const four = await successor(three, [s.admin], async (state) => {
+        listing([owner], s.newKey.pub)(state);
+        state.retired.push({ keyId: await keyId(key), pub: key, notAfter: iso(Date.now() + 90_000_000), holder: { machine: at.ref } });
+      });
+      return { owner, two, three, four };
+    }
+    async function aside(shared: boolean) {
+      const s = await scene('none');
+      const { owner, two, three, four } = await owned(s, s.chain[0]!, shared);
+      const pages = [[s.chain[0]!, two, three]];
+      const fetch: typeof globalThis.fetch = async (url) => {
+        if (!String(url).includes('/org/state')) return Response.json({ state: 'listed' });
+        const chain = pages.shift() ?? [];
+        return Response.json({ head: chain.at(-1), chain, transitions: [], certificates: NO_CERTIFICATES, more: false });
+      };
+      const state = EndpointState.open(s.dir);
+      const org = new EndpointOrg(state, { log: () => {} });
+      const attempt = new HeldAttempt({ state, org, deps: { fetch, sleep: async () => {}, now: () => Date.now() + LATER }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+      await attempt.restore();
+      expect(await attempt.look()).toBe('open');
+      expect([state.attempt?.chain?.head?.state.version, state.attempt?.chain?.chain.length], 'the states before are kept no more').toEqual([3, 1]);
+      expect(state.ownerNote, 'the machine is not of that org yet').toBeNull();
+      pages.push([four]);
+      return { s, state, attempt, owner };
+    }
+
+    it.each([['somebody else’s before', true], ['one person’s always', false]] as const)('from a chain of its own: %s', async (_what, shared) => {
+      const { s, state, attempt, owner } = await aside(shared);
+      expect(await attempt.look()).toBe('taken');
+      attempt.stop();
+      for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toEqual(shared ? 'shared' : { org: 'acme', owner });
     });
-    const three = await successor(two, [s.admin], listing([owner], old.pub));
-    const four = await successor(three, [s.admin], async (state) => {
-      listing([owner])(state);
-      state.retired.push({ keyId: await keyId(old.pub), pub: old.pub, notAfter: iso(Date.now() + 90_000_000), holder: { machine: at.ref } });
+
+    it('through an unenrollment, where the change was begun and could not be written', async () => {
+      const { s, state, attempt } = await aside(true);
+      const real = state.setMachineKey.bind(state);
+      state.setMachineKey = () => { throw new Error('no space left on device'); };
+      await attempt.look();
+      attempt.stop();
+      expect(state.attempt?.taken).toBeDefined();
+      state.setMachineKey = real;
+      await state.unenroll(Date.now());
+      for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toBe('shared');
     });
-    const pages = [[first, two, three]];
-    const state = EndpointState.open(s.dir);
-    const fetch: typeof globalThis.fetch = async (url) => {
-      if (!String(url).includes('/org/state')) return Response.json({ state: 'listed' });
-      const chain = pages.shift() ?? [];
-      return Response.json({ head: chain.at(-1), chain, transitions: [], certificates: NO_CERTIFICATES, more: false });
-    };
-    // long after: the first states are pruned from what is kept
-    const org = new EndpointOrg(state, { log: () => {} });
-    const attempt = new HeldAttempt({ state, org, deps: { fetch, sleep: async () => {}, now: () => Date.now() + 40 * 86_400_000 }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
-    await attempt.restore();
-    expect(await attempt.look()).toBe('open');
-    expect([state.attempt?.chain?.head?.state.version, state.attempt?.chain?.chain.length], 'the states before are kept no more').toEqual([3, 1]);
-    expect(state.ownerNote, 'the machine is not of that org yet').toBeNull();
-    pages.push([four]);
-    expect(await attempt.look()).toBe('taken');
-    attempt.stop();
-    for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toEqual(shared ? 'shared' : { org: 'acme', owner });
+
+    it('read into the org file the machine still has, with no enrollment in force to judge it by', async () => {
+      const s = await scene('same');
+      fs.rmSync(join(s.dir, 'machine-key.json')); // moved aside with its ledger at the next start; the org file stays
+      const state = EndpointState.open(s.dir);
+      expect([state.enrollment, state.org?.head?.state.version]).toEqual([null, 2]);
+      const { owner, two, three, four } = await owned(s, s.chain[1]!, true, s.chain[1]!.state.machines[0]!.pub);
+      expect(state.ownerNote).toEqual({ org: 'acme', owner });
+      const org = new EndpointOrg(state, { log: () => {}, now: () => Date.now() + LATER });
+      await org.adopt([two, three], []);
+      expect(state.org?.chain).toHaveLength(1);
+      expect(state.ownerNote, 'an attempt that ends says nothing of the machine').toEqual({ org: 'acme', owner });
+      const attempt = new HeldAttempt({ state, org, deps: { fetch: () => Promise.reject(new Error('no hub here')), sleep: async () => {}, now: Date.now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+      org.onAdopted((change) => attempt.adopted(change.head));
+      await attempt.restore();
+      await org.adopt([four], []);
+      attempt.stop();
+      expect(state.enrollment?.enrollment).toBe('attempt');
+      for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toBe('shared');
+    });
   });
 
   it('is never ended by silence, however old; past its time a refused credential ends it', async () => {

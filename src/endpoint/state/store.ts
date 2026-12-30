@@ -40,7 +40,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
-import { joinOwner, ownerEvidence, OwnerNoteSchema, rememberOwner, type OwnerNote } from './owner-note';
+import { joinOwner, judgedOwner, ownerEvidence, OwnerNoteSchema, rememberOwner, type OwnerNote } from './owner-note';
 import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -289,8 +289,8 @@ const StoreAnsweredSchema = z
  * An enrollment under way (RW11 H3; attempt.ts): its key, its credential and what the state that lists it will leave. The
  * MAC is the one posted with the key (the pairing secret it was made under is not here); `code` is the code's digest, by
  * which the same code entered again goes on with this attempt. `chain` is the org's state where the machine's own `org.json`
- * is of none or of another org, and `owner` what its states, those no longer kept too, said of who owns the machine
- * (owner-note.ts). `taken` marks the change begun: from there the set is written from this file alone.
+ * is of none or of another org, and `owner` what the states read for it, those no longer kept too, said of who owns
+ * the machine (owner-note.ts). `taken` marks the change begun: from there the set is written from this file alone.
  */
 const AttemptSchema = z.strictObject({
   version: z.literal(1),
@@ -762,14 +762,31 @@ export class EndpointState {
   async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[], told: () => void = () => {}): Promise<void> {
     const { org } = this;
     for (;;) {
-      await this.checkedOwners();
+      const before = (await this.checkedOwners()) ?? (org?.head ? await ownerEvidence(org, {}) : null);
       const { enrollment } = this;
-      const facts = enrollment && (await ownerEvidence(value, enrollment, beforePruning));
+      const facts = await ownerEvidence(value, enrollment ?? {}, beforePruning);
       if (org !== this.org) throw new Error('the org file changed while an org state was adopted onto it');
       if (enrollment !== this.enrollment) continue;
-      this.setOrg(value, beforePruning, facts?.claims);
+      this.#judgeAttempt(org, before?.claims);
+      this.#judgeAttempt(value, facts.claims, beforePruning);
+      this.setOrg(value, beforePruning, facts.claims);
       return told();
     }
+  }
+
+  /**
+   * RW11 H3: an attempt on this same org file is judged by the enrollment in force (`rememberOwner`), but where there is
+   * none, or one by another name or ref: then for itself, and what was said stays with it until it is taken.
+   */
+  #judgeAttempt(org: OrgFile | null, claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims'], states?: SignedOrgState[]): void {
+    const [a, now] = [this.#attempt, this.#enrollment];
+    if (a === null || a.chain !== undefined || a.taken !== undefined || (now?.org === a.org && now.ref === a.ref && now.name === a.name)) return;
+    const owner = judgedOwner(a.owner ?? null, a, org, states, claims);
+    if (owner !== null && owner !== a.owner) this.setAttempt({ ...a, owner });
+  }
+  /** Of an attempt whose change has begun: the machine's, though a write of the change failed. */
+  #joinAttempt(): void {
+    if (this.#attempt?.taken !== undefined && this.#attempt.owner !== undefined) this.joinOwner(this.#attempt.owner);
   }
 
   joinOwner(said: OwnerNote): void {
@@ -902,6 +919,7 @@ export class EndpointState {
   /** The attempt ended, or its set is written: its file goes, and its key with it. */
   removeAttempt(): void {
     this.#refuseWrites();
+    this.#joinAttempt();
     removeFile(this.dir, FILES.attempt);
     this.#attempt = null;
   }
@@ -963,6 +981,7 @@ export class EndpointState {
   async unenroll(now: number): Promise<{ aside: string; keyIds: string[] }> {
     this.#refuseWrites();
     await this.checkedOwners();
+    this.#joinAttempt();
     // The kept records outlive the enrollment: their marker names its authority, for the next one to compare.
     const authority = this.#authority === null ? this.#enrolledAuthority() : null;
     if (authority !== null) this.#setAuthority(authority);
