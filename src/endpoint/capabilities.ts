@@ -204,4 +204,5 @@ export const ENDPOINT_CAPABILITIES = [
   // it too (`Endpoint.fatesListed`).
   'rl2.fates', // FATES_CAPABILITY
   'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
+  'rl2.side-threads', // SIDE_THREADS_CAPABILITY (RW10 G10): side.thread.open, a comment's pictures in it as their bytes
 ] as const;

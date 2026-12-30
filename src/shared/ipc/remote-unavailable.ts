@@ -14,8 +14,8 @@
 // - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, the working
 //   directory, the prompt history's append);
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
-// - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
-// - the owner channel, attention's acknowledgement, the side thread's open and its send to the main conversation, and
+// - what acts on the asking client (open or reveal a file on the machine);
+// - the owner channel, attention's acknowledgement, the side thread's send to the main conversation, and
 //   the mods' listing and override (machine-wide: they name no one session's surface).
 //
 // The UX wave (U9, UC-7; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §3): an act offered
@@ -86,14 +86,12 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'files.openExternal': notYet('opening a file there; open a copy here instead'),
   'files.reveal': notYet('showing a file in that machine’s Finder'),
   'files.follow': notYet('following a link to a file outside that session’s folders'), // UX wave U6b-4c (R1, Q6)
-  'side.screenshot.preview': notYet('screenshots'),
   // the owner channel, attention, the side thread, the mods
   'ownerChannel.state': notYet('the owner channel'),
   'ownerChannel.answered': notYet('the owner channel'),
   'ownerChannel.cancel': notYet('the owner channel'),
   'ownerChannel.markRead': notYet('the owner channel'),
   'ownerChannel.folds': notYet('the owner channel'), // UX wave U2b: as ownerChannel.state
-  'side.thread.open': notYet('side threads'),
   'side.sendToMain': notYet('sending a side answer to the main conversation'),
   'mods.list': notYet('the mods that machine runs'),
   'mods.setSessionOverride': notYet('turning a mod on or off for one session'),
@@ -109,6 +107,8 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
  * that one flag alone), Reload skills, and a plan's answer that names the mode after it.
  */
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
+/** RW10 G10: the capability of an endpoint that opens a side thread for another machine's caller (`side.thread.open`), as it forks. */
+export const SIDE_THREADS_CAPABILITY = 'rl2.side-threads';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -193,6 +193,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.tellAgent': RUN_ACTS_CAPABILITY,
   'session.applyFlagSettings': RUN_ACTS_CAPABILITY,
   'session.reloadSkills': RUN_ACTS_CAPABILITY,
+  'side.thread.open': SIDE_THREADS_CAPABILITY, // the machine's owners', as a fork is
   // UX wave U5b-2 (M8): the branch read, the commit read and the working-tree read (GIT_READS_CAPABILITY,
   // ./schema/git.ts); reads, so no ACT_WORDS row
   'git.branchCommits': 'rl2.git-reads',
@@ -240,6 +241,7 @@ export type ActWords = { act: string; done: string; closes?: true; noun?: string
 /** UC-7.5's words per act. A pane's answer has none yet (U12 adds its). */
 export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.fork': { act: 'fork', done: 'forked', closes: true },
+  'side.thread.open': { act: 'open a side thread', done: 'opened', closes: true, noun: 'A side thread' }, // RW10 G10
   'session.archive': { act: 'archive', done: 'archived', closes: true },
   'session.update': { act: 'unarchive', done: 'unarchived', closes: true },
   'session.rename': { act: 'rename', done: 'renamed', closes: true },
@@ -288,7 +290,7 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  * UC-7.5's first table: the sentence a control issuing `command` is disabled with, or null. `label` stands for the act
  * where ACT_WORDS has no row or the control's own label differs. The first row that applies answers: the command is
  * declared; the machine's build does not list its capability; the machine is offline; its link connects or reconnects
- * (an act that `closes`); a fork, or an undelete (U10b), by a member known not to own the machine; an outside act
+ * (an act that `closes`); a fork, a side thread, or an undelete (U10b), by a member known not to own the machine; an outside act
  * (U6f) for a person the roster does not say owns it, unknown included, since this build offers it to owners alone. The
  * `removed` phase is main's to word. RW5: an answer, while what asks for it is drawn from what was kept of the session.
  */
@@ -304,7 +306,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
   if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
-  if (command === 'session.fork' && standing.owner === false) return `Only ${machine}’s owners can fork a session there.`;
+  if ((command === 'session.fork' || command === 'side.thread.open') && standing.owner === false) return `Only ${machine}’s owners can ${command === 'session.fork' ? 'fork a session' : 'open a side thread'} there.`;
   if (command === 'artifacts.undelete' && standing.owner === false) return `Only ${machine}’s owners can restore an artifact there.`; // UX wave U10b
   if ((OUTSIDE_ACTS as readonly string[]).includes(command) && !outsideOffer(standing.owner)) return `Only ${machine}’s owners can ${act} there.`; // UX wave U6f (decision 13)
   return null;
@@ -382,6 +384,7 @@ export function unsureWords(command: CommandName, machine: string, standing: 'as
   const asking = standing === 'asking';
   if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited' || command === 'session.send.waking') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
   if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
+  if (command === 'side.thread.open' && !asking) return `${machine} can’t say whether the side thread opened. Look among this chat’s side threads before you open another.`;
   return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }
 

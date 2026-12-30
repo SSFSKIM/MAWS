@@ -84,6 +84,11 @@ export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
   'session.forget', 'session.setKeep', 'session.generateTitle', 'session.tellAgent',
 ]);
 /**
+ * Those that start a session of their own, and nothing of the one they are made from: each is one operation, on a machine the
+ * person owns signed with no prompt (src/main/device/step-up.ts).
+ */
+export const OWN_STARTS: ReadonlySet<string> = new Set(['session.spawn', 'session.fork', 'side.thread.open']);
+/**
  * The acts a window says what it showed for. A Stop and an answer carry their own, and a person's message is its record's
  * (`intent.send`); a send by itself is a control's (Compact, a relay to an agent), and belongs to its launch.
  */

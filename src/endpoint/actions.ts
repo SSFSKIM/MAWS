@@ -134,9 +134,9 @@ const ENDED: ReadonlySet<unknown> = new Set(['exiting', 'exited']);
 /**
  * `machine` acts whose sealed action the services' ledger does not keep: their args are bulk bytes (P5 O7 M4), or (P5 O8
  * M6a) a composer's draft, written at each pause in the typing, which no handler reads a proof from, or (UX wave U6f,
- * point 3; RW9 F3) a file's save, whose args hold the file's text.
+ * point 3; RW9 F3) a file's save, whose args hold the file's text; and (RW10 G10) a side thread's open, for its pictures.
  */
-export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
+export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart', 'side.thread.open']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
 const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.projects.relocate']);
 

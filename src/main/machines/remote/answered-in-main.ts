@@ -19,6 +19,8 @@ export const ANSWERED_IN_MAIN: Readonly<Partial<Record<CommandName, string>>> = 
   'session.fates.follow': 'the lane B adapter asks nothing: the machine follows it for the session’s `checkout` feed',
   // RW5: main holds the launch its subscription told it
   'session.open': 'the lane B adapter tells the launch it holds of the session’s stream',
+  // RW10 G10: a comment's screenshot is this Mac's own file, whichever machine's chat it is beside
+  'side.screenshot.preview': 'the lane B adapter reads this Mac’s picture; nothing is asked of the machine',
   // a document's open: the window's port bridged here to a `document` stream (the `documents.open` row)
   'artifacts.open': 'the lane B adapter opens the document over a `documents.open` stream and hands the window its port',
   // a terminal's bytes and sizes ride its stream, opened under the offered spawn or attach; the host's state is the link's

@@ -172,6 +172,7 @@ import { createRemoteSheets, SHEET_OVER_LINK, type RemoteSheets } from './remote
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
 import { saveAcross } from './remote-save';
+import { previewHere, threadForThere } from './remote-side'; // RW10 G10
 import { uploadInParts } from './remote-upload';
 
 export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTiming, RemotePtyTiming, RemoteForwardsTiming, Omit<RemotePortTiming, 'consentActMs'> {
@@ -237,6 +238,8 @@ export interface RemoteLaneBDeps {
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
   /** RW9 F6: the chats started on other machines whose first message is still to go; `refresh` reads them again. */
   starting?(): readonly string[];
+  /** RW10 G10: the side threads drawn beside their chats (./replying.ts). */
+  showing?(): readonly string[];
   /** RW10 G3: those a reply field is in (./replying.ts). */
   replying?(): readonly string[];
   /** Machines.remote. */
@@ -282,6 +285,8 @@ export interface RemoteLaneBDeps {
    * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
    */
   standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
+  /** RW10 G10: `<userData>`, the one folder a comment's screenshot is read from; none is without it. */
+  pictures?: string;
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
   /** RW6: what each machine states of a session, held in one place (../sessions/stated.ts). */
@@ -378,6 +383,7 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   // the UX wave (U9): behind `rl2.session-acts`; archive, unarchive and rename `manage`, a dismissal `converse`; M2: a fork
   // in place, the machine's owners', stepped up and answered within its command's budget, never through the spawn table
   'session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.fork',
+  'side.thread.open', // RW10 G10, behind `rl2.side-threads`: a comment's pictures in it (./remote-side.ts), by a fork's right
   // the UX wave (U6f): behind `rl2.outside-files`; a file outside a session's folders opened, listed, chosen and saved
   ...OUTSIDE_ACTS,
 ]);
@@ -409,7 +415,7 @@ const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
   needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? PRESSED_WAKES_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
-const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
+const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork', 'side.thread.open']);
 /**
  * The UX wave (U9, M2): `machine` acts whose work on the machine outlasts the pending bound, answered up to their
  * command's budget past it (`answerMs`): a fork answers once its setup reached `launching`, as a spawn's bound has it.
@@ -604,7 +610,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   const timing: RemoteLaneBTiming = { ...REMOTE_LANE_B_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane>; off(): void }>();
-  const shown = shownSessions(deps.layout, deps.local);
+  const shown = shownSessions(deps.layout, deps.local, deps.showing);
   let revision = 0;
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
   const recordListeners = new Set<() => void>(); // the Peers spec's M1
@@ -908,6 +914,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
+    ...(deps.showing !== undefined && { showing: deps.showing }), // RW10 G10
     ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
@@ -1716,6 +1723,11 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
     if (name === 'files.write') return save(link, name, fields);
+    if (name === 'side.screenshot.preview') return previewHere(fields as CommandInput<'side.screenshot.preview'>, deps.pictures ?? null);
+    if (name === 'side.thread.open') { // RW10 G10: one operation, on the channel it was pressed on or not at all
+      const there = await threadForThere(fields as CommandInput<'side.thread.open'>, deps.pictures ?? null);
+      return there.ok ? answered(link, name, (pending) => machineAct(link, name, there.input, now() + timing.sendPendingMs, { pending, atOnce: true })) : there;
+    }
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
     if (MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
     const lane = lanesOf(link).get(String(fields.appSessionId));
@@ -1738,7 +1750,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => name === 'history.window' || name === 'history.find' || name === 'history.result' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
+    handles: (name) => name === 'side.screenshot.preview' || name === 'history.window' || name === 'history.find' || name === 'history.result' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);

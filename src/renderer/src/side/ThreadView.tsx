@@ -100,7 +100,8 @@ export function promotionQuestionOf(rows: readonly Row[]): string | null {
   return line === undefined ? null : line.slice(3).trim() || null;
 }
 
-export function ThreadView({ parent, child, visible }: { parent: AppSessionId; child: AppSessionId; visible: boolean }) {
+/** `named`: what its parent's conversation names it, until its record is here (RW10 G10: a thread on another machine). */
+export function ThreadView({ parent, child, visible, named = null }: { parent: AppSessionId; child: AppSessionId; visible: boolean; named?: { label: string | null; openedBy: 'comment' | 'btw' | null } | null }) {
   const lineage = useSessions((s) => s.records.get(child)?.lineage ?? null);
   const promoted = lineage?.openedBy === 'btw';
   const question = useTranscriptStore((s) => (promoted ? promotionQuestionOf(s.entries[child]?.rows ?? []) : null));
@@ -119,7 +120,7 @@ export function ThreadView({ parent, child, visible }: { parent: AppSessionId; c
   }, [drawn, parent, child]);
 
   const anchor = lineage?.anchor ?? null;
-  const label = SIDE_COPY.label(anchor?.label ?? null, lineage?.openedBy ?? null);
+  const label = SIDE_COPY.label(anchor?.label ?? named?.label ?? null, lineage?.openedBy ?? named?.openedBy ?? null);
   const path = anchor?.path;
   // E4d start
   const pageUrl = anchor?.kind === 'browser-element' ? anchor.pageUrl : undefined;

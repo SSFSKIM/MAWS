@@ -72,6 +72,15 @@ export function useRemoteUnavailable(appSessionId: AppSessionId | null, ...comma
   return useUnavailable(undefined, appSessionId, commands);
 }
 
+/**
+ * RW10 G10: why the command is not for this session at all, whatever its machine's link does next: declared unavailable, not
+ * offered by its build, or its owners' alone. Null where it can be done now, or once the link is back.
+ */
+export function useRemoteBarred(appSessionId: AppSessionId | null, command: CommandName): string | null {
+  const standing = useRemoteStanding(appSessionId ?? NONE);
+  return standing === null ? null : disabledWords(command, { ...standing, phase: 'up', kept: undefined });
+}
+
 /** The same answer for a control whose label is not the command's act ("Edit" and "Delete" over `session.steer.cancel`). */
 export function useRemoteUnavailableAs(label: string, appSessionId: AppSessionId | null, ...commands: CommandName[]): string | null {
   return useUnavailable(label, appSessionId, commands);

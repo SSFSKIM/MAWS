@@ -1322,11 +1322,17 @@ export class SessionService {
   // record exists when the asking device opens its tab), and a setup that fails before then throws its own sentence. Any
   // other guard outcome is answered as it is, its intent dropped: no card can be drawn for it on another machine.
   async forkFromAnotherMachine(appSessionId: AppSessionId, target: ForkTarget, args: { message: FirstMessage | null; rewindTo: MessageUuid | null }): Promise<StartOutcome> {
-    const allocated = await this.allocateFork(appSessionId, target, args, (source) => {
-      const mode = source.permissionMode.requested;
-      if (this.deps.aboveCeiling?.(mode) ?? true) throw new CeilingRefused(mode);
-    });
-    if (typeof allocated !== 'string') return allocated;
+    const allocated = await this.allocateFork(appSessionId, target, args, this.withinCeiling);
+    return typeof allocated === 'string' ? this.startForAnotherMachine(allocated) : allocated;
+  }
+
+  private readonly withinCeiling = (source: SessionRecord): void => {
+    const mode = source.permissionMode.requested;
+    if (this.deps.aboveCeiling?.(mode) ?? true) throw new CeilingRefused(mode);
+  };
+
+  // A fork's or a side thread's start for another machine: answered at `launching`, its intent dropped when it doesn't start.
+  private async startForAnotherMachine(allocated: AppSessionId): Promise<StartOutcome> {
     this.askedElsewhere.add(allocated); // observation set 4's review: its launches' auto fallback is held to the ceiling too
     const launching = untilLaunching((listener) => (this.setupListeners.add(listener), () => void this.setupListeners.delete(listener)), allocated);
     let outcome: StartOutcome;
@@ -1382,11 +1388,24 @@ export class SessionService {
   // thread's. A screenshot outside the allowed roots throws `ScreenshotRefused`, and a first message larger than a send
   // may be `InvalidSideInput`, both before anything is created.
   async openSideThread(appSessionId: AppSessionId, from: SideThreadFrom): Promise<StartOutcome> {
-    const allocated = await this.serial(appSessionId, async (): Promise<StartOutcome | AppSessionId> => {
+    const allocated = await this.allocateSideThread(appSessionId, from);
+    return typeof allocated === 'string' ? this.startFork(allocated) : allocated;
+  }
+
+  // RW10 G10: the same asked from another machine, held to the machine's ceiling and answered as a fork from there is.
+  async openSideThreadFromAnotherMachine(appSessionId: AppSessionId, from: SideThreadFrom): Promise<StartOutcome> {
+    const allocated = await this.allocateSideThread(appSessionId, from, this.withinCeiling);
+    return typeof allocated === 'string' ? this.startForAnotherMachine(allocated) : allocated;
+  }
+
+  // The thread's intent over the parent read here, unless a guard refuses or `judge` throws (each before anything is written).
+  private allocateSideThread(appSessionId: AppSessionId, from: SideThreadFrom, judge?: (source: SessionRecord) => void): Promise<StartOutcome | AppSessionId> {
+    return this.serial(appSessionId, async (): Promise<StartOutcome | AppSessionId> => {
       const s = await this.ready();
       const source = s.sessions.get(appSessionId);
       const refusal = await sideThreadRefusal(s, appSessionId);
       if (source === null || refusal !== null) return { status: 'refused', appSessionId, ...(refusal ?? { reason: 'unknown_session', message: `no session ${appSessionId}` }) };
+      judge?.(source);
       // UX wave U5a: a comment's `more` joins it, oldest first, in one first message; a refused screenshot of the k-th
       // later comment names `more.<k>`
       const content: ContentBlock[] =
@@ -1408,7 +1427,6 @@ export class SessionService {
       await this.putIntent(intent);
       return intent.appSessionId;
     });
-    return typeof allocated === 'string' ? this.startFork(allocated) : allocated;
   }
 
   // `side.sendToMain` (Design §8): the anchored comment to the parent itself.

@@ -577,11 +577,15 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   let chatsStarting: () => readonly string[] = () => []; // RW9 F6: startIntents' below
   const replying = createReplying(() => remoteLaneB.refresh()); // RW10 G3
   registerMainHandler('remote.replying', ({ to }, { client }) => replying.set(client, to));
+  const showing = createReplying(() => remoteLaneB.refresh(), Infinity); // RW10 G10
+  registerMainHandler('remote.showing', ({ threads }, { client }) => showing.set(client, threads));
   const remoteLaneB = createRemoteLaneB({
     local,
     layout,
     starting: () => chatsStarting(),
+    showing: () => showing.now(), // RW10 G10
     replying: () => replying.now(), // RW10 G3
+    pictures: app.getPath('userData'), // RW10 G10: where the in-app browser's crops are
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
