@@ -48,6 +48,12 @@ describe('cardPresses', () => {
     expect(cardPresses(MODEL, { presses: [press(receipt({ sheet: 'appended', lines: 1 }), [Q2])], settling: NONE, mac: 'studio', live: false }).get('q2')?.words).toBe(SHEET_WORDS.queuedStopped);
   });
 
+  it('does not suggest a dismissal may start the stopped session while the copy still shows the question', () => {
+    const dismiss: SheetLine = { v: 1, key: 'desk-0002', kind: 'dismiss', id: 'q2', by: 'desk' };
+    const appended = receipt({ sheet: 'appended', lines: 1, running: false });
+    expect(drawn([press(appended, [dismiss])]).get('q2')).toMatchObject({ answer: 'dismiss', words: SHEET_WORDS.queuedWord });
+  });
+
   it('reads only the presses of this sheet’s record: another sheet’s q2 is its own', () => {
     const other = press({ state: 'waiting' }, [answer('desk-0006', 'q2', ['No'])], 'press-7', '5eed0000-0000-4000-8000-0000000000ff');
     expect(drawn([other]).size).toBe(0);

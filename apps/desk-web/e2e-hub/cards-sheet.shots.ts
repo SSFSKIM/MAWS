@@ -452,7 +452,7 @@ test.describe('the sheet on the phone, for the owner’s look', () => {
     await openCards(page, world, S.docs);
     await card(page, 'q1').getByRole('radio', { name: 'Remove them' }).click();
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
-    await expect(card(page, 'q1').getByText('Queued. The session is stopped and gets this when it resumes.')).toBeVisible({ timeout: 30_000 });
+    await expect(card(page, 'q1').getByText('Queued. The session may start automatically to pick up your answer.')).toBeVisible({ timeout: 30_000 });
     await expect(card(page, 'q1').getByRole('button', { name: 'Take back' })).toBeVisible();
     await show(card(page, 'q1'));
   });
