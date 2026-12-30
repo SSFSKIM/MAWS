@@ -164,10 +164,11 @@ export function workOf(session: AppSessionId, state: Held = useLayout.getState()
   return heldTabs(state).flatMap(({ space, tab }) => (space !== session || isOwnChat(space, tab) || everywhere.has(tab.id) ? [] : [tab]));
 }
 const isGuest = (session: AppSessionId, state: Held): boolean => heldTabs(state).some(({ space, tab }) => space !== session && tab.kind === 'session' && tab.appSessionId === session);
-// RW9 F2: a folder on another machine is open beside a chat set to it where Files is shown in every session, as by a Files
-// of the chat's own. Read from the intent, which a relaunch has before anything else knows of the choice.
+// RW9 F2: a folder on another machine is open beside a chat set to it where a tool that shows it is in every session, as by
+// one of the chat's own. Read from the intent, which a relaunch has before anything else knows of the choice.
+const SHOWS_THE_FOLDER: ReadonlySet<string> = new Set(['files', 'source-control', 'review']); // RW9 F4: the last two
 function showsFolderThere(session: AppSessionId, state: Held): boolean {
-  if (![...state.panelPinned, ...state.mainPins].some((ref) => ref.toolId === 'files')) return false;
+  if (![...state.panelPinned, ...state.mainPins].some((ref) => ref.toolId !== undefined && SHOWS_THE_FOLDER.has(ref.toolId))) return false;
   const checkout = useSetup.getState().intents.get(session)?.elsewhere?.checkout;
   return checkout != null && checkout !== HOME_CHECKOUT;
 }

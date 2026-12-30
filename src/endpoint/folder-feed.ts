@@ -1,6 +1,7 @@
 // The machine's `folder` feed (RW9 F1, behind `rl2.folders`; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md,
 // "The wire"): the changes in one folder no session is in, which the sub names by its binding. The machine's services tell
-// `folder.changed` for each folder some caller watches, by the folder's id; a feed carries its own folder's.
+// `folder.changed` for each folder some caller watches, by the folder's id, and (RW9 F4) `folder.git.changed`, a new
+// status of the checkout it was bound to, by that one's id; a feed carries its own folder's.
 //
 // It is one of the machine's member owners' alone (authorize.ts), for a binding this machine made under the member's
 // enrollment as it stands. Whether the folder is still that one is the watch's question, asked at each change. When the
@@ -9,7 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { FolderAsker } from '@shared/ipc/schema/folder';
-import { decodeBinding, idOf } from '@shared/machine/folder-statement';
+import { checkoutIdOf, decodeBinding, idOf } from '@shared/machine/folder-statement';
 import type { Subscription } from './subscriptions';
 
 export type FolderFeedsContext = {
@@ -18,7 +19,7 @@ export type FolderFeedsContext = {
   machine?(): string | null;
   backlogBytes?: number;
 };
-type Open = { sub: Subscription; id: string; enrollment: string; seq: number; reads: number; held: boolean; stands: boolean /* the first reading said so, and `subbed` went */ };
+type Open = { sub: Subscription; id: string; checkout: string; enrollment: string; seq: number; reads: number; held: boolean; stands: boolean /* the first reading said so, and `subbed` went */ };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -34,7 +35,7 @@ export class FolderFeeds {
   open(sub: Subscription): void {
     const binding = 'folder' in sub.message && sub.message.folder !== undefined ? decodeBinding(sub.message.folder) : null;
     if (binding === null || binding.machine !== this.#ctx.machine?.()) return void sub.end('removed');
-    const open: Open = { sub, id: idOf(binding), enrollment: binding.enrollment, seq: 0, reads: 0, held: false, stands: false };
+    const open: Open = { sub, id: idOf(binding), checkout: checkoutIdOf(binding), enrollment: binding.enrollment, seq: 0, reads: 0, held: false, stands: false };
     this.#open.set(sub, open);
     void this.#read(open);
   }
@@ -56,9 +57,9 @@ export class FolderFeeds {
   }
 
   event(owner: string, { name, payload }: { name: string; payload: unknown }): void {
-    if (owner !== 'machine' || name !== 'folder.changed' || !isObject(payload)) return;
+    if (owner !== 'machine' || (name !== 'folder.changed' && name !== 'folder.git.changed') || !isObject(payload)) return;
     for (const open of this.#open.values()) {
-      if (open.id !== payload.id || !open.stands || open.sub.ended) continue;
+      if (payload.id !== (name === 'folder.changed' ? open.id : open.checkout) || !open.stands || open.sub.ended) continue;
       if (open.sub.backlog > (this.#ctx.backlogBytes ?? BACKLOG_BYTES)) open.sub.end('behind');
       else open.sub.ev({ epoch: this.#epoch, seq: ++open.seq }, { name, payload });
     }

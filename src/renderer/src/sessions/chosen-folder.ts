@@ -14,6 +14,7 @@ import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { forgetRepository } from '../ipc/git-at';
 import { elsewhereFor, folderStandingOf, forgetFolders, opensFolders, reasonOf, sayFolder, type FolderStanding } from '../ipc/place';
 import { useMachines } from '../stores/machines';
 import { useLayout } from '../stores/layout';
@@ -29,7 +30,7 @@ const TAKES_THE_PATH: ReadonlySet<string> = new Set<FolderReason>(['enrollment',
 const MAY_BE_BACK: ReadonlySet<string> = new Set<FolderReason>(['gone', 'unreadable', 'no-folder']);
 
 /** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody pressed, so nobody is told that it is asked, and no other folder is taken for the one it holds. What came of it, for who asks again: `unanswered`, or `passed` where the chat has another folder by now. */
-export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { open?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<'answered' | 'unanswered' | 'passed'> {
+export async function openChosenFolder(tab: AppSessionId, { quiet, open, take }: { open?: true; take?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<'answered' | 'unanswered' | 'passed'> {
   const target = elsewhereFor(tab);
   if (target === null || target.checkout === null || target.checkout === HOME_CHECKOUT) return 'passed';
   const was = folderStandingOf(tab);
@@ -37,9 +38,9 @@ export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { o
   const same = folder !== undefined && (quiet === true || !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason))); // it asks after the folder it holds
   if (quiet !== true) sayFolder(tab, target, { at: 'opening' });
   const ask = (input: CommandInput<'folder.open'>) => client.invoke('folder.open', input, { machine: target.machine }).catch(() => null);
-  let result = await ask(same && how.open !== true ? { binding: folder.binding } : { path: folder?.path ?? checkout, ...how });
-  // a protected folder is opened by its path alone; another one there now is said by the one it holds, and not taken
-  if (same && how.open === true && result?.ok === true && result.value.status === 'open' && result.value.id !== folder.id) result = await ask({ binding: folder.binding });
+  let result = await ask(same && open !== true && take !== true ? { binding: folder.binding } : { path: folder?.path ?? checkout, ...(open === true && { open }) });
+  // a protected folder, and one whose repository changed (`take`), is opened by its path alone; another one there now is said by the one it holds, and not taken
+  if (same && (open === true || take === true) && result?.ok === true && result.value.status === 'open' && result.value.id !== folder.id) result = await ask({ binding: folder.binding });
   const now = useRemoteSpawn.getState().chosen.get(tab);
   if (now === undefined || !samePlace(now, target)) return 'passed'; // chosen again meanwhile
   if (now.folder?.binding !== folder?.binding) {
@@ -57,6 +58,7 @@ export async function openChosenFolder(tab: AppSessionId, { quiet, ...how }: { o
     return 'answered';
   }
   const { path, id, binding, tools } = result.value;
+  if (quiet !== true) forgetRepository(tab); // what was said of its repository stands until the person takes that one
   sayFolder(tab, target, null);
   if (now.folder?.binding !== binding) {
     const { trust, ...place } = now;
@@ -173,5 +175,6 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
   return () => {
     offs.forEach((off) => off());
     forgetFolders();
+    forgetRepository();
   };
 }

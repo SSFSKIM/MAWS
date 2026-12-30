@@ -8,6 +8,8 @@ import { ReviewIcon } from '../../../ui/workspace-icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
+import { useFolderCheckout } from '../../../panel/folder-checkout';
+import { FolderStanding } from '../../../panel/FolderStanding';
 import { useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { Standing } from '../../../ui/standing';
@@ -44,7 +46,10 @@ export { ReviewIcon };
 function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext }) {
   const { ui } = state;
   const shown = ctx.appSessionId;
-  const { directory, gone, offered } = useShownFolder(ctx.session); // none once it is gone, until the person takes another
+  const own = useShownFolder(ctx.session); // none once it is gone, until the person takes another
+  const { gone, offered } = own;
+  const before = useFolderCheckout(shown, REVIEW_COPY.standing.subject); // RW9 F4: of its folder, before the chat starts
+  const directory = before === null ? own.directory : before.directory;
   // A pinned tool shown for another session starts over there, and so does a session whose working folder changed (UX
   // wave U8c-2: the agent moved); an open() waiting is applied after that. Until then nothing renders, so no read is made
   // for the old scope and nothing chosen in the old folder is applied to the new one; the same session in the same folder
@@ -60,13 +65,14 @@ function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext 
     if (Object.keys(next).length > 0) ui.setState(next);
   }, [ui, shown, directory, synced, requested]);
 
-  if (standing !== null) return <Standing state={standing} />;
+  if (shown !== null && before !== null && before.why !== null) return <FolderStanding appSessionId={shown} state={before.why} />;
+  if (before === null && standing !== null) return <Standing state={standing} />;
   if (shown !== null && gone !== null && directory === null) return <GoneNotice appSessionId={shown} gone={gone} />;
   if (shown === null || directory === null) return null; // unreachable: no folder always has a standing
   if (!synced) return null;
   return (
     <OfferedFolder appSessionId={shown} offered={offered}>
-      <ReviewShell key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} ui={ui} hostId={ctx.editorHost.tabId} hostMode="panel" chips focusRequest={ctx.focusRequest} visible={ctx.visible} />
+      <ReviewShell key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} folder={before?.path} ui={ui} hostId={ctx.editorHost.tabId} hostMode="panel" chips focusRequest={ctx.focusRequest} visible={ctx.visible} />
     </OfferedFolder>
   );
 }

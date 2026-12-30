@@ -25,6 +25,7 @@ import { validateWorktreeName, worktreeDirName, type BranchStatus, type Worktree
 import { normalizePath } from '@shared/sessions/trust';
 import { canonicalPath, occupancyOf, type HolderDeps } from '../sessions/holders';
 import { mainCheckout, type CheckoutReads } from './main-checkout';
+import { GitTooOldError, worktreeListed } from './oldest';
 import { parseStatus } from './porcelain';
 import { GitCommandError, type GitRun } from './runner';
 
@@ -277,6 +278,7 @@ export class WorktreeService {
     requireAbsolute(repoRoot);
     const out = await this.git(repoRoot, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir']);
     const [toplevel, commonDir, gitDir] = out.split('\n').map((line) => line.trim());
+    if (toplevel?.startsWith('--path-format')) throw new GitTooOldError();
     if (!toplevel || !commonDir || !gitDir) throw new Error(`git rev-parse answered no toplevel, common dir and git dir for ${repoRoot}`);
     const [common, git, top] = await Promise.all([canonicalPath(commonDir), canonicalPath(gitDir), canonicalPath(toplevel)]);
     if (basename(commonDir) === '.git') return { root: await canonicalPath(dirname(commonDir)), commonDir: common, isMain: true, toplevel: top };
@@ -291,7 +293,7 @@ export class WorktreeService {
   // `listedPath` names it.
   private async entries(repo: Repo): Promise<WorktreeInfo[]> {
     const { root } = repo;
-    const out = await this.git(root, ['worktree', 'list', '--porcelain', '-z']);
+    const out = await worktreeListed(this.deps.git, root);
     const stanzas: Map<string, string>[] = [];
     let current: Map<string, string> | null = null;
     for (const line of out.split('\0')) {

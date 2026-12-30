@@ -865,7 +865,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       const l = await lab({ endpoint: { setup: where } as never });
       const bindings = new FolderBindings({ machine: l.f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
       cleanups.push(() => void bindings.dispose());
-      registerFolderHandlers({ bus: l.f.spine.bus as never, bindings, files: {} as never });
+      registerFolderHandlers({ bus: { ...l.f.spine.bus, onEmitted: () => () => undefined } as never, bindings, files: {} as never, git: { onPass: () => () => undefined } as never });
       const { binding } = (await l.a.cmd('folder.open', { path: '~/site' })) as { binding: string };
       const start = (label = 't1') => l.a.cmd('pty.spawnIn', { binding, chat: CHAT, label, cols: 80, rows: 24 }) as Promise<{ status: string; ptyId: string; reason?: string }>;
       return { l, site: join(home, 'site'), start };

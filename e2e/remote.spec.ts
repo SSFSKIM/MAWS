@@ -65,6 +65,7 @@ import { worktreeDirName } from '../src/shared/sessions/worktree';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
+import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
@@ -1873,7 +1874,7 @@ for (const direct of [false, true]) {
         await expect(main(page).locator('[data-submit-state]'), 'nothing is sent there meanwhile').toHaveAttribute('aria-disabled', 'true');
         restore();
         await says('here', 'back');
-        expect(await box()).toEqual(before);
+        await expect.poll(box, { timeout: 30_000, message: 'the tree is read again, in its place' }).toEqual(before);
       });
 
       const another = join(root, 'atlas-before');
@@ -2554,6 +2555,223 @@ for (const carrier of ['relay', 'direct'] as const) {
       });
     } finally {
       await (a as MawsLaunch | null)?.cleanup();
+      await scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+// RW9 F4 (docs/protocol/folder-binding.md): Git of a folder on B before any chat runs in it, over a slow relay and over
+// the direct carrier. The folder is inside a repository nobody has trusted on B, whose config and attributes name a filter
+// and a file-system monitor that would leave a mark; none is left. A commit made on B shows by itself, one made while A was
+// cut off once it is back, and another repository put in the place of this one is said and never shown as it.
+// `[rw9-f4]` lines: the reads by each name, the folder's and a session's in the same folder.
+for (const [way, path] of [['a slow relay', 'macos/relay/impaired'], ['the direct carrier', 'macos/direct/quick']] as const) {
+  test(`Git in a folder first: Source control and Review read B’s checkout before a chat, over ${way}`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-gf-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-gf-'));
+    const bHome = join(root, 'b-home');
+    const repo = join(bHome, 'studio');
+    const folder = join(repo, 'app');
+    const ran = join(root, 'ran');
+    const timed = join(bHome, 'timed'); // trusted on B, for a session to run in
+    mkdirSync(timed, { recursive: true });
+    const commit = (message: string) => git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.fsmonitor=false', '-c', 'filter.mark.clean=cat', 'commit', '-qam', message);
+    const commitEmpty = (message: string) => git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.fsmonitor=false', 'commit', '-q', '--allow-empty', '-m', message);
+    const change = (name: string, text: string) => writeFileSync(join(folder, name), text);
+    const makeRepository = (branch: string) => {
+      git(repo, 'init', '-q', '-b', branch);
+      git(repo, 'add', '.');
+      commit('first');
+      git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+      // what runs in a folder its machine trusts, and must not here
+      git(repo, 'config', 'filter.mark.clean', `echo filter >> '${ran}'; cat`);
+      git(repo, 'config', 'core.fsmonitor', `echo monitor >> '${ran}'; false`);
+    };
+    mkdirSync(join(repo, 'lib'), { recursive: true });
+    mkdirSync(folder);
+    change('notes.txt', 'one\ntwo\nthree\n');
+    change('built.js', 'made\n');
+    writeFileSync(join(repo, 'lib', 'shared.ts'), 'export const n = 1;\n');
+    writeFileSync(join(repo, '.gitignore'), 'built.js\n');
+    writeFileSync(join(repo, '.gitattributes'), '*.txt filter=mark\n');
+    makeRepository('main');
+    git(repo, '-c', 'core.fsmonitor=false', '-c', 'filter.mark.clean=cat', 'switch', '-qc', 'work');
+    writeFileSync(join(repo, 'lib', 'shared.ts'), 'export const n = 2;\n');
+    commit('Count two');
+    const route = new NativeRoute(path);
+    let scene: RemoteScene | null = null;
+    let a: MawsLaunch | null = null;
+    try {
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: {
+        root: '/tmp',
+        env: { HOME: bHome, DISABLE_AUTOUPDATER: '1', MAWS_E2E_ENGINE_BIN: writeCuaEngine(join(root, 'cua-engine'), { ready: true, retry: true, control: true, lifeMs: 600_000 }) },
+        prepare: ({ claudeConfigDir }) => {
+          writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [timed]: { hasTrustDialogAccepted: true } } }));
+          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        },
+      } });
+      const { b } = scene;
+      route.bindTarget(b.ref);
+      a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+      keepMainLines(a);
+      const { page } = a;
+      const [scm, review, files] = ['source-control', 'review', 'files'].map((id) => surface(page, id));
+      const said = async () => `Source control: ${(await scm.innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 800)}\nReview: ${(await review.innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 800)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((line) => /folder|git|refus|endpoint/i.test(line)).slice(-30).join('\n')}`;
+      const linkUp = () => expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B is up\n${mainSaid(page)}` }).toBe('up');
+      await linkUp();
+      expect((await machineOf(page, b.ref))?.carrier).toBe(route.direct ? 'direct' : 'relay');
+      const shots = join(REPO_ROOT, 'test-results', 'rw9-f4');
+      mkdirSync(shots, { recursive: true });
+      const pictures = async (name: string) => {
+        for (const theme of ['dark', 'light'] as const) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await page.screenshot({ path: join(shots, `${name}-${theme}-${route.direct ? 'direct' : 'relay'}.png`) });
+        }
+      };
+      const took: Record<string, number> = {};
+      const commitRow = (subject: string) => scm.locator('[data-scm-commit]').filter({ hasText: subject });
+      const shows = async (what: string, from: number, wait: Promise<unknown>) => {
+        await quoting(wait, said);
+        took[what] = Date.now() - from;
+      };
+
+      await test.step('a folder inside a repository on B is chosen; Files marks what Git ignores and what changed', async () => {
+        change('notes.txt', 'one\ntwo, changed on B\nthree\n');
+        await newChatInNoProject(page);
+        await chooseMachine(page, B_NAME);
+        await openSurface(page, 'Files');
+        await projectChip(page, null).click();
+        await placeItem(page, 'Open folder').click();
+        const sheet = page.getByRole('dialog', { name: `Open a folder on ${B_NAME}` });
+        const folders = sheet.getByRole('list', { name: `Folders on ${B_NAME}` });
+        await quoting(folders.getByRole('button', { name: 'studio', exact: true }).click({ timeout: 60_000 }), said);
+        await folders.getByRole('button', { name: 'app', exact: true }).click();
+        await expect(sheet.getByText('~/studio/app', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        const top = files.locator(`[role="treeitem"][data-kind][data-path="${folder}"]`);
+        await quoting(expect(top).toBeVisible({ timeout: 60_000 }), said);
+        await expect(async () => {
+          if ((await top.getAttribute('aria-expanded')) !== 'true') await top.click();
+          await expect(files.locator(`[data-ignored][data-path="${join(folder, 'built.js')}"]`)).toBeVisible({ timeout: 3_000 });
+        }).toPass({ timeout: 30_000 });
+        await quoting(expect(files.locator('[data-files-changed]')).toBeVisible({ timeout: 30_000 }), said);
+        await pictures('files');
+      });
+
+      await test.step('Source control shows the branch, the change and the commits, and says it is the whole repository', async () => {
+        const from = Date.now();
+        await openSurface(page, 'Source control');
+        await shows('scmShown', from, expect(commitRow('Count two')).toBeVisible({ timeout: 60_000 }));
+        await expect(scm.locator('[data-scm-where-branch]')).toContainText('work');
+        await expect(scm.locator('[data-scm-uncommitted]')).toContainText('1');
+        await expect(scm.locator('[data-whole-repository]')).toContainText('studio');
+        await pictures('source-control');
+      });
+
+      await test.step('Review shows the working tree, the branch, what is staged and a commit, and no turn', async () => {
+        const from = Date.now();
+        await openSurface(page, 'Review');
+        const changed = review.locator('[data-review-file="app/notes.txt"]');
+        await shows('reviewShown', from, expect(changed.getByText('two, changed on B')).toBeVisible({ timeout: 60_000 }));
+        await expect(review.locator('[data-chip="turn"]')).toHaveCount(0);
+        await pictures('review');
+        await review.locator('[data-chip="branch"]').click();
+        await quoting(expect(review.locator('[data-review-file="lib/shared.ts"]')).toBeVisible({ timeout: 30_000 }), said);
+        await expect(review.locator('[data-review-file="lib/shared.ts"] [data-open-file]'), 'B gives no file outside the folder').toHaveCount(0);
+        await expect(changed.locator('[data-open-file]')).toBeVisible();
+        git(repo, '-c', 'core.fsmonitor=false', '-c', 'filter.mark.clean=cat', 'add', 'app/notes.txt');
+        await quoting(review.locator('[data-chip="staged"]').click({ timeout: 60_000 }), said);
+        await quoting(expect(changed.getByText('two, changed on B')).toBeVisible({ timeout: 30_000 }), said);
+        await openSurface(page, 'Source control');
+        await commitRow('Count two').click();
+        await quoting(expect(review.locator('[data-chip="commit"][aria-pressed="true"]')).toBeVisible({ timeout: 30_000 }), said);
+        await quoting(expect(review.locator('[data-review-file="lib/shared.ts"]').getByText('export const n = 2;')).toBeVisible({ timeout: 30_000 }), said);
+      });
+
+      await test.step('a commit made on B shows with no click', async () => {
+        await openSurface(page, 'Source control');
+        const from = Date.now();
+        commit('Made in a terminal on B');
+        await shows('commitShown', from, expect(commitRow('Made in a terminal on B')).toBeVisible({ timeout: 60_000 }));
+        await quoting(expect(scm.locator('[data-scm-uncommitted]')).toContainText('0', { timeout: 30_000 }), said);
+      });
+
+      await test.step('one made while A was cut off shows once A is back, and one after B restarted', async () => {
+        route.cut();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000 }).not.toBe('up');
+        commitEmpty('Made while A was away');
+        await pictures('away');
+        route.restore();
+        await linkUp();
+        await quoting(expect(commitRow('Made while A was away')).toBeVisible({ timeout: 90_000 }), said);
+        await b.restart();
+        await linkUp();
+        commitEmpty('Made after a restart');
+        await quoting(expect(commitRow('Made after a restart')).toBeVisible({ timeout: 90_000 }), said);
+        await expect(page.locator('[data-standing]')).toHaveCount(0);
+      });
+
+      await test.step('no program the repository names was run', () => {
+        expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('');
+      });
+
+      await test.step('another repository in its place is said, not shown, and taken by one press', async () => {
+        renameSync(join(repo, '.git'), join(root, 'was.git'));
+        makeRepository('planted');
+        const another = scm.getByText('Another repository is here now');
+        await quoting(expect(another).toBeVisible({ timeout: 90_000 }), said);
+        await expect(scm).not.toContainText('planted');
+        await pictures('another-repository');
+        await scm.getByRole('button', { name: 'Open again', exact: true }).click();
+        await quoting(expect(scm.locator('[data-scm-where-branch]')).toContainText('planted', { timeout: 60_000 }), said);
+      });
+
+      await test.step('and another folder', async () => {
+        mkdirSync(join(root, 'next', 'app'), { recursive: true });
+        renameSync(repo, join(root, 'was-studio'));
+        renameSync(join(root, 'next'), repo); // at once, so nobody finds nothing there
+        await quoting(expect(scm.getByText('Another folder is here now')).toBeVisible({ timeout: 90_000 }), said);
+      });
+      expect(b.log(), 'B’s log names no folder').not.toContain(folder);
+
+      await test.step('the same reads by each name, a session’s in the same folder beside the folder’s', async () => {
+        git(timed, 'init', '-q', '-b', 'main');
+        for (const name of ['notes.txt', 'more.txt']) writeFileSync(join(timed, name), 'one\n');
+        git(timed, 'add', '.');
+        git(timed, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-qm', 'first');
+        writeFileSync(join(timed, 'notes.txt'), Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
+        await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+        const { id: projectId } = await b.request<{ id: string }>('session.projects.add', { directory: timed });
+        const { appSessionId } = await b.request<{ appSessionId: string }>('session.create', { projectId, location: { kind: 'directory', path: timed } });
+        const started = await b.request<{ status: string }>('session.start', { appSessionId, message: { content: 'rw9 f4', display: 'rw9 f4' }, options: { gateway: 'direct' } });
+        expect(started.status, `B's session starts (${JSON.stringify(started)})`).toBe('starting');
+        let engine: string | null = null;
+        await expect
+          .poll(async () => (engine = (await b.request<{ engineSessionId: string | null }>('session.status', { appSessionId }).catch(() => null))?.engineSessionId ?? null), { timeout: 60_000, message: `B's session runs\n${b.log().slice(-3000)}` })
+          .not.toBeNull();
+        await scene!.sminos.list({ engine: engine!, app: appSessionId, owners: [scene!.member], project: 'e2e-remote-gf', title: 'B’s session in the folder', cwd: timed });
+        const { binding } = await invoke<{ binding: string }>(page, 'folder.open', { path: timed }, b.ref);
+        const ofSession = { machine: b.ref, session: appSessionId } as unknown as MachineRef;
+        const kinds: [string, string, Record<string, unknown>][] = [['diff', 'git.diff', { scope: 'all' }], ['changesSince', 'git.changesSince', { against: 'HEAD' }], ['branchCommits', 'git.branchCommits', { limit: 50 }]];
+        await expect(async () => void (await invoke(page, 'git.diff', { scope: 'all', directory: timed }, ofSession)), 'A may read B’s session’s checkout, once it is listed').toPass({ timeout: 60_000 });
+        const reads: Record<string, number[]> = {};
+        for (let i = 0; i < 15; i++)
+          for (const [label, name, input] of kinds)
+            for (const ofFolder of i % 2 === 0 ? [true, false] : [false, true]) {
+              const begun = performance.now();
+              if (ofFolder) await invoke(page, `folder.${name}`, { ...input, binding }, b.ref);
+              else await invoke(page, name, { ...input, directory: timed }, ofSession);
+              (reads[`${label}.${ofFolder ? 'folder' : 'session'}`] ??= []).push(performance.now() - begun);
+            }
+        for (const [label, all] of Object.entries(reads)) took[label] = Math.round([...all].sort((x, y) => x - y)[Math.floor(all.length / 2)]!);
+        console.log(`[rw9-f4] ${route.path} on ${process.platform}, ms: ${JSON.stringify(took)}`);
+      });
+    } finally {
+      await a?.cleanup();
       await scene?.stop();
       rmSync(aUserData, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });

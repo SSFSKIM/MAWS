@@ -20,6 +20,7 @@ import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/i
 import type { GitChangesSinceInput, GitCommit, GitCommitDiffInput, GitDiff, GitDiffFile, GitDiffInput, GitUntrackedCount } from '@shared/ipc/schema/git';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
+import { gitAt } from '../../../ipc/git-at';
 import { pathTarget } from '../../../ipc/machine';
 import type { useGit } from '../../../stores/git';
 import { REVIEW_SCOPE_BYTES_CAP, splitPatch, type PatchFile } from './review-model';
@@ -143,7 +144,7 @@ export function failedWith(error: IpcError): DiffError {
 
 // A read's call on the bridge, by its command (each with its own input's type).
 const invokeRead = (client: MawsBridge, read: DiffRead, options: ReturnType<typeof pathTarget>): Promise<CommandResult<DiffRead['name']>> =>
-  read.name === 'git.diff' ? client.invoke('git.diff', read.input, options) : read.name === 'git.changesSince' ? client.invoke('git.changesSince', read.input, options) : client.invoke('git.commitDiff', read.input, options);
+  read.name === 'git.diff' ? gitAt(client, 'git.diff', read.input, options) : read.name === 'git.changesSince' ? gitAt(client, 'git.changesSince', read.input, options) : gitAt(client, 'git.commitDiff', read.input, options);
 const asRead = (input: GitDiffInput | DiffRead): DiffRead => ('name' in input ? input : { name: 'git.diff', input });
 
 // `set` is the owning store's: the cache writes only its `diffs` and `files`.

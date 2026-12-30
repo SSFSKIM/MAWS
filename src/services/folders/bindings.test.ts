@@ -290,13 +290,27 @@ describe('its checkout', () => {
     expect(await bindings.reopen(binding, ME)).toMatchObject({ repository: null });
   });
 
+  it('is said of the folder, where the folder went while its repository was looked at', async () => {
+    const went: Record<string, () => void> = { replaced: () => swap(path), gone: () => renameSync(path, `${path}.away`) };
+    let path = '';
+    let act: (() => void) | null = null;
+    // the host asks for its own folders between the two: the folder has been found by then, and its repository not yet
+    const bindings = host({ own: () => { act?.(); act = null; return []; } });
+    for (const [reason, go] of Object.entries(went)) {
+      path = repo(dir('Code', reason));
+      const { binding } = await opened(bindings, path);
+      act = go;
+      expect(await refusal(bindings, binding, ME, { repository: true })).toBe(reason);
+    }
+  });
+
   it('a folder that becomes a repository is still that folder, and no checkout until it is opened again', async () => {
     const path = dir('site');
     const bindings = host();
     const before = await opened(bindings, path);
     repo(path);
     expect(await refusal(bindings, before.binding)).toBeNull();
-    expect(await refusal(bindings, before.binding, ME, { repository: true })).toBe('repository-replaced');
+    expect(await refusal(bindings, before.binding, ME, { repository: true })).toBe('repository-new');
     const after = await opened(bindings, path);
     expect(after.id).toBe(before.id);
     expect(await refusal(bindings, after.binding, ME, { repository: true })).toBeNull();

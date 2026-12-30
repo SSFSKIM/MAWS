@@ -11,6 +11,12 @@ export const grades = {
   'folder.read': 'list',
   'folder.watch': 'list',
   'folder.unwatch': 'list',
+  'folder.git.watch': 'list', // RW9 F4
+  'folder.git.unwatch': 'list',
+  'folder.git.diff': 'list',
+  'folder.git.changesSince': 'list',
+  'folder.git.commitDiff': 'list',
+  'folder.git.branchCommits': 'list',
   'folder.asked': 'internal', // the endpoint's, with who asks
   // RW9 F3: a machine's own right, since no session's rank speaks of it: the terminal's, as a save outside a session's
   // folders takes. Whoever owns the machine holds it, and a read-only machine refuses it
