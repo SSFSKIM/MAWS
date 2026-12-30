@@ -41,6 +41,8 @@ export interface OlderPagesState {
   // Additive (RW5, launch.ts): what is older and not loaded begins with events of the running launch that the key holds
   // light: the line "Loading earlier work" stands above the first row
   unread?: true;
+  // Additive (RW10 P3, ../far/window.ts): the last page grew the first text at its start: its row is kept where it ends
+  grewAtStart?: boolean;
 }
 
 export interface OlderPages {

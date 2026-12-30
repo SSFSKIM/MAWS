@@ -8,6 +8,10 @@ import type { CellId, RowId, TurnId } from './rows';
 // given nothing of what the session is, has or waits for now. `savedCopyOf` says whose copy it is, for what names it.
 export const savedKeyOf = (appSessionId: AppSessionId): string => `saved:${appSessionId}`;
 export const savedCopyOf = (storeKey: string): AppSessionId | null => (storeKey.startsWith('saved:') ? (storeKey.slice('saved:'.length) as AppSessionId) : null);
+// RW10 P3: the key of a far window (../far/window.ts), which is no session's either: nothing under it can look up what a
+// session waits for, runs or owns.
+export const farKeyOf = (n: number): string => `history:${n}`;
+export const isFarKey = (storeKey: string): boolean => storeKey.startsWith('history:');
 
 const row = (id: string) => id as RowId;
 const cell = (id: string) => id as CellId;
