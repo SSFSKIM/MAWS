@@ -61,6 +61,9 @@ it('a full disk as the machine changes over: a revoked signer’s grant doesn’
   });
   expect(await view.adopt([next], [])).toMatchObject({ adopted: 1 });
   expect(f.endpoint.key).toBeNull(); // nothing speaks for it meanwhile
+  const local = async (args: string[] = []) => JSON.parse((await f.endpoint.cli('local-enrollment', args)).out);
+  expect(await local()).toMatchObject({ state: 'waiting', canEnd: false, problem: 'writing' });
+  expect(await local(['end', attempt.machineKey.keyId])).toMatchObject({ state: 'waiting', canEnd: false, problem: 'writing' });
   Object.assign(state, real);
   await until(() => state.attempt === null, 'the change finished', 15_000);
   expect(f.endpoint.key?.pub).toBe(key.pub);

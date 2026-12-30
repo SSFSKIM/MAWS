@@ -143,11 +143,11 @@ export class Member {
   }
 
   /** A v2 enrollment code, naming `machine` for a re-enrollment in place; `attempt`, as an app that knows attempts asks for it (RW11 H3). */
-  async code(machine?: string, attempt = false): Promise<IssuedCode> {
-    const issued = await this.person.json<EnrollmentIssued>('/api/enrollments', { body: { ...(machine === undefined ? {} : { machine }), ...(attempt ? { attempt } : {}) } }, 201);
+  async code(machine?: string, attempt = false, name?: string): Promise<IssuedCode> {
+    const issued = await this.person.json<EnrollmentIssued>('/api/enrollments', { body: { ...(machine === undefined ? {} : { machine }), ...(attempt ? { attempt } : {}), ...(name ? { name } : {}) } }, 201);
     const k = crypto.getRandomValues(new Uint8Array(32));
     const { root } = (await this.head()).state;
-    const code = encodeEnrollmentCodeV2({ hub: this.person.hub, token: issued.token, roots: root.keys, recoveryPub: root.recoveryPub, k: base64urlEncode(k) });
+    const code = encodeEnrollmentCodeV2({ hub: this.person.hub, token: issued.token, roots: root.keys, recoveryPub: root.recoveryPub, k: base64urlEncode(k), ...(name ? { machine: name } : {}) });
     return { code, k, token: issued.token, enrollment: issued.enrollment.id };
   }
 
