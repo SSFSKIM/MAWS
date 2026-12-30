@@ -4,6 +4,9 @@
 // and even with no loss the order after a rewrite need not be delivery order.
 import { randomUUID } from 'node:crypto';
 import type { MessageUuid } from '@shared/graph/ids';
+import { titleFromPrompt } from '@shared/sessions/prompt-title';
+import type { FileReader } from './chain-follower';
+import { firstPromptIn } from './summarize';
 import type { Follow } from './follow';
 
 export type PlaceSource = NonNullable<Follow['forPlaces']>;
@@ -19,6 +22,14 @@ export class HistoryBranch {
   private readonly cuts: number;
   private count = 0;
   lastMessageAt: string | null = null;
+  private untitled?: string | null;
+
+  async title(reader: FileReader): Promise<string | null> {
+    const { transcriptTitle, foldedFile } = this.source.follower;
+    if (transcriptTitle || !foldedFile) return transcriptTitle;
+    if (this.untitled === undefined) this.untitled = titleFromPrompt(await firstPromptIn(reader, foldedFile.size));
+    return this.untitled;
+  }
 
   constructor(private readonly source: PlaceSource) {
     const { follower, index } = source;

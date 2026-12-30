@@ -290,6 +290,22 @@ describe('history.window', () => {
     file.append(lines({ type: 'custom-title', customTitle: '' }, { type: 'last-prompt', rewound: true, leafUuid: 'a' }));
     expect((await page(last)).session).toEqual({ is: 'ended', at: first, title: 'Generated' });
     file.replace(lines(user('c', null)));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: null, title: 'c' });
+    stop();
+  });
+
+  it('names an untitled ended conversation by the session list’s first prompt, even off the page', async () => {
+    const file = new MemoryFileReader(lines(
+      { ...user('meta', null, 'bookkeeping'), isMeta: true },
+      user('u', 'meta', '@src/widget.ts  Make the first six  words count and omit the rest'),
+      assistant('a', 'u', 'x'.repeat(90000)),
+      user('later', 'a', 'Another prompt'),
+    ));
+    const { page, stop } = setup(file, undefined, true);
+    const end = await page(last);
+    expect(messages(end)).not.toContain('u');
+    expect(end.session).toEqual({ is: 'ended', at: null, title: 'Make the first six words count' });
+    file.replace(lines(user('empty', null, '(no content)')));
     expect((await page(last)).session).toEqual({ is: 'ended', at: null, title: null });
     stop();
   });

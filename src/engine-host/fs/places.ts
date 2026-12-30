@@ -94,8 +94,8 @@ export class Places {
   }
 
   window(ask: HistoryWindowInput, file: Transcript, client?: ClientRef): Promise<HistoryAnswer> {
-    return this.read(ask, file, client, async (source, branch) => {
-      const result = await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
+    return this.read(ask, file, client, async (source, branch, reader) => {
+      const result = await placeWindow(source, branch, ask, file.conversation, file.appSessionId, reader);
       return Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
     });
   }
