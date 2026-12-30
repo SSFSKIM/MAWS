@@ -11,7 +11,7 @@
 // the head lists its delegation no more; a certificate that lapsed, or was retired, is not a removal.
 //
 // A new store of what this Mac keeps of other machines joins with `departures.add`, or in a window with
-// src/renderer/src/lib/departures.ts.
+// src/renderer/src/ipc/departures.ts.
 import { certificateViews, stateHash, type OrgState } from '../../../apps/org-protocol/src/index.ts';
 import { hasNews, readMark, type Departure, type DepartureMark, type Departures } from '@shared/machine/departures';
 import type { MachineRef } from '@shared/machine/ref';

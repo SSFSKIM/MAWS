@@ -73,8 +73,8 @@ export type ChangeOptions = {
 
 const RIGHTS_AFTER_DROP = (ends: boolean | null): string =>
   ends === false
-    ? 'It runs an older MAWS, which keeps the rights other people have on it: they have them again if it is added again, which takes `--replace` there. Update it before you drop it to end them'
-    : `The rights other people have on it end, also if it is added again${ends === null ? ', unless it runs an older MAWS' : ''}`;
+    ? 'It runs an older MAWS: if it is added again, other people have their rights on it again. Update MAWS there first to end them'
+    : `Other people lose their rights on it, and don’t get them back if it is added again${ends === null ? ', unless it runs an older MAWS' : ''}`;
 
 /** An `Edit` composed from a change, with the change as it was composed (normalized). */
 export type ChangeEdit = Edit & { change: OrgChange };
@@ -425,7 +425,8 @@ async function planChange(state: OrgState, change: OrgChange, self: EditSelf, ce
           `Drop ${entry.name} (ref ${entry.ref}) from the org`,
           change.revoke ? `Revoke its key ${kid}: it may be compromised` : `Retire its key ${kid}`,
           `Its name stays bound to its ref for the life of the org; the hub's row for ${entry.name} is deleted once this is signed`,
-          `On every Mac its tabs, its folders and what is kept of its conversations go, and messages waiting for it are not sent. Unsaved edits and unsent words stay there as text`,
+          'On every Mac its tabs and folders close, the copies of its conversations are deleted, and messages waiting for it are not sent',
+          'What somebody wrote and has not saved or sent stays on their Mac, as text',
           RIGHTS_AFTER_DROP(options.endsRights ?? null),
         ],
         edit() {

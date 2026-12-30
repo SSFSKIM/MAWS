@@ -1,5 +1,5 @@
 // RW11 H3: what a store that keeps something of other machines is told of them, and how far it was told: main's by
-// src/main/machines/departures.ts, a window's by src/renderer/src/lib/departures.ts, which asks main with their marks
+// src/main/machines/departures.ts, a window's by src/renderer/src/ipc/departures.ts, which asks main with their marks
 // (`machines.departures`).
 import * as z from 'zod';
 

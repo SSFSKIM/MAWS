@@ -366,12 +366,12 @@ describe('the machine composers (M4b)', () => {
     expect(retired.draft.machineNames).toEqual(head.state.machineNames);
     expect(retire.lines[1]).toBe(`Retire its key ${await keyId(pub)}`);
     // RW11 H3: what goes with it, on every Mac and on the machine, before it is signed
-    expect(retire.lines[3]).toContain('messages waiting for it are not sent. Unsaved edits and unsent words stay');
-    const rights = async (endsRights?: boolean) => (await composeChange(head.state, { kind: 'machine.drop', ref: refs.mini, revoke: false }, HERE(), undefined, { endsRights })).lines[4];
+    expect(retire.lines.slice(3, 5)).toEqual([expect.stringContaining('messages waiting for it are not sent'), expect.stringContaining('stays on their Mac, as text')]);
+    const rights = async (endsRights?: boolean) => (await composeChange(head.state, { kind: 'machine.drop', ref: refs.mini, revoke: false }, HERE(), undefined, { endsRights })).lines[5];
     expect([await rights(), await rights(true), await rights(false)]).toEqual([
-      'The rights other people have on it end, also if it is added again, unless it runs an older MAWS',
-      'The rights other people have on it end, also if it is added again',
-      expect.stringContaining('Update it before you drop it'),
+      'Other people lose their rights on it, and don’t get them back if it is added again, unless it runs an older MAWS',
+      'Other people lose their rights on it, and don’t get them back if it is added again',
+      expect.stringContaining('Update MAWS there first'),
     ]);
 
     const revoke = await compose({ kind: 'machine.drop', ref: refs.mini, revoke: true }, HERE());
