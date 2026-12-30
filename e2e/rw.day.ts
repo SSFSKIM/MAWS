@@ -4,7 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { prepareApp } from '../test/support/rw/app-host';
+import { record } from '../test/support/rw/observation';
 import { startProducer } from '../test/support/rw/x2';
+import { findBar, findField, pickTranscriptRow } from './support/find';
+import { menu } from './support/menu';
 import { invoke, machineOf } from './support/remote-page';
 import { sidebarOf, waitingRow } from './support/sidebar';
 import { approve, create, main, message, primary } from './support/rw/app-session';
@@ -175,6 +178,37 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         expect(await stage.openInA(terminal)).toBe(false);
         await shoot('03-answered-elsewhere');
 
+        // Follow two much older conversations while the rest remain as they were. The real bridge
+        // and engine store each have 32,768 rows; the search word is in the eighth and nowhere else.
+        for (const lane of ['app', 'terminal'] as const) {
+          const ordinal = lane === 'app' ? 20 : 21;
+          const one = lane === 'app' ? await create(far, 32768, ordinal) : await target(far, await stage.producer.terminal(ordinal, 'long'), 32768);
+          const long: Session = { ...one, ordinal, lane };
+          await open(long);
+          await shoot(lane + '-latest');
+          const query = record(ordinal, 7).slice(0, 16);
+          const bar = findBar(main(page));
+          await pickTranscriptRow(stage.a.app, 'transcript.find');
+          await findField(bar).fill(query);
+          const start = Date.now();
+          await bar.getByRole('button', { name: 'Search earlier messages' }).click();
+          const past = main(page).locator('[data-far]');
+          await expect(past.getByText(record(ordinal, 7).trim()).first()).toBeInViewport(budget);
+          console.log('RW_DAY Find', lane, Date.now() - start);
+          await shoot(lane + '-earlier');
+          await page.keyboard.press('Escape');
+          await past.getByRole('button', { name: /Back to now/ }).click();
+          await expect(main(page).getByText(stage.lastRow(long)).last()).toBeInViewport();
+          const palette = page.getByRole('dialog', { name: 'Command palette' });
+          await menu(stage.a.app, 'palette.open');
+          await palette.getByRole('button', { name: 'Conversations' }).click();
+          await palette.getByRole('combobox').fill(query);
+          await expect(palette.getByRole('option')).toHaveCount(1, budget);
+          await palette.getByRole('option').click();
+          await expect(past.locator('[data-landed]').filter({ hasText: query })).toBeInViewport(budget);
+          await shoot(lane + '-landed');
+          await past.getByRole('button', { name: /Back to now/ }).click();
+        }
         const next = remote[8]!;
         const { route } = stage;
         route.cut();
