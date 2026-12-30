@@ -122,6 +122,34 @@ describe('a message that ends within 300 ms', () => {
     expect(go).not.toHaveBeenCalled();
   });
 
+  it('holds the line for an offline press when begin answers before intent.changed', async () => {
+    off();
+    const why = 'Not sent: mini doesn’t answer';
+    fake = fakeClient({
+      'intent.begin': ({ id, to }: { id: string; to: string }) => {
+        fake.intents.add({ id, to, ...words('hi') });
+        // Main ended it. Only the ready event has reached the window so far.
+        fake.intents.intents.set(id, { ...fake.intents.intents.get(id)!, stands: 'not-sent', why, code: 'offline' });
+        return { id, joined: false, press: 1, refused: why };
+      },
+    });
+    off = followIntents(fake.client);
+    const go = vi.fn(async () => ({ disposition: 'refused' as const, started: false, reason: 'unavailable' }));
+    const { answer } = pressed(go);
+    await pass(1);
+    expect(go).not.toHaveBeenCalled();
+    const id = record()!.id;
+    expect(answer()).toEqual({ line: id });
+    fake.intents.set(id, { stands: 'not-sent', why, code: 'offline', waitable: true });
+    expect(lines()).toMatchObject([{ id, why, waitable: true }]);
+
+    const own = pressed(go, field);
+    await pass(1);
+    expect(own.answer()).toEqual({ line: null, result: { disposition: 'refused', started: false, reason: why } });
+    expect([...fake.intents.intents.keys()]).toEqual([id]);
+    expect(go).not.toHaveBeenCalled();
+  });
+
   it('one nobody can say about goes to the line, a field’s too', async () => {
     const { answer } = pressed(sends, field);
     await pass(1);

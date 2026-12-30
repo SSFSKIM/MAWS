@@ -189,7 +189,7 @@ const FRESH = { back: false, point: null, wait: null, whose: null, goes: null, w
 
 /** What became of a person's word about a message: `unsaved`, it couldn't be written down, and all is as it was. */
 export type Won = boolean | 'unsaved';
-export type Begun = { id: string; joined: boolean; press: number };
+export type Begun = { id: string; joined: boolean; press: number; refused?: string };
 export type BeginInput = Pick<Rec, 'id' | 'to' | 'pressedAt' | 'conversation' | 'draft' | 'stored' | 'after' | 'files' | 'text' | 'doc'> & { rows?: readonly string[] | null };
 /** What a quit would lose: how many messages, and for how many sessions a window holds words kept nowhere else. */
 export type Unkept = { messages: number; drafts: number };
@@ -312,7 +312,7 @@ export class IntentBook {
     this.#held(rec, client);
     this.#say(rec);
     this.#grace(rec, firstBy);
-    return { id: rec.id, joined: false, press: rec.press };
+    return { id: rec.id, joined: false, press: rec.press, ...(rec.stands === 'not-sent' && rec.why !== null && { refused: rec.why }) };
   }
 
   /** `Send again`, in `conversation`: a new press of the record, this window's to send. `press` is the one its line shows: another window's may have come since. The same press again (a lost answer's) is told so. */
