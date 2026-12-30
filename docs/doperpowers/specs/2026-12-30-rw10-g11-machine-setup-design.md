@@ -150,7 +150,8 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P3 | `45e076dbff` | — | built; IPC 151, RL2 1.63 |
 | P4 | `c6332097cd` (P2) | — | built; IPC 152, RL2 1.64 |
 | P5 | — | — | not begun |
-| P6 | — | — | not begun |
+| P6, from everywhere | `b8fff9c6d2` (P4) | — | built, not run in the app yet; no wire number |
+| P6, Spaces and the To-human switch | — | — | apart |
 
 ## Outcomes & Retrospective
 
@@ -209,3 +210,16 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *Where it is kept* on Linux is `~/.local/share/maws/replaced`, a folder for each, for 30 days.
 - *That machine's own `.env`* is neither compared nor offered to be replaced. This Mac's `.env` is offered, unticked, where X has none.
 - *An engine host has a capability of its own for it* (`engine.customizeFiles`) and a command beside the plugins' (`customization.applyFiles`), since what a command takes and answers may not grow under one name.
+
+**P6, from everywhere: what building it settled.**
+- *No second way to change anything.* All three doors end in P2's list and act. Several machines are as many lists, begun by one press and asked for one after another, each with its own touch, refusal and end. One that isn't confirmed holds up no other and can be asked again. The sheet that tells of them can be closed; what was begun goes on, and each machine's page has its end.
+- *What this Mac hasn't got.* The window names an item of Discover's (`customization.list`'s `catalog`), and main's own catalog says where it comes from; the window never gives a source. Its marketplace is held to what the machine has under that name, a folder of this Mac and an address with a sign-in are refused as before, and nothing of this Mac's goes along. What of it runs by itself is told as the directory has it, or as not known. A connector goes at its listed address or at one the person gives within the listing's rule, which main checks too. The item isn't written down with the list, so a marketplace's command that waits to be read across a quit of the app is asked for from Discover again.
+- *What is said of another machine* is what this window saw in this run of the app, with its time once it is a minute old, and goes with the right to it. A look costs that machine a second, so none is made by drawing a thing's page. One is made by *Look at them now*, by ticking a machine in a sheet or pressing an act on a look older than a minute, and after a change; Discover for X looks as X's own page does. A machine nobody looked at "isn't looked at yet".
+- *The sheet that installs* lists for a plugin at the tick what the machine would be asked for, and says it under the boxes; what is the same for two is said once. A connector's name and address are typed in the sheet, so its list is made at the press. This Mac can be unticked. A scope of one project is this Mac's alone, and the sheet says that the others get it for all projects.
+- *Who can't be ticked.* One that is away, needs a newer MAWS or has the thing already is greyed with its reason. The machines that aren't the person's own are named in one sentence and have no box: a greyed row for each would be read every time and never used.
+- *A connector has no page here*, so its row unfolds *Other machines*. An item of Discover's has the part on its page too. A thing of one project, and what comes with a plugin, has none.
+- *Discover for X* names X in a line that stays, on every button, in the sheet and in the title. What is marked as installed is what X has. Its search is one of its own. The filter *Not installed* isn't there, since main narrows by this Mac; a marketplace that only X has isn't listed, and a connector of the person's own making is made on this Mac first and goes to X from X's page.
+- *After adding a machine* the row gives no number: counting reads both machines before anybody asked. It opens the list in place and tells how far it is, also when the sheet is opened again for a machine that was already added.
+- *Contracts for what is built beside it.* A look goes through `lookAt` (`machine/beside/looks.ts`), so that every door knows of it. `useChange`'s `begin` takes the thing and then `{ agreed, catalog }`; without a look it makes one first.
+- *The wire doesn't change:* the list and the page's place are the window's and main's own, and nothing new crosses to a machine.
+- *Not proven yet:* the scene with a plugin added on both, its page and Discover for X (`e2e/machine-setup.spec.ts`) is written and waits for the pool, with the pictures beside drawings 08 and 09 and the types.
