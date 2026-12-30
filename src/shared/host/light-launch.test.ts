@@ -3,6 +3,7 @@
 // They are compared whole, state against state, so nothing here says which facts matter: two states may differ only in a
 // text that one holds the head of. Over launches made up from a seed: few here, looked at every few rows;
 // `LIGHT_LAUNCHES=2000` runs more by hand, and looks after every row.
+import { basisOf } from '@shared/graph/opening-basis';
 import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
@@ -168,7 +169,7 @@ describe('an opening of a made-up launch', () => {
       const push = (row: SessionEvent[]) => void pushed.push(...row);
       rows.slice(0, from).forEach(push);
       const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), async (range) => contentOf(rowsApart(pushed), range), 3000);
-      const opened = pages.opened({ opening: spelled(openingOf('l', rowsApart(pushed))), rows: [], of: { launchId: 'l', build: null }, revision: 1 })!;
+      const opened = pages.opened({ opening: spelled(openingOf('l', rowsApart(pushed))), rows: [], of: basisOf('app', { launchId: 'l' }), revision: 1 })!;
       let state = applyEvents(createState(null, null), opened);
       pages.onContent((content) => (state = replaceEvents(state, content)));
       const same = (at: string) => {

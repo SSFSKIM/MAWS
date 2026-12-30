@@ -6,16 +6,17 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { FIRST_ANSWER_BYTES } from '@shared/graph/light-event';
 import type { OpeningBasis } from '@shared/graph/opening-basis';
-import type { CommandInput, CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { ContentPage, EarlierPage, EventsSnapshot } from '@shared/ipc/schema/session';
 
 export type LaunchRead<T> = { is: 'read'; answer: T } | { is: 'gone' } | { is: 'failed'; why: string };
 type Client = Pick<MawsBridge, 'invoke'>;
 
 const GONE = { is: 'gone' } as const;
-async function read<N extends CommandName, T>(client: Client, name: N, input: CommandInput<N>, of: (value: Extract<CommandResult<N>, { ok: true }>['value']) => T | null): Promise<LaunchRead<T>> {
+type Name = 'session.earlier' | 'session.content' | 'session.recentContent' | 'session.events';
+async function read<N extends Name, T>(client: Client, name: N, input: CommandInput<N>, of: (value: Extract<CommandResult<N>, { ok: true }>['value']) => T | null): Promise<LaunchRead<T>> {
   try {
-    const result = await client.invoke(name, input);
+    const result = await client.invoke<Name>(name, input);
     // a host of an older build, which took the session over, knows no such read: the launch is opened as it does there
     if (!result.ok) return result.error.code === 'unknown_command' ? GONE : { is: 'failed', why: result.error.message };
     const answer = of(result.value as Extract<CommandResult<N>, { ok: true }>['value']);

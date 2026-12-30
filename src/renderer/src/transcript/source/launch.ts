@@ -178,7 +178,8 @@ export class LaunchPages implements OlderPages {
     this.goOnFrom(part.opening, part.revision);
     this.part = part;
     if (stands ? this.seam !== null : !part.seamRead && (part.beginning || part.olderMessage === null)) {
-      if (this.seam?.opening !== part.opening) this.seam = { opening: part.opening, cursor: stands ? this.pager.cursor : (part.earlier ?? null), read: null };
+      if (this.seam?.opening !== part.opening) this.seam = { opening: part.opening, cursor: stands ? this.seam!.cursor : null, read: null };
+      if (!stands && part.beginning) this.seam!.cursor = part.earlier ?? null; // where its pages begin until the end is known
     } else this.seam = null;
     this.launch = part.events;
     this.parts = part.parts.map(({ at }) => at.seq);
@@ -197,7 +198,7 @@ export class LaunchPages implements OlderPages {
     const [front, after] = this.told(new Set(part.rows.map(({ id }) => id)));
     const events = [...(stands ? front : []), ...own.flatMap((event) => [event, ...(after.get(event.id) ?? [])])];
     const earlier = stands ? this.pager.cursor : (part.earlier ?? null);
-    const first = part.beginning && earlier === null ? undefined : events.find((event) => !beforePlace(event, part.from));
+    const first = part.beginning && earlier === null && this.seam === null ? undefined : events.find((event) => !beforePlace(event, part.from));
     const placed = first === undefined ? part.rows : part.rows.filter((row) => Date.parse(row.at) >= Date.parse(first.at));
     this.tell();
     return { events: withAppEvents(placed, events), aside: part.beginning && !stands ? part.rows.filter((row) => !placed.includes(row)) : [], earlier, olderMessage: part.olderMessage === true };
@@ -278,7 +279,7 @@ export class LaunchPages implements OlderPages {
     }
     const begins = isAtEnd();
     this.seam = null;
-    if (this.part === null) this.launchParts.rows?.(answer.rows);
+    if (this.part === null || this.part.beginning) this.launchParts.rows?.(answer.rows);
     if (begins) this.pager.began(answer.earlier, answer.olderMessage === true);
     else this.pager.holdsOlder(answer.olderMessage === true || this.part?.olderMessage === true);
     this.tell();
