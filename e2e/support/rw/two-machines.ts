@@ -26,6 +26,7 @@ export interface Session { lane: Lane; id: string; engine: string; address: stri
 export interface Setting {
   name: string;
   path: 'macos/direct/quick' | 'macos/relay/quick' | 'macos/direct/impaired' | 'macos/relay/impaired';
+  clientEnv?: Record<string, string>;
   oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
   load?: number; // this many busy processes beside everything
 }
@@ -99,7 +100,7 @@ export class TwoMachines {
       requireFirst: join(__dirname, '../../../test/support/rw/watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
-        MAWS_MACHINE_NAME: second ? 'C' : 'A',
+        ...(!second && this.setting.clientEnv), MAWS_MACHINE_NAME: second ? 'C' : 'A',
       },
     });
     launch.page.setDefaultTimeout(60_000);
