@@ -256,6 +256,11 @@ describe('the /btw card', () => {
     await userEvent.type(field(), 'Now fix it.');
     await userEvent.click(within(card()!).getByRole('button', { name: 'Continue as thread' }));
     expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: A_ID, from: { kind: 'btw', exchanges: [{ question: 'What word?', response: 'ZEBRA' }], text: 'Now fix it.' } }]);
+    // what is typed while the thread opens stays: only the words that went with it go
+    await userEvent.type(field(), ' And test it.');
+    await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: 'thread-1' }));
+    await act(() => fake.reply('session.intent.get', null));
+    expect(field().value).toBe('Now fix it. And test it.');
     await userEvent.click(within(card()!).getByRole('button', { name: 'Clear' }));
     expect(fake.invoked('side.question.clear')).toEqual([{ appSessionId: A_ID }]);
   });

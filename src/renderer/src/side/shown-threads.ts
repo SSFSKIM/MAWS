@@ -11,7 +11,8 @@ import { useCommentCard } from './card/store';
 import { sideChildrenShown, useSidePane } from './store';
 
 export function followShownThreads(client: MawsBridge = ipc): () => void {
-  let told = '';
+  // the first is said even when it names none: a page loaded again begins with what the one before it was still saying
+  let told: string | null = null;
   const tell = () => {
     const drawn = new Set<AppSessionId>(sideChildrenShown().values());
     const card = useCommentCard.getState().shownThread;
@@ -25,5 +26,8 @@ export function followShownThreads(client: MawsBridge = ipc): () => void {
   };
   const offs = [useSidePane.subscribe(tell), useCommentCard.subscribe(tell)];
   tell();
-  return () => offs.forEach((off) => off());
+  return () => {
+    offs.forEach((off) => off());
+    if (told !== '') void client.invoke('remote.showing', { threads: [] });
+  };
 }

@@ -32,6 +32,7 @@ import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
 import { openSideThread } from '../actions';
 import { SIDE_COPY } from '../copy';
+import { useRemoteOpening } from '../../lane-b/remote-connect'; // RW10 G10
 import { hostedInSidePane, useSidePane } from '../store';
 import type { CardFrame } from './CardHost';
 import { useDeliveredReplies } from './delivered'; // P2-F L121
@@ -103,14 +104,27 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
   // The field waits while the thread starts and while a terminal holds it.
   const waiting = record === null;
   const blocked = waiting || held;
+  // RW10 G10: a thread on another machine says itself why it can't be shown, once its machine gave none to show
+  const elsewhere = useRemoteOpening(child);
+  const unopened = waiting && elsewhere.ended;
   // the word cut (P432, P442): the wait is the echo's spinner, so the field keeps its own placeholder meanwhile
   const placeholder = held && needs !== null ? needs.text : COPY.replyPlaceholder;
   return (
     <>
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col" data-card-thread={child}>
-        {!started && (echo !== null ? <Echo text={echo} /> : waiting && <QuietSpinner label={COPY.starting} className="mx-2.5 my-1 self-end" />)}
+        {!started && (echo !== null ? <Echo text={echo} waits={!unopened} /> : waiting && !unopened && <QuietSpinner label={COPY.starting} className="mx-2.5 my-1 self-end" />)}
         {record !== null && <TranscriptSlot appSessionId={child} startAt={startAt} presentation="local" actions={actions} className="min-h-0 flex-1" />}
       </div>
+      {unopened && (
+        <div role="status" data-thread-unopened="" className="flex flex-wrap items-center gap-2 text-ui-sm text-fg-muted">
+          <span className="min-w-0 flex-1 break-words">{elsewhere.words}</span>
+          {elsewhere.retry !== null && (
+            <button type="button" className={SECONDARY} onClick={elsewhere.retry}>
+              {COPY.openAgain}
+            </button>
+          )}
+        </div>
+      )}
       {setupCard?.kind === 'trust' ? (
         <section aria-label="Trust this folder?" data-needs-you="setup-card" className="rounded-sm border border-warning px-2 py-1">
           <TrustCard trust={setupCard.trust} busy={setupBusy}
@@ -186,11 +200,11 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
 
 // The comment as typed, drawn by the card while the thread starts; a quiet spinner under it named "Starting…" (the word
 // cut, P432).
-function Echo({ text }: { text: string }) {
+function Echo({ text, waits }: { text: string; waits: boolean }) {
   return (
     <div data-card-echo="" className="flex shrink-0 flex-col items-end gap-0.5 px-2.5 py-1">
       <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-md bg-bg-active px-2.5 py-1.5 text-ui text-fg">{text}</div>
-      <QuietSpinner label={COPY.starting} />
+      {waits && <QuietSpinner label={COPY.starting} />}
     </div>
   );
 }

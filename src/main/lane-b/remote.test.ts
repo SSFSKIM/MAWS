@@ -1977,6 +1977,17 @@ describe('the side thread (`rl2.side-threads`)', () => {
     expect(l.link.acts).toEqual([]);
   });
 
+  it('goes on the connection it was pressed on, or not at all: one lost while the pictures are read starts nothing on the next', async () => {
+    const l = threads();
+    const opening = l.cmd('side.thread.open', open(comment(crop('a.png'))));
+    l.link.lose();
+    l.link.relink(THREADS);
+    expect(await opening).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+    l.link.lose();
+    expect(await l.cmd('side.thread.open', BTW)).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
   it('is answered at the bound with the name its end is asked by, and the end is that one operation’s', async () => {
     const l = threads();
     l.link.onAct = (act) => act.move('accepted');

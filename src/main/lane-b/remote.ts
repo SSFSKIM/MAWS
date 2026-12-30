@@ -1725,8 +1725,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (name === 'files.write') return save(link, name, fields);
     if (name === 'side.screenshot.preview') return previewHere(fields as CommandInput<'side.screenshot.preview'>, deps.pictures ?? null);
     if (name === 'side.thread.open') { // RW10 G10: one operation, on the channel it was pressed on or not at all
-      const there = await threadForThere(fields as CommandInput<'side.thread.open'>, deps.pictures ?? null);
-      return there.ok ? answered(link, name, (pending) => machineAct(link, name, there.input, now() + timing.sendPendingMs, { pending, atOnce: true })) : there;
+      const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+      if (link.peerCapabilities() === null) return offline();
+      return answered(link, name, (pending) =>
+        onThisChannel(link, async (held) => {
+          const there = await threadForThere(fields as CommandInput<'side.thread.open'>, deps.pictures ?? null);
+          if (!there.ok) return there;
+          return held() ? machineAct(link, name, there.input, deadline, { pending, atOnce: true }) : offline();
+        }, offline));
     }
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
     if (MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);

@@ -4,7 +4,7 @@
 // store's, set by whoever opened the pane (`open` re-targets it); with none chosen it shows the newest thread, and with
 // no thread the empty state says how to start one. UX wave U4a (O-20): the pane no longer leads with a `/btw` chip and
 // question view; a session's side questions are its card's (BtwCard.tsx), a thread's own still answer under it.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -89,13 +89,16 @@ function SideBody({ ctx }: { state: SideToolState; ctx: PanelToolContext }) {
   const unstarted = useSessions((s) => s.unstarted);
   const view = useSidePane((s) => (parent === null ? null : sidePaneOf(s, parent).view));
   const threads = useSideThreads(parent);
+  const wanted = view?.kind === 'thread' ? view.childAppSessionId : null;
+  const there = useSessions((s) => wanted !== null && (s.listed.has(wanted) || s.records.has(wanted)));
+  const [known, setKnown] = useState<AppSessionId | null>(null);
+  if (there && known !== wanted) setKnown(wanted);
   if (parent === null) return <Empty text={COPY.noSession} />;
   // a thread just opened may have no record yet (its setup is running): it is listed from the view until it does; a
   // viewed thread that is gone (deleted) gives way to the newest. RW10 G10: one on another machine has none until it is
-  // drawn, which is what has main follow it, and says itself what became of it
+  // drawn, which is what has main follow it: it stays until it has been listed and no more is
   const listed = threads.map((thread) => thread.id);
-  const wanted = view?.kind === 'thread' ? view.childAppSessionId : null;
-  const viewed = wanted !== null && (listed.includes(wanted) || unstarted.has(wanted) || isOverRl2(wanted)) ? wanted : null;
+  const viewed = wanted !== null && (listed.includes(wanted) || unstarted.has(wanted) || (isOverRl2(wanted) && (there || known !== wanted))) ? wanted : null;
   const children = viewed !== null && !listed.includes(viewed) ? [viewed, ...listed] : listed;
   const selected = viewed ?? children[0] ?? null;
   return (

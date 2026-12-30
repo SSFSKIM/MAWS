@@ -67,6 +67,7 @@ export const SIDE_COPY = {
     sendReply: 'Send reply',
     starting: 'Starting…', // the echo's quiet spinner's name while the thread starts (the word cut, P432)
     retry: 'Retry',
+    openAgain: 'Try again', // RW10 G10: a thread on another machine that couldn't be shown
     replyRefused: 'The reply was not sent', // a refusal the seam gave no reason for
     replyRefusedAfterClose: (reason: string) => `The reply was not sent: ${reason}`, // P2-F F-C1: the card went meanwhile
     copyReply: 'Copy reply',

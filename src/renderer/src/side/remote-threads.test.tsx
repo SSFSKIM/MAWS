@@ -70,6 +70,16 @@ describe('the Side pane of a chat on another machine', () => {
     act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(there('new'), thread(there('new'))) })));
     expect(screen.getByRole('button', { name: 'Open x.ts:42' })).toBeTruthy();
   });
+
+  it('lets go of one deleted there: the pane turns to the next', () => {
+    act(() => useTranscriptStore.setState({ entries: { [CHAT]: { rows: [row(ONE, 1, 'x.ts:42'), row(TWO, 2, null)] } } as never }));
+    act(() => setSideView(CHAT, { kind: 'thread', childAppSessionId: TWO }));
+    mount();
+    expect(sideChildrenShown()).toEqual(new Map([[CHAT, TWO]]));
+    act(() => useSessions.setState((s) => ({ listed: new Map([...s.listed].filter(([id]) => id !== TWO)) })));
+    expect(chips()).toEqual([[ONE, 'x.ts:42', 'true']]);
+    expect(sideChildrenShown()).toEqual(new Map([[CHAT, ONE]]));
+  });
 });
 
 describe('what the window tells main it draws', () => {
@@ -77,7 +87,7 @@ describe('what the window tells main it draws', () => {
     const off = followShownThreads(fake.client);
     act(() => setSideView(CHAT, { kind: 'thread', childAppSessionId: ONE }));
     const pane = mount();
-    expect(told()).toEqual([[ONE]]);
+    expect(told()).toEqual([[], [ONE]]); // the first says none: what a page before this one said is over
     act(() => setSideView(CHAT, { kind: 'thread', childAppSessionId: TWO }));
     expect(told().at(-1)).toEqual([TWO]);
     expect(told().flat().filter((id) => id === ONE)).toHaveLength(1);
@@ -89,11 +99,14 @@ describe('what the window tells main it draws', () => {
   it('is a comment card’s thread too, and never one of this Mac’s', () => {
     const off = followShownThreads(fake.client);
     act(() => showCardThread(CHAT, ONE));
-    expect(told()).toEqual([[ONE]]);
+    expect(told()).toEqual([[], [ONE]]);
     act(() => hideCardThread(ONE));
     act(() => showCardThread(at('here' as AppSessionId), at('here-thread' as AppSessionId)));
-    expect(told()).toEqual([[ONE], []]);
+    expect(told()).toEqual([[], [ONE], []]);
+    act(() => showCardThread(CHAT, TWO));
     off();
+    expect(told().at(-1)).toEqual([]);
+    act(() => hideCardThread(TWO));
   });
 });
 

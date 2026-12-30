@@ -136,7 +136,7 @@ export function useSideAsk(parent: AppSessionId, kept?: Kept) {
     const text = question.trim();
     try {
       const result = await promoteSide(parent, text === '' ? null : text);
-      if (result.ok) setQuestion('');
+      if (result.ok) setQuestion((current) => (current.trim() === text ? '' : current)); // what was typed meanwhile stays
       else setRefusal(result.error);
     } finally {
       end();

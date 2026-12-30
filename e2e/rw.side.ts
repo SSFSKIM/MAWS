@@ -109,13 +109,13 @@ for (const carrier of ['direct', 'relay'] as const) {
       await page.evaluate<unknown, typeof theme>((t) => window.maws.invoke('settings.set', { theme: t }), theme);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       const picture = (what: string) => page.screenshot({ path: join(process.cwd(), 'test-results', 'rw10-g10', `side-${what}-${theme}.png`) });
-      const panel = page.locator('[data-region="panel"]');
+      const panel = () => page.locator('[data-region="panel"]');
       const threadIn = (id: string) => page.locator(`[data-region="panel"] [data-side-thread-view="${addressOf(b.ref, id)}"]`);
       const pick = async () => {
         let view: Page | undefined;
         await expect.poll(() => (view = client!.app.windows().find((w) => w !== page && !w.isClosed() && w.url() === pageUrl)) !== undefined, { timeout: 30_000, message: said() }).toBe(true);
         await expect(view!.locator('#increment')).toBeVisible({ timeout: 30_000 }); // a load ends the pick
-        await panel.locator('[data-browser-comment]').click();
+        await panel().locator('[data-browser-comment]').click();
         await expect(view!.locator('maws-comment-shield')).toBeAttached({ timeout: 15_000 });
         const box = await view!.locator('#increment').evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
         await view!.mouse.move(box.x, box.y);
@@ -129,7 +129,7 @@ for (const carrier of ['direct', 'relay'] as const) {
       let thread = '';
       await test.step('a comment with its picture opens a side thread there, in the card', async () => {
         await chatText(page, 'form').getByRole('link').or(main(page).getByRole('link', { name: 'form' })).first().click();
-        await expect(panel.locator('[data-browser-chip] [data-forward-mark]')).toHaveText('forwarded from B', { timeout: 60_000 });
+        await expect(panel().locator('[data-browser-chip] [data-forward-mark]')).toHaveText('forwarded from B', { timeout: 60_000 });
         const card = await pick();
         await quoting(expect(card.getByRole('img', { name: /^Screenshot · / })).toBeVisible({ timeout: 30_000 }), said);
         await expect(card.getByRole('checkbox', { name: 'Send to main' })).not.toBeChecked();
@@ -204,8 +204,8 @@ for (const carrier of ['direct', 'relay'] as const) {
         await client!.cleanup();
         await start();
         await quoting(expect(threadIn(taken).getByText(PROMOTED_REPLY)).toBeVisible({ timeout: 90_000 }), said);
-        await expect(panel.locator('[data-side-chip]')).toHaveCount(2, { timeout: 30_000 });
-        await panel.locator(`[data-side-chip="${addressOf(b.ref, thread)}"]`).click();
+        await expect(panel().locator('[data-side-chip]')).toHaveCount(2, { timeout: 30_000 });
+        await panel().locator(`[data-side-chip="${addressOf(b.ref, thread)}"]`).click();
         await quoting(expect(threadIn(thread).getByText(WHOLE)).toBeVisible({ timeout: 60_000 }), said);
         await picture('again');
         await hideSideColumn(page);
