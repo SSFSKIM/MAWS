@@ -3,9 +3,14 @@
 // column's list alike, so the two never disagree. The rule reads the store's rows; a turn its line folded keeps its calls
 // out of them, so each folded turn whose line counts a classifier block is drawn expanded in its place first (the
 // approval rows the rule also reads stay in view through every fold, so nothing else changes), one turn's derivation
-// remembered per turn version. A call with no name (`blockedCallOf`) has no grant to send and is in neither answer.
+// remembered per turn version. RW10 G13: of a launch that isn't all here, or whose older content isn't, it reads the rows
+// as the events tell them (`factRows`), those before the first row drawn too; a call cut there is named by a part of what
+// a grant would quote, so its entry says which event to bring whole before anything is offered or said of it (`cut`),
+// approved though it may be: a grant names a whole call, and two can begin alike. A call with no name (`blockedCallOf`) has no grant to send and is in neither answer.
 import { blockedStates, hiddenTurnsOf, isBlockedCell, type BlockedState } from './blocked';
-import { expandedTurnRows } from './derive';
+import { isLight } from '@shared/graph/light-event';
+import type { EventId } from '@shared/graph/ids';
+import { expandedTurnRows, factRows, factsOf } from './derive';
 import type { TranscriptState, TurnState } from './reduce';
 import type { CellId, Row, TurnId } from './rows';
 
@@ -14,6 +19,7 @@ export interface BlockedEntry extends BlockedState {
   cell: CellId;
   turnId: TurnId | null;
   reason: string | null; // the classifier's own (`classifierReason`), null when it gave none
+  cut?: EventId; // its call isn't here whole: `call` is the beginning of it
 }
 export interface BlockedCalls {
   /** Every named blocked call's state by its cell, the transcript's reading of each of its rows. */
@@ -24,26 +30,38 @@ export interface BlockedCalls {
 
 const NONE: BlockedCalls = { states: new Map(), unapproved: [] };
 const memo = new WeakMap<readonly Row[], { hidden: readonly TurnId[]; calls: BlockedCalls }>();
-const expansions = new WeakMap<TurnState, { version: number; rows: Row[] }>();
+const inFacts = new WeakMap<TranscriptState, BlockedCalls>();
+const [expansions, factExpansions] = [new WeakMap<TurnState, { version: number; rows: Row[] }>(), new WeakMap<TurnState, { version: number; rows: Row[] }>()];
 
 /** The blocked calls of a transcript the store holds (its state and the rows derived from it); the same answer while its rows are the same. */
 export function blockedCallsOf(entry: { state: TranscriptState; rows: readonly Row[] } | undefined): BlockedCalls {
   if (entry === undefined) return NONE;
-  const hidden = hiddenTurnsOf(entry.state);
-  const known = memo.get(entry.rows);
+  const isAllHere = entry.state.from === undefined && (entry.state.cut === null || entry.state.cut.unread.size + entry.state.cut.heads.size === 0);
+  if (isAllHere) return callsOf(entry.state, entry.rows, expansions);
+  let calls = inFacts.get(entry.state);
+  if (calls === undefined) inFacts.set(entry.state, (calls = callsOf(factsOf(entry.state), factRows(entry.state), factExpansions)));
+  return calls;
+}
+
+function callsOf(state: TranscriptState, base: readonly Row[], expanded: typeof expansions): BlockedCalls {
+  const hidden = hiddenTurnsOf(state);
+  const known = memo.get(base);
   if (known !== undefined && known.hidden === hidden) return known.calls;
-  const rows = withBlockedTurnsOpen(entry.state, entry.rows);
+  const rows = withBlockedTurnsOpen(state, base, expanded);
   const states = blockedStates(rows, hidden);
   const unapproved: BlockedEntry[] = [];
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i]!;
     if (row.kind !== 'cell' || !isBlockedCell(row)) continue;
-    const state = states.get(row.id);
-    if (state === undefined || state.grant === 'read') continue;
-    unapproved.push({ ...state, cell: row.id, turnId: row.turnId, reason: row.classification.denial?.reason ?? null });
+    const of = states.get(row.id);
+    if (of === undefined) continue;
+    const use = expanded === factExpansions && row.turnId !== null ? state.turns.get(row.turnId)?.events.find((event) => event.kind === 'tool.use' && `cell:${event.toolUseId}` === row.id) : undefined;
+    const cut = use !== undefined && isLight(use) ? use : null;
+    if (cut === null && of.grant === 'read') continue; // of one that is cut nothing here tells whose grant it was
+    unapproved.push({ ...of, cell: row.id, turnId: row.turnId, reason: row.classification.denial?.reason ?? null, ...(cut !== null && { cut: cut.id }) });
   }
   const calls = states.size === 0 ? NONE : { states, unapproved };
-  memo.set(entry.rows, { hidden, calls });
+  memo.set(base, { hidden, calls });
   return calls;
 }
 
@@ -52,7 +70,7 @@ export function blockedCallsOf(entry: { state: TranscriptState; rows: readonly R
 // store's rows draw outside a folded turn stands where they draw it, and a folded turn's copy of it is left out, so the rule reads
 // every drawn row where the transcript draws it (one history can reach the model in two event forms, and the flat
 // list's first drawn copy wins: `flatten`).
-function withBlockedTurnsOpen(state: TranscriptState, rows: readonly Row[]): readonly Row[] {
+function withBlockedTurnsOpen(state: TranscriptState, rows: readonly Row[], known: typeof expansions): readonly Row[] {
   const hidden = new Set(hiddenTurnsOf(state));
   const folded = new Set<TurnId>();
   for (const row of rows) {
@@ -75,7 +93,7 @@ function withBlockedTurnsOpen(state: TranscriptState, rows: readonly Row[]): rea
     }
     if (done.has(turn)) continue;
     done.add(turn);
-    for (const expanded of expandedOf(state, turn)) {
+    for (const expanded of expandedOf(state, turn, known)) {
       if (drawn.has(expanded.id)) continue;
       drawn.add(expanded.id);
       out.push(expanded);
@@ -84,7 +102,7 @@ function withBlockedTurnsOpen(state: TranscriptState, rows: readonly Row[]): rea
   return out;
 }
 
-function expandedOf(state: TranscriptState, id: TurnId): readonly Row[] {
+function expandedOf(state: TranscriptState, id: TurnId, expansions: WeakMap<TurnState, { version: number; rows: Row[] }>): readonly Row[] {
   const turn = state.turns.get(id);
   if (turn === undefined) return [];
   const known = expansions.get(turn);

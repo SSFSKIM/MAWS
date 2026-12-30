@@ -981,6 +981,20 @@ describe('relay composer, the direct tell', () => {
     expect(tellBox().value).toBe('hello');
   });
 
+  it('says so over the same words in the parent’s box too, where the session turned to Plan before the answer was lost', async () => {
+    let lose: (error: Error) => void = () => {};
+    told = new Promise((_, reject) => (lose = reject));
+    await mount({ status: withMod(), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
+    await send('hello');
+    act(() => useSessions.getState().applyStatus({ appSessionId: A, status: withMod({ permissionMode: { requested: 'plan', effective: 'plan', refusal: null } }) }, TEST_MACHINE));
+    await act(async () => lose(new Error('mcp_call unanswered after 8 s')));
+    const relay = await waitFor(() => screen.getByLabelText(`Relay via ${TITLE}`) as HTMLTextAreaElement);
+    expect(relay.value).toBe('hello');
+    expect(line()).toBe('It may have arrived: look here before you send it again');
+    fireEvent.change(relay, { target: { value: 'hello again' } });
+    expect(line()).toBeNull();
+  });
+
   it('says the engine\'s refusal when one comes, and keeps the draft', async () => {
     told = { delivered: false, reason: 'Agent "a1" was stopped and was not resumed.' };
     await mount({ status: withMod(), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });

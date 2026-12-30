@@ -77,14 +77,22 @@
 // A cursor on the launch, or a reader that fell behind, is answered with what came since: event by event where that is
 // short, else by the same rule as an opening of its own, `after` the cursor. A light stream is never `missing`. Where the
 // engine host has no opening to give, or no longer says it has, all of this is as it is above, and stays so until the
-// stream opens again: a reader told its launch from the journal holds no opening for a later one to go on from (`based`).
+// stream opens again: a reader told its launch from the journal holds no opening for a later one to go on from (`basis`).
 //
 // `ask` tells a stream that is already open the same opening at its place in it (`StreamSink.tell`): every event it
 // holds went before, every later one goes after. That is how a reader of `from: 'now'` reads its launch (the front). All
 // that comes live while the opening is read waits, and goes on in the order it came.
+//
+// RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a `first` stream's openings are bounded,
+// where the engine host lists that it answers so (`firsts`): the newest of the launch with the witnesses of what is older,
+// the app's rows of that time (first-rows.ts), and the launch's tally as one more replace-whole part. What such an answer
+// replaces it replaces whole, on a return too. Its places are good for the build that gave them, which goes with every ask
+// (`build`); an engine host that knows nothing of it can't go on from them, so the stream starts over.
 import type { SessionEvent } from '../graph/events';
+import { basisOf, type OpeningBasis } from '../graph/opening-basis';
 import type { OpeningAnswer } from '../ipc/schema/session';
 import { sanitiseListId } from '../engine/task-list';
+import { beginsAt, firstRows } from './first-rows';
 import { requestDigestOf } from './request-digest';
 
 export const BACKLOG_BYTES = 2 * 1024 * 1024;
@@ -97,6 +105,9 @@ const SETTLE_ROUNDS = 5;
  * link's next streaming or a new launch: reads that fail this often fail for a reason a status does not change.
  */
 export const CATCHUP_RESTARTS = 3;
+// A successor can already answer status but not yet give a first answer. Keep
+// these retries short: the requesting window also has a deadline.
+const OPEN_RETRY_MS = [40, 120, 320] as const;
 /** RW4: a part of the state that couldn't be read is read again after each of these; then its next change repairs it. */
 const REPAIR_MS: readonly number[] = [1000, 4000, 15000];
 
@@ -104,10 +115,10 @@ const REPAIR_MS: readonly number[] = [1000, 4000, 15000];
 export type StatePart = 'status' | 'queue' | 'pendingItems' | 'catalog';
 export const STREAM_PARTS: readonly StatePart[] = ['status', 'queue', 'pendingItems', 'catalog'];
 /** RW5: and, on a light stream, the rows the app adds of its own (`session.appEvents`, the spine's to answer). */
-export type StreamPart = StatePart | 'rows';
-const PARTS: readonly StreamPart[] = [...STREAM_PARTS, 'rows'];
+export type StreamPart = StatePart | 'rows' | 'tally'; // RW10 G13: `tally`, of a `first` stream
+const PARTS: readonly StreamPart[] = [...STREAM_PARTS, 'rows', 'tally'];
 export const ROWS_READ = 'session.appEvents';
-const READS: Record<StreamPart, string> = { status: 'session.status', queue: 'session.queue.list', pendingItems: 'session.pendingItems', catalog: 'session.catalog', rows: ROWS_READ };
+const READS: Record<StreamPart, string> = { status: 'session.status', queue: 'session.queue.list', pendingItems: 'session.pendingItems', catalog: 'session.catalog', rows: ROWS_READ, tally: 'session.tally' };
 
 /** P5 O7 M8: the notices a `panels` stream carries beside its state, and the key each one's snapshot replaces an unsent one of. */
 export type PanelPart = 'operation' | 'subagents' | 'workflow' | 'tasks' | 'side';
@@ -141,6 +152,8 @@ export interface StreamSink {
   opening?(at: StreamPosition, state: Partial<Record<StreamPart, unknown>>, opening: OpeningAnswer): void;
   /** RW5: what `ask` asked for, at its place in the stream. */
   tell?(opening: OpeningAnswer): void;
+  /** A local reader must ask again: its last opening can't be continued. */
+  reset?(): void;
   /** Live events stopped being available; `resumed` once they are again and the stream caught up. */
   paused(): void;
   resumed(): void;
@@ -174,6 +187,8 @@ export interface SessionStreamsOptions {
   panels?: boolean;
   /** RW5: whether the engine host answers `session.opening` now (`engine.opening`); absent, never. */
   opens?(): boolean;
+  /** RW10 G13: whether it bounds an opening asked `first` now (`engine.first-answer`); absent, never. */
+  firsts?(): boolean;
   /** RW5: above how many bytes what came since a reader's place goes in one, which its sink packs, not event by event; absent, by its number alone. */
   inOneBytes?: number;
 }
@@ -187,6 +202,9 @@ export interface OpenStream {
   from: StreamFrom;
   /** RW5: its reader takes the launch as an opening (`StreamSink.opening`). */
   light?: boolean;
+  /** RW10 G13: and a bounded one, with its witnesses; `build`, the engine host's that gave the cursor's place, where the reader knows it. */
+  first?: boolean;
+  build?: string | null;
 }
 
 /** An open stream, as its owner holds it. */
@@ -260,8 +278,10 @@ class Stream implements StreamHandle {
   /** RW5: who asked for the launch as it stands, answered whether it was told; and while it is read, what came live. */
   asks: Array<(told: boolean) => void> = [];
   asking: { held: Array<[name: string, payload: Record<string, unknown>]>; bytes: number } | null = null;
-  /** RW5: the reader holds the launch as an opening, which another `after` its place can go on from. */
-  based: boolean;
+  /** The opening the reader can go on from. A cursor carries the build but not the time of the original cut:
+   * on a fresh channel we send at most the newest share, and main still knows the exact cutoff. */
+  basis: OpeningBasis | null;
+  rowsSince: number | null = null;
   /** RW5: reads of the app's rows started outside an opening, so an older answer never replaces a newer one, and the latest answered. */
   rowReads = 0;
   rowsRead = 0;
@@ -272,11 +292,22 @@ class Stream implements StreamHandle {
     readonly sink: StreamSink,
     readonly app: string,
     readonly view: 'full' | 'cards',
-    readonly cursor: StreamPosition | null,
+    public cursor: StreamPosition | null,
     readonly from: StreamFrom,
     readonly light: boolean,
+    public first: boolean,
+    build: string | null,
   ) {
-    this.based = light && cursor !== null;
+    this.basis = cursor !== null && (light || first) ? basisOf(app, { launchId: cursor.epoch, build }) : null;
+  }
+
+  /** Adopt the same facts whether an opening came at subscription, on request or during catch-up. */
+  adopt(opening: OpeningAnswer): void {
+    if (!opening.after) {
+      this.basis = basisOf(this.app, opening);
+      this.rowsSince = beginsAt(opening);
+    }
+    this.epoch = opening.launchId;
   }
 }
 
@@ -298,7 +329,8 @@ export class SessionStreams {
 
   /** A stream of `request.app` for `sink`: answered (`subbed`, or `end`), then streamed. */
   openStream(request: OpenStream, sink: StreamSink): StreamHandle {
-    const stream = new Stream(sink, request.app, request.view, request.cursor, request.from, request.light === true && request.view === 'full');
+    const light = request.light === true && request.view === 'full';
+    const stream = new Stream(sink, request.app, request.view, request.cursor, request.from, light, request.first === true, request.build ?? null);
     this.#streams.add(stream);
     void this.#open(stream, 'open');
     return stream;
@@ -318,10 +350,12 @@ export class SessionStreams {
   /**
    * RW5: the launch the stream stands in, told at its place in it (`StreamSink.tell`), once whatever the stream reads
    * now is over. False where there is none to tell: the session runs none, or the engine host has no opening to give.
+   * RW10 G13: `first`, bounded, with the launch's tally after it; its changes follow in the stream from then on.
    */
-  ask(handle: StreamHandle): Promise<boolean> {
+  ask(handle: StreamHandle, first = false): Promise<boolean> {
     const stream = handle as Stream;
     if (stream.closed || stream.sink.ended || stream.failed || this.#options.opens?.() !== true) return Promise.resolve(false);
+    stream.first = first;
     return new Promise((resolve) => {
       stream.asks.push(resolve);
       this.#tellAsked(stream);
@@ -331,7 +365,7 @@ export class SessionStreams {
   /** RW5: the spine added a row of the app's own to `app`: the light streams that carry it read them again. */
   rowsChanged(app: string): void {
     for (const stream of this.#streams) {
-      if (stream.app !== app || !this.#lit(stream) || stream.sink.ended || stream.failed) continue;
+      if (stream.app !== app || !stream.light || !this.#lit(stream) || stream.sink.ended || stream.failed) continue;
       if (stream.holdState) stream.dirty.add('rows');
       else void this.#readRows(stream);
     }
@@ -422,13 +456,18 @@ export class SessionStreams {
     if (stream.repair !== null) clearTimeout(stream.repair);
     stream.repair = null;
     stream.hydrated = ++stream.hydration;
-    const read = await this.#read(stream, 'status');
+    const read = await this.#retryFirst(stream, stream.basis?.build != null, () => this.#read(stream, 'status'));
     if (gen !== stream.gen) return;
-    if (read === undefined || Array.isArray(read)) return this.#fail(stream);
+    if (read === undefined || Array.isArray(read)) {
+      if (stream.basis?.build != null) this.#options.log(`session ${stream.app}: status still unavailable at a first answer; leaving it to the next link`);
+      return this.#fail(stream);
+    }
     const status = read;
     const launch = String(status.launchId);
     const relaunched = stream.epoch !== null && stream.epoch !== launch;
-    const catchUp = (how === 'resume' || how === 'relink') && !relaunched;
+    const placeless = this.#placeless(stream);
+    if (placeless) stream.cursor = null;
+    let catchUp = (how === 'resume' || how === 'relink') && !relaunched && !placeless;
     // A launch begun while the stream ran, or first seen after its opening failed, goes on from its first event,
     // whatever `from` says.
     const from: StreamFrom = how === 'relaunch' || relaunched || stream.unanswered ? 'start' : stream.from;
@@ -440,11 +479,11 @@ export class SessionStreams {
     }
     // Beside the events, not after them: each read is a round trip, and what changes meanwhile is read again.
     const lit = this.#lit(stream);
-    const asked = (lit ? PARTS : STREAM_PARTS).filter((part) => part !== 'status');
+    const asked = (lit ? PARTS : STREAM_PARTS).filter((part) => part !== 'status' && (part !== 'rows' || stream.light) && (part !== 'tally' || this.#first(stream)));
     const parts = this.#readParts(stream, asked);
     if (lit) {
       const cursor = how === 'open' && stream.cursor !== null && stream.cursor.epoch === launch ? { seq: stream.cursor.seq, idx: stream.cursor.idx ?? -1 } : null;
-      const since = !catchUp ? cursor : stream.based ? stream.queued : null;
+      const since = !catchUp ? cursor : stream.basis ? stream.queued : null;
       const opening = await this.#opening(stream, launch, since);
       if (gen !== stream.gen) return;
       // Launched again since its status was read: read once more, and past that its new status starts it over
@@ -453,6 +492,15 @@ export class SessionStreams {
       } else if (opening !== null) return this.#openLight(stream, gen, { status, parts, asked, opening, quiet: catchUp });
     }
 
+    if (lit && this.#first(stream)) this.#journalFallback(stream);
+    // No opening validated these places. Never replay the journal from an unverified build's cursor.
+    // Two consecutive fallbacks can't validate each other either: the engine
+    // behind this link may have changed even where no opening was held.
+    const reset = stream.basis?.build != null || (catchUp && stream.first);
+    if (reset) {
+      catchUp = false;
+      stream.cursor = null;
+    }
     let mode: StreamMode = how === 'missing' ? 'missing' : 'snapshot';
     let first: Page | null = null;
     let at: At = START;
@@ -495,17 +543,21 @@ export class SessionStreams {
     }
     // The launch and the position in it are adopted together, once its reads answered: a stream whose read failed keeps
     // the launch it stood in, so its next opening still sees this one as new (from its first event).
-    stream.epoch = launch;
-    stream.queued = at;
     const state = await parts;
     if (gen !== stream.gen) return;
+    stream.epoch = launch;
+    stream.queued = at;
     if (!catchUp) {
       sink.subbed(mode, this.#at(stream));
       stream.answered = true;
       stream.lost = mode === 'missing';
-      if (mode !== 'replay') stream.based = false;
+      if (mode !== 'replay') {
+        stream.basis = null;
+        stream.rowsSince = null;
+      }
+      if (reset) sink.reset?.();
     }
-    sink.snap(this.#at(stream), { status, ...state }, 'state');
+    sink.snap(this.#at(stream), this.#forReader(stream, { status, ...state }), 'state');
     for (const part of asked) if (state[part] === undefined) this.#unread(stream, part);
     stream.catching = true;
     if (first !== null) {
@@ -525,19 +577,64 @@ export class SessionStreams {
 
   /** Whether the stream opens its launch light now. */
   #lit(stream: Stream): boolean {
-    return stream.light && this.#options.opens?.() === true;
+    // The local front starts from now, but after a window asked for a first answer its cursor is build-scoped too.
+    return (stream.light || this.#first(stream)) && this.#options.opens?.() === true;
+  }
+
+  #first(stream: Stream): boolean {
+    return stream.first && this.#options.firsts?.() === true;
+  }
+
+  /** Every first-protocol state is bounded, including whole and after, journal fallback, updates and repairs. */
+  #forReader(stream: Stream, values: Partial<Record<StreamPart, unknown>>): Partial<Record<StreamPart, unknown>> {
+    if (Array.isArray(values.rows) && (stream.basis?.build != null || this.#first(stream))) return { ...values, rows: firstRows(values.rows as SessionEvent[], stream.rowsSince) };
+    return values;
+  }
+
+  /** RW10 G13: whether the engine host can't say where the places the reader holds are: it says nothing of builds. */
+  #placeless(stream: Stream): boolean {
+    return stream.basis?.build != null && (!this.#first(stream) || !this.#lit(stream));
+  }
+
+  /** Keep the same request and hold across a short outage. Another opening,
+   * an overflow while a local ask waits, or closing retires that request. */
+  async #retryFirst<T>(stream: Stream, retry: boolean, read: () => Promise<T | undefined>): Promise<T | undefined> {
+    const { gen, asking } = stream;
+    const current = () => stream.gen === gen && stream.asking === asking && !stream.sink.ended;
+    let answer = await read();
+    if (retry) {
+      for (const delay of OPEN_RETRY_MS) {
+        if (answer !== undefined || !current()) break;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!current()) break;
+        answer = await read();
+      }
+    }
+    return answer;
   }
 
   /** The events of `launch` after `since` (null, or its start: all of them), all of another's where that one runs now, or null where the engine host has none to give. */
   async #opening(stream: Stream, launch: string | null, since: At | null): Promise<OpeningAnswer | null> {
     const after = since === null || since.seq === 0 || launch === null ? {} : { after: { launchId: launch, seq: since.seq, idx: since.idx } };
-    let response;
-    try {
-      response = await this.#options.read('session.opening', { appSessionId: stream.app, ...after });
-    } catch {
-      return null;
-    }
-    return response.ok ? ((response.value as { opening?: OpeningAnswer | null }).opening ?? null) : null;
+    const first = this.#first(stream);
+    const input = { appSessionId: stream.app, ...after, ...(first && { first, ...('after' in after && stream.basis?.build != null && { build: stream.basis.build }) }) };
+    const opening = await this.#retryFirst(stream, first, async () => {
+      try {
+        const response = await this.#options.read('session.opening', input);
+        if (response.ok) return (response.value as { opening?: OpeningAnswer | null }).opening ?? undefined;
+      } catch {
+        // A disconnected host is no more evidence of a missing opening than a refusal.
+      }
+      return undefined;
+    });
+    return opening ?? null;
+  }
+
+  // Last resort only. session.events reads forward, with no way to name a
+  // suffix or supply its witnesses. Each page is bounded but a correct legacy
+  // fold must read all of them; skipping to the end would lose open work.
+  #journalFallback(stream: Stream): void {
+    this.#options.log(`session ${stream.app}: first answer still unavailable after retries; falling back to the journal`);
   }
 
   /** Whether what came since the reader's place goes event by event, as live ones do. */
@@ -548,9 +645,10 @@ export class SessionStreams {
   }
 
   async #openLight(stream: Stream, gen: number, { status, parts, asked, opening, quiet }: { status: Record<string, unknown>; parts: Promise<Partial<Record<StreamPart, unknown>>>; asked: readonly StreamPart[]; opening: OpeningAnswer; quiet: boolean }): Promise<void> {
-    const state = { status, ...(await parts) };
+    const read = await parts;
     if (gen !== stream.gen) return;
-    stream.epoch = opening.launchId;
+    stream.adopt(opening);
+    const state = this.#forReader(stream, { status, ...read });
     stream.moved = 0;
     const short = this.#isShort(opening);
     if (short) {
@@ -582,8 +680,12 @@ export class SessionStreams {
       stream.sink.subbed('snapshot', this.#at(stream));
       stream.answered = true;
       stream.owes = true;
-      stream.based = true;
-      stream.sink.opening?.(this.#at(stream), state, opening);
+      if (stream.light) stream.sink.opening?.(this.#at(stream), state, opening);
+      else {
+        stream.sink.snap(this.#at(stream), state, 'state');
+        if (opening.after) stream.sink.tell?.(opening);
+        else stream.sink.reset?.(); // only a fresh ask, with fresh app rows, tells a local window its replacement
+      }
     }
     stream.catching = false;
     stream.pastRow = false; // a row it stands in may have more to come
@@ -611,14 +713,16 @@ export class SessionStreams {
   async #tellOpening(stream: Stream): Promise<void> {
     const asking = { held: [], bytes: 0 } as NonNullable<Stream['asking']>;
     stream.asking = asking;
-    const opening = await this.#opening(stream, stream.epoch, null);
+    const [opening, tally] = await Promise.all([this.#opening(stream, stream.epoch, null), this.#first(stream) ? this.#read(stream, 'tally') : undefined]);
     if (stream.asking !== asking) return; // asked again since, or answered: opened again, failed, closed, or more came than is held
     stream.asking = null;
     if (opening === null || opening.launchId !== stream.epoch) {
       const gen = stream.gen;
       for (const [name, payload] of asking.held) this.#live(stream, name, payload);
-      if (opening === null) this.#answerAsks(stream, false);
-      else if (gen === stream.gen) void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
+      if (opening === null) {
+        if (this.#first(stream)) this.#journalFallback(stream);
+        this.#answerAsks(stream, false);
+      } else if (gen === stream.gen) void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
     } else {
       // What the opening tells goes before it, the rest after: a batch can hold both
       const end = endOf(opening);
@@ -641,7 +745,9 @@ export class SessionStreams {
       }
       for (const [name, payload] of held.slice(0, split)) this.#live(stream, name, payload);
       if (after(end, stream.queued)) stream.queued = end; // its last events may be such as an opening leaves out
+      stream.adopt(opening);
       stream.sink.tell?.(opening);
+      if (tally !== undefined) stream.sink.snap(this.#at(stream), { tally }, 'tally');
       this.#answerAsks(stream, true);
       for (const [name, payload] of held.slice(split)) this.#live(stream, name, payload);
     }
@@ -698,7 +804,7 @@ export class SessionStreams {
     if (!stream.owes || stream.failed || stream.closed || stream.sink.ended || !this.#available || !this.#linked) return;
     if (stream.holdState || stream.holdEvents || stream.catching || stream.asking !== null || stream.hydration !== stream.hydrated || stream.rowReads !== stream.rowsRead) return;
     stream.owes = false;
-    stream.sink.ready?.(this.#at(stream), PARTS.filter((part) => stream.unread.has(part)));
+    stream.sink.ready?.(this.#at(stream), PARTS.filter((part) => part !== 'tally' /* no act rests on it */ && stream.unread.has(part)));
     this.#repair(stream);
   }
 
@@ -863,6 +969,7 @@ export class SessionStreams {
     }
     // A cards view carries none of the queue or the catalog.
     if (stream.view === 'cards' && (part.part === 'queue' || part.part === 'catalog')) return;
+    if (part.part === 'tally' && (!stream.first || (!stream.holdState && (part.value as { launchId?: unknown } | null)?.launchId !== stream.epoch))) return;
     if (stream.holdState) {
       // An opening: it is read again after (a launch moved included, which starts it over), or stands as published.
       stream.dirty.add(part.part);
@@ -898,6 +1005,7 @@ export class SessionStreams {
       if (values.pendingItems !== undefined) void this.#rehydrate(stream, values.pendingItems);
       return;
     }
+    values = this.#forReader(stream, values);
     // Each part its own snapshot, replacing one of its part not yet sent.
     for (const part of PARTS) {
       if (values[part] === undefined) continue;
@@ -1034,8 +1142,9 @@ export class SessionStreams {
     this.#unhold(stream);
     const from = stream.queued;
     const pastRow = stream.pastRow;
+    if (this.#placeless(stream)) return void this.#open(stream, 'missing');
     const start = from.seq === 0 && from.idx < 0;
-    if (this.#lit(stream) && stream.based && !start) {
+    if (this.#lit(stream) && stream.basis && !start) {
       const opening = await this.#opening(stream, stream.epoch, from);
       if (gen !== stream.gen) return;
       if (opening !== null && opening.launchId !== stream.epoch) {
@@ -1044,11 +1153,14 @@ export class SessionStreams {
       }
       if (opening !== null) {
         stream.reading = false;
+        stream.adopt(opening);
         this.#told(stream, opening, {}, this.#isShort(opening));
         this.#release(stream);
         this.#ready(stream);
+        this.#tellAsked(stream);
         return void this.#pump(stream);
       }
+      if (stream.basis.build !== null) return void this.#open(stream, 'missing');
     }
     const page = await this.#events(stream, start ? null : pastRow ? from.seq : from.seq - 1);
     if (gen !== stream.gen) return;
@@ -1111,6 +1223,7 @@ export class SessionStreams {
     if (!response.ok) return undefined;
     const value = response.value as Record<string, unknown>;
     if (part === 'rows') return Array.isArray(value?.events) ? value.events : [];
+    if (part === 'tally') return (value?.tally ?? null) as Record<string, unknown>; // null: said too, there is none
     return part === 'pendingItems' ? (Array.isArray(value?.items) ? value.items : []) : value;
   }
 
@@ -1199,6 +1312,8 @@ function partOf(name: string, payload: Record<string, unknown>): { part: StreamP
       delete queue.appSessionId;
       return { part: 'queue', value: queue };
     }
+    case 'session.tally':
+      return { part: 'tally', value: payload.tally };
     case 'session.brokerItems':
       return Array.isArray(payload.items) ? { part: 'pendingItems', value: payload.items } : null;
     case 'session.catalogChanged':

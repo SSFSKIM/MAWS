@@ -10,9 +10,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { tabId } from '@shared/ipc/schema/layout';
 import type { Peer, PeersRead } from '@shared/peers/model';
-import { digest, record } from '../../../../../test/support/builders';
+import { addressOf } from '@shared/machine/address';
+import { digest, record, remoteRow } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
-import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { panelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
@@ -116,6 +117,42 @@ describe('the drill-in', () => {
     expect(screen.getByText(PEERS_COPY.tabRestarts)).toBeTruthy();
     expect(screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') })).toBeTruthy();
     expect(document.querySelector('[data-part="input-place"]')).toBeNull();
+  });
+
+  it.each(['stopped', 'ended-unexplained'])('wakes a terminal on another machine through the same intent as its tab, asking before resume (%s)', async (code) => {
+    const target = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+    const row = remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A' });
+    useSessions.setState({ listed: new Map([[target, { ...row, appId: target }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    const atRest = laneAState(target, { engineSessionId: 'eng-r', bridge: 'none', launch: null, ops: [], controls: {}, reason: 'the session is not running' });
+    applyLaneAState(target, atRest);
+    off();
+    fake = fakeClient({ 'peers.watch': undefined, 'peers.touch': undefined });
+    const [offPeers, offIntents] = [connectPeers(fake.client), followIntents(fake.client)];
+    off = () => (offPeers(), offIntents());
+    window.maws = fake.client as unknown as PreloadBridge;
+    await mount(read(1, [peer(target, 'helper', { local: false, sameMachine: false, machine: OTHER_MACHINE, state: 'stopped' })]));
+    open(target);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    act(() => applyLaneAState(target, { ...atRest, wake: true }));
+    const field = screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') }) as HTMLTextAreaElement;
+    expect(screen.queryByText(PEERS_COPY.tabRestarts)).toBeNull();
+    fireEvent.change(field, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    const [first] = fake.invoked('intent.send') as { id: string }[];
+    expect(first).toMatchObject({ press: 1, name: 'laneA.send', input: { text: 'carry on' } });
+    expect(first).not.toHaveProperty('resume');
+    await act(() => fake.reply('laneA.send', { key: null, state: 'refused', reason: 'the session has ended on mini', code }));
+    await settle();
+    expect(field.value).toBe('');
+    expect(fake.invoked('intent.close')).toEqual([]);
+    // The fake records a delivery’s reason but not its code; this is main's update.
+    act(() => fake.intents.set(first!.id, { code }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume & send' }));
+    await settle();
+    expect(fake.invoked('intent.send')).toMatchObject([{ id: first!.id }, { id: first!.id, press: 2, resume: true, name: 'laneA.send', input: { text: 'carry on' } }]);
+    expect([...fake.invoked('peers.wake'), ...fake.invoked('session.acquire')]).toEqual([]);
+    await act(() => fake.reply('laneA.send', { key: null, state: 'entered', uuid: '11111111-1111-4111-8111-111111111111' }));
   });
 
   it('draws no conversation while a tab of the peer is open, one line with Go to tab', async () => {

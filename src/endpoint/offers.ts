@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { MACHINE_RESTART_ACT, MACHINE_STOPS_CALL, RestartArgsSchema, StopsInputSchema } from '@shared/machine/restart';
 import type { PermissionMode } from '@shared/graph/enums';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { PLAN_NEXT_MODES } from '@shared/sessions/plan-next-mode';
@@ -72,7 +73,7 @@ export type OfferRow = {
    * without it the request is refused `not-offered` before anything is read or sent, and with no sminos connected
    * `unavailable` (the machine's condition, asked again later).
    */
-  sminos?: 'record';
+  sminos?: 'record' | 'send.waking';
 };
 
 /**
@@ -96,7 +97,7 @@ const eachSession: OfferRow = { kind: 'call', executor: 'machine', target: 'each
  */
 const sheet = (kind: 'call' | 'act'): OfferRow => ({ kind, executor: 'machine', target: 'sheet' });
 /** The rows `rl2.sheet` lists (§P8): what an endpoint whose capability is withheld does not offer (`withoutSheet`). */
-export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
+export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.picture', 'sheet.put', 'sheet.uploadPart', 'sheet.list'];
 /**
  * P5 O7 M5a: an artifact's read or write, by the `artifact` rule (targets.ts): the engine host's store, or the machine's
  * services (`artifacts.export`, the connectors' grants, the library's reads of a stored file).
@@ -276,6 +277,8 @@ export const OFFERS: Offers = {
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.recentContent': laneB('call'), // and, with the opening, for the newest
+    'session.earlier': laneB('call'), // RW10 G13: the launch before what its first answer holds, a page at a time
+    'session.tally': laneB('call'),
     'session.pendingRequest': laneB('call'),
     'session.pendingItems': laneB('call'),
     'session.queue.list': laneB('call'),
@@ -306,7 +309,9 @@ export const OFFERS: Offers = {
     'session.drafts.get': laneBMachine('call'),
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
+    'ownerChannel.folds': { ...laneBMachine('call'), accepts: (input) => isFields(input, ['appSessionId', 'known']) },
     'session.history.list': laneBMachine('call'),
+    'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
     'session.queue.hold': laneB('act'),
     'session.queue.remove': laneB('act'),
     'session.setModel': laneB('act'),
@@ -431,6 +436,8 @@ export const OFFERS: Offers = {
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.
     'sminos.send': laneA('act', { floor: 'converse', byEffect: true }),
+    // RW10 G8: no slash commands. This can only start and speak to the conversation it names.
+    'sminos.send.waking': { ...laneA('act', 'converse'), sminos: 'send.waking' },
     'sminos.spawn': { kind: 'act', executor: 'sminos', target: 'machine', grade: 'spawn' },
     'sminos.rows': laneA('call', 'view'),
     'sminos.diff': laneA('call', 'view'),
@@ -457,6 +464,10 @@ export const OFFERS: Offers = {
     // RW11 H1: what the machine says of its parts, cut for who asks as it goes (machine-says.ts). `daemon.status` isn't
     // offered: its process ids, resting hosts and load times tell that somebody works here.
     [MACHINE_CHECK_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => input === null || input === undefined },
+    // RW11 H5: a part started, handed over or asked to exit, and what that would stop. The question is a call, which takes no
+    // grade above `view`: the right to manage is asked in the step its answer goes in (machine-restart.ts).
+    [MACHINE_STOPS_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => StopsInputSchema.safeParse(input).success },
+    [MACHINE_RESTART_ACT]: { kind: 'act', executor: 'endpoint', target: 'machine', grade: 'machine-admin', accepts: (input) => RestartArgsSchema.safeParse(input).success },
     'machine.identity': { kind: 'call', executor: 'machine', target: 'machine' },
     // P5 O7 M6: the machine's attention items and conversation search, each answering for every session. `list` admits any
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.
@@ -539,6 +550,7 @@ export const OFFERS: Offers = {
     'connectors.signInCancel': machineAdmin,
     // P5 O7 M8: Sign in from a session's MCP widget, the server named as the engine reports it (no entry file)
     'connectors.signInServer': machineAdmin,
+    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback', 'pressed']) && input.callback !== undefined && input.pressed !== undefined },
     'artifacts.grantConnectorTool': machineAdmin,
     'artifacts.revokeConnectorTool': machineAdmin,
     // A consent's redirect relayed from this device's loopback listener (`list`), run by the flow its own channel armed
@@ -623,7 +635,9 @@ export const OFFERS: Offers = {
     'sheet.view': sheet('call'),
     'sheet.lookup': sheet('call'),
     'sheet.body': sheet('call'),
+    'sheet.picture': sheet('call'),
     'sheet.put': sheet('act'),
+    'sheet.uploadPart': sheet('act'),
     'sheet.list': eachSession,
   },
   subscriptions: ['A', 'B'],

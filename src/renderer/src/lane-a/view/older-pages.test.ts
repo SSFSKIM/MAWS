@@ -109,6 +109,26 @@ describe('paging older rows in', () => {
     expect(plane.current.asked).toHaveLength(3); // paging goes on as before
   });
 
+  // RW10 G13
+  it('asks two screens ahead of a reader who moves up, not of one who moves down there, nor as the list settles at its end', () => {
+    const geometry = { scrollHeight: 1000, clientHeight: 300, scrollTop: 550 };
+    let asked = 0;
+    const list = scroller(geometry);
+    const state = { phase: 'live', more: true, loadingOlder: false, olderFailed: null, source: 0 };
+    const controller = { key: 'none', state: { getState: () => state }, loadOlder: () => void (asked += 1), ahead: 2 };
+    renderHook(() => useOlderPages(controller, list, state));
+    const before = asked;
+    const to = (at: number) => ((geometry.scrollTop = at), list.current!.scrollElement!.dispatchEvent(new Event('scroll')));
+    to(700); // the end, over rows measured since
+    expect(asked).toBe(before);
+    to(650); // up, more than two screens from the top
+    expect(asked).toBe(before);
+    to(590);
+    expect(asked).toBe(before + 1);
+    to(595);
+    expect(asked).toBe(before + 1);
+  });
+
   it('a page that draws nothing new while the reader is at the top asks for the next', async () => {
     const geometry = { scrollHeight: 1000, clientHeight: 300, scrollTop: 700 };
     const { plane, list, script, answer } = open([prompt, ...attachments, second], 3, geometry);

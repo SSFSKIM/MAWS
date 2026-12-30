@@ -46,7 +46,7 @@ export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now:
       case 'switched-off':
         return standing.detail === 'no-record' ? words['no-record'](mac) : words['switched-off'](mac);
       case 'file-missing':
-        return words.fileMissing;
+        return standing.detail === 'full' ? words.full(mac) : words.fileMissing;
       default:
         return words[standing.refusal](mac);
     }

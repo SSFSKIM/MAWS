@@ -102,8 +102,8 @@
 //   belongs to. A send starts the session, as one operation (`wakingSend`); a setting only where it was pressed on that
 //   conversation shown at rest; everything else is its launch's, starts nothing and reaches no successor (`engineAct`).
 // - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q3): a session's
-//   sheet there, its five names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
-//   on a channel whose endpoint lists `rl2.sheet`; `sheet.read`, `sheet.upload` and `sheet.session` take the manager's
+//   sheet there, its names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
+//   on a channel whose endpoint lists `rl2.sheet`; `sheet.read` and `sheet.session` take the manager's
 //   path, which refuses them before the link.
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
@@ -142,6 +142,7 @@ import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
 import { onThisChannel } from '../machines/remote/this-channel';
+import { withOlderRows } from '../sessions/older-rows'; // RW10 G13
 import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -160,6 +161,7 @@ import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
 import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
+import { basisOf } from '@shared/graph/opening-basis';
 import { RemoteSession, type KeptApp, type ReadHistory, type RemoteSessionTiming } from './remote-session';
 import type { KeptSessions } from '../sessions/kept'; // RW5
 import { ownerOf } from '../machines/remote/owner';
@@ -372,10 +374,12 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'delivery.send', 'delivery.cancel',
   'connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel',
   'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
+  'connectors.signInDynamicServer',
   'connectors.signInServer', // P5 O7 M8: the session's MCP widget's Sign in, the entry read on the machine
   'session.projects.addFolder', // P5 O7 M9: the remote setup's registration (`machine-admin`, the machine's owners')
   'session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove', // the project registry (M9, §I's acts): the machine's owners' (`machine-admin`)
   'session.terminalDraft.set',
+  'session.history.append',
   'session.drafts.set', // P5 O8 M6a: the caller's own draft, kept per member on the machine (`converse`)
   // the UX wave (U9): behind `rl2.session-acts`; archive, unarchive and rename `manage`, a dismissal `converse`; M2: a fork
   // in place, the machine's owners', stepped up and answered within its command's budget, never through the spawn table
@@ -399,7 +403,7 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
  * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get', 'ownerChannel.folds']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -431,7 +435,7 @@ export { MACHINE_CALLS } from './remote-connectors';
  */
 export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models', 'session.fates.follow']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
-export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
+export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent', 'session.earlier']); // RW10 G13: session.earlier
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
 export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.events', 'files.read']); // files.read: M4's milestone review
 /**
@@ -1598,6 +1602,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
   }
 
+  function lossOf(session: RemoteSession | undefined, fields: Fields) {
+    return session?.lossOf(basisOf(String(fields.appSessionId), { launchId: String(fields.launchId), build: typeof fields.build === 'string' ? fields.build : null }));
+  }
+
   /**
    * RW5: whole events of the launch a window opened, a page the channel carries at a time (what alone passes one is left
    * out, as `session.events` leaves it). A machine that has the launch no more, or whose engine host can't give its
@@ -1605,12 +1613,37 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
    */
   async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
     const app = String(fields.appSessionId);
+    const lost = lossOf(laneNow(link, app)?.session, fields);
     const maxBytes = Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES);
     const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk' /* RW7: as older history is, on screen too */), 'session.content', { ...fields, maxBytes }), false);
     const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
     const gone = answer.ok ? (answer.value as CommandOutput<'session.content'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
     if (!gone) return answer;
-    laneNow(link, app)?.session.lost(String(fields.launchId));
+    lost?.();
+    return { ok: true, value: { page: null } };
+  }
+
+  /**
+   * RW10 G13: the page of a launch before what a window holds of it, from its machine, with the app's own rows of its
+   * time. Null, as `content` is, of a launch or a build that is gone there: the window opens the session again.
+   */
+  async function earlier(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
+    const app = String(fields.appSessionId);
+    const turn = inTurn(link, () => shown(link.machine, app), 'bulk');
+    const session = laneNow(link, app)?.session;
+    const lost = lossOf(session, fields);
+    const rows = session?.olderRows(async () => {
+      const read = await dispatchOverLink(turn, 'session.appEvents', { appSessionId: app });
+      return read.ok ? (read.value as CommandOutput<'session.appEvents'>).events : null;
+    });
+    const answer = await withOlderRows(
+      readHistory(link, app, () => dispatchOverLink(turn, 'session.earlier', { ...fields, maxBytes: Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES) }), false),
+      rows ?? Promise.resolve(null),
+    );
+    const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
+    const gone = answer.ok ? (answer.value as CommandOutput<'session.earlier'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
+    if (!gone) return answer;
+    lost?.();
     return { ok: true, value: { page: null } };
   }
 
@@ -1652,6 +1685,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
       if (name === 'history.window' || name === 'history.find' || name === 'history.result') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
+      if (name === 'session.history.append') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : machineAct(link, name, fields, deadline, { atOnce: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
       if (GIT_READ_CALLS.has(name)) {
         if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
@@ -1689,6 +1723,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           carried: (sent) => void (bytes += sent),
           log: deps.log,
         });
+      const lost = laneNow(link, app)?.session.lossOf();
       const answer = await readHistory(link, app, read, fields.before === undefined && fields.seek === undefined);
       if (answer.ok) {
         const value = answer.value as CommandOutput<'session.events'>;
@@ -1696,7 +1731,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         if (newest && value.lastSeq === 0) laneNow(link, app)?.session.read({ events: value, bytes });
       }
       // RW5: the window starts over from the launch held here, whose own cursor is the engine host's run that is gone
-      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) laneNow(link, app)?.session.lost(null);
+      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) lost?.();
       return answer;
     }
     if (name === 'session.open') {
@@ -1709,6 +1744,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       return { ok: true, value: { opened } };
     }
     if (name === 'session.content') return content(link, fields);
+    if (name === 'session.earlier') return earlier(link, fields);
     if (name === 'session.recentContent') {
       const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
       return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes)();
@@ -1720,6 +1756,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app)), name, fields), true); // RW4: asked beside its history, in the same turn
       if (answer.ok) laneNow(link, app)?.session.read({ app: answer.value as CommandOutput<'session.appEvents'> });
       return answer;
+    }
+    // Consent is a machine-admin act, but the server comes from this launch. Keep the pin through the browser round trip.
+    if (name === 'connectors.signInDynamicServer') {
+      const pressed = laneNow(link, String(fields.appSessionId))?.session.context();
+      if (!pressed || ctx.shown?.launch == null) return failure('internal', notPressedWords(name, ENDED_SINCE(link.name)), { refusal: 'not-live' });
+      if (pressed.launchId !== ctx.shown.launch) return startedAgain(link, name);
+      if (pressed.engineSessionId !== ctx.shown.conversation) return failure('internal', notPressedWords(name, wakingWords('moved', link.name)), { refusal: 'moved' });
+      return connectors.dispatch(link, name, { ...fields, pressed }, ctx.client);
     }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads

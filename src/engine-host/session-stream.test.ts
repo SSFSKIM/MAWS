@@ -1,9 +1,10 @@
-import { appendFileSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { deserialize, serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FIRST_ANSWER_BYTES } from '@shared/graph/light-event';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention'; // P5 O16 M3c fix wave 1
@@ -13,7 +14,7 @@ import { validateEventPayload } from '@shared/ipc/validate';
 import { replayedSession } from './conformance/session-harness';
 import { JOURNAL_MAX_BYTES, JournalReader, JournalWriter } from './journal';
 import { Normalizer } from './normalizer';
-import { BATCH_BYTES, CHECKPOINT_BYTES, CHECKPOINT_SPARSE_EVERY, CHECKPOINTS_DENSE, CHECKPOINTS_MAX, SessionStream, type Checkpoint } from './session-stream';
+import { BATCH_BYTES, SessionStream, type Checkpoint } from './session-stream';
 import type { NormalizerState } from './normalizer'; // P5 O15 M2b (§L)
 import { loadJournal, type FixturePass } from '../../test/support/fixtures'; // P5 O15 M2b (§L)
 import { ARTIFACT_SCREENSHOT_MAX_BYTES as SCREENSHOT_MAX_BYTES } from '@shared/maws/tools'; // E11: A-34's image cap
@@ -176,6 +177,22 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     expect(pages.length).toBeGreaterThan(1);
     expect(pages.flatMap((page) => page.events)).toEqual(range);
     expect(today.flatMap((page) => page.events)).toEqual(events);
+  });
+
+  it('a selective page cannot advance a later content read past a skipped large event', async () => {
+    const options = { appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null };
+    const writer = new JournalWriter(dir, 'L', { maxBytes: JOURNAL_MAX_BYTES });
+    const normalizer = new Normalizer(options);
+    const events = [8000, 300_000, 1].flatMap((n) => normalizer.push(writer.row('meta', { event: 'notice', level: 'info', text: 'x'.repeat(n) })));
+    await writer.close();
+    const stream = new SessionStream({ ...options, journalPath: writer.path, emit: recorder().emit, ringSize: 1 });
+    stream.events(events);
+    const page = await stream.earlier({ seq: 3, idx: 0 }, FIRST_ANSWER_BYTES);
+    expect(page!.events[0]).toEqual(events[0]);
+    expect(page!.light.map((cut) => cut.at)).toEqual([1]);
+    const large = await stream.content(1, 2, 500_000);
+    expect(large.events.map((e) => e.id)).toEqual([events[1]!.id]);
+    stream.dispose();
   });
 
   it('a limit never splits one row\'s events and marks the answer incomplete; lastSeq is the cursor for the next page', async () => {
@@ -635,20 +652,6 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     expect(states.some((state) => state.includes('$map') && state.includes('$set')), 'the tags in a state at a boundary').toBe(true);
   }, 60_000);
 
-  // The rule as §L states it, applied at each checkpoint handed over in order: the throughs and sizes it keeps.
-  function rule(handed: readonly Checkpoint[], every: number): { through: number; bytes: number }[] {
-    let held: { through: number; bytes: number }[] = [];
-    for (const c of handed) {
-      if (held.some((h) => h.through === c.through)) continue;
-      held.push({ through: c.through, bytes: c.state.length });
-      held.sort((x, y) => x.through - y.through);
-      const head = held.at(-1)!.through / every;
-      held = held.filter((h) => head - h.through / every < CHECKPOINTS_DENSE || (h.through / every) % CHECKPOINT_SPARSE_EVERY === 0);
-      while (held.length > CHECKPOINTS_MAX || held.reduce((n, h) => n + h.bytes, 0) > CHECKPOINT_BYTES) held.shift();
-    }
-    return held;
-  }
-
   // Every checkpoint a scan from the first row takes, in order (through the stream's own `checkpoint`).
   async function scanned(journal: Shaped, every: number): Promise<{ checkpoints: Checkpoint[]; lastSeq: number }> {
     const taken = vi.spyOn(SessionStream.prototype, 'checkpoint');
@@ -658,7 +661,7 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     return { checkpoints, lastSeq };
   }
 
-  // A stream that holds what the rule keeps of `handed` and has read nothing yet, so its first read cannot go on from a page.
+  // A stream that holds `handed` and has read nothing yet, so its first read cannot go on from a page.
   function holding(journal: Shaped, every: number, handed: readonly Checkpoint[], lines: string[]): SessionStream {
     const stream = streamOn(journal, every, lines);
     for (const c of handed) stream.checkpoint(c);
@@ -702,27 +705,51 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     expect((await fed.snapshot(null, null)).events).toEqual(events);
   });
 
-  it('drops the oldest while the states pass the byte cap', async () => {
+  it('starts within one interval everywhere, even when the states outgrow memory and the journal rotates', async () => {
     const journal = shapedJournal();
-    const every = 25;
-    const padding = 'x'.repeat(400 * 1024);
-    const padded = (await scanned(journal, every)).checkpoints.slice(0, 10).map((c) => ({ ...c, state: serialize({ ...(deserialize(c.state) as object), padding }) }));
-    const held = rule(padded, every);
-    expect(held.length).toBeLessThan(padded.length);
-    expect(held.map((h) => h.through)).toEqual(padded.slice(-held.length).map((c) => c.through)); // the newest stay
-    const total = held.reduce((n, h) => n + h.bytes, 0);
-    expect(total).toBeLessThanOrEqual(CHECKPOINT_BYTES);
+    const every = 13;
+    const padding = 'x'.repeat(64 * 1024);
+    const padded = (await scanned(journal, every)).checkpoints.map((c) => ({ ...c, state: serialize({ ...(deserialize(c.state) as object), padding }) }));
+    expect(padded.length).toBeGreaterThan(40);
     const lines: string[] = [];
-    holding(journal, every, padded, lines);
-    expect(lines.at(-1)).toBe(`checkpoint ${APP_CP} launch ${LAUNCH_CP} at seq ${padded.at(-1)!.through}: ${padded.at(-1)!.state.length} bytes; ${held.length} held, ${total} bytes`);
-    for (const c of [padded[0]!, padded.at(-1)!]) { // one let go, one held
-      const read = await readWith(holding(journal, every, padded, lines), lines, c.through, 5);
-      expect(read.answer).toStrictEqual(await streamOn(journal, NONE).snapshot(c.through, 5));
-      expect(read.from, `after ${c.through}`).toBe(held.some((h) => h.through === c.through) ? c.through : null);
+    const stream = holding(journal, every, padded, lines);
+    for (const c of padded.slice(0, -1).reverse().filter((_, i) => i % 7 === 0)) {
+      const after = c.through + every - 1;
+      const read = await readWith(stream, lines, after, 5);
+      expect(read.answer).toStrictEqual(await streamOn(journal, NONE).snapshot(after, 5));
+      expect(read.from, `after ${after}, read ${read.rows}`).toBe(c.through);
     }
+    stream.dispose();
   });
 
-  it('an adopted stream, which begins with none, leaves checkpoints behind its first scan and reads from them next', async () => {
+  it.each(['torn', 'missing', 'another build'])('a checkpoint is never used if torn, missing or replaced: %s', async (fault) => {
+    const journal = shapedJournal();
+    const every = 25;
+    const c = (await scanned(journal, every)).checkpoints[4]!;
+    const lines: string[] = [];
+    const stream = holding(journal, every, [c], lines);
+    const path = journal.journalPath + '.checkpoints';
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (fault === 'missing') rmSync(path);
+    else if (fault === 'torn') truncateSync(path, c.state.length - 1);
+    else {
+      // A valid V8 state with the same length but from another producer.
+      const foreign = Buffer.from(c.state);
+      const id = (deserialize(c.state) as NormalizerState).sessionId!;
+      foreign.write('x'.repeat(id.length), foreign.indexOf(id));
+      expect((deserialize(foreign) as NormalizerState).sessionId).not.toBe(id);
+      writeFileSync(path, foreign);
+    }
+    const read = await readWith(stream, lines, c.through, 5);
+    expect(read.answer).toStrictEqual(await streamOn(journal, NONE).snapshot(c.through, 5));
+    expect(read.from).toBeNull();
+    const repaired = await readWith(stream, lines, c.through, 5);
+    expect(repaired.from).toBe(c.through);
+    expect(repaired.answer).toStrictEqual(read.answer);
+    stream.dispose();
+  });
+
+  it('a stream without a fold leaves checkpoints behind its first scan and reads from them next', async () => {
     const journal = shapedJournal();
     const every = 25;
     const lines: string[] = [];
@@ -759,4 +786,45 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     expect(gap.historyUnavailable).toBe(true);
     expect(gap).toStrictEqual(await today(newest.through - 1));
   });
+});
+
+it('first pages put back the newest content and a subscriber gets one replacement tally after its batch', async () => {
+  const { emit, emitted } = recorder();
+  const stream = new SessionStream({ appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'unused.jsonl'), emit });
+  expect(stream.tally()).toMatchObject({ prompts: 0 });
+  const bound = 96 * 1024;
+  const events = [ev('user.message', { content: 'run', messageUuid: 'u' }), ev('turn.started', { userMessageUuid: 'u' }), ev('tool.use')];
+  for (let i = 0; i < 200; ++i) events.push(ev('notice.posted', { text: 'line'.repeat(1000) }));
+  const next = ev('tool.result');
+  stream.events([...events, next]);
+  expect(stream.first()?.kind).toBe('whole');
+  expect(emitted.map(({ name }) => name)).toEqual(['session.eventBatch', 'session.tally']);
+  expect(emitted[1]!.payload).toMatchObject({ tally: { launchId: 'L', prompts: 1 } });
+  const page = await stream.earlier({ seq: next.seq!, idx: 0 }, bound);
+  expect(page!.events.at(-1)).toEqual(events.at(-1));
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(bound);
+  stream.events([ev('notice.posted')]);
+  stream.flush();
+  expect(emitted.filter(({ name }) => name === 'session.tally')).toHaveLength(1);
+  stream.dispose();
+});
+
+it('a page ends where its content does, so that nothing in it waits for another read; one text over that alone stays the head it is', async () => {
+  const { emit } = recorder();
+  const stream = new SessionStream({ appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'unused.jsonl'), emit });
+  const all = [ev('user.message', { content: 'run', messageUuid: 'u' }), ev('turn.started', { userMessageUuid: 'u' })];
+  for (let i = 0; i < 300; i += 1) all.push(ev('notice.posted', { text: `${i} `.repeat(i === 290 ? 200_000 : 1000) }));
+  stream.events(all);
+  let before = { seq: all.at(-1)!.seq!, idx: 0 };
+  for (let pages = 0; ; pages += 1) {
+    const page = (await stream.earlier(before, FIRST_ANSWER_BYTES))!;
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(page.lightThrough).toBeNull();
+    const own = page.events.map((event, at) => ({ event, isCut: page.light.some((of) => of.at === at) })).filter(({ event }) => event.seq! >= page.from.seq);
+    expect(own.filter(({ isCut }) => isCut).map(({ event }) => event.id)).toEqual(pages === 0 ? [all[292]!.id] : []);
+    if (page.beginning) break;
+    expect(own.length).toBeGreaterThan(20);
+    before = page.from;
+  }
+  stream.dispose();
 });

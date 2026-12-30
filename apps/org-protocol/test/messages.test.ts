@@ -11,6 +11,15 @@ describe('call.session and sub.feed', () => {
   const sub = (fields: Record<string, unknown>) => ({ t: 'sub', sub: 's1', cursor: null, credit: 1024, ...fields });
   const B = { lane: 'B', id: 'app-1' };
 
+  it('a first answer requires a light subscription; a build binds its resume only', () => {
+    const first = { session: B, light: true, first: true };
+    expect(readMessage('device', sub(first)).kind).toBe('message');
+    expect(readMessage('device', sub({ ...first, build: 'b' })).kind).toBe('message');
+    for (const fields of [{ session: B, first: true }, { feed: 'attention', first: true }, { session: B, light: true, build: 'b' }, { ...first, build: '' }]) {
+      expect(readMessage('device', sub(fields)).kind).toBe('malformed');
+    }
+  });
+
   it('reads a call with or without a session, and refuses one whose session is no session reference', () => {
     expect(readMessage('device', call()).kind).toBe('message');
     expect(readMessage('device', call({ session: B })).kind).toBe('message');

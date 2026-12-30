@@ -260,6 +260,7 @@ export const BOARD_WORDS = {
     open: (id: string) => `Not applied: ${id} was already reopened.`, // own, after B6's K28
     keyReused: 'Not applied: press it again to send it anew.', // own
     tooManyOpen: 'Not applied: the board holds its most open tasks. Close one, then reopen this.', // own, after K28
+    full: (mac: string) => `Not applied: the task board on ${mac} has no room for this file.`,
     fileMissing: 'Not applied: a file was no longer held. Attach it again, then choose again.', // own, after K39
     untilPast: (day: string | null) => (day === null ? 'Not applied: that day has already come. Pick a later day.' : `Not applied: ${day} has already come. Pick a later day.`), // own (ux-wave): the day the press named, where its line is held
     'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own

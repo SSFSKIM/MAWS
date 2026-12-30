@@ -73,8 +73,8 @@
 // change of day moves the source's stamp); `[]` where none. A board that does not read whole
 // gives no read at all, so the count is whole wherever one is made.
 //
-// What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
-// (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
+// What the run comes to is T9's table (`doorAnswer`). A press with files needs set 12, the first with
+// `task kept`: a verdict already recorded is final even when the hub no longer holds its files. Nothing here logs content: the kind's name, a
 // task's id, a press's key, an exit code, a count.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -210,6 +210,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
   /** The door's version the latest `admit` read; null where it could not be read. An admission stands while it is its own. */
   let doorSeen: number | null = null;
   const pressLogged = new Set<string>();
+  const listed = (read: TaskHeld, task: string) => read.ids.has(task) && (read.lapses.get(task) ?? Infinity) > deps.now();
 
   const once = (key: string, line: string) => {
     if (logged.has(key)) return;
@@ -531,11 +532,11 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (!(await isOn())) return { ok: false, refusal: 'switched-off' };
       const line = readPressLine(press);
       if (line === null) return { ok: false, refusal: 'malformed' };
-      if (line.files.length > 0) return { ok: false, refusal: 'old-door', detail: 'files' }; // no `stage` and no `known` until M7 (T8)
       const set = await source.doorSet().catch(() => null);
       doorSeen = set; // a door read afresh, or not readable now, is not the one an earlier admission read
       // null: no sminos, or not readable now, which the service cannot tell apart; a machine with no sminos has no board
       if (set === null) return { ok: false, wait: 'door-unknown' };
+      if (line.files.length > 0 && set < SET_PRESSED) return { ok: false, refusal: 'old-door', detail: 'files' };
       if (set < line.needs) return { ok: false, refusal: 'old-door', detail: `set-${line.needs}` };
       // prepared, not decided: the held read made again where the present is not what it was made under; whether it holds
       // the task is the door's step's, after the member's standing was judged
@@ -548,10 +549,48 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       return { ok: true, target: { of: 'machine' }, stands: () => held !== null && doorSeen === set && present(under) && standing() };
     },
 
+    async known(press) {
+      if (!press.bytes.length) return null;
+      const line = readPressLine(press);
+      if (!line) return { is: 'refusal', refusal: 'malformed' };
+      const read = held;
+      const stands = () => !!read && present(read.under) && read.standing() && !deps.readOnly();
+      // The hub's time is not part of a line's identity. A lookup neither reads the files nor applies the line.
+      const ran = await source.kept(JSON.stringify(press.lines[0]), stands);
+      const answer = doorAnswer(ran, line.key);
+      if (answer.is !== 'receipt') return answer;
+      if (answer.receipt.act !== line.act) return { is: 'wait', why: 'door-unread' };
+      if (answer.receipt.verdict !== 'not-kept') return answer;
+      if (!read || !stands()) return { is: 'wait', why: 'board-moved' };
+      return listed(read, line.task) ? null : { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
+    },
+
+    async stage(press, files, holds) {
+      const read = held;
+      const task = press.record;
+      if (!read || !task) return { ok: false, wait: 'board-moved' };
+      const stands = () => holds() && present(read.under) && read.standing() && !deps.readOnly() && listed(read, task);
+      if (!listed(read, task)) return { ok: false, refusal: 'switched-off', detail: 'no-record' };
+      for (const id of press.bytes) {
+        const path = files.get(id);
+        if (!path) return { ok: false, refusal: 'file-missing' };
+        const staged = await source.stage(path, stands);
+        if (!staged.ok) {
+          if (!listed(read, task)) return { ok: false, refusal: 'switched-off', detail: 'no-record' };
+          if (staged.why === 'full') return { ok: false, refusal: 'file-missing', detail: 'full' };
+          if (staged.why === 'kind' || staged.why === 'too-large') return { ok: false, refusal: 'malformed', detail: 'file' };
+          return { ok: false, wait: 'stage' };
+        }
+        if (staged.id !== id) return { ok: false, refusal: 'file-missing' };
+      }
+      return { ok: true };
+    },
+
     async door(press: Press, ctx: DoorContext): Promise<DoorAnswer> {
       // the door's step, with no await until the line is handed over: the held read is of the present, and holds the task
       const line = readPressLine(press);
       if (line === null) return { is: 'refusal', refusal: 'malformed' }; // admitted presses only reach here
+      if (line.files.some(file => !ctx.files.has(file.id))) return { is: 'refusal', refusal: 'file-missing' };
       const read = held;
       const set = doorSeen;
       // the member was judged in this step; a head, its certificates, the org or the read-only setting moved since the held
@@ -560,10 +599,9 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (read === null || set === null || !judged()) return { is: 'wait', why: 'board-moved' };
       // a task the held read sent, and the reader still lists: a closed one past its lapse is gone from the reader with no
       // write of the store, and the door would still act on it
-      const lapsed = (): boolean => (read.lapses.get(line.task) ?? Infinity) <= deps.now();
-      if (!read.ids.has(line.task) || lapsed()) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
+      if (!listed(read, line.task)) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
       // the same look, asked once the command is found and before it is spawned, the engine's judgment last (MAWS #1074)
-      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && !lapsed() && ctx.holds());
+      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && listed(read, line.task) && ctx.holds());
       if (ran.ran && ran.code === 3) pressOnce(`${press.key}:3`, `endpoint: the store's ${TASK_KIND} door refused to run for press ${press.key} (exit 3); it waits`);
       const answer = doorAnswer(ran, line.key);
       if (answer.is === 'wait' && answer.why === 'door-unread') pressOnce(`${press.key}:0`, `endpoint: the store's ${TASK_KIND} door printed no verdict of press ${press.key}'s line (exit 0); it waits`);

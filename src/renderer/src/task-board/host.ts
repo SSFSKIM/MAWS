@@ -36,6 +36,7 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
   // of a file and at a press, as `takesReopen` is
   readonly takesFiles: boolean;
+  readonly filesClosed?: string; // when this surface would offer Attach but the other machine cannot take it
   // B8's L16: a board read carrying the set's version 8 or more and the service's word that it judges and sends deferrals
   // was started and applied in the present generation of the connection a line would go out on; read when a card is
   // drawn and at a press, as `takesReopen` is. A new `defer` or `undefer` line, or one sent before, goes out only while

@@ -118,6 +118,41 @@ export function longLaunchJournal(dir: string, name: string, turns: number, larg
   return { path: writeJournal(dir, name, journal.rows), prompts, largeCall: 'toolu_e2elongall', largeEnd };
 }
 
+// RW10 G13: a launch of more than one first answer (FIRST_ANSWER_BYTES) and several pages before it: `turns` finished
+// turns of `calls` short commands, then the engine's answer to a rewind to the message of turn `rewindTo`. `phrase` is
+// said in the first turn alone.
+export interface DenseLaunch { path: string; prompts: string[]; phrase: string }
+export function denseLaunchJournal(dir: string, name: string, turns: number, calls: number, rewindTo: number): DenseLaunch {
+  const journal = humanTurns();
+  const text = rowsOf('spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl').find((r) => r.seq === 26)!.frame as { message: Record<string, unknown>; timestamp: string };
+  let minted = 0;
+  const uuid = () => `70000000-0000-4000-8000-${String(++minted).padStart(12, '0')}`;
+  const says = (block: Record<string, unknown>) => ({ ...text, uuid: uuid(), message: { ...text.message, id: `msg_e2edense${minted}`, content: [block] } });
+  const phrase = 'the cobalt manifest';
+  const prompts: string[] = [];
+  for (let k = 1; k <= turns; k++) {
+    const content = `Go through shard ${k} of the archive.`;
+    prompts.push(content);
+    const work: Record<string, unknown>[] = [];
+    for (let n = 1; n <= calls; n++) {
+      const id = `toolu_e2edense${k}x${n}`;
+      const stdout = Array.from({ length: 12 }, (_, line) => `shard ${k}, file ${n}, block ${line}: checksum ${(k * 7919 + n * 104729 + line * 31).toString(16)} matches the index`).join('\n');
+      work.push(
+        says({ type: 'tool_use', id, name: 'Bash', input: { command: `verify --shard ${k} --file ${n} --against index.${k}.json --report short`, description: `Verify file ${n} of shard ${k}` }, caller: { type: 'direct' } }),
+        { type: 'user', message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: stdout, is_error: false }] }, parent_tool_use_id: null, uuid: uuid(), timestamp: text.timestamp, tool_use_result: { stdout, stderr: '', interrupted: false, isImage: false } },
+      );
+    }
+    const paragraphs = Array.from({ length: 6 }, (_, n) => `Part ${n + 1} of shard ${k}: the blocks were read in order, each compared with the index and with the copy kept beside it, and the few that had been written twice hold the same bytes both times.`);
+    journal.turn(k, { content, work: [...work, says({ type: 'text', text: `**Shard ${k} is sound.**${k === 1 ? ` It is where ${phrase} is kept.` : ''}\n\n${paragraphs.join('\n\n')}` })] });
+  }
+  const [rewound, seen] = [journal.uuidOf(rewindTo), journal.uuidOf(turns)];
+  const requestId = '40000000-0000-4000-8000-000000000002';
+  journal.push('out', { type: 'control_request', request_id: requestId, request: { subtype: 'rewind_conversation', target_message_uuid: rewound, last_seen_user_message_uuid: seen, interrupt_if_running: false } });
+  journal.push('in', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { rewound: true, targetMessageUuid: rewound, prefillText: prompts[rewindTo - 1], precedingAssistantUuid: null } } });
+  journal.turn(turns + 1);
+  return { path: writeJournal(dir, name, journal.rows), prompts, phrase };
+}
+
 function writeJournal(dir: string, name: string, rows: Row[]): string {
   const path = join(dir, `${name}-${Date.now()}.jsonl`);
   writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');

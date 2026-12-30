@@ -66,11 +66,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   // the direct tell (ticket 862): lane B's port closes `tell` for any session on another machine, before main's first word too
   'session/controls/lane-b.ts': { commands: ['session.tellAgent'], guard: 'the tell capability reads remoteUnavailableOf for a remote session, and tell() refuses before invoking while it is closed' },
   'composer/frame/bindings.ts': { commands: ['session.applyFlagSettings'], guard: 'liveBindings serve this Mac’s sessions; a session on another machine takes remoteBindings or lane A’s controls, which refuse the added directories (session/controls/lane-b.ts, lane-a.ts)' },
-  'customize/connectors/sign-in.ts': {
-    commands: ['connectors.signInDynamicServer'],
-    guard:
-      'startSignInDynamic’s callers: widgets/McpWidget.tsx’s Sign in reads the helper for this command; customize/connectors/ConnectorsSection.tsx signs in through ownSignInSessionOf, whose sessions are the ready ones of this Mac (machineOf === localMachine) (UX wave U11a)',
-  },
   'widgets/SkillsWidget.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper and greys the control' },
   'widgets/plugins/reload.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper; its controls take that answer' },
   'side/actions.ts': { commands: ['side.thread.open'] /* UX wave U5a: side.sendToMain has no window caller (charter X10) */, guard: 'called only behind side/comment-form.ts’ canSend and side/BtwView.tsx’s canPromote, which read the helper' },
@@ -92,11 +87,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   },
   'tools/code/follow.ts': { commands: ['files.follow'], guard: 'sent only for a session on this Mac (the module’s own test of the session’s machine), as a read asks by name only there (UX wave U6b-4c)' },
   'test-support/code-disk.ts': { commands: ['files.openExternal', 'files.follow'], guard: 'a test double of main’s files commands for component tests: answers the commands, issues none (UX wave U6c, U6e, U6b-4c)' },
-  'stores/folds.ts': { commands: ['ownerChannel.folds'], guard: 'UX wave U2b (M7): read only while transcript/view/TranscriptSlot.tsx enables it, which it does for this Mac’s sessions alone (a session on another machine is given no key)' },
-  'composer/editor/submit.ts': {
-    commands: ['session.history.append'],
-    guard: 'appendHistory returns early on isOverRl2: a session on another machine over RL2, lane B’s or a terminal’s (lane A), keeps its own prompt history (ticket 627)',
-  },
 };
 
 /**

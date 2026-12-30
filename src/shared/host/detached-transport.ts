@@ -249,10 +249,16 @@ export function refusedOn(refuse: ServerRefuse): 'wire' | 'protocol' {
 export interface DetachedTransport {
   launch(): void; // a fresh attempt (after a deliberate close, once the welcomed pid is gone)
   exit(when: ClientExit['when']): boolean; // asks the served supervisor to exit; its close is then deliberate
+  // RW11 H5: `exit now` of a process that is never served again: every later attempt waits for its death, with nobody
+  // killed. One that still holds the link after a start's budget (its exit order's own bound is shorter, socket-host.ts)
+  // has it closed, and is read as any host that holds the place without an answer.
+  leave(): boolean;
   // E10 start
   // The owner's Restart now while waiting: a fresh attempt in which an incompatible supervisor is asked to exit now on
-  // its refused connection, sessions live or not, and a fresh one started once it is gone.
-  replaceIncompatible(): void;
+  // its refused connection, sessions live or not, and a fresh one started once it is gone. RW11 H5: `only`, where
+  // somebody decided on one process: that one is asked, once, and from then on waited for as `leave`'s is; any other that
+  // refuses is waited for as before.
+  replaceIncompatible(only?: Proc): void;
   // Main is about to send the served supervisor a command after which it exits whatever its answer (`host.stopAll`):
   // its close is then deliberate. False when nothing is served. P5 O16 M3b: `replace`, a handover's: the close spawns
   // the successor instead.
@@ -260,8 +266,9 @@ export interface DetachedTransport {
   // P5 O16 M3b: the served host asked to hand its sessions over (`host.handover {graceMs}`), its connection marked for a
   // replacement first; deferred, asked again every WAIT_RETRY_MS while it is served. A failed ask unmarks it. `sent`:
   // what the caller waits for before the ask goes (the requests it sent on the link answered), the link marked meanwhile;
-  // a link that closes before the ask, or under it unanswered, was the replacement's close: `detaching`.
-  handover(graceMs: number, sent?: () => Promise<void>): Promise<HandoverAnswer>;
+  // a link that closes before the ask, or under it unanswered, was the replacement's close: `detaching`. RW11 H5: false
+  // where the ask is not to go after all, which is a failed one.
+  handover(graceMs: number, sent?: () => Promise<boolean>): Promise<HandoverAnswer>;
   // The quit: from here nothing reconnects or spawns. A served connection stays open for the quit's stop-all and its
   // close ends the transport; with none served the transport stops at once (false), and a supervisor whose connection
   // closed quietly, still alive and named by the lock, is sent SIGTERM so its exit order stops every row.
@@ -291,7 +298,7 @@ export interface DetachedTransport {
   stop(): Promise<void> | undefined;
 }
 
-interface Proc {
+export interface Proc {
   pid: number;
   procStart: string;
 }
@@ -341,6 +348,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   const attemptSockets = new Set<Socket>();
   let served: Served | null = null;
   let awaitDeath: Proc | null = null; // the next attempt waits for this process to be gone (a deliberate close)
+  let leaving: Proc | null = null; // RW11 H5: asked to exit for good (`leave`, or refused and named by `replaceIncompatible`): waited for by every attempt, never connected to again
   let idleArmed: Proc | null = null; // the supervisor main asked to exit when idle: remembered across reconnects to it
   let unserved: Proc | null = null; // the welcomed supervisor whose connection closed while it may live on (quiet)
   // while waiting, the refusal last reported, whole (P5 O2 M3: reported again when any field changes, so a relay never
@@ -384,11 +392,12 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
     answer?.(servedIt);
   }
 
-  // `replaceRefused`: the owner asked to restart an incompatible supervisor (replaceIncompatible), for this attempt only.
+  // `replaceRefused`: the owner asked to restart an incompatible supervisor (replaceIncompatible), for this attempt only;
+  // RW11 H5: a process, that one alone.
   // P5 O2 M3: `adopt`: one connect to a live lock holder's socket, nothing started; answered once at the attempt's end.
   // Fix wave 3c: while a welcomed link is still admitted (`admitting`), a launch or an adoption joins that connect, never
   // opening a second connection, which the host would read as another client replacing this one.
-  function launch(replaceRefused = false, adopt: ((served: boolean) => void) | null = null): void {
+  function launch(replaceRefused: boolean | Proc = false, adopt: ((served: boolean) => void) | null = null): void {
     if (stopped || quitting) return adopt?.(false);
     if (admitting) return void (adopt && admitting.push(adopt));
     cancelAttempt();
@@ -434,7 +443,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       fail('other', error.message);
     };
 
-    const dying = awaitDeath;
+    const dying = awaitDeath ?? leaving;
     awaitDeath = null;
     if (adopt) adoptOnce();
     else if (dying) untilGone(dying, connecting);
@@ -453,7 +462,10 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
 
     // Polls a process until it is gone, then goes on; past the budget, a process that will not go holds the lock.
     function untilGone(proc: Proc, then: () => void): void {
-      if (!sameProcess(proc)) return then();
+      if (!sameProcess(proc)) {
+        if (leaving?.pid === proc.pid && leaving.procStart === proc.procStart) leaving = null;
+        return then();
+      }
       if (pastBudget()) return fail('held_lock', `the supervisor (pid ${proc.pid}) was asked to exit and is still running`);
       step(timing.pidPollMs, () => untilGone(proc, then));
     }
@@ -617,9 +629,16 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       const on = refusedOn(refuse);
       const holder = lockOf(files) ?? lock;
       const speaks = on === 'wire' ? `wire ${refuse.wire}` : `protocol ${refuse.protocol}`;
-      if ((refuse.liveSessions === 0 && options.counted === undefined) || replaceRefused) {
+      // RW11 H5: the refusal doesn't name its process; the lock did before the connection, and still does
+      const named = (by: LockFile | null) => typeof replaceRefused === 'object' && by?.pid === replaceRefused.pid && by.procStart === replaceRefused.procStart;
+      const only = typeof replaceRefused === 'object';
+      const asked = replaceRefused === true || (named(lock) && named(lockOf(files)));
+      if (asked && replaceRefused !== true) replaceRefused = false;
+      if ((refuse.liveSessions === 0 && options.counted === undefined) || asked) {
         log(`supervisor ${holder ? `pid ${holder.pid} ` : ''}speaks ${speaks} with ${refuse.liveSessions === 0 ? 'nothing live' : `${refuse.liveSessions} sessions live, restarted as asked`}; replacing it`);
-        return replace(socket, holder ? { pid: holder.pid, procStart: holder.procStart } : null);
+        const proc = holder ? { pid: holder.pid, procStart: holder.procStart } : null;
+        if (asked && only && !options.relayed) leaving = proc; // it was asked: what goes on refusing isn't to be asked again
+        return replace(socket, proc);
       }
       const armed = holder !== null && idleArmed !== null && idleArmed.pid === holder.pid && idleArmed.procStart === holder.procStart;
       if (armed || buildPolicy === 'serve') socket.destroy();
@@ -1119,7 +1138,22 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       return askExit(served, when);
     },
     // E10 start
-    replaceIncompatible: () => launch(true),
+    replaceIncompatible(only) {
+      if (only) waitingFor = null; // another one that refuses in its place is reported, though its refusal reads the same
+      launch(only ?? true);
+    },
+    leave() {
+      if (!served || stopped || !askExit(served, 'now')) return false;
+      const connection = served;
+      leaving = connection.proc;
+      after(timing.startTimeoutMs, () => {
+        if (served !== connection) return;
+        log(`supervisor pid ${connection.proc.pid} was asked to exit and is still there; closing its connection`);
+        connection.silent = { report: true, why: `the supervisor (pid ${connection.proc.pid}) was asked to exit and is still running` };
+        connection.port.close({ drain: true });
+      });
+      return true;
+    },
     expectExit(kind = 'now') {
       if (!served || stopped) return false;
       if (kind === 'now') {
@@ -1129,17 +1163,18 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       return true;
     },
     // P5 O16 M3b
-    handover(graceMs, sent = () => Promise.resolve()) {
+    handover(graceMs, sent = () => Promise.resolve(true)) {
       if (!served || stopped || quitting) return Promise.resolve({ state: 'failed', why: 'nothing is served' });
       const connection = served;
       const before = connection.exitAsked;
       if (connection.exitAsked !== 'now') connection.exitAsked = 'replace';
-      const ask = (): Promise<HandoverAnswer> => {
+      const ask = (goes: boolean): Promise<HandoverAnswer> => {
         if (served !== connection) return Promise.resolve({ state: 'detaching' }); // it closed meanwhile: its successor follows
+        if (!goes) return Promise.resolve({ state: 'failed', why: 'it was not asked after all' });
         log(`asking supervisor pid ${connection.proc.pid} to hand its sessions over`);
         return askHandover(connection.port, connection.handovers, graceMs);
       };
-      return sent().then(ask).then((answer) => {
+      return sent().catch(() => false).then(ask).then((answer) => {
         if (answer.state === 'failed') {
           if (connection.exitAsked === 'replace') connection.exitAsked = before;
           log(`supervisor pid ${connection.proc.pid} did not hand over: ${answer.why}`);

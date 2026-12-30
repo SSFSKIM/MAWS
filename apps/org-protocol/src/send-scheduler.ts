@@ -49,7 +49,7 @@ export const TAKEN_MS = 100;
 /** One frame to send: a whole message, or the part of one from `at`. */
 export type Piece = { id: number; flow: string; bytes: Uint8Array; at: number; total: number };
 
-type Message = { bytes: Uint8Array; id: number; at: number; as: SendClass; done(): void; gone(why: 'ended' | 'dropped'): void };
+type Message = { bytes: Uint8Array; id: number; at: number; as: SendClass; start: (() => boolean) | undefined; done(): void; gone(why: 'ended' | 'dropped'): void };
 type Flow = { name: string; queue: Message[] };
 /** The flows of a class that wait, in turn order, and how many have a message part sent. */
 type Turns = { flows: Flow[]; begun: number };
@@ -106,10 +106,10 @@ export class SendScheduler {
   }
 
   /** Queues a message behind its flow's; resolves once all of it went, and rejects when it never will. */
-  push(bytes: Uint8Array, name: string, as: SendClass): Promise<void> {
+  push(bytes: Uint8Array, name: string, as: SendClass, start?: () => boolean): Promise<void> {
     if (this.#ended) return Promise.reject(new Error('ended'));
     return new Promise((done, fail) => {
-      const message: Message = { bytes, id: this.#nextId++, at: 0, as, done, gone: (why) => fail(new Error(why)) };
+      const message: Message = { bytes, id: this.#nextId++, at: 0, as, start, done, gone: (why) => fail(new Error(why)) };
       this.#held += bytes.length;
       const flow = this.#flows.get(name);
       if (flow !== undefined) flow.queue.push(message);
@@ -241,6 +241,12 @@ export class SendScheduler {
   #piece(flow: Flow, turns: Turns, most: number): number {
     const message = flow.queue[0];
     const at = message.at;
+    if (at === 0 && message.start?.() === false) {
+      flow.queue.shift();
+      this.#held -= message.bytes.length;
+      message.gone('dropped');
+      return most; // end the turn: the next message must pass the begun limit in its own right
+    }
     const bytes = message.bytes.subarray(at, at + most);
     message.at += bytes.length;
     this.#held -= bytes.length;

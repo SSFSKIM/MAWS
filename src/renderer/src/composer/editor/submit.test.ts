@@ -93,9 +93,20 @@ describe('the editor submits by mode and records history', () => {
   });
 });
 
-// Ticket 627: a session on another machine over RL2 keeps its own prompt history, a terminal's (lane A) as lane B's
-describe('the prompt history of a session on another machine', () => {
-  it('appends nothing for a session over RL2, in either lane', () => {
+describe('filing an accepted prompt', () => {
+  it('a bridge that closed as a message was accepted cannot turn a history failure into a failed send', async () => {
+    const { bridge } = client();
+    vi.mocked(bridge.invoke).mockImplementation(() => { throw new Error('bridge closed'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await submitSerialized(bridge, APP, serialized({}), 'send', null, { dispatch: async () => null })).toBe(true);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('appends nothing for a terminal or a prompt whose conversation is unknown', () => {
     const { bridge, calls } = client();
     for (const lane of ['B', 'A'] as const) {
       const elsewhere = addressOf(OTHER_MACHINE, `app-${lane}` as AppSessionId);

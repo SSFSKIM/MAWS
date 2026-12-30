@@ -132,6 +132,7 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
       return new Promise((resolve) => waiting.set(appSessionId, [...(waiting.get(appSessionId) ?? []), (wire) => resolve(wire.snapshot(afterSeq))]));
     },
     agentEvents: async () => [], // the harness's children have no disk transcript; a receipt comes on the wire it plays
+    backTo: () => Promise.resolve(true),
     unfollowAgent: async () => {},
     async steer() {
       steers += 1;

@@ -41,9 +41,9 @@ import { budgetedMs } from '../machines/budgets';
 import type { ActHandle, ActOutcome, ClientRequest, RemoteLink } from '../machines/remote/link';
 
 /** The acts whose consent's redirect lands here: each gets a listener, its port in the act's `callback`. */
-export const CONSENT_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.connect', 'connectors.reconnect', 'connectors.signIn', 'connectors.signInServer' /* P5 O7 M8 */]);
+export const CONSENT_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.connect', 'connectors.reconnect', 'connectors.signIn', 'connectors.signInServer', 'connectors.signInDynamicServer']);
 /** The sign-ins among them, by the entry's file or (P5 O7 M8) by the server's name: a receipt, a sign-in's time and its end by `opId`. */
-const SIGN_INS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.signIn', 'connectors.signInServer']);
+const SIGN_INS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.signIn', 'connectors.signInServer', 'connectors.signInDynamicServer']);
 /** Listeners at once per machine: the machine's own bound on owner actions running at once (OWNER_ACTION_LIMIT). */
 export const LISTENERS_PER_MACHINE = 16;
 /** Relays in flight per listener: a consent's redirect, and what the browser asks beside it. */

@@ -256,7 +256,7 @@ function StatusBar({ info, hostReady, remoteName, close }: { info: TerminalInfo;
   const dead = info.status === 'exited' || info.status === 'lost';
   if (!dead && !info.error) return null;
   let message: ReactNode;
-  // P5 O7 M3: another machine's terminal is lost only to this app (its pty host never restarts under it here)
+  // P5 O7 M3: of another machine's terminal nobody says here which of the two it was
   if (info.status === 'lost') message = remoteName === null ? 'Terminal lost, the terminal service restarted' : TERMINAL.lostRemote(remoteName);
   else if (info.error) message = info.error.charAt(0).toUpperCase() + info.error.slice(1);
   else if (info.exit?.exitCode != null) message = `Process exited (code ${info.exit.exitCode})`;

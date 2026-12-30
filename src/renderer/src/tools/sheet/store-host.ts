@@ -74,8 +74,9 @@ export function otherMacSheetHost(machine: MachineRef): StoreSheetHost {
 
 /** A picture pasted while the Mac was offline is at the hub, under this name, and not on that Mac (`pressUploadName`). */
 const AT_HUB = /^uploads\/store-[0-9a-f]{64}\./;
-/** Whether a Send names a picture only the hub has, so that it must go through it whichever road draws the sheet. */
-export const needsHub = (lines: readonly SheetLine[]): boolean => lines.some((line) => (line.images ?? []).some((path) => AT_HUB.test(path)));
+/** A name from the hub needs its road unless this window still has the bytes or X already lists the picture. */
+export const needsHub = (lines: readonly SheetLine[], held?: ReadonlyMap<string, unknown>, queued?: ReadonlySet<string>): boolean =>
+  lines.some((line) => (line.images ?? []).some((path) => AT_HUB.test(path) && !held?.has(path) && !queued?.has(path)));
 
 /** Such a Send, made through the store where the copy holds what it answers. Its lines are held for Send again otherwise:
  * the hub may be out of reach, or the copy a moment behind. */

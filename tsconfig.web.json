@@ -44,6 +44,9 @@
     "test/support/builders.ts",
     "test/support/engine-pin/index.ts",
     "test/support/events.ts",
+    "test/support/launch-chain.ts", // RW10 G13: the generated window-to-journal test's boundary
+    "test/support/launch-window.ts", // RW10 G13: a host's answers of a launch part by part, for the readers' suites
+    "test/support/launches.ts", // G13: differential folds of the renderer on a sparse launch
     "test/support/fake-client.ts",
     "test/support/fake-intents.ts", // RW6: main's records of the messages sent, which the fake client answers by
     "test/support/fixtures.ts",

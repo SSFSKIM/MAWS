@@ -1,5 +1,5 @@
 // The link's acts (P5 O7 M1, "Acts"): the opId lifecycle against a channel the test plays, with fake timers.
-import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage } from 'org-protocol';
+import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage, type SendAs } from 'org-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
@@ -16,6 +16,7 @@ type ManySigner = SignedIn['stepUp']['signActions'];
 
 async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}) {
   const sent: DeviceMessage[] = [];
+  const flows: (SendAs | undefined)[] = [];
   // The current channel, and the capabilities its peer listed in `h2`.
   const channel = { current: true, peer: ['rl2.executor.machine'] as string[], waiting: '' };
   const key = await generateSigningKey();
@@ -50,7 +51,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
   const table = new ActTable({
     machine: REF,
     signedIn: () => signedInNow,
-    send: (message) => (channel.current ? (sent.push(message), true) : false),
+    send: (message, as) => (channel.current ? (sent.push(message), flows.push(as), true) : false),
     waits: (flow) => channel.waiting === flow,
     current: () => channel.current,
     peerCapabilities: () => (channel.current ? channel.peer : null),
@@ -70,7 +71,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     table.onCurrent();
   };
   const signOut = () => void (signedInNow = null);
-  return { table, sent, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
+  return { table, sent, flows, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
 }
 
 const settled = async (outcome: Promise<ActOutcome>) => {
@@ -84,6 +85,24 @@ beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-10-28T12:00:00.00
 afterEach(() => void vi.useRealTimers());
 
 describe('an act', () => {
+  it('orders long and short appends and their queries on one bulk flow per conversation, away from live sends', async () => {
+    const h = await harness();
+    const append = (conversation: string, display: string) => h.table.act({ action: 'session.history.append', args: { appSessionId: 'app-1', conversation, display, pastedContents: {} }, executor: 'machine', atOnce: true }, null);
+    const first = append('eng-1', 'x'.repeat(256 * 1024));
+    h.table.act({ action: 'session.send.waking', args: { appSessionId: 'app-1', conversation: 'eng-1', content: 'next' } }, null);
+    const second = append('eng-1', 'next');
+    append('eng-2', 'another');
+    h.drop();
+    h.reconnect();
+    const history = h.flows[0]!;
+    expect(history.as).toBe('bulk');
+    expect(h.flows[1]).toMatchObject({ as: 'live' });
+    expect(h.flows[1]!.flow).not.toBe(history.flow);
+    expect(h.flows[2]).toEqual(history);
+    expect(h.flows[3]!.flow).not.toBe(history.flow);
+    for (const { opId } of [first, second]) expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === opId)]).toEqual(history);
+  });
+
   it('queries a save after rollback without sending the final part again', async () => {
     const h = await harness();
     h.channel.peer.push('rl2.save-parts');
@@ -183,11 +202,11 @@ describe('after a lost channel', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 1 });
   });
 
-  it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop or an answer', async () => {
+  it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop, an answer or a restart', async () => {
     const waited: ActRequest = { ...SEND, pressedAt: Date.now() - 4_500 }; // it waited its turn before it was made
     const answer: ActRequest = { action: 'maws.ask.answer', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', askId: 'a' } };
     const stop: ActRequest = { action: 'session.interrupt', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', cancelEngineQueued: false } };
-    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(waited), await lost(SEND, { noted: null, said: null }), await lost(stop), await lost(answer)]) {
+    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(waited), await lost(SEND, { noted: null, said: null }), await lost(stop), await lost(answer), await lost({ action: 'machine.restart', args: { part: 'chats', start: 'w' }, executor: 'engine-host' })]) {
       expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
       expect(h.acts()).toHaveLength(1);
     }

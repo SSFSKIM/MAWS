@@ -5,10 +5,11 @@
 import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../app/IconButton';
+import { EarlierNote, useHeldInPart } from '../../lane-b/EarlierNote'; // RW10 G13
 import { useTranscriptStore } from '../../stores/transcript';
 import type { TurnActivity } from '../../transcript';
 import { SUMMARY_COPY } from '../copy';
-import { absolutePath, displayPath, pathParts, sourcesOf, type Source } from './derive';
+import { absolutePath, displayPath, pathParts, SOURCE_ROWS, sourcesOf, type Source } from './derive';
 import { openExternal } from './PushState';
 import { Section } from './Section';
 import { Tip } from '../../ui/tip';
@@ -22,6 +23,7 @@ export function useSessionActivity(appSessionId: AppSessionId): TurnActivity[] |
 
 // What the part lists, or the note it says in its place: one rule, which `useHasSources` reads too.
 function useSourceList(appSessionId: AppSessionId): { sources: Source[] | null; note: string | null } {
+  const inPart = useHeldInPart(appSessionId);
   const phase = useTranscriptStore((s) => s.entries[appSessionId]?.phase);
   const activity = useSessionActivity(appSessionId);
   const sources = useMemo(() => (activity ? sourcesOf(activity) : null), [activity]);
@@ -32,7 +34,7 @@ function useSourceList(appSessionId: AppSessionId): { sources: Source[] | null; 
         ? SUMMARY_COPY.loading
         : phase === 'failed'
           ? SUMMARY_COPY.sourcesUnavailable // never inferred as "no sources"
-          : sources?.length
+          : sources?.length || inPart // RW10 G13: none in what is loaded is not none
             ? null
             : SUMMARY_COPY.noSources;
   return { sources, note };
@@ -56,6 +58,7 @@ export function Sources({ appSessionId, directory, embedded = false }: { appSess
           ))}
         </ul>
       )}
+      {!note && sources!.length < SOURCE_ROWS && <EarlierNote appSessionId={appSessionId} count={sources!.length} />}
     </>
   );
   return embedded ? <div aria-label="Sources" className="flex flex-col gap-1 border-t border-border pt-2"><h4 className="text-ui-sm font-medium text-fg-muted">Latest sources</h4>{body}</div> : <Section id="sources">{body}</Section>;

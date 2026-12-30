@@ -16,7 +16,7 @@ import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
-import { isOverRl2 } from '../../lane-b/remote-session';
+import { isOverRl2, isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, setMemoryTarget, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
 import type { Capability } from '../../session/controls/types';
@@ -47,7 +47,7 @@ import { classifyRemoteFile, PICKED_BY_PATH } from './remote-uploads'; // P5 O7 
 import { mentionLabel, prefillToDoc } from './recall';
 import { modeOf, plainTextOf, serializeDraft, type Serialized } from './serialize';
 import { FOLLOW_UP_PLACEHOLDER, TASK_PLACEHOLDER } from '../copy';
-import { submitSerialized } from './submit';
+import { onHistoryAppended, submitSerialized } from './submit';
 
 // Where the draft lives: C4's `session.drafts.*` by default; C10's intent on an unstarted session (M4 passes it).
 export interface DraftPort {
@@ -83,7 +83,7 @@ export interface EditorHandle {
   serialize(): Serialized;
   clear(): void;
   removeAttachment(id: string): void;
-  attachPicked(files: PickedFile[] | Promise<PickedFile[]>): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
+  attachPicked(files: PickedFile[] | Promise<PickedFile[]>, canAddDirectory?: boolean): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
   // P3-G (§D4.3): as a drop of the files at the caret, once the stored draft is restored (Mark-up's Add to chat, the
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
@@ -348,6 +348,7 @@ export class EditorController {
   private nav: HistoryNav = { index: null, draft: null };
   private recalls: Recall[] = [];
   private listed: HistoryEntry[] = [];
+  private historyRead = 0;
   // UX wave U4a M6 (decision 22): Ctrl+R's search, beside the recall and excluding it: what is typed, the match shown
   // (an index into `texts`, the recalls newest first, read when it began; null while the draft shows) and the draft it
   // puts back
@@ -716,6 +717,9 @@ export class EditorController {
       this.revision += 1;
     }
     this.restoring = awaitStored(appSessionId, this.drafts, this.waiting);
+    const offHistory = onHistoryAppended((session) => {
+      if (session === appSessionId) void this.refreshHistory();
+    });
     void this.refreshHistory();
     if (this.inputs.tellsMods && this.editor) {
       this.liveEdits = new LiveEdits({
@@ -739,6 +743,7 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
+      offHistory();
       if (boxes.get(appSessionId) === this) {
         boxes.delete(appSessionId);
         const left = this.search?.draft ?? this.nav.draft ?? this.editor?.getJSON();
@@ -934,7 +939,7 @@ export class EditorController {
     else if (accepted) this.setDoc(emptyDoc(), { silently: true, caret: back ? 'end' : null });
     // P5 O7 M8: a refused send (a greyed `!` or `#`, a failed send) keeps its text, and the caret where it was
     else if (back) this.editor?.view.focus();
-    if (accepted) void this.refreshHistory();
+    if (accepted && !isRemoteLaneB(this.inputs.appSessionId)) void this.refreshHistory();
     this.takePrefill();
     this.takeReturned(); // RW6: words given back meanwhile
     if (!this.takenIn) {
@@ -1034,8 +1039,9 @@ export class EditorController {
   }
 
   private async refreshHistory(): Promise<void> {
+    const read = ++this.historyRead;
     const result = await this.client.invoke('session.history.list', { appSessionId: this.inputs.appSessionId, limit: HISTORY_LIMIT });
-    if (result.ok) this.listed = result.value.entries;
+    if (read === this.historyRead && result.ok) this.listed = result.value.entries;
   }
 
   private recalled(recall: Recall): ComposerDoc {
@@ -1558,7 +1564,7 @@ export class EditorController {
         this.setDoc(emptyDoc(), { silently: false, caret: null });
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
-      attachPicked: (files) => this.readBatch(async () => {
+      attachPicked: (files, canAddDirectory) => this.readBatch(async () => {
         // The native picker may already be open while a previous submission is settling. Hold this
         // batch through its selection, at the same editor epoch, and judge availability on return.
         const epoch = this.attachmentEpoch;
@@ -1576,9 +1582,23 @@ export class EditorController {
               continue;
             }
           }
+          const machine = this.inputs.uploadsTo ?? null;
+          if (machine !== null && !terminalMedia) {
+            if (file.mediaType === 'inode/directory') {
+              warn(canAddDirectory ? `To add a folder on ${machine}, use Add directory…` : `A folder on ${machine} can’t be added from here.`);
+              continue;
+            }
+            const action = classifyRemoteFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes }, machine);
+            if (action.kind === 'refused') {
+              warn(action.reason);
+              continue;
+            }
+            if (action.kind === 'upload' && file.data !== null) {
+              this.addAttachment({ id: atomId('attachment'), kind: 'file', name: file.name, mediaType: file.mediaType ?? 'application/octet-stream', bytes: file.bytes, data: file.data, persisted: true });
+              continue;
+            }
+          }
           if (file.data === null) {
-            // P5 O7 M4: a path names nothing on another machine, and the + menu read no bytes of this file
-            const machine = this.inputs.uploadsTo ?? null;
             const refusal = pathRefusal(file.name, file.path); // U1c: such a path is mentioned by no one (paste.ts)
             if (machine !== null) warn(PICKED_BY_PATH(file.name, machine));
             else if (refusal !== null) warn(refusal);

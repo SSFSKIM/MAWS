@@ -263,7 +263,8 @@ export async function sheetWorld(
   // a view that delegates to the service, so a suite that swaps one of its methods later (the class walk's faults) is seen
   const remote: SheetService = Object.assign(Object.create(service) as SheetService, { resolve: resolving });
   registerSheetRemote(remote, bus.register, { bindings: index.spine });
-  registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
+  // The spine invokes its own handlers behind the window's gate (mawsd/front.ts), including part commands.
+  registerMachineOps({ register: bus.register, invoke: bus.main }, OpLedger.open(opsDir, 'spine-ops.jsonl'));
   // the service's `sheet.changed` already reaches the endpoint through its `emit`; `feeds` adds what a suite emits itself
   if (options.feeds === true) bus.onEmitted('attention.changed', (payload) => tell('attention.changed', payload));
 

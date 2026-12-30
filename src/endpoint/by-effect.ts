@@ -153,9 +153,11 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   // is never read; the whole model (`sheet.read`) and an upload are offered to nobody (N11, N13).
   'sheet.list': NO_RULE,
   'sheet.read': NO_RULE,
+  'sheet.picture': () => 'view',
   'sheet.body': () => 'view',
   'sheet.put': () => 'converse',
   'sheet.upload': NO_RULE,
+  'sheet.uploadPart': () => 'converse',
   // The question sheet's C9, Track V (E4): a video's bytes are this machine's windows' alone, offered to nobody
   'sheet.file': NO_RULE,
   // C11: a session's previous questions are this machine's alone (its §8.4), offered to nobody
