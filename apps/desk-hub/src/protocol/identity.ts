@@ -427,6 +427,13 @@ export const MAX_OFFLINE_REVOKE_S = 2_592_000; // 30 days
 export const MACHINE_ENROLLMENT_PATH = '/machine/enrollment';
 export type MachineSelf = { org: string; machine: string; state: MachineState; confirmed: string | null };
 export type Left = { revoked: string };
+/**
+ * RW11 H3: a machine a state of the org dropped. From that state on its credential is no machine's (`403 not-enrolled`), but
+ * for 30 days `GET /machine/org/state` answers it the chain up to that state, with no certificates, and `DELETE` here says
+ * that the machine has its removal on disk: `Departed`, the state's version, and the credential is over.
+ */
+export const MACHINE_DEPARTURE_PATH = '/machine/enrollment/departure';
+export type Departed = { departed: number };
 
 /** `PUT /api/projects/<id>/archive` (an admin): the machine that writes the project's git archive, or null. */
 export type ArchiveRequest = { machine: string | null };

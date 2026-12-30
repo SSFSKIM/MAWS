@@ -85,12 +85,14 @@ import {
   type AttemptEnd,
   type AttemptStanding,
   type AttemptView,
+  type Departed,
   type Listings,
   type MachineEndpoint,
   type MachineView,
   type OwnerNotice,
 } from '../protocol/identity';
 import { attemptTokenName, attemptView, Attempts, type AttemptCaller, type AttemptRow } from './attempts';
+import { Departures, type DepartedCaller } from './departures';
 import { OrgChain } from './org-chain';
 import { OrgRecords, type HeldProjects } from './org-records';
 import { Policies, type PoliciesAnswer, type Snapshot } from './policies';
@@ -291,6 +293,8 @@ export class Registry extends DurableObject<Env> {
   private readonly provisioning: ProvisioningKeys;
   private readonly chain: OrgChain;
   private readonly records: OrgRecords;
+  /** The machines a state dropped (RW11 H3, departures.ts), which are none from then on. */
+  private readonly departures: Departures;
   /** The attempts to enroll (RW11 H3, attempts.ts), which are no machines until a state lists their keys. */
   private readonly attempts: Attempts;
   /** The machine projects a state just accepted registered, for `submitState` to seed and show. */
@@ -322,9 +326,13 @@ export class Registry extends DurableObject<Env> {
     this.keys = new OrgKeys(ctx.storage);
     this.provisioning = new ProvisioningKeys(ctx.storage);
     this.attempts = new Attempts(ctx.storage);
+    this.departures = new Departures(ctx.storage);
     this.chain = new OrgChain(ctx.storage, {
       admits: (before, next) => this.attempts.admits(before, next, Date.now()),
-      stored: (_before, next) => this.listAttempts(next),
+      stored: (before, next) => {
+        this.depart(before, next);
+        this.listAttempts(next);
+      },
     });
     this.records = new OrgRecords(ctx.storage, this.chain);
     // A hub rolled back for a while took states without knowing attempts: one whose key the head lists is listed.
@@ -370,7 +378,8 @@ export class Registry extends DurableObject<Env> {
       return member ? { kind: 'member', org, member } : null;
     }
     // Access's service-auth policy admits any service token of the account: only a client id this registry enrolled is
-    // a machine.
+    // a machine. One a state dropped is none from that state on, though its row goes a moment later.
+    if (this.departures.caller(identity.clientId) !== null) return null;
     const machine = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE client_id = ?`, identity.clientId).toArray()[0];
     if (!machine) return null;
     if (machine.state === 'active' && machine.confirmed === null) {
@@ -888,6 +897,56 @@ export class Registry extends DurableObject<Env> {
     }
   }
 
+  /**
+   * In the transaction that stored `next`: each machine it lists no more leaves (departures.ts), and what was under way to
+   * replace it ends. One a state lists again has learned of any removal before by the chain its new enrollment read.
+   */
+  private depart(before: OrgState | undefined, next: OrgState): void {
+    const now = Date.now();
+    const [was, is] = [new Set((before?.machines ?? []).map((m) => m.ref)), new Set(next.machines.map((m) => m.ref))];
+    for (const ref of was) {
+      if (is.has(ref)) continue;
+      const row = this.sql
+        .exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE enrollment IN (SELECT enrollment FROM machine_keys WHERE ref = ?)`, ref)
+        .toArray()[0];
+      if (!row) continue;
+      this.departures.leave(row, ref, next.version, now);
+      this.attempts.endReplacing(row.name, now);
+    }
+    for (const ref of is) if (!was.has(ref)) for (const token of this.departures.told({ ref })) this.orphan(token);
+  }
+
+  /** The removed machines' rows, each revoked until its object has answered. */
+  private async sweepDepartures(): Promise<void> {
+    for (const { name, enrollment } of this.departures.due(Date.now())) {
+      try {
+        await this.revokeMachine(name, { enrollment });
+        this.departures.gone(enrollment); // where another revocation had taken the row already
+      } catch (error) {
+        console.error(JSON.stringify({ desk: 'departure', machine: name, message: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+  }
+
+  /** The removed machine a credential was, or null. The Worker's two routes for one alone ask. */
+  departedOf(identity: AccessIdentity): DepartedCaller | null {
+    return identity.kind === 'human' ? null : this.departures.caller(identity.clientId);
+  }
+
+  /** The chain for a removed machine: up to the state that dropped it. */
+  departedOrgState(caller: DepartedCaller, since: string | null): Result<OrgStateView> {
+    return this.viewSince(since, caller.version);
+  }
+
+  /** The removed machine has it on disk: its credential goes. */
+  async departed(caller: DepartedCaller): Promise<Result<Departed>> {
+    await this.sweepDepartures();
+    for (const token of this.departures.told({ enrollment: caller.enrollment })) this.orphan(token);
+    await this.sweepOrphans();
+    await this.scheduleAlarm();
+    return ok({ departed: caller.version });
+  }
+
   /** The replaced credentials' fences at their machines' objects, each until it is taken. */
   private async sweepFences(): Promise<void> {
     const org = this.ensureOrg().id;
@@ -1035,7 +1094,8 @@ export class Registry extends DurableObject<Env> {
       this.attempts.endReplacing(revoked.name, Date.now());
       this.sql.exec("UPDATE enrollments SET state = 'expired' WHERE id = ? AND state IN ('open', 'pending')", revoked.enrollment);
       this.sql.exec('UPDATE projects SET archive_machine = NULL WHERE archive_machine = ?', revoked.name);
-      this.orphan(revoked.token_name);
+      // A machine a state dropped keeps its token a while, to learn of it (departures.ts).
+      if (!this.departures.gone(revoked.enrollment)) this.orphan(revoked.token_name);
       // Every project of the org: a project knows its machines, the registry does not.
       this.sql.exec(
         'INSERT INTO revocations (machine, project, generation) SELECT ?, id, ? FROM projects WHERE true ON CONFLICT (machine, project) DO UPDATE SET generation = MAX(generation, excluded.generation)',
@@ -1553,7 +1613,9 @@ export class Registry extends DurableObject<Env> {
     const live = this.sql.exec<EnrollmentRow>(`SELECT ${ENROLLMENT_COLUMNS} FROM enrollments WHERE state IN ('open', 'pending')`).toArray();
     for (const enrollment of live) if (lapsed(enrollment, now) && !this.busy.has(enrollment.id)) this.expire(enrollment);
     for (const token of this.attempts.sweep(now, (id) => this.busy.has(id))) this.orphan(token);
+    for (const token of this.departures.sweep(now)) this.orphan(token);
     await this.sweepFences();
+    await this.sweepDepartures();
     await this.sweepOffline(now);
     this.sweepAnnouncements(now);
     this.sweepProjects(now);
@@ -1704,7 +1766,7 @@ export class Registry extends DurableObject<Env> {
     if (retry !== null) next.push(retry);
     const certRetry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM certs_owed').one().due;
     if (certRetry !== null) next.push(certRetry);
-    next.push(...this.attempts.dues(now));
+    next.push(...this.attempts.dues(now), ...this.departures.dues(now));
     const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
@@ -1745,15 +1807,19 @@ export class Registry extends DurableObject<Env> {
 
   /** The head, the transitions and the certificates; with `since` (a version, as the query gives it), the chain after it. */
   orgState(since: string | null): Result<OrgStateView> {
-    this.ensureOrg();
-    if (since === null) return ok(this.stateView());
-    if (!/^(0|[1-9][0-9]{0,15})$/.test(since) || !Number.isSafeInteger(Number(since))) return fail(400, 'bad-shape', '?since= is a version: a whole number from 0');
-    return ok(this.stateView(Number(since)));
+    return this.viewSince(since);
   }
 
-  /** The chain's view, with the machine certificates and retirements kept beside it (O11 M4). */
-  private stateView(since?: number): OrgStateView {
-    return { ...this.chain.view(since), certificates: this.records.certificates() };
+  private viewSince(since: string | null, upTo?: number): Result<OrgStateView> {
+    this.ensureOrg();
+    if (since === null) return ok(this.stateView(undefined, upTo));
+    if (!/^(0|[1-9][0-9]{0,15})$/.test(since) || !Number.isSafeInteger(Number(since))) return fail(400, 'bad-shape', '?since= is a version: a whole number from 0');
+    return ok(this.stateView(Number(since), upTo));
+  }
+
+  /** The chain's view, with the machine certificates and retirements kept beside it (O11 M4); one that ends at `upTo` has none. */
+  private stateView(since?: number, upTo?: number): OrgStateView {
+    return upTo === undefined ? { ...this.chain.view(since), certificates: this.records.certificates() } : this.chain.view(since, upTo);
   }
 
   /** The head as `GET /api/org/state` answers it, for a `Project` verifying v2 events (M5) to cache. */
@@ -1775,7 +1841,6 @@ export class Registry extends DurableObject<Env> {
     const { version, removed } = accepted.value;
     // A first enrollment's machine is on the grid from here, its project told the state with the others below.
     for (const id of this.appeared.splice(0)) this.toGrid({ t: 'summary', project: this.summaryOf(this.project(id)!) });
-    await this.sweepFences();
     for (const socket of this.ctx.getWebSockets()) {
       if (!removed.includes((socket.deserializeAttachment() as { member?: string } | null)?.member ?? '')) continue;
       try {
@@ -1798,6 +1863,9 @@ export class Registry extends DurableObject<Env> {
     this.toApps({ t: 'state', version });
     // The store's sessions and feeds the new state ends (a device dropped, or listed with another passkey).
     this.storeGate.stateMoved();
+    // What else it owes is on record in its own step, and is waited for only once every announcement is too.
+    await this.sweepFences();
+    await this.sweepDepartures();
     await this.passStore();
     await this.scheduleAlarm();
     return ok({ version });

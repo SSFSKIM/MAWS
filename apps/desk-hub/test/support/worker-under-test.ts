@@ -325,11 +325,12 @@ export class Registry extends DeployedRegistry {
       return new Response(release ? 'released' : 'none');
     }
     if (url.pathname === BACKDATE_PATH) {
-      const { machines, key, enrollment, attempt, pendingDevice, projects, clearAlarm } = (await request.json()) as {
+      const { machines, key, enrollment, attempt, departure, pendingDevice, projects, clearAlarm } = (await request.json()) as {
         machines?: Array<{ name: string; seen?: string; confirmed?: string }>;
         key?: { id: string; expires: string };
         enrollment?: { machine: string; expires: string };
         attempt?: { id: string; ends?: string; ended_at?: string; unlisted?: true };
+        departure?: { ref: string; at?: string; due?: number };
         pendingDevice?: { member: string; device: string; expires: string };
         projects?: Array<{ id: string; unlisted?: string; created?: string }>;
         clearAlarm?: boolean;
@@ -347,6 +348,8 @@ export class Registry extends DeployedRegistry {
       if (enrollment) sql.exec('UPDATE enrollments SET expires = ? WHERE id = (SELECT enrollment FROM machines WHERE name = ?)', enrollment.expires, enrollment.machine);
       if (attempt?.ends !== undefined) sql.exec('UPDATE attempts SET ends = ? WHERE id = ?', attempt.ends, attempt.id);
       if (attempt?.ended_at !== undefined) sql.exec('UPDATE attempts SET ended_at = ? WHERE id = ?', attempt.ended_at, attempt.id);
+      if (departure?.at !== undefined) sql.exec('UPDATE departures SET at = ? WHERE ref = ?', departure.at, departure.ref);
+      if (departure?.due !== undefined) sql.exec('UPDATE departures SET due = ? WHERE ref = ?', departure.due, departure.ref);
       if (attempt?.unlisted) {
         sql.exec("UPDATE attempts SET state = 'posted' WHERE id = ?", attempt.id);
         sql.exec('DELETE FROM machines WHERE enrollment = ?', attempt.id);

@@ -157,7 +157,7 @@ describe('a first enrollment', () => {
         s.retired.push({ keyId: kid, pub: old.key.pub, notAfter: new Date().toISOString(), holder: { machine: old.ref } });
       }),
     );
-    expect((await hub.fetchAs(ADMIN, '/api/machines/reinstalled', { method: 'DELETE' })).status).toBe(200);
+    expect(await row('reinstalled'), 'the removal takes it (departures.ts)').toBeUndefined();
     const made = await attempt('reinstalled');
     expect(await refusal(await redeem(made.token, 'reinstalled', mintRef()))).toBe('409 name-retired');
     expect(await view(made.id)).toMatchObject({ state: 'open', problem: { code: 'name-retired' } });
