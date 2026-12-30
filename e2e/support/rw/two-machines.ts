@@ -224,6 +224,31 @@ export class TwoMachines {
   entered(s: Session, text: string): number {
     return this.history(s).filter((row) => row.type === 'user' && row.message?.content === text).length;
   }
+  /** The id written before this app hands a Send to the link. */
+  pendingSend(s: Session): string {
+    const path = join(this.a.userData, 'intents', 'intents.json');
+    type Row = { kind: string; to: string; stands: string; attempt: { opId?: string } | null };
+    const { intents } = JSON.parse(readFileSync(path, 'utf8')) as { intents: Row[] };
+    const pending = intents.filter(row => row.to === s.address && row.kind === 'message' && row.stands === 'out');
+    const id = pending[0]?.attempt?.opId;
+    if (pending.length !== 1 || !id) throw new Error('no unique outstanding Send in the app’s book');
+    return id;
+  }
+
+  /** A distinct operation, even if rejected or deduplicated later, would be another press. */
+  claims(s: Session): string[] {
+    if (s.lane === 'terminal') {
+      const path = join(this.b.sminosHome, 'daemon', 'rpcs.json');
+      type Entry = { rpc: string; session: string };
+      const ledger = (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}) as Record<string, Entry>;
+      return Object.entries(ledger).filter(([, e]) => e.session === s.engine && e.rpc === 'send').map(([key]) => key);
+    }
+    const path = join(this.b.userData, 'supervisor', 'ops.jsonl');
+    type Row = { opId: string; claim?: { target: string; name: string } };
+    return (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').slice(0, -1)
+      .map(line => JSON.parse(line) as Row).filter(row => row.claim?.target === s.id && row.claim.name === 'session.send').map(row => row.opId);
+  }
+
   /** Interrupts and answers that reached the engine of an app session since it began. */
   reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
     return appTrace(this.scratch, s.engine).filter((event) => event.kind === kind).length;

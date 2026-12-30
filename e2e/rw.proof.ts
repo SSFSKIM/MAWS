@@ -70,7 +70,13 @@ test('RW8: the journey', async () => {
           did: () => { from = Date.now(); },
           since: () => Date.now() - from,
           is: (what, found, should) => { facts.push({ what, found, should, ok: JSON.stringify(found) === JSON.stringify(should) }); },
-          when: async (what, key, is) => { await read(); return (times[what] = ((at) => (at === null ? null : Math.round(at)))(firstWhen(frames, key, from, is))); },
+          when: async (what, key, is) => {
+            await read();
+            const at = firstWhen(frames, key, from, is);
+            times[what] = at === null ? null : Math.round(at);
+            if (at === null) throw new Error(`no observed frame: ${what}`);
+            return times[what];
+          },
           note: (what, value) => { notes[what] = value; },
         });
       } catch (error) {
@@ -188,7 +194,9 @@ test('RW8: the journey', async () => {
         await stage.tidy();
         await sleep(12_000); // a machine has ten seconds to report before it is named
         s.is('the silent machine is named where the person looks for what needs them', (await stage.page.locator('[data-region="sidebar"]').innerText()).includes(stage.silentName), true);
-        await s.when('“nothing needs you”', 'side', (v) => (v as string[]).some((t) => /Nothing needs you/.test(t)));
+        // Optional: this is precisely the view where the silent machine can prevent an all-clear.
+        await read();
+        s.note('all-clear shown', firstWhen(frames, 'side', Date.now() - s.since(), (v) => (v as string[]).some((t) => /Nothing needs you/.test(t))) !== null);
       });
 
       for (const one of both) {
@@ -365,7 +373,7 @@ test('RW8: the journey', async () => {
           await expect(primary(stage.page)).toHaveAttribute('data-submit-state', 'send');
           await current(one);
           await sleep(3_000);
-          await s.when('the button changes', 'button', (v) => !/^stop “Stop”/.test(String(v)));
+          await s.when('the button changes', 'button', (v) => /^send/.test(String(v)));
           s.is('Stops that reached B’s turn', await stops(), 1);
           s.is('B’s turn runs', await stage.running(one), false);
         });
@@ -578,10 +586,20 @@ test('RW8: the journey', async () => {
           await stage.tidy();
           const text = 'Write the summary.';
           const had = stage.entered(one, stage.words(one, text));
+          const original = stage.history(one);
+          const untouched = both.find(other => other !== one)!;
+          const otherHistory = stage.history(untouched);
+          const claims = new Set(stage.claims(one));
+          const claimed = () => stage.claims(one).filter(id => !claims.has(id));
+          const launches = stage.reached(app, 'launch');
+          const dropped = route.droppedBytes;
           await write(one, text);
           route.dropReplies();
           await stage.page.keyboard.press('Enter');
           await onHost(one, text, 1, had);
+          const op = stage.pendingSend(one);
+          expect(claimed(), 'the same operation arrived on B').toEqual([op]);
+          await expect.poll(() => route.droppedBytes).toBeGreaterThan(dropped);
           await read();
           await stage.endApp('kill');
           route.cut();
@@ -599,6 +617,12 @@ test('RW8: the journey', async () => {
           await sleep(3_000);
           await stage.tidy();
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
+          const after = stage.history(one);
+          expect(after.slice(0, original.length)).toEqual(original);
+          expect(after.slice(original.length).filter(row => row.type === 'user').map(row => row.message?.content)).toEqual([stage.words(one, text)]);
+          expect(stage.history(untouched)).toEqual(otherHistory);
+          s.is('one claim under the original id', JSON.stringify(claimed()) === JSON.stringify([op]), true);
+          s.is('no extra engine launch', stage.reached(app, 'launch'), launches);
           await toEnd(); // a kept copy brings back the place of its last writing, up to a minute before the end
           await current(one);
           await expect(inConversation(stage.words(one, text).slice(0, 60)).last()).toBeVisible();

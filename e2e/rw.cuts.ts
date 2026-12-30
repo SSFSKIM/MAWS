@@ -64,6 +64,7 @@ async function before(stage: TwoMachines) {
     }, within).toMatch(/^(draft|not-sent|unknown)$/);
     await expect.poll(() => Date.now() - intent!.pressedAt, { timeout: 10_000 }).toBeGreaterThan(GRACE_MS);
     expect(snapshot()).toEqual(initial);
+    expect(sessions.map(one => stage.claims(one))).toEqual([[], []]);
     expect(stage.reached(sessions[0], 'launch')).toBe(1);
     expect(appTrace(stage.scratch, sessions[0].engine).filter(e => ['receive', 'unexpected'].includes(e.kind))).toEqual([]);
     console.log('RW12 before:', s.lane, 'draft or explicit non-delivery, both histories unchanged');

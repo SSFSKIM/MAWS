@@ -124,14 +124,18 @@ async function queue(stage: TwoMachines, s: Session, text: string): Promise<stri
   await replace(stage.page, text);
   await stage.page.keyboard.press('Enter');
   const line = main(stage.page).locator('[data-intent]:visible').filter({ hasText: text });
+  const before = Date.now();
   await line.getByRole('button', { name: 'Send when B is back' }).click();
   await expect(line.getByRole('status')).toHaveText(/^Waits for B until /, within);
   const id = (await line.getAttribute('data-intent'))!;
   // A missing point would turn this into a different test: it can only ask, never dispatch.
   const stored = JSON.parse(readFileSync(join(stage.a.userData, 'intents/intents.json'), 'utf8'));
-  expect(stored.waiting.find((row: Intent) => row.id === id)).toMatchObject({
+  const record = stored.waiting.find((row: Intent) => row.id === id);
+  expect(record).toMatchObject({
     stands: 'waits', to: s.address, wait: { point: { mark: expect.any(String) } },
   });
+  expect(record.wait.until - before).toBeGreaterThanOrEqual(86_400_000);
+  expect(record.wait.until - Date.now()).toBeLessThanOrEqual(86_400_000);
   return id;
 }
 
@@ -163,6 +167,7 @@ export async function waits(stage: TwoMachines): Promise<void> {
       let op: string | undefined;
       const clock = join(stage.scratch, 'advance-day');
       if (order === 'cancel') {
+        const at = Date.now();
         const cancel = intent(stage, id).getByRole('button', { name: 'Cancel', exact: true });
         await cancel.focus();
         stage.route.slowReplies(300);
@@ -170,6 +175,8 @@ export async function waits(stage: TwoMachines): Promise<void> {
         await stage.page.keyboard.press('Enter');
         await expect(status).toHaveText('Not sent: it no longer waits for B', within);
         stage.route.slowReplies(0);
+        await stage.linkUp();
+        expect(Date.now() - at).toBeLessThan(60_000);
       } else if (order === 'shared') {
         // Nobody but the sole owner can queue. Change and restore this session alone while A
         // sees neither transition; the final access is identical, the authorization is not.
@@ -180,10 +187,12 @@ export async function waits(stage: TwoMachines): Promise<void> {
         await stage.scene.org.revokeClient();
         await stage.scene.orgMoved();
         stage.route.restore();
-        await expect(main(stage.page).locator('[data-link-phase="removed"]')).toBeVisible(within);
+        await expect(main(stage.page).locator('[data-link-words="middle"][data-link-phase="removed"]')).toBeVisible(within);
+        effects(stage, s, [], [text]);
         await stage.endApp('kill');
         await stage.launch();
         await expect.poll(() => machineOf(stage.page, stage.b.ref), within).toBeUndefined();
+        await expect(invoke(stage.page, 'session.get', { appSessionId: s.id }, stage.b.ref)).rejects.toThrow();
         await expect(main(stage.page).locator(`[data-composer="${s.address}"]`)).toHaveCount(0);
         await stage.linkUp(await stage.second());
       } else {
@@ -221,6 +230,10 @@ export async function waits(stage: TwoMachines): Promise<void> {
         await stage.linkUp();
         await stage.atRest(s);
         checks.at(-1)!();
+        await expect.poll(() => {
+          const file = JSON.parse(readFileSync(join(stage.a.userData, 'intents/intents.json'), 'utf8'));
+          return file.waiting?.some((r: Intent) => r.id === id && (r.stands === 'out' || r.stands === 'waits')) ?? false;
+        }, soon).toBe(false);
         await restart(stage);
         await open(stage, s);
         const records = await invoke<{ intents: Intent[] }>(stage.page, 'intent.list', undefined);
@@ -273,6 +286,8 @@ export async function drafts(stage: TwoMachines): Promise<void> {
   const mine = 'A: send only the reviewed numbers.';
   const theirs = 'C: keep the unreleased numbers.';
   const later = 'A: add the notes before publishing.';
+  const ready = 'C: use the final numbers.';
+  const nextDraft = 'C: do not send the appendix.';
 
   await test.step('both edit; sending the recovered version leaves the unseen draft on B', async () => {
     await open(stage, s, c);
@@ -292,9 +307,27 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     expect(words(await kept(stage, s))).toBe(theirs);
   });
 
-  await test.step('another device clears the draft during the cut; no resurrection or silent loss', async () => {
+  await test.step('another device sends while A is offline; a recovered edit cannot become a second send', async () => {
     await offlineEdit(stage, s, later);
     await expect(message(c)).toHaveText(theirs);
+    await replace(c, ready);
+    await saved(stage, s, ready);
+    await send(stage, s, c, ready);
+    await saved(stage, s, null);
+    await conflict(stage, s, later, null);
+    await replace(c, nextDraft);
+    await saved(stage, s, nextDraft);
+    await replace(stage.page, '');
+    await expect.poll(() => apart(stage.page, s), soon).toBeNull();
+    await restart(stage);
+    await open(stage, s);
+    await expect(message(stage.page)).toHaveText(nextDraft, within);
+    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
+  });
+
+  await test.step('another device clears the draft during the cut; no resurrection or silent loss', async () => {
+    await offlineEdit(stage, s, later);
+    await expect(message(c)).toHaveText(nextDraft);
     await replace(c, '');
     await saved(stage, s, null);
     await conflict(stage, s, later, null);
@@ -303,7 +336,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     await restart(stage);
     await open(stage, s);
     expect(await kept(stage, s)).toBeNull();
-    effects(stage, s, [mine], [base, theirs, later]);
+    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
   });
 
   await test.step('a real prefill arrives before the first read of the other device’s draft', async () => {
@@ -376,6 +409,6 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     expect(words(await kept(stage, lost)), 'A never saw the competing version').toBe(other);
     expect(words(await apart(stage.page, lost))).toBe(next);
     effects(stage, lost, [], [first, other, next]);
-    effects(stage, s, [mine], [base, theirs, later]);
+    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
   });
 }

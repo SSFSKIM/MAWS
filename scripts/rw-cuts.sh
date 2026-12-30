@@ -15,7 +15,9 @@ if [[ -z ${DEVCLOUD_CORES:-} ]]; then
   trap 'rm -rf "$scratch"; rm -f "$archive"' EXIT
   git init -q --bare "$scratch/fixture"
   git -C "$scratch/fixture" fetch -q --depth=1 --no-tags "${DOPERPOWERS_ROOT:-$sibling}" "$pin"
-  COPYFILE_DISABLE=1 tar -C "$scratch/fixture" -cf "$archive" objects shallow
+  taropts=()
+  if [[ $(uname) == Darwin ]]; then taropts=(--no-mac-metadata --no-xattrs); fi
+  COPYFILE_DISABLE=1 tar "${taropts[@]}" -C "$scratch/fixture" -cf "$archive" objects shallow
   options=(--out out)
   if [[ -n ${RW_CUTS_BUILD:-} ]]; then options=(--after "$RW_CUTS_BUILD:out" --env RW_CUTS_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 3 --gb 9 --limit 30m --name maws-rw-cuts "${options[@]}" \
@@ -39,6 +41,9 @@ export RW_MAWS_PIN
 echo "RW12 cuts: $part MAWS $RW_MAWS_PIN sminos $pin"
 git init -q "$RW_SMINOS_ROOT"
 [[ ${RW_CUTS_INPUT:?run pnpm e2e:rw-cuts beside doperpowers} =~ ^\.rw-cuts\.[a-zA-Z0-9]+$ ]]
+# devcloud stages transferred files in the job checkout. Leave the app tree
+# exactly at its tested pin; discard only this transport entry from that index.
+git restore --staged -- "$RW_CUTS_INPUT"
 mv "$RW_CUTS_INPUT" "$scratch/input.tar"
 tar -C "$RW_SMINOS_ROOT/.git" -xf "$scratch/input.tar"
 if [[ -n $(git status --porcelain) ]]; then git status --short; echo 'RW12 needs a committed checkout' >&2; exit 2; fi
