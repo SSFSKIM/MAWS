@@ -209,6 +209,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         if (engine === undefined) await quoting(expect(chatText(s.page, REPLY).first()).toBeVisible({ timeout: 60_000 }), said);
         await quoting(expect.poll(() => s.written(app), { timeout: 60_000 }).toHaveLength(1), said);
         expect(await s.directory(app)).toBe(folder);
+        expect(await s.registered(), 'the worktree is registered nowhere').not.toContain(folder);
         expect((await s.running()).filter(Boolean)).toHaveLength(1);
         expect(d.asks(), 'the page is not loaded again').toBe(loads);
         await d.show('files');

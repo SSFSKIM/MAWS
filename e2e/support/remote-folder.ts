@@ -81,7 +81,8 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
   const journals = join(opts.root, 'journals');
   mkdirSync(journals);
   const repo = join(bHome, START_REPO);
-  ground.sh(`mkdir -p ${q(join(repo, 'src'))} && cd ${q(repo)} && printf 'first line\\n' > ${START_FILE} && printf 'export const here = true;\\n' > src/main.ts && git init -q -b main && git add . && git commit -qm first`);
+  // README stays as committed: a checkout all of whose top files are changed isn't told from another (index/projects.ts, `holdsHead`)
+  ground.sh(`mkdir -p ${q(join(repo, 'src'))} && cd ${q(repo)} && printf 'first line\\n' > ${START_FILE} && printf 'Read me\\n' > README && printf 'export const here = true;\\n' > src/main.ts && git init -q -b main && git add . && git commit -qm first`);
   const starts = made(bHome, ground);
   const engines = starts.map((_, i) => `${START_ANY}${String(i).padStart(2, '0')}`);
   const fixtures = starts.flatMap(({ folder, reply, trust }, i) => {
