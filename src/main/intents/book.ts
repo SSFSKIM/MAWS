@@ -588,7 +588,7 @@ export class IntentBook {
           // they are exactly what went, never wire framing or a later conversation's version.
           const { wait, conversation, goes, doc } = rec;
           this.#forget(rec);
-          if (wait?.lane === 'B' && conversation && goes && rec.text === goes && (doc as { from?: string } | null)?.from === 'box') {
+          if (wait?.lane === 'B' && conversation && goes && rec.text === goes.trim() && (doc as { from?: string } | null)?.from === 'box') {
             try {
               if (this.deps.waits?.mine(wait.binding) === true) this.deps.way(rec.to).rememberWaited?.(conversation, goes);
             } catch { /* history cannot change what happened to the message */ }

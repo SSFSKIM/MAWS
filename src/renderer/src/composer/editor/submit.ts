@@ -80,6 +80,13 @@ function noteSent(client: MawsBridge, appSessionId: AppSessionId, s: Serialized,
   appendHistory(client, appSessionId, s, project, conversation);
 }
 
+// An accepted remote send can outlive the box that sent it. Tell the box open now, once the write lands.
+const historyListeners = new Set<(session: AppSessionId) => void>();
+export function onHistoryAppended(listener: (session: AppSessionId) => void): () => void {
+  historyListeners.add(listener);
+  return () => void historyListeners.delete(listener);
+}
+
 // The prompt's row in MAWS's history; P2-F (L118): also written by a record card's continuation once the host accepted
 // the composer message the card held (its display and pasted segments as the composer serialized them).
 // A remote prompt follows its press, never the session a later message might reach. Terminals keep their own history.
@@ -90,6 +97,7 @@ export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s:
   const save = async () => {
     const result = await client.invoke('session.history.append', input);
     if (!result.ok) console.warn('[composer] session.history.append failed', result.error);
+    else if (remote) historyListeners.forEach((notify) => notify(appSessionId));
   };
   void save().catch((error: unknown) => console.warn('[composer] session.history.append failed', error));
 }

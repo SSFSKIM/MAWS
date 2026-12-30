@@ -263,9 +263,36 @@ describe('prompt recall on another machine', () => {
     expect(await ask(a)).toEqual(entries.slice(2));
   });
 
+  it.each(['linked', 'knows'])('a retained grant cannot write history before or after handoff if sminos loses confirmation (%s)', async (check) => {
+    const { f, index, app } = await machine('converse');
+    const conversation = index.sessions.get(app)!.engineSessionId!;
+    const b = await openRemote(f, org.b1, org.B);
+    const name = 'session.history.append';
+    const input = { appSessionId: app, conversation, display: 'from here', pastedContents: {} };
+    let current = true;
+    Object.assign(f.records, {
+      linked: () => check !== 'linked' || current,
+      knows: (id: string) => check !== 'knows' || id !== conversation || current,
+    });
+    const auth = f.endpoint.authorizer;
+    const authorize = auth.authorize.bind(auth);
+    // Lose the link (or begin restating this session) between the gate's decision and machine.op.
+    auth.authorize = async (request, who, now) => {
+      const decision = await authorize(request, who, now);
+      if (request.name === name && decision.ok) current = false;
+      return decision;
+    };
+    expect((await machineAct(f, b, name, input)).ack).toBe('unavailable');
+    expect(current).toBe(false);
+    const action = b.device.action({ machine: f.ref, action: name, args: input });
+    expect(await authorize({ kind: 'act', name, input, action }, { member: org.B, device: action.device, clientClass: 'native-mac' }, Date.now())).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(f.host.calls.filter((c) => c.name === 'machine.op')).toEqual([]);
+  });
+
   it('records a prompt only for converse, on the conversation the sender saw, never under a supplied folder', async () => {
     const { f, index, app } = await machine('converse', [{ member: D, grade: 'view' }]);
     const conversation = index.sessions.get(app)!.engineSessionId!;
+    Object.assign(f.records, { linked: () => true, knows: (id: string) => id === conversation });
     const writes: unknown[] = [];
     f.spine.handle('session.history.append', (input) => void writes.push(input));
     const b = await openRemote(f, org.b1, org.B);

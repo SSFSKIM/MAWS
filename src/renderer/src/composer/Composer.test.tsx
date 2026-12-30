@@ -2086,6 +2086,26 @@ describe('a lane B session on another machine', () => {
     offIntents = connectIntents(ipc);
   };
 
+  it('recalls a queued prompt when the remote append lands after release, even if older reads finish last', async () => {
+    lineStep.after = 0;
+    remote = fakeClient({ 'session.queue.list': { entries: [], paused: true, pauseReason: 'interrupt' }, 'session.drafts.get': null, 'session.drafts.set': undefined });
+    serve(remote);
+    mount([{ index: 0, id: R }]);
+    await type('over there');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'queued', queueId: 'q-1' }));
+    const older = remote.pending('session.history.list');
+    expect(older).toBeGreaterThan(0);
+    await act(() => remote.reply('session.history.append', undefined));
+    expect(remote.pending('session.history.list')).toBe(older + 1);
+    const entry = { sessionId: 'eng-app-r', display: 'over there', pastedContents: {}, source: 'maws', at: '2026-12-30T10:00:00.000Z' };
+    await act(() => remote.reply('session.history.list', { entries: [entry] }, older));
+    for (let i = 0; i < older; i++) await act(() => remote.reply('session.history.list', { entries: [] }));
+    await key(editorOf(), { key: 'ArrowUp' });
+    expect(editorOf().editor.getText()).toBe('over there');
+  });
+
   it('keeps the words while the machine has not answered, and clears them once it took the message', async () => {
     mount([{ index: 0, id: R }]);
     await type('over there');

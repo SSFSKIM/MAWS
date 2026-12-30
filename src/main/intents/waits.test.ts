@@ -552,20 +552,21 @@ describe('“Send when X is back”', () => {
 });
 
 describe('X is back (acceptance 4)', () => {
-  it.each(['sent', 'refused', 'paste'])('a plain composer prompt enters history only on confirmation, never delaying the send (%s)', async (what) => {
+  it.each(['sent', 'indented', 'refused', 'paste'])('a plain composer prompt enters history only on confirmation, never delaying the send (%s)', async (what) => {
     const { app, machine } = await running();
     app.link.peers.push('rl2.prompt-history');
     app.down();
     const id = app.press(what === 'paste' ? 'look [Pasted text #1]' : 'hello', undefined, 'original');
     await pass();
-    expect(await app.wait(id, what === 'paste' ? 'look <pasted_content>body</pasted_content>' : 'hello')).toBe(true);
+    const goes = what === 'indented' ? '  hello' : 'hello';
+    expect(await app.wait(id, what === 'paste' ? 'look <pasted_content>body</pasted_content>' : goes)).toBe(true);
     if (what === 'refused') machine.says = { outcome: 'not-sent', why: 'moved' };
     app.back();
     await pass(10);
     expect(machine.history).toEqual([]);
     await pass(1_000);
     expect(app.stands(id)).toBe(what === 'refused' ? MOVED : 'landed');
-    expect(machine.history).toEqual(what === 'sent' ? [{ appSessionId: APP, conversation: 'original', display: 'hello', pastedContents: {} }] : []);
+    expect(machine.history).toEqual(what === 'sent' || what === 'indented' ? [{ appSessionId: APP, conversation: 'original', display: goes, pastedContents: {} }] : []);
   });
 
   it('and nothing happened there: it goes once, into that conversation, and its words are off the disk', async () => {

@@ -85,16 +85,22 @@ beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-10-28T12:00:00.00
 afterEach(() => void vi.useRealTimers());
 
 describe('an act', () => {
-  it('a history append and its query share a bulk flow away from the next waking send', async () => {
+  it('orders long and short appends and their queries on one bulk flow per conversation, away from live sends', async () => {
     const h = await harness();
-    const handle = h.table.act({ action: 'session.history.append', args: { appSessionId: 'app-1', conversation: 'eng-1', display: 'x'.repeat(8000), pastedContents: {} }, executor: 'machine', atOnce: true }, null);
+    const append = (conversation: string, display: string) => h.table.act({ action: 'session.history.append', args: { appSessionId: 'app-1', conversation, display, pastedContents: {} }, executor: 'machine', atOnce: true }, null);
+    const first = append('eng-1', 'x'.repeat(256 * 1024));
     h.table.act({ action: 'session.send.waking', args: { appSessionId: 'app-1', conversation: 'eng-1', content: 'next' } }, null);
+    const second = append('eng-1', 'next');
+    append('eng-2', 'another');
     h.drop();
     h.reconnect();
-    const history = { flow: `act:${handle.opId}`, as: 'bulk' };
-    expect(h.flows[0]).toEqual(history);
-    expect(h.flows[1]).toEqual({ flow: 'act:', as: 'live' });
-    expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === handle.opId)]).toEqual(history);
+    const history = h.flows[0]!;
+    expect(history.as).toBe('bulk');
+    expect(h.flows[1]).toMatchObject({ as: 'live' });
+    expect(h.flows[1]!.flow).not.toBe(history.flow);
+    expect(h.flows[2]).toEqual(history);
+    expect(h.flows[3]!.flow).not.toBe(history.flow);
+    for (const { opId } of [first, second]) expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === opId)]).toEqual(history);
   });
 
   it('queries a save after rollback without sending the final part again', async () => {

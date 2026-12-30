@@ -8,6 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import { LINE_AFTER_MS } from '@shared/intent/words';
+import { sendMessageAgain } from '../intents/again';
 import { record as sessionRecord, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { expectNoGrantSent, grantsReadFrom, TYPED_CONSENT } from '../../../../test/support/grant-readers';
@@ -160,6 +161,33 @@ describe('a bubble edited in place: Send rewinds once and resends', () => {
       held[0](true);
       await vi.advanceTimersByTimeAsync(0);
       expect(fake.invoked('session.history.append')).toEqual([{ appSessionId: remote, conversation: 'eng-app-r', display: 'edited words', pastedContents: {} }]);
+    } finally {
+      cancelInlineEdit(remote);
+      leaveRl2();
+    }
+  });
+
+  it('records a remote inline edit accepted only on Send again under that press’s conversation', async () => {
+    vi.useFakeTimers();
+    const remote = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    overRl2(remote);
+    try {
+      useSessions.setState({ engine: new Map([[remote, status('app-r')]]) });
+      setInlineEdit(remote, { messageUuid: u('u-1'), seenCursor: null, kind: 'blocked', text: 'edited words', bodies: {}, images: [], form: null });
+      const send = sendInlineEdit(fake.client, remote);
+      await vi.advanceTimersByTimeAsync(LINE_AFTER_MS + 1);
+      expect(await send).toBe('sent');
+      await Promise.all([fake.fail('session.send', 'offline'), vi.advanceTimersByTimeAsync(1)]);
+      const intent = [...fake.intents.intents.values()][0]!;
+      expect(intent.stands).toBe('not-sent');
+      useSessions.setState({ engine: new Map([[remote, status('retry')]]) });
+      await sendMessageAgain(fake.client, intent);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.pending('session.send')).toBe(1);
+      expect(fake.invoked('session.history.append')).toEqual([]);
+      useSessions.setState({ engine: new Map([[remote, status('after-clear')]]) });
+      await Promise.all([fake.reply('session.send', { messageUuid: null, disposition: 'queued', queueId: 'q' }), vi.advanceTimersByTimeAsync(1)]);
+      expect(fake.invoked('session.history.append')).toEqual([{ appSessionId: remote, conversation: 'eng-retry', display: 'edited words', pastedContents: {} }]);
     } finally {
       cancelInlineEdit(remote);
       leaveRl2();
