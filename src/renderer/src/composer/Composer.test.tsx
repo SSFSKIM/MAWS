@@ -2579,17 +2579,23 @@ describe('a lane B session on another machine', () => {
 
   it('names the machine and folder before Run and never offers a lost result as a second command', async () => {
     composerRights(['rl2.composer-acts'], ['shell']);
+    const engine = new Map(useSessions.getState().engine);
+    engine.set(R, { ...engine.get(R)!, cwd: '/actual' });
+    useSessions.setState({ engine });
     mount([{ index: 0, id: R }]);
     await type('!pwd');
     await waitFor(() => expect(document.body.textContent).toContain('Bash · mini'));
-    expect(document.body.textContent).toContain('/work/app-r');
+    expect(document.body.textContent).toContain('/actual');
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('session.bash')).toBe(1));
+    expect(remote.invoked('session.bash')).toMatchObject([{ cwd: '/actual' }]);
     await act(() => remote.fail('session.bash', 'checking', 'timeout', { pending: 'command1' }));
     await waitFor(() => expect(remote.pending('remote.outcome')).toBe(1));
+    await waitFor(() => expect(noticesOf()).toEqual([[expect.stringContaining('checking'), []]]));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
     await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: 'mini can’t say whether the command ran', issues: { unknown: 'lost' } } }));
     await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
-    expect(noticesOf()).toEqual([[expect.stringContaining('mini can’t say whether the command ran: !pwd'), []]]);
+    await waitFor(() => expect(noticesOf()).toEqual([[expect.stringContaining('mini can’t say whether the command ran: !pwd'), []]]));
     await key(editorOf(), { key: 'ArrowUp' });
     await waitFor(() => expect(editorOf().editor.getText()).toBe('!pwd'));
     expect(remote.invoked('session.bash')).toHaveLength(1);

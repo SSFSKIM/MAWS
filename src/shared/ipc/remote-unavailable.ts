@@ -305,7 +305,6 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const act = label ?? words?.act;
   const { machine, phase, capabilities } = standing;
   const needs = REMOTE_NEEDS[command];
-  if (needs === COMPOSER_ACTS_CAPABILITY && capabilities?.includes('rl2.composer-updating')) return capitalised(refusalReason(command, machine, 'host-older'));
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
@@ -322,6 +321,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
 /** The rank a `grade` refusal of `command` was made at: a by-effect command's offered form (an unarchive takes `manage`). */
 function refusedAt(command: CommandName): string | undefined {
   if (command === 'session.update') return 'manage';
+  if (command === 'session.applyFlagSettings') return 'converse'; // RW10 G10: Fast alone
   const grade = gradeOf(command);
   return typeof grade === 'object' ? grade.floor : grade;
 }

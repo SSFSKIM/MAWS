@@ -1642,7 +1642,6 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const needs = REMOTE_NEEDS[name];
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
-      if (needs === COMPOSER_ACTS_CAPABILITY && peers?.includes('rl2.composer-updating')) return refusalResult(name, link.name, 'host-older');
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
       if (name === 'history.window' || name === 'history.find' || name === 'history.result') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
@@ -1724,7 +1723,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
-    if (name === 'session.interrupt' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
+    if (name === 'session.interrupt' || name === 'session.tellAgent' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
     return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
   }
 

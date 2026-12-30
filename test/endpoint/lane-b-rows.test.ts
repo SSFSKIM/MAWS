@@ -64,7 +64,7 @@ const ACTS: Record<string, Record<string, unknown>> = {
   'session.tellAgent': at({ agentId: 'a1', text: 'also the tests' }),
   'session.applyFlagSettings': at({ settings: { fastMode: true } }),
   'session.reloadSkills': at(),
-  'session.bash': at({ command: 'pwd' }),
+  'session.bash': at({ command: 'pwd', cwd: '/work' }),
   'session.memoryAppend': at({ text: 'a note', target: { kind: 'project', path: null } }),
   'session.sideQuestion': at({ question: 'why?' }),
   'session.mcpToggle': at({ serverName: 'files', enabled: false }),
@@ -106,18 +106,15 @@ const ran = (f: Fixture, name: string) => f.host.calls.some((c) => (c.name === '
 const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-target', 'no-rule', 'malformed', 'class'];
 
 describe('lane B’s offer rows (M2)', () => {
-  it('withdraws shell and memory together with an older host and checks again just before each dispatch', async () => {
+  it('refuses shell and memory on an older host at dispatch, even on a channel already open', async () => {
     const { f, a, s } = await setup();
     expect(a.channel.peer.capabilities).toContain('rl2.composer-acts');
     f.services.engineHostLists = () => false;
-    const older = await openRemote(f, org.b1, org.B);
-    expect(older.channel.peer.capabilities).not.toContain('rl2.composer-acts');
-    expect(older.channel.peer.capabilities).toContain('rl2.composer-updating');
     for (const name of ['session.bash', 'session.memoryAppend']) {
       const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
       const press = a.device.action({ machine: f.ref, action: name, args: ACTS[name], session: APP, context });
       expect(await act(a, press)).toBe('ok');
-      await waitFor(a, (m) => m.t === 'done' && m.opId === press.opId, 'the refusal');
+      expect(await waitFor(a, (m) => m.t === 'done' && m.opId === press.opId, 'the refusal')).toMatchObject({ outcome: { state: 'refused', reason: 'unavailable' } });
       expect(ran(f, name)).toBe(false);
     }
   });
@@ -348,4 +345,13 @@ describe('a machine act between its decision and its ledger', () => {
     expect(revoked).toBe(true);
     expect(f.host.calls.some((c) => c.name === 'machine.op')).toBe(false);
   });
+});
+
+// RW10 G10: an earlier engine host serving under this endpoint would drop a plan's mode
+it('says nothing of `rl2.run-acts` while its engine host is older than a request-bound answer', async () => {
+  const services = fakeServices();
+  const f = await startEndpoint(org, started, { services });
+  expect((await openRemote(f, org.a1, org.A)).channel.peer.capabilities).toContain('rl2.run-acts');
+  services.engineHostOffers = (capability) => capability !== ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY;
+  expect((await openRemote(f, org.a1, org.A)).channel.peer.capabilities).not.toContain('rl2.run-acts');
 });

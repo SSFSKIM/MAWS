@@ -1767,6 +1767,19 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+it('names the host finishing its update when the endpoint accepted a note but would not hand it on', async () => {
+  const l = lab();
+  l.link.relink(['rl2.composer-acts']);
+  await live(l);
+  l.link.onAct = (act) => {
+    act.move('accepted');
+    act.settle({ state: 'refused', reason: 'unavailable' });
+  };
+  expect(await l.cmd('session.memoryAppend', { appSessionId: APP, text: 'abc', target: { kind: 'project', path: null } })).toMatchObject({
+    ok: false, error: { message: expect.stringContaining('engine host on mini is finishing an update'), issues: { refusal: 'host-older' } },
+  });
+});
+
 it('a shell command leaves on its own channel, once, and a lost answer stays unknown', async () => {
   const l = lab();
   l.link.relink(['rl2.composer-acts']);
@@ -1790,6 +1803,29 @@ describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2
     expect(l.link.acts.map((a) => a.request)).toEqual([{ action: name, session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, ...args }, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.run-acts' }]);
     l.link.onAct = settleWith({ state: 'refused', reason: 'not-offered' });
     expect(await l.cmd(name, { appSessionId: APP, ...args })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^Not (sent|changed|reloaded): update MAWS on mini and try again$/) } });
+  });
+
+  it('a word to an agent still out at the pending bound is being checked on, and its end is had by its name', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    const telling = l.cmd('session.tellAgent', { appSessionId: APP, agentId: 'a1', text: 'also the tests' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = (await telling) as unknown as { error: { issues: { pending: string } } };
+    expect(answered.error.issues.pending).toEqual(expect.any(String));
+    l.link.acts[0].settle({ state: 'done', result: { delivered: true } });
+    expect(await l.adapter.outcome(answered.error.issues.pending)).toEqual({ ok: true, value: { delivered: true } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('Fast refused for its grade names who may write there, not its owners', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
+    const refused = await l.cmd('session.applyFlagSettings', { appSessionId: APP, settings: { fastMode: true } });
+    expect(refused.ok ? '' : refused.error.message).toMatch(/^Not changed: /);
+    expect(refused.ok ? '' : refused.error.message).not.toContain('owners');
   });
 
   describe('a plan’s answer', () => {

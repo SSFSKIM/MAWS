@@ -164,6 +164,14 @@ describe('after a lost channel', () => {
     return { h, handle, first };
   };
 
+  it('does not send a second shell command or note even if the original never came', async () => {
+    for (const action of ['session.bash', 'session.memoryAppend']) {
+      const { h, handle } = await lost({ ...SEND, action, atOnce: true });
+      expect(h.acts()).toHaveLength(1);
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+    }
+  });
+
   it('sends a message again as a new operation once the ledger that would have claimed it says it never came, seconds after the press', async () => {
     const { h, handle, first } = await lost(SEND);
     expect(h.acts()).toHaveLength(2);
@@ -634,13 +642,12 @@ describe('a request-bound answer', () => {
     executor: 'engine-host',
     requires: BOUND,
   };
-  const CAPABLE = ['rl2.executor.machine', BOUND];
   const ROLLED_BACK = ['rl2.executor.machine'];
 
-  it('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger', async () => {
+  it.each([BOUND, 'rl2.composer-acts', 'rl2.run-acts' /* RW10 G10 */])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
     const h = await harness();
-    h.channel.peer = CAPABLE;
-    const handle = h.table.act(ANSWER, null);
+    h.channel.peer = [...ROLLED_BACK, requires];
+    const handle = h.table.act({ ...ANSWER, requires }, null);
     expect(h.acts()).toHaveLength(1);
     h.drop();
     h.channel.peer = ROLLED_BACK;

@@ -131,7 +131,7 @@ describe('lane B tells an agent through the built-in mod', () => {
     const failed = fakeClient();
     const told = laneBControls(null, { appSessionId: APP, client: failed.client }).tell('a1', 'hi');
     await failed.fail('session.tellAgent', 'mcp_call unanswered after 8 s', 'timeout');
-    expect(await told).toEqual({ state: 'refused', code: 'timeout', message: 'mcp_call unanswered after 8 s' });
+    expect(await told, 'it may have gone').toEqual({ state: 'unknown', why: 'timeout' });
   });
 
   it('offers no tell without the mod, in plan mode, or with no ready process, and sends nothing then', async () => {
@@ -422,6 +422,11 @@ describe('lane B’s gate on a plan’s named mode', () => {
     expect(port.answerCapability(asked, named)).toEqual({ available: false, reason: PLAN_MODE_WORDS.owners });
     expect(port.answerCapability(asked, clears)).toEqual({ available: false, reason: PLAN_CLEARS_OWNERS });
     expect(port.answerCapability(asked, plain)).toEqual({ available: true });
+    // an older machine clears it for whoever may approve, so there the row must say it is the person's own
+    overRl2(REMOTE, { capabilities: [] });
+    expect(port.answerCapability(asked, clears)).toEqual({ available: true });
+    useSessions.setState({ listed: new Map() });
+    expect(port.answerCapability(asked, clears)).toEqual({ available: false, reason: PLAN_CLEARS_OWNERS });
   });
 });
 
