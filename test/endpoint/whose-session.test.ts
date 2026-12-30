@@ -30,7 +30,8 @@ const started: Fixture[] = [];
 beforeAll(async () => {
   org = await makeOrg();
 });
-afterEach(() => stopAll(started));
+let answering: NodeJS.Timeout | undefined;
+afterEach(() => (clearInterval(answering), stopAll(started)));
 afterAll(() => stopAll(started));
 
 type Item = Record<string, unknown>;
@@ -44,8 +45,9 @@ const asked = (name: string, kind = 'permission', session = E): Item => base(`la
 /** The same as a device that asked for it is sent it. */
 const listed = (item: Item, address: string): Item => ({ ...item, appSessionId: address });
 
-async function machine(terminals: Record<string, Policy & { launch?: string }> = { [E]: {} }) {
-  const f = await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: () => null } });
+/** `says`: what this machine's sminos states of a session it has dropped, by its id (nothing said of one: no answer); absent, it states none. */
+async function machine(terminals: Record<string, Policy & { launch?: string }> = { [E]: {} }, says?: Record<string, object>) {
+  const f = await startEndpoint(org, started, { subscriptions: { recheckRetryMs: [50] }, sheetBindings: { ready: () => true, of: () => null } });
   const groups = new Map<string, { items: Item[]; launches: Record<string, string> }>();
   const all = () => [...groups.values()];
   f.spine.handle('attention.list', () => all().flatMap((g) => g.items));
@@ -53,8 +55,21 @@ async function machine(terminals: Record<string, Policy & { launch?: string }> =
   f.spine.set(P, E, { appId: P });
   f.spine.set(APP, RUN, { appId: APP });
   const frame = (session: string, { launch = 'L1', ...policy }: Policy & { launch?: string }) => laneAMember({ session, launch, policyRev: 1, ...policy });
-  const s = await sminos(f, Object.entries(terminals).map(([session, policy]) => frame(session, policy)));
+  const s = await sminos(f, Object.entries(terminals).map(([session, policy]) => frame(session, policy)), says === undefined ? [] : ['ownership']);
+  const asks: string[] = [];
+  let read = 0;
+  if (says !== undefined) {
+    answering = setInterval(() => {
+      for (; read < s.received.length; read += 1) {
+        const { t, id, session } = s.received[read] as { t: string; id: string; session: string };
+        if (t !== 'ownership?') continue;
+        asks.push(session);
+        if (says[session] !== undefined) s.send({ t: 'ownership', id, session, standing: 'ended', reason: 'replaced', named: [], machines: [], ...says[session] });
+      }
+    }, 2);
+  }
   return {
+    asks,
     f,
     /** The group's items now, each raised under `launch`; told, where `tell`. */
     set(group: string, items: Item[], launch: string | null = 'L1', tell = true): void {
@@ -66,6 +81,11 @@ async function machine(terminals: Record<string, Policy & { launch?: string }> =
     member: (session: string, policy: Policy & { launch?: string }) => s.send({ t: 'member', ...frame(session, policy) }),
     left: (session: string) => s.send({ t: 'member', session, gone: true }),
     run: (policy: Policy, session = RUN, app = APP) => f.records.set({ lane: 'B', session, owners: ['@machine'], ...policy }, app),
+    /** sminos holds no record of it any more. */
+    dropped(session: string): void {
+      f.records.map.delete(session);
+      f.records.set({ lane: 'B', session: 'another', owners: ['@machine'], ...NOBODY });
+    },
     /** The index's record of the group names another engine session, as a move does. */
     names(group: string, session: string, more: Record<string, unknown> = {}): void {
       f.host.emitMachine('session.changed', { record: f.spine.set(group, session, { appId: group, ...more }), cause: 'facts', revision: 2 });
@@ -74,11 +94,11 @@ async function machine(terminals: Record<string, Policy & { launch?: string }> =
 }
 const to = (member: string, grade: Share['grade']): Policy => ({ access: 'private', shares: [{ member, grade }] });
 
-async function feed(r: Remote, how: { terminal?: true; credit?: number } = { terminal: true }): Promise<Msg & { body: Record<string, unknown> }> {
-  const from = r.inbox.length;
-  await r.channel.send({ t: 'sub', sub: 'att', feed: 'attention', cursor: null, credit: how.credit ?? 4 * 1024 * 1024, ...(how.terminal && { terminal: true }) });
-  expect(await waitFor(r, (m) => m.sub === 'att' && (m.t === 'subbed' || m.t === 'ended'), 'the feed’s answer', from)).toMatchObject({ t: 'subbed' });
-  return (await snapshot(r, 'att', from)) as never;
+async function feed(r: Remote, how: { terminal?: true; credit?: number; sub?: string } = { terminal: true }): Promise<Msg & { body: Record<string, unknown> }> {
+  const [from, sub] = [r.inbox.length, how.sub ?? 'att'];
+  await r.channel.send({ t: 'sub', sub, feed: 'attention', cursor: null, credit: how.credit ?? 4 * 1024 * 1024, ...(how.terminal && { terminal: true }) });
+  expect(await waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), 'the feed’s answer', from)).toMatchObject({ t: 'subbed' });
+  return (await snapshot(r, sub, from)) as never;
 }
 const bodies = (r: Remote) => evs(r, 'att').map((e) => e.body);
 async function searched(r: Remote, input: Record<string, unknown>): Promise<Msg> {
@@ -337,13 +357,13 @@ describe('a session that moves to the background with a request open', () => {
   });
 
   /** A session MAWS runs that was cleared: what waits, and what was said, is of the engine session it had. */
-  async function cleared() {
-    const m = await machine();
-    const before = base(`${APP}:error:t0`, APP, 'eng-before', 'error');
-    const [prompt, group] = [base('att-7', APP, 'eng-before', 'question'), [] as Item[]];
+  async function cleared(says?: Record<string, object>, from = 'eng-before') {
+    const m = await machine(undefined, says);
+    const before = base(`${APP}:error:t0`, APP, from, 'error');
+    const [prompt, group] = [base('att-7', APP, from, 'question'), [] as Item[]];
     group.push(before, prompt);
     m.set(APP, group, null, false);
-    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: APP, snippet: 'said before', sessionId: 'eng-before' }], indexing: false, incomplete: false }));
+    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: APP, snippet: 'said before', sessionId: from }], indexing: false, incomplete: false }));
     return { m, group, hits: [{ appSessionId: APP, snippet: 'said before' }] };
   }
 
@@ -373,6 +393,128 @@ describe('a session that moves to the background with a request open', () => {
     await until(() => evs(b, 'att').length === 1, 'the items, once they are theirs');
     expect(bodies(b)).toEqual([{ appSessionId: APP, items: group, silent: [], launches: {} }]);
     expect(await search(b, { query: 'said', terminal: true })).toEqual(hits);
+  });
+
+  /** The engine session it had, by an id sminos can be asked of, and what sminos can say of it once dropped. */
+  const BEFORE = '5eed0000-0000-4000-8000-0000000000b0';
+  const nobody = { record: 'final', lane: 'B', owners: ['@machine'] };
+  const call = async (r: Remote, name: string, input: unknown) => {
+    const id = `${name}-${r.inbox.length}`;
+    await r.channel.send({ t: 'call', id, name, input });
+    return (await waitFor(r, (m) => m.t === 'result' && m.id === id, name)).output as Record<string, unknown>;
+  };
+
+  describe('where sminos can say whose the dropped one was', () => {
+    const cases: Array<[string, () => object, boolean, boolean]> = [
+      ['names the machine alone, which has one owner', () => nobody, true, false],
+      ['is none, of a session that never was a member', () => ({ standing: 'never', reason: undefined, record: 'none' }), true, false],
+      ['names somebody else, who wins over the machine’s owner', () => ({ ...nobody, owners: [org.B] }), false, true],
+      ['rests on no evidence', () => ({ ...nobody, record: 'provisional' }), false, false],
+      ['names nobody, but the session was asked for by somebody else', () => ({ ...nobody, named: [org.B] }), false, false],
+      ['is of a session that runs', () => ({ ...nobody, standing: 'running', reason: undefined }), false, false],
+    ];
+    it.each(cases)('a record that %s', async (_what, said, owners, others) => {
+      const { m, group, hits } = await cleared({ [BEFORE]: said() }, BEFORE);
+      m.run({ access: 'org-view' });
+      for (const [device, member, theirs] of [[org.a1, org.A, owners], [org.b1, org.B, others]] as const) {
+        const r = await openRemote(m.f, device, member);
+        for (const terminal of [undefined, true] as const) {
+          const { body } = await feed(r, { terminal, sub: `asked-${terminal}` });
+          expect(terminal ? body.items : body, `the feed, asked: ${terminal}`).toEqual(theirs ? group : []);
+          expect(await search(r, { query: 'said', ...(terminal && { terminal }) })).toEqual(theirs ? hits : []);
+          expect(await call(r, 'attention.list', null)).toEqual(theirs ? group : []);
+        }
+      }
+    });
+
+    it('is not asked of one the member could be sent nothing of, nor twice in a while for a feed', async () => {
+      const { m, group } = await cleared({ [BEFORE]: nobody }, BEFORE);
+      m.run(NOBODY);
+      const b = await openRemote(m.f, org.b1, org.B);
+      await feed(b);
+      expect(m.asks).toEqual([]);
+      const a = await openRemote(m.f, org.a1, org.A);
+      await feed(a);
+      m.set(APP, [group[0]!], null);
+      await until(() => evs(a, 'att').length === 1, 'the change');
+      expect(m.asks).toEqual([BEFORE]);
+    });
+
+    it('sends nothing of it where there is no answer, and what else waits all the same; then all, once there is one', async () => {
+      const says: Record<string, object> = {};
+      const { m, group } = await cleared(says, BEFORE);
+      m.run(NOBODY);
+      const now = base('att-9', APP, RUN, 'question');
+      m.set(APP, [...group, now], null, false);
+      const a = await openRemote(m.f, org.a1, org.A);
+      expect((await feed(a)).body.items).toEqual([now]);
+      says[BEFORE] = nobody;
+      await until(() => evs(a, 'att').length === 1, 'the rest');
+      expect(bodies(a)).toEqual([{ appSessionId: APP, items: [...group, now], silent: [], launches: {} }]);
+    });
+
+    it('is asked again once it was somebody’s in between, and what was sent is taken back where it is another’s now', async () => {
+      const says: Record<string, object> = { [BEFORE]: nobody };
+      const { m, group } = await cleared(says, BEFORE);
+      m.run(NOBODY);
+      const a = await openRemote(m.f, org.a1, org.A);
+      expect((await feed(a)).body.items).toEqual(group);
+      m.run({ ...NOBODY, owners: [org.B] } as never, BEFORE);
+      await until(() => evs(a, 'att').length === 1, 'the items leave with it');
+      says[BEFORE] = { ...nobody, owners: [org.B] };
+      m.dropped(BEFORE);
+      await until(() => m.asks.length === 2, 'the second ask');
+      await settle();
+      expect(bodies(a)).toEqual([{ appSessionId: APP, items: [], silent: [], launches: {} }]);
+    });
+  });
+
+  describe('its record, which still has the title and the facts of the conversation before', () => {
+    const TITLE = { text: 'What was before', source: 'generated' };
+    const facts = { appId: APP, title: TITLE, person: { v: 1 }, pullRequests: [{ number: 1 }], branch: 'main', describes: BEFORE };
+    const blank = { title: { text: '', source: 'none' }, branch: 'main' };
+    async function recorded(says?: Record<string, object>) {
+      const { m } = await cleared(says, BEFORE);
+      m.names(APP, RUN, facts);
+      m.run({ access: 'org-view' });
+      return { m, a: await openRemote(m.f, org.a1, org.A), b: await openRemote(m.f, org.b1, org.B) };
+    }
+    const without = (output: Record<string, unknown>) => {
+      expect(output).toMatchObject(blank);
+      expect(Object.keys(output)).not.toEqual(expect.arrayContaining(['person']));
+      expect(Object.keys(output)).not.toEqual(expect.arrayContaining(['pullRequests']));
+    };
+
+    it('goes without them to who may not view that one, while sminos has it and once it was dropped', async () => {
+      const { m, a, b } = await recorded({ [BEFORE]: nobody });
+      m.run(NOBODY, BEFORE);
+      without(await call(b, 'session.get', { appSessionId: APP }));
+      expect(await call(a, 'session.get', { appSessionId: APP })).toMatchObject(facts);
+      m.dropped(BEFORE);
+      without(await call(b, 'session.get', { appSessionId: APP }));
+      expect(await call(a, 'session.get', { appSessionId: APP })).toMatchObject(facts);
+    });
+
+    it('goes as it always did where sminos can’t say whose a dropped one was', async () => {
+      const { b } = await recorded();
+      expect(await call(b, 'session.get', { appSessionId: APP })).toMatchObject(facts);
+    });
+
+    it('a terminal session’s too, and one told of a change', async () => {
+      const m = await machine({ [E]: { access: 'org-view' } }, { [BEFORE]: nobody });
+      m.names(P, E, { ...facts, appId: P });
+      m.f.spine.handle('session.terminalRecord', () => m.f.spine.records.get(P));
+      const [a, b] = [await openRemote(m.f, org.a1, org.A), await openRemote(m.f, org.b1, org.B)];
+      without(await call(b, 'session.terminalRecord', { session: E }));
+      expect(await call(a, 'session.terminalRecord', { session: E })).toMatchObject({ title: TITLE });
+      m.run({ access: 'org-view' });
+      for (const r of [a, b]) await r.channel.send({ t: 'sub', sub: 'co', feed: 'checkout', session: { lane: 'B', id: APP }, cursor: null, credit: 1 << 20 });
+      for (const r of [a, b]) await waitFor(r, (x) => x.sub === 'co' && x.t === 'subbed', 'the checkout feed');
+      m.names(APP, RUN, facts);
+      const told = async (r: Remote) => ((await waitFor(r, (x) => x.sub === 'co' && x.t === 'ev' && (x.body as { name: string }).name === 'session.changed', 'the record')).body as { payload: { record: Record<string, unknown> } }).payload.record;
+      without(await told(b));
+      expect(await told(a)).toMatchObject({ title: TITLE });
+    });
   });
 });
 

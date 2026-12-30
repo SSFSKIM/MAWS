@@ -76,12 +76,15 @@ import { prepareSheetStanding, unavailableWhy, type SheetStanding, type SheetVer
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
-import { goesUnasked, whoseItem } from './whose-session';
+import { Earlier, type EndedReads } from './earlier';
+import { cameOf, goesUnasked, whoseItem } from './whose-session';
 
 export type AttentionFeedsContext = {
   dispatch: EndpointServices['dispatch'];
   /** The member's ranks on the machine's sessions as the head now gives them (`Authorizer.ranks`). */
-  ranks(member: string): Promise<SessionRanks>;
+  ranks(member: string, earlier?: boolean): Promise<SessionRanks>;
+  /** RW10 X8 (earlier.ts): sminos's statements of the sessions it dropped; absent, it makes none. */
+  ended?: EndedReads;
   log(line: string): void;
   /** The most a feed's queued stream may hold before it ends `behind`. */
   backlogBytes?: number;
@@ -130,6 +133,8 @@ type Feed = {
   placed: Map<string, readonly Placement[]>;
   /** The placement read out per session (only the latest one's answer is taken), with the placements heard meanwhile. */
   placing: Map<string, { heard: Placement[] }>;
+  /** RW10 X8: the dropped engine sessions sminos is asked of for it, each with the app sessions whose items wait on that. */
+  asking: Map<string, Set<string>>;
   /** What the device was given of each session, as taken (a session it holds none of is absent). */
   given: Map<string, Items>;
   pending: Pending | null;
@@ -204,15 +209,17 @@ export class AttentionFeeds {
   readonly #ctx: AttentionFeedsContext;
   readonly #epoch = `attention:${randomBytes(9).toString('base64url')}`;
   readonly #feeds = new Map<Subscription, Feed>();
+  readonly #earlier: Earlier;
 
   constructor(ctx: AttentionFeedsContext) {
     this.#ctx = ctx;
+    this.#earlier = new Earlier(ctx.ended);
   }
 
   open(sub: Subscription): void {
     const listed = this.#ctx.sheetListed?.(sub.channel) === true;
     const asked = isMachineFeedSub(sub.message) && sub.message.terminal === true;
-    const feed: Feed = { sub, listed, asked, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), unheld: new Set(), full: true };
+    const feed: Feed = { sub, listed, asked, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), asking: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), unheld: new Set(), full: true };
     this.#feeds.set(sub, feed);
     // The device took some of the stream, or credit came: the queued output may be taken, and the next one due.
     sub.onRoom = () => this.#settle(feed, null);
@@ -380,7 +387,7 @@ export class AttentionFeeds {
     let ranks: SessionRanks;
     let standing: SheetStanding;
     try {
-      ranks = await this.#ctx.ranks(feed.sub.who.member);
+      ranks = await this.#ctx.ranks(feed.sub.who.member, true);
       const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
       standing = await prepareOver(ranks, feed.sub.who.member, { dispatch, bindings: this.#ctx.bindings ?? NO_SHEET_BINDINGS, records: this.#ctx.records ?? NO_RECORDS }, this.#ctx.log);
     } catch (error) {
@@ -477,8 +484,9 @@ export class AttentionFeeds {
    * the session it came from (false while its record is read), and the device is told of its kind.
    */
   #sees(feed: Feed, id: string, item: unknown): unknown {
-    const [ranks, seen] = [feed.ranks, feed.placed.get(id)];
-    if (ranks === null || seen === undefined) return null;
+    const seen = feed.placed.get(id);
+    if (feed.ranks === null || seen === undefined) return null;
+    const ranks = this.#earlier.over(feed.ranks, feed.sub.who.member);
     if (!feed.asked) return goesUnasked(ranks, seen, item, feed.listed) ? item : null;
     const found = whoseItem(ranks, seen, item, launchOf(item));
     return found === null ? null : named(item, found.address);
@@ -496,6 +504,7 @@ export class AttentionFeeds {
     // MAWS #994: a mark queued for one of the machine's owners, who no longer is one
     if (!feed.ranks.ownsMachine() && entries.some(([, items]) => items.some(isMark))) return 'withdrawn';
     if (entries.some(([id, items]) => !feed.placed.has(id) && !items.every((item) => sheetSessionOf(item) !== null))) return 'unknown';
+    if (entries.filter(([id, items]) => this.#asksOf(feed, id, items)).length > 0) return 'unknown'; // each asked for
     const admits = this.#admits(feed);
     let stands = true;
     for (const [id, items] of entries) {
@@ -530,7 +539,7 @@ export class AttentionFeeds {
    * One session's items cut now: a sheet item where the sheet's check admits it on the item's own keeper (`admitsItem`),
    * any other as `#sees` says. A sheet
    * item the check cannot judge (the bindings cannot be read) is withheld: `heldUnjudged` where the device holds it,
-   * `deferred` where it does not.
+   * `deferred` where it does not. So is one sminos gave no statement for when asked (`deferred`: it is asked again).
    */
   #cut(feed: Feed, id: string, listed: Items): Cut {
     const items = this.#sent(feed, listed);
@@ -544,6 +553,10 @@ export class AttentionFeeds {
       if (session === null) {
         const sent = this.#sees(feed, id, item);
         if (sent !== null) kept.push(sent);
+        else {
+          const from = this.#earlierOf(feed, id, item);
+          if (from !== null && this.#earlier.refused(from)) cut.deferred = true;
+        }
         continue;
       }
       const verdict = step(session, 'view');
@@ -597,7 +610,7 @@ export class AttentionFeeds {
     const { sub } = feed;
     const items = feed.items!;
     if (!feed.snapshotted) {
-      if ([...items.keys()].some((id) => this.#unplaced(feed, id))) return false;
+      if ([...items.keys()].filter((id) => this.#unplaced(feed, id)).length > 0) return false; // each asked for at once
       const cuts: Array<{ id: string; key: string; due: Items }> = [];
       const deferred: string[] = [];
       for (const id of items.keys()) {
@@ -706,10 +719,40 @@ export class AttentionFeeds {
     return wanted;
   }
 
-  /** The session's listed items need its placement, and it is not read yet. */
+  /** The session's listed items need its placement, or what sminos says of one it dropped, and that is not read yet. */
   #unplaced(feed: Feed, id: string): boolean {
     const items = feed.items!.get(id);
-    return items !== undefined && holdsOrdinary(this.#sent(feed, items)) && !feed.placed.has(id);
+    return items !== undefined && ((holdsOrdinary(this.#sent(feed, items)) && !feed.placed.has(id)) || this.#asksOf(feed, id, items));
+  }
+
+  /** RW10 X8: the engine session sminos has dropped that an item of the group `id` turns on, if it does. */
+  #earlierOf(feed: Feed, id: string, item: unknown): string | null {
+    const seen = feed.placed.get(id);
+    return feed.ranks === null || seen === undefined || sheetSessionOf(item) !== null ? null : this.#earlier.of(feed.ranks, seen, cameOf(item, launchOf(item)));
+  }
+
+  /** RW10 X8: whether an item of the group `id` is of an engine session sminos has dropped and must first say whose it was: asked then. */
+  #asksOf(feed: Feed, id: string, items: Items): boolean {
+    const { ranks } = feed;
+    if (ranks === null) return false;
+    const wanted = new Set(items.map((item) => this.#earlierOf(feed, id, item)).filter((session) => session !== null && this.#earlier.lacks(ranks, session)) as string[]);
+    for (const session of wanted) {
+      const waiting = feed.asking.get(session);
+      if (waiting !== undefined) waiting.add(id);
+      else {
+        feed.asking.set(session, new Set([id]));
+        void this.#earlier.ask(session).then(() => {
+          const groups = feed.asking.get(session)!;
+          feed.asking.delete(session);
+          if (this.#feeds.get(feed.sub) !== feed) return;
+          for (const group of groups) {
+            feed.told.add(group);
+            this.#settle(feed, group);
+          }
+        });
+      }
+    }
+    return wanted.size > 0;
   }
 
   /** A list as the member may be sent it: without its marks, unless the ranks in hand say they own the machine (MAWS #994). */

@@ -136,7 +136,8 @@ import { judgedOnce } from './judged-once';
 import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
-import { goesUnasked, holdsSession, whose, type Came, type Whose } from './whose-session';
+import { describedBy, Earlier, recordStep, withoutEarlier, type EndedReads } from './earlier';
+import { cameOf, goesUnasked, holdsEarlier, holdsSession, whose, type Came, type Whose } from './whose-session';
 
 /**
  * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
@@ -163,7 +164,9 @@ export type CallsContext = {
   /** U9: what a lane B session's spine record says of its listing (rl10/members.ts' `recordSays`); absent in a suite. */
   recordSays?(listingId: string): RecordSays | null;
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
-  ranks(member: string): Promise<SessionRanks>;
+  ranks(member: string, earlier?: boolean): Promise<SessionRanks>;
+  /** RW10 X8 (earlier.ts): sminos's statements of the sessions it dropped; absent, it makes none. */
+  ended?: EndedReads;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;
   /** P5 O7 M5c: the leases each channel holds (leases.ts), and the `artifact` rule's placements (`delivery.receipts`' cut). */
@@ -311,6 +314,8 @@ type Cut = {
   hits(found: unknown[]): unknown[];
   /** Whose `came` is, of the record under the app session `id`, where the caller holds the grade on that. */
   whose(id: string, came: Came): Whose | null;
+  /** A record, without what it says of an earlier conversation that isn't the caller's (earlier.ts). */
+  record(record: Fields): Fields;
 };
 type EachSession = {
   grade?: SessionRank;
@@ -347,7 +352,7 @@ const EACH_SESSION: Record<string, EachSession> = {
   'session.list': {
     grade: 'manage',
     sessions: (output) => archivedOf(output).map((record) => record.appId),
-    keep: (output, kept) => (isObject(output) ? { ...output, sessions: archivedOf(output).filter((record) => kept(record.appId)) } : output),
+    keep: (output, kept, _owns, _input, { record: read }) => (isObject(output) ? { ...output, sessions: archivedOf(output).filter((record) => kept(record.appId)).map(read) } : output),
   },
   'attention.list': {
     sessions: (output) => (Array.isArray(output) ? output.map(sessionOf).filter((id) => id !== null) : []),
@@ -526,7 +531,8 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
-    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
+    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, channel.member, m, decision.target.session);
+    else if (m.name === 'session.get' || m.name === 'session.terminalRecord') run = this.#forward(dispatch, 'machine', m).then((result) => this.#recordOf(channel.member, result));
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
     else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
@@ -804,9 +810,16 @@ export class Calls {
   }
 
   /** 2026-12-23: a terminal session's record, while it is still that session's: one that moved on after the decision is not answered. */
-  async #terminalRecord(dispatch: EndpointServices['dispatch'], m: CallMessage, session: string): Promise<Result> {
+  async #terminalRecord(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, session: string): Promise<Result | Step> {
     const result = await this.#forward(dispatch, 'machine', m);
-    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : result;
+    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : this.#recordOf(member, result);
+  }
+
+  /** RW10 X8: a session's record as `member` may read it, which can still speak of the conversation before (earlier.ts). */
+  async #recordOf(member: string, result: Result): Promise<Result | Step> {
+    if (!result.ok || !isObject(result.output)) return result;
+    const step = await recordStep(result.output, member, this.ctx);
+    return () => ({ ok: true, output: step() });
   }
 
   /** A read its executor answers raw: the engine host's, or the machine's services', a failure with its message (M8). */
@@ -926,8 +939,9 @@ export class Calls {
     const terminals = isObject(asked) && asked.terminal === true;
     if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
+    const earlier = new Earlier(this.ctx.ended);
     try {
-      ranks = await this.ctx.ranks(member);
+      ranks = await this.ctx.ranks(member, m.name !== 'library.list');
       if (filter.ask !== undefined) input = filter.ask(input);
       if (filter.narrow !== undefined && isObject(input)) {
         const read = await this.#listed(dispatch);
@@ -936,7 +950,9 @@ export class Calls {
         if (terminals) {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
-          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          await earlier.gather(ranks, [...read.values()].flatMap(({ placement, texts }) => texts.map((session) => earlier.of(ranks, [placement], { session }))));
+          const known = earlier.over(ranks, member);
+          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(known, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
@@ -962,6 +978,10 @@ export class Calls {
       this.ctx.log(`endpoint: a \`${m.name}\` answer could not be cut: ${(error as Error).message}`);
       return done({ ok: false, code: 'unavailable' });
     }
+    // RW10 X8 (earlier.ts): whose the engine sessions were that sminos has dropped and something here is still of
+    const fromOf = (thing: Fields): string | null => (m.name === 'session.list' ? describedBy(thing) : earlier.of(ranks, [placed.get(sessionOf(thing) ?? '') ?? null], m.name === 'attention.list' ? cameOf(thing, undefined) : { session: isText(thing.sessionId, 512) ? thing.sessionId : null }));
+    const things = m.name === 'session.list' ? archivedOf(output) : m.name === 'attention.list' && Array.isArray(placing) ? placing : m.name === 'session.search' && isObject(output) && Array.isArray(output.hits) ? output.hits : [];
+    await earlier.gather(ranks, things.filter(isObject).map(fromOf));
     // the question sheet's C6.1 (§P7): `attention.list`'s sheet items by the sheet's standing check, prepared over these
     // ranks whatever the answer holds (N4)
     const sheetStep = m.name === 'attention.list' ? await prepareOver(ranks, member, { dispatch, bindings: this.ctx.sheetBindings, records: this.ctx.records }, (line) => this.ctx.log(line)) : null;
@@ -969,6 +989,7 @@ export class Calls {
     return () => {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
+      const known = earlier.over(ranks, member);
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
       // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
@@ -977,19 +998,20 @@ export class Calls {
         for (const hit of found) {
           const id = sessionOf(hit);
           if (id === null || !isObject(hit)) continue;
-          const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
+          const from = isText(hit.sessionId, 512) ? hit.sessionId : null;
+          const session: Whose | null = terminals ? whose(known, seen(id), { session: from }, grade) : kept(id) && (known.ended === undefined || holdsEarlier(known, seen(id).at(-1)!, from, grade)) ? { lane: 'B', address: id } : null;
           if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
         }
         return [...named.values()];
       };
-      const keptItem = (item: unknown) => sessionOf(item) !== null && goesUnasked(ranks, seen(sessionOf(item)!), item, admits === VIEWED);
+      const keptItem = (item: unknown) => sessionOf(item) !== null && goesUnasked(known, seen(sessionOf(item)!), item, admits === VIEWED);
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
       // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(ranks, seen(id), came, grade) }) };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(known, seen(id), came, grade), record: (record) => withoutEarlier(record, known) }) };
     };
   }
 
