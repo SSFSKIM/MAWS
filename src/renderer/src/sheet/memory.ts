@@ -164,15 +164,12 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
   const sameHeaders = sameMap(memory.headers, headers);
   if (sameDrafts && sameSeen && sameMarked && sameHeaders && !actsChanged) return memory;
   return {
+    ...memory,
     drafts: sameDrafts ? memory.drafts : drafts,
     seen: sameSeen ? memory.seen : seen,
     marked: sameMarked ? memory.marked : marked,
     headers: sameHeaders ? memory.headers : headers,
     acts: actsChanged ? acts : memory.acts,
-    sending: memory.sending,
-    ...(memory.folded === undefined ? {} : { folded: memory.folded }),
-    ...(memory.parked === undefined ? {} : { parked: memory.parked }),
-    ...(memory.over === undefined ? {} : { over: memory.over }),
   };
 }
 

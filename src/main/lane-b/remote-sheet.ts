@@ -349,8 +349,11 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     const bytes = Buffer.from(data, 'base64');
     if (!bytes.length || bytes.length > SHEET_PICTURE_BYTES || bytes.toString('base64') !== data) return failure('invalid_input', 'This picture can’t be sent.');
     const outcome = await sendParts(link, SHEET_PICTURES_CAPABILITY, bytes, now, (part) =>
-      link.act({ action: 'sheet.uploadPart', args: { session, mediaType, part }, executor: 'machine', requires: SHEET_PICTURES_CAPABILITY, atOnce: true, sendBy: now() + deps.timing.sendPendingMs }));
+      link.act({ action: 'sheet.uploadPart', args: { session, mediaType, part }, executor: 'machine', requires: SHEET_PICTURES_CAPABILITY, atOnce: true, sendBy: now() + deps.timing.sendPendingMs }), 'stage');
     if (outcome.interrupted || (outcome.state === 'refused' && outcome.reason === 'interrupted')) return failure('host_unavailable', `The link to ${link.name} dropped. Send again.`);
+    if (outcome.state === 'refused' && FINAL_REFUSALS.has(outcome.reason)) {
+      return { ok: true, value: { ok: false, why: refusalReason('sheet.uploadPart', link.name, outcome.reason) } };
+    }
     return outcomeAsResult('sheet.upload', link.name, outcome);
   }
 

@@ -258,7 +258,8 @@ describe('the sheet once its Mac is back', () => {
 
   it('a Send pressed on the copy after a cut brings the live paste with it', async () => {
     const path = await pasted();
-    await main([asked('q1')], [{ session: S, row: ROW }]);
+    await changed({ records: [{ machine: OTHER_MACHINE, kind: 'question', put: [questionRead(S, { open: ['q1', 'q2'] })], drop: [] }] });
+    await main([asked('q1'), asked('q2')], [{ session: S, row: ROW }]);
     expect(card('q1')!.querySelector('[data-sheet-upload] img')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
     await settle();
@@ -268,6 +269,32 @@ describe('the sheet once its Mac is back', () => {
     await act(() => fake.reply('org.store.upload', { ok: true, sha256: hash }));
     expect(fake.invoked('org.store.press')).toMatchObject([{ bytes: [hash], lines: [{ images: [path] }] }]);
     expect(fake.invoked('sheet.put')).toEqual([]);
+  });
+
+  it('a final refusal releases the draft for editing and removal', async () => {
+    await pasted();
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    await act(() => fake.reply('sheet.upload', { ok: false, why: 'You may only read.' }));
+    expect(memoryOf().sending).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: SHEET_WORDS.removeImage(1) }));
+    expect(memoryOf().pictures?.size).toBe(0);
+  });
+
+  it('edits a queued answer using its picture on the live machine after a reload without a hub copy', async () => {
+    await linked('q1');
+    await held([]);
+    await main([asked('q1')], [], false);
+    mountTool();
+    const picture = `uploads/store-${'e'.repeat(64)}.png`;
+    const shown = view('q1');
+    shown.items = [{ part: 'open', question: { ...askedQuestion('q1'), queued: { key: 'asked-0001', kind: 'answer', picks: ['Yes'], text: '', images: [picture], revision: 1, by: 'maws' } } }];
+    await act(() => fake.reply('sheet.view', shown));
+    fireEvent.click(screen.getByRole('button', { name: SHEET_WORDS.edit }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    expect(fake.invoked('sheet.put')).toMatchObject([{ session: S, lines: [{ kind: 'retract' }, { kind: 'answer', images: [picture] }] }]);
+    expect(fake.invoked('org.store.press')).toEqual([]);
   });
 
   it('sends an answer with a picture pasted while the Mac was offline through the hub, which alone has it', async () => {

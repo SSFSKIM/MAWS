@@ -126,13 +126,14 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const linked = useMemo(() => {
     if (machine === null || !hub) return host;
     const send: SheetHost['send'] = async (of, lines) => {
-      if (needsHub(lines, pictures)) return sendThroughHub(hub, of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine);
+      const queued = new Set(model?.open.flatMap(q => q.queued?.images ?? []));
+      if (needsHub(lines, pictures, queued)) return sendThroughHub(hub, of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine);
       for (const path of namedPictures(lines)) {
         const picture = pictures?.get(path);
         if (!picture) continue;
         const saved = await ipc.invoke('sheet.upload', { session: of, ...picture }, { machine });
         if (!saved.ok) return { ok: false, why: 'failed', message: saved.error.message };
-        if (!saved.value.ok) return { ok: false, why: 'refused', message: saved.value.why };
+        if (!saved.value.ok) return { ok: false, why: memory.sending?.unsure ? 'failed' : 'refused', message: saved.value.why };
         if (saved.value.path !== path) return { ok: false, why: 'refused', message: 'The picture could not be confirmed.' };
       }
       const noted = session === null ? null : noteTried(session, lines);
@@ -140,7 +141,7 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
     };
     return { ...host, send, elsewhereName: where ?? machine, body: withPreviews(host, pictures),
       ...(unavailableUpload && { saveImage: async () => ({ ok: false as const, why: unavailableUpload }) }) };
-  }, [host, hub, machine, pictures, session, where, unavailableUpload]);
+  }, [host, hub, machine, model, memory.sending?.unsure, pictures, session, where, unavailableUpload]);
   if (session === null) return { shown: 'none' };
   if (stored !== null && hub !== null) return { shown: 'sheet', session, host: hub, mount: { ...stored, host: hub, memory, onMemory } };
   if (unreadable) return { shown: 'unreadable' };

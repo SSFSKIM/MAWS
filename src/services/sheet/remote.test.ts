@@ -393,6 +393,9 @@ describe('a page of the phone’s cut', () => {
     for (const address of [X, Y]) {
       expect(t.service.resolve(address), address).toEqual({ storage: X, keeper: Y, keeperGen: 1, role: address === Y ? 'keeper' : 'predecessor' });
       expect(await t.service.current(address), address).toEqual({ keeper: Y, keeperGen: 1 });
+      const picture = { session: address, judged: { keeper: Y, keeperGen: 1 }, mediaType: 'image/png',
+        part: { id: 'example-picture-10', offset: 0, bytes: 8, data: 'iVBORw0KGgo=', sha256: '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6' } };
+      expect(await wire(t.service).remote('sheet.uploadPart', picture, { clientClass: 'native-mac' })).toMatchObject({ ok: false });
       expect(await cardsPage(t.service, address, 0), address).toMatchObject({ unreadable: true, keeper: Y, keeperGen: 1, page: { session: address, exists: false, items: [], pages: 1 } });
       expect(await viewPage(t.service, address, 0), address).toMatchObject({ exists: false, items: [], keeper: Y, keeperGen: 1 });
     }

@@ -884,6 +884,7 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (!context.remote || op?.clientClass !== 'native-mac' || !judged) return { ok: false, why: 'This device cannot add an image to a sheet.' };
     const current = await service.current(session);
     const record = service.resolve(session);
+    if (record && service.summary(record.storage)?.unreadable) return { ok: false, why: UNREADABLE_PUT };
     if (!current || !record || current.keeper !== judged.keeper || current.keeperGen !== judged.keeperGen) return { ok: false, why: 'The sheet moved. Check the question and send again.' };
     try {
       const bytes = pictures.accept(op, { session, storage: record.storage, judged, mediaType }, part);
