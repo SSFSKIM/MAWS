@@ -41,11 +41,16 @@ export interface IntentLinesProps {
   // words (`take`, null: another took them) once it is free to send them, and does nothing while it isn't. Only plain
   // words can go that way. Null: it can't be sent from here at all.
   resend?: ((take: () => Promise<string | null>) => void) | null;
+  repliesOnly?: true; // a hover card has room for its own replies; it says “Sent” as soon as one lands
   boxless?: true; // nothing here takes words back: what did not go can be let go instead of edited
 }
 
-export function IntentLines({ appSessionId, client = ipc, give, resend, boxless }: IntentLinesProps) {
-  const lines = useLines(appSessionId);
+export function IntentLines({ appSessionId, client = ipc, give, resend, boxless, repliesOnly }: IntentLinesProps) {
+  const all = useLines(appSessionId);
+  const lines = !repliesOnly ? all : all.filter((line) => {
+    const words = wordsIn(line);
+    return line.stands !== 'landed' && words?.from === 'content' && words.options.origin === 'reply';
+  });
   if (lines.length === 0) return null;
   return (
     <section aria-label="Messages being sent" className="flex flex-col overflow-hidden rounded-lg border border-border bg-bg-raised text-ui">
