@@ -175,13 +175,13 @@ export default {
       response = failure(error);
     }
     if (request.body && !request.bodyUsed) await drain(request.body);
-    // A WebSocket's upgrade is passed on untouched (its socket rides on the answer). Every other answer names the build;
+    // A WebSocket's upgrade is passed on untouched (its socket rides on the answer). Outside the public enrollment probe every other answer names the build;
     // every answer of a member's store route, a refusal or a failure among them, is kept by no cache; and every answer of
     // a store file's route carries a file's safe headers.
     if (response.status === 101) return response;
     const named = new Response(response.body, response);
-    named.headers.set('X-Desk-Build', BUILD);
     const { pathname } = new URL(request.url);
+    if (pathname !== REDEEM_PATH || request.method !== 'GET') named.headers.set('X-Desk-Build', BUILD);
     if (isStoreMember(env, pathname)) named.headers.set('Cache-Control', 'private, no-store');
     if (isStoreFile(pathname)) setFileHeaders(named.headers);
     return named;
@@ -198,6 +198,10 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   if (url.pathname === REDEEM_PATH) {
+    if (request.method === 'GET') {
+      const features = await orOlder<string[]>(async () => await registry.enrollmentFeatures(), 'enrollmentFeatures', async () => []);
+      return Response.json({ features }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     return request.method === 'POST' ? answer(await registry.redeem(await body(request))) : json(405, { error: 'method-not-allowed' });
   }
   let principal: Principal | null;

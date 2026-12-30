@@ -288,13 +288,15 @@ describe('an attempt', () => {
     });
   });
 
-  it('is never ended by silence, however old; past its time a refused credential ends it', async () => {
+  it('past its time a refusal ends it only once a hub that knows attempts answers', async () => {
     const s = await scene('none');
     const state = EndpointState.open(s.dir);
     let now = Date.now();
     let answer: () => Promise<Response> = () => Promise.reject(new Error('unreachable'));
+    let probe: (() => Promise<Response>) | undefined;
+    const fetch: typeof globalThis.fetch = (url) => String(url).endsWith('/machine/enroll') && probe ? probe() : answer();
     const org = new EndpointOrg(state, { log: () => {} });
-    const attempt = new HeldAttempt({ state, org, deps: { fetch: () => answer(), sleep: async () => {}, now: () => now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+    const attempt = new HeldAttempt({ state, org, deps: { fetch, sleep: async () => {}, now: () => now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
     await attempt.restore();
     now += 40 * 86_400_000;
     expect(await attempt.look()).toBe('unknown');
@@ -304,6 +306,15 @@ describe('an attempt', () => {
     answer = async () => Response.json({ error: 'not-enrolled' }, { status: 403 });
     expect(await attempt.look()).toBe('unknown'); // in its time: a hub rolled back refuses it too
     now += 26 * 3_600_000;
+    expect(await attempt.look()).toBe('unknown'); // the older hub still serves, and can have taken the signed approval
+    for (const status of [404, 405, 302, 200]) {
+      probe = async () => new Response('sign in', { status });
+      expect(await attempt.giveUp()).toBe('unknown');
+      expect(keysOnDisk(s.dir)).toEqual([s.newId]);
+    }
+    answer = async () => Response.json({ error: 'not-found' }, { status: 404 });
+    expect(await attempt.giveUp()).toBe('unknown');
+    probe = async () => Response.json({ features: ['attempts'] });
     expect(await attempt.look()).toBe('ended');
     expect(fs.existsSync(join(s.dir, 'attempt.json'))).toBe(false);
     attempt.stop();

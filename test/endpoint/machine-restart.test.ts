@@ -1,7 +1,7 @@
 // What a press on another machine's page would stop, and the press (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md),
 // over the real gate and channel: who is answered, what is cut for them without a trace, the word that binds a press to
 // what was shown, and what refuses one.
-import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
+import { keyId, signRecord, SIGNING_DOMAINS, type Action, type ByteDuplex, type Grant } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { LedgerNames } from '../../src/endpoint/ledger-names';
 import type { Renewed } from '../../src/shared/host/host-supervisor';
@@ -9,6 +9,7 @@ import type { RestartArgs, RestartPart, Stops, StopsInput } from '../../src/shar
 import { StopsSchema } from '../../src/shared/machine/restart';
 import type { MachineParts, PartsNow } from '../../src/mawsd/machine-parts';
 import type { HeldTerminal, MachineRenew, PartStands } from '../../src/mawsd/machine-renew';
+import { dialDirect } from './carriers';
 import { fakeServices } from './fake-services';
 import { iso } from './org-fixtures';
 import { act, done, laneAMember, makeOrg, openRemote, ORG, sleep, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
@@ -152,6 +153,35 @@ describe('who is answered', () => {
     renew.listed = () => grant(f, org.B, ['shell']);
     const b = await openRemote(f, org.b1, org.B);
     expect(await call(b, 'machine.stops', { of: 'terminals' })).toMatchObject({ ok: false, error: { code: 'grade' } });
+  });
+
+  it.each(['private', 'right'] as const)('an answer waiting for its turn on the channel loses its standing: %s', async (change) => {
+    const { f, renew } = await machine();
+    await sessions(f, { project: SEEN });
+    await grant(f, org.B, ['machine-admin', 'shell']);
+    renew.held = Array.from({ length: 1000 }, (_, i) => shell(String(i), { appSessionId: 'project', cwd: '/private/' + 'x'.repeat(200) }));
+    const pending: (() => void)[] = [];
+    let hold = false;
+    const dial = async (): Promise<ByteDuplex> => {
+      const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+      return {
+        send: (bytes) => io.send(bytes), close: (reason) => io.close(reason), onClose: (gone) => io.onClose?.(gone),
+        onBytes: (read) => io.onBytes((bytes) => (hold ? pending.push(() => read(bytes)) : read(bytes))),
+      };
+    };
+    const b = await openRemote(f, org.b1, org.B, { capabilities: ['rl2.paced'], dial });
+    hold = true;
+    const first = call(b, 'machine.stops', { of: 'update' });
+    await until(() => pending.length >= 2 && renew.asked.includes('list'), 'the first answer fills the window');
+    const next = call(b, 'machine.stops', { of: 'update' });
+    await until(() => renew.asked.filter((ask) => ask === 'list').length === 2, 'the second list');
+    await sleep(50); // handed to the channel, behind the first
+    if (change === 'right') await grant(f, org.B, ['shell']);
+    else f.records.set({ lane: 'B', session: 'eng-project', owners: [org.A], access: 'private' }, 'project');
+    hold = false;
+    for (const read of pending) read();
+    expect((await first).ok).toBe(true);
+    expect((await next).ok).toBe(false);
   });
 
   it('where nothing may be changed the reason is every other act’s', async () => {
