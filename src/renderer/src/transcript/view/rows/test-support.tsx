@@ -3,14 +3,18 @@
 import type { SessionEvent } from '@shared/graph/events';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { vi } from 'vitest';
+import { beforeAll, vi } from 'vitest';
 import { at } from '../../../../../../test/support/machine';
 import { useTranscriptStore } from '../../../stores/transcript';
 import type { SheetSessionKnown } from '../../../stores/sheet';
 import type { Row, RowId } from '../../model/rows';
+import { chunksSettled } from '../../lazy';
 import type { TranscriptSource } from '../../source/types';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type AnswerActionsSource, type EditAboveSource, type RewindInterface, type TranscriptActions } from '../context';
 import { RowView } from './Row';
+
+// `Row` is in the cycle lazy.tsx tells of: an import of it can answer while it is still evaluating
+beforeAll(() => chunksSettled);
 
 let keys = 0;
 
