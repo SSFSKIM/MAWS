@@ -432,6 +432,7 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
     });
 
     await test.step('a sign-in whose page is agreed to while the link is cut ends there', async () => {
+      await part(page, 'connectors').getByRole('button', { name: '2 the same' }).click({ timeout: 60_000 }); // it was added as it is here
       await signIn('linear', 1);
       await picture(page, 'connector-sign-in');
       scene.aHub.cut();
