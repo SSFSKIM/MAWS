@@ -23,14 +23,14 @@ const row = {
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'rw12-offline-'));
-  for (const folder of ['mawsd/endpoint', 'org', 'intents']) mkdirSync(join(dir, folder), { recursive: true });
+  for (const folder of ['mawsd/endpoint', 'org', 'intents', 'home/.claude']) mkdirSync(join(dir, folder), { recursive: true });
   write('machine.json', { version: 1, ref: local, mintedAt: op.opCreated });
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function check(status, ...args) {
   const files = before();
-  const run = spawnSync('bash', [join(import.meta.dirname, 'rw-rollback.sh'), dir, ...args], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(import.meta.dirname, 'rw-rollback.sh'), dir, ...args], { encoding: 'utf8', env: { ...process.env, HOME: join(dir, 'home'), CLAUDE_CONFIG_DIR: '' } });
   assert.equal(run.status, status, run.stderr);
   assert.equal(run.stderr, '');
   assert.deepEqual(before(), files);
@@ -178,6 +178,45 @@ test('a setup that ended is history, a restart or setup without an end needs the
   write('machine-presses.json', { version: 1, presses: [{ ...common, press: 'restart-chats', mark: null, taken: true }] });
   assert.deepEqual(check(2), { setup: 1, restart: 1 });
   check(0, '--accept-offline', far);
+});
+
+test('every kind of setup change is read, and only one without an end waits', () => {
+  const list = { ref: far, at: op.opCreated, under: secret, op };
+  const kinds = [
+    'plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove',
+    'connector-add', 'connector-put', 'connector-set', 'connector-remove', 'connector-signin', 'skill-put', 'skill-remove', 'text-put', 'text-remove',
+    'setting-put', 'setting-remove', 'entry-add', 'entry-remove', 'run-put', 'run-remove', 'variable-put', 'variable-remove', 'maws-set', 'chat-put', 'chat-remove',
+  ];
+  const done = kinds.map((kind) => ({ do: kind, id: secret, end: { is: 'done' } }));
+  const ended = [
+    { do: 'plugin-add', id: secret, asks: true, end: { is: 'done', unset: true } },
+    { do: 'skill-put', id: secret, without: [secret], end: { is: 'done', kept: 'trash' } },
+    { do: 'text-put', id: secret, here: true, end: null },
+    { do: 'run-put', id: secret, end: { is: 'changed', part: true, kept: 'folder' } },
+  ];
+  const lists = [{ ...list, over: op.opCreated, things: [...done, ...ended] }, { ...list, over: op.opCreated, refused: 'unavailable', things: done.map((thing) => ({ ...thing, end: null })) }];
+  write('machine-setups.json', { version: 1, lists });
+  check(0);
+  for (const kind of kinds) {
+    write('machine-setups.json', { version: 1, lists: [...lists, { ...list, over: null, things: [{ do: kind, id: secret, end: null }] }] });
+    assert.deepEqual(check(2), { setup: 1 }, kind);
+  }
+  write('machine-setups.json', { version: 1, lists: [{ ...list, over: null, things: [{ do: secret, id: secret, end: null }] }] });
+  check(3);
+});
+
+test('an interrupted change of this machine’s setup and files left on their way block, whatever is waived', () => {
+  mkdirSync(join(dir, 'home/.claude/skills/.maws-' + row.id), { recursive: true });
+  write('home/.claude/settings.json', { env: { KEY: secret } });
+  check(0); // a folder of ours without its record was never moved into
+  write('home/.claude/.maws-swap-' + row.id + '.json', { place: secret });
+  assert.deepEqual(check(1, '--accept-offline', far), { interruptedSetup: 1 });
+  rmSync(join(dir, 'home/.claude'), { recursive: true });
+  check(0);
+  mkdirSync(join(dir, 'mawsd/endpoint/customize-files'));
+  check(0);
+  writeFileSync(join(dir, 'mawsd/endpoint/customize-files/part'), secret);
+  assert.deepEqual(check(1, '--accept-offline', far), { setupFiles: 1 });
 });
 
 test('a missing or malformed required signing store and a torn enrollment are never accepted', () => {
