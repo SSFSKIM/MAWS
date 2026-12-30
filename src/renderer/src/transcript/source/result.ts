@@ -2,11 +2,16 @@
 import type { MawsBridge } from '@shared/ipc/schema';
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import { RESULT_BYTES, type ResultAnswer, type ResultRead, type ResultRef } from '@shared/ipc/schema/history';
+import { doingOf } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
-import { silentWordsNow } from '../../app/machine-mark';
 import { useMachines } from '../../stores/machines';
 
-const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+/** Why no answer came, from the machine's state alone: main's own suites run this file, which have no window to ask. */
+const silent = (machine: MachineRef, name: string): string => {
+  const entry = useMachines.getState().machines.get(machine);
+  return `${(entry === undefined ? null : doingOf(entry, Date.now()))?.words ?? `${name} doesn’t answer`}.`;
+};
+
 export class ResultError extends Error {
   constructor(message: string, readonly retry = false) {
     super(message);
@@ -21,7 +26,7 @@ export async function readResult(client: Pick<MawsBridge, 'invoke'>, machine: Ma
     if (!answer.ok) {
       const refusal = (answer.error.issues as { refusal?: string } | null)?.refusal;
       if (refusal === 'not-offered' || answer.error.code === 'unknown_command') throw new ResultError(`Update MAWS on ${name} to read this result.`);
-      if (answer.error.code === 'host_unavailable' || answer.error.code === 'timeout') throw new ResultError(`${capital(silentWordsNow(machine, name))}.`, true);
+      if (answer.error.code === 'host_unavailable' || answer.error.code === 'timeout') throw new ResultError(silent(machine, name), true);
       throw new ResultError('This result isn’t available.');
     }
     const page = answer.value;
