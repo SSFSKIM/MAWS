@@ -1289,6 +1289,42 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect(of(l.a, 'session.capabilitiesChanged', 'app-1')).toEqual([{ appSessionId: 'app-1', capabilities: { browser: { available: true } } }]);
   });
 
+  it('a lost answer asks about the Space once made and the chat override once changed, without a second write', async () => {
+    const l = await lab();
+    const appSessionId = 'app-1';
+    const { launchId, engineSessionId } = l.host.add(appSessionId);
+    l.place(appSessionId);
+    Object.assign(l.f.records, { linked: () => true, knows: (id: string) => id === engineSessionId });
+    await opened(l.a, appSessionId, launchId);
+    const space = { id: '10000000-0000-4000-8000-000000000000', name: 'Atlas', createdAt: 0 };
+    l.host.handlers.set('spaces.create', () => ({ space }));
+    l.a.carriers.at(-1)!.tap.mute = true;
+    const made = l.a.cmd('spaces.create', { name: 'Atlas' });
+    await until(() => l.host.artifactRuns.length === 1, 'the Space made');
+    l.a.carriers.at(-1)!.carrier.close('dropped');
+    expect(await made).toEqual({ space });
+    expect(l.host.artifactRuns).toHaveLength(1);
+    expect(l.a.confirmed).toHaveLength(1);
+
+    const mod = { id: 'maws.to-human', name: 'To-human', description: 'Send messages', version: 1, enabled: true, source: 'off', perSession: 'inherit' };
+    l.f.spine.handle('mods.list', () => [mod]);
+    l.f.spine.handle('mods.setSessionOverride', () => { mod.perSession = 'off'; });
+    await opened(l.a, appSessionId, launchId);
+    expect(await l.a.cmd('mods.list', { appSessionId })).toEqual([mod]);
+    l.a.carriers.at(-1)!.tap.mute = true;
+    const changed = l.a.cmd('mods.setSessionOverride', { appSessionId, id: mod.id, value: 'off' }, { shown: { launch: launchId, conversation: engineSessionId } });
+    await until(() => mod.perSession === 'off', 'the chat changed');
+    l.a.carriers.at(-1)!.carrier.close('dropped');
+    expect(await changed).toBeUndefined();
+    expect(l.f.spine.claimed.filter(c => c.name === 'mods.setSessionOverride')).toHaveLength(1);
+    expect(l.a.confirmed).toHaveLength(1);
+    endpointWithout('rl2.spaces', 'rl2.chat-mod');
+    const older = await l.device('mac3');
+    for (const [name, input] of [['spaces.create', { name: 'Atlas' }], ['mods.list', { appSessionId }]] as const)
+      expect(await older.route(name, input)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(older.confirmed).toHaveLength(0);
+  });
+
   it('reads only the session’s fold summaries at view, not the rest of the owner channel', async () => {
     const l = await lab();
     l.host.add('app-1');

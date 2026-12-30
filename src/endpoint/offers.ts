@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { SPACE_WRITES } from '@shared/ipc/names/spaces';
 import { CustomizeArgsSchema, CustomizingInputSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZING_CALL } from '@shared/customized/act';
 import { LookInputSchema, MACHINE_CUSTOMIZED_CALL } from '@shared/customized/contract';
 import { MACHINE_RESTART_ACT, MACHINE_STOPS_CALL, RestartArgsSchema, StopsInputSchema } from '@shared/machine/restart';
@@ -317,6 +318,8 @@ export const OFFERS: Offers = {
     'session.drafts.get': laneBMachine('call'),
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
+    'mods.list': { ...laneBMachine('call'), accepts: (input) => typeof (input as { appSessionId?: unknown })?.appSessionId === 'string' },
+    'mods.setSessionOverride': laneBMachine('act'),
     'ownerChannel.folds': { ...laneBMachine('call'), accepts: (input) => isFields(input, ['appSessionId', 'known']) },
     'session.history.list': laneBMachine('call'),
     'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
@@ -525,9 +528,11 @@ export const OFFERS: Offers = {
     // delete, the machine's owners' alone (nobody else can be placed on a deleted artifact), behind `rl2.artifact-undelete`
     'artifacts.undelete': { ...artifact('act'), owners: true },
     // The library's listing, each row kept for a caller who views its artifact (calls.ts, the `each-session` shape over
-    // each row's own sessions; whole for a machine owner), and its Spaces (names and counts), at `list`.
+    // each row's own sessions; whole for a machine owner). Space counts cover every artifact, so they are private.
     'library.list': eachSession,
-    'library.spaces': { kind: 'call', executor: 'machine', target: 'machine', grade: 'list' },
+    'library.spaces': memberOwnersCall,
+    'spaces.instructions': { ...memberOwnersCall, executor: 'engine-host' },
+    ...Object.fromEntries(SPACE_WRITES.map(name => [name, { ...artifact('act'), owners: 'member', grade: 'machine-admin' } as const])),
     // O5's tools on a session (`view`); their changes ride the session's `checkout` feed (plane-feeds.ts).
     'session.capabilities': laneBMachine('call'),
     // RW10 G7: what became of the messages the session sent, its owner's alone (`manage`, which no share gives). A read, so

@@ -106,6 +106,7 @@ import { WAITED_LOOK_MS, WAITS_MS, WAITS_SKEW_MS, plainWaitedText, type WaitedWh
 import { standingOf, type StandingContext } from './standing';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
+import { isSpaceWrite } from '@shared/ipc/names/spaces';
 import { ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
@@ -634,6 +635,15 @@ export class Actions {
 
     // The services' ledger covers both the engine change and its record. As for an engine act,
     // the sealed context must be that of the session whose rank was checked.
+    if (action.action === 'mods.setSessionOverride') {
+      const { context } = action;
+      if (context?.lane !== 'B' || decision.target?.lane !== 'B') return refuse('malformed');
+      if (context.engineSessionId !== decision.target.session) return refuse('context');
+      const status = await dispatch('engine-host', 'session.status', { appSessionId: decision.target.appSessionId });
+      if (channel.closed) return;
+      if (!status.ok || !isObject(status.value) || status.value.launchId !== context.launchId || status.value.engineSessionId !== context.engineSessionId || ENDED.has(status.value.process)) return refuse('context');
+      if (decision.stands?.() === false) return this.#again(m, refuse);
+    }
     if (action.action === 'session.addDirectory') {
       if (action.context?.lane !== 'B' || decision.target?.lane !== 'B' || !decision.setup) return refuse('malformed');
       if (action.context.engineSessionId !== decision.target.session) return refuse('context');
@@ -793,13 +803,14 @@ export class Actions {
           fingerprint,
           target: artifactTarget(decision.artifact),
           name: action.action,
-          input: action.args,
+          input: decision.setup && isSpaceWrite(action.action) ? { ...action.args, linkedDir: decision.setup.directory } : action.args,
         });
         if (answer.ok) this.ctx.engineHostLedger?.(answer.value);
         else if (answer.error.code === ARTIFACT_OP.predates) this.ctx.log(`endpoint: the engine host predates \`${ARTIFACT_OP.name}\`: \`${action.action}\` refused unavailable until it is replaced`);
         const outcome = answer.ok ? answered(answer.value) : answer.error.code === ARTIFACT_OP.predates ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         const told = (await this.#sessionSafe(who.member, action.action, outcome, dispatch))(); // taken, sent or not
-        if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
+        const lost = isSpaceWrite(action.action) && decision.stands?.() === false;
+        if (!channel.closed) channel.send(doneMessage(channel, action.opId, lost ? { state: 'unknown', reason: 'owners-only' } : told));
       } finally {
         release();
       }

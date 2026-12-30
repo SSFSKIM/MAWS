@@ -387,6 +387,10 @@ function sentenceOf(action: string): string | null {
       return 'Change who can reach a session on';
     case 'machine.restart':
       return 'Restart a part of MAWS on';
+    case 'spaces.create': return 'Create a Space on';
+    case 'spaces.update': return 'Change a Space on';
+    case 'spaces.delete': return 'Delete a Space on';
+    case 'spaces.setInstructions': return 'Save Space instructions on';
     case 'machine.customize':
       return 'Change plugins on';
     case 'forward.open':

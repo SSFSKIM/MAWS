@@ -69,6 +69,78 @@ async function admitted(r: Remote, a: Action): Promise<{ state: string; result?:
 }
 const claimed = (f: Fixture, name: string) => f.spine.claimed.filter((c) => c.name === name);
 
+describe('Spaces and a chat’s To-human switch', () => {
+  it('keeps the library and its counts with member owners, and puts only checked folders in its ledger', async () => {
+    const { f, a, b, home } = await setup();
+    const spaceId = '01000000-0000-4000-8000-000000000001';
+    const space = { id: spaceId, name: 'Notes', createdAt: 1 };
+    f.spine.handle('library.spaces', () => ({ spaces: [{ ...space, count: 4 }] }));
+    f.host.reads.set('spaces.instructions', () => ({ instructions: [{ spaceId, text: 'Private', at: 1 }] }));
+    for (const [name, input] of [['library.spaces', null], ['spaces.instructions', {}]] as const) {
+      expect(code(await call(b, name, input))).toBe('owners-only');
+      expect(code(await call(a, name, input))).toBe('ok');
+    }
+    for (const [name, args] of [
+      ['spaces.create', { name: 'Notes', linkedDir: '~/work/moved' }],
+      ['spaces.update', { spaceId, linkedDir: null }], ['spaces.setInstructions', { spaceId, text: 'Use metres.' }], ['spaces.delete', { spaceId }],
+    ] as const) {
+      f.host.handlers.set(name, () => name === 'spaces.create' || name === 'spaces.update' ? { space } : undefined);
+      expect(await act(b, action(f, b, name, args))).toBe('owners-only');
+      expect(await act(a, action(f, a, name, args))).toBe('step-up');
+      const change = await stepped(f, a, name, args);
+      expect(await admitted(a, change)).toMatchObject({ state: 'done' });
+      expect(f.host.artifactRuns.at(-1)?.input).toEqual(name === 'spaces.create' ? { name: 'Notes', linkedDir: join(home, 'work/moved') } : args);
+    }
+    mkdirSync(join(home, 'Desktop'));
+    const outside = tempDir('escape-');
+    symlinkSync(outside, join(home, 'link'));
+    for (const [linkedDir, reason] of [[outside, 'outside-home'], ['~/link', 'symlink-escape'], ['~/Desktop', 'protected']] as const)
+      expect(await act(a, await stepped(f, a, 'spaces.update', { spaceId, linkedDir }))).toBe(reason);
+    expect(f.host.artifactRuns).toHaveLength(4);
+  });
+
+  it('withholds the library even from an administrator of an organization-owned machine', async () => {
+    const f = await startEndpoint(org, started, { owners: 'org' as never });
+    const a = await openRemote(f, org.a1, org.A);
+    expect(code(await call(a, 'library.spaces', null))).toBe('owners-only');
+    expect(code(await call(a, 'spaces.instructions', {}))).toBe('owners-only');
+    expect(await act(a, await stepped(f, a, 'spaces.create', { name: 'Notes' }))).toBe('owners-only');
+    expect(f.host.artifactRuns).toEqual([]);
+  });
+
+  it('only lets the manager see and change this chat, and refuses a different launch', async () => {
+    const { f, a, b } = await setup();
+    const app = 'app-mods';
+    const s = f.host.add(app);
+    f.spine.set(app, s.engineSessionId);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.B], access: 'private' }, app);
+    let linked = true;
+    Object.assign(f.records, { linked: () => linked, knows: (id: string) => id === s.engineSessionId });
+    const row = { id: 'maws.to-human', name: 'To-human', version: 1, description: 'Send messages', source: 'off', perSession: 'off', enabled: true };
+    f.spine.handle('mods.list', () => [{ ...row, summaries: true, mismatch: { resolved: 'private', observed: 'another' } }]);
+    f.spine.handle('mods.setSessionOverride', () => undefined);
+    const args = { appSessionId: app, id: 'maws.to-human', value: 'off' };
+    const change = (r: Remote, launchId = s.launchId) => r.device.action({
+      machine: f.ref, action: 'mods.setSessionOverride', session: app,
+      context: { lane: 'B', launchId, engineSessionId: s.engineSessionId! }, args,
+    });
+    expect(code(await call(a, 'mods.list', { appSessionId: app }))).toBe('grade');
+    expect(code(await call(b, 'mods.list', {}))).not.toBe('ok');
+    expect((await call(b, 'mods.list', { appSessionId: app })).output).toEqual([row]);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.B], shares: [{ member: org.A, grade: 'approve' }] }, app);
+    expect(code(await call(a, 'mods.list', { appSessionId: app }))).toBe('grade');
+    expect(await act(a, change(a))).toBe('grade');
+    expect(await act(b, change(b, 'not-that-launch'))).toBe('context');
+    expect(await act(b, action(f, b, 'mods.setSessionOverride', args))).toBe('malformed');
+    linked = false;
+    expect(await act(b, change(b))).toBe('unavailable');
+    linked = true;
+    expect(claimed(f, 'mods.setSessionOverride')).toHaveLength(0);
+    await admitted(b, change(b));
+    expect(claimed(f, 'mods.setSessionOverride').map(c => c.input)).toEqual([args]);
+  });
+});
+
 describe('the project acts over the network', () => {
   it('adding a session folder takes both ownerships and passes only the checked path', async () => {
     const { f, a, b, home } = await setup();

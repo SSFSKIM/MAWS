@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LibrarySpace } from '@shared/ipc/schema/library';
+import type { SpacePlace } from './space-place';
 import { toast } from '../stores/notices';
 
 export interface ArtifactRef {
@@ -16,10 +17,11 @@ export type LibraryDialog =
   | { kind: 'rename'; artifact: ArtifactRef }
   | { kind: 'delete'; artifact: ArtifactRef }
   | { kind: 'inUse'; artifact: ArtifactRef; artifactIds: string[] } // a design system the listed artifacts still use
-  | { kind: 'newSpace'; moveArtifact?: ArtifactRef } // "Move to Space › New Space…" moves the artifact into it
-  | { kind: 'renameSpace'; space: LibrarySpace }
-  | { kind: 'spaceInstructions'; space: LibrarySpace } // UX wave U10b (M9)
-  | { kind: 'deleteSpace'; space: LibrarySpace };
+  | { kind: 'newSpace'; place: SpacePlace; moveArtifact?: ArtifactRef } // "Move to Space › New Space…" moves the artifact into it
+  | { kind: 'linkSpace'; place: SpacePlace; space: LibrarySpace }
+  | { kind: 'renameSpace'; place: SpacePlace; space: LibrarySpace }
+  | { kind: 'spaceInstructions'; place: SpacePlace; space: LibrarySpace } // UX wave U10b (M9)
+  | { kind: 'deleteSpace'; place: SpacePlace; space: LibrarySpace };
 
 export const useLibraryDialog = create<{ open: LibraryDialog | null }>()(() => ({ open: null }));
 

@@ -78,6 +78,7 @@ import type { Action, SessionRef } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { sanitiseListId } from '@shared/engine/task-list';
 import type { LaunchedBy, SessionRecord } from '@shared/graph/session';
+import { isSpaceWrite } from '@shared/ipc/names/spaces';
 import { coversHome, machineHomes } from '@shared/machine/machine-home';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { isBindingUnread, isSheetSession } from '@shared/sheet/model';
@@ -425,7 +426,7 @@ export function artifactKey(name: string, input: unknown, held?: HeldNames): Art
     const id = field(field(input, 'filter'), 'appSessionId');
     return isId(id) ? { appSessionId: id } : null;
   }
-  if (name === 'artifacts.create') return { orphan: true };
+  if (name === 'artifacts.create' || isSpaceWrite(name)) return { orphan: true };
   const id = field(input, name === 'artifacts.copyAsset' ? 'to' : 'artifactId');
   if (isId(id)) return { artifactId: id };
   return name === 'artifacts.pruneVersions' && id === undefined ? { orphan: true } : null;

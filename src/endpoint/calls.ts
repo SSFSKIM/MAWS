@@ -111,7 +111,7 @@ import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
-import { ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_SPACES_CAPABILITY, ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
@@ -598,7 +598,8 @@ export class Calls {
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
     else if (m.name === MACHINE_CUSTOMIZING_CALL) run = this.ctx.customizing?.(channel.member, m.input as CustomizingInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
-    else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
+    else if (m.name === 'spaces.instructions' && !this.ctx.engineHostOffers(ENGINE_SPACES_CAPABILITY)) run = Promise.resolve({ ok: false, code: 'not-offered' });
+    else if (row?.owners === 'member' && m.name.startsWith('folder.')) run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
@@ -636,8 +637,14 @@ export class Calls {
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
       if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
-      if ((m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL) && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
+      if ((m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL || m.name === 'library.spaces' || m.name === 'spaces.instructions') && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
+      if (m.name === 'mods.list' && made.ok) {
+        // Only this chat's override and its default, never the machine's summaries or style names.
+        const rows = Array.isArray(made.output) ? made.output.filter(r => r.id === 'maws.to-human').map(({ id, name, description, version, enabled, source, perSession, pending }) =>
+          ({ id, name, description, version, enabled, source, perSession, pending })) : [];
+        return answer({ ok: true, output: rows }, sessionCurrent);
+      }
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
       answer(made);
     };

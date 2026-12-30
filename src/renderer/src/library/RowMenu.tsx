@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { onMachine, useSpacePlace } from './space-place';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { DANGER, FIELD, PRIMARY, SECONDARY } from '../sessions/ui';
 import { deleteArtifact, duplicateArtifact, moveArtifactToSpace, renameArtifact, setArtifactPinned, useOpenArtifact } from './actions';
@@ -36,10 +37,10 @@ const reportFailure = async (pending: Promise<{ ok: true } | { ok: false; error:
   if (!result.ok) toastFailure(result.error.message);
 };
 
-// P5 O7 M5a: a row of another machine's library moves between that machine's Spaces (the act goes there); a new Space
-// would be this Mac's, so it is not offered there.
+// A row can only move between Spaces of its own machine.
 function RowMenuItems({ M, row, machine }: { M: Menu; row: LibraryRow; machine: MachineRef }) {
   const openArtifact = useOpenArtifact();
+  const { place } = useSpacePlace(machine);
   const spaces = useLibrarySpaces(machine).value ?? [];
   const ref: ArtifactRef = { id: row.id, machine, title: row.title };
   return (
@@ -74,12 +75,12 @@ function RowMenuItems({ M, row, machine }: { M: Menu; row: LibraryRow; machine: 
                 {R.noSpace}
               </M.RadioItem>
             </M.RadioGroup>
-            {machine === ipc.localMachine && (
+            {place && (
               <>
                 <M.Separator className="my-1 h-px bg-border" />
-                <M.Item className={MENU_ITEM} onSelect={() => openLibraryDialog({ kind: 'newSpace', moveArtifact: ref })}>
+                <M.Item className={MENU_ITEM} onSelect={() => openLibraryDialog({ kind: 'newSpace', place, moveArtifact: ref })}>
                   <span className="w-3.5" />
-                  {R.newSpace}
+                  {place.name === null ? R.newSpace : onMachine('New Space', place) + '…'}
                 </M.Item>
               </>
             )}

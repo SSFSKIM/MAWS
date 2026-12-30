@@ -2,7 +2,7 @@
 // artifact is on"; the composer's MachineMenu pattern): the Artifacts tab lists one machine's library at a time, this Mac
 // by default, or an RL2 machine that is up, chosen by name. Its rows and Spaces are that machine's (`library.list` and
 // `library.spaces` asked of it), and its artifacts open there; what would act on this Mac's library (Make something new,
-// New Space, a Space's menu) is not offered for another machine's.
+// New Space, a Space's menu) is not offered for another machine's. Its own controls go to that machine.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -24,11 +24,11 @@ const HERE: LibraryRow[] = [libraryRow(1, { title: 'Notes on this Mac' })];
 const STUDIO: LibraryRow[] = [libraryRow(2, { title: 'Deck on the studio', kind: 'presentation', space: { id: artifactId(80), name: 'Studio work' } })];
 const SPACES: Record<string, LibrarySpace[]> = {
   [TEST_MACHINE]: [{ id: artifactId(81), name: 'Home', createdAt: 1, count: 0 }],
-  [OTHER_MACHINE]: [{ id: artifactId(80), name: 'Studio work', createdAt: 1, count: 1 }],
+  [OTHER_MACHINE]: [{ id: artifactId(80), name: 'Studio work', createdAt: 1, count: 1 }, { id: artifactId(85), name: 'Only on studio', createdAt: 2, count: 0 }],
 };
 
 let main: ReturnType<typeof installFakeMain>;
-const sentTo = (name: 'library.list' | 'library.spaces' | 'spaces.instructions') => main.calls.flatMap((call, i) => (call.name === name ? [machines[i]] : []));
+const sentTo = (name: string) => main.calls.flatMap((call, i) => (call.name === name ? [machines[i]] : []));
 let machines: (MachineRef | undefined)[];
 let studioDown = false;
 const offs: (() => void)[] = [];
@@ -39,10 +39,10 @@ beforeAll(() => {
 });
 afterAll(() => Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight));
 
-const roster = (...others: Pick<MachineState, 'ref' | 'name' | 'state' | 'carrier'>[]) =>
+const roster = (...others: Pick<MachineState, 'ref' | 'name' | 'state' | 'carrier' | 'mine' | 'capabilities' | 'rights'>[]) =>
   act(() => useMachines.getState().applyRoster([
     { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-01T00:00:00.000Z', generation: 0 },
-    ...others.map((machine) => ({ local: false, since: '2026-11-01T00:00:00.000Z', generation: 1, ...machine })),
+    ...others.map((machine) => ({ local: false, mine: true as const, since: '2026-11-01T00:00:00.000Z', generation: 1, ...machine })),
   ]));
 
 beforeEach(() => {
@@ -60,10 +60,12 @@ beforeEach(() => {
       const rows = machine === OTHER_MACHINE ? STUDIO : HERE;
       return ok({ rows, counts: countsOf(rows) });
     }
+    if (name === 'machine.folders.list') return ok({ entries: _input?.path ? [] : [{ name: 'Field notes', path: '/home/studio/Field notes', protected: false }], cursor: null });
+    if (name === 'spaces.create') return ok({ space: { id: artifactId(86), name: 'Trips', linkedDir: '/home/studio/Field notes', createdAt: 1 } });
     if (name === 'library.spaces') return ok({ spaces: SPACES[machine] ?? [] });
     if (name === 'library.exportFormats') return ok({ formats: [] });
     // UX wave U10b (M9): this Mac's instructions, held for an id the studio's Space also has
-    if (name === 'spaces.instructions') return ok({ instructions: [{ spaceId: artifactId(80), text: 'Use metres.', at: 1 }] });
+    if (name === 'spaces.instructions') return ok({ instructions: [{ spaceId: artifactId(80), text: machine === OTHER_MACHINE ? 'Use inches.' : 'Use metres.', at: 1 }] });
     if (name === 'artifacts.update') {
       const { sessions: _s, lastEditor: _e, lastEditedAt: _t, space: _p, ...artifact } = STUDIO[0]!;
       void [_s, _e, _t, _p];
@@ -124,7 +126,7 @@ describe('the library’s machine menu', () => {
     expect(machines[update]).toBe(OTHER_MACHINE);
   });
 
-  // UX wave U10b (M9; Routes, A8): a Space's instructions are this Mac's alone, written and marked only for its Spaces
+  // Another library with the same Space id must never see this Mac's instructions.
   it('marks no Space of the studio’s library as having instructions, and its Space’s menu offers no “Instructions…”', async () => {
     const user = userEvent.setup();
     roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct' });
@@ -137,6 +139,50 @@ describe('the library’s machine menu', () => {
     await user.click(within(heading).getByRole('button', { name: 'Actions for the Space Studio work' }));
     expect(within(await screen.findByRole('menu')).queryByRole('menuitem', { name: 'Instructions…' })).toBeNull();
     expect(sentTo('spaces.instructions').filter((machine) => machine !== TEST_MACHINE)).toEqual([]);
+  });
+
+  it('browses and links a folder on the machine named in the sheet without asking for a local picker', async () => {
+    const user = userEvent.setup();
+    roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct', mine: true, capabilities: ['rl2.read-open', 'rl2.spaces'], rights: ['machine-admin'] });
+    render(<Library />);
+    await user.click(await waitFor(() => menu()!));
+    await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
+    await user.click(await screen.findByRole('button', { name: 'New Space on studio' }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'New Space on studio' }));
+    await user.type(sheet.getByRole('textbox', { name: 'Name' }), 'Trips');
+    await user.click(sheet.getByRole('button', { name: 'Link a folder…' }));
+    await user.click(await sheet.findByRole('button', { name: 'Field notes' }));
+    await sheet.findByText('~/Field notes');
+    await user.click(sheet.getByRole('button', { name: 'Use this folder' }));
+    await user.click(sheet.getByRole('button', { name: 'Create' }));
+    expect(sentTo('machine.folders.list')).toEqual([OTHER_MACHINE, OTHER_MACHINE]);
+    expect(main.callsOf('layout.pickFiles')).toEqual([]);
+    expect(sentTo('spaces.create')).toEqual([OTHER_MACHINE]);
+    expect(main.callsOf('spaces.create')).toEqual([{ name: 'Trips', linkedDir: '/home/studio/Field notes' }]);
+  });
+
+  it('names the studio, reads only its instructions and drops the editor when membership goes', async () => {
+    const user = userEvent.setup();
+    const studio = { ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct', mine: true } as const;
+    roster({ ...studio, capabilities: ['rl2.read-open'], rights: ['machine-admin'] });
+    render(<Library />);
+    await user.click(await waitFor(() => menu()!));
+    await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
+    await screen.findByText(/Update MAWS on studio/);
+    roster({ ...studio, capabilities: ['rl2.read-open', 'rl2.spaces'], rights: ['machine-admin'] });
+    await user.click(screen.getByRole('radio', { name: 'By Space' }));
+    await user.click(await screen.findByRole('button', { name: 'Instructions' }));
+    const input = await screen.findByDisplayValue('Use inches.');
+    expect(screen.getByRole('heading', { name: 'Only on studio', hidden: true })).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).toContain('studio');
+    await user.type(input, ' And feet.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(sentTo('spaces.setInstructions')).toEqual([OTHER_MACHINE]);
+    roster({ ...studio, mine: undefined, capabilities: ['rl2.spaces'] });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: /New Space/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Instructions' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Only on studio' })).toBeNull();
   });
 
   // fix wave 1 (the task review): the list kept while the next is read is the same machine's, never another's

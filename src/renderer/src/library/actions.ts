@@ -12,6 +12,7 @@ import { tabId } from '@shared/ipc/schema/layout';
 import type { Space } from '@shared/artifacts/entity';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactCopiesKnown, artifactMachineOf, sessionArtifactMachine } from '../artifacts/machines';
+import { untilKnown } from '../lane-b/late-outcome';
 import { ipc } from '../ipc/client';
 import { usePagePlace } from '../pages/place';
 import { useLayout } from '../stores/layout';
@@ -24,14 +25,14 @@ import { ARTIFACT } from '../transcript/model/copy'; // UX wave U10b: the row's 
 export type LibraryActionResult<T> = { ok: true; value: T } | { ok: false; error: IpcError; refusal: ArtifactRefusal | null };
 
 async function run<N extends CommandName, T>(client: MawsBridge, name: N, input: CommandInput<N>, pick: (output: CommandOutput<N>) => T, ...opts: InvokeRest<N>): Promise<LibraryActionResult<T>> {
-  const result = await client.invoke(name, input, ...opts);
+  const result = await untilKnown(client, await client.invoke(name, input, ...opts));
   return result.ok ? { ok: true, value: pick(result.value) } : { ok: false, error: result.error, refusal: artifactRefusalOf(result.error) };
 }
 
 const artifactOf = ({ artifact }: { artifact: ArtifactRow }) => artifact;
 const spaceOf = ({ space }: { space: Space }) => space;
 const nothing = () => undefined;
-// P5 O6 M4: the library is this machine's, and so are the folders a Space links, until it spans machines (O4, O7).
+// A blank artifact starts on this Mac.
 const local = (client: MawsBridge) => ({ machine: client.localMachine });
 
 // ---- artifacts ---------------------------------------------------------------------------------------------------------
@@ -61,18 +62,18 @@ export const markArtifactViewed = (artifactId: string, machine: MachineRef, clie
 
 // ---- Spaces ------------------------------------------------------------------------------------------------------------
 
-export const createSpace = (name: string, linkedDir?: string, client: MawsBridge = ipc) =>
-  run(client, 'spaces.create', linkedDir === undefined ? { name } : { name, linkedDir }, spaceOf, local(client));
-export const renameSpace = (spaceId: string, name: string, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, name }, spaceOf, local(client));
+export const createSpace = (machine: MachineRef, name: string, linkedDir?: string, client: MawsBridge = ipc) =>
+  run(client, 'spaces.create', linkedDir === undefined ? { name } : { name, linkedDir }, spaceOf, { machine });
+export const renameSpace = (machine: MachineRef, spaceId: string, name: string, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, name }, spaceOf, { machine });
 // null: unlinked (its mirror's files are removed by the host)
-export const linkSpaceDirectory = (spaceId: string, linkedDir: string | null, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, linkedDir }, spaceOf, local(client));
+export const linkSpaceDirectory = (machine: MachineRef, spaceId: string, linkedDir: string | null, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, linkedDir }, spaceOf, { machine });
 // Its artifacts are left in no Space (A's rule).
-export const deleteSpace = (spaceId: string, client: MawsBridge = ipc) => run(client, 'spaces.delete', { spaceId }, nothing);
-// UX wave U10b (M9, §E.2): a Space's instructions on this Mac ('' removes them), read again once written, so this window
+export const deleteSpace = (machine: MachineRef, spaceId: string, client: MawsBridge = ipc) => run(client, 'spaces.delete', { spaceId }, nothing, { machine });
+// UX wave U10b (M9, §E.2): a Space's instructions on its machine ('' removes them), read again once written, so this window
 // shows them whether or not the host's announcement reaches it first.
-export async function setSpaceInstructions(spaceId: string, text: string, client: MawsBridge = ipc): Promise<LibraryActionResult<void>> {
-  const result = await run(client, 'spaces.setInstructions', { spaceId, text }, nothing);
-  if (result.ok) refreshSpaceInstructions(client);
+export async function setSpaceInstructions(machine: MachineRef, spaceId: string, text: string, client: MawsBridge = ipc): Promise<LibraryActionResult<void>> {
+  const result = await run(client, 'spaces.setInstructions', { spaceId, text }, nothing, { machine });
+  if (result.ok) refreshSpaceInstructions(client, machine);
   return result;
 }
 

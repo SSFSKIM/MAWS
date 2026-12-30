@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ModRow } from '@shared/mods/registry';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { remoteRow } from '../../../../../test/support/builders';
+import { remoteRow, status } from '../../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
+import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text';
 import { BuiltInMods } from './BuiltInMods';
@@ -133,18 +134,26 @@ describe('the built-in mods section', () => {
     expect(searched.container.textContent).toBe('');
   });
 
-  // P5 O7 M8: `mods.list` is declared not offered on another machine (REMOTE_UNAVAILABLE): nothing is asked, and the
-  // section says why in the declared words
-  it('for a session on another machine asks nothing and says why, in the declared words', async () => {
+  it('shows only the chat switch with the machine named, only to the manager and only on an up-to-date link', async () => {
     const remote = addressOf(OTHER_MACHINE, 'app-mods' as AppSessionId);
-    useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-mods'), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    useSessions.setState({ engine: new Map([[remote, status(remote)]]), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-mods'), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
     try {
+      const roster = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct', local: false, since: '2026-11-01T00:00:00.000Z', generation: 1, capabilities }]);
+      roster([]);
       render(<BuiltInMods appSessionId={remote} search="" />);
-      expect(within(section()).getByRole('status').textContent).toMatch(/Mods draw in .+own windows/);
-      await act(() => Promise.resolve());
+      expect(within(section()).getByRole('status').textContent).toContain('Update MAWS on studio');
       expect(fake.invoked('mods.list')).toEqual([]);
+      act(() => roster(['rl2.chat-mod']));
+      await act(() => fake.reply('mods.list', [{ ...ROW, summaries: true }]));
+      expect(section().textContent).toContain('studio');
+      expect(screen.queryByRole('switch')).toBeNull();
+      fireEvent.click(screen.getByRole('radio', { name: 'Off' }));
+      expect(fake.invoked('mods.setSessionOverride')).toEqual([{ appSessionId: remote, id: 'maws.to-human', value: 'off' }]);
+      act(() => useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-mods'), appId: remote, mine: false }]]) }));
+      expect(screen.queryByRole('radio', { name: 'Off' })).toBeNull();
     } finally {
-      useSessions.setState({ listed: new Map(), listedMachines: new Set() });
+      useMachines.getState().applyRoster([]);
+      useSessions.setState({ engine: new Map(), listed: new Map(), listedMachines: new Set() });
     }
   });
   // UX wave U2b, M7 (the execution document, Interfaces §M, "The switch"; cards 10 and 11; the rulings on the drawing):

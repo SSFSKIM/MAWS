@@ -30,7 +30,8 @@ const mount = (node: React.ReactNode) => render(<QueryClientProvider client={new
 
 it('/plugins of another machine’s session reads nothing here and says why', async () => {
   mount(<PluginsWidget appSessionId={B} args="" close={() => {}} />);
-  expect(await screen.findByText('This session runs on another machine; its plugins can’t be managed here yet.')).toBeTruthy();
+  expect(await screen.findByText(/Customize on the machine’s page/)).toBeTruthy();
+  expect(fake.invoked('mods.list')).toEqual([]);
   expect(fake.invoked('plugins.list')).toEqual([]);
   expect(fake.invoked('marketplaces.list')).toEqual([]);
 });

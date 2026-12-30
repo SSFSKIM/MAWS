@@ -80,8 +80,8 @@ const ownControl = (target: EventTarget): boolean => target instanceof Element &
 // the row carries `summaries`. The row's own line and the summaries' line are each a row of their own for their notes,
 // so each note floats under the line it belongs to.
 export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summariesSwitch = false }: { row: ModRow; mods: BuiltInModsState; appSessionId: AppSessionId | null; kindWord?: boolean; summariesSwitch?: boolean }) {
-  const { failure, setEnabled, setOverride, setFoldSummaries } = mods;
-  const summaries = summariesSwitch ? row.summaries : undefined;
+  const { machine, failure, setEnabled, setOverride, setFoldSummaries } = mods;
+  const summaries = summariesSwitch && machine === null ? row.summaries : undefined;
   const note = useRowNote();
   const noted = row.description !== '';
   const override = appSessionId !== null && row.perSession !== undefined ? row.perSession : null;
@@ -90,7 +90,7 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
   const description = noted ? note.id : undefined;
   const describedBy = pending === undefined ? description : description ? `${description} ${pendingId}` : pendingId;
   // G225: opened is the session's and the mod's together, starting from that session's rule (the row is keyed by the mod)
-  const rule = override !== null && override !== 'inherit';
+  const rule = override !== null && (machine !== null || override !== 'inherit');
   const [opened, setOpened] = useState({ session: appSessionId, open: rule });
   if (opened.session !== appSessionId) setOpened({ session: appSessionId, open: rule });
   const open = override !== null && (opened.session === appSessionId ? opened.open : rule);
@@ -107,20 +107,22 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
       {L.mod.version(row.version)}
     </span>
   );
-  const appSwitch = <Switch checked={row.enabled} label={L.mod.appSwitch(row.name)} disabled={false} describedBy={describedBy} onClick={() => void setEnabled(row.id, !row.enabled)} />;
+  const appSwitch = machine === null && <Switch checked={row.enabled} label={L.mod.appSwitch(row.name)} disabled={false} describedBy={describedBy} onClick={() => void setEnabled(row.id, !row.enabled)} />;
   const under = (
     <>
       {open && override !== null && (
-        <span className="mt-1 flex flex-wrap items-center gap-2">
-          <span>{L.mod.session}</span>
-          <Segment label={L.mod.sessionOverride(row.name)} value={override} options={L.mod.override(row.enabled)} onChange={(value) => void setOverride(row.id, value)} />
-        </span>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span>{machine === null ? L.mod.session : `This chat on ${machine}`}</span>
+          <fieldset disabled={mods.writing} className="m-0 flex min-w-fit flex-auto border-0 p-0">
+            <Segment label={L.mod.sessionOverride(row.name)} value={override} options={L.mod.override(row.enabled)} onChange={(value) => setOverride(row.id, value)} />
+          </fieldset>
+        </div>
       )}
       {pending !== undefined && <span id={pendingId} data-mod-pending={pending}>{L.mod.pending[pending]}</span>}
       {row.mismatch !== undefined && <span role="note">{REPORT.mismatch(row.mismatch.observed, row.mismatch.resolved)}</span>}
       {failure !== null && (
         <span role="alert" className="text-danger [overflow-wrap:anywhere]">
-          {L.mod.refused(failure)}
+          {machine === null ? L.mod.refused(failure) : failure}
         </span>
       )}
     </>

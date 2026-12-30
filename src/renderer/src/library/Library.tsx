@@ -17,13 +17,14 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ChevronLeftIcon } from '../app/IconButton';
 import { useNow } from '../app/use-now';
 import { LIBRARY_PAGE as P } from './copy';
-import { useLibraryDialog } from './dialogs';
+import { closeLibraryDialog, useLibraryDialog } from './dialogs';
 import { dateGroups, spaceGroups, type RowGroup } from './groups';
 import { LibraryHeader } from './LibraryHeader';
 import { MakeChoiceContext, useMakeChoiceState } from './MakeSomethingNew';
 import { DeleteSheet, InUseSheet, RenameSheet } from './RowMenu';
 import { Rows, type Line } from './Rows';
-import { DeleteSpaceSheet, NewSpaceSheet, RenameSpaceSheet, SpaceInstructionsMark, SpaceInstructionsSheet, SpaceMenu } from './SpaceDialogs';
+import { useSpacePlace } from './space-place';
+import { DeleteSpaceSheet, LinkSpaceSheet, NewSpaceSheet, RenameSpaceSheet, SpaceInstructionsMark, SpaceInstructionsSheet, SpaceMenu } from './SpaceDialogs';
 import { refreshLibrary, useLibraryList, useLibrarySpaces, type LibraryList, type LibraryRead } from './store';
 import { currentSpaceOf, filterOf, useLibraryView, useSetLibraryView, type LibraryViewState } from './view';
 
@@ -107,6 +108,13 @@ function SpaceBar({ space }: { space: LibrarySpace }) {
 
 function LibraryDialogs() {
   const open = useLibraryDialog((s) => s.open);
+  const machine = open && 'place' in open ? open.place.machine : ipc.localMachine;
+  const { place } = useSpacePlace(machine);
+  const closed = place === null;
+  useEffect(() => {
+    if (closed && open) closeLibraryDialog(open);
+  }, [closed, open]);
+  if (closed) return null;
   switch (open?.kind) {
     case undefined:
       return null;
@@ -118,6 +126,8 @@ function LibraryDialogs() {
       return <InUseSheet key={open.artifact.id} dialog={open} />;
     case 'newSpace':
       return <NewSpaceSheet key={open.moveArtifact?.id ?? ''} dialog={open} />;
+    case 'linkSpace':
+      return <LinkSpaceSheet key={open.space.id} dialog={open} />;
     case 'renameSpace':
       return <RenameSpaceSheet key={open.space.id} dialog={open} />;
     case 'spaceInstructions':

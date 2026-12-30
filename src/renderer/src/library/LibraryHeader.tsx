@@ -2,7 +2,7 @@
 // (All, Pinned, By Space) at the left, as the plugin library's title and switch sit; at the right the search ("Search
 // artifacts": titles and text, main's index), the type filter (All types and the seven kinds, each with the count the
 // view and search would give it) and New Space. P5 O7 M5a: beside the title, the machine whose library it lists
-// (MachineMenu.tsx); New Space is this Mac's, so it is not offered for another machine's library.
+// (MachineMenu.tsx); New Space follows the chosen machine, and names it.
 // The word cut: the title stays for assistive technology only, since the sidebar's row names the page (G283); the type
 // filter is a funnel glyph named by its word, and a chosen kind stands beside the search as a chip that clears it (G287).
 // New Space stays a worded button: the strip's More, the one menu that makes things here, is not drawn under Pinned,
@@ -21,6 +21,8 @@ import { SearchField } from '../widgets/plugins/LibraryHeader';
 import { KIND_PLURAL_LABELS, LIBRARY_PAGE as P } from './copy';
 import { openLibraryDialog } from './dialogs';
 import { KindIcon } from './icons';
+import { ipc } from '../ipc/client';
+import { useSpacePlace, onMachine } from './space-place';
 import { LibraryMachineMenu } from './MachineMenu';
 import { useLibraryView, useSetLibraryView, type LibraryViewName } from './view';
 
@@ -131,7 +133,7 @@ function TypeFilter({ counts, funnel }: { counts: LibraryCounts | undefined; fun
 export function LibraryHeader({ counts }: { counts: LibraryCounts | undefined }) {
   const query = useLibraryView((s) => s.query);
   const setLibraryView = useSetLibraryView();
-  const remote = useLibraryView((s) => s.machine !== null);
+  const { place, why } = useSpacePlace(useLibraryView((s) => s.machine) ?? ipc.localMachine);
   const funnel = useRef<HTMLButtonElement>(null);
   return (
     <div data-library-header className="shrink-0 border-b border-border">
@@ -143,10 +145,11 @@ export function LibraryHeader({ counts }: { counts: LibraryCounts | undefined })
           <KindChip funnel={funnel} />
           <SearchField label={P.search} value={query} onChange={(next) => setLibraryView({ query: next })} />
           <TypeFilter counts={counts} funnel={funnel} />
-          {!remote && (
-            <button type="button" onClick={() => openLibraryDialog({ kind: 'newSpace' })} className={`${SECONDARY} inline-flex h-7 items-center gap-1 text-ui`}>
+          {why && <span className="max-w-48 text-ui-sm text-fg-muted">{why}</span>}
+          {place && (
+            <button type="button" onClick={() => openLibraryDialog({ kind: 'newSpace', place })} className={`${SECONDARY} inline-flex h-7 items-center gap-1 text-ui`}>
               <PlusIcon className="size-3.5" />
-              {P.newSpace}
+              {onMachine(P.newSpace, place)}
             </button>
           )}
         </span>
