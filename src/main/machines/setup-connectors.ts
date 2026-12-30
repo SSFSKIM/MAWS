@@ -10,7 +10,7 @@ import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
-import { plainAddress, plainText } from '@shared/customized/plain';
+import { plainAddress, plainCommand } from '@shared/customized/plain';
 import { isMcpName, type McpEntry, type McpPair } from '@shared/plugins/cli';
 
 /** This Mac's own: `word` as the statement has it; `entry` null: it has something in it that can't be given to another. */
@@ -77,7 +77,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
       continue;
     }
     const line = entry.type === 'stdio' ? [entry.command, ...entry.args] : null;
-    const plain = entry.type === 'stdio' ? line!.every((word) => plainText(word) !== null && (!/^[a-z][a-z\d+.-]*:/i.test(word) || plainAddress(word))) : plainAddress(entry.url);
+    const plain = entry.type === 'stdio' ? plainCommand(line!) : plainAddress(entry.url);
     if (!plain) {
       const [name, title, is] = entry.type === 'stdio' ? [COMMAND, 'Its command', 'chosen' as const] : [ADDRESS, 'Its address', 'either' as const];
       values[name] = entry.type === 'stdio' ? line!.join(' ') : entry.url;

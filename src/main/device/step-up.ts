@@ -36,7 +36,7 @@
 // signed, and `live` is read once after a yes. It is neither an org state nor an act, so it goes through neither of
 // their signers, and only the record domains (`RECORD_DOMAINS`) are signed here.
 import { systemPreferences, type SystemPreferences } from 'electron';
-import { hostOf, plainAddress, plainText, programOf } from '@shared/customized/plain';
+import { hostOf, plainAddress, plainCommand, programOf } from '@shared/customized/plain';
 import { OWN_STARTS } from '@shared/sessions/waking';
 import { json, shown } from './prompt-text';
 import {
@@ -417,7 +417,7 @@ function connectorWords(entry: unknown): string[] {
   const names = ((Array.isArray(headers) ? headers : Array.isArray(env) ? env : []) as unknown[]).map((each) => json((each as Record<string, unknown>).name));
   const line = typeof command === 'string' ? [command, ...(Array.isArray(args) ? args.map(String) : [])] : null;
   const where = typeof url === 'string' ? (plainAddress(url) ? json(url) : `an address at ${json(hostOf(url))} with more in it than is shown`)
-    : line === null ? '' : line.every((word) => plainText(word) !== null) ? `starts ${json(line.join(' '))}` : `starts ${json(programOf(line[0]!))} with more than is shown`;
+    : line === null ? '' : plainCommand(line) ? `starts ${json(line.join(' '))}` : `starts ${json(programOf(line[0]!))} with more than is shown`;
   return [where, ...(names.length > 0 ? [`its ${names.join(', ')}`] : [])];
 }
 

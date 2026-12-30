@@ -6,7 +6,7 @@ import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
-import { plainAddress, plainText } from '@shared/customized/plain';
+import { namesAKey, plainAddress, plainText } from '@shared/customized/plain';
 import type { ConnectorLine } from './setup-connectors';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
@@ -26,10 +26,6 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
   return null;
 }
 
-/** An option that by what it is called holds a key, whatever its value looks like. */
-const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
-/** What it is called in words: `device_pin` and `accessPin` have a `pin` in them. */
-const inWords = (name: string): string => name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' ');
 /** Whether a value is plainly no secret, and means the same on another machine. */
 const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
@@ -65,7 +61,7 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
       if (!set) return toType && required ? as(several ? 'there' : 'typed') : [];
       if (of !== null && !of.has(name)) return [];
       if (several || value === null || !ValuesSchema.safeParse({ [name]: value }).success) return as('there');
-      const goes = plain(value, home) && !NAMED_KEY.test(inWords(`${name} ${title}`));
+      const goes = plain(value, home) && !namesAKey(`${name} ${title}`);
       (goes ? copied : own)[name] = value;
       return goes ? as('copied', value) : as('chosen');
     });
