@@ -14,7 +14,7 @@ beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-customize-'))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const off = (id: string): Item => ({ do: 'plugin-off', id: `${id}@market`, was: 'a'.repeat(22) });
-const list = (...ids: string[]): CustomizeArgs => ({ key: 'b'.repeat(64), items: ids.map(off) });
+const list = (...ids: string[]): CustomizeArgs => ({ key: 'b'.repeat(64), folder: '/home/me/.claude', items: ids.map(off) });
 const DONE: End = { is: 'done' };
 
 function machine(answers: (at: number) => End | null | Promise<End | null> = () => DONE) {
@@ -34,6 +34,7 @@ function machine(answers: (at: number) => End | null | Promise<End | null> = () 
     closed: () => is.closed,
     now: () => 1_000,
     log: () => {},
+    watchMs: 5,
   });
   const ends = async (args: CustomizeArgs, op = 'op-1') => {
     const result = await customizer.run(op, 'me', args);
@@ -83,6 +84,22 @@ it('asks before each whether it is still theirs to do', async () => {
   expect(await ends(list('one'))).toBe('not-offered');
   Object.assign(is, { offered: true, moved: 2 }); // what it was read on moved: it is read again
   expect(await ends(list('one'))).toEqual(['done']);
+});
+
+it('ends the item at work once it isn’t theirs to do any more, however long it waits there', async () => {
+  for (const [lose, why] of [[{ owner: false }, 'right'], [{ closed: 'read-only' as const }, 'read-only']] as const) {
+    let stopped = () => {};
+    const { asked, is, ends } = machine(() => new Promise((done) => (stopped = () => done({ is: 'stopped', part: true }))));
+    const all = ends(list('one', 'two'), `op-${why}`);
+    await expect.poll(() => asked).toEqual(['one@market']);
+    Object.assign(is, lose);
+    await expect.poll(() => asked).toEqual(['one@market', 'applyStop']);
+    const file = readFileSync.bind(null, join(dir, 'customize', files()[0]!), 'utf8');
+    stopped();
+    expect(await all).toEqual([`refused ${why}`, `refused ${why}`]);
+    expect(file()).toContain('"part":true');
+    rmSync(join(dir, 'customize'), { recursive: true });
+  }
 });
 
 it('takes no second list while one is at work, and tells of it only to whose it is', async () => {

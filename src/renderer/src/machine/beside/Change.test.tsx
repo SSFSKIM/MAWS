@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
 import { beside } from '@shared/customized/beside';
+import type { End } from '@shared/customized/act';
 import type { Changing, Listed } from '@shared/customized/list';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -14,7 +15,7 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
-import { actsOf, askedOf, endOf, lineOf } from './change-words';
+import { actsOf, askedOf, cameWords, endOf, lineOf } from './change-words';
 import { SetupPage } from './SetupPage';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -82,6 +83,15 @@ describe('the words', () => {
     const thing = { do: 'plugin-add' as const, id: 'a@b', end: null };
     expect([endOf(thing, 'studio', 'going').words, endOf(thing, 'studio', 'lost')]).toEqual(['', { part: 'unknown', words: 'what became of it isn’t known' }]);
   });
+  it('of one thing alone: never that it wasn’t done where that isn’t known, or part of it was', () => {
+    const came = (end: End | null, more: Partial<Changing> = {}) => cameWords(changing({ stands: end === null ? 'lost' : 'over', over: AT, things: [{ do: 'plugin-update', id: 'maps@tools', end }], ...more }), 'studio', NOW);
+    expect([came(null), came({ is: 'unknown' }), came({ is: 'stopped', part: true }), came({ is: 'stopped' }), came({ is: 'not-begun' }, { refused: 'busy' })]).toEqual([
+      'Whether maps was updated isn’t known.', 'Whether maps was updated isn’t known.', 'maps was only partly updated.', 'maps wasn’t updated.', 'Another change of studio is under way. Nothing was done.',
+    ]);
+    const said = (end: End) => endOf({ do: 'plugin-update', id: 'maps@tools', end }, 'studio', 'over').words;
+    expect([said({ is: 'refused', why: 'no-newer', part: true }), said({ is: 'already', unset: true })]).toEqual(['Its marketplace on studio has nothing newer. Part of it was done before that', 'was there already, and its options were left as they are']);
+    expect(lineOf(line({ do: 'plugin-update', group: 'otherwise', no: 'other-marketplace' }), 'studio').words).toBe('On studio it comes from another marketplace named cartographers');
+  });
 });
 
 describe('the whole list', () => {
@@ -107,7 +117,7 @@ describe('the whole list', () => {
     expect(document.querySelector('[data-machine-part="plugins"]')).toBeNull();
     await answers('customization.changing', changing({}));
     press('Stop');
-    expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, stop: true });
+    expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, stop: changing({}).sent });
     const looks = fake.invoked('customization.beside').length;
     await answers('customization.changing', changing({ stands: 'over', over: AT, now: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: { is: 'refused', why: 'no-access' } }, { do: 'plugin-update', id: 'code-review@official', end: { is: 'done' } }], also: ['tile-core@cartographers'] }));
     expect(fake.invoked('customization.beside')).toHaveLength(looks + 1);
@@ -201,4 +211,14 @@ it('a machine whose MAWS is older, or that doesn’t answer, offers nothing', as
   act(() => useMachines.getState().applyRoster([studio({ state: 'down', capabilities: undefined })]));
   expect(screen.getByText(/studio doesn’t answer now\. What came of it is said once it is back\./)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it('looks once more at a machine whose change ended after the look that is shown, also where nobody saw it go', async () => {
+  const over = (at: number) => changing({ stands: 'over', sent: new Date(at).toISOString(), over: new Date(at).toISOString(), now: null });
+  await page({}, over(NOW + 1_000));
+  const looks = fake.invoked('customization.beside').length;
+  expect(looks).toBe(2);
+  await reads();
+  while (fake.pending('customization.changing') > 0) await answers('customization.changing', over(NOW + 1_000));
+  expect(fake.invoked('customization.beside'), 'once of each').toHaveLength(looks);
 });

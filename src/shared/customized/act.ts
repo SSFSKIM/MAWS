@@ -40,8 +40,8 @@ export const ItemSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
 ]);
 export type Item = z.infer<typeof ItemSchema>;
-/** `key`: the look's, under which each `was` was made. */
-export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
+/** `key`: the look's, under which each `was` was made. `folder`: Claude's folder there, as that look had it: where it is another now, nothing of the list is done. */
+export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), folder: z.string().min(1).max(4096), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
 export type CustomizeArgs = z.infer<typeof CustomizeArgsSchema>;
 
 /**
@@ -62,12 +62,13 @@ export const WHY_REFUSED = [
   'read-only', // the machine takes no change now
   'unwritten', // its beginning couldn't be written down
   'values', // the plugin takes no such value
+  'no-newer', // its marketplace there has nothing newer
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
 export type WhyRefused = (typeof WHY_REFUSED)[number];
-/** `unset`: it is done, and its options weren't taken. */
-export const EndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_REFUSED).optional(), unset: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+/** `unset`: it is there, and its options weren't taken. `part`: it isn't done, and something of it was done before that. */
+export const EndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_REFUSED).optional(), unset: z.literal(true).optional(), part: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
 export type End = z.infer<typeof EndSchema>;
 
 /** The act's result, an end for each item in its order. */
@@ -84,7 +85,8 @@ export type Customizing = z.infer<typeof CustomizingSchema>;
 type PluginRow = Look['plugins']['rows'][number];
 type MarketplaceRow = Look['marketplaces']['rows'][number];
 /** What was shown of a thing, as a word: of what a change to it rests on, and not of what was only told beside it. */
-export const pluginWord = (mark: Marks, row: PluginRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set]));
+/** `market`: its marketplace there, since a plugin of the same name from another one is another plugin. */
+export const pluginWord = (mark: Marks, row: PluginRow | undefined, market: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set, market?.mark ?? null]));
 export const marketplaceWord = (mark: Marks, row: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'marketplace', row.name], row.mark));
 
 /** One repository of GitHub, however it was named; anything else as it is. The place both sides mark a marketplace by. */

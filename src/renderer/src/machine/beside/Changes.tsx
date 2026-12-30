@@ -15,24 +15,26 @@ import { CHANGE, endOf, nameOf, type EndPart } from './change-words';
 
 const ASK_MS = 1_000;
 
-/** `over`: one that went came to its end while this page was open. `look`: when the page's look was made, since the one after a list tells what came with it. */
-export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(stop?: boolean): Promise<void> } {
+/** `over`: one came to its end that the page's look doesn't know of yet, told once of each. `look`: when the page's look was made, since the one after a list tells what came with it. */
+export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(stop?: string): Promise<void> } {
   const [changing, setChanging] = useState<Changing | null>(null);
   const shown = useShown();
-  const last = useRef<{ stands: Changing['stands'] | null; over: () => void }>({ stands: null, over });
-  useEffect(() => void (last.current.over = over));
+  const last = useRef<{ stands: Changing['stands'] | null; told: string | null; look: string | null; over: () => void }>({ stands: null, told: null, look, over });
+  useEffect(() => void Object.assign(last.current, { over, look }));
   const asks = useRef({ made: 0, heard: 0, out: 0 });
-  const ask = useCallback(async (stop = false) => {
+  const ask = useCallback(async (stop?: string) => {
     const at = asks.current;
     const mine = (at.made += 1);
     at.out += 1;
-    const answer = await ipc.invoke('customization.changing', { machine, ...(stop && { stop: true as const }) });
+    const answer = await ipc.invoke('customization.changing', { machine, ...(stop !== undefined && { stop }) });
     at.out -= 1;
     if (mine < at.heard || !answer.ok) return; // a later one was answered first
     at.heard = mine;
-    const ended = last.current.stands === 'going' && answer.value !== null && answer.value.stands !== 'going';
-    last.current.stands = answer.value?.stands ?? null;
-    setChanging(answer.value);
+    const { value } = answer;
+    const { stands, told, look: seen } = last.current;
+    const ended = value !== null && value.stands !== 'going' && value.sent !== told && (stands === 'going' || (seen !== null && value.over !== null && Date.parse(seen) < Date.parse(value.over)));
+    Object.assign(last.current, { stands: value?.stands ?? null, ...(ended && { told: value.sent }) });
+    setChanging(value);
     if (ended) last.current.over();
   }, [machine]);
   const going = changing?.stands === 'going';
@@ -89,7 +91,7 @@ export function CameOfIt({ changing, name, begin, fills }: { changing: Changing;
     const command = thing.end?.command;
     if (begin === null) return null;
     if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
-    return thing.end?.is === 'done' && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
+    return (thing.end?.is === 'done' || thing.end?.unset === true) && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
   };
   const done = of('done').map(({ thing }) => nameOf(thing));
   const also = changing.also.map((id) => nameOf({ do: 'plugin-add', id }));

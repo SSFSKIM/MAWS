@@ -4,7 +4,8 @@
 // this keeps the list, whose right it is, and what came of each.
 //
 // - One list at a time on a machine. Another one is told `busy`, and nothing of whose the first is.
-// - Whether it is still the asker's to do is read again before each item, and before anything of it is told.
+// - Whether it is still the asker's to do is read again before each item, every second while one is at work (which is ended
+//   then), and before anything of it is told.
 // - The ledger knows one claim and one end for the whole list. So that an end in the middle loses nothing that was told,
 //   each item is written down before it is begun, and its end before the next: in a file of the operation's own beside the
 //   ledger. It holds places in the list, times and words of `act.ts`'s closed lists, and no name of a thing. Its own name
@@ -33,6 +34,7 @@ export interface CustomizeContext {
   closed(): 'read-only' | 'state-too-old' | null;
   now(): number;
   log(line: string): void;
+  watchMs?: number; // tests
 }
 export type CustomizingResult = { ok: true; output: Customizing } | { ok: false; code: string };
 type Step = () => CustomizingResult | Promise<Step>;
@@ -40,7 +42,11 @@ type Work = { opId: string; member: string; ends: End[]; at: number | null; stop
 
 const FOLDER = 'customize';
 const FILE = /^[\w-]{43}\.jsonl$/;
+/** How often the right is read again while an item is at work: it can wait minutes there for its turn. */
+const WATCH_MS = 1_000;
 const NONE: Customizing = { known: false, ends: [], at: null };
+type No = 'owners-only' | 'grade' | 'read-only' | 'state-too-old';
+const taken = (no: No): End => ({ is: 'refused', why: no === 'owners-only' || no === 'grade' ? 'right' : 'read-only' });
 const refused = (code: string): EffectResult => ({ ok: false, error: { code } });
 
 export class Customizer {
@@ -70,7 +76,7 @@ export class Customizer {
     return () => (ranks.current() ? this.#owns(ranks) : null);
   }
 
-  async run(opId: string, member: string, { key, items }: CustomizeArgs): Promise<EffectResult> {
+  async run(opId: string, member: string, { key, folder, items }: CustomizeArgs): Promise<EffectResult> {
     if (this.#work !== null) return refused('busy');
     if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY)) return refused('not-offered');
     const work: Work = { opId, member, ends: [], at: null, stopped: false };
@@ -81,7 +87,7 @@ export class Customizer {
         const no = work.stopped ? null : await this.#refusal(member);
         if (at === 0 && no !== null) return refused(no);
         const rest: End | null = work.stopped ? { is: 'not-begun' }
-          : no !== null ? { is: 'refused', why: no === 'owners-only' || no === 'grade' ? 'right' : 'read-only' }
+          : no !== null ? taken(no)
             : (at === 0 && !this.#write(opId, { items: items.length })) || !this.#write(opId, { at, t: this.ctx.now() }) ? { is: 'refused', why: 'unwritten' } : null;
         if (rest !== null) {
           work.ends.push(...items.slice(at).map(() => rest));
@@ -89,13 +95,16 @@ export class Customizer {
         }
         begun = true;
         work.at = at;
-        const answer = await this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, item }).catch(() => null);
+        const watched = this.#watch(work, at);
+        const answer = await this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, folder, item }).catch(() => null);
+        const lost = watched();
         const read = answer?.ok === true ? EndSchema.safeParse(answer.value) : null;
-        const end: End = read?.success === true ? read.data : { is: 'unknown' };
+        const said: End = read?.success === true ? read.data : { is: 'unknown' };
+        const end: End = lost !== null && said.is === 'stopped' ? { ...taken(lost), ...(said.part && { part: true }) } : said;
         work.at = null;
         work.ends.push(end);
         // the command of one that asks isn't among the words the file may hold
-        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }) });
+        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }), ...(end.part && { part: true }) });
         // the engine host ended, or this can't be written down any more: what hadn't begun isn't done
         if (read?.success !== true || !written) {
           work.ends.push(...items.slice(at + 1).map((): End => (written ? { is: 'not-begun' } : { is: 'refused', why: 'unwritten' })));
@@ -134,11 +143,32 @@ export class Customizer {
     };
   }
 
+  /** Ends the item at work once it isn't its asker's to do any more. What it hands back ends the watch and says why it did. */
+  #watch(work: Work, at: number): () => No | null {
+    let lost: No | null = null;
+    let over = false;
+    let timer: NodeJS.Timeout;
+    const next = () => {
+      timer = setTimeout(() => void this.#refusal(work.member).catch(() => null).then((no) => {
+        if (over) return;
+        if (no === null) return next();
+        lost = no;
+        void this.ctx.dispatch('engine-host', 'customization.applyStop', { op: work.opId, at }).catch(() => {});
+      }), this.ctx.watchMs ?? WATCH_MS);
+    };
+    next();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+      return lost;
+    };
+  }
+
   #owns(ranks: SessionRanks): boolean {
     return ranks.ownsItself?.() === true;
   }
 
-  async #refusal(member: string): Promise<'owners-only' | 'grade' | 'read-only' | 'state-too-old' | null> {
+  async #refusal(member: string): Promise<No | null> {
     for (;;) {
       const ranks = await this.ctx.ranks(member);
       if (!ranks.current()) continue;
@@ -184,11 +214,11 @@ export class Customizer {
       } catch {
         continue; // the last one, cut in the middle
       }
-      const { items, at, is, why, unset } = said;
+      const { items, at, is, why, unset, part } = said;
       if (typeof items === 'number' && Number.isSafeInteger(items) && items > 0 && items <= 1024 && ends.length === 0) ends.push(...Array.from({ length: items }, (): End => ({ is: 'not-begun' })));
       if (typeof at !== 'number' || ends[at] === undefined) continue;
       const word = ENDS.find((end) => end === is);
-      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }) };
+      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }), ...(part === true && { part: true as const }) };
     }
     return ends.length === 0 ? null : ends;
   }

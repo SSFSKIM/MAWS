@@ -73,6 +73,10 @@ export function askedOf(machine: string, of: Thing | null, ticked: number): Aske
 }
 
 const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, string> => {
+  if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
+    const own = `Which marketplace it comes from on ${machine} isn’t known, so this Mac’s says nothing of it`;
+    return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}` };
+  }
   const market = thing.do === 'plugin-add' ? 'Its marketplace' : 'It';
   const there = `Add ${thing.do === 'plugin-add' ? 'the marketplace' : 'it'} on ${machine} itself`;
   return {
@@ -143,6 +147,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   'read-only': `${machine} takes no changes now`,
   unwritten: `${machine} couldn’t write down that it began, so it was left. Its disk may be full`,
   values: 'It doesn’t take these options',
+  'no-newer': `Its marketplace on ${machine} has nothing newer`,
   time: 'It took too long and was ended',
   claude: `Claude Code on ${machine} refused it`,
 });
@@ -156,10 +161,12 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
     stopped: ['undone', 'Stopped in the middle'], 'not-begun': ['undone', 'Not begun'], unknown: ['unknown', 'begun, and what became of it isn’t known'],
   };
   if (end === null) return { part: 'unknown', words: stands === 'going' ? '' : 'what became of it isn’t known' };
-  if (end.is === 'refused') return { part: 'undone', words: REFUSED(machine)[end.why ?? 'claude'] };
+  const partly = end.part === true ? '. Part of it was done before that' : '';
+  if (end.is === 'refused') return { part: 'undone', words: `${REFUSED(machine)[end.why ?? 'claude']}${partly}` };
+  if (end.is === 'already' && end.unset === true) return { part: 'yours', words: 'was there already, and its options were left as they are' };
   if (end.is === 'done' && (thing.asks === true || end.unset === true)) return { part: 'yours', words: `${DONE[thing.do]}, ${end.unset === true ? 'and it didn’t take its options' : 'and has options to fill in'}` };
   const [part, words] = said[end.is];
-  return { part, words };
+  return { part, words: part === 'undone' ? `${words}${partly}` : words };
 }
 
 export function goingHead(machine: string, { things: all, sent }: Changing, up: boolean, now: number): { words: string; more: string[] } {
@@ -171,10 +178,15 @@ export function goingHead(machine: string, { things: all, sent }: Changing, up: 
   };
 }
 /** "5 of 7 things were done at 10:44 AM." */
-export function cameWords(changing: Changing, now: number): string {
+export function cameWords(changing: Changing, machine: string, now: number): string {
+  if (changing.refused !== undefined) return whyNot(changing.refused, machine);
   const done = changing.things.filter(({ end }) => end?.is === 'done' || end?.is === 'already').length;
   const at = changing.over === null ? '' : ` at ${atWords(Date.parse(changing.over), now)}`;
   const all = changing.things.length;
-  if (all === 1) return done === 1 ? `${nameOf(changing.things[0]!)} was ${DONE[changing.things[0]!.do]}${at}.` : `${nameOf(changing.things[0]!)} wasn’t ${DONE[changing.things[0]!.do]}.`;
+  if (all === 1) {
+    const { end, ...only } = changing.things[0]!;
+    if (end === null || end.is === 'unknown') return `Whether ${nameOf(only)} was ${DONE[only.do]} isn’t known.`;
+    return done === 1 ? `${nameOf(only)} was ${DONE[only.do]}${at}.` : end.part === true ? `${nameOf(only)} was only partly ${DONE[only.do]}.` : `${nameOf(only)} wasn’t ${DONE[only.do]}.`;
+  }
   return `${done === all ? `All ${all}` : `${done} of ${all}`} things were done${at}.`;
 }

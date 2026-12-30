@@ -1,7 +1,7 @@
 // UX2-K: cold, read-only configured inventory for Customize. These rows are not engine observations or connection
 // state. Only display metadata crosses IPC; a server's URL, command, arguments, headers and environment never do.
 import * as z from 'zod';
-import { EndSchema, ItemSchema } from '../../customized/act';
+import { CustomizeArgsSchema, EndSchema, ItemSchema } from '../../customized/act';
 import { BesideSchema } from '../../customized/beside';
 import { LookInputSchema, LookSchema } from '../../customized/contract';
 import { ChangeAnswerSchema, ChangeInputSchema, ChangingInputSchema, ChangingSchema, ListAnswerSchema, ListInputSchema } from '../../customized/list';
@@ -111,7 +111,7 @@ export const commands = {
   'customization.look': { input: LookInputSchema, output: LookSchema, owner: 'engine-host' }, // RW10 G11, main-only: this machine's half of a comparison, with a key the window never has
   // RW10 G11, main-only and asked by the endpoint alone (src/endpoint/customize.ts): the item at `at` of a list from another
   // machine, done here; its end where it can be ended; and the list is over, so this machine's chats read their plugins again
-  'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: ItemSchema }), output: EndSchema, owner: 'engine-host' },
+  'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: ItemSchema }), output: EndSchema, owner: 'engine-host' },
   'customization.applyStop': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative() }), output: z.strictObject({ stopped: z.boolean() }), owner: 'engine-host' },
   // and main's own (P2): the options of plugins of this Mac, as Claude Code tells them, a secret's without its value
   'customization.options': { input: z.strictObject({ plugins: z.array(z.string().min(1).max(256)).max(256) }), output: z.strictObject({ plugins: z.record(z.string(), z.array(PluginOptionSchema)) }), owner: 'engine-host' },

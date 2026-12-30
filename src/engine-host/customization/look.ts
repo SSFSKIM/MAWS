@@ -334,7 +334,7 @@ async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Ki
  * What of it an item about a plugin or a marketplace is checked by, read now; it throws where it can't be read. `used`: the
  * marketplaces a plugin is installed from, in a project too, which a look doesn't tell.
  */
-export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ cwd: string; plugins: Kind<'plugins'>['rows']; marketplaces: Kind<'marketplaces'>['rows']; used: ReadonlySet<string> }> {
+export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ folder: string; cwd: string; plugins: Kind<'plugins'>['rows']; marketplaces: Kind<'marketplaces'>['rows']; used: ReadonlySet<string> }> {
   const env = await deps.captureEnv();
   const home = env.HOME || homedir();
   const written = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
@@ -346,7 +346,7 @@ export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ cwd:
   if (own === null) throw new Error('settings.json is not read');
   const listed = await deps.plugins(cwd, l.until);
   const [plugin, market] = await Promise.all([plugins(l, { ...deps, plugins: () => Promise.resolve(listed), manifests: () => Promise.resolve([]) }, cwd, own.value ?? {}), marketplaces(l, deps, cwd)]);
-  return { cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
+  return { folder: written, cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
 }
 
 /** The statement. Each kind answers for itself: one that can't be read says so and takes no other with it. */

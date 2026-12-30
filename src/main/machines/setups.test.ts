@@ -151,7 +151,7 @@ class App {
     await settle();
     return ChangeAnswerSchema.parse(await answering);
   }
-  async changing(stop = false) {
+  async changing(stop?: string) {
     return ChangingSchema.nullable().parse(await this.setups.changing(MINI, stop));
   }
   quit(): void {
@@ -170,7 +170,7 @@ describe('the list', () => {
     expect(JSON.stringify(list)).not.toContain(KEY);
     app.machine.ends = [DONE];
     await app.change((list as { question: string }).question, [1]);
-    expect(app.machine.asked).toMatchObject([{ key: KEY, items: [{ do: 'plugin-update', id: 'old@tools' }] }]);
+    expect(app.machine.asked).toMatchObject([{ key: KEY, folder: '/home/me/.claude', items: [{ do: 'plugin-update', id: 'old@tools' }] }]);
   });
 
   it('is none of a look that isn’t the one shown any more, nor where nothing can be asked', async () => {
@@ -296,7 +296,9 @@ describe('the record', () => {
     const app = new App(new Machine());
     app.machine.how = { failed: 'busy' };
     expect(await app.change()).toEqual({ is: 'sent' });
-    expect(await app.changing()).toMatchObject({ stands: 'over', things: [{ end: { is: 'not-begun' } }, { end: { is: 'not-begun' } }] });
+    expect(await app.changing()).toMatchObject({ stands: 'over', refused: 'busy', things: [{ end: { is: 'not-begun' } }, { end: { is: 'not-begun' } }] });
+    app.quit();
+    expect(await new App(new Machine()).changing()).toMatchObject({ refused: 'busy' });
   });
   it('a failure that doesn’t say so is told as one nobody knows', async () => {
     const app = new App(new Machine());
@@ -313,16 +315,22 @@ describe('while it goes', () => {
     expect(await app.change()).toEqual({ is: 'sent' });
     app.machine.far = { known: true, ends: [DONE], at: 1, later: true };
     expect(await app.changing()).toMatchObject({ stands: 'going', now: 1, stopping: false, things: [{ end: DONE }, { end: null }] });
-    expect(await app.changing(true)).toMatchObject({ stands: 'going', stopping: true });
     const { op } = app.machine.calls[0] as { op: string };
-    expect(app.machine.calls).toEqual([{ op }, { op, stop: true }]);
+    const { sent } = (await app.changing())!;
+    expect(await app.changing(new Date(T0 - 1).toISOString()), 'of one before it').toMatchObject({ stopping: false });
+    const { far } = app.machine;
+    app.machine.far = null;
+    expect(await app.changing(sent), 'nobody has heard it').toMatchObject({ stopping: false, things: [{ end: DONE }, { end: null }] });
+    app.machine.far = far;
+    expect(await app.changing(sent)).toMatchObject({ stands: 'going', stopping: true });
+    expect(app.machine.calls).toEqual([{ op }, { op }, { op }, { op, stop: true }, { op, stop: true }]);
     expect(app.machine.ops.has(op)).toBe(true);
     expect(await app.change()).toEqual({ is: 'refused', why: 'busy' });
     app.machine.ends = [DONE, { is: 'stopped' }];
     app.link!.table.receive({ t: 'done', opId: op, outcome: { state: 'done', result: { ends: app.machine.ends } } } as never);
     await settle();
     expect(await app.changing()).toMatchObject({ stands: 'over', stopping: false, now: null, things: [{ end: DONE }, { end: { is: 'stopped' } }] });
-    expect(app.machine.calls).toHaveLength(2);
+    expect(app.machine.calls).toHaveLength(5);
   });
 
   it('a cut in the middle: it is asked about on the next channel, and nothing goes a second time', async () => {
@@ -335,6 +343,22 @@ describe('while it goes', () => {
     app.back();
     await settle();
     expect([(await app.changing())?.stands, app.machine.asked.length]).toEqual(['over', 1]);
+  });
+
+  it('nobody can say what became of the rest: what had been told stays told, also after a quit', async () => {
+    const app = new App(new Machine());
+    app.machine.how = 'silent';
+    await app.change();
+    app.machine.far = { known: true, ends: [DONE], at: 1 };
+    await app.changing();
+    app.cut();
+    app.machine.ended({ state: 'expired' });
+    app.back();
+    await settle();
+    const known = { stands: 'lost', things: [{ end: DONE }, { end: null }] };
+    expect(await app.changing()).toMatchObject(known);
+    app.quit();
+    expect(await new App(new Machine()).changing()).toMatchObject(known);
   });
 
   it('a quit in the middle: the next start asks what became of it', async () => {

@@ -86,7 +86,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   if (changing?.stands === 'going') return (
     <>
       <Head told={goingHead(name, changing, up, now)} name={name} />
-      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask(true)} />
+      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask(changing.sent)} />
     </>
   );
   const read = held?.read ?? null;
@@ -94,7 +94,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   if (read === null && why === null) return <p role="status" className="m-0 flex items-center gap-2 text-fg-muted"><span aria-hidden className={SPINNER} />{BESIDE.looking}</p>;
   const at = read === null ? null : Date.parse(read.at);
   const head = why !== null ? unreadHead(name, why, at === null ? null : atWords(at, now)) : headOf(name, read!.beside);
-  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, now)] } : head;
+  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
   const acts = can ? actsOf(read!.beside) : null;
