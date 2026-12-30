@@ -20,7 +20,7 @@ import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { awayReason, linkFault, linkingWords, removedWords, silentWords, UNDER_WAY_MS, underWay, type HubAccess, type LinkWhy } from '@shared/machine/condition';
+import { awayReason, linkFault, linkingWords, removedWords, silentWords, UNDER_WAY_MS, type HubAccess, type LinkWhy } from '@shared/machine/condition';
 import { lastWord, phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
@@ -55,8 +55,8 @@ export const selectShownOffline = (state: Pick<MachinesStore, 'machines'>, machi
 export const linkPhaseNow = (machine: MachineRef): LinkPhase => phaseOf(useMachines.getState().machines.get(machine), Date.now());
 
 // The phase clock: the time phases are read at. Two things change with time alone: a reconnecting machine's phase, at its
-// `since` plus the minute, and a restart that is told as under way (RW11 H5), at its end. So the clock moves only then, by one timer armed for the earliest such moment while anything
-// reads it (no tick), and armed again at each roster change. A link that goes down after the clock last moved has its
+// `since` plus the minute, and a restart that is told as under way (RW11 H5), at its end. So the clock moves only then, by
+// one timer armed for the earliest such moment while anything reads it (no tick), and armed again at each roster change. A link that goes down after the clock last moved has its
 // `since` after it, so it reads reconnecting until its own timer moves the clock.
 let clock = Date.now();
 const readers = new Set<() => void>();
@@ -116,7 +116,7 @@ export function useLinkPhase(machine: MachineRef): LinkPhase {
 export const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
   const entry = state.machines.get(machine);
   // a machine another profile's socket reaches has no owner (MachineState) and no hub between
-  return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub, restarting: entry !== undefined && underWay(entry, Date.now()) };
+  return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub };
 };
 export const online = (heard: () => void): (() => void) => {
   for (const event of ['online', 'offline']) window.addEventListener(event, heard);

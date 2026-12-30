@@ -44,7 +44,7 @@ export interface MachinesDeps {
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
   wake: WakeSource; // P5 O15 M2b: main's wake notices and unlocks
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
-  register<N extends 'machines.list' | 'machines.check' | 'machines.stops' | 'machines.restart'>(name: N, handler: MainHandler<N>): void;
+  register<N extends 'machines.list' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting'>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
@@ -97,6 +97,7 @@ export function startMachines(deps: MachinesDeps): Machines {
   deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine as MachineRef)) ?? false }));
   deps.register('machines.stops', async ({ machine, press, chats }) => (await presses?.stops(machine as MachineRef, press, chats)) ?? { answered: false, why: 'offline' });
   deps.register('machines.restart', async ({ machine, question }) => (await presses?.restart(machine as MachineRef, question)) ?? { is: 'refused', why: 'offline' });
+  deps.register('machines.waiting', ({ machine }) => presses?.waiting(machine as MachineRef));
   // P5 O7 M7: the remote bench's handle on the links (MAWS_E2E=1, unpackaged), read through Playwright's app.evaluate
   const removeBenchSeam = installRemoteBenchSeam(env, packaged, { machines: () => remote.machines(), link: (ref) => remote.link(ref) });
   manager.onChanged((machines) => void emit('machines.changed', { machines }));

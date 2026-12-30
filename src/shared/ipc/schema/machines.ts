@@ -75,6 +75,8 @@ export const commands = {
   // It goes at once or not at all, and only while the person and the machine are those the question was asked under.
   'machines.stops': { input: z.strictObject({ machine: MachineRefSchema, press: z.enum(RESTART_PRESSES), chats: StopsInputSchema.shape.chats }), output: StopsAnswerSchema, owner: 'main' },
   'machines.restart': { input: z.strictObject({ machine: MachineRefSchema, question: z.string() }), output: RestartAnswerSchema, owner: 'main' },
+  // RW11 H5: the machine's page is open on a restart that waits there: main asks whether it still does, once a minute at most.
+  'machines.waiting': { input: z.strictObject({ machine: MachineRefSchema }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`machines.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

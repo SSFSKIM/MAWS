@@ -5,7 +5,7 @@
 // itself, never by a clock.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { closedNow, endsOlder, underWay, type Condition, type Fault, type Press } from '@shared/machine/condition';
+import { closedNow, endsOlder, looksAfter, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
 import { checkedAt, checkedWords, headOf, versionsOf, worksOf, type Tone } from '@shared/machine/page-words';
 import { isRestart } from '@shared/machine/press';
@@ -66,6 +66,19 @@ function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
   return look;
 }
 
+/** Main asks what has become of a restart that waits there while its page is looked at, as often as it finds that due. */
+function useWaiting(entry: MachineState): void {
+  const { ref: machine } = entry;
+  const on = useShown() && looksAfter(entry);
+  useEffect(() => {
+    if (!on) return;
+    const ask = () => void ipc.invoke('machines.waiting', { machine });
+    ask();
+    const timer = setInterval(ask, 61_000);
+    return () => clearInterval(timer);
+  }, [machine, on]);
+}
+
 export function MachinePage({ machine }: { machine: MachineRef }) {
   const now = useNow();
   const found = useCondition(machine, now);
@@ -99,6 +112,7 @@ function Heading({ words, name }: { words: string; name: string | null }) {
 function Machine({ entry, condition, now, look }: { entry: MachineState; condition: Condition; now: number; look(): Promise<boolean> }) {
   const { ref, name } = entry;
   const { first } = condition;
+  useWaiting(entry);
   const hub = useHubAccess((s) => (entry.owner === undefined ? null : s.access));
   const seen = useSessions((s) => s.registry.seen[ref]);
   const here = useMachines((s) => s.machines.get(ipc.localMachine)?.build);
@@ -124,7 +138,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
           </span>
         )}
       </div>
-      <Acts entry={entry} condition={condition} first={first} now={now} look={look} />
+      <Acts entry={entry} condition={condition} first={first} look={look} />
       <div className="mt-[26px] border-b border-border">
         {mayKnow === true && <Folders entry={entry} condition={condition} now={now} />}
         {mayKnow !== false && <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />}
@@ -173,7 +187,7 @@ function OlderTerminals({ entry, now, look }: { entry: MachineState; now: number
   );
 }
 
-function Acts({ entry, condition, first, now, look }: { entry: MachineState; condition: Condition; first: Fault | null; now: number; look(): Promise<boolean> }) {
+function Acts({ entry, condition, first, look }: { entry: MachineState; condition: Condition; first: Fault | null; look(): Promise<boolean> }) {
   const { ref, name } = entry;
   useSshAdd((s) => s.links); // whether an update is offered moves with the links
   const restart = useRestart(entry, look);
@@ -202,10 +216,11 @@ function Acts({ entry, condition, first, now, look }: { entry: MachineState; con
   const stands = told !== null && (told.of === 'try' ? first?.name === 'silent' : told.of === 'check' ? entry.said?.check === 'failed' : told.of === shown);
   const chat = up && condition.does.chat.is !== 'no' && closedNow(condition, 'chat') === null;
   const folder = up && entry.owner !== false && condition.does.folder.is !== 'no';
+  const there = isRestart(shown) ? (restart.told?.there ?? null) : (first?.there ?? null);
   return (
     <>
-      {first?.there != null && (!isRestart(shown) || restart.told?.there === true) && <ToDoThere {...first.there} />}
-      {first !== null && (first.kind === 'service' || first.name === 'restarting') && underWay(entry, now) && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
+      {there !== null && <ToDoThere {...there} />}
+      {first !== null && first.kind === 'service' && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
       {(label !== undefined || chat || folder) && (
         <div className="mt-4 flex flex-wrap items-center gap-2" data-machine-acts="">
           {label !== undefined && (

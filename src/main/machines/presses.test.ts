@@ -387,6 +387,99 @@ describe('a lost answer', () => {
   });
 });
 
+describe('a restart that waits for a quiet moment', () => {
+  const WAITS: Stops = { ...YES, stops: [], asked: true };
+  const waiting = async () => {
+    const app = new App(new Machine(), { part: RECORD });
+    await app.press();
+    app.machine.stops = WAITS;
+    return app;
+  };
+  const looks = (app: App) => app.link!.calls.slice(1);
+  const look = async (app: App) => (app.presses.waiting(MINI), await settle(), app.presses.of(MINI)?.[0]);
+
+  it('is asked about while its page is open, once a minute at most, and goes on as long as the machine says that it does', async () => {
+    const app = await waiting();
+    for (let i = 0; i < 5; i += 1) await look(app);
+    expect(looks(app)).toEqual([{ name: MACHINE_STOPS_CALL, input: { of: 'chats' } }]);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(await look(app)).toMatchObject({ stands: 'taken' });
+    expect(looks(app)).toHaveLength(2);
+  });
+
+  it.each([['yes', undefined], ['no-room', 'no-room'], ['no-write', 'no-write']] as const)('is over where the machine says %s and no more that one is out: it didn’t happen, and why', async (can, why) => {
+    const app = await waiting();
+    app.machine.stops = { ...YES, can, ...(can !== 'yes' && { start: undefined }) };
+    expect(await look(app)).toEqual({ press: 'restart-chats', at: new Date(T0).toISOString(), stands: 'undone', ...(why && { why }) });
+    expect(kept().presses).toEqual([]);
+  });
+
+  it('that a full disk ended is asked about further, until there is room for the next press', async () => {
+    const app = await waiting();
+    app.machine.stops = { ...YES, can: 'no-room', start: undefined };
+    await look(app);
+    app.machine.stops = YES;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(await look(app)).toEqual({ press: 'restart-chats', at: new Date(T0).toISOString(), stands: 'undone' });
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await look(app);
+    expect(looks(app)).toHaveLength(2);
+  });
+
+  it('is left as it is by “nothing”, by an answer that doesn’t come, and by one that nobody can read', async () => {
+    const app = await waiting();
+    for (const says of [{ ...YES, can: 'nothing', start: undefined }, { code: 'grade' }, { can: 'later' }] as never[]) {
+      app.machine.stops = says;
+      expect(await look(app)).toMatchObject({ stands: 'taken' });
+      await vi.advanceTimersByTimeAsync(MINUTE);
+    }
+    expect(looks(app)).toHaveLength(3);
+    app.say({ chats: { is: 'ok' } });
+    expect(app.stands).toBeNull();
+  });
+
+  it('is asked about at a new channel once the machine has said how it is, with no page open', async () => {
+    const app = await waiting();
+    app.cut();
+    app.word = { ...app.word!, live: false };
+    app.machine.stops = { ...YES, can: 'no-room', start: undefined };
+    app.back();
+    await settle();
+    expect(looks(app)).toEqual([]);
+    app.say({ chats: RECORD });
+    await settle();
+    expect(app.stands).toBe('restart-chats undone');
+  });
+
+  it('a mawsd that started anew has forgotten it, also where that is heard after it said that none is out', async () => {
+    const app = await waiting();
+    app.machine.stops = YES;
+    await look(app);
+    app.say({ chats: RECORD }, 'start-2');
+    expect(app.stands).toBe('restart-chats forgotten');
+  });
+
+  it('is asked about under its own binding alone, and an answer that comes for another press or another person changes nothing', async () => {
+    const app = await waiting();
+    app.link!.answers.set(MACHINE_STOPS_CALL, () => (app.rebind({ is: 'unread' }), { ok: true, output: YES }) as CallResult);
+    await look(app);
+    app.rebind({ is: 'bound', binding: 'me.keys-1' });
+    expect(app.stands).toBe('restart-chats taken');
+    app.rebind({ is: 'unread' });
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await look(app);
+    expect(looks(app)).toHaveLength(1);
+  });
+
+  it('nothing is asked of one that doesn’t wait: a part that stopped, an answer still lost, no press at all', async () => {
+    const stopped = new App(new Machine());
+    await look(stopped);
+    await stopped.press();
+    await look(stopped);
+    expect(looks(stopped)).toEqual([]);
+  });
+});
+
 describe('what came of it', () => {
   it('is the machine’s own next statement of that part, never one of before the press', async () => {
     const app = new App(new Machine());

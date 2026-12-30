@@ -12,11 +12,13 @@ export const partOf = (press: RestartPress): RestartPart => (press === 'restart-
 
 /**
  * What became of a press that left this Mac: `sent`, nobody said yet; `taken`, the machine took it, and does it now or at a
- * quiet moment; `forgotten`, its MAWS started anew while the press waited there; `lost`, nobody can say any more whether it
- * did anything; `undone`, it did nothing; `again`, the part was restarted for it and has stopped since.
+ * quiet moment; `forgotten`, its MAWS was restarted while the press waited there; `lost`, nobody can say any more whether it
+ * did anything; `undone`, it did nothing, or was given up while it waited; `again`, the part was restarted for it and has stopped since.
  */
 export const PRESS_STANDS = ['sent', 'taken', 'forgotten', 'lost', 'undone', 'again'] as const;
-export const PressedSchema = z.strictObject({ press: z.enum(RESTART_PRESSES), at: z.string(), stands: z.enum(PRESS_STANDS) });
+/** Why the machine couldn't do it yet, where it says so: until it can, the press would do nothing. */
+export const NOT_YET = ['no-room', 'no-write', 'older'] as const;
+export const PressedSchema = z.strictObject({ press: z.enum(RESTART_PRESSES), at: z.string(), stands: z.enum(PRESS_STANDS), why: z.enum(NOT_YET).optional() });
 export type Pressed = z.infer<typeof PressedSchema>;
 
 /** What stops or goes on, as the window is told it: each by the id the machine itself has for it, which is no address here. */

@@ -7,7 +7,7 @@ import { headOf } from './page-words';
 import { PRESS_STANDS, RESTART_PRESSES, type Pressed, type RestartPress, type StopsAsked } from './press';
 import type { MachineRef } from './ref';
 import { MACHINE_RESTART_CAPABILITY, RESTART_REFUSALS } from './restart';
-import { askedWords, olderWords, questionOf, refusalWords } from './restart-words';
+import { askedWords, olderWords, questionOf, refusalThere, refusalWords } from './restart-words';
 import { MACHINE_SAYS_CAPABILITY, NEEDS, type PartSays } from './says';
 
 const NOW = new Date(2026, 11, 30, 10, 45).getTime();
@@ -20,6 +20,7 @@ const machine = (chats: PartSays, pressed?: Pressed[], more: Partial<MachineStat
   said: { heard: { at: at(0), live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { needs: NEEDS, parts: { maws: { is: 'ok' }, chats, terminals: { is: 'ok' }, claude: { is: 'ok' }, sminos: { is: 'ok' } } } } },
   ...(pressed && { pressed }), ...more,
 });
+const DOWN: Partial<MachineState> = { state: 'down', since: at(2) };
 const press = (stands: Pressed['stands'], min = 2, which: RestartPress = 'restart-chats'): Pressed[] => [{ press: which, at: at(min), stands }];
 const head = (entry: MachineState) => headOf(entry, conditionOf(entry, NOW), NOW, { heard: NOW, hub: 'connected' });
 
@@ -31,7 +32,14 @@ describe('what the page says of a restart that was asked for', () => {
         more: ['No chat there can be started, read or answered until it runs again.', 'You asked to restart chats at 10:43 AM.'],
       });
     }
-    expect(head(machine(STOPPED, press('taken', 3), { state: 'down', since: at(2) }))).toEqual({ words: 'MAWS on studio is being restarted', more: ['You asked to restart chats at 10:42 AM.', 'studio can’t be reached meanwhile.'] });
+  });
+
+  it('of a machine that doesn’t answer: that it doesn’t, and only that a restart was asked for', () => {
+    for (const [says, min] of [[STOPPED, 3], [STOPPED, 15], [RECORD, 3]] as const) {
+      const [before, after] = [head(machine(says, undefined, DOWN)), head(machine(says, press('taken', min), DOWN))];
+      expect(after).toEqual({ words: before.words, more: [...before.more, `You asked to restart chats at ${min === 3 ? '10:42' : '10:30'} AM.`] });
+      expect(after.words).toBe('studio doesn’t answer');
+    }
   });
 
   it('waiting for a quiet moment, however long: when it happens, and that chats go on', () => {
@@ -46,7 +54,7 @@ describe('what the page says of a restart that was asked for', () => {
   });
 
   it.each<[Pressed['stands'], number, PartSays, string]>([
-    ['forgotten', 2, RECORD, 'The restart of chats you asked for at 10:43 AM was forgotten: MAWS on studio started anew before it could happen.'],
+    ['forgotten', 2, RECORD, 'The restart of chats you asked for at 10:43 AM didn’t happen: MAWS on studio itself was restarted first.'],
     ['lost', 2, STOPPED, 'studio can’t say whether the restart of chats you asked for at 10:43 AM happened.'],
     ['undone', 2, STOPPED, 'The restart of chats you asked for at 10:43 AM didn’t happen.'],
     ['again', 2, STOPPED, 'Chats were restarted at 10:43 AM, as you asked, and that didn’t last.'],
@@ -57,6 +65,19 @@ describe('what the page says of a restart that was asked for', () => {
     expect(head(entry).more.at(-1)).toBe(words);
     expect(head(entry).words).toBe(head(machine(says)).words);
     expect(conditionOf(entry, NOW).first!.presses[0]).toBe('restart-chats');
+  });
+
+  it('given up while it waited: that it didn’t happen, why where the machine says it, that chats run on, and the press only where it can be pressed', () => {
+    const of = (why?: Pressed['why']) => {
+      const entry = machine(RECORD, [{ ...press('undone', 45)[0]!, ...(why && { why }) }]);
+      const { first } = conditionOf(entry, NOW);
+      return [head(entry).more.at(-1), first!.presses[0], first!.there];
+    };
+    const it = 'The restart of chats you asked for at 10:00 AM didn’t happen';
+    expect(of()).toEqual([`${it}. Chats that run there go on.`, 'restart-chats', expect.anything()]);
+    expect(of('no-room')).toEqual([`${it}: the disk of studio is too full for it. Chats that run there go on. Free some space on studio, then it can be asked for again.`, 'check', null]);
+    expect(head(machine(RECORD, press('undone', 45), DOWN)).more.at(-1), 'of one that is silent nobody knows what goes on').toBe(`${it}.`);
+    expect(of('no-write')).toEqual([`${it}: MAWS can’t write on studio now, and its disk may be full. Chats that run there go on. Free some space on studio, then it can be asked for again.`, 'check', null]);
   });
 
   it('nothing of a part that works, or of one it says nothing of, and nothing of what might be forgotten beforehand', () => {
@@ -85,11 +106,13 @@ describe('the question', () => {
   const TERMINAL = { kind: 'terminal', terminal: 'p', cwd: '/a' } as const;
   const CHAT = { kind: 'session', session: 's' } as const;
 
-  it('names the act and the machine, and always that other people’s work may be interrupted', () => {
+  it('names the act and the machine, and what of other people’s may end with it', () => {
     expect(RESTART_PRESSES.map((press) => [questionOf(press, 'record', 'studio', asked()).title, questionOf(press, 'record', 'studio', asked()).act])).toEqual([
       ['Restart chats on studio?', 'Restart chats'], ['Restart terminals on studio?', 'Restart terminals'], ['End the older terminals on studio?', 'End terminals'],
     ]);
-    for (const press of RESTART_PRESSES) for (const known of [true, false]) expect(questionOf(press, 'stopped', 'studio', asked({ known: { stops: known, goesOn: known } })).others).toBe('Other people’s work there may be interrupted.');
+    for (const known of [true, false]) expect(RESTART_PRESSES.map((press) => questionOf(press, press === 'restart-chats' ? 'record' : 'other-build', 'studio', asked({ known: { stops: known, goesOn: known } })).others)).toEqual([
+      null, 'Other people’s work there may be interrupted.', 'Terminals other people opened there may be among them.',
+    ]);
   });
 
   it('of chats that wait for a quiet moment says so beforehand, and what may end though no chat does', () => {
@@ -102,7 +125,7 @@ describe('the question', () => {
 
   it('says what isn’t known as that, and never as nothing', () => {
     const none = { known: { stops: false, goesOn: false } };
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.'], goesOn: ['What goes on there isn’t known.'] });
+    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.'], goesOn: ['Chats, and terminals opened since.'] });
     expect(questionOf('restart-terminals', 'other-build', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.'] });
     expect(questionOf('restart-chats', 'record', 'studio', asked(none)).stops[0]).toBe('What stops isn’t known.');
     expect(questionOf('end-older-terminals', undefined, 'studio', asked({ ...none, stops: [TERMINAL], goesOn: [CHAT] }))).toMatchObject({
@@ -121,9 +144,14 @@ describe('why nothing was done', () => {
     expect(refusalWords('a-later-word', 'studio', 'restart-chats')).toBe('studio couldn’t do it now, so nothing was done there. Try again in a moment.');
     expect(said).not.toContain(refusalWords('a-later-word', 'studio', 'restart-chats'));
   });
-  it('says that the disk is full only where that was found', () => {
-    expect(refusalWords('no-room', 'studio', 'restart-chats')).toBe('The disk of studio is too full for it. Make room there first. Nothing was done.');
-    expect(refusalWords('no-write', 'studio', 'restart-chats')).toBe('MAWS can’t write on studio now. Its disk may be full. Nothing was done.');
+  it('says that the disk is full only where that was found, and what to do about it; no line to run there, which would end chats', () => {
+    expect(refusalWords('no-room', 'studio', 'restart-chats')).toBe('The disk of studio is too full for it. Nothing was done. Free some space on studio, then try again.');
+    expect(refusalWords('no-write', 'studio', 'restart-chats')).toBe('MAWS can’t write on studio now. Its disk may be full. Nothing was done. Free some space on studio, then try again.');
     expect(refusalWords('busy', 'studio', 'restart-chats')).toBe('It is being restarted already.');
+    for (const why of [...RESTART_REFUSALS, ...OTHERS, 'a-later-word']) expect(refusalThere(why, 'studio')).toBeNull();
+  });
+  it('gives a line to run there only where MAWS there took the press and couldn’t do anything with it', () => {
+    expect(refusalWords('unavailable', 'studio', 'restart-chats')).toBe('studio couldn’t do it now, so nothing was done there. Try again in a moment.');
+    expect(refusalThere('unavailable', 'studio')).toEqual({ words: 'If that doesn’t help, see that the disk of studio has room, and run this there:', line: 'mawsd restart' });
   });
 });

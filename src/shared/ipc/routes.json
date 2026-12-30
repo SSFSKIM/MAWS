@@ -114,6 +114,7 @@
   "machines.list",
   "machines.restart",
   "machines.stops",
+  "machines.waiting",
   "org.cancel",
   "org.change",
   "org.channel.close",

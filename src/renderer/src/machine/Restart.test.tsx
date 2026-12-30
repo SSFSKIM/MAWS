@@ -86,7 +86,7 @@ describe('a part that has stopped', () => {
     expect(fake.invoked('machines.restart')).toEqual([]);
   });
 
-  it('says why nothing was done beside the press; where the machine can’t write, with the line to run there', async () => {
+  it('says why nothing was done beside the press; where the machine can’t write, what to do there and no line that would restart it', async () => {
     page(studio({ chats: STOPPED }));
     await press('Restart chats');
     await reply('machines.stops', asked());
@@ -94,8 +94,12 @@ describe('a part that has stopped', () => {
     expect(told()).toContain('It is being restarted already.');
     await press('Restart chats');
     await reply('machines.stops', asked({ can: 'no-write', question: null }));
-    expect(told()).toContain('MAWS can’t write on studio now. Its disk may be full.');
-    expect(document.querySelector('[data-machine-there] code')!.textContent).toBe('mawsd restart');
+    expect(told()).toContain('MAWS can’t write on studio now. Its disk may be full. Nothing was done. Free some space on studio, then try again.');
+    expect(document.querySelector('[data-machine-there]')).toBeNull();
+    await press('Restart chats');
+    await reply('machines.stops', asked());
+    await reply('machines.restart', { is: 'refused', why: 'unavailable' });
+    expect(document.querySelector('[data-machine-there]')!.textContent).toContain('If that doesn’t help, see that the disk of studio has room, and run this there:mawsd restart');
   });
 
   it('that is well again by the press has nothing to restart, and the machine is read again', async () => {
@@ -117,7 +121,7 @@ describe('the question', () => {
       goesOn: [{ kind: 'session', session: 'b1' }, { kind: 'session', session: 'gone' }, { kind: 'page', session: 'b2' }],
     }));
     expect(dialog()!.getAttribute('aria-labelledby')).not.toBeNull();
-    expect(screen.getByRole('dialog', { name: 'End the older terminals on studio?', description: /Other people’s work there may be interrupted/ })).toBe(dialog());
+    expect(screen.getByRole('dialog', { name: 'End the older terminals on studio?', description: /Terminals other people opened there may be among them\.$/ })).toBe(dialog());
     expect(within(within(dialog()!).getByRole('group', { name: 'Stops' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['pnpm dev in a terminal in atlas', 'A terminal in atlas, opened in a chat that isn’t started', 'A terminal in site, opened in Check the harbor links', 'A terminal in /']);
     expect(within(within(dialog()!).getByRole('group', { name: 'Goes on' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Redraw the coast', 'A session that isn’t listed here', 'A page an agent has open, in Check the harbor links']);
     expect(document.activeElement!.textContent, 'Enter alone ends nobody’s terminal').toBe('Cancel');
@@ -133,6 +137,7 @@ describe('the question', () => {
     await reply('machines.stops', asked({ goesOn: [{ kind: 'session', session: 'b1' }] }));
     expect(dialog()!.textContent).toContain('It happens at the next moment when none of MAWS’s tools is at work there.');
     expect([row('Stops'), row('Goes on')]).toEqual([expect.stringContaining('No chat.'), expect.stringContaining('Redraw the coast')]);
+    expect(dialog()!.textContent).not.toContain('ther people');
     await press('Cancel');
     expect([dialog(), fake.invoked('machines.restart')]).toEqual([null, []]);
   });
@@ -160,9 +165,33 @@ describe('the question', () => {
     expect(within(dialog()!).getByRole('alert').textContent).toBe('You didn’t confirm it, so nothing was sent.');
     await press('Restart chats');
     await reply('machines.restart', { is: 'refused', why: 'no-write' });
-    expect(dialog()!.textContent).toContain('MAWS can’t write on studio now. Its disk may be full. Nothing was done.');
-    expect(dialog()!.querySelector('code')!.textContent).toBe('mawsd restart --engine-host');
-    expect(within(dialog()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['', 'Close']);
+    expect(dialog()!.textContent).toContain('MAWS can’t write on studio now. Its disk may be full. Nothing was done. Free some space on studio, then try again.');
+    expect(within(dialog()!).getAllByRole('button').map((b) => b.textContent), 'and no line to run').toEqual(['Close']);
+  });
+});
+
+describe('a restart that waits', () => {
+  const waits = (more: object = { stands: 'taken' }) => studio({ chats: RECORD }, { pressed: [{ press: 'restart-chats', at: iso(60_000), ...more }] as MachineState['pressed'] });
+  const looks = () => fake.invoked('machines.waiting').length;
+
+  it('has main look after it as long as its page is open, and nothing else has', () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    page(waits());
+    expect(fake.invoked('machines.waiting')).toEqual([{ machine: OTHER_MACHINE }]);
+    act(() => void vi.advanceTimersByTime(3 * 61_000));
+    expect(looks()).toBe(4);
+    roster(studio());
+    act(() => void vi.advanceTimersByTime(3 * 61_000));
+    expect(looks()).toBe(4);
+  });
+
+  it('that didn’t happen is told with its reason, and offers the press once there is room', () => {
+    page(waits({ stands: 'undone', why: 'no-room' }));
+    expect(document.querySelector('[data-machine-said]')!.textContent).toContain('didn’t happen: the disk of studio is too full for it. Chats that run there go on. Free some space on studio');
+    expect([screen.queryByRole('button', { name: /^Restart/ }), document.querySelector('[data-machine-there]')]).toEqual([null, null]);
+    roster(waits({ stands: 'undone' }));
+    expect(acts()[0]).toBe('Restart chats…');
+    expect(document.querySelector('[data-machine-there]')).toBeNull();
   });
 });
 

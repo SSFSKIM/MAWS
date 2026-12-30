@@ -2,7 +2,7 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { awayReason, closedNow, conditionOf, endsOlder, faultWords, linkFault, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, endsOlder, faultWords, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
 import type { Pressed } from './press';
 import type { MachineRef } from './ref';
@@ -232,7 +232,9 @@ describe('a restart that was asked for', () => {
       expect(condition.first).toMatchObject({ kind: 'service', words: 'The part of MAWS that runs chats on studio is being restarted', presses: [], there: null });
       expect([rowWords(condition), closedNow(condition, 'chat')!.words]).toEqual(['restarting', condition.first!.words]);
     }
-    expect(rowWords(of(chats(STOPPED, asked(stands, { min: UNDER_WAY_MS / 60_000 }))))).toBe('chats have stopped');
+    const last = (ms: number) => of(chats(STOPPED, [{ ...asked(stands)[0]!, at: ago(ms) }]));
+    expect(rowWords(last(UNDER_WAY_MS - 1))).toBe('restarting');
+    expect(last(UNDER_WAY_MS), 'then it is told as if nobody had asked').toEqual(of(chats(STOPPED, undefined)));
   });
 
   it('is told of its own part alone, and never of one that works', () => {
@@ -255,14 +257,19 @@ describe('a restart that was asked for', () => {
     expect(of(chats(STOPPED, asked(stands)))).toEqual(of(chats(STOPPED, undefined)));
   });
 
-  it('makes a silence that comes in the middle of it no “doesn’t answer”, in a sentence of its own or as another’s reason', () => {
-    const silent = (min: number, stands: Pressed['stands'] = 'taken') => of(chats(STOPPED, asked(stands, { min }), DOWN));
-    expect(silent(3).first).toMatchObject({ name: 'restarting', kind: 'route', words: 'MAWS on studio is being restarted', short: 'restarting', presses: [] });
-    expect([silent(5).first!.words, silent(3, 'lost').first!.words]).toEqual(['studio doesn’t answer', 'studio doesn’t answer']);
-    const why = { ...NOTHING_KNOWN, restarting: true };
-    expect(awayReason('offline', 'studio', why)).toBe('MAWS on studio is being restarted');
-    expect(linkFault('offline', 'studio', { ...why, here: true })!.name, 'what is this Mac’s own is told as that').toBe('here');
-    expect(linkFault('reconnecting', 'studio', why)).toBeNull();
+  it('is no reason for a silence: a restart of a part leaves the machine’s link as it is', () => {
+    for (const stands of ['sent', 'taken'] as const) expect(of(chats(STOPPED, asked(stands), DOWN))).toEqual(of(chats(STOPPED, undefined, DOWN)));
+    expect(of(chats(STOPPED, asked('taken'), DOWN)).first).toMatchObject({ name: 'silent', presses: ['try'] });
+  });
+
+  it('that a full disk stopped is offered again only once there is room; and no line that restarts it without room is given', () => {
+    const record: PartSays = { is: 'down', why: 'record' };
+    const undone = (why?: Pressed['why']) => of(chats(record, [{ ...asked('undone')[0]!, ...(why && { why }) }])).first!;
+    expect(undone().presses).toEqual(['restart-chats', 'check']);
+    for (const why of ['no-room', 'no-write', 'older'] as const) expect(undone(why)).toMatchObject({ presses: ['check'], there: null });
+    const older = { capabilities: PEERS.slice(0, -1) };
+    expect(of(chats(record, undefined, older)).first!.there).toEqual({ words: 'To restart it, see that the disk of studio has room, and run this there:', line: 'mawsd restart --engine-host' });
+    expect(of(chats(STOPPED, undefined, older)).first!.there).toEqual({ words: 'To start it again, see that the disk of studio has room, and run this there. What runs there goes on:', line: 'mawsd restart' });
   });
 });
 

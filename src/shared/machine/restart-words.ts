@@ -2,21 +2,28 @@
 // what its question says, why nothing was done, and what the machine's page tells of one that was asked for. That it is
 // under way is ./condition's, for every surface.
 //
-// What the machine couldn't tell is said as not known, never as nothing; and that somebody else's work may be cut is said
-// always, since the machine tells no manager of work they can't see.
+// What the machine couldn't tell is said as not known, never as nothing; and where terminals end, that other people's may
+// be among them is said always, since the machine tells no manager of work they can't see.
 import type { MachineState } from '../ipc/schema/machines';
 import { atTime } from './at-time';
-import { orgOldWords, readOnlyWords, removedWords, silentWords, UNDER_WAY_MS, underWay, waits, type Condition, type Fault } from './condition';
+import { orgOldWords, readOnlyWords, removedWords, restartThere, silentWords, UNDER_WAY_MS, waits, type Condition, type Fault } from './condition';
 import { partOf, type Pressed, type RestartPress, type StopsAsked } from './press';
 
 const TOO_LONG = (asked: Pressed, now: number): boolean => now - Date.parse(asked.at) >= UNDER_WAY_MS;
+
+const GO_ON = 'Chats that run there go on.';
+const NOT_YET_WORDS: Record<NonNullable<Pressed['why']>, (machine: string) => string> = {
+  'no-room': (machine) => `the disk of ${machine} is too full for it`,
+  'no-write': (machine) => `MAWS can’t write on ${machine} now, and its disk may be full`,
+  older: () => 'the MAWS that runs chats there is too old for it',
+};
 
 /** What the page says of the restarts that were asked for: beside a part that doesn't work, or a silence. */
 export function askedWords(entry: MachineState, { parts, first }: Condition, now: number): string[] {
   const { name: machine } = entry;
   const silent = first?.kind === 'route';
   return (entry.pressed ?? []).flatMap((asked) => {
-    const { press, stands } = asked;
+    const { press, stands, why } = asked;
     if (press === 'end-older-terminals') return [];
     const part = partOf(press);
     const is = parts[part]?.is;
@@ -26,18 +33,18 @@ export function askedWords(entry: MachineState, { parts, first }: Condition, now
     const did = `You asked to restart ${part} at ${at}`;
     switch (stands) {
       case 'forgotten':
-        return `${it} was forgotten: MAWS on ${machine} started anew before it could happen.`;
+        return `${it} didn’t happen: MAWS on ${machine} itself was restarted first.`;
       case 'lost':
         return `${machine} can’t say whether the restart of ${part} you asked for at ${at} happened.`;
       case 'undone':
-        return `${it} didn’t happen.`;
+        return `${it} didn’t happen${why === undefined ? '' : `: ${NOT_YET_WORDS[why](machine)}`}.${parts[part]?.why === 'record' && !silent ? ` ${GO_ON}` : ''}${why === undefined || why === 'older' ? '' : ` Free some space on ${machine}, then it can be asked for again.`}`;
       case 'again':
         return `${part === 'chats' ? 'Chats' : 'Terminals'} were restarted at ${at}, as you asked, and that didn’t last.`;
     }
-    if (waits(entry, part)) return `${did}. It happens at the next moment when none of MAWS’s tools is at work there. Chats that run there go on.`;
-    if (is === 'restarting' && !silent) return `${did}.`;
-    if (!TOO_LONG(asked, now)) return silent && underWay(entry, now) ? [`${did}.`, `${machine} can’t be reached meanwhile.`] : `${did}.`;
-    return stands === 'sent' ? `${did}. ${machine} hasn’t said yet whether it did.` : silent ? `${did}.` : `${did}, and that hasn’t helped.`;
+    if (silent) return `${did}.`; // which a restart of a part is no reason for
+    if (waits(entry, part)) return `${did}. It happens at the next moment when none of MAWS’s tools is at work there. ${GO_ON}`;
+    if (is === 'restarting' || !TOO_LONG(asked, now)) return `${did}.`;
+    return stands === 'sent' ? `${did}. ${machine} hasn’t said yet whether it did.` : `${did}, and that hasn’t helped.`;
   });
 }
 
@@ -62,7 +69,8 @@ export interface Question {
   /** The sentences beside what is listed, each on its own. */
   stops: readonly string[];
   goesOn: readonly string[];
-  others: string;
+  /** What of other people's may end with it, which the machine tells nobody; null: nothing of theirs does. */
+  others: string | null;
   act: string;
 }
 const TITLE: Record<RestartPress, [title: (machine: string) => string, act: string]> = {
@@ -90,13 +98,17 @@ export function questionOf(press: RestartPress, why: Fault['why'], machine: stri
       quiet ? 'It happens at the next moment when none of MAWS’s tools is at work there. Until then chats go on as they are.'
       : press === 'restart-terminals' && why === 'other-build' ? 'Another version of MAWS still runs the terminals there. It is asked to end, and this one takes over.'
       : null,
-    goesOn: known.goesOn ? (goesOn.length > 0 ? [] : ['Nothing else of yours runs there.']) : [goesOn.length > 0 ? 'There may be more that isn’t known here.' : 'What goes on there isn’t known.'],
-    others: 'Other people’s work there may be interrupted.',
+    goesOn:
+      known.goesOn ? (goesOn.length > 0 ? [] : ['Nothing else of yours runs there.'])
+      : goesOn.length > 0 ? ['There may be more that isn’t known here.']
+      : [press === 'end-older-terminals' ? 'Chats, and terminals opened since.' : 'What goes on there isn’t known.'],
+    others: press === 'restart-chats' ? null : press === 'end-older-terminals' ? 'Terminals other people opened there may be among them.' : 'Other people’s work there may be interrupted.',
   };
 }
 /** Over a question that is asked anew, since what was shown isn't what is there. */
 export const CHANGED = 'What is there has changed since you were asked, so nothing was done. This is what is there now.';
 
+const free = (machine: string): string => `Free some space on ${machine}, then try again.`;
 /** Why nothing was done, or why nothing can be asked. `why`: the machine's word, its endpoint's, the link's or this Mac's. */
 export function refusalWords(why: string, machine: string, press: RestartPress): string {
   switch (why) {
@@ -105,11 +117,11 @@ export function refusalWords(why: string, machine: string, press: RestartPress):
     case 'busy':
       return press === 'end-older-terminals' ? 'They are being ended already.' : 'It is being restarted already.';
     case 'no-room':
-      return `The disk of ${machine} is too full for it. Make room there first. Nothing was done.`;
+      return `The disk of ${machine} is too full for it. Nothing was done. ${free(machine)}`;
     case 'no-write':
-      return `MAWS can’t write on ${machine} now. Its disk may be full. Nothing was done.`;
+      return `MAWS can’t write on ${machine} now. Its disk may be full. Nothing was done. ${free(machine)}`;
     case 'older':
-      return `The MAWS that runs ${partOf(press)} on ${machine} is too old to be restarted from here.`;
+      return `The MAWS that runs ${partOf(press)} on ${machine} is too old to be restarted from here. Restarting ${machine} itself mends it, and ends what runs there.`;
     case 'nothing':
       return press === 'end-older-terminals' ? `No older terminals run on ${machine} now.` : `There is nothing to restart on ${machine} now.`;
     case 'offline':
@@ -135,3 +147,5 @@ export function refusalWords(why: string, machine: string, press: RestartPress):
       return `${machine} couldn’t do it now, so nothing was done there. Try again in a moment.`;
   }
 }
+/** What to do there about a refusal, where a line to run helps: MAWS there couldn't write down what was asked, and a new one opens its record again. */
+export const refusalThere = (why: string, machine: string): Fault['there'] => (why === 'unavailable' ? restartThere(machine) : null);

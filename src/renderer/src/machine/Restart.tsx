@@ -9,7 +9,7 @@ import { addressOf, bareOf, isAddress } from '@shared/machine/address';
 import type { Fault } from '@shared/machine/condition';
 import type { Named, RestartAnswer, RestartPress, StopsAnswer, StopsAsked } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
-import { CHANGED, questionOf, refusalWords } from '@shared/machine/restart-words';
+import { CHANGED, questionOf, refusalThere, refusalWords } from '@shared/machine/restart-words';
 import { ipc } from '../ipc/client';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { displayTitle, listedTitle } from '../sessions/title';
@@ -22,21 +22,19 @@ import { ToDoThere } from './ToDoThere';
 
 export const ASKING = MACHINE.asking;
 export const RESTART_LABELS: Record<RestartPress, string> = { 'restart-chats': MACHINE.restart.chats, 'restart-terminals': MACHINE.restart.terminals, 'end-older-terminals': MACHINE.restart.older };
-/** What is mended on the machine itself, so the line to run there is given with the refusal. */
-const MENDED_THERE: ReadonlySet<string> = new Set(['no-write', 'older']);
 
 async function askStops(machine: MachineRef, press: RestartPress): Promise<StopsAnswer> {
   const chats = chatsHeldOn(machine, useTerminals.getState().terminals);
   const result = await ipc.invoke('machines.stops', { machine, press, ...(chats.length > 0 && { chats }) });
-  return result.ok ? result.value : { answered: false, why: 'unavailable' };
+  return result.ok ? result.value : { answered: false, why: 'failed' };
 }
 async function restart(machine: MachineRef, question: string): Promise<RestartAnswer> {
   const result = await ipc.invoke('machines.restart', { machine, question });
-  return result.ok ? result.value : { is: 'refused', why: 'unavailable' };
+  return result.ok ? result.value : { is: 'refused', why: 'failed' };
 }
 
-interface Told { words: string; /** The line to run on the machine belongs beside it. */ there: boolean }
-interface Open { press: RestartPress; why: Fault['why']; there: Fault['there']; asked: StopsAsked; note: string | null; refused: Told | null; sending: boolean }
+interface Told { words: string; /** What to do on the machine, where that helps. */ there: Fault['there'] }
+interface Open { press: RestartPress; why: Fault['why']; asked: StopsAsked; note: string | null; refused: Told | null; sending: boolean }
 
 export interface Restart {
   /** `fault`: what the press mends; null: nothing is wrong. */
@@ -55,13 +53,14 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
   const [open, setOpen] = useState<Open | null>(null);
   const why = (press: RestartPress, reason: string): Told => {
     if (reason === 'nothing') void look();
-    return { words: refusalWords(reason, name, press), there: MENDED_THERE.has(reason) };
+    return { words: refusalWords(reason, name, press), there: null };
   };
+  const refused = (press: RestartPress, reason: string): Told => ({ ...why(press, reason), there: refusalThere(reason, name) });
   /** What stops now, or why nothing can be asked. */
   const ask = async (press: RestartPress): Promise<{ asked: StopsAsked; question: string } | Told> => {
     const asked = await askStops(machine, press);
     if (!asked.answered) return why(press, asked.why);
-    return asked.question === null ? why(press, asked.can === 'yes' ? 'unavailable' : asked.can) : { asked, question: asked.question };
+    return asked.question === null ? why(press, asked.can === 'yes' ? 'failed' : asked.can) : { asked, question: asked.question };
   };
   const begin = async (press: RestartPress, fault: Fault | null) => {
     if (going !== null || open !== null) return;
@@ -73,10 +72,10 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
       const answer = await restart(machine, found.question);
       if (answer.is !== 'refused') return setGoing(null);
       changed = answer.why === 'changed';
-      found = changed ? await ask(press) : why(press, answer.why);
+      found = changed ? await ask(press) : refused(press, answer.why);
     }
     setGoing(null);
-    if ('asked' in found) setOpen({ press, why: fault?.why, there: fault?.there ?? null, asked: found.asked, note: changed ? CHANGED : null, refused: null, sending: false });
+    if ('asked' in found) setOpen({ press, why: fault?.why, asked: found.asked, note: changed ? CHANGED : null, refused: null, sending: false });
     else setTold(found);
   };
   const confirm = async (from: Open) => {
@@ -85,7 +84,7 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
     const answer = await restart(machine, from.asked.question!);
     if (answer.is !== 'refused') return setOpen(null);
     if (answer.why === 'step-up-cancelled') return still({ note: refusalWords(answer.why, name, from.press) });
-    if (answer.why !== 'changed') return still({ refused: why(from.press, answer.why) });
+    if (answer.why !== 'changed') return still({ refused: refused(from.press, answer.why) });
     const found = await ask(from.press);
     still('asked' in found ? { asked: found.asked, note: CHANGED } : { refused: found });
   };
@@ -105,7 +104,7 @@ function Question({ machine, name, open, onConfirm, onClose }: { machine: Machin
         <SheetForm canSubmit={false} onSubmit={() => {}} submitClass={PRIMARY} cancelLabel={MACHINE.close}>
           <div>
             <p id={about} role="alert" className="m-0 text-fg-muted">{refused.words}</p>
-            {refused.there && open.there !== null && <ToDoThere {...open.there} />}
+            {refused.there !== null && <ToDoThere {...refused.there} />}
           </div>
         </SheetForm>
       </Sheet>
@@ -120,7 +119,7 @@ function Question({ machine, name, open, onConfirm, onClose }: { machine: Machin
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
           <Row label={MACHINE.stops} items={asked.stops} machine={machine} more={stops} />
           <Row label={MACHINE.goesOn} items={asked.goesOn} machine={machine} more={goesOn} />
-          <p className="m-0 border-t border-border pt-3 text-fg-muted">{others}</p>
+          {others !== null && <p className="m-0 border-t border-border pt-3 text-fg-muted">{others}</p>}
         </div>
       </SheetForm>
     </Sheet>
