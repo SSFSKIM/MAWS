@@ -14,7 +14,8 @@
 // (units/unit.ts's `apply`: written when changed, loaded, the daemon restarted when a loaded unit changed, or when
 // `current` now names another release). On Linux the release is activated as one transition: a failure after `current`
 // flipped (the wrapper, the unit, its restart) puts `current` back, as a failed unit transition puts its file back, so a
-// retry sees the flip again and completes it; only once it is active are older releases pruned. Idempotent.
+// retry sees the flip again and completes it, and what ran before is made sure to run (`runsAsked`); only once it is active
+// are older releases pruned. Idempotent.
 // An uninstall unloads the unit (which ends `mawsd`; the hosts and their sessions keep running, and the next app
 // connects to the engine host in either shape), removes its file, the wrappers and the links that are ours.
 //
@@ -44,8 +45,8 @@ import { InstallRefusal } from './refusal';
 import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
 import { lastLook, reloadOwn, runningRelease, type LookDeps } from './update';
 import { launchdUnit } from './units/launchd';
-import { systemdUnit } from './units/systemd';
-import { DEFAULT_LABEL, UnderWayError, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
+import { mainPid, systemdUnit } from './units/systemd';
+import { DEFAULT_LABEL, LingerError, NotRunningError, UnderWayError, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
@@ -187,8 +188,8 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
   try {
     return await activate(options, deps, unit, pack, look);
   } catch (error) {
-    // the release that was current is current again, and what ran runs (activate's rollback)
-    if (look !== null && (error as NodeJS.ErrnoException).code === 'ENOSPC') throw new InstallRefusal('no-room', `--update: ${(error as Error).message}; the installed release runs on`);
+    // the release that was current is current again (activate's rollback)
+    if (look !== null && (error as NodeJS.ErrnoException).code === 'ENOSPC') throw new InstallRefusal('no-room', `--update: ${(error as Error).message}; the installed release stays`);
     throw error;
   } finally {
     release();
@@ -226,24 +227,27 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const wrapper = wrapperPath(profileDir);
   const mawsWrapper = wrapperPath(profileDir, 'maws');
   const unitWasInstalled = existsSync(unit.file);
-  let linked: InstallResult['linked'];
-  let mawsLinked: InstallResult['linked'];
+  let linked: InstallResult['linked'] = null;
+  let mawsLinked: InstallResult['linked'] = null;
   let change: UnitChange;
+  let ran: number | null = null; // the process that ran before
   try {
+    ran = pack === null ? null : mainPid(deps.run, unit.name);
     mkdirSync(dirname(wrapper), { recursive: true, mode: 0o700 });
     writeWhole(wrapper, wrapperText(spec), 0o700);
     writeWhole(mawsWrapper, wrapperText(spec, 'maws'), 0o700);
     const linking = isDefaultProfile(profileDir, deps.platform, deps.env, deps.home);
     linked = linking ? link(join(deps.home, '.local', 'bin'), wrapper, 'mawsd') : null;
     mawsLinked = linking ? link(join(deps.home, '.local', 'bin'), mawsWrapper, 'maws') : null;
-    // the unit runs `current`, which now names another release, or (board ticket 934) `same`: the app asks only when the
-    // daemon it read runs another build, as one an interrupted flip left on the release before does. Restarted unless this
-    // apply brought up a fresh process (it started one that did not run, or restarted a changed unit); enabling a unit
-    // that runs disabled starts none. Its hosts and sessions keep running (KillMode=process)
+    // the unit runs `current`, which now names another release, or (board ticket 934) `same`: an interrupted flip left the
+    // daemon on the release before, unless it runs this very one, which another install has restarted since anybody looked
+    // (RW11 H5) and nobody restarts again. Restarted unless this apply brought up a fresh process (it started one that did
+    // not run, or restarted a changed unit); enabling a unit that runs disabled starts none. Its hosts and sessions keep
+    // running (KillMode=process)
     const wasRunning = flip !== null && unit.running();
     const applied = await unit.apply(unit.render(spec));
     change = applied.change;
-    if (wasRunning && !applied.fresh && (flip!.flipped || kept !== null)) {
+    if (wasRunning && !applied.fresh && (flip!.flipped || (kept !== null && runningRelease(unit, deps) !== kept))) {
       unit.restart();
       change = 'updated';
     }
@@ -253,10 +257,43 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     // passing one whose lingering daemon still runs the previous release: put it back, so the retry restarts the unit.
     const noManagerEver = error instanceof UnitError && error.code === 2 && !unitWasInstalled;
     if (flip?.flipped && !noManagerEver && !(error instanceof UnderWayError)) restoreCurrent(deps.home, flip.previous);
-    throw error;
+    if (flip === null || noManagerEver || !(await runsAsked(error, flip, ran, unit, deps))) throw error;
+    change = 'updated';
   }
   const release = flip === null ? null : { ...flip, pruned: pruneReleases(deps.home) };
   return { unit, change, wrapper, linked, maws: { wrapper: mawsWrapper, linked: mawsLinked }, ref, ignoredDelegationId, release };
+}
+
+// RW11 H5: what runs once an activation failed and `current` is back, for the failure says that what ran before runs. A
+// restart that fails may have stopped the old process and started none, and a `current` put back starts nothing: so it is
+// started here, and counts once it has lived a while, for one that ends at once is tried again and again. One that didn't run
+// before isn't started. False: the failure stands as it is. True: what was started is the release asked for, whose flip an
+// earlier install had made. Anything else is thrown in the failure's place.
+const LIVES_MS = 3_000;
+async function runsAsked(error: unknown, flip: ReleaseFlip, ran: number | null, unit: Unit, deps: InstallDeps): Promise<boolean> {
+  // nobody knows, or the error says itself what is in the way, and came before anything was stopped
+  const code = (error as { code?: unknown }).code;
+  if (error instanceof UnderWayError || error instanceof LingerError || code === 2 || code === 'ENOSPC') return false;
+  const why = (error as Error).message;
+  const pid = () => {
+    const now = mainPid(deps.run, unit.name);
+    if (now === null || ran === null) throw new UnderWayError(`${why}; what runs now could not be told`);
+    return now;
+  };
+  let now = pid();
+  if (now !== 0 && now === ran) return false; // it never stopped
+  if (now === 0 && ran !== 0) {
+    try {
+      unit.start();
+    } catch (again) {
+      if (again instanceof UnderWayError) throw again;
+    }
+    now = pid();
+  }
+  if (now !== 0) await deps.sleep(LIVES_MS);
+  if (now === 0 || pid() !== now) throw new NotRunningError(`${why}; mawsd doesn’t run now`);
+  if (runningRelease(unit, deps) !== (flip.flipped ? flip.previous : flip.release)) throw new UnderWayError(`${why}; which release runs now could not be told`);
+  return !flip.flipped;
 }
 
 // The canonical unit is this profile's, as the probe reads it; anything else is refused, changing nothing.
@@ -279,7 +316,7 @@ const roomFor = (deps: InstallDeps, profileDir: string): number => {
 // A copy that filled the disk: Node's cpSync says EIO of it, or another code, so the room that is left tells it.
 function uncopied(deps: InstallDeps, profileDir: string, error: unknown): void {
   const room = roomFor(deps, profileDir);
-  if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: the copy failed (${(error as Error).message}) with ${room} bytes left; the installed release runs on`);
+  if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: the copy failed (${(error as Error).message}) with ${room} bytes left; the installed release stays`);
 }
 
 // RW11 H5: the release lies there whole, and the next thing is the flip, or the restart that an ended one still owes.

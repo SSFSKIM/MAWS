@@ -17,9 +17,15 @@ export class FakeManagers {
   // systemd
   readonly enabled = new Set<string>();
   readonly active = new Set<string>();
-  readonly pids = new Map<string, number>(); // RW11 H5: a unit's main process, as `show -p MainPID` says it; none: 0
+  // RW11 H5: an active unit's main process, as `show -p MainPID` says it, another one at each start (numbers no real process has)
+  readonly pids = new Map<string, number>();
+  private nextPid = 5_000_001;
   readonly jobs = new Map<string, number>(); // RW11 H5: a unit's job under way, as `show -p Job` says it
   readonly bounds = new Map<string, number | undefined>(); // and how long each call was given
+  begin(unit: string): void {
+    this.active.add(unit);
+    this.pids.set(unit, this.nextPid++);
+  }
   userManager = true; // false: `systemctl --user` reaches no user manager (a container)
   // loginctl
   linger = false;
@@ -101,7 +107,7 @@ export class FakeManagers {
       case 'show':
         if (rest.join(' ').endsWith('-p NeedDaemonReload --value')) return ok(this.unitLines?.includes('NeedDaemonReload yes') === true ? 'yes\n' : 'no\n');
         if (rest.join(' ').endsWith('-p Job --value')) return ok(`${this.jobs.get(rest[0]!) ?? ''}\n`);
-        return rest.join(' ').endsWith('-p MainPID --value') ? ok(`${this.pids.get(rest[0]!) ?? 0}\n`) : fail(64, `systemctl ${args.join(' ')}: not faked`);
+        return rest.join(' ').endsWith('-p MainPID --value') ? ok(`${this.active.has(rest[0]!) ? (this.pids.get(rest[0]!) ?? 0) : 0}\n`) : fail(64, `systemctl ${args.join(' ')}: not faked`);
       case 'daemon-reload':
         return ok();
       case 'is-enabled':
@@ -110,15 +116,17 @@ export class FakeManagers {
         return this.active.has(unit) ? ok('active\n') : fail(3, '', 'inactive\n');
       case 'enable':
         this.enabled.add(unit);
-        if (rest[0] === '--now') this.active.add(unit);
+        if (rest[0] === '--now' && !this.active.has(unit)) this.begin(unit);
         return ok();
       case 'disable':
         this.enabled.delete(unit);
         if (rest[0] === '--now') this.active.delete(unit);
         return ok();
       case 'restart':
+        this.begin(unit);
+        return ok();
       case 'start': // P5 O2 M7
-        this.active.add(unit);
+        if (!this.active.has(unit)) this.begin(unit);
         return ok();
       default:
         return fail(64, `systemctl ${verb}: not faked`);
