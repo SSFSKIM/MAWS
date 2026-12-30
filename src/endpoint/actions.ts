@@ -516,7 +516,8 @@ export class Actions {
       if (channel.closed) return;
       const part = (action.args as CommandInput<'files.writePart'>).part;
       const id = createHash('sha256').update(JSON.stringify([word, action.action, decision.target, part.id])).digest('base64url');
-      scoped = { ...action.args, part: { ...part, id } };
+      if (!decision.target) return refuse('unavailable');
+      scoped = { ...action.args, engine: decision.target.session, part: { ...part, id } };
     }
     if (decision.stands?.() === false) return this.#again(m, refuse);
 

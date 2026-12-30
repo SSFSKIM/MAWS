@@ -612,6 +612,28 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
 
   // ---- P5 O7 M4 ------------------------------------------------------------------------------------------------------
 
+  it('does not finish a staged save after a handoff between the final rank check and the write', async () => {
+    const l = await lab();
+    const repo = await gitRepo();
+    l.place('app-r', 'eng-r', { directory: repo.root });
+    checkoutServices(l, repo);
+    const path = repo.path('notes.txt');
+    writeFileSync(path, 'old');
+    const write = l.f.spine.handlers.get('files.writePart')!;
+    let handed = false;
+    l.f.spine.handle('files.writePart', (input, context) => {
+      if ((input as { part: { offset: number } }).part.offset === 4 * MiB) {
+        handed = true;
+        l.f.spine.set('app-r', 'other', { ...l.f.spine.records.get('app-r')!, engineSessionId: 'other' });
+      }
+      return write(input, context);
+    });
+    const result = await l.a.cmd('files.write', { appSessionId: 'app-r', path, content: 'a'.repeat(5 * MiB), expectedHash: sha256('old') }).catch(() => null);
+    expect(handed).toBe(true);
+    expect(result).not.toMatchObject({ status: 'ok' });
+    expect(readFileSync(path, 'utf8') === 'old').toBe(true);
+  });
+
   it('saves over 4 MiB across a cut, by offset, without changing the file before the last part', async () => {
     const l = await lab();
     const repo = await gitRepo();

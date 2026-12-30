@@ -385,8 +385,8 @@ export const commands = {
   'files.unwatch': { input: SessionPathSchema, output: z.void(), owner: 'machine' },
   'files.openExternal': { input: FilesOpenExternalInputSchema, output: FilesOpenExternalOutputSchema, owner: 'machine' },
   // E5 start: the hash-checked save. Not a read: never in the renderer's QUERY_COMMANDS.
-  'files.writePart': { input: FilesWriteInputSchema.omit({ content: true }).extend({ part: SavePartSchema }), output: SavedPartSchema, owner: 'machine' },
-  'files.writeOutsidePart': { input: FilesWriteOutsideInputSchema.omit({ content: true }).extend({ part: SavePartSchema }), output: SavedPartSchema, owner: 'machine' },
+  'files.writePart': { input: FilesWriteInputSchema.omit({ content: true }).extend({ part: SavePartSchema, engine: z.string().min(1).optional() }), output: SavedPartSchema, owner: 'machine' },
+  'files.writeOutsidePart': { input: FilesWriteOutsideInputSchema.omit({ content: true }).extend({ part: SavePartSchema, engine: z.string().min(1).optional() }), output: SavedPartSchema, owner: 'machine' },
   'files.write': { input: FilesWriteInputSchema, output: FilesWriteOutputSchema, owner: 'machine' },
   // E5 end
   // UX wave U6e: the save of a file outside the session's directories (bridged), and the grant of a chosen file
