@@ -26,14 +26,16 @@ export interface LocalOrg {
   /**
    * Enrolls a machine as `name`: `run` is given a fresh v2 code and runs the machine's enrollment with it (its
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
-   * Resolves with what `run` printed, after it ended with status 0.
+   * Resolves with what `run` printed, after it ended with status 0. `again`: the org has it already, and it takes a new key.
    */
-  enroll(name: string, run: (code: string) => Promise<Ran>): Promise<Ran>;
+  enroll(name: string, run: (code: string) => Promise<Ran>, again?: 'again'): Promise<Ran>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
    * in a successor the admin signs. */
   revokeClient(): Promise<void>;
+  /** A change to the org's state, signed by the admin (who owns what, who is a member). */
+  amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
@@ -43,14 +45,14 @@ export interface LocalOrg {
 
 // What the bundle of local-hub.ts gives, as far as this module uses it.
 type IssuedCode = { code: string; k: Uint8Array; enrollment: string };
-type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
+type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; email?: string; role?: string; devices: Record<string, unknown>[] }[]; machines: { ref: string; owners: string[] | 'org' }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
 type Member = {
   readonly id: string;
   readonly admin: { org: string };
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
   readonly person: { json<T>(path: string): Promise<T> };
   head(): Promise<{ state: OrgStateLike }>;
-  code(): Promise<IssuedCode>;
+  code(machine?: string): Promise<IssuedCode>;
   awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
   list(enrollment: string, k: Uint8Array): Promise<unknown>;
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
@@ -82,6 +84,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     let client: string | undefined;
     return {
       url: hub.url,
+      amend: (what, edit) => member.amend(what, edit),
       async revokeClient() {
         const lost = (await member.head()).state.members.find(m => m.id === member.id)?.devices.find(d => d.id === client);
         if (!client || lost === undefined) throw new Error('missing scratch device');
@@ -94,8 +97,8 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           state.revoked.push(...revoked);
         });
       },
-      async enroll(name, run) {
-        const issued = await member.code();
+      async enroll(name, run, again) {
+        const issued = await member.code(again && name); // a machine the hub has enrolls again by a code that names it
         const running = run(issued.code);
         const posted = await Promise.race([member.awaitPosted(issued.enrollment, 60_000), running.then((ran) => ({ ended: ran }))]);
         if (posted === null || 'ended' in posted) {

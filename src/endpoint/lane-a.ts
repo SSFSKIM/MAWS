@@ -18,10 +18,11 @@
 // a `done` whole (`outcomeFor`); the whole outcome is the sender's by `query`.
 //
 // UX wave U1, UC-1 (U1a's Interfaces §B, "One holder"): the bridge publishes nothing when it takes an answer, so a copy of
-// a `sminos.answer` or a `sminos.decide` keeps the session and the request its digest names, and when sminos's result
+// an answer, decision or dismissal keeps the session and the request its digest names, and when sminos's result
 // for the op says `done` the endpoint tells its own spine once (`accepted`: `laneA.accepted`), so this machine's lane A
 // list stops counting the request before the bridge's settlement. A telling that fails is logged; the `done` still goes.
 import { KEPT_S, type Action, type RefusalReason } from 'org-protocol';
+import type { AcceptedAt } from '@shared/ipc/schema/lane-a';
 import type { RemoteChannel } from './channels';
 import type { DrawRefusal, QueryAnswer, Rl10, RpcResult } from './rl10/link';
 import type { SessionTarget } from './sources';
@@ -39,7 +40,7 @@ export type LaneAContext = {
   /** The cap on held copies (LANE_A_MAX). */
   max?: number;
   /** UC-1: this machine's spine told that sminos took an answer to `request` of the engine session `session`. */
-  accepted?(session: string, request: string): Promise<void>;
+  accepted?(session: string, request: string, at?: AcceptedAt): Promise<void>;
   log?(line: string): void;
 };
 
@@ -47,17 +48,20 @@ type Sender = { member: string; fingerprint: string };
 /** A copy handed down: its op, its sender, its channel (and that channel's close listener), the hold while awaited; for
  * an answer, the request its digest names (UC-1). */
 type Copy = Sender & { opId: string; channel: RemoteChannel; until: number; off(): void; release: (() => void) | null; answers: Answered | null };
-type Answered = { session: string; request: string };
+type Answered = { session: string; request: string; at?: AcceptedAt };
 
 /** The ops that answer a request: their copies tell the spine when sminos's result is `done` (UC-1). */
-const ANSWERS: ReadonlySet<string> = new Set(['sminos.answer', 'sminos.decide']);
+const ANSWERS: ReadonlySet<string> = new Set(['sminos.answer', 'sminos.decide', 'sminos.dismiss']);
 /** The session and request an answer's digest names, or null for an op that answers nothing. */
 function answeredBy(action: Action): Answered | null {
   if (!ANSWERS.has(action.action)) return null;
   const digest = (action.args as { digest?: unknown }).digest;
   if (typeof digest !== 'object' || digest === null) return null;
   const { session, request } = digest as { session?: unknown; request?: unknown };
-  return isText(session) && isText(request) ? { session, request } : null;
+  if (!isText(session) || !isText(request)) return null;
+  const { appearance } = action.args;
+  if (action.context?.lane === 'A' && isText(appearance)) return { session, request, at: { launch: action.context.launch, appearance } };
+  return action.action === 'sminos.dismiss' ? null : { session, request };
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -128,10 +132,10 @@ export class LaneA {
   }
 
   /** UC-1: the spine told an answer was taken, once per op (the copies of an op are let go with their result). */
-  #accepted({ session, request }: Answered): void {
+  #accepted({ session, request, at }: Answered): void {
     const tell = this.ctx.accepted;
     if (tell === undefined) return;
-    void tell(session, request).catch((error: unknown) => {
+    void tell(session, request, at).catch((error: unknown) => {
       this.ctx.log?.(`endpoint: the spine could not be told that sminos took an answer to ${request}: ${(error as Error).message}; it leaves the list at its settlement`);
     });
   }

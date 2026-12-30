@@ -83,6 +83,8 @@ Text indexed by an earlier build has no message ids. A text hit then has an opaq
 
 To ask *about* a terminal session (its files, its Git, its tasks) there is `session.terminalRecord { "session": "E1" }`, which answers its record with the app session, and the commands that take that ([the design](../doperpowers/specs/2026-12-23-remote-terminal-records-design.md)). They place it by the same rule.
 
+A **draft** can arrive before that record does. Under `rl2.terminal-tools`, `session.terminalDraft.get` and `.set` take the engine session (`session`) and use its current record on the host, never a successor found by following an old id. No record means unread, not empty. These are the same per-reader rows as app drafts. A write must name the revision it replaces (null for no row); clearing returns `{ cleared: revision }`, so even an offline edit can name the exact clear it started from.
+
 ## On the machine
 
 - **Sending something of a session.** Know its engine session when you read it, not after: take it from the same read as the content (`sessionId` on an attention item and on a search hit, `launches` beside the items). Then `whose(ranks, seen, came, grade)`: null, or the lane and the address to send it under. `seen` is every placement you read or heard of the record since you began, so a move under the read narrows and never widens. Send in the same step as you ask. The launch of a request is that of the bridge child whose stream listed it, not the one last found at the socket.
