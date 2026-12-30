@@ -15,6 +15,8 @@ Somebody opens a session to see what it is doing now. That takes the same time w
 
 **What the build settled.** Most faults the reviews found were of two sorts, and each now has one place that rules it out. *Which opening is this of?* One value, `OpeningBasis` (session, launch, the host's build), is made where an answer is received and nowhere else; everything that was read of a launch holds it, and it is compared there alone. *Was nothing there, or could it not be read?* Every read of a launch answers what was read, that it is gone, or that it failed, and an answer covers a stretch only where it says so.
 
+**Beside the text below.** A page's content is up to 192 KiB of it, and a longer single text stays a head until it is opened. With the host's build known, the newest content is read by its place (`session.content`). Numbers from the tally stand beside "Earlier ones aren't loaded", also where nothing of the sort is loaded at all; for agents, reviews count with them. Of what the host leaves out, jobs and blocked calls are said; turns, waits and teammates never came near their bounds. Reading two screens ahead holds for every transcript, and only for somebody who moves up.
+
 ## The decision
 
 **The old part of an opening becomes sparse.** An opening is still a list of the launch's own events, in order, taken by the same reducers. From a place `from` on, it has every event, as today. Before `from`, it has only the **witnesses**: the events that what is open now, or anything from `from` on, can't be read rightly without. The rest is paged when somebody goes there.
@@ -102,7 +104,7 @@ A telling gains a fourth `how` beside `live`, `missed` and `whole`: **`first`**.
 | Stepping from prompt to prompt, ↑ recall | Stepping pages back at the top as today; recall has the history list already |
 | Fork, edit and resend, rewind | By the message's id, on the host; not by what is loaded |
 | Ended agents, sources, files and documents made | What is loaded, the number from the tally where it has one, and "Earlier ones aren't loaded" with a way to load them |
-| A saved copy of a session | Says from where it holds it, as it does for text left out |
+| A saved copy of a session | As before: it was always the newest part alone. It ends where the first answer's own rows begin, so no witness gets into it |
 
 The build looks for more of these before it starts (whatever reads the store's turns outside the transcript's view) and adds them here.
 
