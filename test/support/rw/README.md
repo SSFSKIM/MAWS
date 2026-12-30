@@ -7,15 +7,16 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 | What | How |
 |---|---|
 | [One journey between two machines](#rw8s-journey), with faults | `pnpm e2e:rw-proof` |
-| [Peers](#functional-checks-no-timing-verdict): delivery, spawn, retire, a query beside held work | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
+| [Peers](#functional-checks-no-timing-verdict): local delivery, loopback spawn and replicated membership | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
+| [A peer’s lifecycle](../../../e2e/rw.life.ts): stop, wake and retire beside a held launch, recover lost answers | `scripts/rw-life.sh` |
 | What became of a message between two machines (RW10 G7): each step, cut links, killed daemons, an older sminos at either end | `pnpm e2e:rw-fate`, its account in `test-results/rw-fate/account.md` |
 | [Two real Macs](#between-two-macs), only with the owner's yes | `scripts/rw-two-macs.sh` |
 
 [scenarios.ts](scenarios.ts) names every cell: an action, its route, what it starts from and what has to be seen.
 [evidence.ts](evidence.ts) says when an attempt counts. `exportCatalog` ([run.ts](run.ts)) is what the pinned sminos producer
 is started with. It refuses a catalog that differs from its own copy, so a changed scenario takes a new `version` there and
-in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (`machine/*` but
-`upload`), and shapes that nothing reads.
+in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (including the
+retired peer RPC cases and `machine/*` except `upload`), and shapes that nothing reads.
 
 ## RW8's journey
 

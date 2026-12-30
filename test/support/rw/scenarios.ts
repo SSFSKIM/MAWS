@@ -97,10 +97,15 @@ group('B')('browser-input', 'press', 'updated-frame', 'applied', 32768);
 group('folder')('chat', 'create', 'opened', 'started', 0, { newCapability: true });
 const peer = group('peer');
 peer('discover', 'presence-change', 'found', 'observed', 256);
+peer('spawn', 'invoke', 'reported', 'started');
 peer('open', 'select-spawned', 'cold', 'observed', text);
 peer('deliver', 'invoke', 'submitted entered answered', 'answered');
 peer('held', 'invoke', 'held', 'held');
 peer('wake', 'invoke', 'reported', 'entered');
+peer('stop', 'invoke', 'reported', 'stopped');
+peer('retire', 'invoke', 'reported', 'retired');
+peer('busy-stop', 'invoke', 'reported', 'stopped');
+peer('busy-query', 'invoke', 'found', 'observed', 256);
 peer('lost-reply', 'invoke', 'recovering reported', 'entered');
 
 
@@ -109,7 +114,7 @@ peer('lost-reply', 'invoke', 'recovering reported', 'entered');
 const tools = new Set(['browse', 'file', 'diff', 'save', 'save-race', 'watch', 'terminal', 'terminal-bulk']);
 const safety = new Set(['upgrade', 'rollback', 'revoked', 'draft-race', 'save-race', 'queue-race', 'cut-before']);
 const stress = new Set(['cold-long', 'cold-small', 'short-drop', 'long-drop', 'reopen', 'switch', 'stream', 'notice',
-  'wake-attention', 'terminal', 'send', 'steer', 'answer', 'stop', 'lost-reply']);
+  'wake-attention', 'terminal', 'send', 'steer', 'answer', 'stop', 'lost-reply', 'busy-stop', 'busy-query']);
 const analogues: Record<string, string> = {
   pair: 'register-local-account', repair: 'restart-local-service', 're-enroll': 'replace-local-account',
   'short-drop': 'resume-local-reader', 'long-drop': 'replace-local-reader', 'wake-attention': 'resume-local-feed',
@@ -123,7 +128,7 @@ export function protocolOf(scene: Scene) {
   if (name === 'browser' || name === 'browser-input') return 'agent-browser';
   if (scene.id === 'peer/open') return 'terminal-session';
   if (scene.id === 'peer/discover') return 'presence';
-  if (scene.owner === 'peer') return 'project-log';
+  if (scene.owner === 'peer') return ['deliver', 'held', 'wake', 'lost-reply'].includes(name) ? 'project-log' : 'peer-rpc';
   if (scene.owner === 'folder' || tools.has(name)) return 'workspace';
   return { A: 'terminal-session', B: 'app-session', machine: 'machine' }[scene.owner];
 }
