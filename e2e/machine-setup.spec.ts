@@ -90,7 +90,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
     copyFileSync(join(__dirname, '../test/support/mcp-cli-script.js'), join(there.dir, 'mcp-cli-script.js'));
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
