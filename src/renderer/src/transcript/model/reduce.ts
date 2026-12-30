@@ -20,6 +20,7 @@ import { emptySheetIndex, noteSheetCall, noteSheetDeliveries, noteSheetResult, t
 import { handbackReport } from '@shared/engine/peer-envelope';
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
+import { beforePlace } from '@shared/graph/event-id';
 import { isLight } from '@shared/graph/light-event'; // RW5
 import { isHead, isUnread, withCut, type CutEvents } from './cut'; // RW5
 
@@ -35,6 +36,7 @@ export interface LiveBlock {
   rowId: RowId;
   completed: boolean;
   // Additive to the X3 definition: how derive.ts places the row and fills its static fields once the block completes.
+  witness?: true; // the marker stands before the contiguous events; never append across that gap
   markerEventId: EventId | null; // the first delta's event, kept in `events` as the row's position; null when the block never streamed
   completeEventId: EventId | null;
   completedAt: string | null;
@@ -852,14 +854,17 @@ function apply(batch: Batch, event: SessionEvent): void {
       const piece = event.textDelta ?? event.thinkingDelta ?? event.inputJsonDelta ?? '';
       const identity = blockIdentityOf(apiMessageId, event.blockIndex);
       const entry = turn.live.get(identity);
-      if (entry) {
+      const witness = state.from && beforePlace(event, state.from);
+      // The first piece on this side is structural too: give it a marker
+      // of its own and start its buffer afresh, without the witness prefix.
+      if (entry && (entry.completed || !entry.witness || witness)) {
         batch.textAppends += 1; // perf-under-load M5a: the state keeps its shape (`shapeOf`)
         if (!entry.completed) turn.live.set(identity, { ...entry, buffer: type === 'tool_use' ? entry.buffer + piece : appendStripped(entry.buffer, piece), ...(type === 'text' && { sourceText: (entry.sourceText ?? '') + piece }) });
         return;
       }
       turn.live.set(identity, {
         apiMessageId, blockIndex: event.blockIndex, blockType: type, buffer: type === 'tool_use' ? piece : appendStripped('', piece), ...(type === 'text' && { sourceText: piece }), rowId: liveRowId(type, apiMessageId, event.blockIndex), completed: false,
-        markerEventId: type === 'tool_use' ? null : event.id, completeEventId: null, completedAt: null, messageUuid: null, model: null,
+        ...(witness && { witness: true }), markerEventId: type === 'tool_use' ? null : event.id, completeEventId: null, completedAt: null, messageUuid: null, model: null,
       });
       // the row appears now: a structural change. A call's block has no row until it completes, but its first delta is
       // kept too (UX wave U2, decision 23): the model's next message opening with a call is work after a rejected call,
@@ -872,7 +877,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       turn.lastApiMessageId = event.apiMessageId;
       index.messages.set(event.messageUuid, turn.id);
       const type = blockTypeOf(event.block.type);
-      if (type !== null) completeBlock(turn, event, type);
+      if (type !== null) completeBlock(turn, event, type, state.from);
       batch.push(turn, event);
       return;
     }
@@ -1362,7 +1367,7 @@ export function closedByUnseenExit(turn: TurnState, at: string): TurnState {
 // else with the earliest uncompleted entry of the same message and block type (the split-envelope case, where each
 // assistant envelope carries a single locally indexed block); the entry's identity stays the row's. A block that never
 // streamed registers a completed entry under its own identity, taking the next free index if that one is used.
-function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType']): void {
+function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType'], from: TranscriptState['from']): void {
   const identity = blockIdentityOf(event.apiMessageId, event.blockIndex);
   let entry = turn.live.get(identity);
   if (!entry || entry.blockType !== type || entry.completed) {
@@ -1372,7 +1377,10 @@ function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>
   }
   if (entry) {
     const key = blockIdentityOf(entry.apiMessageId!, entry.blockIndex);
-    turn.live.set(key, { ...entry, buffer: type === 'tool_use' ? entry.buffer : blockContent(event.block), ...(type === 'text' && { sourceText: String(event.block.text ?? '') }), completed: true, isApiErrorMessage: event.isApiErrorMessage, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model, ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }) });
+    // A finished block may have no intervening deltas left on the host.
+    // Place it at the completion, rather than at a hidden witness.
+    const markerEventId = entry.witness && from && !beforePlace(event, from) ? null : entry.markerEventId;
+    turn.live.set(key, { ...entry, markerEventId, buffer: type === 'tool_use' ? entry.buffer : blockContent(event.block), ...(type === 'text' && { sourceText: String(event.block.text ?? '') }), completed: true, isApiErrorMessage: event.isApiErrorMessage, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model, ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }) });
     return;
   }
   if (type === 'tool_use') return;

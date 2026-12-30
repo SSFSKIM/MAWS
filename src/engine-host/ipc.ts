@@ -762,7 +762,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     notHidden(appSessionId);
     return { tally: streams.get(appSessionId as AppSessionId)?.tally() ?? null };
   });
-  handle('session.earlier', async ({ appSessionId, launchId, build: reader, before, maxBytes }) => {
+  handle('session.earlier', async ({ appSessionId, launchId, build: reader, before, maxBytes, retry }) => {
     await adopted(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
@@ -773,7 +773,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (page?.beginning) {
       // This is a read after paint. An unread follow may still be catching up:
       // leave its RW4 cursor and don't pass off an unknown answer as a no.
-      const seam = await deps.diskSeam?.(id, async () => stream.messages, 'older').catch(() => null);
+      const seam = await deps.diskSeam?.(id, async () => stream.messages, retry ? 'older' : 'first').catch(() => null);
       page.olderMessageKnown = seam !== SEAM_READING;
       if (seam === SEAM_READING) page.earlier = issueReading(id, { launchId, transcript, held: stream.messages, complete: true });
       else if (seam) {
