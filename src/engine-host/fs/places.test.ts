@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HistoryAnswerSchema, pieceText, type HistoryAnswer, type HistoryFrom, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { askSteerText } from '@shared/maws/ask';
@@ -86,6 +86,37 @@ describe('history.window', () => {
     expect(await client.ask(after(first))).toEqual({ is: 'stale' });
     expect((await client.page(last)).events.map(pieceText).filter(Boolean)).toEqual(['a much longer version']);
     client.stop();
+  });
+
+  it('reports the part already read while a cold range is blocked, and lets go after the last ask', async () => {
+    const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(2 * 1024 * 1024))));
+    let pause!: () => void;
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { pause = resolve; });
+    const released = new Promise<void>(resolve => { resume = resolve; });
+    const read = file.read.bind(file);
+    file.read = async (offset, length) => {
+      if (offset === 1024 * 1024) {
+        pause();
+        await released;
+      }
+      return read(offset, length);
+    };
+    const client = setup(file);
+    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 0 });
+    await paused;
+    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 1024 * 1024 / file.size });
+    resume();
+    const first = await client.page(place('a'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const next = await client.page(after(first));
+      await vi.advanceTimersByTimeAsync(120001);
+      expect(await client.read(after(next))).toEqual({ is: 'stale' });
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('an edge has expired after the reading is released; it does not begin a new reading', async () => {
