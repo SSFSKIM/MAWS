@@ -18,6 +18,7 @@ import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { actsOf, askedOf, cameWords, endOf, lineOf } from './change-words';
+import { settingName } from './setting-words';
 import { SetupPage } from './SetupPage';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -288,6 +289,11 @@ describe('what a setting can change on the other machine', () => {
   const say = (id: string, what: Listed['do'], choice: Partial<NonNullable<Listed['setting']>>) => lineOf(line({
     do: what, id, setting: { here: null, there: null, wider: false, private: false, script: null, replaces: false, event: null, ...choice },
   }), 'studio').words;
+
+  it('is one line like the others: no full stop of its own, and a rule is called by what it does', () => {
+    expect(say('theme', 'setting-put', { here: 'light', there: 'dark' })).toBe('light in place of dark');
+    expect(settingName({ do: 'entry-add', id: 'permissions.deny 2' })).toBe('Deny');
+  });
 
   it('names the conversations that will be deleted, including a return to the default', () => {
     expect(say('cleanupPeriodDays', 'setting-put', { here: 7 })).toMatch(/deletes conversations on studio.*7 days/i);

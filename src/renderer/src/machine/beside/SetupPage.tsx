@@ -177,7 +177,7 @@ function Line({ row, open, machine, acts, begin }: { row: Row; open: Open; machi
       <div className={`${ROW} hover:bg-bg-hover`}>
         <Glyph icon={icon} />
         {details.length > 0 ? <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)} className="flex min-w-0 cursor-default rounded-sm text-left outline-focus focus-visible:outline-2">{title}</button> : title}
-        {what !== '' && <span className="min-w-0 shrink-2 truncate text-ui-sm text-fg-faint" title={what}>{what}</span>}
+        {what !== '' && <span className="min-w-0 shrink-99 truncate text-ui-sm text-fg-faint" title={what}>{what}</span>}
         <span className="ml-auto grid min-w-0 shrink-0 items-center justify-items-end pl-2">
           <span className={`col-start-1 row-start-1 max-w-[260px] truncate text-ui-sm text-fg-muted ${can ? 'group-focus-within/row:invisible group-hover/row:invisible group-has-[[data-state=open]]/row:invisible' : ''}`} title={end}>{end}</span>
           {can && (

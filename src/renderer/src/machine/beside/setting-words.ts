@@ -47,17 +47,14 @@ export function settingName({ do: what, id }: Thing): string {
   if (what.startsWith('variable-') || what.startsWith('chat-')) return id;
   if (what.startsWith('setting-')) return label(SETTINGS, id);
   const key = id.split(' ')[0]!;
-  if (what.startsWith('entry-')) {
-    const name = label(labels, key) === key ? LISTS[key]?.[0] ?? key : label(labels, key);
-    return /^\S+ \d+$/.test(id) ? name + ' · ' + id.split(' ')[1] : name;
-  }
+  if (what.startsWith('entry-')) return label(labels, key) === key ? LISTS[key]?.[0] ?? key : label(labels, key);
   if (what.startsWith('run-')) return key === 'hooks' ? 'Hook' : label(SETTINGS, key);
   return label(SETTINGS, id);
 }
 export function settingLine(thing: Listed, machine: string): { words: string; runs: string | null } {
-  if (thing.no === 'linked') return { words: `The script on ${machine} is behind a link. MAWS can read it but won’t replace it.`, runs: null };
-  if (thing.no === 'sign-in') return { words: 'Its address may hold a key. MAWS puts it on the command line of each chat, so it stays here.', runs: null };
-  if (!thing.setting || thing.no) return { words: `It can’t be copied. Change it on ${machine} itself.`, runs: null };
+  if (thing.no === 'linked') return { words: `The script on ${machine} is behind a link. MAWS can read it but won’t replace it`, runs: null };
+  if (thing.no === 'sign-in') return { words: 'Its address may hold a key. MAWS puts it on the command line of each chat, so it stays here', runs: null };
+  if (!thing.setting || thing.no) return { words: `It can’t be copied. Change it on ${machine} itself`, runs: null };
   const { here, there, wider, private: hidden, event, script, replaces } = thing.setting;
   const remove = thing.do.endsWith('-remove');
   const words: string[] = [];
@@ -86,5 +83,5 @@ export function settingLine(thing: Listed, machine: string): { words: string; ru
     : thing.do.startsWith('setting-') ? settingEffect(thing.id, remove ? undefined : here, there) : null;
   if (effect?.loss) words.push(effect.loss(machine));
   if (wider && !thing.do.startsWith('run-')) words.push(effect?.wider ?? 'Claude may do more without asking');
-  return { words: words.join('. ') + (words.length ? '.' : ''), runs: thing.starts };
+  return { words: words.join('. ') + (thing.starts === null || words.length === 0 ? '' : '.'), runs: thing.starts };
 }
