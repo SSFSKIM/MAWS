@@ -241,6 +241,7 @@ test('sminos stopped, running but disconnected, and finally connected', async ()
     await expect(sheet).toHaveCount(0);
     await expect(said(page)).toContainText(`sminos on ${NAME} isn’t connected to MAWS there`);
     await expect(head(page)).toHaveText(`${WELL}, except in terminal sessions`);
+    await expect(acts(page).getByRole('button', { name: 'Restart sminos…' })).toBeVisible();
     await picture(page, 'fault-sminos-disconnected');
     const descriptor = JSON.parse(readFileSync(join(s.paths.endpoint, 'rl10.json'), 'utf8')) as { socket: string; token: string };
     const back = await startFakeSminos(s.root, descriptor, NAME);

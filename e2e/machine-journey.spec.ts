@@ -1,4 +1,4 @@
-// RW11 H4, parent acceptance 1 and 3. No MAWS_DEV_ORG: the app itself issues the code and signs the new state.
+// RW11 H4, parent acceptance 1, 3, 4 and 6. For both adds the app itself issues the code and signs the new state.
 // The only answers given on its behalf are the stand-in for Access, Time Machine exclusion and Touch ID. No provider
 // account: a shell script stands in for the Claude installer/login, and the workstation replay answers in a real session.
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,14 +9,15 @@ import { appReplay } from '../test/support/rw/app';
 import { ADD } from '../src/renderer/src/machines-add/copy';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { launchMaws, type MawsLaunch } from './support/launch';
-import { entry, exchange, head, openPage, part, picture, shown, Stage, question, acts } from './support/machine-restart';
+import { acts, entry, exchange, head, openPage, part, picture, question, row, shown, Stage } from './support/machine-restart';
 import { startLocalOrg } from './support/local-org';
 import { appEnv, appRoot, buildOf, GitHub, HOST, link, Machine, RUN, running, told, Way } from './support/machine-update';
 import { deviceOf } from './support/remote-scene';
 import { placeItem, projectChip } from './support/remote-page';
 import { menu } from './support/menu';
+import { showView } from './support/sidebar';
 import { settingsDialog } from './support/shell';
-import { endProfileProcesses } from './support/processes';
+import { endProfileProcesses, isAlive } from './support/processes';
 
 test.skip(process.env.MAWS_MACHINE_JOURNEY !== '1', 'e2e/support/machine-update.sh in the Linux namespaces');
 test.use({ trace: 'off', video: 'off', screenshot: 'off', actionTimeout: 30_000 });
@@ -35,7 +36,8 @@ class Clock {
     const at = performance.now();
     await control.click();
     this.presses++;
-    console.log(`[journey] ${this.route} #${this.presses}: waited ${Math.round(performance.now() - at)} ms`);
+    const wait = Math.round(performance.now() - at);
+    if (wait > 1_000) console.log(`[journey] ${this.route} press ${this.presses}: waited ${wait} ms`);
   }
   async enter(page: Page) { await page.keyboard.press('Enter'); this.presses++; }
   mark(what: string) {
@@ -56,6 +58,7 @@ case "$1 $2" in
   '--version ') echo '2.1.358 (Claude Code)';;
   'auth status') if [ -f "$HOME/.signed-in" ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; exit 1; fi;;
   'auth login')
+    echo $$ > "$HOME/.signing-in"
     echo 'Paste code here if prompted > '
     read -r code && [ "$code" = right ] || exit 1
     touch "$HOME/.signed-in"
@@ -103,14 +106,16 @@ async function fromThere(a: MawsLaunch, m: Machine, clock: Clock) {
   await clock.press(button(sheet, ORG.makeCode));
   await clock.press(button(sheet, ORG.copyLinux));
   await expect(button(sheet, ORG.copiedLinux)).toBeVisible();
-  const line = await app.evaluate(({ clipboard }) => clipboard.readText());
+  const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
   const { sha, committedAt } = buildOf('newer');
-  expect(line).toBe(`curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh | sh -s -- ${sha} ${committedAt.slice(0, 10)}`);
+  expect(copied).toBe(`curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh | sh -s -- ${sha} ${committedAt.slice(0, 10)}`);
+  const line = clock.route === 'published line' ? 'curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/master/scripts/install-mawsd.sh | sh' : copied;
   const tty = spawn('/bin/bash', ['-c', line], { env: m.shellEnv, cwd: m.home, cols: 180, rows: 40 });
   clock.presses++; // Return at the other machine
   let seen = '';
   tty.onData(data => void (seen += data));
-  const exited = new Promise<number>(done => tty.onExit(({ exitCode }) => done(exitCode)));
+  let over = false;
+  const exited = new Promise<number>(done => tty.onExit(({ exitCode }) => { over = true; done(exitCode); }));
   try {
     await expect.poll(() => seen, ticks).toContain('Enrollment code: ');
     clock.mark('code prompt');
@@ -135,7 +140,7 @@ async function fromThere(a: MawsLaunch, m: Machine, clock: Clock) {
     await clock.press(button(sheet, ORG.approve));
     await expect(exited).resolves.toBe(0);
   } finally {
-    tty.kill();
+    if (!over) tty.kill();
     await app.evaluate(({ clipboard }) => clipboard.clear());
   }
 }
@@ -192,8 +197,56 @@ async function firstChat(page: Page, m: Machine, bin: string, clock: Clock) {
   expect(lines.filter(line => line.includes('RW ready'))).toHaveLength(1);
 }
 
-for (const route of ['SSH', 'code', 'interrupted SSH']) {
-  test(`a clean machine added by ${route} to its first answer`, async () => {
+async function concurrentSetup(a: MawsLaunch, m: Machine) {
+  const ready = a.page.locator('[data-machine-ready]');
+  await button(ready, 'Install…').click();
+  await expect(ready.locator('[data-setup-terminal]')).toHaveAttribute('data-setup-terminal', 'typed', ticks);
+  const [other] = await Promise.all([
+    a.app.waitForEvent('window'),
+    a.app.evaluate(() => (globalThis as unknown as { __maws_documents: { openWindow(): number } }).__maws_documents.openWindow()),
+  ]);
+  await showView(other, 'Projects');
+  await openPage(other);
+  await shown(other).getByRole('button', { name: 'Install Claude Code…' }).first().click();
+  await expect(other.getByText('Another MAWS window is setting studio up.', { exact: false })).toBeVisible();
+  await expect(other.locator('[data-setup-terminal]')).toHaveCount(0);
+  await picture(other, 'journey-setting-up-elsewhere');
+  await other.close();
+  await a.page.bringToFront();
+
+  const terminal = ready.locator('[data-setup-terminal]');
+  await terminal.locator('textarea').focus();
+  await a.page.keyboard.press('Enter');
+  await button(ready, 'Sign in…').click();
+  await expect(terminal).toHaveAttribute('data-setup-terminal', 'typed', ticks);
+  await a.page.keyboard.press('Enter');
+  const pidFile = join(m.home, '.signing-in');
+  await expect.poll(() => existsSync(pidFile), ticks).toBe(true);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  await expect(button(ready, 'Stop')).toBeVisible({ timeout: 10_000 });
+  // The machine still answers: let just one end be refused, before the PTY host sees it.
+  await a.app.evaluate(({ ipcMain }) => {
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+    const key = 'maws:cmd:pty.kill';
+    const real = handlers.get(key);
+    if (!real) throw new Error('no pty.kill');
+    handlers.set(key, () => {
+      handlers.set(key, real);
+      return { ok: false, error: { code: 'internal', message: 'refused', issues: { refusal: 'not-sent' } } };
+    });
+  });
+  await button(ready, 'Stop').click();
+  await expect(ready).toContainText('didn’t end this terminal');
+  expect(isAlive(pid)).toBe(true);
+  await picture(a.page, 'journey-terminal-still-open');
+  await button(ready, 'Stop').click();
+  await expect.poll(() => isAlive(pid), ticks).toBe(false);
+  await expect(ready.locator('[data-setup-terminal]')).toHaveCount(0, { timeout: 30_000 });
+}
+
+for (const route of ['SSH', 'code', 'interrupted SSH', 'published line']) {
+  const toChat = route === 'SSH' || route === 'code';
+  test(`a clean machine added by ${route}${toChat ? ' to its first answer' : ''}`, async () => {
     test.setTimeout(300_000);
     const root = mkdtempSync(join(RUN, 'add-'));
     const profile = join(root, 'app');
@@ -228,14 +281,15 @@ for (const route of ['SSH', 'code', 'interrupted SSH']) {
       await expect(add).toBeEnabled({ timeout: 30_000 });
       const clock = new Clock(route);
       await clock.press(add);
-      if (route === 'code') await fromThere(a, m, clock);
+      if (route === 'code' || route === 'published line') await fromThere(a, m, clock);
       else await fromHere(page, clock, route === 'SSH' ? undefined : { m, way });
       clock.mark('approved');
-      if (route === 'interrupted SSH') await expect(button(page.locator('[data-machine-ready]'), 'Install…')).toBeVisible({ timeout: 60_000 });
-      else await firstChat(page, m, bin, clock);
+      if (toChat) await firstChat(page, m, bin, clock);
+      else await expect(button(page.locator('[data-machine-ready]'), 'Install…')).toBeVisible({ timeout: 60_000 });
+      if (route === 'published line') await concurrentSetup(a, m);
       const prompts = await a.app.evaluate(() => (globalThis as unknown as { __journey: { sheets: number; touches: number } }).__journey);
-      console.log('[journey] additional native prompts and Continue presses', prompts);
-      expect(prompts.touches).toBeGreaterThan(0);
+      expect(prompts).toEqual({ sheets: 1, touches: 1 });
+      if (toChat) console.log(`[journey] ${route} including native sheet and Touch ID: ${clock.presses + prompts.sheets} presses, ${clock.prompts.length + prompts.sheets + prompts.touches} prompts`);
       expect(m.runs()).toBe(buildOf('newer').release);
       const state = (await org.chain()).chain.at(-1)!.state;
       const status = await m.types('"$HOME/.config/MAWS/mawsd/bin/mawsd" endpoint status --json');
@@ -302,6 +356,7 @@ test('a returning profile, an older host, a cut update and another exchange in t
     await s.sameProcesses([chat]);
     await exchange(s, chat);
 
+    const olderHost = s.chatsPart()!;
     const follows = s.scene.sminos.follows();
     await update();
     await expect(told(page)).toContainText(`${NAME} runs MAWS ${next.version} now`, { timeout: 180_000 });
@@ -310,6 +365,36 @@ test('a returning profile, an older host, a cut update and another exchange in t
     await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
     await s.sameProcesses([chat]);
     await exchange(s, chat);
+    await expect.poll(() => s.chatsPart()?.buildId, { timeout: 120_000 }).not.toBe(olderHost.buildId);
+
+    await test.step('chats restart on the new service, without ending the old session', async () => {
+      await s.closeLedger(chat);
+      await acts(page).getByRole('button', { name: /^Restart chats/ }).click();
+      await expect(question(page).getByRole('group', { name: 'Goes on' })).toContainText(chat.title);
+      await expect(question(page).getByRole('group', { name: 'Stops' })).toContainText('No chat.');
+      await button(question(page), 'Restart chats').click();
+      await expect.poll(() => s.chatsParts.length, ticks).toBe(2);
+      await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
+      await s.sameProcesses([chat]);
+      await exchange(s, chat);
+    });
+
+    await test.step('a launch with no network gives the last answer, then the same chat comes back', async () => {
+      s.cut();
+      await expect(row(page)).toContainText('doesn’t answer', { timeout: 90_000 });
+      await expect(part(page, 'works')).toContainText('Not known now.');
+      await s.quit();
+      await s.launch(false);
+      await openPage(s.page);
+      await expect(part(s.page, 'works')).toContainText('Not known now.', { timeout: 30_000 });
+      await expect(part(s.page, 'versions')).toContainText(next.version);
+      expect(m.runs()).toBe(next.release);
+      await s.sameProcesses([chat]);
+      s.restore();
+      await s.linkIs('up');
+      await expect(head(s.page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
+      await exchange(s, chat);
+    });
   } catch (error) {
     console.log('[journey] returning', m.runs(), await s.page.locator('body').innerText({ timeout: 2000 }).catch(() => 'closed'));
     throw error;

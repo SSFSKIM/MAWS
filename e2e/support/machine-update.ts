@@ -53,7 +53,10 @@ export class GitHub {
     const server = createHttpsServer({ key: readFileSync(ssh('github.key')), cert: readFileSync(ssh('github.pem')) }, (request, response) => {
       const url = `${request.headers.host}${request.url}`;
       hub.asked.push(url);
-      if (url === `raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh`) return void createReadStream(join(STAGE, 'newer', 'scripts', 'install-mawsd.sh')).pipe(response);
+      const api = 'api.github.com/repos/SSFSKIM/MAWS';
+      if (url === `${api}/actions/workflows/mawsd-packs.yml/runs?branch=master&event=push&status=success&per_page=1`) return void response.end(JSON.stringify({ workflow_runs: [{ head_sha: sha }] }));
+      if (url === `${api}/git/commits/${sha}`) return void response.end(JSON.stringify({ committer: { date: committedAt } }));
+      if (url === 'raw.githubusercontent.com/SSFSKIM/MAWS/master/scripts/install-mawsd.sh' || url === `raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh`) return void createReadStream(join(STAGE, 'newer', 'scripts', 'install-mawsd.sh')).pipe(response);
       if (url === `${at}.json`) return void response.end(manifest);
       if (url !== `${at}-linux-x64.tar.gz`) return void response.writeHead(404).end();
       response.writeHead(200, { 'content-length': statSync(archive).size });
