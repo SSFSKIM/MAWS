@@ -202,11 +202,14 @@ it('a device that left before its look began has none started for it, though its
   let open!: () => void;
   let asked = false;
   parts.before = new Promise((resolve) => (open = resolve));
-  const { check: whole } = parts;
-  parts.check = (may) => ((asked = true), whole.call(parts, may));
+  const whole = parts.check.bind(parts);
+  parts.check = (may) => {
+    asked = true;
+    return whole(may);
+  };
   await a.channel.send({ t: 'call', id: 'gone', name: 'machine.check', input: null });
   await until(() => asked, 'the look asked for');
-  a.channel.close();
+  a.channel.close('done');
   await until(() => f.endpoint.channels.size === 0, 'the device gone');
   open();
   await sleep(50);
