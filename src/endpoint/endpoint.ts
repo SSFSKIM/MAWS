@@ -916,7 +916,16 @@ export class Endpoint implements EndpointModule {
       if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
       return this.#services.dispatch(...request);
     };
-    this.ledgerNames = new LedgerNames({ dispatch, engineHostLedger: (closed) => this.#engineLedger(closed), log });
+    this.ledgerNames = new LedgerNames({
+      dispatch,
+      dir: () => {
+        if (this.#services === null) throw new Error('the endpoint has not started');
+        return this.#services.machine.stateDir;
+      },
+      engineLinked: () => this.#engineLinked,
+      engineHostLedger: (closed) => this.#engineLedger(closed),
+      log,
+    });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
     const placeListingRecord = (appSessionId: string) => placeRecord(appSessionId, { dispatch, log, members: this.rl10.members });
     this.leases = new Leases({
