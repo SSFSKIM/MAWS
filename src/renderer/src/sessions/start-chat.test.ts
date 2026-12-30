@@ -21,6 +21,8 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
 import { useLayout } from '../stores/layout';
+import { useHubAccess } from '../stores/hub-access';
+import { heldTabs } from '../stores/spaces';
 import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
@@ -470,6 +472,50 @@ describe('after a quit', () => {
     await pass();
     expect([shows(TAB), shows(CHAT)]).toEqual([!released, released]);
     expect(fake.invoked('intent.startOver')).toEqual([]);
+  });
+
+  it('another window can use a recovered session while the winner still holds the draft backup', async () => {
+    main.taken = true;
+    main.say(left);
+    await pass(5_000);
+    hasRecord();
+    await pass();
+    expect([shows(CHAT), shows(TAB)]).toEqual([true, false]);
+    expect(main.start).not.toBeNull();
+    expect(fake.invoked('session.intent.discard')).toEqual([]);
+  });
+
+  it('moves the standalone browser tab even if main no longer lists it under New chat', async () => {
+    const browserTabId = 'b_aaaaaaaaaaaa';
+    useLayout.getState().openTab({ kind: 'browser', appSessionId: TAB, browserTabId });
+    main.taken = true;
+    main.say({ ...left, cut: false });
+    hasRecord();
+    await pass();
+    expect(heldTabs(useLayout.getState()).map(({ tab }) => tab)).toContainEqual(expect.objectContaining({ kind: 'browser', appSessionId: CHAT, browserTabId }));
+  });
+
+  it('treats a missing machine as gone only on a complete roster while signed in', async () => {
+    const was = useHubAccess.getState();
+    try {
+      useHubAccess.setState({ standing: 'signed-out', member: null });
+      useMachines.getState().applyRoster([]);
+      await load();
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass(2_100);
+      expect(main.start).not.toBeNull();
+      useHubAccess.setState({ standing: 'signed-in', member: 'owner' });
+      useMachines.getState().applyRoster([], true);
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass(2_100);
+      expect(main.start).not.toBeNull();
+      useMachines.getState().applyRoster([]);
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass();
+      expect([main.start, shows(TAB), main.order.includes('discard')]).toEqual([null, true, false]);
+    } finally {
+      useHubAccess.setState(was);
+    }
   });
 
   it('unlocks the original draft and says why when the machine permanently removed access', async () => {

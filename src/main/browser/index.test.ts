@@ -443,6 +443,15 @@ describe('startBrowser: a session on another machine', () => {
     expect(restored.tabs.find((tab) => tab.tabId === 'b_aaaaaaaaaaaa')?.machine).toBe(LOCAL);
   });
 
+  it('forgets a legacy forwarded address when the machine changes before the tab’s first load', () => {
+    const l = lab();
+    l.settled([OTHER, 'mine']);
+    l.settled([OTHER, 'replaced']);
+    expect(l.browser.store.require(FORWARDED.tabId).tab.url).toBe('');
+    expect(l.opens).toHaveLength(0);
+    l.browser.stop();
+  });
+
   it('never resumes an unseen page of a retired enrollment or keeps its private address', async () => {
     const l = lab();
     const { store } = l.browser;
