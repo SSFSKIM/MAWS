@@ -91,6 +91,12 @@ async function startIn(chat: AppSessionId): Promise<StartIn> {
     return { machine, cwd: place.folder.path, binding: place.folder.binding, refused };
   }
   if (place.why !== 'home') return { words: folderNotice(place.why, name).title };
+  return homeOn(machine, name);
+}
+
+/** A terminal in the person's home folder there. */
+export async function homeOn(machine: MachineRef, name: string): Promise<StartIn> {
+  const words = (reason: string) => (reason === OLDER_TERMINALS ? BEFORE_TERMINAL.olderTerminals(name) : folderNotice(reasonOf(reason), name).title);
   const home = await ipc.invoke('folder.open', { path: '~' }, { machine });
   if (!home.ok) return { words: home.error.message };
   return home.value.status === 'open' ? { machine, cwd: home.value.path, binding: home.value.binding, refused: words } : { words: words(home.value.reason) };
