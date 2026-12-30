@@ -45,7 +45,7 @@ class Machine {
       const { opId } = message.action;
       if (this.ops.has(opId)) throw new Error('a second copy of an operation reached the machine');
       this.ran.push(String((message.action.args as { content?: unknown }).content ?? message.action.action));
-      const outcome = message.action.action === 'sminos.mediaCommit' ? { state: 'done', result: { upload: 'u' } } : this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
+      const outcome = message.action.action === 'endpoint.mediaPart' ? { state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } } : message.action.action === 'sminos.mediaCommit' ? { state: 'done', result: { upload: 'u' } } : this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
       this.ops.set(opId, this.how === 'done' ? { state: 'done', outcome } : { state: 'in-progress' });
       return [{ t: 'ack', opId, state: 'accepted' }, ...(this.how === 'working' ? [] : [{ t: 'done', opId, outcome }])];
     }
@@ -216,7 +216,7 @@ describe('a remote terminal upload under its press', () => {
   const file = { name: 'secret.pdf', mediaType: 'application/pdf', data: 'JVBERi0=' };
   const input = { appSessionId: TO, shown: 'L', files: [file] };
 
-  async function upload(caption = true) {
+  async function upload(caption = true, multipart = false) {
     const { app, machine, disk, reopen } = await running();
     app.link.peers.push('rl2.paced', 'rl2.terminal-media');
     app.link.table.told({ sminos: 'terminal-ledger' });
@@ -233,11 +233,24 @@ describe('a remote terminal upload under its press', () => {
     });
     app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: null, draft: 'v1', stored: true, after: false, files: true, text: 'secret.pdf', doc: { file } }, app.page);
     app.loses = 'coming';
-    const result = app.book.send(id, 1, 'laneA.media', input, app.page, caption ? remaining : null);
+    const files = multipart ? [{ ...file, data: Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(2 * 1024 ** 2)]).toString('base64') }] : input.files;
+    const result = app.book.send(id, 1, 'laneA.media', { ...input, files }, app.page, caption ? remaining : null);
     await pass(50);
-    expect(machine.ran).toEqual(['sminos.mediaCommit']);
+    expect(machine.ran).toEqual([multipart ? 'endpoint.mediaPart' : 'sminos.mediaCommit']);
     return { app, machine, disk, result, reopen };
   }
+
+  it.each([500, 5001])('a cut of %i ms late in a long upload counts from the loss, not the press', async (ms) => {
+    const { app, machine, result } = await upload(false, true);
+    await pass(5500);
+    app.cut();
+    await pass(ms);
+    app.back();
+    await pass(100);
+    await result;
+    expect(machine.ran).toEqual(ms > 5000 ? ['endpoint.mediaPart'] : ['endpoint.mediaPart', 'sminos.mediaCommit']);
+    expect(app.said.get(id)?.stands).toBe(ms > 5000 ? 'not-sent' : 'landed');
+  });
 
   it.each([false, true])('a reply lost across a renderer reload settles only the uploaded files (caption: %s)', async (caption) => {
     const { app, machine, disk } = await upload(caption);

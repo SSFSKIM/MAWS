@@ -272,6 +272,7 @@ export class Actions {
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
       rl10: ctx.rl10,
+      media: ctx.own.media,
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
       // UX wave U1a (UC-1, Interfaces §B): this machine's lane A list hides an answer sminos took, before its settlement
@@ -541,13 +542,6 @@ export class Actions {
       // Its own waits (its turn, sminos's admission query) end in the step the copy goes down: a decision that moved
       // meanwhile is taken again, as lane B's after its status read.
       // P5 O8 M6b: a record act on the session its decision placed it on (`no-session` past RL4's vocabulary: rl10/link.ts)
-      if (media) {
-        try {
-          effective = { ...action, action: 'sminos.media', args: this.ctx.own.media.finish(who, effective.args as MediaPart) };
-        } catch {
-          return refuse('malformed');
-        }
-      }
       const refusal = await this.#laneA.hand(channel, effective, who, fingerprint, () => decision.stands?.() !== false, decision.target);
       if (refusal === DECISION_MOVED) return media ? refuse('context') : this.#again(m, refuse);
       if (refusal !== null) return this.refused(channel, m, refusal);

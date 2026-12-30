@@ -152,6 +152,7 @@ class Run {
   /** This Mac's: something of it went, so nothing takes it back. */
   left = false;
   handle: ActHandle | null = null;
+  uploading = false;
   /** Takes it back; false once a copy may have gone. */
   take(): boolean {
     if (this.over || this.left) return false;
@@ -341,6 +342,7 @@ export class IntentBook {
     const attempt = this.#attempt(rec, run, way);
     const ended = () => (rec.press !== press || rec.why === null ? TAKEN_BACK() : refusal(rec.why, rec.code ?? 'withdrawn'));
     if (!attempt.open()) return ended();
+    run.uploading = name === 'laneA.media';
     let answer: Awaited<ReturnType<Way['send']>>;
     try {
       answer = await way.send(name, input, attempt, client);
@@ -1033,6 +1035,9 @@ export class IntentBook {
 
   /** Past its time with no channel. One whose files are still going up has until the link is said to be down. */
   #late(rec: Rec, { reach }: Way): boolean {
+    // While the prefixes are in flight sendParts counts grace from the loss, not from
+    // the press. Only the final operation gets a handle; Cancel remains free to take it back.
+    if (rec.run?.uploading && rec.run.handle === null) return false;
     return reach !== null && this.deps.now() >= rec.pressedAt + GRACE_MS && !(rec.run === null && rec.files ? reach.up() : reach.channel());
   }
 
