@@ -16,7 +16,7 @@ import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
-import { GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plugins';
 import { walk, within, type Home } from '@shared/machine/home-folders';
@@ -44,6 +44,7 @@ const named = (name: string): boolean => name.length > 0 && name.length <= LOOK_
 
 class Looking {
   private left = FILES_BOUND.all;
+  private many = LOOK_BOUNDS.allFiles;
   readonly where: Home;
   private readonly homely: RegExp;
   constructor(readonly home: string, readonly root: string /* Claude's folder, resolved */, readonly named: string /* as it is written */, readonly env: Record<string, string>, readonly mark: Marks, platform: NodeJS.Platform) {
@@ -120,7 +121,7 @@ class Looking {
         if (NOT_THE_PERSONS.has(entry.name)) continue;
         const at = join(folder, entry.name);
         const path = relative(real, at);
-        if (path.length > 1024 || found.length >= LOOK_BOUNDS.files) return 'too-large';
+        if (path.length > 1024 || found.length >= Math.min(LOOK_BOUNDS.files, this.many)) return 'too-large';
         if (entry.isDirectory()) { const why = await below(at, depth + 1); if (why !== null) return why; continue; }
         if (entry.isSymbolicLink()) {
           const [to, info] = await Promise.all([readlink(at), lstat(at)]);
@@ -136,7 +137,9 @@ class Looking {
       }
       return null;
     };
-    return (await below(real, 0)) ?? found;
+    const why = await below(real, 0);
+    if (why === null) this.many -= found.length;
+    return why ?? found;
   }
 
   /** Whether the program is there: on the login shell's PATH by its name, or where a path leads. Null: that isn't looked at. */
@@ -219,8 +222,13 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
   const run = async (key: string, on: string | null, value: unknown) => {
     const command = typeof value === 'string' ? value : typeof record(value)?.command === 'string' ? (record(value)!.command as string) : null;
     const program = command === null ? null : programOf(command);
-    const first = command === null ? null : /^\s*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(command);
-    runs.push({ key, on, program, found: program === null ? null : await l.has(first?.[1] ?? first?.[2] ?? first?.[3] ?? ''), script: command === null ? null : scriptOf(command, folders), mark: l.mark(['run', key, on ?? ''], l.tilde(value)) });
+    const script = command === null ? null : scriptOf(command, folders);
+    const at = script === null ? null : await l.place(join(l.root, script), true);
+    const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script, ['script']);
+    runs.push({
+      key, on, program, ...(program !== null && namesPath(command!) && { byPath: true as const }), found: program === null ? null : await l.has(firstWord(command!)!),
+      script, file: typeof file === 'string' ? null : file, mark: l.mark(['run', key, on ?? ''], l.tilde(value)),
+    });
   };
   const setting = async (key: string, value: unknown): Promise<void> => {
     if (value === undefined || !named(key) || OTHER_SETTINGS.has(key)) return;
@@ -270,16 +278,21 @@ async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<stri
   };
 }
 
+/** One repository of GitHub, however it was named. */
+const sourceOf = (source: string, locator: string | null): (string | null)[] => {
+  const repository = locator === null ? null : (/^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(locator)?.[1] ?? null);
+  return repository !== null && ['github', 'git', 'url'].includes(source) ? ['github', repository] : [source, locator];
+};
 const LOCAL_SOURCES: ReadonlySet<string> = new Set(['directory', 'file']);
 async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Kind<'marketplaces'>> {
   try {
-    const rows = (await deps.marketplaces(cwd)).filter(({ name }) => named(name));
+    const rows = (await deps.marketplaces(cwd)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
     return {
       read: rows.length <= LOOK_BOUNDS.rows,
       rows: rows.slice(0, LOOK_BOUNDS.rows).sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, source, locator, ref }) => {
         const local = LOCAL_SOURCES.has(source);
         const from = local || locator === null ? null : /^[\w.-]+\/[\w.-]+$/.test(locator) ? plainText(locator) : plainAddress(locator) ? plainText(locator.replace(/^https?:\/\//, '').replace(/\.git$/, '')) : hostOf(locator);
-        return { name, from, local, mark: l.mark(['marketplace', name], [source, l.tilde(locator), ref ?? null]) };
+        return { name, from, local, mark: l.mark(['marketplace', name], [...sourceOf(source, l.tilde(locator)), ref ?? null]) };
       }),
     };
   } catch { return NONE; }

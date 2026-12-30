@@ -29,11 +29,16 @@ export function hostOf(address: string): string | null {
 export const plainAddress = (address: string): boolean => hostOf(address) !== null && !/[?#]/.test(address) && plainText(address, 2048) !== null;
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+/** What a command starts, as it is written. */
+export function firstWord(command: string): string | null {
+  const first = /^\s*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(command);
+  return first?.[1] ?? first?.[2] ?? first?.[3] ?? null;
+}
+export const namesPath = (command: string): boolean => firstWord(command)?.includes('/') === true;
 /** The name of the program a command starts; null where its first word is something else, a variable set before it say. */
 export function programOf(command: string): string | null {
-  const first = /^\s*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(command);
-  const word = first?.[1] ?? first?.[2] ?? first?.[3];
-  if (word === undefined || !/^[\w@.+~/ -]+$/.test(word)) return null;
+  const word = firstWord(command);
+  if (word === null || !/^[\w@.+~/ -]+$/.test(word)) return null;
   const name = baseName(word);
   return name === '' ? null : plainText(name, 256);
 }

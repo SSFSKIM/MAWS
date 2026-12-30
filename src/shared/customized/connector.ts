@@ -3,7 +3,7 @@
 import type { z } from 'zod';
 import { LOOK_BOUNDS, type ConnectorRowSchema } from './contract';
 import type { Marks } from './marks';
-import { hostOf, programOf } from './plain';
+import { hostOf, namesPath, programOf } from './plain';
 
 export type ConnectorRow = z.infer<typeof ConnectorRowSchema>;
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -20,6 +20,7 @@ export function connectorRow(place: string, id: string, entry: Record<string, un
     id, transport,
     host: transport === 'stdio' || url === null ? null : hostOf(url),
     program: transport === 'stdio' && command !== null ? programOf(command) : null,
+    ...(transport === 'stdio' && command !== null && namesPath(command) && { byPath: true as const }),
     found: null,
     headers: named('headers', headers), variables: named('variables', env),
     mark: mark([place, id], { transport, ...rest }),

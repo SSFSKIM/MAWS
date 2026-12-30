@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LookSchema, type Look } from '@shared/customized/contract';
 import type { PluginListRow } from '../plugins/cli-result';
+import { beside, programsOf } from '@shared/customized/beside';
 import { FILES_BOUND, lookAt, type LookDeps } from './look';
 
 const KEY = 'a'.repeat(64);
@@ -152,5 +153,70 @@ describe('what a machine says of its setup', () => {
   it('leaves out what comes with the account, with Claude Code or with one project', async () => {
     const said = await look({ plugins: () => Promise.resolve([row('a@synced'), row('b@builtin'), row('c@m', { scope: 'project', projectPath: '/x' }), row('d@m', { enabled: false })]) });
     expect(said.plugins.rows.map(({ id, on }) => [id, on])).toEqual([['d@m', false]]);
+  });
+});
+
+describe('two machines beside each other', () => {
+  const nothing = { read: true, rows: [], connectors: [] };
+  const setup = async (at: string, other: boolean) => {
+    await file('.claude/settings.json', {
+      theme: 'dark', permissions: { defaultMode: other ? 'plan' : 'auto', allow: [`Read(${at}/code/**)`, ...(other ? ['Bash(ls)'] : ['Bash(git push *)', 'Bash(gh pr *)'])] },
+      env: { TILES: other ? 'one' : 'two' }, hooks: { Stop: [{ hooks: [{ type: 'command', command: `${at}/.claude/hooks/notify.sh` }] }] }, statusLine: { type: 'command', command: other ? 'uvx a' : 'uvx b' },
+    }, at);
+    await file('.claude.json', { mcpServers: { docs: { type: 'http', url: 'https://docs.test/mcp', headers: other ? {} : { 'X-Team': 'a' } }, ...(!other && { tiles: { command: 'uvx', args: ['tiles'] } }), root: { command: 'uvx', args: [`${at}/x`] } } }, at);
+    await file('.claude/hooks/notify.sh', other ? 'old' : 'new', at);
+    await file('.claude/skills/survey/SKILL.md', other ? 'a' : 'b', at);
+    await file('.claude/skills/survey/.env', other ? 'a' : 'b', at);
+    await file('.claude/skills/same/SKILL.md', 'a', at);
+    await file('.claude/skills/same/node_modules/x', at, at);
+    await file(other ? '.claude/skills/same/more' : '.claude/skills/same/.env', 'a', at);
+    await file('.claude/CLAUDE.md', 'a', at);
+    if (!other) await file('.claude/agents/reviewer.md', 'a', at);
+  };
+
+  it('names every difference and no false one', async () => {
+    const there = join(root, 'elsewhere', 'dev');
+    await setup(home, false);
+    await setup(there, true);
+    await program('bin/uvx');
+    const market = (locator: string) => ({ name: 'maps', source: 'github', locator, installLocation: null });
+    const here = { look: await look({
+      plugins: () => Promise.resolve([row('kept@maps'), row('off-there@maps'), row('older@maps', { version: '1.4.0' }), row('new@others'), row('off-here@maps', { enabled: false })]),
+      marketplaces: () => Promise.resolve([market('acme/maps'), { ...market('acme/others'), name: 'others' }]),
+    }), maws: { ...nothing, rows: [{ key: 'archiveDays', value: 7, compared: true }, { key: 'memoryLimit', value: 9, compared: false }] } };
+    const programs = programsOf(here, 64);
+    expect(programs).toEqual(['uvx']);
+    const said = beside(here, { look: await look({
+      at: there, env: { PATH: join(root, 'none') }, programs, plugins: () => Promise.resolve([row('kept@maps'), row('off-there@maps', { enabled: false }), row('older@maps', { version: '1.2.0' }), row('only@maps')]),
+      marketplaces: () => Promise.resolve([{ ...market('https://github.com/acme/maps.git'), source: 'git' }]),
+    }), maws: { ...nothing, rows: [{ key: 'archiveDays', value: 30, compared: true }, { key: 'memoryLimit', value: 3, compared: false }] } });
+    const is = (rows: { id: string; is: string }[]) => Object.fromEntries(rows.map((each) => [each.id, each.is]));
+    expect(is(said.plugins.rows)).toEqual({ 'kept@maps': 'same', 'off-there@maps': 'different', 'older@maps': 'different', 'new@others': 'absent', 'off-here@maps': 'same', 'only@maps': 'extra' });
+    expect(said.marketplaces.rows).toMatchObject([{ id: 'maps', is: 'same' }, { id: 'others', is: 'absent', withPlugin: true }]);
+    expect(is(said.skills.rows)).toEqual({ same: 'same', survey: 'different' });
+    expect(said.skills.rows.map(({ files, alike }) => [files.map(({ path, is: what, key }) => [path, what, key]), alike])).toEqual([[[['.env', 'absent', true], ['more', 'extra', false]], 1], [[['.env', 'different', true], ['SKILL.md', 'different', false]], 0]]);
+    expect(is(said.instructions.rows)).toEqual({ 'CLAUDE.md': 'same', 'agents/reviewer.md': 'absent' });
+    expect(said.connectors.rows.map(({ id, is: what, lacks, names, address }) => [id, what, lacks, names, address])).toEqual([['docs', 'different', false, ['X-Team'], false], ['root', 'different', true, [], false], ['tiles', 'absent', true, [], false]]);
+    expect(said.settings.values).toEqual([{ id: 'permissions.defaultMode', is: 'different', here: 'auto', there: 'plan' }, { id: 'theme', is: 'same', here: 'dark', there: 'dark' }]);
+    expect(said.settings.entries.map(({ is: what, entries }) => [what, entries])).toEqual([['same', ['Read(~/code/**)']], ['absent', ['Bash(gh pr *)', 'Bash(git push *)']], ['extra', ['Bash(ls)']]]);
+    expect(said.settings.runs.map(({ id, is: what, file: script, lacks }) => [id, what, script, lacks])).toEqual([['hooks 0', 'different', 'different', false], ['statusLine 1', 'different', null, true]]);
+    expect(said.settings.variables).toEqual([{ id: 'TILES', is: 'different', here: null, there: null }]);
+    expect(is(said.maws.rows)).toEqual({ archiveDays: 'different', memoryLimit: 'beside' });
+    // plugins 3, a skill, an agent, connectors 3, the mode, one line of rules, the hook's file, the status line, a variable, the days
+    expect([said.differs, said.extra]).toEqual([14, 2]);
+    const marks = JSON.stringify(here).match(/"mark":"[^"]+"/g)!.map((each) => each.slice(8, -1));
+    expect(marks.some((mark) => JSON.stringify(said).includes(mark))).toBe(false);
+  });
+
+  it('claims nothing of what one side couldn’t read', async () => {
+    const other = join(root, 'elsewhere', 'dev');
+    await setup(home, false);
+    await setup(other, true);
+    await file('.claude/settings.json', '{', other);
+    const mine = { look: await look({ plugins: () => Promise.resolve([row('a@b')]) }), maws: nothing };
+    const said = beside(mine, { look: await look({ at: other, plugins: () => Promise.reject(new Error('none')) }), maws: { ...nothing, read: false } });
+    expect(said.plugins).toEqual({ read: { here: true, there: false }, rows: [] });
+    expect(said.settings).toEqual({ read: { here: true, there: false }, values: [], entries: [], runs: [], variables: [] });
+    expect(beside(mine, mine)).toMatchObject({ differs: 0, extra: 0 });
   });
 });

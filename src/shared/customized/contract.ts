@@ -14,7 +14,7 @@ import * as z from 'zod';
 export const MACHINE_CUSTOMIZED_CAPABILITY = 'rl2.machine-customized';
 export const MACHINE_CUSTOMIZED_CALL = 'machine.customized';
 
-export const LOOK_BOUNDS = { rows: 1024, files: 500, programs: 64, name: 256 } as const;
+export const LOOK_BOUNDS = { rows: 1024, files: 500, allFiles: 4000, programs: 64, name: 256 } as const;
 
 const Name = z.string().min(1).max(LOOK_BOUNDS.name);
 const Mark = z.string().regex(/^[\w-]{22}$/); // ./marks.ts
@@ -36,7 +36,7 @@ export const PluginRowSchema = z.strictObject({
   version: z.string().max(LOOK_BOUNDS.name).nullable(),
   on: z.boolean(),
   faulty: z.boolean(), // Claude Code lists errors for it
-  runs: z.array(z.enum(RUNS)).nullable(), // null: its files weren't read
+  runs: z.array(z.string().max(32)).nullable(), // of RUNS, or what a later MAWS knows; null: its files weren't read
   set: z.array(z.strictObject({ name: Name, mark: Mark })), // its plain values that are set
 });
 export const MarketplaceRowSchema = z.strictObject({
@@ -54,6 +54,7 @@ const FileSchema = z.strictObject({
   key: z.literal(true).optional(), // it looks like it holds a key: never counted as a difference, never sent by itself
 });
 export type LookFile = z.infer<typeof FileSchema>;
+const ByPath = z.literal(true).optional(); // it names its program by a path, so whether another machine has it isn't asked
 /** Why the files of something aren't told: it lies where this isn't looked, or there is more of it than is compared. */
 export const UNTOLD = ['elsewhere', 'too-large', 'unread'] as const;
 export const SkillRowSchema = z.strictObject({ id: Name, files: z.array(FileSchema).max(LOOK_BOUNDS.files).nullable(), why: z.enum(UNTOLD).optional() }); // `id`: its folder's name
@@ -65,6 +66,7 @@ export const ConnectorRowSchema = z.strictObject({
   transport: z.enum(['stdio', 'http', 'sse', 'ws', 'unknown']),
   host: z.string().max(LOOK_BOUNDS.name).nullable(), // of its address
   program: z.string().max(LOOK_BOUNDS.name).nullable(), // that it starts
+  byPath: ByPath,
   found: z.boolean().nullable(), // that program is on the machine; null: it starts none, or that isn't known
   headers: z.array(z.strictObject({ name: Name, mark: Mark })),
   variables: z.array(z.strictObject({ name: Name, mark: Mark })),
@@ -75,8 +77,8 @@ const Plain = z.union([z.string().max(200), z.number(), z.boolean()]);
 export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), mark: Mark });
 /** One entry of a list setting; `entry` null: it may hold a key, so that there is one is all that is said. */
 export const EntryRowSchema = z.strictObject({ key: Name, entry: z.string().max(200).nullable(), mark: Mark });
-/** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names. */
-export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), found: z.boolean().nullable(), script: z.string().max(1024).nullable(), mark: Mark });
+/** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names, and `file` that one; null: it isn't there, or it can't be read. */
+export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), mark: Mark });
 
 export const LookSchema = z.strictObject({
   plugins: kind(PluginRowSchema),
