@@ -118,7 +118,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
         {mayKnowOf(entry) && <Folders entry={entry} condition={condition} now={now} />}
         <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />
         <Part label={MACHINE.parts.works} name="works">
-          {works.map(({ words, tone }) => <p key={words} className={`m-0 px-2 ${tone === 'plain' ? 'py-[5px]' : 'pt-[3px] pb-[5px] text-ui-sm'} ${works.length === 1 && tone !== 'plain' ? 'pt-[5px]! text-ui!' : ''} ${INK[tone]}`}>{words}</p>)}
+          {works.map(({ words, tone }) => <p key={words} className={`m-0 px-2 ${tone === 'plain' ? 'py-[5px]' : 'pt-[3px] pb-[5px] text-ui-sm'} first:pt-[5px] ${works.length === 1 ? 'text-ui!' : ''} ${INK[tone]}`}>{words}</p>)}
         </Part>
         <Part label={MACHINE.parts.versions} name="versions">
           <p className={`m-0 px-2 py-[5px] ${condition.asOf === null ? '' : 'text-fg-muted'}`}>{versions.maws}</p>
@@ -188,8 +188,8 @@ function There({ words, line }: { words: string; line: string | null }) {
     <div className="mt-3 max-w-[620px] text-fg-muted" data-machine-there="">
       <p className="m-0">{words}</p>
       {line !== null && (
-        <div className="mt-1.5 flex items-center gap-1 rounded-sm border border-border bg-bg-raised py-1 pr-1 pl-2.5">
-          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] leading-5 whitespace-pre text-fg select-text">{line}</code>
+        <div className="mt-1.5 flex items-start gap-1 rounded-sm border border-border bg-bg-raised py-1 pr-1 pl-2.5">
+          <code className="my-1 min-w-0 flex-1 font-mono text-[12px] leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{line}</code>
           <NamedGlyph label={copied ? MACHINE.copied : MACHINE.copy} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => {})}>
             <CopyIcon className="size-4" />
           </NamedGlyph>

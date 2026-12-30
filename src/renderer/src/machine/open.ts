@@ -8,5 +8,5 @@ import { useMachines } from '../stores/machines';
 /** Whether the machine has a page: another one of the person's, that the roster names. */
 export const hasPage = (machine: MachineRef): boolean => useMachines.getState().machines.get(machine)?.local === false;
 
-export const openMachine = (machine: MachineRef): void => useLayout.getState().openDestination({ kind: 'machine', ref: machine });
-export const openMachineTab = (machine: MachineRef): boolean => openPageTab('machine', { at: { kind: 'machine', ref: machine } });
+export const openMachine = (machine: MachineRef): void => void (hasPage(machine) && useLayout.getState().openDestination({ kind: 'machine', ref: machine }));
+export const openMachineTab = (machine: MachineRef): boolean => hasPage(machine) && openPageTab('machine', { at: { kind: 'machine', ref: machine } });

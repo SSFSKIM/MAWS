@@ -12,7 +12,9 @@ const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() ==
 /** A time as a sentence says it: "9:41 AM" today, "Dec 22, 9:41 AM" before. */
 export const atTime = (at: number, now: number): string => (sameDay(at, now) ? formatClock(at) : formatDayTime(at));
 
-const NAMES: Record<Activity, string> = { chat: 'chats', session: 'sessions in a terminal', terminal: 'terminals', folder: 'folders', page: 'pages' };
+const NAMES: Record<Activity, string> = { chat: 'chats', session: 'sessions in a terminal', terminal: 'terminals', folder: 'files', page: 'pages' };
+/** What of it isn't to be had, where the rest of it is: a session goes on there, and a chat's files are read as always. */
+const LACKS: Record<Activity, string> = { ...NAMES, session: 'control of sessions in a terminal', folder: 'a folder before a chat' };
 const BUT_NOT: Record<Activity, string> = { chat: 'start a chat', session: 'answer sessions in a terminal', terminal: 'open a terminal', folder: 'open a folder', page: 'see its pages' };
 
 export interface Head {
@@ -23,8 +25,8 @@ export interface Head {
 }
 
 const THEN: Partial<Record<FaultName, (machine: string) => string>> = {
-  chats: (machine) => `Until then no chat on ${machine} can start or go on.`,
-  terminals: (machine) => `Until then no terminal on ${machine} can be opened or used.`,
+  chats: () => 'No chat there can start or go on until it runs again.',
+  terminals: () => 'No terminal there can be opened or used until it runs again.',
   'claude-missing': () => 'Chats there get no answer until it is.',
   'claude-signed-out': () => 'Chats there get no answer until somebody signs in.',
   'sminos-missing': () => 'Without it, sessions started in a terminal can’t be answered or stopped from here.',
@@ -56,10 +58,10 @@ export function headOf({ name: machine, said }: MachineState, { phase, linking, 
   if (no.includes('chat') && bar !== undefined) return { words: bar.words, more: [] };
   if (does.chat.is !== 'yes') {
     // reached, and what works there is not known: it is too old to say, or hasn't said it yet
-    const why = older ? `What works there isn’t known: the MAWS on ${machine} is too old to say.` : first !== null ? sentence(capital(faultWords(first, now))) : said?.check === 'asking' ? null : 'What works there isn’t known yet.';
+    const why = older ? `What works there isn’t known: the MAWS on ${machine} is too old to say.` : first !== null ? sentence(faultWords(first, now)) : said?.check === 'asking' ? null : 'What works there isn’t known yet.';
     return { words: phase === 'up' ? `${machine} answers` : machine, more: why === null ? [] : [why] };
   }
-  if (no.length === 0 || bar === undefined) return { words: `You can work on ${machine}`, more: first === null ? [] : [sentence(capital(faultWords(first, now)))] };
+  if (no.length === 0 || bar === undefined) return { words: `You can work on ${machine}`, more: first === null ? [] : [sentence(faultWords(first, now))] };
   const except = no.length === 1 && no[0] === 'session' ? ', except in terminal sessions' : `, but not ${list(no.map((each) => BUT_NOT[each]), 'or')}`;
   return { words: `You can work on ${machine}${except}`, more: [sentence(bar.words), ...(THEN[bar.name] === undefined ? [] : [THEN[bar.name]!(machine)])] };
 }
@@ -69,7 +71,7 @@ export interface Line { words: string; tone: Tone }
 
 /** What works there now, what doesn't, what one has no right to and what isn't known, each once and by its name. */
 export function worksOf(entry: MachineState, condition: Condition, now: number): Line[] {
-  const { does, phase, first } = condition;
+  const { does, phase, first, faults } = condition;
   if (phase !== 'up' || first?.kind === 'route') {
     const heard = entry.said?.heard;
     if (heard?.facts === undefined) return [{ words: 'Not known now.', tone: 'quiet' }];
@@ -79,21 +81,23 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
     const what = did.length === ACTIVITIES.length ? 'everything did' : did.length === 0 ? null : `${list(did.map((each) => NAMES[each]))} did`;
     return [{ words: what === null ? 'Not known now.' : `Not known now. At ${atTime(at, now)} ${what}.`, tone: 'quiet' }];
   }
-  const named = (which: (activity: Activity) => boolean): string | null => {
-    const names = ACTIVITIES.filter(which).map((each) => NAMES[each]);
+  const named = (which: (activity: Activity) => boolean, of = NAMES): string | null => {
+    const names = ACTIVITIES.filter(which).map((each) => of[each]);
     return names.length === 0 ? null : list(names);
   };
   const is = (each: Activity) => does[each].is;
   const [yes, right, older, now_, unknown] = [
     named((each) => is(each) === 'yes'),
     named((each) => is(each) === 'no' && does[each].why?.name === 'no-right'),
-    named((each) => is(each) === 'no' && does[each].why?.name === 'older'),
-    named((each) => is(each) === 'no' && does[each].why?.name !== 'no-right' && does[each].why?.name !== 'older'),
+    named((each) => is(each) === 'no' && does[each].why?.name === 'older', LACKS),
+    named((each) => is(each) === 'no' && does[each].why?.name !== 'no-right' && does[each].why?.name !== 'older', LACKS),
     named((each) => is(each) === 'unknown'),
   ];
   return [
     ...(yes === null ? [] : [{ words: `${capital(yes)}.`, tone: 'plain' as const }]),
     ...(now_ === null ? [] : [{ words: `Not now: ${now_}`, tone: 'warning' as const }]),
+    // the head has the first of what is in the way; what else is stands with what it takes
+    ...faults.filter((fault) => fault !== first && fault.asOf === null && fault.blocks.some((each) => is(each) === 'no')).map((fault) => ({ words: sentence(fault.words), tone: 'quiet' as const })),
     ...(older === null ? [] : [{ words: `Not yet: ${older}`, tone: 'warning' as const }]),
     ...(right === null ? [] : [{ words: `Not yours to use: ${right}`, tone: 'quiet' as const }]),
     ...(unknown === null ? [] : [{ words: `Not known: ${unknown}`, tone: 'quiet' as const }]),

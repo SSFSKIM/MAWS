@@ -1,5 +1,6 @@
 // "See studio": the way from a word about a machine to its page, the same wherever it stands.
 import type { MachineRef } from '@shared/machine/ref';
+import { shortOf, useLinkPhase } from '../app/machine-mark';
 import { useMachines } from '../stores/machines';
 import { MACHINE } from './copy';
 import { openMachine } from './open';
@@ -15,4 +16,10 @@ export function SeeMachine({ machine, children, className = '' }: { machine: Mac
       {children ?? MACHINE.see(name)}
     </button>
   );
+}
+
+/** The same beside words of the machine's link, only where the machine itself is in the way: not while its link is on its way, nor for this Mac's own network. */
+export function SeeAway({ machine, className }: { machine: MachineRef; className?: string }) {
+  const phase = useLinkPhase(machine);
+  return useMachines((s) => shortOf(s, machine, phase)) === null ? null : <SeeMachine machine={machine} className={className} />;
 }

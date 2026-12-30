@@ -47,7 +47,7 @@ describe('the head of a machine’s page', () => {
   });
 
   it.each<[string, MachineState, string, string | undefined]>([
-    ['chats stopped', machine({}, { facts: facts({ chats: { is: 'down', why: 'stopped' } }) }), 'The part of MAWS that runs chats on studio has stopped', 'Until then no chat on studio can start or go on.'],
+    ['chats stopped', machine({}, { facts: facts({ chats: { is: 'down', why: 'stopped' } }) }), 'The part of MAWS that runs chats on studio has stopped', 'No chat there can start or go on until it runs again.'],
     ['signed out', machine({}, { facts: facts({ claude: { is: 'signed-out', looked: ago(1_000) } }) }), 'Claude Code on studio isn’t signed in', 'Chats there get no answer until somebody signs in.'],
     ['no right to anything', machine({ rights: [], owner: false }, { may: { chat: false, terminal: false, folder: false, manage: false }, facts: undefined }), 'You can’t start work on studio', undefined],
     ['read-only', machine({}, { may: { chat: false, terminal: false, folder: true, manage: true, closed: 'read-only' } }), 'studio is set read-only, so nothing can be started or changed there from here', undefined],
@@ -87,15 +87,21 @@ describe('the head of a machine’s page', () => {
 
 describe('what works there', () => {
   it('names each once, by whether it works, isn’t there yet, isn’t theirs or isn’t known', () => {
-    expect(page(machine()).works).toEqual(['Chats, sessions in a terminal, terminals, folders and pages.']);
-    expect(page(machine({}, { facts: facts({ claude: { is: 'signed-out', looked: ago(1_000) } }) })).works).toEqual(['Sessions in a terminal, terminals, folders and pages.', 'Not now: chats']);
+    expect(page(machine()).works).toEqual(['Chats, sessions in a terminal, terminals, files and pages.']);
+    expect(page(machine({}, { facts: facts({ claude: { is: 'signed-out', looked: ago(1_000) } }) })).works).toEqual(['Sessions in a terminal, terminals, files and pages.', 'Not now: chats']);
     expect(page(machine({ capabilities: PEERS.filter((name) => name !== 'rl2.folders') }, { may: { ...MAY, terminal: false }, facts: facts({ sminos: { is: 'unknown' } }) })).works).toEqual([
-      'Chats and pages.', 'Not yet: folders', 'Not yours to use: terminals', 'Not known: sessions in a terminal',
+      'Chats and pages.', 'Not yet: a folder before a chat', 'Not yours to use: terminals', 'Not known: sessions in a terminal',
     ]);
   });
+  it('says what else is in the way beside what it takes, the head having the first', () => {
+    expect(page(machine({}, { facts: facts({ claude: { is: 'missing', looked: ago(1_000) }, terminals: { is: 'down', why: 'stopped' } }) })).works).toEqual([
+      'Sessions in a terminal, files and pages.', 'Not now: chats and terminals', 'The part of MAWS that runs terminals on studio has stopped.',
+    ]);
+  });
+
   it('is not known of a silent machine, but what worked when it last said', () => {
     expect(page(silent()).works).toEqual(['Not known now. At 9:41 AM everything did.']);
-    expect(page(silent({ facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).works).toEqual(['Not known now. At 9:41 AM sessions in a terminal, terminals, folders and pages did.']);
+    expect(page(silent({ facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).works).toEqual(['Not known now. At 9:41 AM sessions in a terminal, terminals, files and pages did.']);
     expect(page(silent(null)).works).toEqual(['Not known now.']);
   });
 });
