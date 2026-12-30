@@ -103,10 +103,20 @@ describe('the folders of a machine, to another machine’s member', () => {
     return named(m.b);
   };
   const told = (m: Awaited<ReturnType<typeof machine>>, projectId: string, more: Record<string, unknown> = {}) => m.f.host.emitMachine('session.changed', { record: m.record('app-run', 'eng-run', projectId, more), cause: 'facts', revision: 4712 });
-  it('a session archived, moved to another folder or removed meanwhile counts as it is now', async () => {
+  it('a session archived, moved to another folder or removed meanwhile brings no folder', async () => {
     expect(await between((m) => told(m, 'run', { archived: true }))).toEqual(['term', 'put-away']);
-    expect(await between((m) => told(m, 'taxes'))).toEqual(['taxes', 'term', 'put-away']);
+    expect(await between((m) => told(m, 'taxes'))).toEqual(['term', 'put-away']); // its new folder's path here is from before it was there
     expect(await between((m) => m.f.host.emitMachine('session.removed', { appSessionId: 'app-run', revision: 4712 }))).toEqual(['term', 'put-away']);
+  });
+
+  it('a session told of as it was before the answer is not taken back to that', async () => {
+    const m = await machine();
+    m.f.spine.handle('session.list', () => {
+      told(m, 'run'); // heard late: the answer has it archived
+      m.record('app-run', 'eng-run', 'run', { archived: true });
+      return { sessions: [...m.f.spine.records.values()], revision: 4711 };
+    });
+    expect(await named(m.b)).toEqual(['term', 'put-away']);
   });
 
   it('a listed terminal’s folder is theirs whatever the index says of its record', async () => {
