@@ -153,6 +153,18 @@ export class EndedScope {
 
   close(): void { this.#stop?.(); }
 
+  // The single-read link starts its 240 ms deadline at enqueue, not when
+  // sminos receives the ask. An unanswered check already spoils this page.
+  async #singles(ids: string[]) {
+    const fresh = new Map<string, OwnershipRead>();
+    for (const id of ids) {
+      const read = await this.ctx.ownership?.(id, true);
+      if (!read) break;
+      fresh.set(id, read);
+    }
+    return fresh;
+  }
+
   async confirm(apps: string[], dispatch: Dispatch): Promise<void> {
     const pending = new Map<string, Choice>();
     for (const app of apps) {
@@ -165,7 +177,7 @@ export class EndedScope {
     const ids = [...new Set([...pending.values()].map(({ session }) => session))];
     const fresh = ids.length > 1 && this.ctx.searchOwners?.() === 'many'
       ? (await this.owners.group(this.ctx, ids))?.held
-      : new Map(await Promise.all(ids.map(async id => [id, await this.ctx.ownership?.(id, true)] as const)));
+      : await this.#singles(ids);
     const [running, ranks] = await Promise.all([this.ctx.engineParked?.() ? new Set<string>() : engineHolders(dispatch), this.ctx.ranks(this.member, true)]);
     this.#last = ranks;
     if (!running || [...this.choices.values()].some(({ session }) => running.has(session))) this.#moved = true;

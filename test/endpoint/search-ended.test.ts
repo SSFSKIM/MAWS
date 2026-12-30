@@ -102,6 +102,32 @@ it('reads serially with only single statements and excludes pending engine seats
   expect(scopes.at(-1)).toEqual([]);
 });
 
+it('gives each winner a full check on a link that can answer only one at a time', async () => {
+  const { f, ask, check, s } = await setup(['ownership']);
+  f.spine.handle('session.search', input => {
+    const rows = (input as { within: { app: string; session: string }[] }).within;
+    return { hits: rows.map(({ app, session }) => ({ appSessionId: app, sessionId: session, snippet: 'dune' })), indexing: false, incomplete: false };
+  });
+  await ask();
+  await check(one, nobody);
+  await check(two, nobody);
+  const read = f.endpoint.rl10.ownership.bind(f.endpoint.rl10);
+  const outstanding = new Set<string>();
+  let peak = 0;
+  f.endpoint.rl10.ownership = async (id, fresh) => {
+    outstanding.add(id);
+    peak = Math.max(peak, outstanding.size);
+    try { return await read(id, fresh); }
+    finally { outstanding.delete(id); }
+  };
+  const answer = ask();
+  await check(one, nobody);
+  await check(two, nobody);
+  expect(await answer).toMatchObject({ hits: [{ ended: true }, { ended: true }] });
+  expect(s.received.filter(m => m.t === 'ownership?')).toHaveLength(4);
+  expect(peak).toBe(1); // the 240 ms clock runs from the ask, including time in its queue
+});
+
 it('a second query during the grouped send check cannot erase a different query’s fresh answers', async () => {
   const { f, ask, fill } = await setup();
   f.spine.handle('session.search', input => {
