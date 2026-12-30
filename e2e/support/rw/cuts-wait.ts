@@ -51,7 +51,7 @@ if (process.env.MAWS_ENGINE_HOST_SPAWNER === 'mawsd' && process.argv.includes('-
     if (req.t !== 'req' || req.name !== 'host.op' || req.input?.name !== 'session.send.waited') return send();
     const file = root + '/hold-' + req.input.input.appSessionId;
     if (!fs.existsSync(file)) return send();
-    fs.writeFileSync(file + '.seen', req.input.opId, { flag: 'wx' });
+    fs.writeFileSync(file + '.seen', req.input.opId);
     const poll = setInterval(() => {
       if (fs.existsSync(file)) return;
       clearInterval(poll);
@@ -99,9 +99,9 @@ async function cut(stage: TwoMachines): Promise<void> {
 
 // An engine input without a matching user row (e.g. an unintended steer), and even one with
 // different words, fails too. The only fixture command in these sessions is the initial seed.
-function effects(stage: TwoMachines, s: Session, sent: string[], withheld: string[]): void {
-  for (const text of sent) expect(stage.entered(s, text), text).toBe(1);
-  for (const text of withheld) expect(stage.entered(s, text), text).toBe(0);
+function effects(stage: TwoMachines, s: Session, sent: string[]): void {
+  const turns = stage.history(s).filter((row) => row.type === 'user').map((row) => row.message?.content);
+  expect(turns).toEqual([`rw seed ${s.ordinal} 32`, ...sent]);
   const trace = appTrace(stage.scratch, s.engine);
   expect(trace.filter((e) => e.kind === 'launch')).toHaveLength(1);
   expect(trace.filter((e) => ['receive', 'unexpected'].includes(e.kind)).map((e) => e.kind)).toEqual(sent.map(() => 'receive'));
@@ -161,8 +161,8 @@ export async function waits(stage: TwoMachines): Promise<void> {
       const s = await stage.appSession(index + 1);
       const text = `Leave this one out: ${order}.`;
       if (order === 'moved' || order === 'shared') await open(stage, s, c);
-      if (order === 'moved') await replace(c, arrived);
       const id = await queue(stage, s, text);
+      if (order === 'moved') await replace(c, arrived);
       const status = intent(stage, id).getByRole('status');
       let op: string | undefined;
       const clock = join(stage.scratch, 'advance-day');
@@ -188,7 +188,7 @@ export async function waits(stage: TwoMachines): Promise<void> {
         await stage.scene.orgMoved();
         stage.route.restore();
         await expect(main(stage.page).locator('[data-link-words="middle"][data-link-phase="removed"]')).toBeVisible(within);
-        effects(stage, s, [], [text]);
+        effects(stage, s, []);
         await stage.endApp('kill');
         await stage.launch();
         await expect.poll(() => machineOf(stage.page, stage.b.ref), within).toBeUndefined();
@@ -218,7 +218,7 @@ export async function waits(stage: TwoMachines): Promise<void> {
       }
 
       checks.push(() => {
-        effects(stage, s, order === 'moved' ? [arrived] : [], [text]);
+        effects(stage, s, order === 'moved' ? [arrived] : []);
         const ledger = join(stage.b.userData, 'supervisor/ops.jsonl');
         type Entry = { opId: string; claim?: { name: string; target: string }; result?: unknown };
         const rows: Entry[] = existsSync(ledger) ? readFileSync(ledger, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line)) : [];
@@ -236,10 +236,9 @@ export async function waits(stage: TwoMachines): Promise<void> {
         }, soon).toBe(false);
         await restart(stage);
         await open(stage, s);
-        const records = await invoke<{ intents: Intent[] }>(stage.page, 'intent.list', undefined);
-        const record = records.intents.find((r) => r.id === id);
-        if (order !== 'shared') expect(record).toMatchObject({ text, stands: order === 'moved' ? 'asks' : 'not-sent' });
-        else expect(record).toBeUndefined();
+        const record = async () => (await invoke<{ intents: Intent[] }>(stage.page, 'intent.list', undefined)).intents.find((r) => r.id === id);
+        if (order !== 'shared') await expect.poll(record, soon).toMatchObject({ text, stands: order === 'moved' ? 'asks' : 'not-sent' });
+        else expect(await record()).toBeUndefined();
       }
       for (const check of checks) check();
     });
@@ -300,7 +299,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     await saved(stage, s, theirs);
     await conflict(stage, s, mine, theirs);
     await send(stage, s, stage.page, mine);
-    effects(stage, s, [mine], [theirs, base]);
+    effects(stage, s, [mine]);
     await restart(stage);
     await open(stage, s);
     await expect(message(stage.page)).toHaveText(theirs, within);
@@ -322,7 +321,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     await restart(stage);
     await open(stage, s);
     await expect(message(stage.page)).toHaveText(nextDraft, within);
-    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
+    effects(stage, s, [mine, ready]);
   });
 
   await test.step('another device clears the draft during the cut; no resurrection or silent loss', async () => {
@@ -336,7 +335,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     await restart(stage);
     await open(stage, s);
     expect(await kept(stage, s)).toBeNull();
-    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
+    effects(stage, s, [mine, ready]);
   });
 
   await test.step('a real prefill arrives before the first read of the other device’s draft', async () => {
@@ -370,7 +369,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     expect.soft([remote, local], 'a prefill cannot supersede words nobody saw').toEqual(
       local === null ? [other + '\n# ' + note, null] : [other, '# ' + note],
     );
-    effects(stage, early, [], [other, note]);
+    effects(stage, early, []);
   });
 
   await test.step('lost save receipt; another device writes in the very same millisecond', async () => {
@@ -408,7 +407,7 @@ export async function drafts(stage: TwoMachines): Promise<void> {
     await expect.poll(async () => words(await apart(stage.page, lost)) ?? words(await kept(stage, lost)), soon).toBe(next);
     expect(words(await kept(stage, lost)), 'A never saw the competing version').toBe(other);
     expect(words(await apart(stage.page, lost))).toBe(next);
-    effects(stage, lost, [], [first, other, next]);
-    effects(stage, s, [mine, ready], [base, theirs, later, nextDraft]);
+    effects(stage, lost, []);
+    effects(stage, s, [mine, ready]);
   });
 }

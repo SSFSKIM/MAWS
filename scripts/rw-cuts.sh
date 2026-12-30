@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 # RW12, Linux only. Ship a shallow, pinned fixture checkout, never a working sminos home.
+# From a clean MAWS commit next to doperpowers: pnpm e2e:rw-cuts [part].
+# RW_CUTS_BUILD=<job> reuses only that run's plain product; test files can change.
+# before: kill A with an outstanding unsent press. after: reuse RW8 for a lost reply
+# and SIGKILL after entry, and Stop/answer through reply loss (both lanes).
+# controls: two answerers and a late Stop. wake: idle exit, not archive.
+# waits: four invalidations of a queued send. drafts: two-device recoveries.
+# copies: redaction, old backups, sign-out, signed-out local work and machine removal.
+# checks: G2's intentional stop, re-enrollment, and the key/diff functional check.
+# The engine provider and terminal mod are scripted. No native Mac or speed verdict.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 part=${1:-all}
@@ -69,12 +78,15 @@ failed=0
 play() {
   local label=$1
   shift
-  node_modules/.bin/playwright test --retries=0 --workers=1 --reporter=list --output="test-results/cuts-$label" "$@" || failed=1
+  local report="$scratch/$label.json" expected=1
+  if [[ $label == checks ]]; then expected=3; fi
+  PLAYWRIGHT_JSON_OUTPUT_NAME="$report" node_modules/.bin/playwright test --retries=0 --workers=1 --reporter=list,json --output="test-results/cuts-$label" "$@" || failed=1
+  node -e 'const s = require(process.argv[1]).stats; if (s.expected !== Number(process.argv[2]) || s.skipped || s.unexpected || s.flaky) { console.error(s); process.exit(1); }' "$report" "$expected" || failed=1
 }
 for selected in before after controls wake waits drafts copies checks; do
   [[ $part == all || $part == "$selected" || ( $part == acts && $selected =~ ^(before|after|controls|wake)$ ) ]] || continue
   case $selected in
-    after) RW_PROOF_ONLY='^open it for the first time$|^Stop, and the link|^answer a request, and the link|^the app is killed' play after -c e2e/rw.config.ts e2e/rw.proof.ts ;;
+    after) RW_PROOF_SETTING=relay RW_PROOF_ONLY='^open it for the first time$|^Stop, and the link|^answer a request, and the link|^the app is killed' play after -c e2e/rw.config.ts e2e/rw.proof.ts ;;
     checks)
       play checks e2e/remote.spec.ts -g 'RW10 G2, over the relay route|B dropped from the org'
       MAWS_REMOTE_LATENCY_CHECK=1 play echo e2e/remote-latency.spec.ts -g 'RW9 F5' ;;

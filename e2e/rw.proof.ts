@@ -42,6 +42,7 @@ test('RW8: the journey', async () => {
   const dir = join(test.info().project.outputDir, `rw-proof-${setting.name}`);
   mkdirSync(dir, { recursive: true });
   const wrong: string[] = [];
+  let played = 0;
 
   await isolated(async (scratch, input) => {
     const stage = await TwoMachines.start(scratch, setting, input);
@@ -57,6 +58,7 @@ test('RW8: the journey', async () => {
     interface Step { did(): void; since(): number; is(what: string, found: unknown, should: unknown): void; when(what: string, key: string, is: (value: unknown) => boolean): Promise<number | null>; note(what: string, value: unknown): void }
     const step = async (name: string, lane: Lane | 'both', body: (s: Step) => Promise<void>) => {
       if (only !== null && !only.test(name)) return;
+      played++;
       await read();
       frames = frames.slice(-400);
       let from = Date.now();
@@ -812,4 +814,6 @@ test('RW8: the journey', async () => {
     }
   });
   expect(wrong, 'what was not right on the way').toEqual([]);
+  if (process.env.RW_CUTS_INPUT) expect(played, 'open, Stop, answer and lose a Send reply on each lane').toBe(8);
+  else expect(played).toBeGreaterThan(0);
 });

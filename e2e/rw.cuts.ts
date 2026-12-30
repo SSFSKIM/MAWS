@@ -84,6 +84,18 @@ async function controls(stage: TwoMachines) {
     const deny = card(stage.page).getByRole('button', { name: 'Deny', exact: true });
     await expect(approve(c.page)).toBeVisible(within);
     await expect(deny).toBeVisible(within);
+    // A late answer is brief and can disappear before Playwright's first poll.
+    // Count a drawn frame, not a hidden text node or merely an IPC refusal.
+    const clients = [c.page, stage.page];
+    const notices = await Promise.all(clients.map(page => page.evaluateHandle(() => {
+      const witness = { late: false, done: false };
+      const next = () => {
+        witness.late ||= /Answered elsewhere|Not answered:|already answered/i.test(document.body.innerText);
+        if (!witness.done && !witness.late) requestAnimationFrame(next);
+      };
+      requestAnimationFrame(next);
+      return witness;
+    })));
     const allowGate = await commandGate({ app: c }, s, 'answer', 'hold');
     const denyGate = await commandGate(stage.native, s, 'answer', 'hold');
     const gates = [allowGate, denyGate];
@@ -115,11 +127,13 @@ async function controls(stage: TwoMachines) {
     const winner = decisions[0] === 'allow' ? 0 : 1;
     expect(result[winner].admitted).toBe(true);
     expect(result[1 - winner]).toMatchObject({ admitted: false, refused: expect.stringMatching(/not_pending|request changed/) });
-    for (const page of [stage.page, c.page]) {
+    for (const page of clients) {
       await expect(approve(page)).toHaveCount(0);
       await expect(main(page).getByText('RW settled').last()).toBeVisible(within);
     }
-    console.log('RW12 answers:', late ? 'late' : 'race', decisions[0], 'once; other refused', result[1 - winner].refused);
+    const told = await Promise.all(notices.map(n => n.evaluate(w => { w.done = true; return w.late; })));
+    console.log('RW12 answers:', late ? 'late' : 'race', decisions[0], 'once; other refused', result[1 - winner].refused, 'visible:', told[1 - winner]);
+    expect.soft(told[1 - winner], 'the losing window said that its answer was late').toBe(true);
   });
   const s = await stage.appSession(5);
   await open(stage, s);
