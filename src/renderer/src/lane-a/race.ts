@@ -9,7 +9,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { LaneAAsked, LaneAState } from '@shared/ipc/schema/lane-a';
 import { askedOfView, useAttention } from '../stores/attention';
-import { useLaneA, type RequestSettlement } from '../stores/lane-a';
+import { toldOf, useLaneA, type RequestSettlement } from '../stores/lane-a';
 
 export const RACE = {
   asked: 'Also asked in the terminal: the first answer wins',
@@ -30,9 +30,10 @@ export const pastWindow = (raised: { deadline?: string }, now: number): boolean 
 
 // RW10 G1: `asked`, of a request whose session is not watched here (no state of it, or none yet), what its own view says.
 export function raceOf(state: LaneAState | null, told: RequestSettlement | null, request: RequestId | string | null, now: number, asked: LaneAAsked | null = null): Race {
-  const raised = request === null ? undefined : (state?.pending.find((p) => p.request === request) ?? (state === null || state.bridge === 'starting' ? (asked ?? undefined) : undefined));
+  const listed = request === null ? undefined : state?.pending.find((p) => p.request === request);
+  const raised = listed ?? (request !== null && (state === null || state.bridge === 'starting') ? (asked ?? undefined) : undefined);
   const fromState = request === null ? undefined : state?.settled.find((s) => s.request === request);
-  const settlement: RequestSettlement | null = fromState ? { winner: fromState.winner, outcome: fromState.outcome, by: fromState.by } : told;
+  const settlement: RequestSettlement | null = fromState ? { winner: fromState.winner, outcome: fromState.outcome, by: fromState.by } : toldOf(told, listed === undefined ? asked : { launch: state!.launch, appearance: listed.appearance });
   const decided = settlement !== null && (settlement.winner !== null || settlement.by !== null);
   return {
     asked: raised !== undefined || decided,

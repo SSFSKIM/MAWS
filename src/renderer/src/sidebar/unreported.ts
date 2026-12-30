@@ -101,7 +101,7 @@ const EMPTY = () => NAMED_AFTER_MS;
 const LISTED = ({ stopped }: Silence) => (stopped ? LOST_MS : FIRST_WORD_MS);
 const AT_ONCE = () => 0;
 
-const keyOf = (silent: readonly Unreported[]) => silent.map(({ name, since }) => `${name}\n${since}`).join('\n');
+const keyOf = (silent: readonly Unreported[]) => silent.map(({ name, older, since }) => `${name}\n${older}\n${since}`).join('\n');
 
 /**
  * Followed in a render. `listed`: something is listed over the words, which then only add to it. `still`: no line comes or
