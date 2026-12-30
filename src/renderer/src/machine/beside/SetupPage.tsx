@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
+import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
 import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -36,7 +37,8 @@ import { setsUp } from './SetupRow';
 import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type SectionName, type Why } from './words';
 
 type Read = Extract<BesideAnswer, { is: 'read' }>;
-interface Held { read: Read | null; why: Why | null; at: number }
+/** `under`: whose it is (MachineState's `bound`): a machine enrolled anew under the same ref, or another person's sign-in, is shown nothing of it. */
+interface Held { read: Read | null; why: Why | null; at: number; under: string | undefined }
 
 export function SetupPage({ machine }: { machine: MachineRef }) {
   const now = useNow();
@@ -49,7 +51,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
         {tab !== null && found !== null && (
           <button type="button" onClick={() => go({ kind: 'machine', ref: machine })} className={`${MORE} mb-1 -ml-2 inline-flex items-center gap-1`}><ChevronLeftIcon className="size-3.5" />{found.entry.name}</button>
         )}
-        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
+        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={found.entry.bound ?? ''} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
       </div>
     </div>
   );
@@ -58,7 +60,9 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
 function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: number }) {
   const { ref: machine, name } = entry;
   const theirs = setsUp(entry);
-  const [held, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const { bound } = entry;
+  const [kept, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const held = kept?.under === bound ? kept : null;
   const [unfolded, setUnfolded] = useKept<readonly SectionName[]>('the same', []); // here, since the sections go while a list is under way
   const [out, setOut] = useState(false);
   const asked = useRef(0);
@@ -76,14 +80,14 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
     setOut(false);
     const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
     const at = Date.now();
-    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at } : { read: said.why === 'gone' || said.why === 'not-offered' ? null : (was?.read ?? null), why: said.why, at }));
+    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at, under: bound } : { read: said.why === 'gone' || said.why === 'not-offered' || was === null || was.under !== bound ? null : was.read, why: said.why, at, under: bound }));
     return said.is === 'read' ? said.at : null;
-  }, [machine, setHeld]);
+  }, [machine, bound, setHeld]);
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
   const { changing, ask } = useChanging(machine, theirs, held?.read?.at ?? null, () => void look());
-  const change = useChange({ machine, name, look: held?.read?.at ?? null, again: look, sent: () => void ask() });
+  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
   if (changing?.stands === 'going') return (
     <>
@@ -99,7 +103,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
-  const takes = { connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true };
+  const takes = { connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true, files: entry.capabilities?.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) === true ? name : null };
   const acts = can ? actsOf(read!.beside, takes) : null;
   const any = read !== null && anyToList(read.beside, takes);
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
@@ -125,7 +129,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} />}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} open={up ? (id) => void openFolder({ machine, path: `${read.beside.folder}/skills/${id}`, label: id }) : null} />}
           {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} more={unfolded.includes(section.name)} onMore={(open) => setUnfolded((names) => (open ? [...names, section.name] : names.filter((each) => each !== section.name)))} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}

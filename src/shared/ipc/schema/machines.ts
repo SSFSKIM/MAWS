@@ -42,6 +42,7 @@ export const MachineStateSchema = z.strictObject({
   // control is drawn, never an authorisation (the machine decides every request again). Main-to-renderer only.
   owner: z.boolean().optional(),
   mine: z.literal(true).optional(), // RW10 G11: the member owns it themselves, not as an administrator of an organization that does
+  bound: z.string().optional(), // beside `mine`: a word for who is signed in and this machine as it is enrolled now, another one once either is another; absent while that isn't known. Main-to-renderer only.
   // Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 6):
   // the build text this RL2 machine's endpoint named in its handshake (`<version>+<commit>`), while its link is up, which
   // §10's Update mawsd compares with this app's. RW11 H1: on the local machine this app's own. Main-to-renderer only.

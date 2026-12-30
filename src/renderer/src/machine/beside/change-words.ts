@@ -1,25 +1,30 @@
 // Every word of a change to another machine's setup (RW10 G11, P2): what a row offers, the list that is looked over, how it
 // goes and what came of it. The things themselves are named as the page names them.
 import { ITEMS_MAX, type End, type WhyRefused } from '@shared/customized/act';
+import { isFileDo, type FileDo } from '@shared/customized/act-files';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Do, Listed, Option, Thing } from '@shared/customized/list';
 import { refusalWords } from '@shared/machine/restart-words';
 import { CONNECTOR_ACTS, CONNECTOR_DONE, connectorActs, connectorAsked, connectorLine, connectorOption, connectorToList, isConnector, mayWantSignIn } from './connector-words';
+import { anyFiles, fileActs, fileAsked, fileLine, fileName, fileOptionWords, FILES_DONE, FILES_REFUSED, filesWhyNot, keptWords, withoutWords } from './file-words';
 import { atWords, listed as named, runsWords } from './words';
 
 export interface Act { thing: Thing; label: string }
-const ACTS: Record<Do, string> = {
+const ACTS: Record<Exclude<Do, FileDo>, string> = {
   'plugin-add': 'Add…', 'plugin-update': 'Update…', 'plugin-on': 'Turn on…', 'plugin-off': 'Turn off…', 'plugin-set': 'Its options…', 'plugin-remove': 'Remove…',
   'marketplace-add': 'Add…', 'marketplace-update': 'Update…', 'marketplace-remove': 'Remove…',
   ...CONNECTOR_ACTS,
 };
-export const nameOf = ({ do: act, id }: Thing): string => (act.startsWith('plugin') && id.lastIndexOf('@') > 0 ? id.slice(0, id.lastIndexOf('@')) : id);
+export const nameOf = ({ do: act, id }: Thing): string => (isFileDo(act) ? fileName({ do: act, id }) : act.startsWith('plugin') && id.lastIndexOf('@') > 0 ? id.slice(0, id.lastIndexOf('@')) : id);
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
-/** What each thing offers, by its row's key; the one it is most likely opened for first. `takes`: the machine takes connectors too. */
-export function actsOf({ plugins, marketplaces, connectors }: Beside, takes: { connectors: boolean }): ReadonlyMap<string, Act[]> {
-  const acts = (id: string, ...all: Do[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
-  const options = (here: { options?: true | undefined } | null): Do[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
+/** What a machine takes beside plugins: connectors; skills and instructions, with its name for their words. */
+export interface Takes { connectors: boolean; files: string | null }
+/** What each thing offers, by its row's key; the one it is most likely opened for first. */
+export function actsOf(beside: Beside, takes: Takes): ReadonlyMap<string, Act[]> {
+  const { plugins, marketplaces, connectors } = beside;
+  const acts = (id: string, ...all: Exclude<Do, FileDo>[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
+  const options = (here: { options?: true | undefined } | null): Exclude<Do, FileDo>[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
   const used = new Set(plugins.rows.filter(({ there }) => there !== null).map(({ id }) => marketOf(id)));
   return new Map([
     ...plugins.rows.map(({ id, here, there, values }): [string, Act[]] => [`plugin ${id}`,
@@ -31,10 +36,12 @@ export function actsOf({ plugins, marketplaces, connectors }: Beside, takes: { c
     // Claude Code takes a marketplace's plugins with it, so one that has some there isn't removed from here
     ...marketplaces.rows.filter(({ withPlugin }) => !withPlugin).map(({ id, is }): [string, Act[]] => [`marketplace ${id}`, is === 'absent' ? acts(id, 'marketplace-add') : used.has(id) ? acts(id, 'marketplace-update') : acts(id, 'marketplace-update', 'marketplace-remove')]),
     ...(takes.connectors ? connectors.rows : []).map((row): [string, Act[]] => [`connector ${row.of} ${row.id}`, acts(row.id, ...connectorActs(row))]),
+    ...(takes.files === null ? [] : fileActs(beside, takes.files)),
   ]);
 }
 /** Whether the whole list would have a line (main makes it: src/main/machines/setup-list.ts). */
-export const anyToList = ({ plugins, marketplaces, connectors }: Beside, takes: { connectors: boolean }): boolean => (takes.connectors && connectors.rows.some(connectorToList)) || plugins.rows.some(({ is, here, there, values }) => here !== null && (is === 'absent' || (is === 'different' && there !== null && (here.version !== there.version || here.on !== there.on || (values.length > 0 && here.options === true))))) || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
+export const anyToList = (beside: Beside, takes: Takes): boolean => (takes.files !== null && anyFiles(beside)) || (takes.connectors && beside.connectors.rows.some(connectorToList)) || anyPlugins(beside);
+const anyPlugins = ({ plugins, marketplaces }: Beside): boolean => plugins.rows.some(({ is, here, there, values }) => here !== null && (is === 'absent' || (is === 'different' && there !== null && (here.version !== there.version || here.on !== there.on || (values.length > 0 && here.options === true))))) || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
 
 export const CHANGE = {
   all: 'Make it like this Mac…',
@@ -42,7 +49,7 @@ export const CHANGE = {
   older: (machine: string) => `To change it from here, ${machine} needs a newer MAWS.`,
   more: (name: string) => `More for ${name}`,
   chats: (machine: string) => `Chats that run on ${machine} may take this on while they run, other people’s too.`,
-  groups: (machine: string) => ({ added: 'Added', raised: 'Brought up to this Mac’s', otherwise: `On ${machine} it is otherwise. Tick what this Mac’s should replace`, asked: '' }),
+  groups: (machine: string) => ({ added: 'Added', raised: 'Brought up to this Mac’s', otherwise: `Different on ${machine}. Tick what to replace with this Mac’s`, asked: '' }),
   runs: 'Runs code there:',
   cancel: 'Cancel', close: 'Close', stop: 'Stop', stopping: 'Stopping…',
   going: (machine: string) => `Asking ${machine}…`,
@@ -55,15 +62,16 @@ export const CHANGE = {
   mineOf: (title: string) => `This Mac’s ${title}`,
   typed: (title: string, machine: string) => `${title}, for ${machine}`,
   command: (machine: string) => `Its marketplace asks to run this on ${machine}:`,
-  done: (names: string[], also: string[]) => [named(names), also.length === 0 ? '' : `${named(also)} came along`].filter(Boolean).join('. '),
+  done: (names: string[], also: string[], kept: string | null = null) => [named(names), also.length === 0 ? '' : `${named(also)} came along`, kept ?? ''].filter(Boolean).join('. '),
   parts: { undone: 'Not done', yours: 'Left to you', done: 'Done', unknown: 'Not known' },
 } as const;
 
 const things = (count: number): string => `${count} ${count === 1 ? 'thing' : 'things'}`;
 export interface Asked { title: string; lead: string | null; act: string; danger: boolean }
 /** Over the list. `of`: the one thing it is about. */
-export function askedOf(machine: string, of: Thing | null, ticked: number): Asked {
+export function askedOf(machine: string, of: Thing | null, ticked: number, thing?: Listed): Asked {
   if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.${ticked >= ITEMS_MAX ? ` At most ${ITEMS_MAX} go at once.` : ''}`, act: `Change ${machine}`, danger: false };
+  if (isFileDo(of.do)) return fileAsked(machine, of, thing);
   const name = nameOf(of);
   if (isConnector(of.do)) return connectorAsked(of.do, name, machine);
   const say = (title: string, act: string, lead: string | null = null, danger = false): Asked => ({ title, act, lead, danger });
@@ -78,7 +86,7 @@ export function askedOf(machine: string, of: Thing | null, ticked: number): Aske
   }
 }
 
-const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, string> => {
+const NO = (thing: Thing, machine: string): Record<Exclude<NonNullable<Listed['no']>, 'large'>, string> => {
   const form = 'It can’t be given to another machine';
   if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
     const own = `That it comes from the same marketplace on ${machine} as here isn’t known, so nothing of this Mac’s goes to it`;
@@ -95,9 +103,10 @@ const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, st
   };
 };
 /** What a line of the list says beside its name. `runs`: said louder, since it is code there. */
-export function lineOf(thing: Listed, machine: string): { words: string; runs: string | null } {
+export function lineOf(thing: Listed, machine: string, linux = false, now = Date.now()): { words: string; runs: string | null; label?: string } {
+  if (isFileDo(thing.do)) return fileLine(thing, machine, linux, now);
   if (isConnector(thing.do)) return connectorLine({ ...thing, do: thing.do }, machine);
-  if (thing.no !== null) return { words: NO(thing, machine)[thing.no], runs: null };
+  if (thing.no !== null && thing.no !== 'large') return { words: NO(thing, machine)[thing.no], runs: null };
   const sentences: string[] = [];
   const { versions } = thing;
   switch (thing.do) {
@@ -127,10 +136,12 @@ export function lineOf(thing: Listed, machine: string): { words: string; runs: s
 }
 
 /** What an option that doesn't go by itself says beside its box or its field. */
-export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
+export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isFileDo(of) ? fileOptionWords : isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
 
 /** Why there is no list, or why nothing of it was done. */
 export function whyNot(why: string, machine: string): string {
+  const ofFiles = filesWhyNot(why, machine);
+  if (ofFiles !== null) return ofFiles;
   switch (why) {
     case 'nothing': return `There is nothing to change on ${machine} by this.`;
     case 'here': return 'What this Mac has couldn’t be read, so there is no list.';
@@ -145,6 +156,7 @@ const DONE: Record<Do, string> = {
   'plugin-add': 'added', 'plugin-update': 'updated', 'plugin-on': 'turned on', 'plugin-off': 'turned off', 'plugin-set': 'set up', 'plugin-remove': 'removed',
   'marketplace-add': 'added', 'marketplace-update': 'updated', 'marketplace-remove': 'removed',
   ...CONNECTOR_DONE,
+  ...FILES_DONE,
 };
 const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   'no-claude': `Claude Code on ${machine} couldn’t be asked`,
@@ -165,6 +177,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   gone: `It was taken away on ${machine} to be replaced, and Claude Code took neither the new one nor the old one back. Add it again`,
   time: 'It took too long and was ended',
   claude: `Claude Code on ${machine} refused it`,
+  ...FILES_REFUSED(machine),
 });
 export type EndPart = 'undone' | 'yours' | 'done' | 'unknown';
 export function endOf(thing: Changing['things'][number], machine: string, stands: Changing['stands']): { part: EndPart; words: string } {
@@ -180,6 +193,8 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
   if (end.is === 'refused') return { part: 'undone', words: `${REFUSED(machine)[end.why ?? 'claude']}${partly}` };
   if (end.is === 'already' && end.unset === true) return { part: 'yours', words: 'was there already, and its options were left as they are' };
   if (end.is === 'done' && (thing.asks === true || end.unset === true)) return { part: 'yours', words: `${DONE[thing.do]}, ${end.unset === true ? 'and it didn’t take its options' : isConnector(thing.do) ? 'and has values to fill in' : 'and has options to fill in'}` };
+  const without = withoutWords(thing);
+  if (without !== null && (end.is === 'done' || end.is === 'already')) return { part: 'yours', words: without };
   const [part, words] = said[end.is];
   return { part, words: part === 'undone' ? `${words}${partly}` : words };
 }
@@ -188,6 +203,7 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
 export interface Left { thing: Thing; label: string; name: string; words: string | null }
 export function leftOf({ plugins, connectors }: Beside, thing: Changing['things'][number]): Left | null {
   const { id, end } = thing;
+  if (isFileDo(thing.do)) return null;
   const connector = connectors.rows.find((each) => each.of === 'claude' && each.id === id && each.there !== null);
   const signIn = (words: string | null): Left => ({ thing: { do: 'connector-signin', id }, label: ACTS['connector-signin'], name: `Sign in to ${id}`, words });
   if (thing.do === 'connector-signin') return end !== null && end.is !== 'done' && connector !== undefined ? signIn(null) : null; // once more
@@ -201,12 +217,13 @@ export function leftOf({ plugins, connectors }: Beside, thing: Changing['things'
 
 export function goingHead(machine: string, { things: all, sent }: Changing, up: boolean, now: number): { words: string; more: string[] } {
   const [only] = all;
-  const what = all.length === 1 && only !== undefined ? `${nameOf(only)} is being ${DONE[only.do]} on ${machine}`.replace(/(removed) on/, '$1 from').replace(/(added) on/, '$1 to') : null;
+  const what = all.length === 1 && only !== undefined ? `${nameOf(only)} is being ${DONE[only.do]} on ${machine}`.replace(/(removed) on/, '$1 from').replace(/(added|copied) on/, '$1 to') : null;
   return {
     words: what ?? `${machine} is being changed`,
     more: [`You asked for it at ${atWords(Date.parse(sent), now)}.`, up ? only?.do === 'connector-signin' && all.length === 1 ? `${machine} waits five minutes for the page.` : 'It goes on there also when the link is lost, and this page says what came of it.' : `${machine} doesn’t answer now. What came of it is said once it is back.`],
   };
 }
+export const keptOf = ({ things: all }: Changing, machine: string): string | null => keptWords(all, machine);
 /** "5 of 7 things were done at 10:44 AM." */
 export function cameWords(changing: Changing, machine: string, now: number): string {
   if (changing.refused !== undefined) return whyNot(changing.refused, machine);

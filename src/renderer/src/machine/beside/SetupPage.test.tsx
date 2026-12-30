@@ -11,6 +11,7 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
+import { holdPage, letPageGo, PagePlaceContext } from '../../pages/place';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { LOOK_AGAIN_MS } from '../look-again';
 import { MachinePage } from '../MachinePage';
@@ -172,6 +173,29 @@ describe('the page', () => {
       expect(document.querySelector('[data-machine-part]')).toBeNull();
       cleanup();
     }
+  });
+
+  it('shows nothing of it once the machine is enrolled anew or another person is signed in, also where a tab kept it', async () => {
+    holdPage('tab-1', 'machine', null, () => {});
+    const tab = () => render(<PagePlaceContext.Provider value={{ tab: 'tab-1', go: () => {} }}><SetupPage machine={OTHER_MACHINE} /></PagePlaceContext.Provider>);
+    roster(studio({ bound: 'first' }));
+    tab();
+    await reads();
+    cleanup();
+    tab();
+    expect([looks(), document.body.textContent!.includes('map-review')], 'as it was left').toEqual([1, true]);
+    cleanup();
+    roster(studio({ ...DOWN, bound: 'second' }));
+    tab();
+    expect(document.body.textContent).not.toContain('map-review');
+    act(() => roster(studio({ bound: 'second' })));
+    expect(looks(), 'and it is looked at anew').toBe(2);
+    act(() => roster(studio({ bound: 'third' }))); // while that look is out
+    await reads();
+    expect(document.body.textContent).not.toContain('map-review');
+    await reads();
+    expect([looks(), document.body.textContent!.includes('map-review')]).toEqual([3, true]);
+    letPageGo('tab-1');
   });
 
   it('shows nothing of it any more to one who stops being an owner', async () => {

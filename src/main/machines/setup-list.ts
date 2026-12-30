@@ -10,11 +10,12 @@ import { namesAKey, plainAddress, plainText } from '@shared/customized/plain';
 import type { ConnectorLine } from './setup-connectors';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
+import { planFiles, type Sends } from './setup-list-files';
 
 /** What was shown, and this Mac's own marketplaces with their sources, which the window never has. */
-export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[] }
+export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[]; /** That machine takes skills and instructions (P4); with what this Mac's too large ones come to. */ files?: Readonly<Record<string, { files: number; bytes: number }>> | null }
 /** `own`: this Mac's values that go only if each is ticked. `make`: the item of a connector, by what was ticked and typed; `item` is what it is with nothing of that. */
-export interface Planned { listed: Listed; item: Item | null; own: Values; make?: ConnectorLine['make'] }
+export interface Planned { listed: Listed; item: Item | null; own: Values; make?: ConnectorLine['make']; /** Of a skill or an instruction. */ files?: Sends }
 
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
@@ -29,7 +30,7 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
 /** Whether a value is plainly no secret, and means the same on another machine. */
 const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
-export function planOf({ key, beside, here, there, markets, home, options, connectors = [] }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
+export function planOf({ key, beside, here, there, markets, home, options, connectors = [], files: amounts }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
   const planned: Planned[] = [];
   const line = (thing: Thing, item: Item | null, given: Partial<Listed>, own: Values = {}): void => {
@@ -135,6 +136,10 @@ export function planOf({ key, beside, here, there, markets, home, options, conne
       const at = source(id);
       line({ do: 'marketplace-add', id }, 'no' in at ? null : { do: 'marketplace-add', id, was: 'absent', from: at.from }, { group: of === undefined ? 'added' : 'asked', ...('no' in at ? { no: at.no } : { from: said(at.from) }) });
     } else if (market !== undefined && (of.do === 'marketplace-update' || of.do === 'marketplace-remove')) line(of, { do: of.do, id, was: marketplaceWord(mark, market) }, {});
+  }
+  if (amounts != null) for (const { thing, item, given, files } of planFiles({ mark, beside, here, there, amounts }, of)) {
+    line(thing, item, given);
+    planned.at(-1)!.files = files;
   }
   for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given, ticked: given.no == null && given.ticked !== false } });
   // what is new there first, and what can't go last in its group

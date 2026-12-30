@@ -12,7 +12,8 @@ import { SPINNER } from '../../ui/spinner';
 import { ROW_ACT } from '../Folders';
 import { Part } from '../Part';
 import { VISIT } from './connector-words';
-import { CHANGE, endOf, nameOf, type EndPart, type Left } from './change-words';
+import { BESIDE } from './words';
+import { CHANGE, endOf, keptOf, nameOf, type EndPart, type Left } from './change-words';
 
 const ASK_MS = 1_000;
 /** Beside how far it is: end it, or open the page of its sign-in once more. By when it was sent, so that no other list is meant. */
@@ -88,8 +89,8 @@ export function UnderWay({ changing, name, up, onStop, onOpen }: { changing: Cha
   );
 }
 
-/** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `left`: what may still be done for a thing that is there. */
-export function CameOfIt({ changing, name, begin, left }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; left(thing: Changing['things'][number]): Left | null }) {
+/** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `left`: what may still be done for a thing that is there. `open`: opens a skill's folder there. */
+export function CameOfIt({ changing, name, begin, left, open }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; left(thing: Changing['things'][number]): Left | null; open: ((id: string) => void) | null }) {
   const ends = changing.things.map((thing) => {
     const end = endOf(thing, name, changing.stands);
     const more = left(thing);
@@ -98,11 +99,13 @@ export function CameOfIt({ changing, name, begin, left }: { changing: Changing; 
   const of = (part: EndPart) => ends.filter((each) => each.part === part);
   const next = ({ thing, more }: (typeof ends)[number]): { label: string; name: string; go(): void } | null => {
     const command = thing.end?.command;
+    if (thing.without !== undefined && thing.do === 'skill-put' && open !== null) return { label: BESIDE.open(name), name: BESIDE.openOf(nameOf(thing), name), go: () => open(thing.id) };
     if (begin === null) return null;
     if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
     return more === null ? null : { label: more.label, name: more.name, go: () => begin(more.thing) };
   };
   const done = of('done').map(({ thing }) => nameOf(thing));
+  const kept = keptOf(changing, name);
   const also = changing.also.map((id) => nameOf({ do: 'plugin-add', id }));
   return (
     <>
@@ -124,7 +127,7 @@ export function CameOfIt({ changing, name, begin, left }: { changing: Changing; 
           </ul>
         </Part>
       ))}
-      {done.length + also.length > 0 && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, also)}</p></Part>}
+      {(done.length + also.length > 0 || kept !== null) && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, also, kept)}</p></Part>}
     </>
   );
 }

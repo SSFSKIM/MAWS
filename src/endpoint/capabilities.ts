@@ -238,6 +238,8 @@ export const LATER_CAPABILITIES = [
   'rl2.machine-customize', // MACHINE_CUSTOMIZE_CAPABILITY
   'rl2.delivery-connect', // Send to: Notion and Drive sign in through the asking Mac
   'rl2.machine-customize-connectors', // MACHINE_CONNECTORS_CAPABILITY: the list may hold connectors, a sign-in with its person's browser elsewhere among them
+  // also of its skills and instructions: their bytes beforehand (`machine.customizePart`), and one's text (`machine.customizedText`).
+  'rl2.machine-customize-files', // MACHINE_CUSTOMIZE_FILES_CAPABILITY
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

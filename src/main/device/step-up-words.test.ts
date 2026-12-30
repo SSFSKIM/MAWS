@@ -27,9 +27,9 @@ const action = (name: string, machine = STUDIO, args: Record<string, unknown> = 
 
 describe('the sheet’s message', () => {
   it('follows a name two machines share with its ref, and takes a certificate’s name where the head names none', () => {
-    const change = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'maps@tools', was: 'absent', from: 'acme/tools', values: { region: 'PLANTED-1', key: 'PLANTED-2' } }, { do: 'plugin-off', id: 'loud@tools', was: 'w'.repeat(22) }] }), view());
+    const change = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'maps@tools', was: 'absent', from: 'acme/tools', values: { region: 'PLANTED-1', key: 'PLANTED-2' } }, { do: 'plugin-off', id: 'loud@tools', was: 'w'.repeat(22) }, { do: 'skill-put', id: 'labels', was: 'absent', files: [{ path: 'SKILL.md', size: 9 }, { path: 'place.py', size: 3, program: true }], bundle: { sha256: 'c'.repeat(64), from: 0 } }] }), view());
     expect(change.summary).toBe(`Change the setup of Loft (${LOFT})`);
-    expect(change.text.split('\n').slice(-2)).toEqual(['1: "plugin-add" "maps@tools", from "acme/tools", its "region", "key"', '2: "plugin-off" "loud@tools"']);
+    expect(change.text.split('\n').slice(-3)).toEqual(['1: "plugin-add" "maps@tools", from "acme/tools", its "region", "key"', '2: "plugin-off" "loud@tools"', '3: "skill-put" "labels", files "SKILL.md", "place.py" (a program)']);
     expect(change.text).not.toMatch(/PLANTED|cccc/);
     const connectors = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [
       { do: 'connector-add', id: 'linear', was: 'absent', entry: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'PLANTED-3' }] } },
