@@ -254,12 +254,14 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
   const shown = press === 'check' && first!.there === null ? null : press;
   const act = shown === null ? undefined : PRESSES[shown];
   // three dots where a question comes first: nothing stops with a part that has stopped already
-  const label = isRestart(shown) ? `${RESTART_LABELS[shown]}${first!.why === 'stopped' ? '' : '…'}` : act?.label;
+  const label = isRestart(shown) ? `${RESTART_LABELS[shown]}${first!.why === 'stopped' ? '' : '…'}`
+    : shown === 'start-sminos' && first?.name === 'sminos-apart' ? 'Restart sminos…'
+    : act?.label;
   const run = async () => {
     if (isRestart(shown)) return restart.begin(shown, first);
     if (act === undefined || shown === null || going !== null) return;
     setTold(null);
-    setGoing(act.going ?? act.label);
+    setGoing(act.going ?? label ?? act.label);
     const answer = await (shown === 'check' || shown === 'try' ? look().then((ok) => (ok ? null : shown === 'try' ? `${name} still doesn’t answer.` : `${name} didn’t answer that check.`)) : act.run(ref, name)).catch((error: unknown) => {
       console.warn('[machine] a press failed', error);
       return null;

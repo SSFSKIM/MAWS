@@ -244,7 +244,7 @@ function sminosFault({ is, why }: PartSays, machine: string, blocks: readonly Ac
     });
   }
   if (is !== 'down') return null;
-  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: `${LINES.sminos[platform]} || { PATH="$HOME/.local/bin:$PATH" claude plugin marketplace update doperpowers; ${sminosSets(settings)}; }` };
+  const there: There = platform === undefined ? null : { words: `To ${why === 'not-running' ? 'start' : 'restart'} it, run this on ${machine}:`, line: `${LINES.sminos[platform]} || { PATH="$HOME/.local/bin:$PATH" claude plugin marketplace update doperpowers; ${sminosSets(settings)}; }` };
   if (why === 'not-running') return fault('sminos-stopped', 'bridge', blocks, `sminos isn’t running on ${machine}`, 'sminos isn’t running', { presses: ['start-sminos', 'check'], there });
   return fault('sminos-apart', 'bridge', blocks, `sminos on ${machine} isn’t connected to MAWS there`, 'sminos isn’t connected', { presses: ['start-sminos', 'check'], there });
 }

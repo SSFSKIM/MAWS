@@ -202,6 +202,14 @@ describe('what it says of a machine', () => {
     expect(part('running')!.querySelectorAll('.animate-spin')).toHaveLength(1 - ring);
   });
 
+  it.each([['not-running', 'Start'], ['not-connected', 'Restart']] as const)('sminos %s: the press and the instructions name what happens', (why, action) => {
+    const state = studio(parts({ sminos: { is: 'down', why, looked: iso() } }));
+    roster({ ...state, capabilities: [...PEERS, 'rl2.folder-terminals'] });
+    page();
+    expect(acts()).toContain(`${action} sminos…`);
+    expect(document.querySelector('[data-machine-there]')!.textContent).toContain(`To ${action.toLowerCase()} it`);
+  });
+
   it('whose Claude Code isn’t signed in: the line that mends it there, Check again, and no New chat', () => {
     roster(studio(parts({ claude: { is: 'signed-out', version: '2.1.283', looked: iso(1_000) } })));
     page();
