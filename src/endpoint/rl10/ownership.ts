@@ -10,7 +10,7 @@ const base = z.strictObject({
   reason: z.string().optional(), named: names, machines: names, bound: z.boolean().optional(),
 });
 const statement = z.union([
-  base.extend({ record: z.enum(['final', 'provisional']), owners: names, lane: z.enum(['A','B']) }),
+  base.extend({ record: z.enum(['final', 'provisional']), owners: names.min(1).refine(list => !list.slice(1).includes('@machine')), lane: z.enum(['A', 'B']) }),
   base.extend({ record: z.enum(['none', 'unread']) }),
 ]);
 export type Ownership = z.infer<typeof statement>;

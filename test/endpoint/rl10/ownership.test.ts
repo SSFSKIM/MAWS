@@ -63,6 +63,9 @@ it('times out, refuses a late or incomplete record, and loses all statements on 
   reply(first);
   reply(second, { record: 'final' });
   expect(await b).toBeNull();
+  const empty = link.ownership(x);
+  reply(await next(), { record: 'final', lane: 'A', owners: [] });
+  expect(await empty).toBeNull();
   const c = link.ownership(x);
   reply(await next());
   const held = await c;
