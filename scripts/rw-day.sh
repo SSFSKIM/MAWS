@@ -40,7 +40,7 @@ trap cleanup EXIT
 export XDG_CONFIG_HOME="$scratch/config"
 RW_MAWS_PIN=$(git rev-parse HEAD)
 export RW_MAWS_PIN
-export RW_SMINOS_PIN=${RW_SMINOS_PIN:-2ae079c5912046f2f28463ffc3a7040c6869649b} RW_SMINOS_ROOT="$scratch/new"
+export RW_SMINOS_PIN=${RW_SMINOS_PIN:-9c4bba6f9eb1de4b2e55ecc08ef8fcdbfb6c6f75} RW_SMINOS_ROOT="$scratch/new"
 export RW_SMINOS_OLD_PIN=b92a1cd3ee6d498b55e0dd96d5b984c24c187ea5 RW_FATE_OLD_ROOT="$scratch/before"
 echo "RW10 G12 $(uname) $part MAWS $RW_MAWS_PIN sminos $RW_SMINOS_PIN"
 source_at() {
