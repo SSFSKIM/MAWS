@@ -759,6 +759,20 @@ describe('lane A items', () => {
     expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'toolu_a' })).toEqual({ event: null });
     service.stop();
   });
+
+  it('says beside them the launch each was raised under, in the list and at each change, one of the launch alone included (RW10 X8)', async () => {
+    const { service, handlers, changed } = setup();
+    await service.ready;
+    const a = laneA('toolu_a');
+    service.setLaneAItems(APP, [{ ...a, launch: 'L1' }]);
+    service.setLaneAItems(APP, [{ ...a, launch: 'L2' }]);
+    service.setLaneAItems(APP, [a]);
+    const said = { appSessionId: APP, items: [a.item], silent: [] };
+    expect(changed).toEqual([{ ...said, launches: { [a.item.id]: 'L1' } }, { ...said, launches: { [a.item.id]: 'L2' } }, said]);
+    service.setLaneAItems(APP, [{ ...a, launch: 'L3' }]);
+    expect(await handlers.get('attention.snapshot')!({})).toEqual({ items: [a.item], silent: [], launches: { [a.item.id]: 'L3' } });
+    service.stop();
+  });
 });
 
 // The question sheet's C3 M4 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H): a fifth list, a

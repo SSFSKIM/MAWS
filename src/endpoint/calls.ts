@@ -27,6 +27,7 @@
 //     nothing of another session. A session the spine can't place answers `unavailable`. `session.search` answers at most
 //     SESSION_SEARCH_LIMIT hits, so its input names the sessions the caller views (`sessions`, from `session.list`'s
 //     records), applied by the store before its limit; a full page the cut still took hits from says `incomplete`.
+//     RW10 X8: for a device that asked for terminal sessions it names pairs instead (`within`): a record, and whose words of it.
 //   - P5 O8 M7b: `channel.history` takes the same shape over a project's to-human entries, its cut lane-aware
 //     (channel-view.ts): a lane A entry ranked by its engine session's sminos record, a lane B one by its app session's
 //     placements, a sheet entry by its pair (the question sheet's C7: its session's binding, looked up with the
@@ -110,9 +111,9 @@ import { remoteDaemonStatus, type DaemonStatus } from '@shared/ipc/schema/daemon
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
 import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
-import { holdsArtifact, holdsLinked, type ArtifactRanks, type CachedPlacement } from './artifacts';
+import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
-import { isMark, marksFor, viewsMarked } from './board-mark';
+import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
 import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewableNow, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
@@ -135,6 +136,7 @@ import { judgedOnce } from './judged-once';
 import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
+import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
 
 /**
  * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
@@ -307,7 +309,7 @@ function bySession(items: unknown[]): unknown[] {
 type EachSession = {
   grade?: SessionRank;
   sessions(output: unknown, input: unknown): string[];
-  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown): unknown;
+  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown, hits: (found: unknown[]) => unknown[]): unknown;
   narrow?(input: Fields, sessions: string[]): Fields;
   ask?(input: unknown): unknown;
 };
@@ -348,11 +350,13 @@ const EACH_SESSION: Record<string, EachSession> = {
   'session.search': {
     sessions: (output) => (isObject(output) && Array.isArray(output.hits) ? output.hits.map(sessionOf).filter((id) => id !== null) : []),
     // A full page the cut took hits from may have left matches of the caller's own unsearched: said `incomplete`.
-    keep: (output, kept) => {
+    // RW10 X8: `#eachSession` cuts and names the hits (each by the session its text is of), and this counts them.
+    keep: (output, _kept, _owns, input, hits) => {
       if (!isObject(output)) return output;
-      const hits = Array.isArray(output.hits) ? output.hits : [];
-      const shown = hits.filter((hit) => kept(sessionOf(hit)));
-      return { ...output, hits: shown, incomplete: output.incomplete === true || (hits.length >= SESSION_SEARCH_LIMIT && shown.length < hits.length) };
+      const found = Array.isArray(output.hits) ? output.hits : [];
+      const shown = hits(found);
+      if (isObject(input) && input.terminal === true) return { ...output, hits: shown }; // searched for the caller's alone
+      return { ...output, hits: shown, incomplete: output.incomplete === true || (found.length >= SESSION_SEARCH_LIMIT && shown.length < found.length) };
     },
     narrow: (input, sessions) => ({ ...input, sessions }),
   },
@@ -854,7 +858,7 @@ export class Calls {
         if (owner) return true;
         const placement = isObject(receipt) && isText(receipt.artifactId, 128) ? placed.get(receipt.artifactId) : undefined;
         if (placement === undefined || !placement.current() || placement.resolved.kind !== 'artifact') return false;
-        return holdsArtifact(placement.resolved, false, (session) => holdsLinked(ranks, session, 'view'));
+        return holdsArtifact(placement.resolved, false, (session) => holdsSession(ranks, session, 'view'));
       };
       return { ok: true, output: { ...(result.output as Fields), receipts: receipts.filter(viewable) } };
     };
@@ -900,6 +904,10 @@ export class Calls {
     let ranks: SessionRanks;
     const asked = m.input === null ? undefined : m.input;
     let input: unknown = asked;
+    // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
+    // didn't is answered as before it could, by its record's placements
+    const terminals = isObject(asked) && asked.terminal === true;
+    if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     try {
       ranks = await this.ctx.ranks(member);
@@ -907,9 +915,16 @@ export class Calls {
       if (filter.narrow !== undefined && isObject(input)) {
         const read = await this.#listed(dispatch);
         if (read === null) return done({ ok: false, code: 'unavailable' });
-        listed = read;
-        const viewed = [...read].filter(([, placement]) => ranks.holds(placement, grade)).map(([id]) => id);
-        if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
+        listed = new Map([...read].map(([id, { placement }]) => [id, placement]));
+        if (terminals) {
+          // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
+          // matches takes no place among the hits and shows in no answer
+          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
+        } else {
+          const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
+          if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
+        }
       }
     } catch (error) {
       this.ctx.log(`endpoint: a \`${m.name}\` call could not be narrowed: ${(error as Error).message}`);
@@ -938,15 +953,26 @@ export class Calls {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
-      const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsLinked(ranks, placement, grade) : ranks.holds(placement, grade)));
-      const keptMark = (id: string | null) => id !== null && seen(id).every((placement) => viewsMarked(ranks, placement, admits === VIEWED));
+      const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
+      // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
+      const hits = (found: unknown[]): unknown[] => {
+        const named = new Map<string, unknown>();
+        for (const hit of found) {
+          const id = sessionOf(hit);
+          if (id === null || !isObject(hit)) continue;
+          const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
+          if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
+        }
+        return [...named.values()];
+      };
+      const keptItem = (item: unknown) => sessionOf(item) !== null && goesUnasked(ranks, seen(sessionOf(item)!), item, admits === VIEWED);
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
       // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? (isMark(item) ? keptMark(sessionOf(item)) : kept(sessionOf(item))) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, hits) };
     };
   }
 
@@ -1041,13 +1067,13 @@ export class Calls {
    * the ones the caller holds the grade on are which rows a narrowed read searches, and every placement is one more the
    * cut holds the caller to (milestone re-check). Null when the spine can't answer.
    */
-  async #listed(dispatch: EndpointServices['dispatch']): Promise<Map<string, Placement> | null> {
+  async #listed(dispatch: EndpointServices['dispatch']): Promise<Map<string, { placement: Placement; texts: Array<string | null> }> | null> {
     const listed = await dispatch('machine', 'session.list', {});
     if (!listed.ok || !isObject(listed.value) || !Array.isArray(listed.value.sessions)) return null;
-    const placements = new Map<string, Placement>();
+    const placements = new Map<string, { placement: Placement; texts: Array<string | null> }>();
     for (const record of listed.value.sessions as unknown[]) {
-      const id = isObject(record) ? record.appId : undefined;
-      if (isText(id, 512)) placements.set(id, recordedPlacement(id, record));
+      if (!isObject(record) || !isText(record.appId, 512)) continue;
+      placements.set(record.appId, { placement: recordedPlacement(record.appId, record), texts: [null, record.engineSessionId, record.describes].filter((session): session is string | null => session === null || isText(session, 512)) });
     }
     return placements;
   }

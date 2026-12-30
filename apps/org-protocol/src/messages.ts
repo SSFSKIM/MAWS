@@ -82,8 +82,14 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  * `opening`, up to the `subbed` position, and that the device reads messages that come packed (sealed-channel.ts).
  */
 export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; light?: true; cursor: Cursor | null; credit: number; as?: SendClass };
-/** One of the machine's own feeds (M6's `attention`, M5a's `artifacts`), which name no session; `channel`'s its `project`. */
-export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; folder?: string; cursor: Cursor | null; credit: number; as?: SendClass };
+/**
+ * One of the machine's own feeds (M6's `attention`, M5a's `artifacts`), which name no session; `channel`'s its `project`.
+ *
+ * `terminal` (behind `rl2.whose-session`; RL2_PROTOCOL 1.33; docs/protocol/whose-session.md), on `attention` alone: the
+ * device is told what waits in terminal sessions too, each item under the id its session is listed by, and lists none of
+ * its own beside them. An older endpoint passes the field by; its snapshot then says no `terminal`.
+ */
+export type MachineFeedSubMessage = { t: 'sub'; sub: string; feed: MachineFeed; project?: string; folder?: string; terminal?: true; cursor: Cursor | null; credit: number; as?: SendClass };
 export type SubMessage = SessionSubMessage | MachineFeedSubMessage;
 /** Whether `m` subscribes to one of the machine's own feeds (no session). */
 export const isMachineFeedSub = (m: SubMessage): m is MachineFeedSubMessage => isMachineFeed(m.feed);
@@ -340,7 +346,8 @@ const FROM_DEVICE: Record<string, (m: Fields) => boolean> = {
         FEEDS.includes(m.feed as string) && m.view === undefined && m.agentId === undefined && m.light === undefined && isCursor(m.cursor, 'A') && (isMachineFeed(m.feed) ? m.session === undefined : isSessionRef(m.session))) &&
     // P5 O8 M7b: `channel` names its project, and no other sub names one.
     (m.feed === 'channel' ? isText(m.project, 512) : m.project === undefined) &&
-    (m.feed === 'folder' ? isText(m.folder, 16_384) : m.folder === undefined), // RW9 F1
+    (m.feed === 'folder' ? isText(m.folder, 16_384) : m.folder === undefined) && // RW9 F1
+    optional(m.terminal, (v) => v === true && m.feed === 'attention'), // RW10 X8
   credit: (m) => isText(m.sub, 128) && isPositive(m.bytes, SUB_CREDIT_MAX),
   unsub: (m) => isText(m.sub, 128),
   ...STREAM_EITHER,
