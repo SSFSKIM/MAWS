@@ -11,8 +11,9 @@ import { expect, test } from '@playwright/test';
 import { NativeRoute } from '../test/support/rw/route';
 import { deskAt } from './support/remote-desk';
 import { q, startScene, type Ground, type Held, type SceneOptions } from './support/remote-folder';
-import { composerOf, invoke, linesWith, main, quietPort, quoting } from './support/remote-page';
+import { composerOf, invoke, linesWith, main, newChatInNoProject, quietPort, quoting } from './support/remote-page';
 import { B_NAME } from './support/remote-scene';
+import { showProjectList } from './support/sidebar';
 
 test.skip(process.env.MAWS_REMOTE_E2E !== '1', 'run by hand, with MAWS_REMOTE_E2E=1');
 test.setTimeout(900_000);
@@ -48,7 +49,7 @@ const handedTo = (s: Scene, owner: string) => s.scene.org.amend(`B is ${owner}â€
   state.machines.find((m) => m.ref === s.b.ref)!.owners = [owner];
 });
 
-test('the right to B taken away with everything open: each tool ends and says it in the same words, nothing more is written, run or asked there; given back, one press goes on', async () => {
+test('the right to B taken away with everything open: each tool ends and says it in the same words, nothing more is written, run or asked there; given back, coming back to the chat and one press go on', async () => {
   const leaks = linesWith('f7zq');
   await play('relay', 'rights-f7zq', { onLaunch: leaks.watch }, async (s, held) => {
     const d = deskAt(s, held, 'rights-f7zq', await quietPort(), await quietPort());
@@ -91,7 +92,14 @@ test('the right to B taken away with everything open: each tool ends and says it
     const lists = JSON.stringify([await invoke(s.page, 'org.rows', undefined), await invoke(s.page, 'org.projects', undefined), await s.b.request('session.projects.list')]);
     expect([lists.includes('f7zq'), s.b.log().includes('f7zq'), leaks.said], 'no list and no log names the folder').toEqual([false, false, []]);
 
+    // nothing asks again while the chat is in front; coming back to it does
     await handedTo(s, s.scene.member);
+    await newChatInNoProject(s.page);
+    await showProjectList(s.page);
+    const sidebar = s.page.locator('[data-region="sidebar"]');
+    const row = sidebar.getByRole('treeitem', { name: /Go on here/ }).first();
+    if (!(await row.isVisible())) await sidebar.getByRole('treeitem', { name: 'No project' }).first().click();
+    await row.click();
     await d.is('enrollment');
     await d.show('files');
     await expect(d.firstLine(), 'the text is still there').toHaveText('typed on A');
