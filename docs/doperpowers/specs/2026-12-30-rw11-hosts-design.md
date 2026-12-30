@@ -7,13 +7,13 @@
 
 A person's other machine is either somewhere they can work or a small mystery. Today nothing in the app says which. A row in Settings has a green dot that means the route is up. A machine that doesn't answer disappears from New chat. What is missing on it (an older MAWS, a Claude Code that isn't signed in, a bridge that isn't running) is told late, in the place where it hurts, often with a Retry that can't help, and the way out is a terminal and SSH. This child gives each machine one place that says what works, what is in the way and what one press does about it, and makes the way from "added" to "I can work there" one that ends.
 
-## What the owner decides
+## What the owner decided
 
-Asked on 30 December, with [drawings](#the-drawings); the text below is written for the recommended answers and changes with them.
+On 30 December, with [drawings](#the-drawings).
 
-- **q13** A page of its own for each machine, in the main area like Fleet (or in Settings).
-- **q14** The person's machines in the sidebar, always, only when something is wrong, or never.
-- **q15** What one press may do: MAWS's own parts by itself, everything else in a terminal the person sees (or all of it unseen, or none).
+- **[binding]** Each machine has a page of its own in the main area, like Fleet (q13).
+- **[binding]** The person's other machines are always in the sidebar, under the projects (q14).
+- **[binding]** One press lets MAWS repair, restart and update its own parts by itself. Everything else (sminos, Claude Code, a sign-in, what the system asks) is done in a terminal on that machine that the person sees, with the line already typed (q15).
 - **[binding — standing]** Updates happen on request, never by themselves. A Mac isn't installed over SSH. Replacing an enrollment by code is an explicit act. Enrolled machines only; no new listener, no remote desktop, no provisioning product.
 
 ## Parent-Level Acceptance
@@ -77,7 +77,8 @@ What stays and what goes, here and there:
 
 | | Re-enrolled (same ref, new key) | Removed |
 |---|---|---|
-| Kept conversations, waiting words, unsaved edits | go, with a word where words of the person's go | go |
+| Kept conversations, waiting messages | go, with a word where a message of the person's goes | go, likewise |
+| Unsaved edits and drafts | stay as text, never saved or sent by themselves; a save is checked as after any reopening | stay as text until the person discards them, or as they end today |
 | X12's last answer, remembered questions | go | go |
 | Tabs, the folder's row | stay as places; a folder must be opened again (X7) | go |
 | A page's storage | goes (F5) | goes |
@@ -100,13 +101,13 @@ What stays and what goes, here and there:
 - **Purpose.** One truthful place for each machine.
 - **Acceptance.** Points 2, 3 and 6. Each fault of the survey's table made on a hosted Mac or Linux host, and told right on the page, in New chat's menu, in a session, a folder and the sidebar. No engine started by a look from afar; bytes and wakes at rest measured. The page opens in one exchange, drawn at once from the last answer. Its folders open through F2's `openFolder`.
 - **Delivers for the others.** X12, the one place of words, the page's place for actions.
-- **Edges.** Blocked by q13 and q14 for the page; X12 isn't. Blocks H2's last step and H5. **Contracts:** owns X12; X3, X4, X7. **Required.** Grain `spec`.
+- **Edges.** X12 lands first, alone. Blocks H2's last step and H5, and RW10's G11 for the page. **Contracts:** owns X12; X3, X4, X7. **Required.** Grain `spec`.
 
 ### H2 · From added to working — direct
 
 - **Purpose.** Adding a machine ends in being able to work there.
-- **Acceptance.** Point 1: both ways of adding, both systems, to a first chat and a first controlled terminal session; each interrupted at each step, and by a second person; the setup and sign-in of other software as q15 is answered. The way that starts at the machine has an entry of its own there, in the window on a Mac and by one documented line on Linux. Times from the first press to the first usable chat, and the number of prompts, beside today's.
-- **Edges.** After H1's X12 and H3's attempt, which owns the states of an enrollment; q15 for other software. **Contracts:** X5, X12. **Required.** Reviewed at `high`.
+- **Acceptance.** Point 1: both ways of adding, both systems, to a first chat and a first controlled terminal session; each interrupted at each step, and by a second person; the setup and sign-in of other software in a terminal there that the person sees. The way that starts at the machine has an entry of its own there, in the window on a Mac and by one documented line on Linux. Times from the first press to the first usable chat, and the number of prompts, beside today's.
+- **Edges.** After H1's X12 and H3's attempt, which owns the states of an enrollment. **Contracts:** X5, X12. **Required.** Reviewed at `high`.
 
 ### H3 · Replaced, re-enrolled, removed — spec
 
@@ -119,7 +120,7 @@ What stays and what goes, here and there:
 
 - **Purpose.** The press that helps a machine that worked and doesn't any more.
 - **Acceptance.** Point 4 for each row of the table of routes, each interrupted at each step and pressed by two people at once. Restart over the link may land first.
-- **Edges.** After X12, q15, and H3's rule on what identifies a machine. **Contracts:** X5, X12. **Required.** Grain `spec`: it runs code on another machine. Reviewed at `high`.
+- **Edges.** After X12 and H3's rule on what identifies a machine. **Contracts:** X5, X12. **Required.** Grain `spec`: it runs code on another machine. Reviewed at `high`.
 
 ### H4 · One proof of it all — direct
 
@@ -129,7 +130,7 @@ What stays and what goes, here and there:
 
 ## Ordering
 
-H3 and H1's X12 may start now, H3's attempt first; the page after q13 and q14; H2 after X12 and the attempt; H5 after X12 and q15; H4 last. RW10 has the first claim on hosted Macs. G11 of RW10 (another machine's skills, plugins and settings) uses the page if the owner wants it.
+H3 and H1 side by side, H3's attempt and H1's X12 first; H2 after both; H5 after X12 and H3's rule on identity; H4 last. RW10 has the first claim on hosted Macs. G11 of RW10 (another machine's skills, plugins and settings) starts from the page.
 
 ## Verification
 
@@ -150,10 +151,10 @@ This document had its one architectural review on 30 December: ten findings, all
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| H1 | spec | — | — | not-dispatched | The page waits for q13 and q14 |
-| H2 | direct | — | — | not-dispatched | H1's X12, H3's attempt; q15 for other software |
-| H3 | spec | — | — | not-dispatched | |
-| H5 | spec | — | — | not-dispatched | H1's X12, H3; q15 |
+| H1 | spec | — | — | not-dispatched | X12 lands first |
+| H2 | direct | — | — | not-dispatched | H1's X12, H3's attempt |
+| H3 | spec | `fd0423dc11` | `rw11-h3` | in-flight | The attempt lands first |
+| H5 | spec | — | — | not-dispatched | H1's X12, H3 |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
 ## Outcomes & Retrospective
