@@ -21,6 +21,7 @@ import { emptySheetIndex, noteSheetCall, noteSheetDeliveries, noteSheetResult, t
 import { handbackReport } from '@shared/engine/peer-envelope';
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
+import { beforePlace } from '@shared/graph/event-id';
 import { isLight } from '@shared/graph/light-event'; // RW5
 import type { FateLookup } from './fates'; // RW10 G7
 import { isHead, isUnread, withCut, type CutEvents } from './cut'; // RW5
@@ -37,6 +38,7 @@ export interface LiveBlock {
   rowId: RowId;
   completed: boolean;
   // Additive to the X3 definition: how derive.ts places the row and fills its static fields once the block completes.
+  witness?: true; // the marker stands before the contiguous events; never append across that gap
   markerEventId: EventId | null; // the first delta's event, kept in `events` as the row's position; null when the block never streamed
   completeEventId: EventId | null;
   completedAt: string | null;
@@ -189,6 +191,8 @@ export interface HiddenBranch {
 }
 
 export interface TranscriptState {
+  /** RW10 G13: this launch's earlier events are witnesses only. A page starts a new fold with its own from. */
+  from?: { seq: number; idx: number; launchId?: string };
   sessionId: SessionId | null;
   agentId: AgentId | null; // set for a child transcript
   turns: Map<TurnId, TurnState>;
@@ -248,8 +252,9 @@ export interface PluginStatus {
   at: string;
 }
 
-export function createState(sessionId: SessionId | null, agentId: AgentId | null): TranscriptState {
+export function createState(sessionId: SessionId | null, agentId: AgentId | null, from?: TranscriptState['from']): TranscriptState {
   return {
+    ...(from && { from }),
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
@@ -290,6 +295,14 @@ export function withAgents(state: TranscriptState, agents: AgentLookup | undefin
   return next;
 }
 
+// RW10 G13: a state nothing is folded into yet, for the events of a launch held from this place on. Joins the lineage like `withUi`.
+export function withFrom(state: TranscriptState, from: TranscriptState['from']): TranscriptState {
+  if (state.from === from) return state;
+  if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withFrom: this state is not its lineage’s latest');
+  const next = { ...state, from };
+  state.lineage.latest = next;
+  return next;
+}
 // RW10 G7: the same for what became of the messages sent; only the turns that sent one whose entry changed re-derive.
 export function withFates(state: TranscriptState, fates: FateLookup | undefined): TranscriptState {
   if (state.fates === fates) return state;
@@ -596,6 +609,9 @@ export function runningTurn(state: TranscriptState): TurnId | null {
   return turn !== undefined && turn.state === 'open' && turn.accepted ? turn.id : null;
 }
 
+// RW10 G13: of a launch held from a place on
+const witnessIn = ({ from }: TranscriptState) => (event: SessionEvent): boolean => from !== undefined && beforePlace(event, from);
+
 export function applyEvents(previous: TranscriptState, events: SessionEvent[]): TranscriptState {
   const batch = new Batch(previous);
   const { state } = batch;
@@ -616,7 +632,7 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
     batch.rederiveWaiting();
     structural = true;
   }
-  state.cut = withCut(state.cut, light);
+  state.cut = withCut(state.cut, light, witnessIn(state));
   if (!structural) shapes.set(state, shapeOf(previous));
   return state;
 }
@@ -668,9 +684,9 @@ export function replaceEvents(previous: TranscriptState, events: readonly Sessio
     if (was.kind === 'user.message' && now.kind === 'user.message') rejoinEnds(batch, was, now);
     if (was.kind === 'subagent.message' && now.kind === 'subagent.message' && now.fromAgentId !== null && state.index.reports.get(now.fromAgentId)?.at === now.at) noteReport(batch, now);
   }
-  const { unread, heads } = previous.cut;
+  const { unread, heads, witnesses } = previous.cut;
   const read = (ids: ReadonlySet<EventId>) => new Set([...ids].filter((id) => !given.has(id)));
-  state.cut = withCut({ unread: read(unread), heads: read(heads) }, [...given.values()].filter((event) => unread.has(event.id) || heads.has(event.id)));
+  state.cut = withCut({ unread: read(unread), heads: read(heads), witnesses: read(witnesses) }, [...given.values()].filter((event) => unread.has(event.id) || heads.has(event.id) || witnesses.has(event.id)), witnessIn(state));
   return state;
 }
 
@@ -766,6 +782,8 @@ function apply(batch: Batch, event: SessionEvent): void {
       // The interrupt marker can close the turn before its result arrives. Keep that result (and its accounting)
       // on the turn it names, even if another prompt has started meanwhile.
       const named = event.userMessageUuids.map(turnOf).find((turn) => turn?.state === 'open' || (turn?.closedBy === 'stopped' && turn.ended === null));
+      // A named end older than a sparse window isn't the running turn's.
+      if (state.from && !named && event.userMessageUuids.length > 0) return batch.loose(event, false);
       // Engine-initiated results have no user UUIDs (pass3/p2-c3-subagent-ask seq 214). With no current turn,
       // the latest marker-stopped turn still awaits that result; do not discard its accounting as a loose event.
       const interrupted = state.current === null && event.userMessageUuids.length === 0 ? state.order.findLast((id) => {
@@ -852,14 +870,17 @@ function apply(batch: Batch, event: SessionEvent): void {
       const piece = event.textDelta ?? event.thinkingDelta ?? event.inputJsonDelta ?? '';
       const identity = blockIdentityOf(apiMessageId, event.blockIndex);
       const entry = turn.live.get(identity);
-      if (entry) {
+      const witness = state.from && beforePlace(event, state.from);
+      // The first piece on this side is structural too: give it a marker
+      // of its own and start its buffer afresh, without the witness prefix.
+      if (entry && (entry.completed || !entry.witness || witness)) {
         batch.textAppends += 1; // perf-under-load M5a: the state keeps its shape (`shapeOf`)
         if (!entry.completed) turn.live.set(identity, { ...entry, buffer: type === 'tool_use' ? entry.buffer + piece : appendStripped(entry.buffer, piece), ...(type === 'text' && { sourceText: (entry.sourceText ?? '') + piece }) });
         return;
       }
       turn.live.set(identity, {
         apiMessageId, blockIndex: event.blockIndex, blockType: type, buffer: type === 'tool_use' ? piece : appendStripped('', piece), ...(type === 'text' && { sourceText: piece }), rowId: liveRowId(type, apiMessageId, event.blockIndex), completed: false,
-        markerEventId: type === 'tool_use' ? null : event.id, completeEventId: null, completedAt: null, messageUuid: null, model: null,
+        ...(witness && { witness: true }), markerEventId: type === 'tool_use' ? null : event.id, completeEventId: null, completedAt: null, messageUuid: null, model: null,
       });
       // the row appears now: a structural change. A call's block has no row until it completes, but its first delta is
       // kept too (UX wave U2, decision 23): the model's next message opening with a call is work after a rejected call,
@@ -872,7 +893,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       turn.lastApiMessageId = event.apiMessageId;
       index.messages.set(event.messageUuid, turn.id);
       const type = blockTypeOf(event.block.type);
-      if (type !== null) completeBlock(turn, event, type);
+      if (type !== null) completeBlock(turn, event, type, state.from);
       batch.push(turn, event);
       return;
     }
@@ -1362,7 +1383,7 @@ export function closedByUnseenExit(turn: TurnState, at: string): TurnState {
 // else with the earliest uncompleted entry of the same message and block type (the split-envelope case, where each
 // assistant envelope carries a single locally indexed block); the entry's identity stays the row's. A block that never
 // streamed registers a completed entry under its own identity, taking the next free index if that one is used.
-function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType']): void {
+function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType'], from: TranscriptState['from']): void {
   const identity = blockIdentityOf(event.apiMessageId, event.blockIndex);
   let entry = turn.live.get(identity);
   if (!entry || entry.blockType !== type || entry.completed) {
@@ -1372,7 +1393,10 @@ function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>
   }
   if (entry) {
     const key = blockIdentityOf(entry.apiMessageId!, entry.blockIndex);
-    turn.live.set(key, { ...entry, buffer: type === 'tool_use' ? entry.buffer : blockContent(event.block), ...(type === 'text' && { sourceText: String(event.block.text ?? '') }), completed: true, isApiErrorMessage: event.isApiErrorMessage, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model, ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }) });
+    // A finished block may have no intervening deltas left on the host.
+    // Place it at the completion, rather than at a hidden witness.
+    const markerEventId = entry.witness && from && !beforePlace(event, from) ? null : entry.markerEventId;
+    turn.live.set(key, { ...entry, markerEventId, buffer: type === 'tool_use' ? entry.buffer : blockContent(event.block), ...(type === 'text' && { sourceText: String(event.block.text ?? '') }), completed: true, isApiErrorMessage: event.isApiErrorMessage, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model, ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }) });
     return;
   }
   if (type === 'tool_use') return;

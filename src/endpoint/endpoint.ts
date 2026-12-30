@@ -72,6 +72,7 @@ import { join } from 'node:path';
 import { MACHINE_DEPARTURE_PATH } from 'desk-hub/protocol';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
+import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
 import type { Home } from '@shared/machine/home-folders';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ProjectsSource, RegistryRead } from '@shared/machine/registry';
@@ -114,7 +115,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -1082,7 +1083,8 @@ export class Endpoint implements EndpointModule {
       backlogBytes: seams.backlogBytes,
       resumeMs: seams.resumeMs,
     });
-    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
+    // The host in a handover hasn't welcomed us yet, not evidence of a downgrade.
+    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostOffers(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
     // C6.3 (§Q4): the sheet part a `cards` subscription carries, by the one resolver at ownership
     this.sheetCards = new SheetCards({ dispatch, ranks, bindings: sheetBindings, records: recordSource, sheetCardsListed, log, recheckRetryMs: seams.recheckRetryMs });
     // C6.3 (§Q5): the sheets' waiting questions in the count, by the one resolver, from this build only (V10)
@@ -1814,6 +1816,7 @@ export class Endpoint implements EndpointModule {
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
     if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
+    if (capability === FIRST_ANSWER_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY) === true; // RW10 G13: as `rl2.places`; what an older host met there can't give, the stream asks as before
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;

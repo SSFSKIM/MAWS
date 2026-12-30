@@ -1,3 +1,5 @@
+import { stripAnsi } from '../wire/ansi';
+
 // A preview's one line (`preview.ts`) as words: the marks Markdown draws with are taken out where a line is shown as plain
 // text, on a card or under a session's name. Only what a message tool's or an assistant's line commonly holds is read:
 // a heading's, list's or quote's opening mark, emphasis, inline code and links, one cut short by the line's bound included.
@@ -19,3 +21,20 @@ export function plainPieces(line: string): PlainPiece[] {
   return drawn.trim().split(/\uE000(\d+)\uE000/).map((part, i) => (i % 2 === 1 ? { text: codes[Number(part)]!, code: true } : { text: part, code: false })).filter((piece) => piece.text !== '');
 }
 export const plainLine = (line: string): string => plainPieces(line).map((piece) => piece.text).join('').trim();
+
+export const SAID_MAX = 600;
+// Several lines as one run of words, the marks Markdown draws with taken out; a fence and a table's rule say nothing here.
+export function plainWords(text: string): string | null {
+  const words: string[] = [];
+  let length = 0;
+  for (const raw of stripAnsi(text).split('\n')) {
+    const line = raw.trim();
+    if (line === '' || /^(```|~~~|[-|:\s]+$)/.test(line)) continue;
+    const plain = plainLine(line);
+    if (plain === '') continue;
+    words.push(plain);
+    length += plain.length + 1;
+    if (length >= SAID_MAX) break;
+  }
+  return words.length === 0 ? null : words.join(' ').slice(0, SAID_MAX);
+}

@@ -8,6 +8,7 @@ import { marksApart, spelled, type OpeningEvent } from '@shared/graph/light-even
 import type { SessionEvent } from '@shared/graph/events';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { LightLaunch, type LaunchPlace } from '@shared/host/light-launch';
 import type { CommandName, CommandResult, EventName, MawsBridge } from '@shared/ipc/schema';
 import type { ContentPage, OpeningAnswer } from '@shared/ipc/schema/session';
@@ -31,8 +32,7 @@ export function openingOf(launchId: string, rows: readonly (readonly SessionEven
   return { launchId, ...marksApart(events as OpeningEvent[]), lastSeq, lastIdx, lightThrough, after: since } as OpeningAnswer;
 }
 export function contentOf(rows: readonly (readonly SessionEvent[])[], { after, through, maxBytes }: { after: number | null; through: number; maxBytes: number }): ContentPage {
-  const light = new LightLaunch(4096);
-  light.push(rows.flat());
+  const light = lightOf(rows);
   const taken: SessionEvent[] = [];
   let bytes = 0;
   for (const all of rows) {
@@ -56,6 +56,46 @@ export function recentOf(launchId: string, rows: readonly (readonly SessionEvent
   return range === null ? null : { launchId, page: contentOf(rows, { ...range, maxBytes }) };
 }
 
+// A host keeps the light form of its launch as it passes: `rows` only grows
+const lights = new WeakMap<object, { rows: number; light: LightLaunch }>();
+function lightOf(rows: readonly (readonly SessionEvent[])[]): LightLaunch {
+  const kept = lights.get(rows) ?? { rows: 0, light: new LightLaunch() };
+  lights.set(rows, kept);
+  for (const row of rows.slice(kept.rows)) kept.light.push(row);
+  kept.rows = rows.length;
+  return kept.light;
+}
+
+/** RW10 G13: what a host answers of a launch to one of the reads above, or to a first answer, a page before it and its tally. `build` is its own; what another build named is not its. */
+export function launchAnswer(name: string, input: unknown, { launchId, rows }: { launchId: string; rows: readonly (readonly SessionEvent[])[] }, build: string, firsts = true): unknown {
+  const asked = input as { launchId: string; build?: string; first?: boolean; after?: LaunchPlace & { launchId: string }; before: LaunchPlace; maxBytes: number };
+  const light = () => lightOf(rows);
+  switch (name) {
+    case 'session.opening': {
+      if (!firsts || asked.first !== true) return { opening: openingOf(launchId, rows, asked.after) };
+      const { events, bytes, ...answer } = light().first(asked.build === build && asked.after?.launchId === launchId ? { seq: asked.after.seq, idx: asked.after.idx } : null);
+      void bytes;
+      return { opening: { ...answer, launchId, build, ...marksApart(events) } };
+    }
+    case 'session.earlier': {
+      const page = firsts && asked.launchId === launchId && asked.build === build ? light().earlier(asked.before, asked.maxBytes) : null;
+      if (page === null) return { page };
+      const { events, ...answer } = page;
+      return { page: { ...answer, ...marksApart(events), ...(page.beginning && { olderMessageKnown: true }) } };
+    }
+    case 'session.tally':
+      return { tally: light().tally(launchId) };
+    case 'session.content':
+      return { page: asked.launchId === launchId && (asked.build === undefined || asked.build === build) ? contentOf(rows, input as { after: number | null; through: number; maxBytes: number }) : null };
+    case 'session.recentContent':
+      return { recent: recentOf(launchId, rows, asked.maxBytes) };
+  }
+  return undefined;
+}
+/** The reads only a host that opens a launch light knows, and those of a host that answers first. */
+export const LAUNCH_READS: ReadonlySet<string> = new Set(['session.opening', 'session.content', 'session.recentContent', 'session.earlier', 'session.tally']);
+export const FIRST_READS: ReadonlySet<string> = new Set(['session.earlier', 'session.tally']);
+
 /** A made-up launch's rows under the ids the engine host gives them. */
 export function rowsUnder(app: string, launchId: string, events: readonly SessionEvent[]): SessionEvent[][] {
   const rows = new Map<number, SessionEvent[]>();
@@ -73,8 +113,8 @@ const readAsWindow = (payload: never): never => {
 };
 
 export class LaunchWindow {
-  /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read. */
-  readonly heard = { light: 0, tails: 0, lost: 0, histories: 0 };
+  /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read, parts told again. */
+  readonly heard = { light: 0, tails: 0, lost: 0, histories: 0, parts: 0 };
   /** Every event drawn since the launch was last opened, in the order it was told. */
   told: SessionEvent[] = [];
   state: TranscriptState = createState(null, null);
@@ -86,17 +126,29 @@ export class LaunchWindow {
   #held: SessionEvent[][] | null = null;
   #moved = false;
   #light = false;
-  readonly #client: Pick<MawsBridge, 'invoke' | 'on'>;
+  readonly #pager: HistoryPager;
+  readonly #address: AppSessionId;
+  readonly #client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>;
 
   /** `listen` hears every event of the session's machine, in order. */
   constructor(readonly app: string, invoke: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>, listen: (listener: (name: EventName, payload: never) => void) => () => void) {
+    const address = addressOf('m_0123456789abcdef' as never, app as AppSessionId); // the window's name for it, as its bridge has it
+    this.#address = address;
+    const lifted = <T>(payload: T): T => ({ ...payload, appSessionId: address });
     this.#client = {
-      invoke: invoke as MawsBridge['invoke'],
-      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? readAsWindow(payload) : payload)))) as unknown as MawsBridge['on'],
+      invoke: ((name: CommandName, input: object) => invoke(name, { ...input, appSessionId: app })) as unknown as MawsBridge['invoke'],
+      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? lifted(readAsWindow(payload)) : payload)))) as unknown as MawsBridge['on'],
+      onSessionEvents: ((_interest: unknown, listener: (batch: never, from: never) => void) =>
+        listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(lifted(payload), {} as never)))) as unknown as MawsBridge['onSessionEvents'],
     };
     const pager = new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {});
-    pager.onRebuild(() => void this.open());
-    this.pages = launchPages(pager, this.#client, app as AppSessionId);
+    this.#pager = pager;
+    pager.onRebuild(() => { // as the source's snapshot answers it (source/ipc.ts)
+      const history = pager.takeRebuilt();
+      if (history === null) void this.open();
+      else this.#start(history, true);
+    });
+    this.pages = launchPages(pager, this.#client, address);
     this.pages.onContent((events) => (this.state = replaceEvents(this.state, events)));
     const missed = (opening: OpeningAnswer | null) => {
       if (this.#opening || this.opens === 0) return;
@@ -104,17 +156,25 @@ export class LaunchWindow {
       const events = opening === null ? null : this.pages.goesOn(opening);
       this.heard[events === null ? 'lost' : 'tails'] += 1;
       if (events === null) void this.open();
-      else this.#draw(events);
+      else this.#live(events);
     };
-    const onSessionEvents = ((_interest: unknown, listener: (batch: never, from: never) => void) =>
-      listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(payload, {} as never)))) as unknown as MawsBridge['onSessionEvents'];
-    listenToLaunch({ on: this.#client.on, onSessionEvents }, { appSessionId: app as AppSessionId }, {
+    listenToLaunch(this.#client, { appSessionId: address }, {
+      takesBack: true,
+      part: ({ launch }) => { // RW10 G13
+        if (this.#opening || this.opens === 0) return;
+        if (this.#held !== null) return void (this.#moved = true);
+        if (!this.pages.isNews(launch)) return;
+        this.heard.parts += 1;
+        const { events, earlier, olderMessage } = this.pages.again(launch);
+        pager.remade(events, earlier, olderMessage, this.pages.behind);
+        this.pages.hasLanded();
+      },
       events: (told) => {
         if (told.how === 'whole') return;
         if (told.how === 'missed') return missed(told.opening);
         this.pages.heard(told.events);
         if (this.#held !== null) this.#held.push([...told.events]);
-        else this.#draw(told.events);
+        else this.#live(told.events);
       },
       readAgain: () => missed(null),
     });
@@ -128,25 +188,26 @@ export class LaunchWindow {
     this.#moved = false;
     this.pages.forget();
     let drawn = false;
-    await openLaunch(this.#client, this.app as AppSessionId, ({ opening }) => {
+    await openLaunch(this.#client, this.#address, (launch) => {
       if (run !== this.#run) return;
-      const events = this.pages.opened(opening);
+      const events = launch.part === undefined ? this.pages.opened(launch) : (this.pages.openedPart(launch.part)?.events ?? null);
       if (events === null) return;
       drawn = true;
       this.#held = [];
+      this.#pager.started(events, null, [], false, this.pages.behind);
       this.#start(events, true);
     });
     if (run !== this.#run) return;
     this.#opening = false;
     if (!drawn) {
-      const answer = (await this.#client.invoke('session.events', { appSessionId: this.app as AppSessionId, afterSeq: null, limit: null })) as CommandResult<'session.events'>;
+      const answer = (await this.#client.invoke('session.events', { appSessionId: this.#address, afterSeq: null, limit: null })) as CommandResult<'session.events'>;
       if (run !== this.#run) return;
       this.#start(answer.ok ? answer.value.events : [], false);
       this.#moved ||= !answer.ok;
     }
     const held = this.#held ?? [];
     this.#held = null;
-    for (const batch of held) this.#draw(batch);
+    for (const batch of held) this.#live(batch);
     if (this.#moved) setTimeout(() => void (run === this.#run && this.open()), 20);
   }
 
@@ -154,7 +215,12 @@ export class LaunchWindow {
     this.told = [];
     this.#light = light;
     this.heard[light ? 'light' : 'histories'] += 1;
-    this.state = createState(null, null);
+    this.state = createState(null, null, this.pages.from);
+    this.#draw(events);
+  }
+
+  #live(events: readonly SessionEvent[]): void {
+    this.#pager.delivered(events);
     this.#draw(events);
   }
 
@@ -170,8 +236,9 @@ export class LaunchWindow {
     this.state = applyEvents(this.state, fresh);
   }
 
-  /** What of its content is light now, read; the heads too. */
+  /** What of the launch is older than what is here, and what of its content is light now, read; the heads too. */
   async readAll(): Promise<void> {
+    await this.pages.back({ seq: 0, idx: -1 });
     const { unread, heads } = this.state.cut ?? {};
     if (unread !== undefined && unread.size > 0) await this.pages.whole([...unread]);
     if (heads !== undefined && heads.size > 0) await this.pages.whole([...heads]);
@@ -190,28 +257,29 @@ export interface LaunchHost {
  * between; then all is `quiet`. What the window draws is what the whole of the launches it was told makes, and nothing came to
  * it twice or out of order at any time.
  */
-export async function playLaunch(seed: number, host: LaunchHost, window: LaunchWindow, troubles: readonly (() => void)[], quiet: () => void): Promise<void> {
+export async function playLaunch(seed: number, host: LaunchHost, window: LaunchWindow, troubles: readonly (() => void)[], quiet: () => void, size: { acts?: number; huge?: number } = {}): Promise<void> {
   const random = numbers(seed);
   const launches: { launchId: string; rows: SessionEvent[][] }[] = [];
   let left: SessionEvent[][] = [];
   const begin = (n: number) => {
     launches.push({ launchId: host.launchId(), rows: [] });
-    left = rowsUnder(window.app, host.launchId(), launchOf(seed + n * 1000, { acts: 40 }));
+    left = rowsUnder(window.app, host.launchId(), launchOf(seed + n * 1000, { acts: 40, ...size }));
   };
   const write = () => {
     const row = left.shift()!;
     launches.at(-1)!.rows.push(row);
     host.write(row, row.length > 1 && random() < 0.5 ? [1 + Math.floor(random() * (row.length - 1))] : []);
   };
+  const often = 40 / (size.acts ?? 40); // as much comes between in a long one as in a short one
   begin(0);
-  for (let n = Math.floor(left.length * random() * 0.8); n > 0; n -= 1) write();
+  for (let n = Math.floor(left.length * (size.acts === undefined ? random() * 0.8 : 0.9 + random() * 0.08)); n > 0; n -= 1) write(); // of a long one, enough that it is opened from a place on
   void window.open();
   for (let relaunches = 0; left.length > 0; ) {
     const act = random();
-    if (act < 0.75) write();
-    else if (act < 0.8) window.pages.loadOlder();
-    else if (act < 0.83) void window.open();
-    else if (act < 0.86) troubles[Math.floor(random() * troubles.length)]!();
+    if (act >= 0.25) write();
+    else if (act < 0.05 * often) window.pages.loadOlder();
+    else if (act < 0.08 * often) void window.open();
+    else if (act < 0.11 * often) troubles[Math.floor(random() * troubles.length)]!();
     else await new Promise((resolve) => setTimeout(resolve, random() < 0.8 ? 0 : 15 * random()));
     if (left.length === 0 && relaunches === 0 && random() < 0.6) {
       relaunches += 1;

@@ -277,7 +277,7 @@ function observedModelSection({ status, now, models, modelNames }: SessionInfoIn
   };
 }
 
-function gatewaySection({ status, facts, directLogin, reads }: SessionInfoInput): InfoSection {
+function gatewaySection({ status, facts, directLogin, reads, windows }: SessionInfoInput): InfoSection {
   const login = (reads.status && directLoginOf(reads.status)) ?? directLogin;
   const rows: InfoRow[] = [];
   let route: InfoRow;
@@ -297,7 +297,7 @@ function gatewaySection({ status, facts, directLogin, reads }: SessionInfoInput)
   if (direct) {
     if (named?.organization) rows.push({ label: INFO.organization, value: named.organization });
     if (named?.email) rows.push({ label: INFO.email, value: named.email });
-  } else {
+  } else if (windows.source !== 'unknown') {
     rows.push({ label: INFO.account, value: facts.account?.email ?? (status ? INFO.noAccount : NONE), note: facts.account ? (facts.account.why === 'pinned' ? INFO.pinnedHere : INFO.routingNow) : undefined });
   }
   // MAWS sets ENABLE_TOOL_SEARCH only on the routes it injects; on the machine's own, the machine's settings decide

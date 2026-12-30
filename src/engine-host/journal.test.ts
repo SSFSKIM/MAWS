@@ -164,14 +164,14 @@ describe('transport frames and journals', () => {
     });
 
     // P5 O16 M2 (Interfaces §C): a hosted launch's host map goes with its journal files, rotations included
-    it('removes a pruned launch\'s host map files with its journal files', async () => {
+    it('removes a pruned launch\'s host map and scratch checkpoints with its journal files', async () => {
       const now = new Date('2026-09-28T12:00:00Z');
       const session = join(root, 'app-a');
       seedLaunch(session, 'held', new Date(now.getTime() - 40 * 86_400_000));
       seedLaunch(session, 'stale', new Date(now.getTime() - 40 * 86_400_000));
-      for (const name of ['held.hseq', 'stale.hseq', 'stale.1.hseq', 'stalex.hseq']) writeFileSync(join(session, name), '1 1\n');
+      for (const name of ['held.hseq', 'stale.hseq', 'stale.1.hseq', 'stalex.hseq', 'stale.jsonl.checkpoints', 'held.jsonl.checkpoints']) writeFileSync(join(session, name), '1 1\n');
       expect(await pruneJournals(root, { keepPerSession: 20, maxAgeDays: 30, now, keep: new Set(['held']) })).toEqual({ removed: 1 });
-      expect(readdirSync(session).sort()).toEqual(['held.hseq', 'held.jsonl', 'stalex.hseq']);
+      expect(readdirSync(session).sort()).toEqual(['held.hseq', 'held.jsonl', 'held.jsonl.checkpoints', 'stalex.hseq']);
     });
   });
 

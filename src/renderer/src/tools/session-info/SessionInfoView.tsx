@@ -40,6 +40,7 @@ import { FRAME } from '../../widgets/copy'; // P2-A M3
 import { INFO } from './copy';
 import { autoModeLane, reviewsOf } from './lane';
 import { drivenSection, sessionInfoSections, terminalSections, type InfoRow } from './model';
+import { useLaunchTally } from '../../lane-b/EarlierNote'; // RW10 G13
 import { useTerminalFacts } from '../../lane-a/bridge-facts';
 import { RouteSwitch } from './RouteSwitch';
 import { whyUnknown, withoutUnknown } from './unknown';
@@ -173,6 +174,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   const held = useModelRequests((s) => heldModel(s, appSessionId, status)) ?? null; // the request the chip and the selector read
   // the transcript's state only while it holds rows for the session (the reviews count is omitted otherwise)
   const transcript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ? s.entries[appSessionId].state : undefined));
+  const tally = useLaunchTally(appSessionId); // RW10 G13
   const now = useNow(POPOVER_TICK_MS);
   const windows = useSessionWindows(record, status);
   const budget = useBudget((s) => s.state); // C12
@@ -189,7 +191,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // W2: a session whose first launch C10 still runs (its intent, no status) chooses its route on the intent (the model
   // widget's Route segment), never by a restart from here, as the usage popover's footer branched before routingFacts
   const firstLaunch = useSetup((s) => s.intents.has(appSessionId)) && status === null;
-  const routed = routingFacts(record, status, snapshot, settings, directLogin);
+  const routed = routingFacts(record, status, windows.source === 'unknown' ? null : snapshot, settings, directLogin);
   const facts = firstLaunch ? { ...routed, targets: [], canSwitch: false, switchLabel: '' } : routed;
   let lane = null;
   if (status) {
@@ -197,7 +199,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
     const laneStatus = server ? { ...status, gateway: { ...status.gateway, autoModeServer: server } } : status;
     const entry = rowOf(models ?? [], status.model.requested ?? status.model.resolved) ?? null;
     const account = facts.route === 'direct' ? INFO.engineLogin : (facts.account?.email ?? null);
-    lane = autoModeLane(laneStatus, entry, reviewsOf(transcript), account);
+    lane = autoModeLane(laneStatus, entry, reviewsOf(transcript, tally), account);
   }
   const sections = sessionInfoSections({
     record,
