@@ -86,7 +86,7 @@ describe('a state that lists the machine no more', () => {
     const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const jwk = await crypto.subtle.exportKey('jwk', privateKey);
     const key = { ...state.machineKey!, jwk: { ...state.machineKey!.jwk, x: jwk.x!, y: jwk.y!, d: jwk.d! } };
-    vi.spyOn(state, 'attempt', 'get').mockReturnValue({ machineKey: key } as AttemptFile);
+    vi.spyOn(state, 'attempt', 'get').mockReturnValue({ machineKey: key } as unknown as AttemptFile);
     const listed = await successor(f.chain.at(-1)!, [org.a1], async (s) => {
       await removes(f.ref)(s);
       lists(s, f.ref, publicOf(key.jwk));
