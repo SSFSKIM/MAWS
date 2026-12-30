@@ -47,9 +47,24 @@ function SystemRow({ system }: { system: LibraryRow }) {
   );
 }
 
-export function DesignSystem({ question, draft, disabled, edit }: ModalityProps) {
+// `notHere`: why the systems of the session's machine can't be listed; "Build one with me" is an answer there too.
+export function DesignSystem({ notHere, ...props }: ModalityProps & { notHere: string | null }) {
+  if (notHere === null) return <Listed {...props} />;
+  return <Systems {...props} rows={[]} note={notHere} />;
+}
+
+function Listed(props: ModalityProps) {
   const systems = useLibraryList({ kind: 'design_system' });
   const rows = [...(systems.value?.rows ?? [])].sort((a, b) => a.title.localeCompare(b.title, 'en') || a.id.localeCompare(b.id));
+  // the word cut (N163): the read is a quiet spinner named by its words; a failed read and an empty library keep theirs
+  const reading = systems.value === undefined && systems.status !== 'error';
+  let note: string | null = null;
+  if (systems.value === undefined) note = systems.status === 'error' ? SHEET.systemsUnread : null;
+  else if (rows.length === 0) note = SHEET.noSystems;
+  return <Systems {...props} rows={rows} note={note} reading={reading} />;
+}
+
+function Systems({ question, draft, disabled, edit, rows, note, reading = false }: ModalityProps & { rows: readonly LibraryRow[]; note: string | null; reading?: boolean }) {
   const allowCreate = question.allowCreate !== false;
   const pick = draft.designSystem;
   const choose = (value: string) => {
@@ -57,11 +72,6 @@ export function DesignSystem({ question, draft, disabled, edit }: ModalityProps)
     const system = rows.find((candidate) => candidate.id === value);
     if (system) edit((d) => setDesignSystem(d, { id: system.id, name: system.title }));
   };
-  // the word cut (N163): the read is a quiet spinner named by its words; a failed read and an empty library keep theirs
-  const reading = systems.value === undefined && systems.status !== 'error';
-  let note: string | null = null;
-  if (systems.value === undefined) note = systems.status === 'error' ? SHEET.systemsUnread : null;
-  else if (rows.length === 0) note = SHEET.noSystems;
   return (
     <div className="flex flex-col gap-1.5">
       {reading && <QuietSpinner label={SHEET.readingSystems} />}
