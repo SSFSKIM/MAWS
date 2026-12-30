@@ -384,9 +384,9 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * names goes only to a machine whose handshake lists it. A current channel's peer that lacks it is refused here,
  * `not-offered`, nothing sent; with no channel current an act waits under the link's hold (no outbox, A4), carrying the
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
- * adapter's to send for that reason, a call by name on the channel it was checked on.
+ * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.terminalDraft.get']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -408,9 +408,10 @@ const BUDGETED_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['session.f
 export { MACHINE_CALLS } from './remote-connectors';
 /**
  * Reads the pane makes that no row offers, answered here from one that is. The UX wave (obs 4): `engine.models` with no
- * route is offered (`rl2.engine-models`) and goes to the machine; with one it is still answered here.
+ * route is offered (`rl2.engine-models`) and goes to the machine; with one it is still answered here. RW10 G7: a page's
+ * following of a session's `session.fates` asks nothing there: the session's `checkout` feed follows it for this app.
  */
-export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models']);
+export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models', 'session.fates.follow']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
 export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
@@ -519,7 +520,7 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     // on its way included. `laneA.*` reads only what its own watch holds, which ended with it
     const grade = gradeOf(name);
     const floor = typeof grade === 'object' ? grade.floor : grade;
-    const reads = !name.startsWith('laneA.') && !LETS_GO.has(name) && (floor === 'list' || floor === 'view');
+    const reads = !name.startsWith('laneA.') && !LETS_GO.has(name) && (floor === 'list' || floor === 'view' || name === 'session.fates'); // RW10 G7: graded `manage`, and a read
     const owner = ownerOf(link);
     const sheet = name.startsWith('sheet.') ? (input as { session?: unknown } | null | undefined)?.session : undefined;
     // a sheet is its keeper's, whichever session's storage holds it
@@ -1498,6 +1499,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (name === 'files.upload') return upload(link, fields);
     // the tab it is made from (the envelope's session), and the page asking: an answer to a page gone isn't taken
     if (name === 'session.spawn') return spawns.spawn(link, fields, ctx.session, ctx.client);
+    if (name === 'session.fates.follow') return { ok: true, value: undefined };
     if (name === 'attention.request') return attention.terminalRequest(link.machine, String(fields.appSessionId), String(fields.requestId)) ?? dispatchOverLink(link, 'session.pendingRequest', { appSessionId: fields.appSessionId, requestId: fields.requestId });
     if (name === 'engine.models') return models(link, fields);
     if (name === 'files.read' && fields.named === true) return outside.read(link, fields, ctx.client); // the UX wave (U6f): a keyed read

@@ -111,6 +111,18 @@ describe('the checkout feed', () => {
     expect(l.checkout.follows(MINI, APP)).toBe(false);
   });
 
+  // RW10 G7: whoever looks reads again, and one who stopped being the session's owner meanwhile is refused
+  it('says at each reopening, and not at the first opening, that what became of the session’s messages may have changed', async () => {
+    const l = lab();
+    l.checkout.open(l.link, APP);
+    l.opened();
+    expect(l.of('session.fatesChanged')).toEqual([]);
+    l.feed().sink.ended('unavailable');
+    await vi.advanceTimersByTimeAsync(60_000);
+    l.opened();
+    expect(l.of('session.fatesChanged')).toEqual([{ appSessionId: APP }]);
+  });
+
   // The desk track's round 3 on P5 O8 M6a's G1: a feed the endpoint ended `behind` dropped the change it held.
   it('reads the record again at each reopening and hands it to the session, unless the feed tells one first', async () => {
     const l = lab();

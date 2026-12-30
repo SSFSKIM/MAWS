@@ -1,43 +1,82 @@
 // MessageAgent's call and its result: each recipient with what became of the message. The result is `sminos say`'s lines
 // (`<alias>: <outcome>`, opened by the tag where that names the recipient otherwise: `@4f2a91c0 → planner: sent`), one
-// SendMessage answer (JSON) for each of the session's own agents, and `failed: …` / `failed or uncertain: …`. Pure.
+// SendMessage answer (JSON) for each of the session's own agents, and `failed: …` / `failed or uncertain: …`. For a session
+// on another machine those lines prove that the message is in this machine's log, and nothing of the way from there. Pure.
+import { fateWords, someWords, type FateStep, type FateWhy } from '@shared/sessions/fate';
 import { parseAddress, type Address } from './address';
 import { endUnknown, plain, reason, record, words, type ToolText } from './text';
 
-/** `sent`: the recipient has it, or its machine is to push it. `held`: recorded, and waits on something of the recipient's. */
-export type Delivery = 'sent' | 'held' | 'failed' | 'unknown';
+/**
+ * `sent`: given to the recipient on this machine. `kept`: written on this machine, which is all that is known of a message to
+ * another. `waiting`: owed to it here, and handed over with no act of anyone's. `held`: it waits on something of the recipient's.
+ */
+export type Delivery = 'sent' | 'kept' | 'waiting' | 'held' | 'failed' | 'unknown';
+
+/** The step of a message's way each of them proves (@shared/sessions/fate). */
+export const STEP_OF: Readonly<Record<Delivery, FateStep>> = { sent: 'handed', kept: 'kept', waiting: 'there', held: 'held', failed: 'undelivered', unknown: 'unknown' };
 
 export interface SentTo {
   address: Address;
   name: string | null; // the name the result gives a session addressed by its id
   delivery: Delivery;
-  why: string | null; // words for a failed or held one, and for an unknown one the result speaks of
+  why: string | null; // words for a failed or held one, for an unknown one the result speaks of, and what else is said of one kept or waiting
+  machine: string | null; // the recipient's, where the words name it
 }
 
-type Outcome = Pick<SentTo, 'delivery' | 'why'>;
+/** Where the message stands in a log of this machine's: what a later word of it is found by. One for each log it was written in. */
+export interface RecordedRef { ref: string; project: string }
+
+type Outcome = Pick<SentTo, 'delivery' | 'why' | 'machine'>;
 interface Line { tags: string[]; label: string; outcome: Outcome }
 
-const NOT_SAID: Outcome = { delivery: 'unknown', why: null };
-const SENT: Outcome = { delivery: 'sent', why: null };
+const said = (delivery: Delivery, why: string | null = null, machine: string | null = null): Outcome => ({ delivery, why, machine });
+const NOT_SAID = said('unknown');
+const SENT = said('sent');
 
 const TAKEN = /^(?:sent|woken|delivered)\b(?!\?)/;
 const FAILED = /^(?:failed|refused|not (?:sent|delivered|addressed)|nothing was sent)|refuses it there|pushed to no one|: not delivered\)$/;
-const UNKNOWN = /^(?:sent\?|woken\?|not known|uncertain|delivery uncertain|taken by another delivery)|could not be confirmed|the endpoint decides/;
+const UNKNOWN = /^(?:sent\?|woken\?|not known|uncertain|delivery uncertain|taken by another delivery)|could not be confirmed/;
+const ASKED = /^(?:sent|woken)\?(?: \(woken\))?$/; // written to its session, and no answer that it was taken
 const HELD = /^(?:held\b|pending\b|recorded and held)/;
-const GOES = /^(?:awaiting-admission|recorded \(on [^)]*\))|the daemon delivers it/; // owed to it, and pushed with no act of anyone's
+const HELD_LEAD = /^recorded and held(?: \(held:\w+\))?(?: on (\S+))?: |^held: ?/;
+const REFUSES = /^recorded: (\S+) admits nothing from another machine/;
+// `recorded (on mini)` is today's; the other, that of the sminos whose `fate` says what became of it since
+const KEPT = /^(?:recorded \(on ([^)]*)\)|written here, on its way to ([^;]+?))(?:[:;] (.*))?$/;
+const KEPT_ONLY = /^not known yet whether it arrives$/; // what the step's own words say already
+const HERE = /^recorded[;:] (.*the endpoint decides.*)$/; // in the log, and nothing decided of its way on
+const OWED = /^(?:recorded: )?(.*the daemon delivers it.*)$/;
+// Why sminos doesn't wake a session (its HOLD_WORDS), as the reason a person's words are kept for
+const HOLDS: readonly (readonly [RegExp, FateWhy])[] = [
+  [/another config dir/, 'config'], [/no conversation of it is on/, 'transcript'], [/its directory is gone/, 'cwd'], [/a folder macOS protects/, 'protected'],
+  [/in a mode that asks for approval/, 'mode'], [/waking it failed/, 'failed'], [/MAWS stopped (?:it|the session) to save memory/, 'lane'],
+];
 const LOG_LINE = /^(?:recorded|copy) \S+ in /;
+const RECORDED = /^recorded (\S+:\d+) in (.+)$/;
 const ONE_DELIVERY = / \(the recipient \S.* reached: one delivery\)$/;
 
 /** sminos's words for one recipient, by what its source says of each: a word not known here claims nothing. */
-function outcomeOf(said: string): Outcome {
-  const text = said.replace(ONE_DELIVERY, '').trim();
+function outcomeOf(line: string): Outcome {
+  const text = line.replace(ONE_DELIVERY, '').trim();
   if (TAKEN.test(text)) return SENT;
-  if (UNKNOWN.test(text)) return { delivery: 'unknown', why: text };
-  if (FAILED.test(text)) return { delivery: 'failed', why: text.replace(/^(?:not sent|failed): ?/, '') || text };
-  if (HELD.test(text)) return { delivery: 'held', why: text.replace(/^recorded and held(?: \(held:\w+\))?(?: on \S+)?: |^held: ?/, '') || text };
-  if (GOES.test(text)) return SENT;
+  if (UNKNOWN.test(text)) return said('unknown', ASKED.test(text) ? 'it may have been handed over' : text);
+  const refusing = REFUSES.exec(text)?.[1];
+  if (refusing !== undefined) return said('failed', fateWords({ step: 'undelivered', why: 'read-only' }, refusing).why, refusing);
+  if (FAILED.test(text)) return said('failed', text.replace(/^(?:not sent|failed): ?/, '') || text);
+  if (HELD.test(text)) return heldBy(text);
+  const kept = KEPT.exec(text);
+  if (kept) return said('kept', kept[3] === undefined || KEPT_ONLY.test(kept[3]) ? null : kept[3], kept[1] ?? kept[2] ?? null);
+  const here = HERE.exec(text)?.[1];
+  if (here !== undefined) return said('kept', here);
+  if (text.startsWith('awaiting-admission')) return said('waiting', 'given to its session or about to be; not seen in its conversation yet');
+  const owed = OWED.exec(text)?.[1];
+  if (owed !== undefined) return said('waiting', owed);
   // A bare `recorded` was settled without a push: it stays in the log, and no one is told.
-  return { delivery: 'unknown', why: text === 'recorded' ? 'recorded, not pushed to it' : text || null };
+  return said('unknown', text === 'recorded' ? 'recorded, not pushed to it' : text || null);
+}
+function heldBy(text: string): Outcome {
+  const machine = HELD_LEAD.exec(text)?.[1] ?? null;
+  const why = HOLDS.find(([words]) => words.test(text))?.[1];
+  return said('held', why === undefined ? text.replace(HELD_LEAD, '') || text : fateWords({ step: 'held', why }, machine).why, machine);
 }
 
 const unquoted = (tag: string) => tag.replaceAll('"', '');
@@ -65,23 +104,24 @@ function answerOf(line: string): Answer | null {
     const text = words(data.message) ?? '';
     const pin = record(data.pin);
     const names = [pin?.id, pin?.name, data.resumedAgentId, data.revivedAgentId].filter((name): name is string => typeof name === 'string');
-    return { outcome: data.success ? SENT : { delivery: 'failed', why: text || 'not delivered' }, names, text };
+    return { outcome: data.success ? SENT : said('failed', text || 'not delivered'), names, text };
   } catch {
     return null;
   }
 }
 
 const same = (outcomes: Outcome[]) => outcomes.every((outcome) => outcome.delivery === outcomes[0]?.delivery);
+/** Outcomes that are one delivery, told of recipients that can't be told apart: the machine only where it is one too. */
+const oneMachine = (outcomes: Outcome[]): Outcome[] => (outcomes.every((outcome) => outcome.machine === outcomes[0]?.machine) ? outcomes : outcomes.map((outcome) => ({ ...outcome, machine: null })));
 
-/** Several recipients' outcomes as a broadcast's one: the worst of them, counted when they differ. */
+/** Several recipients' outcomes as a broadcast's one: the least far of them, counted when they differ. */
 function together(outcomes: Outcome[]): Outcome {
   if (outcomes.length === 0) return NOT_SAID;
-  if (same(outcomes)) return outcomes[0]!;
+  if (same(outcomes)) return oneMachine(outcomes)[0]!;
   const count = (delivery: Delivery) => outcomes.filter((outcome) => outcome.delivery === delivery).length;
-  const order = ['failed', 'unknown', 'held', 'sent'] as const;
-  const label = { sent: 'sent', held: 'held', failed: 'failed', unknown: 'not confirmed' };
-  const said = [...order].reverse().filter((delivery) => count(delivery) > 0).map((delivery) => `${count(delivery)} ${label[delivery]}`);
-  return { delivery: order.find((delivery) => count(delivery) > 0)!, why: said.join(', ') };
+  const order = ['failed', 'unknown', 'kept', 'held', 'waiting', 'sent'] as const;
+  const counts = [...order].reverse().filter((delivery) => count(delivery) > 0).map((delivery) => `${count(delivery)} ${someWords(STEP_OF[delivery])}`);
+  return said(order.find((delivery) => count(delivery) > 0)!, counts.join(', '));
 }
 
 function recipients(to: unknown): string[] | null {
@@ -98,19 +138,25 @@ function recipients(to: unknown): string[] | null {
   return [...new Set(list.map((one) => one.trim()))];
 }
 
-export function parseMessageAgent(input: unknown, result: ToolText | null): { message: string; to: SentTo[] } | null {
+export function parseMessageAgent(input: unknown, result: ToolText | null): { message: string; to: SentTo[]; refs: RecordedRef[] } | null {
   const call = record(input);
   const written = recipients(call?.to);
   if (typeof call?.message !== 'string' || written === null) return null;
   const to = written.map((one): SentTo => ({ address: parseAddress(one), name: null, ...NOT_SAID }));
   if (result !== null) settle(to, result);
-  return { message: call.message, to };
+  return { message: call.message, to, refs: result === null ? [] : recordedIn(result.text) };
 }
+
+const recordedIn = (text: string): RecordedRef[] =>
+  plain(text).split('\n').flatMap((line) => {
+    const recorded = RECORDED.exec(line.trim());
+    return recorded === null ? [] : [{ ref: recorded[1]!, project: recorded[2]! }];
+  });
 
 function settle(to: SentTo[], result: ToolText): void {
   const text = plain(result.text);
   if ((result.isError && endUnknown(text)) || /^Outcome uncertain: /.test(text)) {
-    for (const one of to) Object.assign(one, { delivery: 'unknown', why: reason(text) });
+    for (const one of to) Object.assign(one, said('unknown', reason(text)));
     return;
   }
 
@@ -138,18 +184,18 @@ function settle(to: SentTo[], result: ToolText): void {
       const why = line.slice(local.address.written.length + 2);
       // One uncertain delivery labels every failure of the call: these words are a refusal whatever the label.
       const certain = !bad?.[1] || /No agent named|not a local agent|not delivered/i.test(why);
-      give(local, { delivery: certain ? 'failed' : 'unknown', why });
+      give(local, said(certain ? 'failed' : 'unknown', why));
       continue;
     }
     // Older plugins said a recipient they could not find in a line of its own, beside the others' outcomes.
     const missing = /^sminos: (?:warning: )?(?:no |you cannot tag yourself)/.test(line) ? addressed.find((one) => left.has(one) && line.split(/[\s()]+/).includes(one.address.written)) : undefined;
     if (missing) {
-      give(missing, { delivery: 'failed', why: reason(line) });
+      give(missing, said('failed', reason(line)));
       continue;
     }
     const read = /^(?:sminos: |warning: |note: |\{)/.test(line) ? null : lineOf(line);
     if (read) lines.push(read);
-    else if (bad) run ??= { delivery: bad[1] ? 'unknown' : 'failed', why: reason(line) };
+    else if (bad) run ??= said(bad[1] ? 'unknown' : 'failed', reason(line));
   }
 
   const claim = (one: SentTo, line: Line) => {
@@ -161,7 +207,7 @@ function settle(to: SentTo[], result: ToolText): void {
   if (broadcast && !result.isError) {
     // Its own line (`@all in acme: 3 sessions in acme`) counts who it was for; the others are one a recipient.
     const reached = lines.filter((line) => !line.tags.length);
-    if (broadcast.address.name === 'log') give(broadcast, { delivery: 'unknown', why: 'kept in a log, which no session reads' });
+    if (broadcast.address.name === 'log') give(broadcast, said('unknown', 'kept in a log, which no session reads'));
     else if (reached.length > 0) give(broadcast, together(reached.map((line) => line.outcome)));
     lines = [];
   }
@@ -178,24 +224,26 @@ function settle(to: SentTo[], result: ToolText): void {
     const mine = lines.filter((line) => opens(line, key));
     const theirs = addressed.filter((one) => left.has(one) && keyOf(one) === key);
     if (mine.length === 0) continue;
-    if (mine.length === theirs.length && same(mine.map((line) => line.outcome))) theirs.forEach((one, at) => give(one, mine[at]!.outcome));
+    const outcomes = mine.map((line) => line.outcome);
+    if (mine.length === theirs.length && same(outcomes)) theirs.forEach((one, at) => give(one, oneMachine(outcomes)[at]!));
     lines = lines.filter((line) => !mine.includes(line));
   }
   // Older plugins' line for an address by id opens with the alias alone: the one line left is the one recipient's.
   const byId = addressed.filter((one) => left.has(one) && one.address.name === null);
-  if (byId.length > 0 && byId.length === lines.length && same(lines.map((line) => line.outcome)) && !result.isError) {
+  const outcomes = lines.map((line) => line.outcome);
+  if (byId.length > 0 && byId.length === lines.length && same(outcomes) && !result.isError) {
     if (byId.length === 1 && byId[0]!.address.kind === 'session') byId[0]!.name = lines[0]!.label;
-    byId.forEach((one, at) => give(one, lines[at]!.outcome));
+    byId.forEach((one, at) => give(one, oneMachine(outcomes)[at]!));
   }
 
   settleLocals(locals.filter((one) => left.has(one)), answers, give);
   for (const one of addressed) {
     // This session's own agent by its @ address, beside its plain name: the one local delivery served both.
     const twin = left.has(one) && one.address.agent !== null ? locals.find((local) => local.address.agent === one.address.agent && !left.has(local)) : undefined;
-    if (twin) give(one, { delivery: twin.delivery, why: twin.why });
+    if (twin) give(one, said(twin.delivery, twin.why));
   }
 
-  if (result.isError || /^(?:failed: )?nothing was sent\s*$/m.test(text)) run = { delivery: 'failed', why: run?.why ?? reason(text) ?? 'nothing was sent' };
+  if (result.isError || /^(?:failed: )?nothing was sent\s*$/m.test(text)) run = said('failed', run?.why ?? reason(text) ?? 'nothing was sent');
   if (run !== null) for (const one of left) if (result.isError || addressed.includes(one)) Object.assign(one, run);
 }
 
