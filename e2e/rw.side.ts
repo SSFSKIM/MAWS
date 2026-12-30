@@ -91,8 +91,8 @@ for (const carrier of ['direct', 'relay'] as const) {
         });
         await expect.poll(async () => (await linkOf(page, b.ref))?.carrier, { timeout: 60_000 }).toBe(carrier);
       };
-      const held = (id: string) => page.evaluate((address) => (window as unknown as { __held: Record<string, boolean> }).__held[address] ?? null, addressOf(b.ref, id));
-      const letGo = (id: string) => page.evaluate((address) => (window as unknown as { __letGo: string[] }).__letGo.filter((each) => each === address).length, addressOf(b.ref, id));
+      const held = (id: string) => page.evaluate((bare) => (window as unknown as { __held: Record<string, boolean> }).__held[bare] ?? null, id); // the bridge says a machine's own ids
+      const letGo = (id: string) => page.evaluate((bare) => (window as unknown as { __letGo: string[] }).__letGo.filter((each) => each === bare).length, id);
       const threadsOf = async (openedBy: string) => (await b.request<{ sessions: { appId: string; lineage?: { kind: string; parentAppSessionId: string; openedBy: string } }[] }>('session.list', {})).sessions.filter((r) => r.lineage?.parentAppSessionId === app && r.lineage.openedBy === openedBy).map((r) => r.appId);
       const written = async (id: string) => readFileSync((await status(id))!.journalPath, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { direction: string; frame: { type: string; message?: { content: unknown } } }).filter((row) => row.direction === 'out' && row.frame.type === 'user').map((row) => row.frame.message!.content);
 
