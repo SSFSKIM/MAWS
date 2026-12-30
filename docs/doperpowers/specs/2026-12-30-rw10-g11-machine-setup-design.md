@@ -150,7 +150,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P3 | `45e076dbff` | #1490 | merged; IPC 151, RL2 1.63 |
 | P4 | `c6332097cd` (P2) | — | built, reviewed twice; IPC 152, RL2 1.64 |
 | P5 | — | — | not begun |
-| P6, from everywhere | `b8fff9c6d2` (P4) | — | built, not run in the app yet; no wire number |
+| P6, from everywhere | `b8fff9c6d2` (P4) | #1499 | built, reviewed twice; no wire number |
 | P6, Spaces and the To-human switch | — | — | apart |
 
 ## Outcomes & Retrospective
@@ -229,4 +229,4 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *The wire doesn't change:* the list and the page's place are the window's and main's own, and nothing new crosses to a machine.
 - *Review, round 1:* all eight fixed. 1–2 and 5: the target and route; 3–4 and 7: private looks, ticks and late answers; 6 and 8: each operation's end and progress on reopening.
 - *Review, round 2:* closed with three fixes. Discover checks the listing even for a plugin installed here, Cancel follows the list being sent rather than the last preview, and two looks by the same owner share one answer.
-- *Not proven yet:* the scene with a plugin added on both, its page and Discover for X (`e2e/machine-setup.spec.ts`) is written and waits for the pool, with the pictures beside drawings 08 and 09.
+- *In the app*, over a real link: one press adds a plugin on both, its page says that the other has it, Discover for X adds to X alone, and a machine that doesn't answer can't be ticked (`e2e/machine-setup.spec.ts`). This Mac's end is told in the words the others have.
