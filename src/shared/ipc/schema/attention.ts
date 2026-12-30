@@ -12,6 +12,7 @@ import type { CommandSpec } from './common';
 
 // C3 start: the Needs-you surface (C3 execution document, Interfaces "Broker" and "X2"): every session's merged items,
 // one session's whole list on each change, and the originating request event of a broker item.
+const AttentionLaunchesSchema = z.record(AttentionIdSchema, z.string());
 const c3Commands = {
   'attention.list': { input: z.void(), output: z.array(AttentionItemSchema), owner: 'machine' }, // every session's pending and delivered items
   'attention.request': { input: z.strictObject({ appSessionId: AppSessionIdSchema, requestId: RequestIdSchema }), output: z.strictObject({ event: SessionEventSchema.nullable() }), owner: 'machine' }, // answered through session.pendingRequest
@@ -20,7 +21,9 @@ const c3Events = {
   // the session's whole merged list: replace. P5 O3-D (D13): `silent`, the ids among `items` the notifier must not announce
   // (persisted items the attention service restored at its start, and owner-channel items it was told are silent), so a
   // reader in another process (main's mirror) hears the restored marks in band; an emitter that restores nothing omits it.
-  'attention.changed': z.strictObject({ appSessionId: AppSessionIdSchema, items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema).optional() }),
+  // RW10 X8: `launches`, of the items a terminal session's process raised, the launch it raised each under (absent for one
+  // whose bridge names none): who may be sent such a request is judged on that launch (docs/protocol/whose-session.md).
+  'attention.changed': z.strictObject({ appSessionId: AppSessionIdSchema, items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema).optional(), launches: AttentionLaunchesSchema.optional() }),
 } as const;
 // C3 end
 
@@ -53,7 +56,7 @@ const e11Commands = {
 // read for its attention feed, main-only: the items `attention.list` answers and, of them, the ids the service holds
 // silent, so a device that subscribes after the first scan learns which were there all along.
 const c61Commands = {
-  'attention.snapshot': { input: z.strictObject({}), output: z.strictObject({ items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema) }), owner: 'machine' },
+  'attention.snapshot': { input: z.strictObject({}), output: z.strictObject({ items: z.array(AttentionItemSchema), silent: z.array(AttentionIdSchema), launches: AttentionLaunchesSchema.optional() }), owner: 'machine' },
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52; taken from M14): what a page

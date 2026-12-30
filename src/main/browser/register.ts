@@ -8,7 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName } from '@shared/ipc/schema';
 import { validateBrowserUrl } from '@shared/browser/url';
-import { isLoopbackLink } from '@shared/machine/loopback-link';
+import { askableUrl, isLoopbackLink } from '@shared/machine/loopback-link';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserWindow, NativeImage, WebContents } from 'electron';
 import type { BrowserBookmarksStore } from './data/bookmarks';
@@ -17,7 +17,6 @@ import { pageOf } from '../ipc/clients';
 import { CommandFailure, type MainHandler, type registerMainHandler } from '../ipc/router';
 import type { Navigator, NavigateTo } from './navigation';
 import type { Downloads } from './downloads';
-import type { ForwardedTabs } from './forwarded';
 import type { SessionMachines } from './machines';
 import type { BrowserProfile } from './partition';
 import { UnknownTabError, type TabStore } from './tabs';
@@ -35,7 +34,8 @@ export interface BrowserHandlerDeps {
   views: Pick<ViewManager, 'place' | 'cover'>;
   navigator: Pick<Navigator, 'navigate' | 'zoom' | 'find' | 'dismiss' | 'devtools'>;
   downloads: Pick<Downloads, 'reveal'>;
-  history: Pick<BrowserHistoryStore, 'suggest'>;
+  history: Pick<BrowserHistoryStore, 'suggest' | 'suggestElsewhere'>;
+  storageOf?(machine: MachineRef): string | null; // RW9 F5: where another machine's pages are kept (machine-storage.ts)
   bookmarks: Pick<BrowserBookmarksStore, 'suggest'>; // cua #90: an imported profile's bookmarks, suggested first
   // cua #90 start: the bookmarks bar's chips and menus, the sender's app window (where a menu pops), the bar's icons
   bar: Pick<BookmarkBar, 'open' | 'menu'>;
@@ -45,10 +45,9 @@ export interface BrowserHandlerDeps {
   // cua #90 end
   profiles(): BrowserProfile[];
   register: typeof registerMainHandler;
-  // P5 O7 M3: a session of another machine's tabs (machines.ts), and a tab opened at a forward's listener (forwarded.ts)
-  sessions?: Pick<SessionMachines, 'keyOf' | 'machineOf' | 'bareOf'>;
-  forwarded?: Pick<ForwardedTabs, 'opened' | 'meant' | 'here' | 'outside'>;
-  openExternal(url: string): void; // the browser seam's
+  // P5 O7 M3: a session of another machine's tabs (machines.ts)
+  sessions?: Pick<SessionMachines, 'local' | 'keyOf' | 'machineOf' | 'bareOf'>;
+  openExternal(tab: BrowserTab, url: string): void; // in the system browser, out of the tab
   now?(): number; // U12a: the clock `browser.agent.show` reads the person's input against
   writeImage(image: NativeImage): Promise<void>; // U12a: Copy screenshot's write, to this Mac's clipboard
 }
@@ -90,7 +89,7 @@ function suggestionsOr(read: () => BrowserSuggestion[], what: string): BrowserSu
   }
 }
 
-export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, forwarded, now = Date.now, openExternal, writeImage }: BrowserHandlerDeps): void {
+export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, storageOf, now = Date.now, openExternal, writeImage }: BrowserHandlerDeps): void {
   // P5 O7 M3: the three that name a session are answered for a session of any machine (the router's
   // BROWSER_TOOL_HERE_FOR_ANY_MACHINE): the store keys it by its session key (machines.ts: the bare id here, the address
   // for another machine's), and the answer says the bare id again for the invoke's machine; a list of every session is
@@ -109,9 +108,9 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   register('browser.tabs.open', (request, { target }) => {
     const appSessionId = keyOf(request.appSessionId, target);
     const machine = request.machine as MachineRef | undefined; // the schema's ref, validated at the boundary
-    const url = request.url === null || forwarded === undefined ? request.url : forwarded.here(machine ?? sessions?.machineOf(appSessionId), request.url); // RW9 F5: so a tab already on it is found
+    const elsewhere = sessions !== undefined && (machine ?? sessions.machineOf(appSessionId)) !== sessions.local;
+    const url = request.url !== null && elsewhere ? askableUrl(request.url) : request.url; // RW9 F5: so a tab already on it is found
     const opened = store.open({ ...request, url, appSessionId, machine });
-    forwarded?.opened(opened.tab);
     return { ...opened, tab: said(store.entry(opened.tab.tabId)?.tab ?? opened.tab) };
   });
   register('browser.tabs.close', knownTabs(({ tabId }) => store.close(tabId)));
@@ -120,16 +119,14 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   register('browser.tabs.navigate', knownTabs(({ tabId, to }) => ({ accepted: navigator.navigate(tabId, to as NavigateTo) })));
   // RW9 F5: whose `localhost` the tab means from now on (forwarded.ts), and its page from there when it shows one
   register('browser.tabs.setMachine', knownTabs(({ tabId, machine }) => {
-    const { tab } = store.require(tabId);
-    const url = forwarded?.meant(tab) ?? tab.url;
+    const { url } = store.require(tabId).tab;
     store.update(tabId, { machine: machine as MachineRef });
     if (isLoopbackLink(url)) store.load(tabId, url);
   }));
-  // RW9 F5: a page of another machine only while its port is open here, as main has it now
+  // RW9 F5: by the tab, whose machine its address means
   register('browser.tabs.openExternal', knownTabs(({ tabId }) => {
     const { tab } = store.require(tabId);
-    const url = forwarded === undefined ? tab.url : forwarded.outside(tab, tab.url);
-    if (url !== null && validateBrowserUrl(url).ok) openExternal(url);
+    if (validateBrowserUrl(tab.url).ok) openExternal(tab, tab.url);
   }));
   register('browser.tabs.handOver', ({ chat, appSessionId }, { target }) => store.handOver(session(chat), keyOf(appSessionId, target))); // RW9 F5
   register('browser.tabs.zoom', knownTabs(({ tabId, action }) => ({ zoom: navigator.zoom(tabId, action) })));
@@ -143,10 +140,10 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   register('browser.tabs.revealDownload', knownTabs(({ tabId }) => downloads.reveal(tabId)));
   // The address field's suggestions; a failing index suggests nothing and the field still navigates (Design §15). cua #90:
   // the partition's bookmarks first, each store failing alone.
-  register('browser.history.suggest', ({ partition, query }) => ({
+  register('browser.history.suggest', ({ partition, query, machine }) => ({
     suggestions: mergeSuggestions(
       suggestionsOr(() => bookmarks.suggest(partition, query, BOOKMARK_SUGGESTIONS_MAX), 'bookmark'),
-      suggestionsOr(() => history.suggest(partition, query), 'history'),
+      suggestionsOr(() => (machine === undefined || machine === sessions?.local ? history.suggest(partition, query) : history.suggestElsewhere(partition, storageOf?.(machine as MachineRef) ?? null, query)), 'history'),
     ),
   }));
   register('browser.profiles.list', () => ({ profiles: avatars.list(profiles()) })); // cua #90: with the names and the avatar
