@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { MACHINE_RESTART_CAPABILITY } from '@shared/machine/restart';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useDialogs } from '../../sessions/dialogs';
 import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
@@ -151,6 +152,20 @@ describe('what is missing on it', () => {
     expect(row('sessions').queryByRole('button')).toBeNull();
     await past(61_000);
     expect(row('sessions').getByRole('button', { name: 'Restart…' })).toBeTruthy();
+  });
+
+  it('waits for stopped terminals before typing a setup line, and offers the repair first', async () => {
+    const out = { claude: { is: 'signed-out', looked: iso() } } as const;
+    roster(mini({ ...out, terminals: { is: 'down', why: 'stopped' } }, { capabilities: [...PEERS, MACHINE_RESTART_CAPABILITY] }));
+    sheet({ press: 'sign-in-claude' });
+    await past(50);
+    expect(pty.alive).toBe(false);
+    expect(button('Sign in…')).toBeNull();
+    expect(button('Restart terminals')).toBeTruthy();
+    roster(mini(out));
+    await past(50);
+    expect(pty.alive).toBe(true);
+    expect(button('Restart terminals')).toBeNull();
   });
 
   it('gives the line to run there to one who can open no terminal there', () => {

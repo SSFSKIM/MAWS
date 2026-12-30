@@ -667,6 +667,11 @@ export const sessionsOn = (state: Held, machine: MachineRef): AppSessionId[] =>
  */
 export function withoutMachine<S extends Held>(state: S, machine: MachineRef, holds: (space: SpaceKey, tab: TabRef) => boolean): S {
   const goes = (key: SpaceKey) => (tab: TabRef): boolean => {
+    // Both the machine page and its Customize view keep the destination in the page tool, not the tab.
+    if (tab.kind === 'tool' && tab.toolId === 'page-machine') {
+      const params = state.panelParams[tab.id] as { at?: { kind?: string; ref?: string } } | undefined;
+      return params?.at?.kind === 'machine' && params.at.ref === machine && !holds(key, tab);
+    }
     // Files can hold the very same remote file beside the chat. Its machine then lives in the
     // tool's params, and its unsaved edits belong to the file's document, not the tool id.
     if (tab.kind === 'tool' && tab.toolId === 'files') {

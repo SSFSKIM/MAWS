@@ -23,7 +23,8 @@ import { MACHINE } from '../copy';
 import { openMachine } from '../open';
 import { checkMachine } from '../presses';
 import { READY } from './copy';
-import { canTypeOn } from './may';
+import { canTypeOn, setupRestart } from './may';
+import { ASKING, RESTART_LABELS, useRestart } from '../Restart';
 import { beginRun, endRun, useSetupRuns, type SetupRun } from './run';
 import { Line, SetupTerminal } from './SetupTerminal';
 import { keepsEscape, tryEvery, useSetup, useSetupClose } from './sheet';
@@ -89,7 +90,9 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
 
   // what an earlier run of the app left running there is shown again; `press` begins its step
   const ready = found === null || !there ? null : readyOf(found.entry, found.condition, now, { added });
-  const may = found !== null && there && canTypeOn(found.entry);
+  const may = found !== null && there && canTypeOn(found.entry, found.condition);
+  const repair = found !== null && ready?.steps.some((step) => step.press !== null) ? setupRestart(found.condition) : null;
+  const restart = useRestart({ ref: machine, name }, () => checkMachine(machine));
   const looks = ready !== null && may;
   const elsewhere = useSetupRuns((s) => s.elsewhere.has(machine));
   const [able, setAble] = useState(false);
@@ -150,6 +153,15 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
           )}
           {elsewhere && ready !== null && <p className="m-0 text-fg-muted">{READY.elsewhere(name)}</p>}
           {ready?.note != null && <p className="m-0 text-warning" data-ready-note="">{ready.note}</p>}
+          {repair !== null && (
+            <div className="flex items-center gap-2">
+              <p className="m-0 flex-1 text-fg-muted" role="status">{restart.told?.words ?? `${repair.words}.`}</p>
+              <button type="button" className={PRIMARY} disabled={restart.going !== null} onClick={() => void restart.begin('restart-terminals', repair)}>
+                {restart.going !== null ? ASKING : RESTART_LABELS['restart-terminals'] + (repair.why === 'stopped' ? '' : '…')}
+              </button>
+            </div>
+          )}
+          {restart.dialog}
           {ready !== null && ready.steps.length > 0 && (
             <Steps
               steps={ready.steps}
@@ -269,7 +281,7 @@ function Row({ step, next, machine, name, run, may, elsewhere, checking, connect
           <p className="m-0 text-ui text-fg">{step.title}</p>
           <p role={mine ? 'status' : undefined} className="m-0 text-fg-muted">{words}</p>
         </div>
-        {mine && run.at === 'ended' && !checking && press !== null && run.closing === null ? (
+        {mine && may && run.at === 'ended' && !checking && press !== null && run.closing === null ? (
           <button type="button" className={SECONDARY} onClick={begin}>{READY.tryAgain}</button>
         ) : mine ? (
           <button type="button" className={SECONDARY} disabled={run.closing === 'going'} onClick={stop}>{busy ? READY.stop : READY.close}</button>
