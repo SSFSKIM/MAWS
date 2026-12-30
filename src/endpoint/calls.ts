@@ -920,7 +920,7 @@ export class Calls {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
           const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
-          input = { ...input, within: pairs.slice(0, 4 * SESSION_SEARCH_SESSIONS_MAX) };
+          input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
           if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);

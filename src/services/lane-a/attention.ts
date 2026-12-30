@@ -126,12 +126,17 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
         return;
       }
       settle(session);
+      if (session.launch !== view.launch) {
+        // RW10 X8: another process asks its own, whatever ids the last one used
+        session.seen.clear();
+        forget(session);
+        session.launch = view.launch;
+      }
       const at = new Date(now()).toISOString();
       const pending = new Set(view.state.pending.map((r) => r.request));
       for (const request of [...session.seen.keys()]) if (!pending.has(request)) session.seen.delete(request);
       for (const raised of view.state.pending) if (!session.seen.has(raised.request)) session.seen.set(raised.request, at);
       session.raised = view.state.pending;
-      session.launch = view.launch;
       decide(session);
       tell(appId, session);
     },

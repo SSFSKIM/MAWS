@@ -45,6 +45,30 @@ describe('conversation search', () => {
     expect(within(E2)).toEqual([{ appSessionId: appId, snippet: null, sessionId: E2 }]);
   });
 
+  it('goes on not knowing whose a title is once the two sessions are apart, and lets one it doesn’t say take no text with it', () => {
+    const [E1, E2] = ['5eed0000-0000-4000-8000-0000000000e3', '5eed0000-0000-4000-8000-0000000000e4'] as SessionId[];
+    const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: E1, customTitle: 'needle in its first name' })).record;
+    expect(index.sessions.onlySession(appId)).toBe(E1);
+    index.sessions.continueSession(E1, E2, 'registry');
+    index.sessions.upsertFromSummary(summary({ sessionId: E2, customTitle: null, aiTitle: null, firstPrompt: null }));
+    const within = (session: SessionId | null) => index.sessionSearch.search('needle', undefined, undefined, [{ app: appId, session }]);
+    index.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL"); // the first one runs again by itself
+    expect(index.sessions.onlySession(appId)).toBeNull();
+    expect(within(E2)).toEqual([]);
+    index.sessionSearch.replace(appId, E2, 100, 1000, 'the second one says needle too');
+    expect(within(E2)).toEqual([{ appSessionId: appId, snippet: expect.stringContaining('needle too') as string, sessionId: E2 }]);
+    expect(index.sessionSearch.search('needle')).toEqual([{ appSessionId: appId, snippet: null, sessionId: null }]);
+  });
+
+  it('keeps the words of a session that has had no other while a read of it fails, for both ways to ask', () => {
+    const only = '5eed0000-0000-4000-8000-0000000000e5' as SessionId;
+    const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: only, customTitle: 'Plans' })).record;
+    index.sessionSearch.replace(appId, only, 100, 1000, 'a needle');
+    index.sessionSearch.fail(appId, only, 200, 2000);
+    const hit = [{ appSessionId: appId, snippet: 'a needle', sessionId: only }];
+    expect([index.sessionSearch.search('needle'), index.sessionSearch.search('needle', undefined, undefined, [{ app: appId, session: only }])]).toEqual([hit, hit]);
+  });
+
   it('searches only the displayed override text, not its JSON keys or source', () => {
     const record = index.sessions.upsertFromSummary(summary({ customTitle: 'Old title' })).record;
     index.sessions.update(record.appId, { title: { text: 'Release notes', source: 'user' } });

@@ -64,6 +64,8 @@ describe('lane A attention items', () => {
     const under = (launch: string | null): LaneAView => ({ state: { ...state([raised('r1')]), launch: 'launch-9' }, fresh: true, launch, tool: null });
     a.update(APP, under('launch-1'));
     expect(last().map((e) => e.launch)).toEqual(['launch-1']);
+    a.accepted(APP, 'r1'); // answered, and not yet settled when the next process asks under the same id
+    expect(last()).toEqual([]);
     a.update(APP, under('launch-2'));
     expect(last().map((e) => e.launch)).toEqual(['launch-2']);
     a.update(APP, under(null));

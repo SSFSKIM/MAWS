@@ -920,6 +920,11 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
     t.service.transcriptMarks(app, [said('essential', 't-5', 'And the backup key too.')]);
     expect(index.sessions.get(app)?.engineSessionId).toBe(next);
     expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null]);
+    // cleared, which leaves nothing of the one before beside the record
+    index.sessions.bindEngineId(app, '5eed0000-0000-4000-8000-0000000000e3' as typeof SID);
+    t.service.transcriptMarks(app, [said('essential', 't-6', 'One more.')]);
+    expect(index.sessions.get(app)?.continuedFrom).toBeUndefined();
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null, null]);
   });
 });
 
