@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { LINKS_FILE } from '../src/main/ssh-add/links';
 import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
+import { READY } from '../src/renderer/src/machine/setup/copy';
 import { ADD } from '../src/renderer/src/machines-add/copy';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
@@ -134,7 +135,7 @@ test('the picker from the machine menu and from the Org page: the config’s ali
   }
 });
 
-test('a host without Claude Code, added: a first contact and a password, the note on the name step and on Done, the code in one stdin and no argument, and the picker then reads Enrolled as build-box', async () => {
+test('a host without Claude Code, added: a first contact and a password, the note on the name step, its last step waiting for the machine, the code in one stdin and no argument, and the picker then reads Enrolled as build-box', async () => {
   test.setTimeout(180_000);
   const o = await opened({ host: freshLinuxHost({ facts: { os: 'Linux', arch: 'x86_64', user: 'dev', home: '/home/dev', claude: false } }) });
   try {
@@ -145,22 +146,22 @@ test('a host without Claude Code, added: a first contact and a password, the not
     await expect(run.getByRole('textbox', { name: ORG.machineName })).toHaveValue('build-box');
     await expect(run.getByText(ADD.willInstall('build-box'), { exact: true })).toBeVisible();
     await expect(run.getByText(ADD.noClaude('build-box'), { exact: true })).toBeVisible();
-    await expect(run.getByText(ADD.claudeCommand, { exact: true })).toBeVisible();
     await test.info().attach('ssh-add-ready', { body: await run.screenshot(), contentType: 'image/png' });
     await run.getByRole('button', { name: ADD.install, exact: true }).click();
-    await ended(page);
-    await expect(run.getByText(ADD.added('build-box'), { exact: true })).toBeVisible();
-    await expect(run.getByText(ADD.noClaude('build-box'), { exact: true })).toBeVisible();
-    await expect(run.getByText(ADD.claudeCommand, { exact: true }), 'the command on Done as at Ready').toBeVisible();
-    await test.info().attach('ssh-add-done', { body: await run.screenshot(), contentType: 'image/png' });
+    // RW11 H2: signed isn't its end: the last step waits for the machine, which no scene here has, and can be closed
+    const last = page.getByRole('dialog', { name: READY.addTitle('build-box'), exact: true });
+    await expect(last).toHaveAttribute('data-machine-ready', 'waiting', { timeout: 60_000 });
+    await expect(last.getByText(`${READY.added}${READY.waiting('build-box')}`, { exact: true })).toBeVisible();
+    await expect(last.getByText(READY.goesOn('build-box'), { exact: true })).toBeVisible({ timeout: 45_000 });
+    await test.info().attach('ssh-add-done', { body: await last.screenshot(), contentType: 'image/png' });
     // Acceptance 7: the code in the bytes of one channel's stdin, and in no argument of any process the fake was
     const log = o.scene.log();
     expect(log.filter((entry) => entry.stdin?.includes(CODE)).map((entry) => entry.command)).toEqual([`'/home/dev/.config/MAWS/mawsd/bin/mawsd' 'enroll' '--name' 'build-box' '--json'`]);
     expect(log.filter((entry) => entry.argv?.some((arg) => arg.includes(CODE)))).toEqual([]);
     expect(log.filter((entry) => entry.asked !== undefined).map((entry) => entry.answered)).toEqual([true, true]);
     expect(await page.locator('body').innerText()).not.toContain(CODE);
-    await run.getByRole('button', { name: ADD.done, exact: true }).click();
-    await expect(sheet(page)).toHaveCount(0);
+    await last.getByRole('button', { name: READY.done, exact: true }).click();
+    await expect(last).toHaveCount(0);
     await openPicker(app, page);
     await expect(hostRow(page, 'build-box')).toContainText(ADD.enrolledAs('build-box'));
   } finally {

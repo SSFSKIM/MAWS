@@ -104,6 +104,7 @@
 // reached past the floor carries `own` (`PastFloor`), so its executor judges ownership again as it sends it.
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { isMachineFeedSub, machineOwners, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
+import { WAKING_SEND } from '@shared/sessions/waking'; // RW10 G2
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act, placed by its record
 import type { ClientRef, Reader } from '@shared/ipc/client';
 import { gradeOf as declaredGrade, type Grade, type GradeSpec, type MachineGrade, type SessionRank } from '@shared/ipc/grades';
@@ -590,7 +591,7 @@ export class Authorizer {
     const noStanding = row.target === 'artifact' ? 'grade' : this.#noStanding();
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
     // UX wave U9 (M1): a completion's act (a pane's answer) is placed by its record, with no status read (targets.ts)
-    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited')), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
+    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited' || name === WAKING_SEND)), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;

@@ -169,6 +169,7 @@ export const HostOpQueryOutputSchema = z.strictObject({
   target: z.string().nullable().optional(), // the appSessionId the op acts on; P5 O7 M5a: a host.artifactOp's `artifact:` target
   name: z.string().optional(), // the command it ran
   ledger: z.string().optional(), // on any state: why the ledger is closed (op-ledger.ts's word)
+  tombstoned: z.literal(true).optional(), // RW10 G2: on `not-received`, that it was said before: a copy is refused
   ledgerName: z.string().optional(), // RW6: on `not-received`, the name of the ledger that says it
 });
 

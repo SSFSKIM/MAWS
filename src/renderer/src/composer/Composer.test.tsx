@@ -1426,6 +1426,26 @@ describe('a New chat tab started on another machine', () => {
     }
   });
 
+  it('starts in the stricter mode that is offered after a refusal, and not for another account', async () => {
+    const stub = stubIntent({ permissionMode: 'acceptEdits' }, {}, chosen);
+    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
+    await act(() => fake.fail('session.spawn', 'refused', 'internal', { refusal: 'ceiling' }));
+    const notice = useNotices.getState().notices[0];
+    const offered = notice.kind === 'toast' ? notice.actions.find((a) => a.label === 'Start in Manual') : undefined;
+    const modes = () => stub.patch.mock.calls.flatMap(([patch]) => (patch.permissionMode === undefined ? [] : [patch.permissionMode]));
+    try {
+      act(() => setChatReader('other'));
+      await act(async () => offered!.run());
+      expect([modes(), invoked('session.spawn').length]).toEqual([[], 1]);
+    } finally {
+      act(() => setChatReader(undefined));
+    }
+  });
+
   it('spawns on the chosen machine with the composer’s mode, says so while it runs, and keeps the text on a refusal', async () => {
     const stub = stubIntent({ permissionMode: 'acceptEdits' }, {}, chosen);
     useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });

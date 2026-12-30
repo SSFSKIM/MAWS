@@ -93,6 +93,7 @@ export type QueriesContext = {
    * after its `moved` may still come. Absent, none is.
    */
   waking?(member: string, opId: string): boolean;
+  neverCame?(member: string, opId: string): void; // RW10 G2: told so just now
   putRunning?(member: string, opId: string): boolean;
 };
 
@@ -150,6 +151,7 @@ export class Queries {
       : await this.#sminos(opId, opCreated, who.clientClass);
     if (answer.ledger !== undefined) this.ctx.ledgerNamed?.(executor, answer.ledger);
     const ledger = answer.state === 'not-received' && typeof answer.ledger === 'string' && channel.capabilities.includes(LEDGER_NAMES) ? { ledger: answer.ledger } : {};
+    if (executor === 'engine-host' && answer.state === 'not-received') this.ctx.neverCame?.(who.member, opId); // RW10 G2
     if (SILENT.has(answer.state)) return queried({ state: answer.state as QueriedMessage['state'], ...ledger });
     if (!REVEALING.has(answer.state)) return queried({ state: 'unavailable' });
     if (answer.binding === 'unplaceable') return queried({ state: 'unavailable' });

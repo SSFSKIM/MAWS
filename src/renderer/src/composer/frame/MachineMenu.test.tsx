@@ -228,12 +228,12 @@ describe('the machine menu', () => {
     add = within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add });
     expect(add.getAttribute('aria-disabled')).toBeNull();
     shown.unmount();
-    const sheet = render(<EnrollNewMachine onClose={() => {}} />);
+    const sheet = render(<EnrollNewMachine chat={null} onClose={() => {}} />);
     expect(screen.getByRole('button', { name: ORG.makeCode }), 'a start offered').toBeTruthy();
     expect(screen.queryByText(ORG.enrollCantSign)).toBeNull();
     sheet.unmount();
     useOrgEnroll.setState({ status: REGISTERED, view: { ...VIEW, maySign: true } });
-    render(<EnrollNewMachine onClose={() => {}} />);
+    render(<EnrollNewMachine chat={null} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: ORG.makeCode }), 'no start main would refuse').toBeNull();
     expect(screen.getByText(ORG.enrollCantSign)).toBeTruthy();
   });
