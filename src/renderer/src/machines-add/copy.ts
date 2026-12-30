@@ -71,6 +71,8 @@ export const ADD = {
   close: 'Close',
   done: 'Done',
   tryAgain: 'Try again',
+  endAndGoOn: 'End it and go on', // RW11 H3
+  takeName: (name: string) => `Use ${name}`, // RW11 H3: a free name near one another computer had
   approve: 'Approve…',
   continue: 'Continue',
   connectButton: 'Connect',
@@ -131,7 +133,13 @@ export const FAILURES: Record<string, Words> = {
   'listed-differs': { title: (v) => `${name(v)} is in your org with another key`, fix: (v) => `If ${v.host} is that machine, remove ${name(v)} under Settings › Org › Machines, then add it again.` },
   'left-enrolled': {
     title: (v) => `${v.host} is enrolled with the hub as ${name(v)}, but your org doesn’t list it`,
-    fix: () => 'An earlier attempt to add it didn’t finish. If it was started on another Mac, look under Settings › Org there. MAWS can’t clear an unfinished attempt yet.',
+    // RW11 H3: ended on the person's press where the hub ends one
+    fix: (v) =>
+      v.canEnd === undefined
+        ? 'An earlier try to add it wasn’t finished, and the hub couldn’t be asked to end it, or is older than this MAWS.'
+        : v.mine !== undefined
+          ? 'Your earlier try to add it wasn’t finished. You can end that one and go on.'
+          : 'An earlier try to add it wasn’t finished. You can end that one and go on; if someone is still working on it, theirs stops.',
   },
   'listed-there': { title: (v) => `${v.host} says it is in your org as ${name(v)}, but this Mac doesn’t see it`, fix: () => 'This Mac’s copy of the org may be behind. Check Settings › Org, then try again.' },
   'sign-pending': { title: () => 'A signed change is still waiting for the hub', fix: () => 'It settles by itself; Settings › Org shows it as pending. Then try again.' },
@@ -159,14 +167,21 @@ export const FAILURES: Record<string, Words> = {
   stopped: { title: () => 'Stopped', fix: null }, // its fix is A34's words for what is known, which every failure after the code carries
   // §12's last paragraph: the enrollment's own ends keep their words
   'enroll-problem': { title: (v) => (ORG.enrollProblems as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled, fix: null },
-  'start-refused': { title: (v) => (ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled, fix: null },
+  'start-refused': {
+    title: (v) => (v.as !== undefined ? ORG.computerHeld(v.host ?? '', v.as) : ((ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled)),
+    fix: (v) => {
+      if (v.canEnd === undefined) return null;
+      if (v.mine !== undefined) return 'You began it, here or on another Mac. It isn’t approved yet. You can end it and go on.';
+      return `${v.by === undefined ? 'It' : `${v.by} began it. It`} isn’t approved yet. You can end it and go on; theirs then stops.`;
+    },
+  },
   'sign-refused': { title: () => ORG.notEnrolled, fix: (v) => (ORG.signReasons as Record<string, string>)[v.reason ?? ''] ?? '' },
 };
 
 /** A failure's title and fix; a reason the table lacks reads as the connection's, the run's own catch-all (§12). */
-export function failureWords(failure: Pick<Failure, 'reason' | 'values'>, host: string): { title: string; fix: string | null } {
+export function failureWords(failure: Pick<Failure, 'reason' | 'values'> & Partial<Pick<Failure, 'canEnd'>>, host: string): { title: string; fix: string | null } {
   const words = FAILURES[failure.reason] ?? FAILURES['connection-lost']!;
-  const values: Values = { ...failure.values, host };
+  const values: Values = { ...failure.values, host, ...((failure.canEnd?.length ?? 0) > 0 ? { canEnd: 'yes' } : {}) };
   return { title: words.title(values), fix: words.fix === null ? null : words.fix(values) };
 }
 
@@ -176,9 +191,14 @@ export function leftWords(left: NonNullable<Failure['left']>, host: string, mach
     case 'signed-fork':
       return ['Signed, but the hub holds another state at that version.', 'Settle or discard it under Settings › Org.'];
     case 'unsigned':
-      return [`${host} is enrolled with the hub as ${machine}, but it isn’t in your org. Nothing was signed.`, `The hub keeps ${machine} for this attempt, and MAWS can’t clear it yet.`];
+      return [`${host} is enrolled with the hub as ${machine}, but it isn’t in your org. Nothing was signed.`, `The hub keeps ${machine} for this attempt: it is older than this MAWS, which can’t clear it there.`];
     case 'unsure':
       return [`MAWS can’t tell whether ${machine} was signed in.`, 'Check Settings › Org on this Mac: it is there, pending, or neither.'];
+    // RW11 H3
+    case 'ended':
+      return ['Nothing was signed, and the hub keeps nothing of this attempt.', `The name ${machine} is free again.`];
+    case 'unended':
+      return ['Nothing was signed. MAWS couldn’t tell the hub yet that this attempt is over.', `It tells it when it next connects; until then the hub keeps ${machine} for it, a day at most.`];
     case 'unknown':
       return [`MAWS can’t tell how far ${host} got.`, 'Pick it again: the check will say.'];
   }

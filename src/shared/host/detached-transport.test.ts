@@ -704,6 +704,60 @@ describe('the detached transport: the build and wire handshake (§Design 6’s t
     expect(errors.mock.calls.flat().join(' ')).not.toContain('unexpectedly');
   });
 
+  // RW11 H5: a pty host from before `pty.countsAll` counts 0 while a terminal opened before a chat runs in it
+  describe('another build whose “nothing live” can’t be taken', () => {
+    const COUNTS = 'test.countsAll';
+    const doubting = (live: () => Promise<number | null>, more: Partial<DetachedTransportOptions> = {}) => {
+      supervisor.stop();
+      return (supervisor = makeSupervisor(false, {}, { counted: { capability: COUNTS, live }, ...more }));
+    };
+
+    it('is asked before anyone can use it, and replaced when it holds nothing: what was asked meanwhile reaches the successor alone', async () => {
+      let answer!: (live: number) => void;
+      const asked = vi.fn(() => new Promise<number>((resolve) => (answer = resolve)));
+      doubting(asked);
+      const old = await startFake({ buildId: 'older-build', ...BEFORE_HOLDER });
+      const started = supervisor.start();
+      await until(() => asked.mock.calls.length === 1);
+      const meanwhile = ping();
+      await sleep(30);
+      expect(stateNames()).toEqual([]);
+      expect(old.exits).toEqual([]);
+      answer(0);
+      await started;
+      await expect(meanwhile).resolves.toMatchObject({ ok: true });
+      expect(old.exits).toEqual(['now']);
+      expect(state()).toMatchObject({ state: 'ready', pid: candidates[0].pid, restarts: 0 });
+      expect(stateNames()).toEqual(['ready']);
+    });
+
+    it.each([['something lives in it', 1], ['it doesn’t say', null]] as const)('is served where %s', async (_, live) => {
+      doubting(async () => live);
+      const old = await startFake({ buildId: 'older-build', ...BEFORE_HOLDER });
+      await supervisor.start();
+      await sleep(30);
+      expect(state()).toMatchObject({ state: 'ready', pid: old.pid });
+      expect(old.exits).toEqual([]);
+    });
+
+    it('is taken at its word where it counts them all', async () => {
+      const asked = vi.fn(async () => 1);
+      doubting(asked);
+      const old = await startFake({ buildId: 'older-build', capabilities: [COUNTS] });
+      await supervisor.start();
+      expect(old.exits).toEqual(['now']);
+      expect(asked).not.toHaveBeenCalled();
+    });
+
+    it('is waited for where it refuses, by the app behind its relay too', async () => {
+      doubting(async () => 0, { relayed: true, buildPolicy: 'serve' });
+      const old = await startFake({ protocol: SOCKET_PROTOCOL + 1 });
+      await supervisor.start();
+      expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible' });
+      expect(old.exits).toEqual([]);
+    });
+  });
+
   it('a refused protocol with nothing live: exit now on the refused connection, then a fresh supervisor', async () => {
     const old = await startFake({ protocol: SOCKET_PROTOCOL + 1 });
     await supervisor.start();

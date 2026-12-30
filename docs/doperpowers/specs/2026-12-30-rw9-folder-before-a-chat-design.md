@@ -149,8 +149,8 @@ This document gets one architectural review. F1 gets a spec of its own and a rev
 | F6 | direct | `c95d1d5ab3` | #1389 | landed | [Report](2026-12-30-rw9-f6-report.md). The start answers when the chat is ready; the message is asked about apart. After a quit, or a link gone for over 5 s, it waits in the box. First sign of a press within 40 ms. A file sent with the first message goes by the session's path, as every session's does. No Linux host played in the app, and the engine there was the recorded one: F7's |
 | F7 | direct | `155afa0213` | #1420 | landed | [Proof](../ledgers/2026-12-30-rw9-f7-integrated-proof.md), `23efb17558`: nothing in the wrong folder, nothing twice, no text lost, on Mac–Mac, Linux–Linux and Mac–Linux. The first message's files go to the folder the chat was started in since #1406 |
 | F8 | direct | `24dadee4f1` | `rw9-recompose` | in-flight | After F9's terminal change. The three journeys land first, in a PR of their own |
-| F9 | direct | `24dadee4f1` | `rw9-f9` | in-flight | 6 of the review's 13 findings. Shipped with, and logged: a subfolder replaced by an identical copy before a session saves a file begun in it |
-| F10 | direct | `24dadee4f1` | `rw9-f10` | in-flight | 5 of the 13. Shipped with, and logged: a known project's folder replaced within the second before its start is pressed starts by path, as before RW9 |
+| F9 | direct | `24dadee4f1` | #1432 | in-flight | 6 of the review's 13 findings. Shipped with, and logged: a subfolder replaced by an identical copy before a session saves a file begun in it |
+| F10 | direct | `24dadee4f1` | #1433 | in-flight | After F9. 5 of the 13. Shipped with, and logged: a known project's folder replaced within the second before its start is pressed starts by path, as before RW9 |
 
 ## Outcomes & Retrospective
 

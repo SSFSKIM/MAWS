@@ -18,7 +18,7 @@
 import { hostname } from 'node:os';
 import { generateSigningKey, importSigningKey, keyId, machineNameKey, SIGNING_DOMAINS, signRecord, type MachineCert, type ProvisioningCodeV2 } from 'org-protocol';
 import { MACHINE_CERT_PATH } from 'desk-hub/protocol';
-import { current, EnrollError, pinOrg, redeem, refuseIfRefused, refuseIfUnenrolled, refuseOtherOrg, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
+import { current, EnrollError, pinOrg, redeem, refuseIfRefused, refuseIfUnenrolled, refuseOtherOrg, settleAttempt, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps, type HubError } from './hub-http';
 import { ADMIT_MS } from '@shared/machine/enroll-budgets';
 import type { EndpointOrg } from './org-sync';
@@ -74,6 +74,7 @@ async function provisionWithHub(ctx: EnrollContext, input: DelegatedInput): Prom
   if (!ctx.ref.startsWith(`${id}_`)) throw new EnrollError(`ref-prefix: the machine's ref was not minted under the delegation ${id} (\`mawsd install --delegation-id\` mints it so)`);
 
   if (enrollment?.state === 'org-listed' && state.provisioning === null) return { result: current(state) };
+  if (state.provisioning === null) await settleAttempt(ctx, code.hub);
   if (enrollment === null && state.provisioning === null) await redeemInto(ctx, code, input.name);
   return state.provisioning === null ? null : settle(ctx, 'admitted');
 }

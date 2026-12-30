@@ -83,6 +83,7 @@
     "e2e:rw-media": "scripts/e2e-build.sh plain && playwright test -c e2e/rw.config.ts e2e/rw.media.ts",
     "e2e:rw-results": "scripts/e2e-build.sh plain && playwright test -c e2e/rw.config.ts e2e/rw.results.ts",
     "e2e:rw-proof": "scripts/e2e-build.sh plain && scripts/rw-proof.sh",
+    "e2e:rw-fate": "scripts/e2e-build.sh plain && scripts/rw-fate.sh",
     "e2e:ssh-add": "scripts/e2e-build.sh harness && playwright test e2e/ssh-add.spec.ts",
     "e2e:machine-page": "scripts/e2e-build.sh plain && MAWS_MACHINE_PAGE_E2E=1 playwright test e2e/machine-page.spec.ts",
     "e2e:remote-latency": "scripts/e2e-build.sh plain && MAWS_REMOTE_LATENCY_PERF=1 playwright test e2e/remote-latency.spec.ts",

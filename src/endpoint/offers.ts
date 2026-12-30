@@ -500,6 +500,10 @@ export const OFFERS: Offers = {
     'library.spaces': { kind: 'call', executor: 'machine', target: 'machine', grade: 'list' },
     // O5's tools on a session (`view`); their changes ride the session's `checkout` feed (plane-feeds.ts).
     'session.capabilities': laneBMachine('call'),
+    // RW10 G7: what became of the messages the session sent, its owner's alone (`manage`, which no share gives). A read, so
+    // it comes as a call and a machine that takes nothing from others answers it: admitted at `view`, and answered only to
+    // who owns the session, as the `checkout` feed tells its changes to them alone (calls.ts, plane-feeds.ts).
+    'session.fates': { ...laneBMachine('call'), grade: 'view' },
     // P5 O7 M5b: the read open's rows, both on the `artifact` rule: an artifact page's request (`view`, the artifact from
     // the open's URL), and its document channel, `view` by effect, an `edit` open taking `manage` (by-effect.ts).
     'artifacts.fetch': { kind: 'stream', stream: 'http', executor: 'endpoint', target: 'artifact', grade: 'view', accepts: isHttpOpen },
