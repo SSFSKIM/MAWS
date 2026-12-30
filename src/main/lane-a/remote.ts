@@ -824,13 +824,16 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
     const { rpc } = args;
     const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
-    if (outcome.state === 'done') {
-      // UC-1: an old acceptance must not displace a successor's while its settlement follows on the plane.
-      const current = primary(live.s)?.fold;
-      if (current?.launch() === live.launch && current.raised(request)?.appearance === raised.appearance) live.s.accepted.set(request, { launch: live.launch, appearance: raised.appearance });
-      changed(live.s);
-    }
+    if (outcome.state === 'done') taken(live.s, request, { launch: live.launch, appearance: raised.appearance });
     return outcomeOf(outcome, live.s.link.name, rpc, fold.settledOf(request));
+  }
+
+  /** The machine took an answer to that raise of the request: said to every window, where the session's view still has it. */
+  function taken(s: Session, request: string, at: { launch: string; appearance?: string }): void {
+    // UC-1: an old acceptance must not displace a successor's while its settlement follows on the plane.
+    const current = primary(s)?.fold;
+    if (current?.launch() === at.launch && current.raised(request)?.appearance === at.appearance) s.accepted.set(request, at);
+    if (s.watches.size > 0) changed(s);
   }
 
   /**
@@ -862,6 +865,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (over !== null) return over;
     const s = sessionOf(link, id, true)!;
     const outcome = await act({ s, launch: asked.launch }, args.rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented.appearance ?? null });
+    if (outcome.state === 'done') taken(s, request, { launch: asked.launch, appearance: asked.appearance }); // it may have been opened since
     return outcomeOf(outcome, link.name, args.rpc, null);
   }
 

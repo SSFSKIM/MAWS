@@ -332,10 +332,11 @@ describe('an answer to a session no window watches', () => {
     const view = { event, asked: await askedOf(now, 'L1') };
     const said = { value: view as unknown };
     const request = vi.fn(() => (said.value === null ? null : Promise.resolve({ ok: true, value: said.value })));
-    const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: () => {}, request: request as never });
+    const told: LaneAState[] = [];
+    const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'laneA.changed' && told.push((payload as { state: LaneAState }).state)), request: request as never });
     const ctx = { client: { id: 'w', onGone: () => () => {} } } as never;
     const answer = async (given: unknown, presented: unknown) => ((await lane.dispatch(link, 'laneA.answer', { appSessionId: S, request: 'rq-1', answer: given, presented }, ctx)) as { value: unknown }).value;
-    return { link, lane, ctx, view, said, request, answer, shown: await presentedOf(event, view.asked) };
+    return { link, lane, ctx, view, said, request, answer, raised: now, told, shown: await presentedOf(event, view.asked) };
   }
   const ALLOW = { kind: 'permission', decision: 'allow', scope: 'once' };
   const CHANGED = { outcome: 'refused', code: 'request-changed', message: 'Not answered: the request changed on mini. Review the current request.' };
@@ -385,6 +386,27 @@ describe('an answer to a session no window watches', () => {
     expect(await answer(DISMISS, shown)).toEqual({ outcome: 'delivered' });
     expect(link.acts.map(({ request: { action, args } }) => ({ action, args }))).toMatchObject([{ action: 'sminos.dismiss', args: { session: S, appearance: 'raise-1' } }]);
     lane.stop();
+  });
+
+  it('is said as taken where the session was opened meanwhile, of the raise it was for alone', async () => {
+    const at = (seq: number) => ({ epoch: 'e', seq });
+    for (const [appearance, accepted] of [['raise-1', ['rq-1']], ['raise-2', []]] as const) {
+      const { link, lane, ctx, answer, shown, told, raised: asks } = await lab();
+      let settle = () => {};
+      link.onAct = (act) => void (settle = () => act.settle({ state: 'done', result: {} }));
+      const answering = answer(ALLOW, shown);
+      await vi.waitFor(() => expect(link.acts).toHaveLength(1));
+      await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+      const [{ sink }] = link.open();
+      sink.subbed('snapshot', at(1));
+      sink.snapshot(at(1), snapshot);
+      sink.event(at(2), { project: 'p', machine: 'mini', session: S, kind: 'raised', sub: null, n: null, body: { ...asks, appearance } });
+      settle();
+      expect(await answering).toEqual({ outcome: 'delivered' });
+      const state = told.at(-1)!;
+      expect([state.pending.map(({ request }) => request), state.accepted]).toEqual([['rq-1'], accepted]);
+      lane.stop();
+    }
   });
 
   it('is judged there while the session is only being opened, and by its own view once that has come', async () => {

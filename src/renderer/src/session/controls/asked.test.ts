@@ -17,6 +17,7 @@ import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { answerSession, sessionControls } from './controls-for';
+import { answered } from './lane-a';
 
 const S = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
 const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
@@ -73,6 +74,22 @@ describe('a request of a session no window has open', () => {
     expect(terminalOnlyNow(later.item)).toBe(false);
     expect(await later.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'not_pending' } });
     expect(terminalOnlyNow(later.item), 'as its machine then says').toBe(true);
+  });
+
+  it('the terminal’s alone is said of the raise it was said of, and of no later one under its id', async () => {
+    const LATE: LaneAAnswerOutput = { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'closed' };
+    const first = await card(raised(), 'L1', LATE);
+    await first.answer(ALLOW);
+    const says = (c: typeof first) => [c.controls().answerCapability(c.item, ALLOW).available, terminalOnlyNow(c.item)];
+    expect(says(first)).toEqual([false, true]);
+    for (const [of, launch] of [[raised({ appearance: 'raise-2' }), 'L1'], [raised(), 'L2']] as const) {
+      useAttention.setState({ requests: new Map() }); // listed anew, its view is read again
+      expect(says(await card(of, launch))).toEqual([true, false]);
+    }
+    // the answer comes once the session is open, and asks anew under that id
+    applyLaneAState(S, laneAState(S, { launch: 'L1', pending: [raised({ appearance: 'raise-2' })], link: LINK, acts: [] }));
+    answered(S, 'rq-1', LATE, { of: first.asked });
+    expect(says(first)).toEqual([true, false]);
   });
 
   it('is not answered as another one, nor offered while its machine can’t be reached', async () => {
