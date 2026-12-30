@@ -37,7 +37,7 @@ export function useSourcePages(source: TranscriptSource, storeKey: string, list:
     drawn.current = rows;
   }, [rows]);
   const indexOf = useCallback((id: string) => drawn.current.findIndex((row) => row.id === id), []);
-  useKeepPlaceThroughOlderRows(list, rows, state.loadingOlder, indexOf);
+  useKeepPlaceThroughOlderRows(list, rows, state.loadingOlder, indexOf, state.grewAtStart === true);
   useOlderPages(controller, list, viewOf(state), atRest);
   return { state, retry: controller.loadOlder, pager: pages === NO_PAGES ? null : controller };
 }

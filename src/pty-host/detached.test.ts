@@ -123,4 +123,14 @@ describe('the pty host in socket mode', () => {
     expect(opened).toMatchObject({ status: 'started' });
     expect((await connect()).welcome).toMatchObject({ liveSessions: 1, rows: 1 });
   });
+
+  it('counts one still entering its folder, which no list has', async () => {
+    await start();
+    const path = realpathSync.native(root);
+    const opening = started.spawnIn({ chat: 'chat-before', label: 't1', cols: 80, rows: 24, folder: { path, anchor: anchorOf(lstatSync(path, { bigint: true })) } });
+    while (started.starting() === 0) await new Promise((resolve) => setImmediate(resolve)); // every turn of the loop, so before anything the shell writes is read
+    expect(started.all().ptys).toEqual([]);
+    expect((await connect()).welcome).toMatchObject({ liveSessions: 1 });
+    await opening;
+  });
 });

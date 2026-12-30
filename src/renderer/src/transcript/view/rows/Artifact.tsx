@@ -20,7 +20,7 @@ import { useSessionArtifactListed, useSessionUndoUnavailable, useUndoAct } from 
 import { ArtifactVersionConsoleChip } from '../../../tools/artifacts/viewers/ConsoleChip';
 import { ARTIFACT, artifactHeading } from '../../model/copy';
 import type { Row } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useActions, useGiven, useRowSession } from '../context';
 import { ArtifactIcon } from './icons';
 
 type ArtifactRow = Extract<Row, { kind: 'artifact' }>;
@@ -48,7 +48,7 @@ export function ArtifactRowView({ row }: { row: ArtifactRow }) {
 }
 
 function VersionRowView({ row }: { row: ArtifactRow }) {
-  const actions = useActions();
+  const openArtifact = useGiven('openArtifact');
   const rowSession = useRowSession();
   const appSessionId = row.ownerAppSessionId ?? rowSession; // P2-E1: a side thread's version of its ancestor's artifact opens in the ancestor's panel
   const registered = row.error === null && row.deliverableId !== null && row.version !== null ? { id: row.deliverableId, version: row.version } : null;
@@ -60,10 +60,10 @@ function VersionRowView({ row }: { row: ArtifactRow }) {
     <section className="transcript-artifact" data-artifact={row.artifactId} data-artifact-state={state}>
       <div className="transcript-artifact-top">
         <ArtifactIcon />
-        <Heading opens={registered && (() => appSessionId && actions.openArtifact(appSessionId, registered.id, at!))} disabled={appSessionId === null}>
+        <Heading opens={registered && openArtifact && (() => appSessionId && openArtifact(appSessionId, registered.id, at!))} disabled={appSessionId === null}>
           {artifactHeading(row)}
         </Heading>
-        {registered && (
+        {registered && openArtifact && (
           <span className="transcript-artifact-actions">
             <ArtifactVersionConsoleChip artifactId={registered.id} at={at!} />
           </span>

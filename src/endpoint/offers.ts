@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { MACHINE_RESTART_ACT, MACHINE_STOPS_CALL, RestartArgsSchema, StopsInputSchema } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import type { GradeSpec } from '@shared/ipc/grades';
@@ -265,6 +266,8 @@ export const OFFERS: Offers = {
     'session.queue.promote': laneB('act'),
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
+    // Admitted like search; the endpoint judges view on the conversation before reading anything and again at send.
+    'history.window': { ...eachSession, executor: 'endpoint' },
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.recentContent': laneB('call'), // and, with the opening, for the newest
@@ -442,6 +445,10 @@ export const OFFERS: Offers = {
     // RW11 H1: what the machine says of its parts, cut for who asks as it goes (machine-says.ts). `daemon.status` isn't
     // offered: its process ids, resting hosts and load times tell that somebody works here.
     [MACHINE_CHECK_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => input === null || input === undefined },
+    // RW11 H5: a part started, handed over or asked to exit, and what that would stop. The question is a call, which takes no
+    // grade above `view`: the right to manage is asked in the step its answer goes in (machine-restart.ts).
+    [MACHINE_STOPS_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => StopsInputSchema.safeParse(input).success },
+    [MACHINE_RESTART_ACT]: { kind: 'act', executor: 'endpoint', target: 'machine', grade: 'machine-admin', accepts: (input) => RestartArgsSchema.safeParse(input).success },
     'machine.identity': { kind: 'call', executor: 'machine', target: 'machine' },
     // P5 O7 M6: the machine's attention items and conversation search, each answering for every session. `list` admits any
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.

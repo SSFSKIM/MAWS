@@ -98,7 +98,9 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
+import { sendHistoryWindow } from './history-window';
 import { randomUUID } from 'node:crypto';
+import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
@@ -127,7 +129,7 @@ import { OFFERS, type Offers } from './offers';
 import { READER_ROUTED } from './readers';
 import { placeListings, policies, unsupported, type HeldSession } from './record-policy';
 import type { MachineSetup } from './policy';
-import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
+import { isListed, listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
@@ -145,6 +147,7 @@ import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
 const GIVEN_BACK: Readonly<Record<string, string>> = { 'git.watch': 'git.unwatch' };
 
 export type CallsContext = {
+  stillAdmitted?(channel: RemoteChannel): boolean;
   standings?: StandingContext;
   waits?(): boolean;
   dispatch: EndpointServices['dispatch'];
@@ -177,10 +180,14 @@ export type CallsContext = {
   acquireWithinMs?: number;
   /** P5 O7 M8: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists). */
   engineHostLists(capability: string): boolean;
+  /** RW10 X9: the same of the one a request would wake (EndpointServices.engineHostOffers). */
+  engineHostOffers(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** RW11 H1: `machine.check` for who is on the channel; absent, `unavailable`. */
   machineCheck?(channel: RemoteChannel): Promise<Step>;
+  /** RW11 H5: `machine.stops` (machine-restart.ts), its right asked in the step the answer goes in. */
+  machineStops?(member: string, input: StopsInput): Promise<Step>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
   cursors: Pick<ChannelCursors, 'seal' | 'open'>;
   /** P5 O8 M6a: a member's own reading of a session changed (their `session.reader.update`), for their other devices. */
@@ -413,6 +420,7 @@ export class Calls {
     // `channel.history` call took before it, and every attempt out (channel-view.ts' `Epoch`)
     if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const epoch of this.#epochs) epoch.move();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
+      for (const heard of this.#heard) heard.set(message.payload.appSessionId, [...(heard.get(message.payload.appSessionId) ?? []), null]);
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       for (const moved of this.#moved) moved.set(message.payload.appSessionId, [...(moved.get(message.payload.appSessionId) ?? []), null]);
       return;
@@ -495,6 +503,12 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
+    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+      const heard = new Map<string, Placement[]>();
+      this.#heard.add(heard);
+      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      return;
+    }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
     const by = () => (decision.askedAt ?? this.ctx.now()) + (this.ctx.acquireWithinMs ?? ACQUIRE_WITHIN_MS);
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
@@ -525,6 +539,7 @@ export class Calls {
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
     else if (m.name === MACHINE_CHECK_CALL) run = this.ctx.machineCheck?.(channel) ?? Promise.resolve({ ok: false, code: 'unavailable' });
+    else if (m.name === MACHINE_STOPS_CALL) run = this.ctx.machineStops?.(channel.member, m.input as StopsInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === STATED_CALL) run = this.#stated(dispatch, channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
@@ -1194,11 +1209,8 @@ export class Calls {
     const out: Signed<Listing>[] = [];
     for (const { member: m, listingId, target } of this.ctx.members()) {
       if (listingId === null || !rankAtLeast(sessionRank(this.ctx.records.record(target), member, owners), 'list')) continue;
-      // U9: a lane B session's listing follows its record, as the one the hub keeps: none while archived, its title
       const says = m.lane === 'B' ? (this.ctx.recordSays?.(listingId) ?? null) : null;
-      if (says?.archived === true) continue;
-      // The plan of 2026-11-18, Decision Log 18: a lane A member whose state word withdraws its listing gets none here
-      if (listingWithdrawn(m)) continue;
+      if (!isListed(m, says)) continue;
       const record = await this.ctx.recordFor({
         session: listingId,
         project: m.project,

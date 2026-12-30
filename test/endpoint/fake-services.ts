@@ -58,6 +58,7 @@ export function fakeServices(options: { ref?: MachineRef; kind?: 'unit' | 'priva
     // P5 O7 M8: an engine host of this build behind the link (a suite stands in an older one by replacing it); RW5: but
     // for its light opening, which a suite of it lists: the rest are of the stream an event at a time
     engineHostLists: (capability) => capability !== ENGINE_OPENING_CAPABILITY && (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability),
+    engineHostOffers(capability) { return this.engineHostLists(capability); }, // RW10 X9: never parked, unless a suite says
     // P5 O8 M7b: the project channel's journal, which keeps what it is handed (a suite reads `recorded`)
     channel: { record: (entry) => void recorded.push(entry) },
     log: (line) => void lines.push(line),

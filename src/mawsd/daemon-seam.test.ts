@@ -6,6 +6,7 @@ import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef } from '@shared/ipc/client';
 import type { DaemonServices, EndpointModule } from './endpoint-seam';
+import { ATTACHMENT_CAPABILITY, ENGINE_PLACES_CAPABILITY } from '@shared/host/socket-protocol';
 
 // The bound on the endpoint's stop, 2.5 s in the product, shortened so its case does not wait it out
 vi.mock('./endpoint-seam', async (original) => ({ ...(await original<typeof import('./endpoint-seam')>()), ENDPOINT_STOP_MS: 300 }));
@@ -76,6 +77,17 @@ describe('the seam’s life', () => {
     await expect(endpoint.s.dispatch('machine', 'daemon.endpoint', { command: 'enroll', args: ['--hub', 'h'], secret: 's3cret' })).resolves.toMatchObject({ ok: true, value: { code: 0, out: 'enroll --hub h' } });
     expect(endpoint.cliCalls).toEqual([['enroll', ['--hub', 'h'], 's3cret']]);
     expect(scene.logs.join('\n')).not.toContain('s3cret');
+  });
+
+  it('offers what this build’s engine host lists while none runs, and only what the one that runs lists', async () => {
+    const { endpoint, daemon } = await started();
+    const says = () => [endpoint.s.engineHostLists(ENGINE_PLACES_CAPABILITY), endpoint.s.engineHostOffers(ENGINE_PLACES_CAPABILITY)];
+    expect(daemon.hosts.parked('engine-host')).toBe(true);
+    expect(says()).toEqual([false, true]);
+    expect(endpoint.s.engineHostOffers('engine.none-such')).toBe(false);
+    scene.engineSpawn = { capabilities: [ATTACHMENT_CAPABILITY] }; // an older one, met by the request that would have woken this build's
+    await endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
+    expect(says()).toEqual([false, false]);
   });
 
   it('its parts (RW11 H1): looked at without a host started, and told once the engine host’s ends for good', async () => {

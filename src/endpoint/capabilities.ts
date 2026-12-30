@@ -3,7 +3,10 @@
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
 // listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
 // `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
+import { PLACES_CAPABILITY } from '@shared/graph/history-place';
+
 export const ENDPOINT_CAPABILITIES = [
+  PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',
   // M4: a `call` may name its session (`session`), which the `checkout` target rule reads (git.*'s reads).
@@ -176,4 +179,9 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): this endpoint tells who may manage the
+  // machine what a restart or an update would stop (`machine.stops`), and takes the restart of a part (`machine.restart`);
+  // its `machine.check` says beside the statement that an older service still runs their terminals. A device asks none of
+  // it, and offers no restart, unless its `h2` listed this.
+  'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
 ] as const;

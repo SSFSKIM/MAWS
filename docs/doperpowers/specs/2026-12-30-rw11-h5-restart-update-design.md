@@ -41,11 +41,11 @@ From the code of the base, by reading; each is proved by a test or a hosted run 
 
 No press ever kills a part.
 
-**[binding — a successor that can't write may end chats that ran]** The handover needs room: the ledger opens, takes a write and a sync, and the disk has what taking the chats up again needs, with a margin. This is looked at when the press comes and again in the step before the handover. Where it fails the press is refused, or the handover doesn't happen, and the part serves on: "MAWS can't write on M now. Its disk may be full." Only where the free space itself was found too small does it say that it is.
+**[binding — a successor that can't write may end chats that ran]** The handover needs room: the ledger opens, takes a write and a sync, and the disk has what taking the chats up again needs, with a margin. This is looked at when the press comes and again in the step before the handover. A chats' part that stopped is started only where there is room too, since that one takes up the same chats. Where it fails the press is refused, or the handover doesn't happen, and the part serves on: "MAWS can't write on M now. Its disk may be full." Only where the free space itself was found too small does it say that it is.
 
 ## What stops, asked of the host
 
-**[binding — rights and leaks]** `machine.stops {of}`, a call of the endpoint beside `machine.check`, `of` being `restart-chats`, `restart-terminals` or `update`. Capability `rl2.machine-restart`.
+**[binding — rights and leaks]** `machine.stops {of}`, a call of the endpoint beside `machine.check`, `of` being `chats`, `terminals` or `update`. Capability `rl2.machine-restart`.
 
 - It is answered only to a reader who may manage the machine at that moment; anyone else is refused with the reason every other act gives and learns nothing.
 - It starts and wakes nothing. It reads what `mawsd` and its endpoint hold already and, where the terminal service runs, that service's list.
