@@ -65,7 +65,7 @@ import { denialDisposition, stoppedMember } from './classify';
 import { marksOfText } from './owner-marks'; // P2-C (2026-10-09)
 import { relayedOf } from '@shared/owner/relayed';
 import { messageOfCall } from '@shared/owner/to-human-items'; // P4-R7; P5 O8 M7b: the one extraction, the channel's too
-import { isHistoryGap } from './gap'; // P5 O7 M2
+import { gapReaders, isHistoryGap } from './gap'; // P5 O7 M2
 // E4c end
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -2300,7 +2300,8 @@ const advisedCall = (event: Event<'notice.posted'>): ToolUseId | null => (event.
 
 // P5 O7 M2: the gap bar, where the transcript's source put its event (model/gap.ts).
 function gapRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'gap'> {
-  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text };
+  const open = gapReaders.get(event);
+  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text, ...(open && { open }) };
 }
 
 // The engine host's notices about the session's Claude Code: newer than tested (W13), too old for the built-in mod

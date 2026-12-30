@@ -82,6 +82,7 @@
     "src/renderer/src/transcript/dev/journal.ts",
     // RW5: src/shared/host/light-launch.test.ts reads an opening's content the way the renderer does
     "src/renderer/src/transcript/source/launch.ts",
+    "src/renderer/src/transcript/source/result.ts",
     "src/renderer/src/transcript/source/older.ts",
     "src/renderer/src/transcript/source/types.ts",
     // C8a end

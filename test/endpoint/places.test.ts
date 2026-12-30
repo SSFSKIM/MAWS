@@ -50,6 +50,29 @@ async function start() {
   return { f, index, remote, calls, grant };
 }
 
+it('renews an expired window at the same occurrence and never joins bytes from its replacement', async () => {
+  const { f, remote, grant } = await start();
+  grant();
+  const command = 'history.result';
+  const read = async (version?: string) => {
+    const id = 'part' + ++n;
+    await remote.channel.send({ t: 'call', name: command, id, input: { of: { conversation: 'e' }, branch: 'expired', item: { is: 'event', event: 'original' }, length: 4, offset: version ? 4 : 0, ...(version && { version }) } });
+    return (await waitFor(remote, m => m.t === 'result' && m.id === id, command)).output;
+  };
+  let body = 'original';
+  f.host.reads.set(command, (input) => {
+    const { branch, item, version } = input as { branch?: string; item: { event: string }; version?: string };
+    if (branch) return { is: 'stale' };
+    if (item.event !== 'original') return { is: 'gone', why: 'absent' };
+    return { is: 'part', bytes: 8, offset: version ? 4 : 0, length: 4, content: version ? 'tail' : 'head', truncated: !version, version: body };
+  });
+  const first = await read() as { version: string };
+  expect(first).toMatchObject({ is: 'part', content: 'head' });
+  expect(await read(first.version)).toMatchObject({ is: 'part', content: 'tail', version: first.version });
+  body = 'different';
+  expect(await read(first.version)).toEqual({ is: 'changed' });
+});
+
 it('authorizes every result part on its exact conversation, through publication, without following a handoff', async () => {
   const { f, remote, index, grant } = await start();
   const command = 'history.result';

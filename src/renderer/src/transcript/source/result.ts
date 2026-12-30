@@ -32,8 +32,14 @@ export async function readResult(client: Pick<MawsBridge, 'invoke'>, machine: Ma
         if ((!ask.tail && page.offset !== ask.offset) || page.offset + page.length > page.bytes || page.truncated !== (page.offset + page.length < page.bytes) || (page.truncated && !page.length)) throw new ResultError('This result isn’t available.');
         return page;
       case 'gone': throw new ResultError('This result is no longer here.');
-      case 'changed':
-      case 'stale': throw new ResultError('This result changed. Open it again.');
+      case 'stale':
+        // Local asks go straight to the host. The remote endpoint renews under its original binding.
+        if (ask.branch && 'localMachine' in client && client.localMachine === machine) {
+          ask = { ...ask, branch: undefined };
+          break;
+        }
+        throw new ResultError('This result changed. Open it again.');
+      case 'changed': throw new ResultError('This result changed. Open it again.');
       default: throw new ResultError('This result isn’t available.');
     }
   }

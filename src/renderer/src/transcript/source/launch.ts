@@ -19,6 +19,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { machineOf, isAddress } from '@shared/machine/address';
 import { EventReading, ResultError } from './result';
+import { isPersonsPrompt } from '@shared/engine/persons-message';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import { CONTENT_STEP, isLight, isUndrawn, marked, unmarked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
@@ -423,7 +424,7 @@ function launchResult(client: Pick<MawsBridge, 'invoke'>, app: AppSessionId) {
   return async (event: LightEvent, current: () => boolean): Promise<SessionEvent | null> => {
     const item = event.kind === 'tool.result' || event.kind === 'tool.use'
       ? { is: 'call' as const, kind: event.kind, toolUseId: event.toolUseId }
-      : event.kind === 'user.message' && event.messageUuid ? { is: 'message' as const, message: event.messageUuid } : null;
+      : event.kind === 'user.message' && event.messageUuid && isPersonsPrompt(event) ? { is: 'message' as const, message: event.messageUuid } : null;
     if (!item) return null;
     const body = reading.get(event) ?? new EventReading();
     const ref = { of: { conversation: event.sessionId }, agent: event.agentId ?? undefined, item };

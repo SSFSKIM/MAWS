@@ -22,7 +22,8 @@ import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined me
 import type { TranscriptState } from '../model/reduce';
 import type { Spill, TurnId } from '../model/rows';
 import { RESULT_BYTES } from '@shared/ipc/schema/history';
-import { readResult, ResultError } from './result';
+import type { OmittedItem } from '@shared/ipc/schema/session';
+import { EventReading, readResult, ResultError } from './result';
 import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
@@ -577,11 +578,21 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     return placed;
   };
   const atOf = (event: SessionEvent) => Date.parse(event.at);
+  const reader = (item: OmittedItem, gap: SessionEvent) => {
+    const body = new EventReading();
+    return async () => {
+      const event = await body.read(client, machineOf(appSessionId), {
+        of: { conversation: item.conversation }, item: { is: 'event', event: item.event },
+      }, () => pager.holds(gap));
+      if (event.id !== item.event || event.kind !== item.kind || event.at !== item.at) throw new ResultError('This result changed. Open it again.');
+      pager.complete(gap, event);
+    };
+  };
   const pager = new HistoryPager(
     async (before, seek) => {
       tooLarge.delete('older');
       const page = valueOf(await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, before, ...(seek && { seek }) }));
-      return withOmittedBar(withHistoryGap(page, bareOf(appSessionId), tooLargeWords('older')), bareOf(appSessionId), omittedWords); // P5 O7 M2; M4: the omitted bar
+      return withOmittedBar(withHistoryGap(page, bareOf(appSessionId), tooLargeWords('older')), bareOf(appSessionId), omittedWords, reader); // P5 O7 M2; M4: the omitted bar
     },
     (page, last) => {
       const from = page[0] === undefined ? Infinity : atOf(page[0]);
@@ -606,7 +617,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
     const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
     if (subscription?.ended.signal.aborted) return { answer: { events: [] }, app: [] };
-    const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
+    const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords, reader); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
     const heard = performance.now();
     const early = await beside;
     if (early !== null && !early.result.ok && unreachable(early.result)) readAgainAtReturn(appSessionId, machine, askedAt);

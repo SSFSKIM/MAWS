@@ -79,6 +79,15 @@ export async function sendHistoryWindow(
       : await dispatch('engine-host', 'history.window', { ...ask, of: { conversation, exact: true } });
     if (!read.ok) return refuse();
     let answer = 'item' in ask ? ResultAnswerSchema.parse(read.value) : HistoryAnswerSchema.parse(read.value);
+    // The cursor of a reading expires on release or host restart. Resolve this exact occurrence on
+    // the current branch, never an index position. Its original reader, request and byte version still
+    // bind the continuation, and the host still requires membership in the active branch.
+    if ('item' in ask && ask.branch && answer.is === 'stale') {
+      if (moved || admit(ctx, channel, decision, ask.of, first)?.stamp !== admission.stamp) return refuse();
+      const renewed = await dispatch('engine-host', 'history.result', { ...ask, branch: undefined, version: raw });
+      if (!renewed.ok) return refuse();
+      answer = ResultAnswerSchema.parse(renewed.value);
+    }
     if ('item' in ask && answer.is === 'part') {
       if (raw !== undefined && raw !== answer.version) answer = { is: 'changed' };
       else answer.version = bound(answer.version);

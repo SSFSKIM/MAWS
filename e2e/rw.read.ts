@@ -32,7 +32,7 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
     let client: MawsLaunch | undefined;
     try {
       scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: {
-        env: { CLAUDE_CODE_TMPDIR: root },
+        env: { HOME: root, CLAUDE_CODE_TMPDIR: root },
         prepare: (paths) => {
           trust(cwd)(paths);
           const path = seedTranscript(paths.claudeConfigDir, cwd, engine, [image, result]);
@@ -54,8 +54,11 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
           if (!result.ok) throw new Error(`${command}: ${result.error?.message}`);
           return result.value as T;
         }
-        const { binding } = await ask<{ binding: string }>('folder.open', { path });
+        const opened = await ask<{ binding: string; status: string; reason?: string }>('folder.open', { path });
+        if (opened.status !== 'open') throw new Error('folder.open: ' + JSON.stringify(opened));
+        const { binding } = opened;
         const { ptyId } = await ask<{ ptyId: string }>('pty.spawnIn', { binding, chat: 'test-chat', label: 'typing', cols: 80, rows: 24 });
+        if (!ptyId) throw new Error('the typing terminal did not start');
         await ask('pty.attach', { ptyId });
         await wait(3000);
         await ask('pty.write', { ptyId, data: 'cat > /dev/null\n' });
@@ -93,7 +96,7 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
         const start = performance.now();
         const readBody = async (item: object, extra: object = {}) => {
           let offset = 0;
-          let version;
+          let version: string | undefined;
           let text = '';
           for (;;) {
             const page = await read<ResultAnswer>('history.result', { ...extra, item, offset, version, length: 512 * 1024 });
