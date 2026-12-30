@@ -60,7 +60,7 @@ export const WATCH_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['g
  * M5a: the session's `session.capabilitiesChanged` (the Browser tool's reader and the pane's tools hear it as locally).
  */
 // 2026-12-23: `fs.tasksChanged`, a terminal session's own task list (./remote-terminal.ts), sent on no other feed
-export const FEED_EVENTS: ReadonlySet<string> = new Set(['files.changed', 'scm.remote.output', 'git.changed', 'session.capabilitiesChanged', 'fs.tasksChanged']);
+export const FEED_EVENTS: ReadonlySet<string> = new Set(['files.changed', 'scm.remote.output', 'git.changed', 'session.capabilitiesChanged', 'session.fatesChanged' /* RW10 G7 */, 'fs.tasksChanged']);
 
 export interface RemoteCheckoutTiming {
   /** A feed ended `unavailable` is opened again after this, doubling to the cap, or at the next channel; `behind` at once. */
@@ -294,7 +294,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           if (!FEED_EVENTS.has(body.name)) return;
           const read = events.readEventPayload(body.name as EventName, body.payload);
           if (!read.ok) return deps.log(`lane B: ${link.name}/${app}: a ${body.name} on the checkout feed doesn't read; left out`);
-          if (body.name === 'session.capabilitiesChanged' && (read.value as { appSessionId: string }).appSessionId !== app) return; // its own session's only
+          if ((body.name === 'session.capabilitiesChanged' || body.name === 'session.fatesChanged') && (read.value as { appSessionId: string }).appSessionId !== app) return; // its own session's only
           deps.emit(link.machine, body.name as EventName, read.value as never);
         },
         paused: () => void (mine() && deps.stated?.(link.machine, app, null)),

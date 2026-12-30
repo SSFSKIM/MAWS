@@ -54,6 +54,10 @@
 // `conversation`, where it stands as its transcript shows it, for a reader with no stream of it (a session nothing runs).
 // One that has a stream takes the stream's, which comes in order with the rows; the two flows have no order between them.
 //
+// RW10 G7 (`rl2.fates`; docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md): to a device that lists it too, a
+// session's `checkout` feed says `session.fatesChanged` when what is known of the messages it sent moved, to the session's
+// owner alone; the device reads `session.fates`.
+//
 // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
 // `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
 // sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
@@ -74,7 +78,7 @@ import { dispatchAs, type EndpointServices } from './services';
 import { SheetFeeds } from './sheet-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
-import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type SheetBindingSource } from './targets';
+import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type Placement, type SheetBindingSource } from './targets';
 
 export type PlaneFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -110,6 +114,8 @@ export type PlaneFeedsContext = {
   bindings?: SheetBindingSource;
   records?: Pick<RecordSource, 'record'>;
   recheckRetryMs?: readonly number[];
+  /** RW10 G7: whether both sides listed `rl2.fates` on a channel; absent, nobody is told of a message's fate. */
+  fatesListed?(channel: RemoteChannel): boolean;
   /** RW6: whether both sides listed `rl2.stated` on a channel, and the standing of a feed's member on its session; absent, nothing is stated. */
   stated?: { waits?(): boolean; listed(channel: RemoteChannel): boolean; standing(sub: Subscription): Promise<Standing | null> };
 };
@@ -141,6 +147,8 @@ type Open = {
   telling: number;
   /** RW6: `session.stated`: what was read of it (`said`) and as last sent, and the reads of its two halves. */
   stated: { said: Partial<Pick<SessionStated, 'standing' | 'conversation'>>; last: string; standing: Turn; point: Turn; tries: number; retry?: NodeJS.Timeout };
+  /** RW10 G7: whether the machine follows what became of the session's messages for this feed (its member owns it), and whether a change is still to be told. */
+  fates: Turn & { on: boolean; owed: boolean };
 };
 
 /** RW6: a read of one thing, one at a time: whether one is under way, and whether it was asked for again meanwhile. */
@@ -200,15 +208,18 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'folder') return this.#folder.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
-    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 } };
+    const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 }, fates: { working: false, again: false, on: false, owed: false } };
     this.#open.set(sub, open);
     sub.subbed('snapshot', { epoch: this.#epoch, seq: 0 });
     void this.#readBounds(open, null);
     this.#state(open);
+    this.#followFates(open);
   }
 
   close(sub: Subscription): void {
+    const open = this.#open.get(sub);
     this.#open.delete(sub);
+    if (open?.fates.on === true) void this.#askFates(open, false);
     this.#attention.close(sub);
     this.#artifacts.close(sub);
     this.#inventory.close(sub);
@@ -244,12 +255,17 @@ export class PlaneFeeds implements Plane {
 
   /** RW6: something a standing rests on may have changed. */
   standingsMoved(): void {
-    for (const open of this.#open.values()) this.#readStanding(open);
+    for (const open of this.#open.values()) {
+      this.#readStanding(open);
+      this.#followFates(open);
+    }
   }
 
   regranted(sub: Subscription): void {
     const open = this.#open.get(sub);
-    if (open !== undefined) this.#state(open);
+    if (open === undefined) return;
+    this.#state(open);
+    this.#followFates(open);
   }
 
   /** RW6: reads the session's standing and conversation again, each by itself, and states what changed. */
@@ -287,6 +303,38 @@ export class PlaneFeeds implements Plane {
       stated.retry = setTimeout(() => this.#readPoint(open), wait);
       stated.retry.unref();
     });
+  }
+
+  /**
+   * RW10 G7: the machine follows what became of the session's messages for a feed whose member owns the session, and each
+   * change is told only while they do. One is told as the following begins, for what changed before it. One who stops being
+   * an owner hears nothing more, that they stopped included.
+   */
+  #followFates(open: Open, changed = false): void {
+    const { sub, fates } = open;
+    if (this.#ctx.fatesListed?.(sub.channel) !== true) return;
+    fates.owed ||= changed;
+    void this.#latest(open, fates, async () => {
+      const ranks = await this.#ctx.ranks(sub.channel.member);
+      if (!ranks.current()) return; // a head has moved: asked again as it is told
+      const owns = () => sub.target !== null && ranks.owns?.({ target: sub.target } as Placement) === true;
+      if (owns() !== fates.on) {
+        const on = !fates.on;
+        if (!(await this.#askFates(open, on))) return;
+        fates.on = fates.owed = on;
+        if (on && !this.#live(open)) return void this.#askFates(open, false); // closed meanwhile
+      }
+      if (!fates.on || !fates.owed) return;
+      fates.owed = false;
+      this.#send(open, 'session.fatesChanged', { appSessionId: sub.session.id }, owns, () => this.#followFates(open, true));
+    }).catch(this.#untold(open, 'what became of the messages'));
+  }
+
+  /** Asked as the channel's client, for whom the machine counts a session once: let go with the last of its feeds on it. */
+  async #askFates({ sub }: Open, on: boolean): Promise<boolean> {
+    if (!on) for (const other of this.#open.values()) if (other.sub !== sub && other.fates.on && other.sub.channel === sub.channel && other.sub.session.id === sub.session.id) return true;
+    const answer = await dispatchAs(this.#ctx.dispatch, sub.channel.client)('machine', 'session.fates.follow', { appSessionId: sub.session.id, on }).catch(() => null);
+    return answer?.ok === true;
   }
 
   /** `run` once more after the run under way, however often it was asked for meanwhile. */
@@ -357,6 +405,8 @@ export class PlaneFeeds implements Plane {
       }
     } else if (name === 'session.capabilitiesChanged') {
       for (const open of this.#open.values()) if (open.sub.session.id === payload.appSessionId) this.#send(open, name, payload);
+    } else if (name === 'session.fatesChanged') {
+      for (const open of this.#open.values()) if (open.sub.session.id === payload.appSessionId && open.fates.on) this.#followFates(open, true);
     } else if (name === 'git.changed' && typeof payload.repoRoot === 'string') {
       const repoRoot = payload.repoRoot;
       for (const open of this.#open.values()) {
@@ -381,6 +431,7 @@ export class PlaneFeeds implements Plane {
         this.#tell(open, { ...payload, record }, owners);
         void this.#readBounds(open, record);
         this.#state(open);
+        this.#followFates(open);
       }
     }
   }

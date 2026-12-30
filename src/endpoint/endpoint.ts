@@ -97,6 +97,7 @@ import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LEDGER_NAMES, LedgerNames } from './ledger-names';
+import { FATES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
@@ -361,6 +362,10 @@ export class Endpoint implements EndpointModule {
   /** RW6: both sides listed `rl2.stated` on this channel. */
   statedListed(channel: RemoteChannel): boolean {
     return !this.#withheld.has('rl2.stated') && channel.capabilities.includes('rl2.stated');
+  }
+  /** RW10 G7: both sides listed `rl2.fates` on this channel. */
+  fatesListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has(FATES_CAPABILITY) && channel.capabilities.includes(FATES_CAPABILITY);
   }
   /** RW6: the machine's ledgers by name, as its devices are told them. */
   readonly ledgerNames: LedgerNames;
@@ -1118,6 +1123,7 @@ export class Endpoint implements EndpointModule {
       bindings: sheetBindings,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
+      fatesListed: (channel) => this.fatesListed(channel),
       stated: {
         waits,
         listed: (channel) => this.statedListed(channel),
