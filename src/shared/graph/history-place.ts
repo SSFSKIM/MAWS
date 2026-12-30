@@ -28,6 +28,7 @@ export const HISTORY_WINDOW_MAX_ASK = 1024 * 1024;
 
 /** What a window is asked around, or on from which edge. */
 export const HistoryFromSchema = z.union([
+  z.strictObject({ end: z.literal(true) }),
   z.strictObject({ around: PlaceSchema.pick({ message: true, block: true, words: true }) }),
   z.strictObject({ before: HistoryEdgeSchema, branch: z.string().min(1) }),
   z.strictObject({ after: HistoryEdgeSchema, branch: z.string().min(1) }),
@@ -70,12 +71,10 @@ export const HistoryStretchSchema = z.strictObject({
 });
 export type HistoryStretch = z.infer<typeof HistoryStretchSchema>;
 
-/** Why a place comes to nothing where it was asked for (P2's table). `elsewhere` names the machine to one who sees the session there. */
+/** Why a place comes to nothing where it was asked for (P2's table). The tab and listings decide moved-on and elsewhere. */
 export const PlaceGoneSchema = z.strictObject({
   is: z.literal('gone'),
-  why: z.enum(['rewound', 'replaced', 'moved-on', 'elsewhere', 'absent', 'not-here', 'cleaned']),
-  machine: z.string().min(1).optional(),
-  earlier: SessionIdSchema.optional(), // `moved-on`: the conversation it is in, where the asker may read that
+  why: z.enum(['rewound', 'replaced', 'absent', 'not-here', 'cleaned']),
 });
 export type PlaceGone = z.infer<typeof PlaceGoneSchema>;
 

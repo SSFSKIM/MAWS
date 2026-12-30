@@ -282,6 +282,8 @@ export const ENGINE_WAITED_SENDS_CAPABILITY = 'engine.waitedSends';
 // RW9 F6: on the engine host's welcome, that it starts an engine behind the spec's `enter`. With an older one the spine
 // compares the folder itself, before the launch and once the engine is ready.
 export const ENGINE_ENTER_CAPABILITY = 'engine.enter';
+// RW10 X9: this engine host reads a window of a conversation from the transcript.
+export const ENGINE_PLACES_CAPABILITY = 'engine.places';
 // The project registry's M12 (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §K, §L): on an app's hello
 // to machine.sock, that the app answers `projects.act.request` (a terminal's `maws project …` aimed at another machine,
 // shown in its page and sent over that machine's link). `mawsd` posts the request only to the attached app's connection

@@ -487,6 +487,7 @@ export class Calls {
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
     let run: Promise<Result | Step>;
     if (decision.missing === true) run = Promise.resolve({ ok: false, code: 'internal', message: failureMessage(`cannot change to '${(m.input as { directory: string }).directory}': No such file or directory`) }); // git's own words there, git not run
+    else if (m.name === 'history.window') run = Promise.resolve({ ok: true, output: { is: 'unavailable' } });
     else if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
     else if (row?.target === 'sheet') run = this.#sheet(dispatch, channel, m);
     else if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);

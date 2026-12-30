@@ -486,6 +486,7 @@
   "git.worktree.list",
   "git.worktree.remove",
   "git.worktree.status",
+  "history.window",
   "host.op",
   "machine.folders.list",
   "machine.setupTrust",
