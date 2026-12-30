@@ -135,7 +135,7 @@ import { judgedOnce } from './judged-once';
 import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
-import { holdsSession, whose, whoseItem, type Whose } from './whose-session';
+import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
 
 /**
  * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
@@ -902,8 +902,9 @@ export class Calls {
     let ranks: SessionRanks;
     const asked = m.input === null ? undefined : m.input;
     let input: unknown = asked;
-    // RW10 X8: a terminal session's hits go to a device that asked for them
-    const told = (found: Whose | null): found is Whose => found !== null && (found.lane === 'B' || (isObject(asked) && asked.terminal === true));
+    // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
+    // didn't is answered as before it could, by its record's placements
+    const terminals = isObject(asked) && asked.terminal === true;
     let listed = new Map<string, Placement>();
     try {
       ranks = await this.ctx.ranks(member);
@@ -913,7 +914,7 @@ export class Calls {
         if (read === null) return done({ ok: false, code: 'unavailable' });
         listed = new Map([...read].map(([id, { placement }]) => [id, placement]));
         // RW10 X8: a record is searched for whom its text may be, its own session's or the one before it's; the cut decides
-        const viewed = [...read].filter(([, { placement, texts }]) => texts.some((session) => told(whose(ranks, [placement], { session }, grade)))).map(([id]) => id);
+        const viewed = [...read].filter(([, { placement, texts }]) => (terminals ? texts.some((session) => whose(ranks, [placement], { session }, grade) !== null) : ranks.holds(placement, grade))).map(([id]) => id);
         if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
       }
     } catch (error) {
@@ -944,19 +945,18 @@ export class Calls {
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
-      // RW10 X8: each hit judged on the session its words are of and named by its listing, a session once; what names that
-      // session at the machine stays there
+      // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
       const hits = (found: unknown[]): unknown[] => {
         const named = new Map<string, unknown>();
         for (const hit of found) {
           const id = sessionOf(hit);
           if (id === null || !isObject(hit)) continue;
-          const session = whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade);
-          if (told(session) && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
+          const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
+          if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
         }
         return [...named.values()];
       };
-      const keptItem = (item: unknown) => sessionOf(item) !== null && whoseItem(ranks, seen(sessionOf(item)!), item, undefined, { listed: admits === VIEWED, asked: false }) !== null;
+      const keptItem = (item: unknown) => sessionOf(item) !== null && goesUnasked(ranks, seen(sessionOf(item)!), item, admits === VIEWED);
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
       // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS

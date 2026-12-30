@@ -17,7 +17,7 @@ import type { RecordSource, SessionTarget } from './sources';
 import type { Placement } from './targets';
 
 type RunByMaws = Extract<SessionTarget, { lane: 'B' }>;
-type Ranks = Pick<SessionRanks, 'holds' | 'terminal'>;
+type Ranks = Pick<SessionRanks, 'holds' | 'terminal' | 'recorded'>;
 
 /** Whether sminos holds a terminal's record of an engine session. */
 export const isTerminal = (records: Pick<RecordSource, 'record'>, engineSession: string): boolean => records.record({ lane: 'A', session: engineSession }) !== null;
@@ -64,8 +64,9 @@ export function whose(ranks: Ranks, seen: readonly Placement[], came: Came, grad
   }
   if (named === null || (came.by !== undefined && came.by !== 'maws')) return null;
   if (!seen.every((placement) => ranks.holds(placement, grade))) return null;
-  // of an engine session the record has moved on from, or hasn't got to: held on that one too
-  if (named.target.session !== from && !ranks.holds({ ...named, target: { ...named.target, session: from } }, grade)) return null;
+  // of an engine session the record has moved on from, or hasn't got to: where sminos has a record of it, held on that one
+  // too. Where it has none (it dropped it) nobody can say here whose it was, and it goes to whom it goes without asking.
+  if (named.target.session !== from && ranks.recorded?.(from) === true && !ranks.holds({ ...named, target: { ...named.target, session: from } }, grade)) return null;
   return { lane: 'B', address: named.target.appSessionId };
 }
 
@@ -80,12 +81,13 @@ export function cameOf(item: unknown, launch: string | undefined): Came {
   return OF_THE_CONVERSATION.has(kind) ? { session } : { session, by: 'maws' };
 }
 
+/** Whose an attention item is, where the member views that; a sheet's item is judged by the sheet's own check instead. */
+export const whoseItem = (ranks: Ranks, seen: readonly Placement[], item: unknown, launch: string | undefined): Whose | null => whose(ranks, seen, cameOf(item, launch), 'view');
+
 /**
- * Whose an attention item is, where the member views that and the device is told of its kind; a sheet's item is judged by
- * the sheet's own check instead. `asked`: it asked for terminal sessions' items. One that didn't is told of theirs
- * a blocking task's mark alone, and that where it lists `rl2.sheet` (`listed`), as before it could ask.
+ * Whether an attention item goes to a device that doesn't ask for terminal sessions, which is told what it was before one
+ * could ask: what hangs on a record whose every placement seen is a session MAWS runs that the member views, whatever
+ * engine session it came from; and where it lists `rl2.sheet` (`listed`), a blocking task's mark on a terminal session.
  */
-export function whoseItem(ranks: Ranks, seen: readonly Placement[], item: unknown, launch: string | undefined, device: { listed: boolean; asked: boolean }): Whose | null {
-  const found = whose(ranks, seen, cameOf(item, launch), 'view');
-  return found?.lane !== 'A' || device.asked || (device.listed && isMark(item)) ? found : null;
-}
+export const goesUnasked = (ranks: Ranks, seen: readonly Placement[], item: unknown, listed: boolean): boolean =>
+  seen.length > 0 && seen.every((placement) => (listed && isMark(item) ? holdsSession(ranks, placement, 'view') : ranks.holds(placement, 'view')));

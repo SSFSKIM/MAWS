@@ -194,6 +194,8 @@ export type SessionRanks = {
    * object without it knows of none.
    */
   terminal?(engineSession: string): { launch: string | null } | null;
+  /** RW10 X8: whether sminos holds a record of an engine session now, of either lane; not an answer to whether it ever had one. */
+  recorded?(engineSession: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -500,6 +502,7 @@ export class Authorizer {
           const record = current() ? peekRecord(records, { lane: 'A', session }) : null;
           return record === null ? null : { launch: record.launch ?? null };
         },
+        recorded: (session) => current() && (peekRecord(records, { lane: 'A', session }) ?? peekRecord(records, { lane: 'B', session, appSessionId: '' })) !== null,
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
       };

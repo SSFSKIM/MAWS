@@ -278,19 +278,43 @@ describe('a session that moves to the background with a request open', () => {
     }
   });
 
-  it('of a session MAWS runs, what is of the engine session it had asks for the right on that one too', async () => {
+  /** A session MAWS runs that was cleared: what waits, and what was said, is of the engine session it had. */
+  async function cleared() {
     const m = await machine();
-    m.run({ access: 'org-view' });
     const before = base(`${APP}:error:t0`, APP, 'eng-before', 'error');
-    m.set(APP, [before], null, false);
+    const [prompt, group] = [base('att-7', APP, 'eng-before', 'question'), [] as Item[]];
+    group.push(before, prompt);
+    m.set(APP, group, null, false);
     m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: APP, snippet: 'said before', sessionId: 'eng-before' }], indexing: false, incomplete: false }));
+    return { m, group, hits: [{ appSessionId: APP, snippet: 'said before' }] };
+  }
+
+  it('of a session MAWS runs, nothing is lost to its owner once sminos has dropped the engine session it had, asking or not', async () => {
+    for (const terminal of [undefined, true] as const) {
+      const { m, group, hits } = await cleared();
+      m.run(NOBODY);
+      const a = await openRemote(m.f, org.a1, org.A);
+      const { body } = await feed(a, { terminal });
+      expect(terminal ? body.items : body).toEqual(group);
+      expect(await search(a, { query: 'said', ...(terminal && { terminal }) })).toEqual(hits);
+      const b = await openRemote(m.f, org.b1, org.B);
+      expect((await feed(b, { terminal })).body).toEqual(terminal ? { items: [], silent: [], terminal: true, launches: {}, groups: {} } : []);
+    }
+  });
+
+  it('and while sminos has a record of that one, a device that asks is sent what its member may view of it', async () => {
+    const { m, group, hits } = await cleared();
+    m.run({ access: 'org-view' });
+    m.run(NOBODY, 'eng-before');
     const b = await openRemote(m.f, org.b1, org.B);
-    expect((await feed(b, {})).body).toEqual([]);
-    expect(await search(b, { query: 'said' })).toEqual([]);
+    expect((await feed(b)).body.items).toEqual([]);
+    expect(await search(b, { query: 'said', terminal: true })).toEqual([]);
+    const older = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(older, {})).body, 'one that doesn’t ask, as before').toEqual(group);
     m.run({ access: 'org-view' }, 'eng-before');
-    await until(() => evs(b, 'att').length === 1, 'the item, once it can be shown to be theirs');
-    expect(bodies(b)).toEqual([{ appSessionId: APP, items: [before] }]);
-    expect(await search(b, { query: 'said' })).toEqual([{ appSessionId: APP, snippet: 'said before' }]);
+    await until(() => evs(b, 'att').length === 1, 'the items, once they are theirs');
+    expect(bodies(b)).toEqual([{ appSessionId: APP, items: group, silent: [], launches: {} }]);
+    expect(await search(b, { query: 'said', terminal: true })).toEqual(hits);
   });
 });
 
@@ -298,6 +322,7 @@ describe('a record that moves while it is read', () => {
   const at = (session: string): Placement => ({ target: { lane: 'B', session, appSessionId: APP } });
   const holding = (...sessions: string[]) => ({
     terminal: (session: string) => (session === E ? { launch: 'L1' } : null),
+    recorded: () => true,
     holds: (placement: unknown) => sessions.includes((placement as { target: { session: string } }).target.session),
   });
 

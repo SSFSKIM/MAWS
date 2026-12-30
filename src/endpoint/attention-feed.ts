@@ -58,7 +58,7 @@
 // (a sheet item held back goes on its retry). A queued output holding a mark is taken back once the member no longer
 // owns the machine, and a placement read only a mark needed, failing after that, ends nothing.
 //
-// RW10 X8 (docs/protocol/whose-session.md): every item that is not of a sheet is judged on the session it came from
+// RW10 X8 (docs/protocol/whose-session.md): for a device that asks, every item that is not of a sheet is judged on the session it came from
 // (whose-session.ts' `whoseItem`), not on the one its group's record names now. A device that asks with `terminal: true`
 // is told what waits in terminal sessions too: its bodies are `{items, silent, terminal: true, launches, groups}`
 // and `{appSessionId, items, silent, launches}`. Each item then names its session by the id it is listed under, a sheet's and
@@ -76,7 +76,7 @@ import { prepareSheetStanding, unavailableWhy, type SheetStanding, type SheetVer
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
-import { whoseItem } from './whose-session';
+import { goesUnasked, whoseItem } from './whose-session';
 
 export type AttentionFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -478,8 +478,10 @@ export class AttentionFeeds {
    */
   #sees(feed: Feed, id: string, item: unknown): unknown {
     const [ranks, seen] = [feed.ranks, feed.placed.get(id)];
-    const found = ranks === null || seen === undefined ? null : whoseItem(ranks, seen, item, launchOf(item), feed);
-    return found === null ? null : feed.asked ? named(item, found.address) : item;
+    if (ranks === null || seen === undefined) return null;
+    if (!feed.asked) return goesUnasked(ranks, seen, item, feed.listed) ? item : null;
+    const found = whoseItem(ranks, seen, item, launchOf(item));
+    return found === null ? null : named(item, found.address);
   }
 
   /**

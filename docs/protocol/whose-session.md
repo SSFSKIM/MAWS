@@ -21,10 +21,19 @@ A record can already name the next engine session while what hangs on it is stil
 | What is sent | It is of | So it goes to who holds the grade on |
 |---|---|---|
 | a request of a terminal (permission, question, plan) | its engine session **and the launch that raised it** | the terminal session, while sminos names that same launch |
-| a request of a process MAWS runs | its engine session, run by MAWS | the app session, and that engine session where the record names another |
+| a request of a process MAWS runs | its engine session, run by MAWS | the app session, and that engine session where the record names another and sminos has a record of it |
 | words of a conversation: a snippet, a title it gave, a turn's failure, a message to read | its engine session, whoever runs it now | the session of that id: the terminal's if one has it, else as the line above |
 
-What can't be shown to be the reader's right now is left out: the process is gone, sminos has dropped the record, the launch is another one. It is left out **without a word**: the answer is the same as if there were nothing, and a member who may only list the session gets no frame, no count and no reason.
+What can't be shown to be the reader's right now is left out: the process is gone, a terminal's record was dropped, the launch is another one. It is left out **without a word**: the answer is the same as if there were nothing, and a member who may only list the session gets no frame, no count and no reason.
+
+### When sminos has dropped the earlier one
+
+The endpoint knows sminos's live list, and a session that has left it isn't one that nobody owned: sminos's own file may still name somebody. Until sminos can say that for one engine session (the read G4 of RW10 brings), this holds:
+
+- What a device is sent without asking for terminal sessions is what it was before X8, by `P`'s own standing.
+- A device that asks is sent that as well, less what is known to be of a session its member may not view. What is only sent because it asked, a terminal session's, is left out.
+
+With that read the whole rule applies to both: a record that names somebody else always wins, also over the machine's owner; where it names nobody but the machine, or there is none, the machine must be the reader's alone (`theirsAlone`, which comes to `whose-session.ts` with it). That is no right of its own: it only says whose something is that names nobody. "Can't tell" is no.
 
 `list` shows that a session is there. Everything in this document asks for `view` or more.
 
@@ -38,13 +47,13 @@ What can't be shown to be the reader's right now is left out: the process is gon
 
 *The session goes to the background with the request open.* The record `P` names `E2` now. The request is still `E1`'s: Bob keeps it for as long as sminos holds `E1`, and who may view only `E2` never gets it. What `E2` asks comes under `E2`.
 
-*Bob searches for a word that was said before that.* The hit is found under `P`, whose text is still `E1`'s. He gets it under `E1`. Once sminos has dropped `E1`, nobody gets it from here until `E2` has a text of its own.
+*Bob searches for a word that was said before that.* The hit is found under `P`, whose text is still `E1`'s. He gets it under `E1`. Once sminos has dropped `E1`, nobody is sent it until `E2` has a text of its own.
 
-*A session MAWS runs was cleared: `P` named `E1` and names `E2`.* A failure from before is sent to whom may view `P` and `E1`.
+*A session MAWS runs was cleared: `P` named `E1` and names `E2`.* A failure from before is sent to whom may view `P`, and `E1` as well while sminos has a record of that. Once it is dropped, whoever may view `P` is sent it, as before X8: the owner of the only session there loses nothing by a `/clear`.
 
 ## From a device
 
-Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn't ask is answered as before: nothing of terminal sessions.
+Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn't ask is answered as before X8, by the record's own standing and with nothing of terminal sessions.
 
 ```jsonc
 // what waits, on every session you may view
