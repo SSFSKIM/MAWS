@@ -1,5 +1,5 @@
 // The link's acts (P5 O7 M1, "Acts"): the opId lifecycle against a channel the test plays, with fake timers.
-import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage } from 'org-protocol';
+import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage, type SendAs } from 'org-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
@@ -16,6 +16,7 @@ type ManySigner = SignedIn['stepUp']['signActions'];
 
 async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}) {
   const sent: DeviceMessage[] = [];
+  const flows: (SendAs | undefined)[] = [];
   // The current channel, and the capabilities its peer listed in `h2`.
   const channel = { current: true, peer: ['rl2.executor.machine'] as string[], waiting: '' };
   const key = await generateSigningKey();
@@ -50,7 +51,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
   const table = new ActTable({
     machine: REF,
     signedIn: () => signedInNow,
-    send: (message) => (channel.current ? (sent.push(message), true) : false),
+    send: (message, as) => (channel.current ? (sent.push(message), flows.push(as), true) : false),
     waits: (flow) => channel.waiting === flow,
     current: () => channel.current,
     peerCapabilities: () => (channel.current ? channel.peer : null),
@@ -70,7 +71,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     table.onCurrent();
   };
   const signOut = () => void (signedInNow = null);
-  return { table, sent, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
+  return { table, sent, flows, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
 }
 
 const settled = async (outcome: Promise<ActOutcome>) => {
@@ -84,6 +85,18 @@ beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-10-28T12:00:00.00
 afterEach(() => void vi.useRealTimers());
 
 describe('an act', () => {
+  it('a history append and its query share a bulk flow away from the next waking send', async () => {
+    const h = await harness();
+    const handle = h.table.act({ action: 'session.history.append', args: { appSessionId: 'app-1', conversation: 'eng-1', display: 'x'.repeat(8000), pastedContents: {} }, executor: 'machine', atOnce: true }, null);
+    h.table.act({ action: 'session.send.waking', args: { appSessionId: 'app-1', conversation: 'eng-1', content: 'next' } }, null);
+    h.drop();
+    h.reconnect();
+    const history = { flow: `act:${handle.opId}`, as: 'bulk' };
+    expect(h.flows[0]).toEqual(history);
+    expect(h.flows[1]).toEqual({ flow: 'act:', as: 'live' });
+    expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === handle.opId)]).toEqual(history);
+  });
+
   it('queries a save after rollback without sending the final part again', async () => {
     const h = await harness();
     h.channel.peer.push('rl2.save-parts');

@@ -74,8 +74,9 @@ export type DevicePeer = PeerInfo & { member: string; device: string; clientClas
 /**
  * RW7 (contract X6): how a message goes on a paced channel. Those of one `flow` keep their order, and there is none
  * between flows. `live` goes before `bulk`. `stream`: even its small messages wait their turn, since a stream's add up.
+ * `start`: a synchronous check at handoff of the first piece, after any wait. False drops this message alone.
  */
-export type SendAs = { flow: string; as: SendClass; stream?: true };
+export type SendAs = { flow: string; as: SendClass; stream?: true; start?(): boolean };
 
 export interface Channel {
   readonly id: string;

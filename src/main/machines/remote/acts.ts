@@ -230,7 +230,7 @@ const WAITS_POLL_MS = 500;
  * is its own flow, and bulk.
  */
 const sendAs = ({ action, opId }: Entry): SendAs => {
-  if (action === null || action.action === 'endpoint.mediaPart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
+  if (action === null || action.action === 'session.history.append' || action.action === 'endpoint.mediaPart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
   return { flow: `act:${action.session ?? ''}`, as: 'live' };
 };
 
