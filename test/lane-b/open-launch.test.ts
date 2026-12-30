@@ -55,7 +55,8 @@ class Host {
     for (const listener of [...this.#opened]) listener({ appSessionId: APP, opening, rows: [] } as never, FROM);
   }
   #open(first: boolean) {
-    const { events, bytes: _, ...told } = first && this.first ? this.light.first() : { ...this.light.opening(), kind: undefined };
+    const { events, bytes, ...told } = first && this.first ? this.light.first() : { ...this.light.opening(), kind: undefined };
+    void bytes;
     this.say({ launchId: this.launchId, ...told, ...marksApart(events), ...(told.kind !== undefined && { build: this.build }) } as OpeningAnswer);
     return { ok: true, value: { opened: true } };
   }

@@ -72,7 +72,8 @@ export function launchAnswer(name: string, input: unknown, { launchId, rows }: {
   switch (name) {
     case 'session.opening': {
       if (!firsts || asked.first !== true) return { opening: openingOf(launchId, rows, asked.after) };
-      const { events, bytes: _bytes, ...answer } = light().first(asked.build === build && asked.after?.launchId === launchId ? { seq: asked.after.seq, idx: asked.after.idx } : null);
+      const { events, bytes, ...answer } = light().first(asked.build === build && asked.after?.launchId === launchId ? { seq: asked.after.seq, idx: asked.after.idx } : null);
+      void bytes;
       return { opening: { ...answer, launchId, build, ...marksApart(events) } };
     }
     case 'session.earlier': {

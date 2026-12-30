@@ -4,6 +4,7 @@
 // change with `rowsOf`, whose per-turn memo keeps unchanged rows by reference; a streaming block's later deltas change
 // no row, and the live row reads its buffer through `liveBuffer`, so a token re-renders one component.
 import { create } from 'zustand';
+import { beforePlace } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { isMessageTool } from '@shared/owner/message-call'; // RW5
@@ -13,7 +14,7 @@ import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
-import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
+import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFrom, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { nameOfRow } from '../transcript/model/keys';
 import { beginsBefore, rowNamesOf } from '../transcript/model/partly'; // RW10 G13
@@ -488,8 +489,8 @@ export function createTranscriptStore() {
       const attachment = attachSource(attached.source, {
         start() { // RW10 G13
           const from = attached.source.from?.();
-          if (staged !== null) staged = { ...staged, from };
-          else if (entry(key)!.state.from !== from) put(key, { state: { ...entry(key)!.state, from } });
+          if (staged !== null) staged = withFrom(staged, from);
+          else if (entry(key)!.state.from !== from) put(key, { state: withFrom(entry(key)!.state, from) });
         },
         apply(events) {
           if (staged !== null) {
@@ -1099,9 +1100,10 @@ export function createTranscriptStore() {
         const turn = state?.index.messages.get(message) ?? state?.index.hooks.get(message);
         if (state === undefined || turn === undefined || state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
         if (cell !== undefined && jumpToCell(key, cell, turnId ?? turn)) return true;
-        const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message);
+        const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message && !(state.from !== undefined && beforePlace(event, state.from)));
         const named = events.filter((event) => block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block);
         const names = [...named, ...events].flatMap(rowNamesOf);
+        if (names.length === 0 && !near) return false;
         const rows = expandedTurnRows(state, turn);
         const cells = rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
         const found = names.flatMap((name) => {

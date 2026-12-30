@@ -949,7 +949,8 @@ export class RemoteSession {
     for (const answer of [...this.#asks]) answer(told);
   }
 
-  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, bytes: _, ...told }: Opening | OpeningText | FirstOpening, more: HeldLaunch['before'] & { after?: LaunchPlace; build?: string }, rows: SessionEvent[], lastKnown = false): void {
+  #sayOpened(launchId: string, { lastSeq, lastIdx, lightThrough, bytes, ...told }: Opening | OpeningText | FirstOpening, more: HeldLaunch['before'] & { after?: LaunchPlace; build?: string }, rows: SessionEvent[], lastKnown = false): void {
+    void bytes; // no part of what is told
     this.#deps.emit(this.state.machine, 'session.opened', { appSessionId: this.state.app as EventPayload<'session.opened'>['appSessionId'], opening: { launchId, ...more, ...told, ...('text' in told ? { events: [], light: [] } : marksApart(told.events)), lastSeq, lastIdx, lightThrough }, rows, ...(lastKnown && { lastKnown }) });
   }
 

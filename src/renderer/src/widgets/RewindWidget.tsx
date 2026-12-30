@@ -10,13 +10,15 @@
 // `prefillText` is MAWS's framed comments, never what the person typed. The word cut (P648, P650): "Nothing to rewind to"
 // with nothing sent, and with checkpointing off no sentence under the segment: Files and Both are greyed and still in the
 // keyboard, the reason their tooltip and description.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatClock } from '@shared/app/date-format';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { prefillComposer } from '../composer';
 import { isOwnPrompt, newestUserUuid, type UserRow } from '../composer/edit-prefill';
 import { typedFromRowText } from '../composer/editor/recall';
 import { ipc } from '../ipc/client';
+import { useHeldInPart } from '../lane-b/EarlierNote'; // RW10 G13
+import { readEarlier } from '../lane-b/open-launch';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type Row } from '../transcript';
@@ -35,11 +37,26 @@ function rewindTargets(rows: readonly { kind: string }[]): (UserRow & { messageU
   return (rows as Row[]).filter((r): r is UserRow & { messageUuid: MessageUuid } => isOwnPrompt(r) && !r.pending).reverse();
 }
 
+// RW10 G13: of a launch this window holds from a place on, the rest of it is read while the picker is open. How that goes:
+// null once all of it is here.
+function useEarlierPrompts(appSessionId: AppSessionId): { again: (() => void) | null } | null {
+  const inPart = useHeldInPart(appSessionId);
+  const [tries, setTries] = useState({ n: 0, failed: false });
+  useEffect(() => {
+    if (!inPart) return;
+    let over = false;
+    void readEarlier(ipc, appSessionId, () => over).catch(() => void (over || setTries(({ n }) => ({ n, failed: true }))));
+    return () => void (over = true);
+  }, [appSessionId, inPart, tries.n]);
+  return inPart ? { again: tries.failed ? () => setTries(({ n }) => ({ n: n + 1, failed: false })) : null } : null;
+}
+
 export function RewindWidget({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
   const dormant = useDormant(appSessionId); // P2-A: a rewind needs the engine; Load now starts it
   const rows = useTranscriptStore((s) => (factRowsOf(s.entries[appSessionId]) ?? NO_ROWS) as readonly { kind: string }[]); // RW5: every prompt of the launch, those above the first row drawn too
   const targets = rewindTargets(rows);
+  const earlier = useEarlierPrompts(appSessionId);
   const [picked, pick] = useState<MessageUuid | null>(null);
   const [what, setWhat] = useState<What>('conversation');
   const [busy, setBusy] = useState(false);
@@ -77,7 +94,7 @@ export function RewindWidget({ appSessionId, close }: { appSessionId: AppSession
   return (
     <WidgetFrame appSessionId={appSessionId} title={WIDGET_TITLE.rewind} command="rewind" state={dormant?.state ?? 'ready'} error={dormant?.words ?? null} close={close}>
       <div className="flex flex-col gap-3">
-        {targets.length === 0 ? (
+        {targets.length === 0 && earlier === null ? (
           <p className="m-0 text-fg-muted">{REWIND.none}</p>
         ) : (
           <div role="radiogroup" aria-label={REWIND.messages} className="flex max-h-72 flex-col overflow-y-auto">
@@ -95,6 +112,12 @@ export function RewindWidget({ appSessionId, close }: { appSessionId: AppSession
               </button>
             ))}
           </div>
+        )}
+        {earlier !== null && (
+          <p role="status" className="m-0 flex items-center gap-1.5 text-ui-sm text-fg-muted">
+            {earlier.again === null ? REWIND.earlier : REWIND.earlierFailed}
+            {earlier.again !== null && <button type="button" onClick={earlier.again} className="rounded-sm px-1 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">{REWIND.retry}</button>}
+          </p>
         )}
         <div role="radiogroup" aria-label={REWIND.what} className="flex gap-1">
           {WHAT.map((option) => {

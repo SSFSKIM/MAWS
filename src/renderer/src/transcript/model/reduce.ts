@@ -288,6 +288,15 @@ export function withAgents(state: TranscriptState, agents: AgentLookup | undefin
   return next;
 }
 
+// RW10 G13: a state nothing is folded into yet, for the events of a launch held from this place on. Joins the lineage like `withUi`.
+export function withFrom(state: TranscriptState, from: TranscriptState['from']): TranscriptState {
+  if (state.from === from) return state;
+  if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withFrom: this state is not its lineage’s latest');
+  const next = { ...state, from };
+  state.lineage.latest = next;
+  return next;
+}
+
 export const blockIdentityOf = (apiMessageId: ApiMessageId, blockIndex: number) => `${apiMessageId}:${blockIndex}`;
 export const isEngineOrigin = (origin: string | null) => origin !== null && origin !== 'human';
 // *Turn origin*: positive evidence only; `peer` is its own value, any other non-human origin is the engine's.
