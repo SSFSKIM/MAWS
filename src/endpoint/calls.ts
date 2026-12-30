@@ -561,7 +561,14 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
-    else if (m.name === 'session.fates' && row?.executor === 'machine') run = this.#fates(dispatch, channel.member, m, decision);
+    else if (m.name === 'ownerChannel.folds' && row?.executor === 'machine') {
+      const conversation = decision.target?.session;
+      run = conversation === undefined ? Promise.resolve({ ok: false, code: 'unavailable' }) :
+        this.#forward(dispatch, 'machine', { ...m, input: { ...(m.input as object), conversation } }).then((result) => () => {
+          if (decision.stands?.() === false || this.ctx.records.linked?.() === false || this.ctx.records.knows?.(conversation) === false) throw new DecisionMoved();
+          return result;
+        });
+    } else if (m.name === 'session.fates' && row?.executor === 'machine') run = this.#fates(dispatch, channel.member, m, decision);
     else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, channel.member, m, decision.target.session, decision);
     else if (m.name === 'session.get' || m.name === 'session.terminalRecord') run = this.#forward(dispatch, 'machine', m).then((result) => this.#recordOf(channel.member, result, decision));
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5

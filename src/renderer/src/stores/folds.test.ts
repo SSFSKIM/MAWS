@@ -72,6 +72,21 @@ const track = <T extends ReturnType<typeof setup>>(s: T): T => {
 };
 
 describe('the reads of a session’s fold summaries', () => {
+  it('asks only for changes in a remote round, and forgets them when its last view leaves', async () => {
+    const s = track(setup());
+    const off = s.reads.mount(APP);
+    const version = 'a'.repeat(64);
+    await s.fake.reply('ownerChannel.folds', { runs: [S1], version });
+    await s.clock.to(3_000);
+    expect(s.fake.invoked('ownerChannel.folds').at(-1)).toEqual({ appSessionId: APP, known: version });
+    await s.fake.reply('ownerChannel.folds', { runs: null, version });
+    expect(s.held()).toEqual([S1]);
+    off();
+    expect(s.held()).toBeUndefined();
+    await s.clock.to(60_000);
+    expect(s.sent()).toBe(2);
+  });
+
   it('a mount reads at once, then at each time of the round; then nothing is armed', async () => {
     const s = track(setup());
     s.reads.mount(APP);

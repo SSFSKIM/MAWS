@@ -335,7 +335,6 @@ describe('toggleView: the switch from the read, never from the outcome', () => {
 describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
   const PLUGIN = 'plugin:fx-plugin:fx-oauth';
   const REMOTE = addressOf(OTHER_MACHINE, BARE);
-  const NOT_YET = 'Not on another machine yet: signing in to a connector from a plugin or from MAWS’s own list';
   const dynamicServer = (name: string) => server(name, 'needs-auth', { scope: 'dynamic', source: 'dynamic' });
   const sent = () => backend.calls.filter((c) => c.command === 'connectors.signInDynamicServer').map((c) => c.input);
   beforeEach(() => {
@@ -366,7 +365,7 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
     for (const name of ['fx-claude', 'fx-managed', 'fx-enterprise', long]) expect(within(await row(name)).queryByRole('button', { name: `Sign in to ${name}` }), name).toBeNull();
   });
 
-  it('is disabled with its sentence for a session on another machine, a file-scope row beside it keeping its Sign in', async () => {
+  it('signs in a remote plugin and a configured server beside it', async () => {
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
     useSessions.setState({ engine: new Map([[REMOTE, { ...backend.status(BARE), appSessionId: REMOTE }]]), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, BARE), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
     backend.script('session.mcpStatus', () => ({ mcpServers: [dynamicServer(PLUGIN), server('tickets', 'needs-auth')] }));
@@ -377,14 +376,13 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
         </QueryClientProvider>,
       );
       const dynamic = await signInOf(PLUGIN);
-      expect(dynamic.getAttribute('aria-disabled')).toBe('true');
-      expect(accessibleDescription(dynamic)).toBe(NOT_YET);
+      expect(dynamic.getAttribute('aria-disabled')).not.toBe('true');
       fireEvent.click(dynamic);
       const file = await signInOf('tickets');
       expect(file).toHaveProperty('disabled', false);
       fireEvent.click(file);
       await waitFor(() => expect(backend.calls.filter((c) => c.command === 'connectors.signInServer')).toHaveLength(1));
-      expect(sent()).toEqual([]);
+      expect(sent()).toEqual([{ name: PLUGIN, appSessionId: BARE }]);
     } finally {
       useSessions.setState({ listed: new Map(), listedMachines: new Set() });
     }

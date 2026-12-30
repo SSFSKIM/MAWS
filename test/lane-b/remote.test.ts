@@ -87,6 +87,8 @@ import { composeConnectors } from '../../src/services/connectors';
 import { fileKeyCustody } from '../../src/services/connectors/custody';
 import type { DirectRoute } from '../../src/services/connectors/direct-route';
 import type { ConnectorOAuthProvider } from '../../src/services/connectors/oauth-provider';
+import { startSignIn } from '../../src/services/connectors/sign-in';
+import { createRelayedCallbacks } from '../../src/services/connectors/relayed-callback';
 import { productionConnectorOAuth } from '../../src/services/connectors/root';
 
 // The endpoint's `h2` list, the build's own by default, which a case narrows to an endpoint of an earlier build; each
@@ -1276,6 +1278,28 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect(of(l.a, 'session.capabilitiesChanged', 'app-1')).toEqual([{ appSessionId: 'app-1', capabilities: { browser: { available: true } } }]);
   });
 
+  it('reads only the session’s fold summaries at view, not the rest of the owner channel', async () => {
+    const l = await lab();
+    l.host.add('app-1');
+    l.place('app-1');
+    const reader = await l.device('mac2', { member: 'B' });
+    const appSessionId = 'app-1';
+    const read = () => reader.route('ownerChannel.folds', { appSessionId });
+    const runs = [{ first: 'first', last: 'last', summary: 'Inspected 20 files' }];
+    const asked: unknown[] = [];
+    l.f.spine.handle('ownerChannel.folds', (input) => (asked.push(input), { runs }));
+    expect(await read()).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+    expect(asked).toEqual([]);
+    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, appSessionId);
+    expect(await read()).toMatchObject({ ok: true, value: { runs } });
+    expect(asked).toEqual([{ appSessionId, conversation: 'eng-app-1' }]);
+    expect((await reader.route('ownerChannel.state', { appSessionId })).ok).toBe(false);
+    endpointWithout('rl2.folds');
+    const old = await l.device('mac3');
+    expect(await old.route('ownerChannel.folds', { appSessionId })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(asked).toHaveLength(1);
+  });
+
   // RW10 G7
   it('reads what became of a remote session’s messages and hears their changes on its checkout feed, and asks a machine that knows nothing of them nothing', async () => {
     const l = await lab();
@@ -1726,9 +1750,7 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     expect(m.named('connectors.close')).toEqual([]); // held while hidden, never closed
   });
 
-  it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {
-    vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
-    cleanups.push(() => vi.unstubAllGlobals());
+  function withClientPort() {
     // the machine's services front's client port (mawsd's), its targets the endpoint's channels
     const front = createServicesFront({
       spine: { ensure: async () => ({}) as never },
@@ -1742,6 +1764,57 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     cleanups.push(() => front.close());
     const services = fakeServices();
     services.clientPort = { serve: (ref, target) => front.serveRemote(ref, target) };
+    return { services, front };
+  }
+
+  it('signs in a plugin through this Mac’s browser and cancels a second sign-in on the machine', async () => {
+    const { services, front } = withClientPort();
+    const l = await lab({ endpoint: { services } });
+    l.a.roster();
+    const appSessionId = 'app-1';
+    l.host.add(appSessionId);
+    l.place(appSessionId);
+    const relayed = createRelayedCallbacks();
+    const names = ['plugin:demo:docs', 'notes'];
+    const callbacks: string[] = [];
+    const service = startSignIn({
+      bus: { ...l.f.spine.bus, emit: (name, payload) => (l.host.emitMachine(name, payload), true) },
+      host: { call: (async (name: string, input: { callbackUrl: string; redirectUri: string }) => {
+        if (name === 'session.mcpStatus') return { ok: true, value: { mcpServers: names.map((n) => ({ name: n, scope: 'dynamic', transport: 'http', config: { type: 'http', url: 'https://demo.example/mcp' }, status: n === names[0] && callbacks.length ? 'connected' : 'needs-auth' })) } };
+        if (name === 'session.mcpAuthenticate') return { ok: true, value: { ok: true, answer: { authUrl: 'https://demo.example/consent?redirect_uri=' + encodeURIComponent(input.redirectUri), requiresUserAction: true, callbackExpected: true, redirectScheme: 'custom', state: 'state' } } };
+        if (name === 'session.mcpOAuthCallback') callbacks.push(input.callbackUrl);
+        return { ok: true, value: { ok: true } };
+      }) as never },
+      onSessionStatus: () => () => {}, onHostLost: () => () => {}, onHostStreaming: () => () => {}, hostStreaming: () => true,
+      sessions: async () => [{ appSessionId, process: 'ready', cwd: '/repo' }],
+      port: front.port, listen: async () => { throw new Error('listener on wrong machine'); }, relayed, machine: 'mini',
+    });
+    cleanups.push(() => service.stop());
+    l.f.spine.handle('connectors.callback', (input, { client }) => relayed.answer(client, input as never));
+    const begin = (name: string) => l.a.cmd('connectors.signInDynamicServer', { appSessionId, name }) as Promise<{ opId: string }>;
+    const member = await l.device('mac2', { member: 'B' });
+    expect((await member.route('connectors.signInDynamicServer', { appSessionId, name: names[0] })).ok).toBe(false);
+    expect(l.a.opened).toEqual([]);
+    for (const [index, name] of names.entries()) {
+      const { opId } = await begin(name);
+      await until(() => l.a.opened.length > index, 'the consent URL here');
+      const redirect = new URL(new URL(l.a.opened[index]).searchParams.get('redirect_uri')!);
+      expect(redirect.hostname).toBe('127.0.0.1');
+      if (index === 0) expect((await browse(`${redirect.href}?code=test&state=state`)).status).toBe(200);
+      else expect(await l.a.cmd('connectors.signInCancel', { opId })).toEqual({ cancelled: true });
+      const end = index === 0 ? 'done' : 'cancelled';
+      await until(() => l.a.emitted.some((e) => e.name === 'connectors.signInChanged' && e.payload.opId === opId && e.payload.state === end), end);
+      await expect(browse(redirect.href)).rejects.toThrow();
+    }
+    expect(callbacks).toHaveLength(1);
+    expect(callbacks[0]).toContain('code=test');
+    expect(l.a.confirmed.length).toBeGreaterThan(0);
+  });
+
+  it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {
+    vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
+    cleanups.push(() => vi.unstubAllGlobals());
+    const { services, front } = withClientPort();
     const { l, m } = await leaseLab({ endpoint: { services }, routeD: true, front });
     const tools = [{ server: 'notes', tool: 'search' }];
     const notesRow = async () => {

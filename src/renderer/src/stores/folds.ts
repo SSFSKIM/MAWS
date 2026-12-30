@@ -14,9 +14,8 @@
 // - a daemon that does not know the command (`unknown_command`) or refuses it (an older build's `not-offered`) stops
 //   the key for the window's life.
 //
-// Only this machine's sessions are read: the slot enables the reads for no other (test/lane-b/renderer-guards.test.ts
-// lists this file among those guarded elsewhere). The runs are held after the last mount goes, so a view mounted again
-// draws the summaries it had at once, while its own round reads them again.
+// A remote read returns a version. The rest of its round asks only for changes, and only a view that still
+// holds the session keeps the summaries.
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -64,6 +63,7 @@ const onWindowFocus = (listener: () => void) => {
 interface Key {
   mounts: number;
   sent: number; // the reads sent; an answer stands only if it answers the last one, so a key's reads are taken in order
+  version?: string;
   out: boolean; // a read is out
   due: boolean; // a read fell due while one was out
   timers: Set<() => void>;
@@ -100,12 +100,15 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
     }
     key.out = true;
     const asked = ++key.sent;
-    void client.invoke('ownerChannel.folds', { appSessionId }).then((result) => {
+    void client.invoke('ownerChannel.folds', { appSessionId, ...(key.version && { known: key.version }) }).then((result) => {
       if (asked !== key.sent) return;
       key.out = false;
       if (result.ok) {
-        const { runs } = result.value;
-        if (runs !== null) store.setState((s) => ({ runs: new Map(s.runs).set(appSessionId, runs) }));
+        const { runs, version } = result.value;
+        if (runs !== null) {
+          key.version = version;
+          store.setState((s) => ({ runs: new Map(s.runs).set(appSessionId, runs) }));
+        }
       } else if (result.error.code === 'unknown_command' || refused(result.error.issues)) {
         stopped.add(appSessionId);
         settle(key);
@@ -148,6 +151,12 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
         released = true;
         key.mounts -= 1;
         if (key.mounts > 0) return;
+        if (key.version !== undefined) {
+          delete key.version;
+          const runs = new Map(store.getState().runs);
+          runs.delete(appSessionId);
+          store.setState({ runs });
+        }
         settle(key);
         if ([...keys.values()].every((each) => each.mounts === 0)) {
           offFocus?.();

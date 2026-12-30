@@ -17,8 +17,7 @@
 // P569 and P570 draw the quiet spinner on the knob or beside Reconnect while either works (on the line of a row folded
 // meanwhile), and nothing under the row after a success.
 // U11a M8 (§A): a dynamic connector that needs a sign-in, a plugin's or one of MAWS's own list, offers Sign in too, by its
-// name (`connectors.signInDynamicServer`); for a session on another machine it is greyed with U9's sentence, keeping Tab, until
-// U11f, a file-scope row beside it keeping its own.
+// name (`connectors.signInDynamicServer`).
 // U11a (§D, l8-settings-03): before the first message on this Mac the dialog lists the folder's configured connectors,
 // one row per name (the entry the engine will use) with its scope in place of a status, and no switch, Reconnect or Sign
 // in; for a tab set to another machine it says the list shows once the chat starts there.
