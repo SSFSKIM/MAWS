@@ -25,7 +25,6 @@ import { ENDED, STARTING, isBusy } from './submit-state';
 // P3-H (Decision Log 87): 'sendTo', the library's Send to request; internal typing, never an IPC name
 export type HumanPromptOrigin = 'composer' | 'answer' | 'reply' | 'comment' | 'peer' | 'sendTo';
 export interface HumanPromptOptions {
-  pressedAt?: number; // a reply may have spent part of the Send grace already, waiting for the terminal's view
   origin: HumanPromptOrigin; // the caller's provenance; not a plugin-origin submission or a new engine/written field
   display?: string; // C12's first-message display: the composer preserves its pasted-segment markers
   // P2-F (L116): the caller's own check (the composer's size bound), consulted once the seam has decided the prompt may

@@ -14,11 +14,13 @@ import { remoteSessionState } from '../lane-b/test-support/remote-session';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { catchingUpWords } from '@shared/machine/view-words';
+import { cancelMessage } from '../intents/again';
+import { intentOf } from '../stores/intents';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { clearReplies, sendReply, takeReply, writeReply } from './reply';
+import { clearReplies, putBackReply, sendReply, takeReply, writeReply } from './reply';
 import { followToReply, REACH_MS } from './reply-follow';
 import { connectReplyHandOver } from './reply-handover';
 
@@ -97,18 +99,29 @@ describe('what is followed for a reply', () => {
     expect(takeReply(A)).toBe('Go on');
   });
 
-  it.each(['current', 'late', 'replaced'])('a terminal still catching up when Enter was pressed: %s', async (end) => {
+  it.each(['current', 'late', 'replaced', 'already live', 'starting', 'question', 'cancel', 'sign out'])('a terminal still catching up when Enter was pressed: %s', async (end) => {
     const id = far('eng-1');
     useSessions.setState({ listed: new Map([[id, { ...remoteRow(OTHER_MACHINE, 'eng-1', { lane: 'A', availability: 'foreign_held' }), appId: id }]]) });
     const link = { state: 'up', carrier: 'relay', member: 'member-1', clientClass: 'native-mac', refusal: null } as const;
     try {
-      applyLaneAState(id, laneAState(id, { link: { ...link, rights: [], reason: catchingUpWords('Studio') } }));
+      applyLaneAState(id, laneAState(id, { bridge: end === 'starting' ? 'starting' : 'live', link: { ...link, rights: [], reason: end === 'already live' ? null : catchingUpWords('Studio') } }));
       writeReply(id, 'Go on');
       const pressedAt = Date.now();
       const sent = sendReply(id);
-      await vi.advanceTimersByTimeAsync(end === 'late' ? REACH_MS + 1 : 100);
+      if (!['already live', 'starting'].includes(end)) await vi.advanceTimersByTimeAsync(end === 'late' ? REACH_MS + 1 : 400);
       expect(fake.invoked('laneA.send')).toEqual([]);
-      applyLaneAState(id, laneAState(id, { launch: end === 'replaced' ? 'next' : 'launch-1', link: { ...link, rights: [], reason: null } }));
+      if (end === 'cancel') {
+        const line = await sent;
+        expect(line).toBeTruthy();
+        await cancelMessage(ipc, intentOf(line!)!, (text) => putBackReply(id, text));
+        expect(takeReply(id)).toBe('Go on');
+      }
+      if (end === 'sign out') forgetUnsent();
+      applyLaneAState(id, laneAState(id, {
+        launch: ['replaced', 'already live', 'starting'].includes(end) ? 'next' : 'launch-1',
+        pending: end === 'question' ? [{ tool: 'AskUserQuestion', request: 'question', session: 'eng-1', input: {} }] : [],
+        link: { ...link, rights: [], reason: null },
+      }));
       await vi.advanceTimersByTimeAsync(100);
       if (end === 'current') {
         expect(fake.invoked('intent.begin')).toMatchObject([{ pressedAt }]);
@@ -118,8 +131,14 @@ describe('what is followed for a reply', () => {
         expect(fake.invoked('laneA.send')).toEqual([]);
       }
       await vi.advanceTimersByTimeAsync(REACH_MS);
-      await sent;
-      if (end !== 'current') expect(takeReply(id)).toBe('Go on');
+      const line = await sent;
+      if (['already live', 'starting'].includes(end)) expect(takeReply(id)).toBe('Go on');
+      else if (end !== 'cancel') {
+        expect(line).toBeTruthy();
+        expect(takeReply(id)).toBeNull();
+        if (end !== 'current') expect(fake.invoked('intent.end')).toMatchObject([{ id: line, is: 'not-sent' }]);
+      }
+      expect(watched.size).toBe(0);
     } finally {
       resetLaneAStore();
     }

@@ -17,6 +17,7 @@ import { watchLaneA } from '../lane-a/watches';
 import { accessGone, useAccessGone } from '../lane-b/access';
 import { isRemoteLaneB, remoteLaneBStateOf, useIsRemoteLaneB, useRemoteLaneB, useRemoteLaneBState } from '../lane-b/remote-session';
 import { sendToSession } from '../session/controls/controls-for';
+import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { STATUS } from './copy';
@@ -78,7 +79,7 @@ const terminalOf = (id: AppSessionId) => useLaneA.getState().states.get(id);
 /** Once it is known how the session stands: null; else, in words, that its machine did not say. */
 async function reached(id: AppSessionId, settled: () => boolean, until: number): Promise<string | null> {
   if (!isRemoteLaneA(id) && !isRemoteLaneB(id)) return null;
-  await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
+  if (isRemoteLaneB(id)) await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
   if (performance.now() < until && settled()) return null;
   return new Promise((resolve) => {
     const end = (words: string | null) => {
@@ -88,7 +89,7 @@ async function reached(id: AppSessionId, settled: () => boolean, until: number):
     };
     const look = () => settled() && end(null);
     const timer = setTimeout(() => end(STATUS.notReached(remoteMachineName(id))), Math.max(0, until - performance.now()));
-    const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look)];
+    const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look), useAttention.subscribe(look)];
   });
 }
 
@@ -96,25 +97,34 @@ async function reached(id: AppSessionId, settled: () => boolean, until: number):
 export async function sendReplyTo(id: AppSessionId, words: string, theirs: () => boolean = () => true): Promise<HumanPromptResult> {
   const done = followToReply(id);
   try {
-    const pressedAt = Date.now();
     const until = performance.now() + REACH_MS;
-    let launch: string | null = null;
-    const ready = () => {
-      if (accessGone(id) !== null) return true;
-      if (!isRemoteLaneA(id)) return known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id);
-      const state = terminalOf(id);
-      if (!state || !heard(state.bridge)) return false;
-      if (!state.launch || state.link?.reason !== catchingUpWords(remoteMachineName(id)) || !plainWaitedText(words)) return true;
-      launch ??= state.launch;
-      return launch !== state.launch;
-    };
-    ready(); // capture a launch already shown before yielding to an update
-    const why = await reached(id, ready, until);
-    if (why !== null) return { disposition: 'refused', started: false, reason: why };
-    const current = () => Date.now() - pressedAt < REACH_MS && performance.now() < until && isRemoteLaneA(id) && terminalOf(id)?.launch === launch;
-    if (!theirs() || (launch !== null && !current())) return { disposition: 'refused', started: false, reason: STATUS.notSent };
-    // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-    return await sendToSession(id, neutraliseGrant(words), { origin: 'reply', ...(launch !== null && { current, pressedAt }) });
+    // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`).
+    const text = neutraliseGrant(words);
+    if (isRemoteLaneA(id)) {
+      const pressedAt = Date.now();
+      const plain = plainWaitedText(words);
+      let launch: string | null = null;
+      const question = () => terminalOf(id)?.pending.some((p) => p.tool === 'AskUserQuestion') ||
+        selectPendingOf(useAttention.getState(), id).some((item) => item.kind === 'question');
+      const eligible = () => theirs() && isRemoteLaneA(id) && accessGone(id) === null && !question()
+        && (launch === null || terminalOf(id)?.launch === launch);
+      const settled = () => {
+        const state = terminalOf(id);
+        launch ??= state?.launch ?? null; // even a starting bridge or one already live, before intent.begin
+        if (!eligible()) return true;
+        if (!state || !heard(state.bridge)) return false;
+        return !plain || !launch || state.link?.reason !== catchingUpWords(remoteMachineName(id));
+      };
+      // The line may take the words first. Keep watching until the terminal says, at most to the original deadline.
+      const release = followToReply(id);
+      const ready = reached(id, settled, until).finally(release);
+      const current = () => Date.now() - pressedAt < REACH_MS && performance.now() < until && eligible()
+        && terminalOf(id)?.launch === launch;
+      return await sendToSession(id, text, { origin: 'reply', ready, current });
+    }
+    const why = await reached(id, () => accessGone(id) !== null || (known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id)), until);
+    if (why !== null || !theirs()) return { disposition: 'refused', started: false, reason: why ?? STATUS.notSent };
+    return await sendToSession(id, text, { origin: 'reply' });
   } finally {
     done();
   }
