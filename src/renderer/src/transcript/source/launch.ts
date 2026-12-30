@@ -282,11 +282,11 @@ export class LaunchPages implements OlderPages {
 
   loadOlder(): void {
     if (this.unread.size === 0) {
-      if (this.from !== undefined) return void (this.loading > 0 || this.page(null));
+      if (this.from !== undefined) return void (this.busy || this.page(null));
       if (this.seam === null || this.part !== null) return this.pager.loadOlder();
-      return void (this.loading > 0 || this.bring(() => this.readSeam()).then((outcome) => outcome === 'read' && this.pager.loadOlder()));
+      return void (this.busy || this.bring(() => this.readSeam()).then((outcome) => outcome === 'read' && this.pager.loadOlder()));
     }
-    if (this.loading > 0) return;
+    if (this.busy) return;
     void this.bring(async () => {
       if (!(await this.takeRecent())) await this.newest([...this.unread.values()]);
     });
@@ -309,6 +309,11 @@ export class LaunchPages implements OlderPages {
     if (this.seam !== null) void this.readSeam().catch(() => {});
   }
   private landed = false;
+
+  // A page whose rows are drawn is over for its reader, who may ask for the next before its read has returned
+  private get busy(): boolean {
+    return this.loading > (this.landed ? 1 : 0);
+  }
 
   async back(to: { seq: number; idx: number } | { row: string }): Promise<'read' | 'none' | 'failed' | 'stopped'> {
     if (this.from === undefined) return 'none';
@@ -439,7 +444,10 @@ export class LaunchPages implements OlderPages {
     const generation = this.generation;
     const run = this.reads.then(async () => {
       if (generation !== this.generation) return 'stopped' as const;
-      if (rows !== null) this.tell();
+      if (rows !== null) {
+        this.landed = false;
+        this.tell();
+      }
       let outcome: 'read' | 'failed' | 'stopped' = 'read';
       let failed: string | null = null;
       try {

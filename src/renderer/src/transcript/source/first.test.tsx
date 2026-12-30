@@ -1,6 +1,7 @@
 // RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a launch longer than one answer, through
 // the page's own source and store, against a host that has all of it: opened from a place on, read back a page at a time,
 // gone to an early message, and rewound to before what is held.
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
@@ -14,9 +15,12 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { rowsOf, withAllExpanded } from '../model/derive';
 import { applyEvents, createState, type TranscriptState } from '../model/reduce';
 import { ipcSourceOver } from './ipc';
+import type { TranscriptListHandle } from '../view/Transcript';
+import { useSourcePages } from '../view/source-pages';
 
 const APP = at('first-1' as AppSessionId);
 const KEY = APP as string;
+const NONE: never[] = [];
 const store = useTranscriptStore.getState;
 const stateOf = () => store().entries[KEY]!.state;
 const drawn = (state: TranscriptState) => rowsOf(withAllExpanded({ ...state, cut: null }));
@@ -101,15 +105,25 @@ it('goes to an early message by reading back to it', async () => {
   expect(store().entries[KEY]!.jump).not.toBeNull();
 }, 60_000);
 
+const rewoundTo = (machine: ReturnType<typeof host>, seq: number, share: number): SessionEvent => {
+  const prompts = machine.all().filter((event): event is Extract<SessionEvent, { kind: 'user.message' }> => event.kind === 'user.message' && !event.isSynthetic && event.origin === 'human' && event.seq! < seq);
+  const last = machine.all().at(-1)!;
+  return { id: `first-1:launch:${last.seq! + 1}:0`, sessionId: last.sessionId, at: last.at, seq: last.seq! + 1, agentId: null, parentToolUseId: null, kind: 'boundary.rewind', targetMessageUuid: prompts[Math.floor(prompts.length * share)]!.messageUuid as MessageUuid, precedingAssistantUuid: null, prefillText: null } as SessionEvent;
+};
+
 it('shows what a rewind to before it leaves', async () => {
   const { machine, source } = await opened(11);
-  const { from } = stateOf();
-  const prompts = machine.all().filter((event): event is Extract<SessionEvent, { kind: 'user.message' }> => event.kind === 'user.message' && !event.isSynthetic && event.origin === 'human' && event.seq! < from!.seq);
-  const target = prompts[Math.floor(prompts.length / 3)]!;
-  const last = machine.all().at(-1)!;
-  const seq = last.seq! + 1;
-  machine.live({ id: `first-1:launch:${seq}:0`, sessionId: last.sessionId, at: last.at, seq, agentId: null, parentToolUseId: null, kind: 'boundary.rewind', targetMessageUuid: target.messageUuid as MessageUuid, precedingAssistantUuid: null, prefillText: null } as SessionEvent);
+  machine.live(rewoundTo(machine, stateOf().from!.seq, 1 / 3));
   await vi.waitFor(() => expect(stateOf().hidden).not.toBeNull());
   await readBack(source.older!);
   expect(drawn(stateOf())).toEqual(whole(machine.all()));
+}, 60_000);
+
+it.each([3, 5, 8, 11, 12])('a pane left empty by a rewind asks for what is left by itself (seed %i)', async (seed) => {
+  const { machine, source } = await opened(seed);
+  const element = document.createElement('div'); // as tall as what is drawn is none: every page is asked for
+  const list = { current: { scrollElement: element } as unknown as TranscriptListHandle };
+  const pane = renderHook(() => useSourcePages(source, KEY, list, useTranscriptStore((s) => s.entries[KEY]?.rows ?? NONE), false));
+  await act(async () => machine.live(rewoundTo(machine, stateOf().from?.seq ?? Infinity, 1 / 6)));
+  await vi.waitFor(() => expect(pane.result.current.state, JSON.stringify(source.older!.state.getState())).toMatchObject({ more: false, loadingOlder: false }), { timeout: 10_000 });
 }, 60_000);
