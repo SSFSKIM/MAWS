@@ -53,7 +53,7 @@ for (const carrier of ['direct', 'relay']) {
       const editor = main.getByRole('textbox', { name: 'Message' });
       await expect(editor).toBeEditable({ timeout: 60_000 });
       const theme = carrier === 'relay' ? 'dark' : 'light';
-      await page.evaluate((t: 'light' | 'dark') => window.maws.invoke('settings.set', { theme: t }), theme);
+      await page.evaluate<unknown, typeof theme>((t) => window.maws.invoke('settings.set', { theme: t }), theme);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await main.getByRole('button', { name: 'Add files, photos or commands' }).click();
       await expect(page.getByRole('menuitem', { name: 'Images and PDFs…' })).toBeEnabled({ timeout: 30_000 });
