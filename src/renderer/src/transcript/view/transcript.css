@@ -953,7 +953,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .far-now:focus-visible, .far-back-up:focus-visible, .far-goes-on:focus-visible { outline-width: 2px; outline-style: solid; }
 .far-goes-on { flex: none; max-width: 70%; padding: 2px 8px; border-radius: var(--radius-sm); color: var(--fg-muted); font-size: var(--text-ui-sm); outline-color: var(--accent); }
 .far-goes-on:hover { background: var(--bg-hover); color: var(--fg); }
-.far-foot { min-height: 72px; } /* what the present's own foot leaves free under its last row is Back to now's here */
+.far-foot { min-height: 96px; } /* room for its line above Back to now, which stands over the last 48px; always there, so that the line's coming moves nothing */
 .far-foot > .transcript-boundary { padding-top: 12px; }
 
 /* Jump to latest (W2, B3: Codex's scroll-to-bottom button): a 32px round button positioned by the transcript root, never a
