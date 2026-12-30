@@ -277,6 +277,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
           feed.reads.stop();
           feed.reads.reset();
           void reread(feed, mine, ++feed.records);
+          deps.emit(link.machine, 'session.fatesChanged', { appSessionId: app as AppSessionId }); // RW10 G7: a right to them that ended meanwhile too
           serial(link.machine, () => replay(link, app)).catch((error: unknown) => deps.log(`lane B: the checkout of ${link.name}/${app} could not be given back: ${(error as Error).message}`));
         },
         snapshot: () => {},

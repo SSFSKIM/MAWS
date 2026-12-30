@@ -160,11 +160,59 @@ describe('the changes of it', () => {
     f.host.emitMachine('session.fatesChanged', { appSessionId: APP });
     await a.channel.send({ t: 'credit', sub: 'f1', bytes: 1024 * 1024 });
     await sleep(100);
-    expect(told(a, 'f1').length).toBe(before);
+    expect(told(a, 'f1').length).toBe(before + 1); // that it ended, and nothing after
     // an owner again: followed and told again
     f.records.set({ ...record, owners: ['@machine'], policyRev: 3 }, APP);
-    await until(() => told(a, 'f1').length > before, 'the word as it begins again');
+    await until(() => told(a, 'f1').length > before + 1, 'the word as it begins again');
     expect(follows.at(-1)!.on).toBe(true);
+  });
+
+  it.each(sessions)('say once that the right to them ended, to an owner of %s who may still view it, whose next read is refused', async (_what, id) => {
+    const { f, follows, share } = await world();
+    const a = await open(f, 'A');
+    await feed(a, 'f1', id);
+    await until(() => told(a, 'f1').length === 1, 'the following');
+    share({ owners: [org.B], access: 'listed', shares: [{ member: org.A, grade: 'view' }], policyRev: 2 });
+    await until(() => told(a, 'f1').length === 2, 'the word that it ended');
+    expect(code(await call(a, 'session.fates', { appSessionId: id }))).toBe('grade');
+    share({ owners: [org.B], access: 'listed', shares: [{ member: org.A, grade: 'converse' }], policyRev: 3 });
+    f.host.emitMachine('session.fatesChanged', { appSessionId: id });
+    await sleep(100);
+    expect([told(a, 'f1').length, follows.at(-1)!.on, evs(a, 'f1').length > 0]).toEqual([2, false, true]);
+    expect(a.inbox.some((m) => m.t === 'ended')).toBe(false);
+  });
+
+  it('wait, for a session gone on to another engine session, until the feed is granted on that one', async () => {
+    const { f } = await world();
+    const a = await open(f, 'A');
+    await feed(a, 'f1', APP);
+    await until(() => told(a, 'f1').length === 1, 'the following');
+    // the record says it first, and the machine follows the next one's from then on; whose that one is isn't known yet
+    const record = f.spine.set(APP, 'eng-next', { appId: APP, directory: '/work', additionalDirectories: [], worktree: null });
+    f.host.emitMachine('session.changed', { record, revision: 2 });
+    f.host.emitMachine('session.fatesChanged', { appSessionId: APP });
+    await sleep(100);
+    expect(told(a, 'f1')).toHaveLength(1);
+    f.records.set({ lane: 'B', session: 'eng-next', owners: ['@machine'] }, APP);
+    await until(() => told(a, 'f1').length === 2, 'the change of the session judged');
+  });
+
+  it('are not told of the next engine session to one who doesn’t own that, what was queued before included', async () => {
+    const { f, follows } = await world();
+    const a = await open(f, 'A');
+    await feed(a, 'f1', APP, 1);
+    await until(() => follows.length === 1, 'the following');
+    f.host.emitMachine('session.fatesChanged', { appSessionId: APP });
+    await sleep(50);
+    const before = told(a, 'f1').length;
+    const record = f.spine.set(APP, 'eng-next', { appId: APP, directory: '/work', additionalDirectories: [], worktree: null });
+    f.host.emitMachine('session.changed', { record, revision: 2 });
+    await a.channel.send({ t: 'credit', sub: 'f1', bytes: 1024 * 1024 });
+    await sleep(100);
+    expect(told(a, 'f1')).toHaveLength(before);
+    f.records.set({ lane: 'B', session: 'eng-next', owners: [org.B], access: 'listed', shares: [{ member: org.A, grade: 'view' }], policyRev: 2 }, APP);
+    await until(() => follows.at(-1)!.on === false, 'the following let go');
+    await until(() => told(a, 'f1').length === before + 1, 'the word that it ended');
   });
 
   it('go by the machine’s owners as the org says them now', async () => {
