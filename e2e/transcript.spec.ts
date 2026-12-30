@@ -845,14 +845,15 @@ test('a far window is the present again where the reader comes to it, and says s
   await line.click();
   await expect(far).toHaveCount(0);
 
-  // One whose session has ended: whose it is and when it ended, and no way to a now it doesn’t have
+  // One whose session has ended: whose it is and when it ended, and the way back to the session it stands over
   await places({ ended: { at: '2026-11-02T09:00:00.000Z', title: 'Synthetic work, long done' } });
   await reach(20);
   await expect(far).toHaveAttribute('data-far', 'ended');
   await expect(far.getByRole('heading', { name: 'Synthetic work, long done' })).toBeVisible();
-  await expect(far.locator('.far-now')).toHaveCount(0);
   await settle(page, 300);
   await picture('ended');
+  await far.locator('.far-now').click();
+  await expect(far).toHaveCount(0);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
