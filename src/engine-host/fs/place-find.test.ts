@@ -67,6 +67,21 @@ function setup(...rows: unknown[]) {
 }
 
 describe('history.find', () => {
+  it.each(['earlier', 'later'] as const)('reads a run of cold short messages in bounded ranges, %s', async direction => {
+    const rows = Array.from({ length: 512 }, (_, i) => user('u' + i, i === 0 ? null : 'u' + (i - 1), 'row ' + i + ' ' + 'x'.repeat(256)));
+    const { file, window, places, stop, source } = setup(...rows);
+    source.options.cache = new PageCache(0);
+    try {
+      const start = await window(end, 8192);
+      file.ranges.length = 0;
+      const from = direction === 'earlier' ? end : { branch: start.branch, place: { message: 'u0' as MessageUuid } };
+      const at = direction === 'earlier' ? 7 : 503;
+      const result = await places.find({ of, words: 'row ' + at + ' ', from, direction }, source, Infinity);
+      expect(result).toMatchObject({ is: 'searched', match: { message: 'u' + at } });
+      expect(file.ranges.length).toBeLessThan(32); // not an open/stat/read/close per message
+      expect(Math.max(...file.ranges.map(r => r.length))).toBeLessThanOrEqual(128 * 1024);
+    } finally { stop(); }
+  });
   it('returns the first match on the first ask when a cold reading finishes promptly', async () => {
     const { ask, stop } = setup(user('a', null, 'needle'));
     expect(await ask('needle')).toMatchObject({ is: 'searched', match: { message: 'a' } });
