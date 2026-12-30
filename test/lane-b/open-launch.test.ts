@@ -192,6 +192,20 @@ describe('a launch held from a place on', () => {
     expect(window.said, 'nothing new to the first').toEqual(['whole', 'live']);
   });
 
+  it('has the readers of a launch held in part read again when another reader’s answer, told whole, takes its place', async () => {
+    const host = new Host();
+    host.write(launchOf(14, LONG));
+    const window = reader(host);
+    await openLaunch(host.client, APP, () => {});
+    // the next launch comes live, on a stream that never broke
+    host.launchId = 'next';
+    [host.all, host.light] = [[], new LightLaunch()];
+    host.write(launchOf(15, { acts: 5 }).map((event) => ({ ...event, id: event.id.replace(':launch:', ':next:') }) as SessionEvent));
+    expect(window.said).toEqual(['first', 'live']);
+    await openLaunch(host.client, APP, () => {}); // an agents' panel
+    expect(window.said).toEqual(['first', 'live', 'whole', 'again']);
+  });
+
   it('reads on in the launch opened next where the one it read is gone, and says so where none comes', async () => {
     const host = new Host();
     host.write(launchOf(13, LONG));

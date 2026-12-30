@@ -45,6 +45,12 @@ function placeOf(scroller: HTMLElement): Place | null {
   return best ?? across;
 }
 
+/** RW10 G13: whether the page brought the beginning of the row's own text: of an answer still being written, held from a word in it on. */
+function hasGrownAtStart(id: string, before: readonly Row[], after: readonly Row[]): boolean {
+  const [was, is] = [before, after].map((rows) => rows.find((row) => row.id === id)).map((row) => (row !== undefined && 'text' in row && typeof row.text === 'string' ? row.text : ''));
+  return was !== '' && is!.length > was!.length && is!.indexOf(was!) > 0;
+}
+
 /** How far the kept row sits from where it was, or null while the list has not drawn it. */
 function driftOf(scroller: HTMLElement, kept: Place): number | null {
   const element = scroller.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(kept.id)}"]`);
@@ -63,12 +69,13 @@ function settle(scroller: HTMLElement, kept: Place): boolean {
 
 /**
  * `rows` are the held rows, whose change says a page's rows are in; `indexOf` is a row's index in what the list draws
- * now (-1 when it draws none by that id).
+ * now (-1 when it draws none by that id). `revision` changes with each page that goes to the store, whoever asked for it.
  */
-export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], loadingOlder: boolean, indexOf: (id: string) => number, grewAtStart = false): void {
+export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], loadingOlder: boolean, indexOf: (id: string) => number, grewAtStart = false, revision = 0): void {
   const place = useRef<Place | null>(null);
   const asked = useRef(false); // an older page is on its way
   const landed = useRef(false); // it was answered; its rows are the next drawn
+  const taken = useRef(revision); // RW10 G13: of the last page: a list beside the transcript asks for pages too, and says nothing of it here
   const correcting = useRef<number | null>(null); // the frame request of an offset being held after a page
   const drawn = useRef(rows); // the rows the last layout below handled: the ones the list draws now
 
@@ -110,23 +117,25 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
   // scroll position and so leaves no scroll event to read it by. The page's own rows are not drawn yet when the answer
   // comes alone (the rebuilt source installs later); when they come in the same render, the place stays as it was.
   useLayoutEffect(() => {
+    const came = taken.current !== revision;
+    taken.current = revision;
     if (loadingOlder) {
       asked.current = true;
       return;
     }
-    if (!asked.current) return;
+    if (!asked.current && !came) return;
     asked.current = false;
     landed.current = true;
     const scroller = list.current?.scrollElement;
     if (scroller && correcting.current === null && rows === drawn.current) place.current = placeOf(scroller) ?? place.current;
-  }, [list, loadingOlder, rows]);
+  }, [list, loadingOlder, rows, revision]);
 
   // After the list's own layout for the new rows (a child's layout effects run first).
   useLayoutEffect(() => {
     const handle = list.current;
     const scroller = handle?.scrollElement;
     if (!handle || !scroller) return;
-    let kept = place.current === null ? null : { ...place.current, byEnd: grewAtStart };
+    let kept = place.current === null ? null : { ...place.current, byEnd: grewAtStart || (landed.current && hasGrownAtStart(place.current.id, drawn.current, rows)) };
     if (landed.current && kept !== null && indexOf(kept.id) < 0) { // RW10 G13: a run the page lengthened at its start is another row, and ends where it did
       const run = runHolding(rows, kept.id);
       if (run !== null) kept = { ...kept, id: run.id, byEnd: true };

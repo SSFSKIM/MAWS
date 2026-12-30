@@ -156,6 +156,11 @@ export class HistoryPager implements OlderPages {
     this.holdsOlder(olderMessage);
   }
 
+  /** RW10 G13: another cursor for the same place in the transcript. */
+  goesOnAt(earlier: EventId): void {
+    if (!this.state.getState().loadingOlder) this.earlier = earlier;
+  }
+
   /** RW10 G13: whether what is older holds a message to the person. */
   holdsOlder(olderMessage: boolean): void {
     this.state.setState({ more: this.earlier !== null, olderMessage: this.keeps && olderMessage });

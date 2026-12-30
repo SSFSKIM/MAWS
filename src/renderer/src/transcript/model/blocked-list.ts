@@ -5,8 +5,8 @@
 // approval rows the rule also reads stay in view through every fold, so nothing else changes), one turn's derivation
 // remembered per turn version. RW10 G13: of a launch that isn't all here, or whose older content isn't, it reads the rows
 // as the events tell them (`factRows`), those before the first row drawn too; a call cut there is named by a part of what
-// a grant would quote, so its entry says which event to bring whole before anything is offered or said of it (`cut`), and
-// one a grant of that whole length and beginning approved is approved. A call with no name (`blockedCallOf`) has no grant to send and is in neither answer.
+// a grant would quote, so its entry says which event to bring whole before anything is offered or said of it (`cut`),
+// approved though it may be: a grant names a whole call, and two can begin alike. A call with no name (`blockedCallOf`) has no grant to send and is in neither answer.
 import { blockedStates, hiddenTurnsOf, isBlockedCell, type BlockedState } from './blocked';
 import { isLight } from '@shared/graph/light-event';
 import type { EventId } from '@shared/graph/ids';
@@ -36,7 +36,7 @@ const [expansions, factExpansions] = [new WeakMap<TurnState, { version: number; 
 /** The blocked calls of a transcript the store holds (its state and the rows derived from it); the same answer while its rows are the same. */
 export function blockedCallsOf(entry: { state: TranscriptState; rows: readonly Row[] } | undefined): BlockedCalls {
   if (entry === undefined) return NONE;
-  const isAllHere = entry.state.from === undefined && (entry.state.cut?.unread.size ?? 0) === 0;
+  const isAllHere = entry.state.from === undefined && (entry.state.cut === null || entry.state.cut.unread.size + entry.state.cut.heads.size === 0);
   if (isAllHere) return callsOf(entry.state, entry.rows, expansions);
   let calls = inFacts.get(entry.state);
   if (calls === undefined) inFacts.set(entry.state, (calls = callsOf(factsOf(entry.state), factRows(entry.state), factExpansions)));
@@ -54,21 +54,15 @@ function callsOf(state: TranscriptState, base: readonly Row[], expanded: typeof 
     const row = rows[i]!;
     if (row.kind !== 'cell' || !isBlockedCell(row)) continue;
     const of = states.get(row.id);
-    if (of === undefined || of.grant === 'read') continue;
+    if (of === undefined) continue;
     const use = expanded === factExpansions && row.turnId !== null ? state.turns.get(row.turnId)?.events.find((event) => event.kind === 'tool.use' && `cell:${event.toolUseId}` === row.id) : undefined;
     const cut = use !== undefined && isLight(use) ? use : null;
-    if (cut !== null && approvedAsCut(rows.slice(i + 1), new Set(hidden), of.call, Math.max(...cut.light.map(([, length]) => length)))) continue;
+    if (cut === null && of.grant === 'read') continue; // of one that is cut nothing here tells whose grant it was
     unapproved.push({ ...of, cell: row.id, turnId: row.turnId, reason: row.classification.denial?.reason ?? null, ...(cut !== null && { cut: cut.id }) });
   }
   const calls = states.size === 0 ? NONE : { states, unapproved };
   memo.set(base, { hidden, calls });
   return calls;
-}
-
-// A grant is never cut (light-event.ts): it is the call's where it is as long as the call was, and begins as what is left of it
-function approvedAsCut(after: readonly Row[], hidden: ReadonlySet<TurnId>, { kind, subject }: BlockedState['call'], length: number): boolean {
-  return after.some((row) => row.kind === 'user' && row.consent !== undefined && !row.dropped && row.started === true && row.pending === undefined && row.unread !== true && (row.turnId === null || !hidden.has(row.turnId))
-    && row.consent.kind === kind && row.consent.subject.length === length && row.consent.subject.startsWith(subject));
 }
 
 // The store's rows with every folded turn whose line counts a classifier block drawn expanded in its place; the rows

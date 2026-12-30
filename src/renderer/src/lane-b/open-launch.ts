@@ -40,29 +40,26 @@
 import { beforePlace, liveEventIdOf } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
-import { FIRST_ANSWER_BYTES, isLight, marked } from '@shared/graph/light-event';
+import { isLight, marked } from '@shared/graph/light-event';
 import { HeldMessages } from '@shared/graph/takes-back';
+import { basisOf, samePlaces, type OpeningBasis } from '@shared/graph/opening-basis';
 import { bareOf } from '@shared/machine/address';
 import { isAppSynthesised } from '@shared/sessions/app-events';
 import type { EventSource, MawsBridge, SessionEventsInterest } from '@shared/ipc/schema';
 import type { EarlierPage, OpeningAnswer, OpeningShort } from '@shared/ipc/schema/session';
+import { readPage, readSince, type LaunchRead } from './launch-reads';
 
 export interface LaunchPlace {
   seq: number;
   idx: number;
 }
 
-/** One opening of a launch, for as long as this window goes on from it: the same only while it is the same object. */
-export interface Opening {
-  readonly launchId: string;
-  /** Of the engine host that places its events; null from one that doesn't say. */
-  readonly build: string | null;
-}
-/** Whether the two place events alike: what was read of one stands in the other. */
-export const samePlaces = (a: Opening | null, b: Opening | null): boolean => a !== null && b !== null && a.launchId === b.launchId && a.build === b.build;
+/** One opening of a launch, for as long as this window goes on from it: the same only while it is the same object. `samePlaces`: what was read of one stands in the other. */
+export type Opening = OpeningBasis;
+export { samePlaces };
 
-/** What is before a launch: that it was read, that it couldn't be (yet), or that the launch it was asked of is gone. `olderMessage` null: the host is still reading, and the cursor is good meanwhile. */
-export type Seam = { is: 'read'; earlier: EventId | null; olderMessage: boolean | null } | { is: 'unread'; why: string } | { is: 'gone' };
+/** What is before a launch: that it was read, that it couldn't be (yet), or that the launch it was asked of is gone. `olderMessage` null: the host is still reading, and the cursor is good meanwhile. `rows`: the app's own older than what an opening had room for. */
+export type Seam = { is: 'read'; earlier: EventId | null; olderMessage: boolean | null; rows: SessionEvent[] } | { is: 'unread'; why: string } | { is: 'gone' };
 
 /** What this window holds of a launch that it doesn't hold all of. */
 export interface PartLaunch {
@@ -194,7 +191,7 @@ class Held {
   #before: { earlier: EventId | undefined; olderMessage: boolean | null; read: boolean }; // in the transcript before it
 
   constructor(readonly app: AppSessionId, opening: OpeningAnswer, rows: SessionEvent[], readonly source: EventSource) {
-    this.opening = { launchId: opening.launchId, build: opening.build ?? null };
+    this.opening = basisOf(app, opening);
     this.whole = this.beginning = opening.from === undefined;
     const at = opening.from ?? START;
     this.from = { ...at, launchId: opening.launchId };
@@ -212,7 +209,7 @@ class Held {
   /** An answer that begins no later than what is held ends is one with it; false where it has a gap to it. */
   join(opening: OpeningAnswer, rows: SessionEvent[]): boolean {
     const from = opening.from ?? START;
-    if (!samePlaces(this.opening, { launchId: opening.launchId, build: opening.build ?? null }) || this.opening.build === null || this.#next.length > 0 || compare(from, this.#end) > 0) return false;
+    if (!samePlaces(this.opening, basisOf(this.app, opening)) || this.opening.build === null || this.#next.length > 0 || compare(from, this.#end) > 0) return false;
     const [held, last] = [this.#own.length, this.#end];
     this.#own = joined(this.#own, markedOf(opening));
     this.#rows = withRows(this.#rows, rows);
@@ -271,7 +268,8 @@ class Held {
   }
 
   /** What the transcript before the launch holds, once it is known. */
-  before({ earlier, olderMessage }: { earlier: EventId | null; olderMessage: boolean | null }): void {
+  before({ earlier, olderMessage, rows }: Omit<Extract<Seam, { is: 'read' }>, 'is'>): void {
+    this.#rows = withRows(this.#rows, rows);
     this.#before = { earlier: earlier ?? undefined, olderMessage, read: olderMessage !== null };
   }
 
@@ -358,16 +356,16 @@ class Launches {
       try {
         while (current()) {
           if (held.beginning || (enough === null ? read > 0 : enough(held.now()))) return read > 0 ? ('read' as const) : ('none' as const);
-          const { from: before, opening: { launchId, build } } = held;
-          const answer = await this.client.invoke('session.earlier', { appSessionId, launchId, build: build ?? '', before: { seq: before.seq, idx: before.idx }, maxBytes: FIRST_ANSWER_BYTES });
+          const { from: before } = held;
+          const answer = await readPage(this.client, held.opening, appSessionId, before);
           if (!current()) break;
           if (compare(before, held.from) !== 0) continue; // an answer reached further back meanwhile
-          if (!answer.ok && answer.error.code !== 'unknown_command') throw new Error(answer.error.message);
-          const page = answer.ok ? answer.value.page : null;
-          if (page === null) {
+          if (answer.is === 'failed') throw new Error(answer.why);
+          if (answer.is === 'gone') {
             this.#lose(appSessionId, held); // another launch runs, or another build places its events: this one can't be gone on from
             break;
           }
+          const page = answer.answer;
           if (!page.beginning && compare(page.from, before) >= 0) throw new Error('the session’s host sent nothing older');
           held.page(page);
           read += 1;
@@ -411,11 +409,7 @@ class Launches {
     if (!held.open) return false;
     if (held.push(events, told, rows) && !held.asking) {
       held.asking = true;
-      const over = (is: boolean) => {
-        if (this.held(appSessionId) === held && held.asking) this.#lose(appSessionId, held);
-        else if (is && this.held(appSessionId) !== held && this.held(appSessionId)?.whole !== false) this.#sayAgain(appSessionId); // it came whole, which who has a read of their own leaves
-      };
-      void this.open(appSessionId, () => {}).then(over);
+      void this.open(appSessionId, () => {}).then(() => void (this.held(appSessionId) === held && held.asking && this.#lose(appSessionId, held)));
     }
     return held.asking;
   }
@@ -450,6 +444,8 @@ class Launches {
       if (interest.kinds !== undefined && !opening.events.some((event) => interest.kinds!.includes(event.kind))) continue;
       reader.events({ how, appSessionId, events: markedOf(opening), opening, rows }, from);
     }
+    // it took the place of a launch held in part, which the readers of that one can't go on in: they leave this telling
+    if (how === 'whole' && held !== null && !held.beginning && this.held(appSessionId) !== held) this.#sayAgain(appSessionId);
   }
 
   #openedPart(appSessionId: AppSessionId, opening: OpeningAnswer, rows: SessionEvent[], from: EventSource): void {
@@ -546,32 +542,30 @@ export async function readOn(client: Client, appSessionId: AppSessionId, enough:
   }
 }
 
-/** The transcript before the launch of `opening`: its cursor, and whether a message to the person is in it. */
-export async function readSeam(client: Client, appSessionId: AppSessionId, opening: Opening): Promise<Seam> {
-  const { launchId, build } = opening;
-  if (build === null) return { is: 'gone' };
-  const held = () => {
-    const now = launchesOf(client).held(appSessionId);
-    return now !== null && samePlaces(now.opening, opening) ? now : null;
-  };
+/** The transcript before the launch of `opening`: its cursor, whether a message to the person is in it, and the app's rows no opening had room for. `soFar`: each cursor it gives while it is still being read, the last of which is the good one. */
+export async function readSeam(client: Client, appSessionId: AppSessionId, opening: Opening, soFar: (earlier: EventId) => void = () => {}): Promise<Seam> {
+  const held = () => launchesOf(client).held(appSessionId);
   const looked = held()?.beginning === true && held()?.whole === false; // a page that got there told that the transcript is still being read: this goes on with that look
-  let reading: EventId | null = null;
+  let reading: Extract<Seam, { is: 'read' }> | null = null;
+  const is = (seam: Extract<Seam, { is: 'read' }>): Seam => {
+    if (held()?.opening === opening) held()!.before(seam);
+    return seam;
+  };
   for (let tries = 0; tries <= SEAM_RETRIES; tries += 1) {
     if (tries > 0) await new Promise((resolve) => setTimeout(resolve, SEAM_RETRY_MS));
-    const answer = await client.invoke('session.earlier', { appSessionId, launchId, build, before: START, maxBytes: FIRST_ANSWER_BYTES, ...((looked || tries > 0) && { retry: true as const }) });
-    if (!answer.ok && answer.error.code !== 'unknown_command') return { is: 'unread', why: answer.error.message };
-    if (!answer.ok || answer.value.page === null) return { is: 'gone' };
-    const { earlier, olderMessage, olderMessageKnown } = answer.value.page;
-    reading = earlier ?? null;
-    if (olderMessageKnown === false) continue;
-    const read = { earlier: reading, olderMessage: olderMessage === true };
-    held()?.before(read);
-    return { is: 'read', ...read };
+    if (held() !== null && held()!.opening !== opening) return { is: 'gone' };
+    const answer: LaunchRead<EarlierPage> = await readPage(client, opening, appSessionId, START, looked || tries > 0);
+    if (held() !== null && held()!.opening !== opening) return { is: 'gone' };
+    if (answer.is === 'failed') return { is: 'unread', why: answer.why };
+    if (answer.is === 'gone') return answer;
+    const { earlier, olderMessage, olderMessageKnown, rows = [] } = answer.answer;
+    const seam = { is: 'read' as const, earlier: earlier ?? null, olderMessage: olderMessage === true, rows };
+    if (olderMessageKnown !== false) return is(seam);
+    if (seam.earlier === null) continue;
+    soFar(seam.earlier);
+    reading = { ...seam, olderMessage: null };
   }
-  if (reading === null) return { is: 'unread', why: 'the transcript is still being read' };
-  const read = { earlier: reading, olderMessage: null };
-  held()?.before(read);
-  return { is: 'read', ...read };
+  return reading === null ? { is: 'unread', why: 'the transcript is still being read' } : is(reading);
 }
 
 /**
@@ -598,10 +592,10 @@ export function watchLaunch(
     });
     if (part !== undefined && back !== undefined) await readEarlier(client, appSessionId, (now) => over || back.heard() || reaches(now, back.since), ({ events }) => over || hear(events));
     if (opened) return;
-    const answer = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null });
+    const answer = await readSince(client, appSessionId, null);
     if (over) return;
-    if (answer.ok) hear(answer.value.events);
-    else failed(new Error(answer.error.message));
+    if (answer.is === 'read') hear(answer.answer.events);
+    else failed(new Error(answer.is === 'failed' ? answer.why : 'the session’s launch is gone'));
   };
   const again = () => void read().catch((error: unknown) => over || failed(error));
   const off = listenToLaunch(client, { appSessionId, kinds }, {

@@ -29,7 +29,6 @@ import { sameTasks, withStatuses, type StatusedMeta } from '../../lane-a/agents/
 import { watchLaneA } from '../../lane-a/watches';
 import { forgetLaneAAgents, heldByOrigin, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
-import type { PartLaunch } from '../../lane-b/open-launch'; // RW10 G13
 import { agentWorkClient } from './client';
 import { applySnapshot, applyTaskEvents, emptyGraph, markExited, mergeRuns, mergeSidecars, removeTask, setStopping, TASK_EVENT_KINDS, withWaiting, type TaskGraph } from './model/task-graph';
 
@@ -249,12 +248,15 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       settleEnded(id);
     };
 
-    // RW10 G13: a launch held in part is folded again from its start each time more of it is told, in the place of what was
-    // read of it; what the disk, the status and the person say of its tasks is laid on again.
-    const applyPart = (id: AppSessionId, { events, launchId }: PartLaunch) => {
+    // RW10 G13: a launch as it was opened, or told again with more of it, is folded from its start, in the place of what was
+    // read of it: its host may place its events otherwise than before. What the disk, the status and the person say of its
+    // tasks is laid on again. A read of its own that is still out is older than what is told.
+    const applyLaunch = (id: AppSessionId, { events, launchId }: { events: readonly SessionEvent[]; launchId: string }) => {
       const w = watchOf(id);
       const e = read(id);
-      if (launchId !== e.launchId) return; // its status is still to come, and reads it
+      if (!w.wire || launchId !== e.launchId) return; // its status is still to come, and reads it
+      w.generation += 1;
+      w.held = null;
       const own = events.filter((ev) => ev.seq !== null && launchOf(ev.id) === launchId);
       let graph = applySnapshot(applyTaskEvents(w.before, own), w.status?.backgroundTasks ?? []);
       if (w.status?.process === 'exited') graph = markExited(graph, w.status.exit?.at ?? nowIso());
@@ -263,7 +265,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       const last = own.at(-1);
       w.frozen = null;
       w.cursorN = last === undefined ? Infinity : placeInRow(last.id);
-      write(id, { graph, lastSeq: last?.seq ?? null });
+      write(id, { graph, lastSeq: last?.seq ?? null, phase: 'live', error: null });
       remergeDisk(id);
       settleEnded(id);
       checkAbsence(id);
@@ -300,8 +302,15 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         .then(
           (snapshot) => {
             if (w.generation !== generation) return;
-            if (snapshot.part === undefined) applyWire(id, snapshot.events, snapshot.lastSeq);
-            else applyPart(id, snapshot.part);
+            if (snapshot.launchId !== undefined && snapshot.launchId === read(id).launchId) { // not told here, for it brought nothing new to who listens
+              const held = w.held ?? [];
+              applyLaunch(id, { events: snapshot.events, launchId: snapshot.launchId });
+              for (const batch of held) applyWire(id, batch);
+              return;
+            }
+            // what a history that isn't all there leaves out is asked for by the next read
+            if (snapshot.covers === false) w.frozen = { lastSeq: read(id).lastSeq, cursorN: w.cursorN };
+            applyWire(id, snapshot.events, snapshot.lastSeq);
             replayHeld();
             write(id, { phase: 'live', error: null });
             remergeDisk(id);
@@ -424,11 +433,15 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       const w = watchOf(id);
       w.remote = false;
       const client = agentWorkClient();
-      // RW5: a whole launch is what `startWire` asks for itself
       w.offs.push(client.onSession(id, {
-        events: ({ how, events }) => how !== 'whole' && onBatch(id, events),
-        part: ({ launch }) => void (w.wire && w.held === null && applyPart(id, launch)), // while a read of its own is out, that is what counts
-        readAgain: () => w.wire && startWire(id),
+        events: (told) => (told.how === 'whole' ? applyLaunch(id, { events: told.events, launchId: told.opening.launchId }) : onBatch(id, told.events)),
+        part: ({ launch }) => applyLaunch(id, launch),
+        readAgain() { // from its start: where this stands in it isn't known
+          if (!w.wire) return;
+          w.cursorN = Infinity;
+          write(id, { lastSeq: null });
+          startWire(id);
+        },
       }));
       // The current status first, the launch check among it, so a relaunch while nobody watched resets the cursor
       // before any snapshot is read.

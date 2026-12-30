@@ -45,8 +45,8 @@ function scene() {
   const handle = { scrollElement: scroller, following: false, scrollToEnd: vi.fn(), scrollToIndex } as unknown as TranscriptListHandle;
   const list = { current: handle };
   const initial = rowsOf('time:turn:e1', KEPT);
-  const view = renderHook(({ rows, loading, grew }: { rows: Row[]; loading: boolean; grew?: boolean }) => useKeepPlaceThroughOlderRows(list, rows, loading, (id) => rows.findIndex((r) => r.id === id), grew), {
-    initialProps: { rows: initial, loading: false } as { rows: Row[]; loading: boolean; grew?: boolean },
+  const view = renderHook(({ rows, loading, grew, revision }: { rows: Row[]; loading: boolean; grew?: boolean; revision?: number }) => useKeepPlaceThroughOlderRows(list, rows, loading, (id) => rows.findIndex((r) => r.id === id), grew, revision), {
+    initialProps: { rows: initial, loading: false } as { rows: Row[]; loading: boolean; grew?: boolean; revision?: number },
   });
   return { view, initial, row, scroller, handle, at: () => y, moveTo: (to: number) => void (y = to), grow: (to: number) => void (height = to) };
 }
@@ -82,6 +82,27 @@ describe('the reader’s place through an older page', () => {
     grown = 448;
     s.moveTo(548); // the list keeps the start of the row across its top edge
     s.view.rerender({ rows: [...rowsOf('user:u1'), ...rows], loading: false });
+    expect(s.at()).toBe(100);
+  });
+
+  it('a text a page brought the beginning of is kept by its end, where it is all that is in view', () => {
+    const s = scene();
+    const text = (words: string) => [{ id: 'time:turn:e1' }, { id: KEPT, kind: 'assistant_text', text: words }] as unknown as Row[];
+    s.view.rerender({ rows: text('of it, still being written'), loading: false });
+    s.moveTo(-300);
+    s.grow(900);
+    s.scroller.dispatchEvent(new Event('scroll'));
+    s.view.rerender({ rows: text('of it, still being written'), loading: true });
+    s.grow(1500);
+    s.view.rerender({ rows: text('The beginning of it, still being written'), loading: false });
+    expect(s.at()).toBe(-900);
+  });
+
+  it('a page another list asked for keeps the place too', () => {
+    const s = scene();
+    s.view.rerender({ rows: s.initial, loading: false, revision: 1 }); // the source has it; the store installs it later
+    s.moveTo(400);
+    s.view.rerender({ rows: rowsOf('time:turn:u1', 'user:u1', KEPT), loading: false, revision: 1 });
     expect(s.at()).toBe(100);
   });
 

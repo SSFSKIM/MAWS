@@ -8,6 +8,7 @@ import { marksApart, spelled, type OpeningEvent } from '@shared/graph/light-even
 import type { SessionEvent } from '@shared/graph/events';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { LightLaunch, type LaunchPlace } from '@shared/host/light-launch';
 import type { CommandName, CommandResult, EventName, MawsBridge } from '@shared/ipc/schema';
 import type { ContentPage, OpeningAnswer } from '@shared/ipc/schema/session';
@@ -126,15 +127,19 @@ export class LaunchWindow {
   #moved = false;
   #light = false;
   readonly #pager: HistoryPager;
+  readonly #address: AppSessionId;
   readonly #client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>;
 
   /** `listen` hears every event of the session's machine, in order. */
   constructor(readonly app: string, invoke: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>, listen: (listener: (name: EventName, payload: never) => void) => () => void) {
+    const address = addressOf('m_0123456789abcdef' as never, app as AppSessionId); // the window's name for it, as its bridge has it
+    this.#address = address;
+    const lifted = <T>(payload: T): T => ({ ...payload, appSessionId: address });
     this.#client = {
-      invoke: invoke as MawsBridge['invoke'],
-      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? readAsWindow(payload) : payload)))) as unknown as MawsBridge['on'],
+      invoke: ((name: CommandName, input: object) => invoke(name, { ...input, appSessionId: app })) as unknown as MawsBridge['invoke'],
+      on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? lifted(readAsWindow(payload)) : payload)))) as unknown as MawsBridge['on'],
       onSessionEvents: ((_interest: unknown, listener: (batch: never, from: never) => void) =>
-        listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(payload, {} as never)))) as unknown as MawsBridge['onSessionEvents'],
+        listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(lifted(payload), {} as never)))) as unknown as MawsBridge['onSessionEvents'],
     };
     const pager = new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {});
     this.#pager = pager;
@@ -143,7 +148,7 @@ export class LaunchWindow {
       if (history === null) void this.open();
       else this.#start(history, true);
     });
-    this.pages = launchPages(pager, this.#client, app as AppSessionId);
+    this.pages = launchPages(pager, this.#client, address);
     this.pages.onContent((events) => (this.state = replaceEvents(this.state, events)));
     const missed = (opening: OpeningAnswer | null) => {
       if (this.#opening || this.opens === 0) return;
@@ -153,7 +158,7 @@ export class LaunchWindow {
       if (events === null) void this.open();
       else this.#live(events);
     };
-    listenToLaunch(this.#client, { appSessionId: app as AppSessionId }, {
+    listenToLaunch(this.#client, { appSessionId: address }, {
       takesBack: true,
       part: ({ launch }) => { // RW10 G13
         if (this.#opening || this.opens === 0) return;
@@ -183,7 +188,7 @@ export class LaunchWindow {
     this.#moved = false;
     this.pages.forget();
     let drawn = false;
-    await openLaunch(this.#client, this.app as AppSessionId, (launch) => {
+    await openLaunch(this.#client, this.#address, (launch) => {
       if (run !== this.#run) return;
       const events = launch.part === undefined ? this.pages.opened(launch) : (this.pages.openedPart(launch.part)?.events ?? null);
       if (events === null) return;
@@ -195,7 +200,7 @@ export class LaunchWindow {
     if (run !== this.#run) return;
     this.#opening = false;
     if (!drawn) {
-      const answer = (await this.#client.invoke('session.events', { appSessionId: this.app as AppSessionId, afterSeq: null, limit: null })) as CommandResult<'session.events'>;
+      const answer = (await this.#client.invoke('session.events', { appSessionId: this.#address, afterSeq: null, limit: null })) as CommandResult<'session.events'>;
       if (run !== this.#run) return;
       this.#start(answer.ok ? answer.value.events : [], false);
       this.#moved ||= !answer.ok;
