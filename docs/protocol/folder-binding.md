@@ -200,6 +200,8 @@ The act is the one that starts any chat there, `session.spawn`, stepped up as be
 
 What others see of the chat is what they would see of one started in the folder by hand: with its first message its transcript names the folder, and the index files it under a project it discovers there. Before that message it is a session with no transcript; if its engine has to be started anew it runs again under the id it has, in the same folder or not at all: the word is in the signed act its record keeps.
 
+Until the host sees messages in its transcript, a remote chat’s uploads belong to the start too. The sender still names just the session. For each part and when a send reads a document back, the host checks the word in the signed start. Where the sender named no folder, or the start made a new worktree, the host keeps a word for the actual launch directory in its own index (`sessions.start_folder`, never on the wire). An old start with neither word can’t take an attachment until it has a conversation. Thereafter the session’s working folder decides, as before.
+
 In the app the first message is not part of the start. It is an ordinary message to the chat, under an id chosen at the press, so each of the two has its own answer:
 
 - [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record stays until the window says that the words are the chat's for good.
