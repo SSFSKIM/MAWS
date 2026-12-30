@@ -6,7 +6,7 @@ export const TERMINAL = {
   lostWhileArchived: 'Previous shell closed while the session was archived', // it had nothing running (`rest`)
   // P5 O7 M3: a terminal of another machine's session
   lostOnMachine: (machine: string) => `Previous shell no longer runs on ${machine}`, // a restored tab its machine listed no pty for (T269)
-  lostRemote: (machine: string) => `Terminal lost, this Mac can no longer reach it on ${machine}`, // the grant withdrawn, the link gone, the stream refused for good
+  lostRemote: (machine: string) => `Terminal lost: it ended on ${machine}, or this Mac can no longer reach it`, // its terminals' part stopped or was ended, the grant withdrawn, the stream refused for good
   // the right sidebar's five states: what fills the tab while it has no terminal, and where one could not be opened
   // RW9 F5: a tab whose machine can't be asked for its shell, which may well run on
   unreached: (machine: string) => `Can’t reach this terminal on ${machine}`,

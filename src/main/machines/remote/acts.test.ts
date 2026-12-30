@@ -175,11 +175,11 @@ describe('after a lost channel', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'done', result: 1 });
   });
 
-  it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop or an answer', async () => {
+  it('settles `not-sent`, sending nothing more, past those seconds, from a machine that names no ledger, and for a Stop, an answer or a restart', async () => {
     const waited: ActRequest = { ...SEND, pressedAt: Date.now() - 4_500 }; // it waited its turn before it was made
     const answer: ActRequest = { action: 'maws.ask.answer', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', askId: 'a' } };
     const stop: ActRequest = { action: 'session.interrupt', session: 'app-1', context: CONTEXT, args: { appSessionId: 'app-1', cancelEngineQueued: false } };
-    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(waited), await lost(SEND, { noted: null, said: null }), await lost(stop), await lost(answer)]) {
+    for (const { h, handle } of [await lost(SEND, { afterMs: 5_001 }), await lost(waited), await lost(SEND, { noted: null, said: null }), await lost(stop), await lost(answer), await lost({ action: 'machine.restart', args: { part: 'chats', start: 'w' }, executor: 'engine-host' })]) {
       expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
       expect(h.acts()).toHaveLength(1);
     }

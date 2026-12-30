@@ -672,3 +672,302 @@ describe('a relayed engine host gone while its relay drained it', () => {
     }
   });
 });
+
+// RW11 H5: a press on another machine's page. The supervisor's one operation for it: a part that stopped is started, chats
+// are handed over at a quiet moment, terminals' part is asked to exit, and nothing on the way ends a process by a signal.
+describe('renew', () => {
+  const state = (supervisor: HostSupervisor, owner: HostOwner = 'engine-host') => supervisor.snapshot(owner).state;
+  const calls = (fake: FakeSupervisor, inFlight: number) => ({ ...fake.status(), holder: { hosts: 1, adopted: 0, failed: 0, gate: null, handover: 'none', inFlight } });
+
+  // An engine host that hands over: how often it was asked to, and what it says of the calls it has in flight.
+  async function engine(options: Partial<FakeSupervisorOptions> = {}, inFlight = 0) {
+    const held = { inFlight, asked: 0, fail: false, slow: async () => {} };
+    const fake: FakeSupervisor = await startFake({
+      counts: { liveSessions: 1, rows: 1 },
+      register: (on) => {
+        on('host.supervisorStatus', async () => calls(fake, held.inFlight) as never);
+        on('host.interest', () => held.slow());
+        on('host.handover', async () => {
+          held.asked++;
+          if (held.fail) throw new Error('no drain here');
+          setTimeout(() => {
+            const said = calls(fake, 0);
+            fake.emit('host.supervisorStatus', { ...said, holder: { ...said.holder, handover: 'draining', detached: true } } as never); // before its exit, as the real one says it
+            setTimeout(() => void fake.die(), 20);
+          }, 5);
+          return { state: 'detaching' as const };
+        });
+      },
+      ...options,
+    });
+    const supervisor = makeSupervisor();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    void supervisor.start();
+    await until(() => state(supervisor) === 'ready');
+    return { fake, supervisor, held };
+  }
+
+  it('starts an engine host that hit its crash limit, and counts its crashes from the beginning', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.start();
+    for (let crash = 1; crash <= 3; crash++) {
+      await until(() => state(supervisor) === 'ready');
+      await fakes.at(-1)!.die({ keepLock: true });
+      await until(() => state(supervisor) !== 'ready');
+    }
+    await until(() => state(supervisor) === 'crashed');
+    await expect(supervisor.renew('engine-host', () => true)).resolves.toBe('taken');
+    await until(() => state(supervisor) === 'ready');
+    expect(fakes).toHaveLength(4);
+    await fakes.at(-1)!.die({ keepLock: true });
+    await until(() => state(supervisor) === 'ready' && fakes.length === 5); // a fourth crash in the minute, and not the limit
+  });
+
+  it('serves until its first quiet status, looks for room then, and hands over once; asked again meanwhile, it is busy', async () => {
+    const { fake, supervisor, held } = await engine({}, 1);
+    const looked = vi.fn(() => true);
+    await expect(supervisor.renew('engine-host', looked)).resolves.toBe('taken');
+    await expect(supervisor.renew('engine-host', looked)).resolves.toBe('busy');
+    await sleep(60);
+    expect([held.asked, looked.mock.calls.length, state(supervisor), supervisor.renewing('engine-host')]).toEqual([0, 0, 'ready', true]);
+    expect(await ping(supervisor)).toMatchObject({ ok: true, value: { pid: fake.pid } });
+    expect(supervisor.handoverState('engine-host')).toBeNull(); // no update is under way, so none is told
+    held.inFlight = 0;
+    fake.emit('host.supervisorStatus', calls(fake, 0) as never);
+    await until(() => state(supervisor) === 'ready' && supervisor.snapshot('engine-host').pid !== fake.pid);
+    expect([held.asked, looked.mock.calls.length, supervisor.renewing('engine-host'), fake.exits, processes.kills]).toEqual([1, 2, false, [], []]);
+    expect(supervisor.snapshot('engine-host').restarts).toBe(0);
+  });
+
+  it('asks a host that is quiet already for its status, since one is pushed only when something changes', async () => {
+    const { fake, supervisor, held } = await engine();
+    await supervisor.renew('engine-host', () => true);
+    await until(() => held.asked === 1 && state(supervisor) === 'ready' && supervisor.snapshot('engine-host').pid !== fake.pid);
+  });
+
+  it('without room at the quiet moment nothing is handed over: the host serves on, and a new press is taken', async () => {
+    const { fake, supervisor, held } = await engine();
+    await supervisor.renew('engine-host', () => false);
+    await until(() => !supervisor.renewing('engine-host'));
+    fake.emit('host.supervisorStatus', { ...calls(fake, 0), rows: 7 } as never);
+    await sleep(40);
+    expect([held.asked, state(supervisor), supervisor.snapshot('engine-host').pid]).toEqual([0, 'ready', fake.pid]);
+    await expect(supervisor.renew('engine-host', () => true)).resolves.toBe('taken');
+    await until(() => held.asked === 1);
+  });
+
+  it('looks for room once more after what was sent is answered: without it the host isn’t asked, and serves on with what was held', async () => {
+    const order: string[] = [];
+    const { fake, supervisor, held } = await engine();
+    held.slow = async () => (await sleep(80), void order.push('answered'));
+    const looked = vi.fn(() => (order.push('looked'), looked.mock.calls.length === 1));
+    const sent = supervisor.dispatch('engine-host', 'host.interest', { sessions: [] });
+    await supervisor.renew('engine-host', looked);
+    await until(() => state(supervisor) !== 'ready');
+    const meanwhile = ping(supervisor); // held for whoever serves next
+    await expect(meanwhile).resolves.toMatchObject({ ok: true, value: { pid: fake.pid } });
+    await expect(sent).resolves.toMatchObject({ ok: true });
+    expect(order).toEqual(['looked', 'answered', 'looked']);
+    await sleep(60);
+    expect([held.asked, state(supervisor), supervisor.snapshot('engine-host').pid, supervisor.renewing('engine-host'), supervisor.handoverState('engine-host'), fake.exits]).toEqual([0, 'ready', fake.pid, false, null, []]);
+    expect(supervisor.snapshot('engine-host').restarts).toBe(0);
+  });
+
+  it('an update that waits already is held to the same look: without room it goes on waiting', async () => {
+    const { fake, supervisor, held } = await engine({ buildId: 'an-older-build' }, 1);
+    let room = false;
+    await until(() => fake.emit('host.supervisorStatus', calls(fake, 1) as never));
+    await until(() => supervisor.handoverState('engine-host')?.state === 'waiting');
+    await supervisor.renew('engine-host', () => room);
+    held.inFlight = 0;
+    fake.emit('host.supervisorStatus', calls(fake, 0) as never);
+    await until(() => !supervisor.renewing('engine-host'));
+    expect(held.asked).toBe(0);
+    room = true;
+    fake.emit('host.supervisorStatus', { ...calls(fake, 0), rows: 7 } as never); // its next word, with room again
+    await until(() => held.asked === 1);
+  });
+
+  it('a press outlives the link: the same process reached again is still asked at its quiet moment, another one is not', async () => {
+    const { fake, supervisor, held } = await engine({}, 1);
+    await supervisor.renew('engine-host', () => true);
+    fake.dropClient();
+    await until(() => fake.connections.length === 2 && state(supervisor) === 'ready');
+    expect(supervisor.renewing('engine-host')).toBe(true);
+    held.inFlight = 0;
+    fake.emit('host.supervisorStatus', calls(fake, 0) as never);
+    await until(() => held.asked === 1 && state(supervisor) === 'ready' && !supervisor.renewing('engine-host'));
+    supervisor.stop();
+    await fakes.at(-1)!.die();
+
+    const other = await engine({}, 1);
+    await other.supervisor.renew('engine-host', () => true);
+    await other.fake.die({ keepLock: true });
+    await until(() => state(other.supervisor) === 'ready' && !other.supervisor.renewing('engine-host'));
+    expect(other.held.asked).toBe(0);
+  });
+
+  it('a host that did not hand over is served on, and the press is over', async () => {
+    const { fake, supervisor, held } = await engine();
+    held.fail = true;
+    await supervisor.renew('engine-host', () => true);
+    await until(() => held.asked === 1 && state(supervisor) === 'ready' && !supervisor.renewing('engine-host'));
+    await sleep(60);
+    expect([held.asked, supervisor.snapshot('engine-host').pid]).toEqual([1, fake.pid]);
+  });
+
+  it('leaves alone an engine host that cannot hand over, one of another build, one that holds the place without an answer, and one that rests', async () => {
+    const plain = await engine({ capabilities: [], register: undefined });
+    await expect(plain.supervisor.renew('engine-host', () => true)).resolves.toBe('older');
+    plain.supervisor.stop();
+    await plain.fake.die();
+
+    const refusing = await startFake({ protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 } });
+    const waiting = makeSupervisor();
+    void waiting.start();
+    await until(() => state(waiting) === 'crashed');
+    await expect(waiting.renew('engine-host', () => true)).resolves.toBe('nothing');
+    await sleep(TIMING.waitRetryMs * 2);
+    expect(refusing.exits.filter((when) => when === 'now')).toEqual([]);
+    waiting.stop();
+    await refusing.die();
+
+    await startFake({ answer: 'silent' });
+    const held = makeSupervisor();
+    void held.start();
+    await until(() => held.facts('engine-host').reason === 'held_lock');
+    await expect(held.renew('engine-host', () => true)).resolves.toBe('nothing');
+    held.stop();
+
+    const resting = makeSupervisor({ 'engine-host': { onDemand: true } });
+    await resting.start();
+    await expect(resting.renew('engine-host', () => true)).resolves.toBe('nothing');
+    expect(resting.parked('engine-host')).toBe(true);
+    expect(processes.kills).toEqual([]);
+  });
+
+  describe('the terminals’ part', () => {
+    const spawnInput = { appSessionId: 'app-1', label: 't1', cwd: '/', cols: 80, rows: 24 };
+    // A pty host whose terminals are named after its process, so that an answer says which one gave it
+    async function ptyHost(options: Partial<FakeSupervisorOptions> = {}) {
+      const at = siblingProfile('pty-host');
+      const spawns: number[] = [];
+      const runtime = (pid: number) => {
+        let opened = 0;
+        return createHostRuntime((on) => {
+          on('pty.spawn', async () => (spawns.push(pid), { ptyId: `${pid}-${++opened}` as never, pid: 4242 }));
+          on('pty.list', async () => ({ ptys: Array.from({ length: opened }, (_, i) => ({ ptyId: `${pid}-${i + 1}`, appSessionId: 'app-1', label: 't', pid: 4242, cwd: '/', shell: 'sh', cols: 80, rows: 24, spawnedAt: '2026-12-30T00:00:00.000Z', alive: true, paused: false, exit: null, offset: 0 })) }) as never);
+        });
+      };
+      onSpawn = (candidate) => void startFake({ pid: candidate.pid, runtime: runtime(candidate.pid) }, at);
+      const pid = processes.newPid();
+      const fake = await startFake({ pid, runtime: runtime(pid), ...options }, at);
+      const supervisor = makeSupervisor({ 'pty-host': { onDemand: true, detached: detachedOptions({ files: filesOf(at), buildPolicy: 'serve' }) } });
+      await supervisor.start();
+      supervisor.wake('pty-host');
+      return { fake, supervisor, at, spawns };
+    }
+    const holderOf = (fake: FakeSupervisor) => ({ pid: fake.pid, procStart: processes.alive.get(fake.pid)! });
+    const spawnOn = (supervisor: HostSupervisor) => supervisor.dispatch('pty-host', 'pty.spawn', spawnInput);
+
+    it('is asked to exit once the look agrees; a terminal asked for meanwhile is the new service’s', async () => {
+      const { fake, supervisor } = await ptyHost();
+      await spawnOn(supervisor);
+      let late: Promise<unknown> | null = null;
+      const renewed = await supervisor.renew('pty-host', async (ask) => {
+        late = spawnOn(supervisor); // held: what is looked at can't grow under the look
+        await expect(supervisor.renew('pty-host', async () => () => true)).resolves.toBe('busy');
+        const listed = await ask('pty.list', undefined);
+        return () => listed.ok && (listed.value as { ptys: unknown[] }).ptys.length === 1;
+      });
+      expect(renewed).toBe('taken');
+      const answered = await late;
+      expect(answered).toMatchObject({ ok: true, value: { ptyId: `${fakes.at(-1)!.pid}-1` } });
+      expect(fakes.at(-1)!.pid).not.toBe(fake.pid);
+      expect([fake.exits, supervisor.renewing('pty-host'), heard('pty.exit'), supervisor.snapshot('pty-host').restarts, processes.kills]).toEqual([['now'], false, 1, 0, []]);
+    });
+
+    it('with nothing asked meanwhile it rests afterwards, as after any exit it was asked for', async () => {
+      const { supervisor } = await ptyHost();
+      await until(() => state(supervisor, 'pty-host') === 'ready');
+      await expect(supervisor.renew('pty-host', async () => () => true)).resolves.toBe('taken');
+      await until(() => supervisor.parked('pty-host'));
+      expect(supervisor.renewing('pty-host')).toBe(false);
+    });
+
+    it('where the look finds another set it is left alone, and what was held goes to it', async () => {
+      const { fake, supervisor } = await ptyHost();
+      await spawnOn(supervisor);
+      let late: Promise<unknown> | null = null;
+      await expect(
+        supervisor.renew('pty-host', async () => {
+          late = spawnOn(supervisor);
+          return () => false;
+        }),
+      ).resolves.toBe('changed');
+      await expect(late).resolves.toMatchObject({ ok: true, value: { ptyId: `${fake.pid}-2` } });
+      expect([fake.exits, supervisor.renewing('pty-host')]).toEqual([[], false]);
+      await expect(supervisor.renew('pty-host', async () => Promise.reject(new Error('no list')))).resolves.toBe('changed');
+      const throws = () => {
+        throw new Error('no last look');
+      };
+      await expect(supervisor.renew('pty-host', async () => throws)).resolves.toBe('changed');
+      expect(supervisor.renewing('pty-host')).toBe(false);
+      expect(await spawnOn(supervisor)).toMatchObject({ ok: true });
+    });
+
+    it('one that refuses this build is asked to exit on its refused connection, and a new one starts', async () => {
+      const { fake, supervisor } = await ptyHost({ protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 } });
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      const looked = vi.fn();
+      await expect(supervisor.renew('pty-host', looked)).resolves.toBe('nothing'); // nobody said which
+      await expect(supervisor.renew('pty-host', looked, holderOf(fake))).resolves.toBe('taken');
+      await until(() => state(supervisor, 'pty-host') === 'ready');
+      expect([looked.mock.calls.length, fake.exits, processes.kills]).toEqual([0, ['now'], []]);
+    });
+
+    it('one that refuses in the place of the one that was seen is not asked, whether it was there first or came after', async () => {
+      const refuses = { protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 } };
+      const { fake, supervisor, at } = await ptyHost({ ...refuses, onExitNow: (own) => void own.die().then(() => (next = startFake(refuses, at))) });
+      let next: Promise<FakeSupervisor> | null = null;
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await expect(supervisor.renew('pty-host', vi.fn(), { pid: fake.pid, procStart: 'another start' })).resolves.toBe('taken');
+      await until(() => state(supervisor, 'pty-host') === 'crashed' && !supervisor.renewing('pty-host'));
+      expect(fake.exits).toEqual([]);
+      await supervisor.renew('pty-host', vi.fn(), holderOf(fake));
+      await until(() => next !== null);
+      const after = await next!;
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await sleep(TIMING.waitRetryMs * 2);
+      expect([fake.exits, after.exits, spawn.mock.calls.length, supervisor.facts('pty-host').reason]).toEqual([['now'], [], 0, 'incompatible']);
+    });
+
+    it('one that refuses this build and doesn’t go is left alone from then on: no try of it finds it to be asked again', async () => {
+      const { fake, supervisor } = await ptyHost({ protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 }, onExitNow: () => {} });
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await expect(supervisor.renew('pty-host', vi.fn(), holderOf(fake))).resolves.toBe('taken');
+      await until(() => state(supervisor, 'pty-host') === 'crashed', TIMING.startTimeoutMs * 3);
+      const reasons = new Set<unknown>();
+      for (const end = Date.now() + TIMING.startTimeoutMs * 2 + TIMING.waitRetryMs * 4; Date.now() < end; await sleep(20)) if (state(supervisor, 'pty-host') === 'crashed') reasons.add(supervisor.facts('pty-host').reason);
+      expect([[...reasons], fake.exits, processes.kills]).toEqual([['held_lock'], ['now'], []]);
+      await fake.die();
+      await until(() => state(supervisor, 'pty-host') === 'ready', 5_000);
+    });
+
+    it('an exit that never comes ends the press after a while: read as a host that doesn’t answer, given nothing, not killed', async () => {
+      const { fake, supervisor, spawns } = await ptyHost({ onExitNow: () => {} });
+      await spawnOn(supervisor);
+      await expect(supervisor.renew('pty-host', async () => () => true)).resolves.toBe('taken');
+      const late = spawnOn(supervisor);
+      await sleep(TIMING.startTimeoutMs / 2);
+      expect([supervisor.renewing('pty-host'), state(supervisor, 'pty-host')]).toEqual([true, 'ready']);
+      await expect(late).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+      expect([state(supervisor, 'pty-host'), supervisor.facts('pty-host').reason, supervisor.renewing('pty-host')]).toEqual(['crashed', 'held_lock', false]);
+      await sleep(TIMING.startTimeoutMs + TIMING.waitRetryMs * 3); // tried again: it would answer
+      expect([state(supervisor, 'pty-host'), fake.connections.length, spawns, processes.kills, heard('pty.exit')]).toEqual(['crashed', 1, [fake.pid], [], 0]);
+      await fake.die();
+      await until(() => state(supervisor, 'pty-host') === 'ready', 5_000);
+      expect([await spawnOn(supervisor), heard('pty.exit')]).toMatchObject([{ ok: true, value: { ptyId: `${fakes.at(-1)!.pid}-1` } }, 1]);
+    });
+  });
+});
