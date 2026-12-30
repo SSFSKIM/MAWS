@@ -13,14 +13,13 @@ import type { BrowserTab } from '@shared/browser/tab';
 import { validateBrowserUrl } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
 import { IconButton } from '../../../app/IconButton';
-import { isLoopbackLink } from '@shared/machine/loopback-link';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../../ipc/client';
 import { usePlace } from '../../../ipc/place';
 import { panelHost } from '../../../panel/host';
 import { copyScreenshot, inspect, openExternal, openMainTab, setMachine } from '../actions';
 import { BROWSER_COPY } from '../copy';
-import { forwardMarkOf, useNamed } from '../forward';
+import { useNamed } from '../forward';
 import { CheckIcon, ChevronRightIcon, MoreIcon } from '../icons';
 import { raiseNotice, requestShow } from '../store';
 import type { Room } from '../viewport';
@@ -42,8 +41,6 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
   const copy = BROWSER_COPY.menu;
   const web = tab ? validateBrowserUrl(tab.url) : null;
   const url = web?.ok ? web.url : null; // the page's address, when it has one
-  // RW9 F5: an address of another machine that isn't open here is nothing a program of this Mac could load
-  const elsewhere = tab !== null && (tab.machine ?? ipc.localMachine) !== ipc.localMachine && isLoopbackLink(tab.url) && forwardMarkOf(tab) === null;
   const live = tab !== null && !tab.suspended && tab.url !== ''; // a page in a view
   const shown = live && owns; // and in this chrome's pane, so find and zoom act on what the person sees
   const sizing = shown && room !== null && tab?.internal === null ? room : null; // U12a: the room a device size is offered in
@@ -80,7 +77,7 @@ export function OverflowMenu({ appSessionId, surface, tab, owns, room, onFind }:
           }}
           className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg"
         >
-          <Item disabled={url === null || elsewhere} onSelect={() => tab && openExternal(tab.tabId)}>
+          <Item disabled={url === null} onSelect={() => tab && openExternal(tab.tabId)}>
             {copy.openExternal}
           </Item>
           <Item

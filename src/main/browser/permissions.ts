@@ -5,8 +5,8 @@
 // hold it, since Chrome grants it on user activation without a prompt and a site's Copy button would otherwise fail on
 // every page; the agent never gets it, and `clipboard-read` stays denied. Checks answer the same; devices and screen capture
 // are refused; a fullscreen request is a denied permission like any other. HTTP authentication is cancelled (the page
-// shows the server's 401). The context menu's Copy and ⌘C are native and untouched.
-import type { Session } from 'electron';
+// shows the server's 401), but for the proxy a machine's pages go through, which main answers (RW9 F5). The context menu's Copy and ⌘C are native and untouched.
+import type { AuthInfo, Session } from 'electron';
 import { BROWSER_DENIED_MAX, type BrowserTab } from '@shared/browser/tab';
 import { hostOf } from '@shared/browser/url';
 import type { PreparePartition } from './partition';
@@ -48,8 +48,9 @@ export function preparePermissions(store: Pick<TabStore, 'entryOf' | 'update'>, 
 }
 
 // The per-page answers no session handler gives.
-export function guardPage(entry: TabEntry): void {
-  entry.view!.webContents.on('login', (event, _details, _authInfo, callback) => {
+export function guardPage(entry: TabEntry, answered: (asked: AuthInfo) => boolean = () => false): void {
+  entry.view!.webContents.on('login', (event, _details, authInfo, callback) => {
+    if (answered(authInfo)) return; // RW9 F5: a machine's proxy, answered for every request (index.ts); a second answer throws
     event.preventDefault();
     callback(); // no credentials: the request is cancelled
   });
