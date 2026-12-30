@@ -179,4 +179,5 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  'rl2.terminal-tools', // RW10 G9: TERMINAL_TOOLS_CAPABILITY
 ] as const;
