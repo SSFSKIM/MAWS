@@ -309,6 +309,10 @@ export class Machine {
   installed(build: Build, without: readonly string[] = []): { home: string; start(hubPort: number): Elsewhere } {
     return { home: this.home, start: (hubPort) => ({ hubPort, address: TAILNET, port: 47830, start: (given) => this.daemon(build, { ...given, ...(without.length > 0 && { MAWS_E2E_ENDPOINT_WITHOUT: without.join() }) }) }) };
   }
+  /** What is started there from now on says all it can. */
+  speaks(): void {
+    this.ctl('unset-environment', 'MAWS_E2E_ENDPOINT_WITHOUT');
+  }
   /** A line somebody runs in a shell there. */
   async types(line: string): Promise<{ code: number | null; said: string }> {
     const child = spawn('/bin/bash', ['-c', line], { env: this.#env, cwd: this.home, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

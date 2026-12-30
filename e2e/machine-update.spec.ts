@@ -79,7 +79,7 @@ const same = async (s: Stage, chats: readonly Chat[], before: readonly Shell[]) 
 };
 const ask = async (page: Page) => {
   await press(page, 'Update MAWS…').click();
-  await expect(question(page)).toContainText(`Update MAWS on ${NAME}?`);
+  await expect(question(page)).toContainText(`Update MAWS on ${NAME}`); // without the mark where it is done there
 };
 const confirm = (page: Page, act = 'Update MAWS') => question(page).getByRole('button', { name: act, exact: true }).click();
 
@@ -518,9 +518,12 @@ test('a Linux machine this Mac has no link to is updated in a terminal there, wi
       await expect.poll(() => github.asked.some((url) => url.endsWith('.tar.gz')), { timeout: 60_000 }).toBe(true);
       await picture(page, 'terminal-running');
       expect(m.runs()).toBe(older.release);
+      s.cut(); // the restart's own silence can be over before anybody reads of it: this one lasts
       github.free();
       await expect(says).toContainText(`${NAME} isn’t connected just now, as happens while MAWS restarts there. What you started goes on meanwhile.`, { timeout: 120_000 });
       await picture(page, 'terminal-away');
+      await expect.poll(() => m.runs(), { timeout: 120_000, message: 'what was run goes on without the connection' }).toBe(next.release);
+      s.restore();
       await expect(sheet).toHaveAttribute('data-update-there', 'done', { timeout: 120_000 });
       await expect(says).toHaveText(`${NAME} runs MAWS ${next.version} now.`);
       await picture(page, 'terminal-done');
@@ -551,6 +554,7 @@ test('where no terminal can be opened there, the line is given to run by hand, a
     await picture(page, 'line');
     await question(page).getByRole('button', { name: 'Close' }).last().click();
     expect(m.runs()).toBe(older.release);
+    m.speaks();
     const ran = await m.types(line);
     expect([ran.code, m.runs()], ran.said).toEqual([0, next.release]);
     await s.linkIs('up');
@@ -706,6 +710,7 @@ test('an older machine that can’t say what stops is updated all the same, and 
     await ask(page);
     await expect(question(page).getByRole('group', { name: 'Stops' })).toContainText('What this stops isn’t known.');
     await picture(page, 'question-not-known');
+    m.speaks();
     const starts = m.starts();
     await confirm(page);
     await expect(told(page)).toContainText(runsNow(scene.newer.version), { timeout: 180_000 });
