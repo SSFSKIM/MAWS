@@ -187,7 +187,7 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 | G7 | spec | `1778c5c78b` | #1423; doperpowers #1102, #1103, #1108 | landed | sminos (1.160.0, 1.161.0, 1.165.0) and MAWS (`da99581c2d`), proved between two hosts on Linux and on a hosted Mac. On the person's own machine `session.fates` doesn't ask whose session it is |
 | G8 | direct | `5d14a04ad5` | `rw10-g8` | in-flight | A halt, an idle retirement and an end with the machine wake on a plain Send; a stop by a person, and an end nobody can explain, ask for Resume & send |
 | G9 | direct | `05234eb630` | [#1410](https://github.com/SSFSKIM/MAWS/pull/1410); doperpowers #1105 | landed | `537879748`, sminos 1.162.0. Files and pictures into a terminal session are G6's |
-| G10 | decomposing | `5d14a04ad5` | `rw10-g10` | in-flight | Its list and cut first |
+| G10 | decomposing | `5d14a04ad5` | [its own map](2026-12-30-rw10-g10-controls-design.md) | in-flight | Six parts. `!` and deletion from afar are ruled in (30 December), the latter last and only for an owner of both the session and the machine |
 | G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
 | G12 | direct | — | — | not-dispatched | G1–G10, G13 |
 | G13 | direct | `05234eb630` | `rw10-g13-main` | in-flight | Its design had its one read. On hosted Macs, before the last fixes: newest work 136–146 ms after the press direct and 247–301 ms over the relay, the same at 3, 30 and 300 MB (before: 73 s at 300 MB). Its first pull request closes it: what a second would win is 30 to 50 ms of an opening |
