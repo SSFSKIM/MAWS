@@ -29,7 +29,7 @@ import { isEmptyChat } from './setup-actions';
 import { useRemoteSpawn } from './spawn-target';
 import { useSetup } from './store';
 import { toast } from '../stores/notices';
-import { fileKey, fileOfTab, heldFiles } from '../tools/code/files/tabs';
+import { documentOf, fileKey, fileOfTab, heldFiles } from '../tools/code/files/tabs';
 import { useViewer } from '../tools/code/viewer/viewer-store';
 
 /** A folder as a surface names it. */
@@ -155,7 +155,7 @@ export function moveFiles(chat: AppSessionId, to: string): boolean {
   const { machine } = target;
   let went = false;
   const moved = (at: MachineRef | null | undefined, file: string): string | null =>
-    at === machine && file.startsWith(`${from}/`) && useViewer.getState().entries.get(fileKey(machine, file))?.dirty !== true ? `${to}${file.slice(from.length)}` : null;
+    at === machine && file.startsWith(`${from}/`) && useViewer.getState().entries.get(documentOf(chat, fileKey(machine, file)))?.dirty !== true ? `${to}${file.slice(from.length)}` : null;
   for (const tab of workOf(chat)) {
     const layout = useLayout.getState();
     if (tab.kind === 'file') {

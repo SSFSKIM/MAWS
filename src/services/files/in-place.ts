@@ -194,8 +194,9 @@ export function createInPlace({ dir, log = () => {}, ended = () => {}, at = asyn
       if (found === null) return false; // it is being written
       const goal = path.endsWith('.back') ? was : now;
       const told = (saved: boolean) => head.op !== undefined && ended({ op: head.op, saved, hash: hashOf(saved ? now : was) });
-      if (found !== undefined && (found.equals(now) || found.equals(was))) {
-        told(found.equals(now));
+      // told as failed, a save that is all there is still to go back
+      if (found !== undefined && (found.equals(goal) || found.equals(was))) {
+        told(goal === now && found.equals(now));
       } else if (found !== undefined && (entry.torn === true || Math.abs(Number(stat.mtimeMs) - kept) < WRITTEN_WITHIN_MS) && tornFrom(found, was, now, goal === was)) {
         entry.torn = true; // until the rest is on the disk
         touch(entry);
