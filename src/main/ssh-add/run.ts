@@ -154,6 +154,9 @@ type Run = {
   arch: 'x64' | 'arm64' | null;
   pack: ManifestPack | null;
   name: string | null;
+  /** RW11 H3: the person ends the enrollment in this run's way (`failure.canEnd`); `again`: one the machine still held, so its command takes `--replace`. */
+  end: boolean;
+  again: boolean;
   enroll: Enrolling | null;
   /** A stop is under way (a cancel after the code, the connection lost, a refusal): the first to finish the run wins. */
   finishing: boolean;
@@ -262,13 +265,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     return released;
   }
 
-  function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left } = {}): void {
+  function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left; canEnd?: boolean } = {}): void {
     cancelUnwritten(run);
     refreshUpdateLink(run);
     const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, scrub(run, value)]));
     // a lookup that did not finish showed no install note (A21); a failed run's details still say it wasn't known
     const unknownClaude = run.facts?.claude === null ? "\ncouldn’t tell whether Claude Code is installed: the login shell's lookup did not finish within 10 s" : '';
-    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null };
+    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null, canEnd: options.canEnd === true };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     run.facts = null; // A15: what the machine reported may carry what it reflected; the published status is all that stays
@@ -438,7 +441,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     // An add: A19 first, from identities alone, so a machine already enrolled fetches no pack and meets no pack's floor
     const decided = await decide(run, facts);
     if (!at(run, 'checking')) return;
-    if (decided.kind === 'refused') return fail(run, decided.reason, 'checking', { values: decided.values });
+    if (decided.kind === 'refused') return fail(run, decided.reason, 'checking', { values: decided.values, canEnd: decided.canEnd });
     if (decided.kind === 'already') return already(run, facts, decided.name);
     // then what installs, the pack's floor when something does, and A18 and A20
     const order = orderBuilds(deps.app, facts.installed);
@@ -490,7 +493,27 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       if (classified.kind === 'listed') return { kind: 'already', name: (await port.head())?.lists(keys.ref)?.name ?? keys.name ?? '' };
       if (classified.kind !== 'none') return { kind: 'refused', reason: 'sign-pending', values: named };
     }
-    return { kind: 'refused', reason: keys.enrollment === 'org-listed' ? 'listed-there' : 'left-enrolled', values: named };
+    if (keys.enrollment === 'org-listed') return { kind: 'refused', reason: 'listed-there', values: named };
+    return leftBehind(run, keys.ref, named);
+  }
+
+  /**
+   * RW11 H3: the machine says that the hub has its key, and nobody approved it: an enrollment broken off. Ended at the hub on
+   * the person's press, this Mac's or another's (its signed state, if one still waits, is then refused), and the machine is
+   * enrolled as new; without the press the card offers it. An older hub ends none, and the card says so.
+   */
+  async function leftBehind(run: Run, ref: string, named: Record<string, string>): Promise<Decision> {
+    const open = await port.attemptsOf(ref);
+    if (open === null) return { kind: 'refused', reason: 'left-enrolled', values: named };
+    if (!run.end) return { kind: 'refused', reason: 'left-enrolled', values: named, canEnd: true };
+    for (const attempt of open) {
+      const ended = await port.endAttempt(attempt.id);
+      if (!ended.ok) return { kind: 'refused', reason: 'left-enrolled', values: named };
+      if (ended.state === 'listed') return { kind: 'refused', reason: 'listed-there', values: named };
+      log(run, `ended the enrollment as ${attempt.name} left there`);
+    }
+    run.again = true;
+    return { kind: 'new' };
   }
 
   function linkOf(run: Run, facts: MachineFacts, ref: string, mawsd: LinkRecord['mawsd']): LinkRecord | null {
@@ -647,7 +670,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     run.facts = facts;
     const decided = await decide(run, facts);
     if (!at(run, 'installing')) return;
-    if (decided.kind === 'refused') return fail(run, decided.reason, 'installing', { values: decided.values });
+    if (decided.kind === 'refused') return fail(run, decided.reason, 'installing', { values: decided.values, canEnd: decided.canEnd });
     if (decided.kind === 'already') return already(run, facts, decided.name);
     if (decided.kind === 'deferred') return fail(run, 'enroll', 'enrolling', { technical: "the machine's keys could not be read after the install" });
     move(run, 'enrolling');
@@ -659,8 +682,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   async function enroll(run: Run): Promise<void> {
     const name = run.name!;
     // §11: both questions asked again before the code is minted, since minutes may have passed
-    const refused = port.mayEnroll() ?? port.checkName({ name });
-    if (refused !== null) return fail(run, 'start-refused', 'enrolling', { values: { reason: refused.reason } });
+    const refused = port.mayEnroll() ?? port.checkName({ name, ...refOf(run) });
+    if (refused !== null) return fail(run, 'start-refused', 'enrolling', { values: { reason: refused.reason, ...(refused.suggest === undefined ? {} : { suggest: refused.suggest }) } });
     if (port.signPending()) return fail(run, 'sign-pending', 'enrolling');
     const e: Enrolling = { generation: null, written: false, cancelled: false, redeemed: false, candidate: null, matched: false, unproven: 0, approving: null };
     run.enroll = e;
@@ -696,9 +719,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
    * the run went on without it (refused, ended, or stopped by a failure it handled).
    */
   async function mintAndWrite(run: Run, e: Enrolling, name: string): Promise<{ reading: EnrollReading; writtenAt: number } | null> {
-    const started = await port.start({ name }, run.asker);
+    let started = await port.start({ name, ...refOf(run) }, run.asker);
+    // RW11 H3: another enrollment holds the name, and the person said to end it
+    if (!started.ok && started.underWay !== undefined && run.end && at(run, 'enrolling') && (await port.endAttempt(started.underWay.id)).ok && at(run, 'enrolling')) {
+      started = await port.start({ name, ...refOf(run) }, run.asker);
+    }
     if (!started.ok) {
-      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason } });
+      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason, ...(started.underWay?.by == null ? {} : { by: started.underWay.by }) }, canEnd: started.underWay !== undefined });
       return null;
     }
     e.generation = started.generation;
@@ -712,7 +739,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     // A28's 200 s run from here: the channel that carries the code is invoked now
     const writtenAt = now();
     try {
-      const ran = await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['enroll', '--name', name, '--json'] }), { stdin: `${started.code}\n`, timeoutMs: ENROLL_COMMAND_MS });
+      const ran = await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['enroll', '--name', name, ...(run.again ? ['--replace'] : []), '--json'] }), { stdin: `${started.code}\n`, timeoutMs: ENROLL_COMMAND_MS });
       return { reading: readEnroll(ran), writtenAt };
     } catch (error) {
       if (error instanceof SshTimeout) return { reading: { kind: 'unknown', exit: -1 }, writtenAt };
@@ -720,6 +747,12 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       return null;
     }
   }
+
+  /** The machine's ref where it has said one; a computer that never ran MAWS has none yet, and is no other machine (RW11 H3). */
+  const refOf = (run: Run): { ref?: string } => {
+    const ref = run.facts?.keys?.ref ?? run.facts?.ref ?? null;
+    return ref === null ? {} : { ref };
+  };
 
   const wrapperOf = (run: Run): string => run.facts!.wrapper ?? `${run.facts!.profile}/mawsd/bin/mawsd`;
 
@@ -860,8 +893,21 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       else if (classified.kind === 'pending') outcome = { kind: 'pending', name: c.name, waits: classified.waits };
       left = classified.kind === 'fork' ? 'signed-fork' : e.unproven > 0 ? 'unsure' : 'unsigned';
     }
-    const signed = outcome !== null || left === 'signed-fork';
-    if (!signed && e.generation !== null) port.cancelRun({ generation: e.generation }, run.asker);
+    // RW11 H3: a hub that keeps attempts settles what is left: once it ended this one, nothing of it stands, whatever was asked
+    // of the signer; and where it was listed first, the head read again says so.
+    if (outcome === null && left !== 'signed-fork' && e.generation !== null) {
+      const word = await port.endRun(e.generation);
+      if (current !== run) return;
+      if (word === 'ended') left = 'ended';
+      else if (word === 'unasked' && left !== 'unsure') left = 'unended';
+      else if (word === 'listed' && e.candidate !== null) {
+        const { ref, keyId, name: as } = e.candidate;
+        const again = await port.classify(ref, keyId).catch(() => ({ kind: 'none' }) as const);
+        if (current !== run) return;
+        if (again.kind === 'listed') outcome = { kind: 'added', name: as, version: again.version, synced: false, claude: run.facts?.claude !== false };
+        else left = 'unsure';
+      }
+    }
     if (outcome?.kind === 'added') {
       outcome.synced = await sync(run);
       if (current !== run || ended(run)) return;
@@ -921,6 +967,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       arch: null,
       pack: null,
       name: null,
+      end: input.purpose === 'add' && input.end === true,
+      again: false,
       enroll: null,
       finishing: false,
       verified: false,
@@ -973,8 +1021,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       return machineNameKey(name) === machineNameKey(run.ready!.name) ? null : { ok: false, reason: 'shape', detail: `the org binds this machine to the name ${run.ready!.name}` };
     }
     if (run.purpose === 'update') return null;
-    const refused = port.checkName({ name });
-    return refused === null ? null : { ok: false, reason: refused.reason, detail: refused.detail ?? '' };
+    const refused = port.checkName({ name, ...refOf(run) });
+    return refused === null ? null : { ok: false, reason: refused.reason, detail: refused.detail ?? '', ...(refused.suggest === undefined ? {} : { suggest: refused.suggest }) };
   };
 
   return {

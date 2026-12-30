@@ -44,7 +44,7 @@
 //
 // Network calls and adoptions run outside the signing store's updates (whose queue adoption's anchor write waits on).
 // Electron-free: the state signer is injected (step-up.ts's `createStateSigner`, imported here for its type only).
-import { canonicalize, isSignedOrgState, stateHash, verifySuccessor, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
+import { canonicalize, isSignedOrgState, stateHash, verifySuccessor, type MachineEntry, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import type { StateSigner } from '../device/step-up';
 import { checkSuccessor, type Finding, type SupersededOffer } from './checks';
 import type { HubRow, Obligation, Pending, Unsent } from './files';
@@ -100,7 +100,7 @@ export type PublishOutcome = SignOutcome & { published?: true };
 export type SignOutcome =
   | { ok: true; version: number }
   | HeldSigned
-  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale'; detail?: string; kept?: false }
+  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale' | 'enroll-ended' | 'overtaken'; detail?: string; kept?: false }
   | { ok: false; reason: 'refused'; findings: Finding[]; kept?: false };
 
 /**
@@ -180,6 +180,13 @@ export type OrgSignerDeps = {
    * relaunch), with what it was kept with: a drop's `hubRow` is the session's to delete. A discard is no settlement.
    */
   settled?(slot: Pending): void;
+  /**
+   * RW11 H3: an enrollment this Mac began at a hub that keeps attempts, by the key its machine posted. A state that carries
+   * one alone and can't be taken any more is dropped with no question (`droppable`).
+   */
+  attempt?(pub: string): boolean;
+  /** Such a state was dropped: `ended` where the hub said that the attempt had ended, else another state came first. */
+  dropped?(enrollment: { name: string; ref: string; pub: string; ended: boolean }): void;
   now?(): number;
   log(line: string): void;
 };
@@ -243,6 +250,29 @@ export async function judgePending(pending: Pending, view: HeldOrg): Promise<'he
   if (at !== undefined) return (await stateHash(at.state)) === (await stateHash(pending.signed.state)) ? 'held' : 'fork';
   const head = view.head();
   return head.state.version === version - 1 && (await stateHash(head.state)) === pending.parent ? 'candidate' : 'fork';
+}
+
+/** The machines `next` lists with a key `parent` does not list (RW11 H3): newly enrolled, or enrolled again with a new key. */
+const enrolledBy = (parent: OrgState, next: OrgState): MachineEntry[] => next.machines.filter((m) => !parent.machines.some((p) => p.pub === m.pub));
+export const enrolls = (parent: OrgState, next: OrgState): boolean => enrolledBy(parent, next).length > 0;
+
+/**
+ * The one enrollment `next` carries beside nothing else (RW11 H3): its machine listed, its name bound where it wasn't, and
+ * the key it replaces retired. Null for a state that changes anything more, which the person may want back.
+ */
+export function onlyEnrollment(parent: OrgState, next: OrgState): MachineEntry | null {
+  const [machine, ...more] = enrolledBy(parent, next);
+  if (machine === undefined || more.length > 0) return null;
+  const was = parent.machines.find((m) => m.ref === machine.ref);
+  const expected = structuredClone(parent);
+  Object.assign(expected, { version: next.version, prev: next.prev, issued: next.issued });
+  if (was === undefined) expected.machines.push(machine);
+  else expected.machines = expected.machines.map((m) => (m.ref === machine.ref ? { ...m, pub: machine.pub } : m));
+  if (!parent.machineNames.some((n) => n.ref === machine.ref)) expected.machineNames.push({ name: machine.name, ref: machine.ref });
+  const retired = next.retired.slice(parent.retired.length);
+  if (retired.length !== (was === undefined ? 0 : 1) || retired.some((r) => r.pub !== was?.pub)) return null;
+  expected.retired.push(...retired);
+  return canonicalize(expected) === canonicalize(next) ? machine : null;
 }
 
 /**
@@ -516,9 +546,36 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
       await follow(hub, asked);
       // The hub's chain holds it after all (an earlier post of the same bytes): settled.
       if (await clearIfHeld()) return { ok: true, version };
+      if (await dropEnrollment(asked, false)) return { ok: false, reason: 'overtaken', kept: false };
       return { ok: false, reason: 'hub', detail: answer.error };
     }
+    if (answer.kind === 'status' && answer.status === 409 && answer.error === 'attempt-ended' && (await dropEnrollment(asked, true))) return { ok: false, reason: 'enroll-ended', kept: false };
     return { ok: false, reason: 'hub', detail: describe(answer) };
+  }
+
+  /**
+   * RW11 H3: drops the slot where it carries one enrollment of this Mac's and nothing more, and the hub's chain, read now,
+   * doesn't hold it. The hub decides which came first, the enrollment's end or its state, and another state may have come
+   * before both: either way this one can never be taken, nobody has to be asked, and left where it is it would stop every
+   * further signature. Written off as a discard is. Whether it was dropped.
+   */
+  async function dropEnrollment(asked: number, ended: boolean): Promise<boolean> {
+    const file = store.get();
+    if (file === 'damaged' || file.pending === null || deps.attempt === undefined) return false;
+    const slot = file.pending;
+    const parent = deps.held()?.since(slot.signed.state.version - 2).states.find((s) => s.state.version === slot.signed.state.version - 1);
+    if (parent === undefined || (await stateHash(parent.state)) !== slot.parent) return false;
+    const machine = onlyEnrollment(parent.state, slot.signed.state);
+    if (machine === null || !deps.attempt(machine.pub)) return false;
+    const outcome = await discardLocked(slot.hash, asked);
+    if (!outcome.ok) return false;
+    log(`version ${slot.signed.state.version} carried the enrollment of ${machine.name} alone, which ${ended ? 'had ended' : 'another state overtook'}: dropped`);
+    try {
+      deps.dropped?.({ name: machine.name, ref: machine.ref, pub: machine.pub, ended });
+    } catch (error) {
+      log(`a listener of a dropped enrollment failed: ${(error as Error).message}`);
+    }
+    return true;
   }
 
   /** What the hub said of a post of `signed`: `detail` a refusal the status names, null an acceptance or no answer. */
@@ -527,6 +584,55 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     if (detail !== null) refusal = { key, detail };
     else if (refusal?.key === key) refusal = null;
     announce();
+  }
+
+  /** The discard of the proposal `named` (`DiscardOutcome`), on the owner's confirmation or for `dropEnrollment`. */
+  async function discardLocked(named: string, asked: number, asOwner = false): Promise<DiscardOutcome> {
+    if (!live(asked)) return { ok: false };
+    const file = store.get();
+    if (file === 'damaged') return { ok: false, reason: 'signing' };
+    if (file.pending === null) return { ok: false, reason: 'none' };
+    const slot = file.pending;
+    // The owner's consent is to the proposal they were shown: a slot replaced since is not theirs to discard.
+    if (slot.hash !== named) return { ok: false, reason: 'stale' };
+    const version = slot.signed.state.version;
+    if (await clearIfHeld()) return { ok: false, reason: 'held' };
+    const hub = deps.hub();
+    if (hub === null) return { ok: false, reason: 'hub' };
+    // The hub's chain from the slot's version, adopted first: the floor after the discard is its head.
+    const followed = await follow(hub, asked, version - 1);
+    if (!live(asked)) return { ok: false };
+    if (followed === null || !followed.read.ok) return { ok: false, reason: 'hub' };
+    const served = followed.read.value;
+    const there = served.chain.find((s) => s.state.version === version);
+    if (there !== undefined && canonicalize(there.state) === canonicalize(slot.signed.state)) {
+      // The hub holds it: adopted with the read, it settles as the hub's.
+      await clearIfHeld().catch(() => false);
+      return { ok: false, reason: 'held' };
+    }
+    const hubVersion = isSignedOrgState(served.head) ? served.head.state.version : 0;
+    const view = deps.held();
+    if (view === null || view.head().state.version < hubVersion) return { ok: false, reason: 'hub' };
+    // The slot's own hash (the store computed it), so no await falls between the lifecycle check and the enqueue.
+    const hash = slot.hash;
+    const key = canonicalize(slot.signed.state);
+    if (!live(asked)) return { ok: false };
+    const done = await store.update<'stopped' | { unsent: boolean; marker: Unsent | null } | null>((f) => {
+      // A sign-out since the owner confirmed: the hub was read for the lifecycle that ended, so nothing is discarded on it.
+      if (!live(asked)) return { next: f, value: 'stopped' as const };
+      if (f.pending === null || canonicalize(f.pending.signed.state) !== key) return { next: f, value: null };
+      const { hub: atHub, machines } = f.pending.exposed;
+      const marker = f.pending.unsent;
+      f.pending = null;
+      f.deliveries = f.deliveries.filter((o) => o.hash !== hash);
+      f.abandoned.push({ hash, version, hub: atHub, machines: [...machines] });
+      return { next: f, value: { unsent: !atHub && machines.length === 0, marker } };
+    });
+    if (done === 'stopped') return { ok: false };
+    if (done === null) return { ok: false, reason: 'none' };
+    if (heldHere?.hash === hash) heldHere = null;
+    log(`pending version ${version} ${hash} abandoned${asOwner ? " on the owner's word" : ''}${done.unsent ? ' (never sent)' : ''}${done.marker === null ? '' : ` (held for ${done.marker.kind} ${done.marker.id})`}; the hub's head is version ${hubVersion}`);
+    return { ok: true, unsent: done.unsent, hubVersion, ...(there === undefined ? {} : { forkAt: version }), marker: done.marker };
   }
 
   async function settleLocked(asked: number): Promise<void> {
@@ -557,6 +663,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
       }
     }
     if (verdict === 'held') await clear(slot);
+    else if (await dropEnrollment(asked, false)) return;
     else log(`pending version ${version} is a fork: another state holds its version; it waits for the owner's discard`);
   }
 
@@ -784,53 +891,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     async discardPending(confirmed, named) {
       if (confirmed !== true) return { ok: false };
       const asked = epoch;
-      const outcome = await exclusive(async (): Promise<DiscardOutcome> => {
-        if (!live(asked)) return { ok: false };
-        const file = store.get();
-        if (file === 'damaged') return { ok: false, reason: 'signing' };
-        if (file.pending === null) return { ok: false, reason: 'none' };
-        const slot = file.pending;
-        // The owner's consent is to the proposal they were shown: a slot replaced since is not theirs to discard.
-        if (slot.hash !== named) return { ok: false, reason: 'stale' };
-        const version = slot.signed.state.version;
-        if (await clearIfHeld()) return { ok: false, reason: 'held' };
-        const hub = deps.hub();
-        if (hub === null) return { ok: false, reason: 'hub' };
-        // The hub's chain from the slot's version, adopted first: the floor after the discard is its head.
-        const followed = await follow(hub, asked, version - 1);
-        if (!live(asked)) return { ok: false };
-        if (followed === null || !followed.read.ok) return { ok: false, reason: 'hub' };
-        const served = followed.read.value;
-        const there = served.chain.find((s) => s.state.version === version);
-        if (there !== undefined && canonicalize(there.state) === canonicalize(slot.signed.state)) {
-          // The hub holds it: adopted with the read, it settles as the hub's.
-          await clearIfHeld().catch(() => false);
-          return { ok: false, reason: 'held' };
-        }
-        const hubVersion = isSignedOrgState(served.head) ? served.head.state.version : 0;
-        const view = deps.held();
-        if (view === null || view.head().state.version < hubVersion) return { ok: false, reason: 'hub' };
-        // The slot's own hash (the store computed it), so no await falls between the lifecycle check and the enqueue.
-        const hash = slot.hash;
-        const key = canonicalize(slot.signed.state);
-        if (!live(asked)) return { ok: false };
-        const done = await store.update<'stopped' | { unsent: boolean; marker: Unsent | null } | null>((f) => {
-          // A sign-out since the owner confirmed: the hub was read for the lifecycle that ended, so nothing is discarded on it.
-          if (!live(asked)) return { next: f, value: 'stopped' as const };
-          if (f.pending === null || canonicalize(f.pending.signed.state) !== key) return { next: f, value: null };
-          const { hub: atHub, machines } = f.pending.exposed;
-          const marker = f.pending.unsent;
-          f.pending = null;
-          f.deliveries = f.deliveries.filter((o) => o.hash !== hash);
-          f.abandoned.push({ hash, version, hub: atHub, machines: [...machines] });
-          return { next: f, value: { unsent: !atHub && machines.length === 0, marker } };
-        });
-        if (done === 'stopped') return { ok: false };
-        if (done === null) return { ok: false, reason: 'none' };
-        if (heldHere?.hash === hash) heldHere = null;
-        log(`pending version ${version} ${hash} abandoned on the owner's word${done.unsent ? ' (never sent)' : ''}${done.marker === null ? '' : ` (held for ${done.marker.kind} ${done.marker.id})`}; the hub's head is version ${hubVersion}`);
-        return { ok: true, unsent: done.unsent, hubVersion, ...(there === undefined ? {} : { forkAt: version }), marker: done.marker };
-      });
+      const outcome = await exclusive(() => discardLocked(named, asked, true));
       await refreshNow();
       return outcome;
     },

@@ -35,12 +35,13 @@ vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.r
 import type { ClientId } from '@shared/ipc/client';
 import { OrgEnrollingStatusSchema, type OrgEnrollingStatus, type SignResult } from '@shared/ipc/schema/org';
 import { createStateSigner, type Confirmation, type StepUpPrompt } from '../device/step-up';
-import { createEnrollment, ENROLL_TTL_S, type Enrollment, type EnrollmentContext } from './enroll';
-import { orgFiles, SIGNING_FILE, type SigningFile } from './files';
+import { createEnrollment, ENROLL_TTL_S, REPLACED_KEY_S, type Enrollment, type EnrollmentContext, type EnrollmentDeps } from './enroll';
+import { orgFiles, SIGNING_FILE, type OrgFiles, type SigningFile } from './files';
 import { startHeldOrg, type HeldOrg } from './held';
-import type { EnrollmentKey, HubClient, HubResult, MintedEnrollment, Served } from './hub-client';
+import type { EnrollmentKey, HubAttempt, HubClient, HubResult, MintedEnrollment, Served } from './hub-client';
+import { createOwnAttempts, type OwnAttempts } from './own-attempts';
 import { heldOrgSession, type SignedIn } from './session';
-import { createOrgSigner, type OrgSigner, type SignOutcome } from './signer';
+import { createOrgSigner, type OrgSigner, type OrgSignerDeps, type SignOutcome } from './signer';
 import { createSigningStore } from './signing-store';
 
 const ORG = 'org-enroll';
@@ -50,6 +51,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 const newRef = () => base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
 
+type DroppedEnrollment = Parameters<NonNullable<OrgSignerDeps['dropped']>>[0];
 type TestDevice = { device: Device; channel: SigningKey; stepUp: SigningKey };
 async function newDevice(id: string): Promise<TestDevice> {
   const channel = await generateSigningKey();
@@ -65,24 +67,67 @@ async function machineKey(code: string, id: string, input: { name: string; ref: 
 
 /** The hub as the enrollment and the signer meet it: minted enrollments, each one's posted key, and the chain. */
 class FakeHub implements HubClient {
-  mints: Array<{ ttl_s: number; machine?: string }> = [];
+  mints: Array<{ ttl_s: number; machine?: string; name?: string; attempt?: true }> = [];
   enrollments: MintedEnrollment[] = [];
   keys = new Map<string, EnrollmentKey>();
   reads: string[] = [];
   /** Answers the next key reads, one each, before the posted keys are served. */
   answers: Array<HubResult<EnrollmentKey>> = [];
   /** The next key read is held until the suite releases it. */
+  /** What happens at the hub just before a signed state arrives. */
+  arriving: (() => void) | null = null;
   hold: { armed: boolean; release: (() => void) | null } = { armed: false, release: null };
   mintAnswer: HubResult<MintedEnrollment> | null = null;
   posts: SignedOrgState[] = [];
   constructor(public states: SignedOrgState[]) {}
 
-  async mintEnrollment(body: { ttl_s: number; machine?: string }): Promise<HubResult<MintedEnrollment>> {
+  /** RW11 H3: a hub that keeps attempts, as desk-hub's does (objects/attempts.ts); one that doesn't answers no mark. */
+  keeps = false;
+  kept = new Map<string, HubAttempt>();
+  /** The next calls to end an attempt that get no answer. */
+  deaf = 0;
+  private marked(minted: MintedEnrollment, body: { name?: string; machine?: string; attempt?: true }): MintedEnrollment {
+    if (!this.keeps || body.attempt !== true) return minted;
+    const name = (body.name ?? body.machine) as string;
+    this.kept.set(minted.id, { id: minted.id, name, replaces: body.machine !== undefined, by: OWNER, created: iso(Date.now()), ends: minted.expires, state: 'open' });
+    return { ...minted, attempt: true };
+  }
+  async attempts(): Promise<HubResult<HubAttempt[]>> {
+    if (!this.keeps) return { ok: false, kind: 'status', status: 404, error: 'no-endpoint' };
+    return { ok: true, value: [...this.kept.values()].filter((a) => a.state !== 'ended' && a.state !== 'listed').map((a) => structuredClone(a)) };
+  }
+  async attempt(id: string): Promise<HubResult<HubAttempt>> {
+    const held = this.kept.get(id);
+    if (held === undefined) return { ok: false, kind: 'status', status: 404, error: 'unknown-enrollment' };
+    const key = this.keys.get(id);
+    if (key !== undefined && held.state === 'open') Object.assign(held, { state: 'posted', ends: iso(Date.now() + 86_400_000), key: { ref: key.ref, pub: key.pub, mac: key.mac } });
+    return { ok: true, value: structuredClone(held) };
+  }
+  async endAttempt(id: string): Promise<HubResult<'ended' | 'listed'>> {
+    if (this.deaf > 0) {
+      this.deaf--;
+      return { ok: false, kind: 'unreachable', detail: 'the link is cut' };
+    }
+    const held = this.kept.get(id);
+    if (held === undefined) return { ok: false, kind: 'status', status: 404, error: 'unknown-enrollment' };
+    if (held.state === 'listed') return { ok: true, value: 'listed' };
+    Object.assign(held, { state: 'ended', ended: 'member' });
+    return { ok: true, value: 'ended' };
+  }
+  /** What the hub answers a state that lists an ended attempt's key; an open one's is listed with it. */
+  private judgedAttempts(signed: SignedOrgState): HubResult<{ version: number }> | null {
+    const posted = signed.state.machines.flatMap((m) => [...this.kept.values()].filter((a) => this.keys.get(a.id)?.pub === m.pub));
+    if (posted.some((a) => a.state === 'ended')) return { ok: false, kind: 'status', status: 409, error: 'attempt-ended' };
+    for (const a of posted) a.state = 'listed';
+    return null;
+  }
+
+  async mintEnrollment(body: { ttl_s: number; machine?: string; name?: string; attempt?: true }): Promise<HubResult<MintedEnrollment>> {
     this.mints.push(body);
     if (this.mintAnswer !== null) return this.mintAnswer;
-    const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) };
+    const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))), attempt: false };
     this.enrollments.push(minted);
-    return { ok: true, value: minted };
+    return { ok: true, value: this.marked(minted, body) };
   }
 
   async enrollmentKey(id: string): Promise<HubResult<EnrollmentKey>> {
@@ -99,8 +144,11 @@ class FakeHub implements HubClient {
 
   async postState(signed: SignedOrgState): Promise<HubResult<{ version: number }>> {
     this.posts.push(signed);
+    this.arriving?.();
     const verdict = await verifySuccessor(this.states.at(-1)!, signed, []);
     if (!verdict.ok) return { ok: false, kind: 'status', status: 409, error: verdict.code };
+    const refused = this.judgedAttempts(signed);
+    if (refused !== null) return refused;
     this.states.push(signed);
     return { ok: true, value: { version: signed.state.version } };
   }
@@ -144,6 +192,9 @@ type Harness = {
   hub: FakeHub;
   held: HeldOrg;
   signer: OrgSigner;
+  /** RW11 H3: this Mac's record of the attempts it began, and what the signer dropped because its attempt had ended. */
+  own: OwnAttempts;
+  dropped: DroppedEnrollment[];
   enrollment: Enrollment;
   miniKey: SigningKey;
   /** Every status the enrollment announced, as JSON: none may carry the code, its token or its secret. */
@@ -157,6 +208,9 @@ type Harness = {
   signedIn: boolean;
   busy: boolean;
   disk(): SigningFile | null;
+  files: OrgFiles;
+  /** What `h.enrollment` was made of, for a test that makes it again: another clock, or the app opened again. */
+  deps: EnrollmentDeps;
 };
 
 // The org: OWNER, an admin, with the admin's device and this app's (both roots); BEA, a member. `mini` is OWNER's
@@ -232,6 +286,7 @@ async function harness(timing: { ENROLL_POLL_MS?: number } = {}): Promise<Harnes
   const h = {
     hub,
     held,
+    files,
     miniKey,
     statuses: [] as string[],
     prompts: [] as StepUpPrompt[],
@@ -258,6 +313,8 @@ async function harness(timing: { ENROLL_POLL_MS?: number } = {}): Promise<Harnes
       return h.answer;
     },
   });
+  h.own = createOwnAttempts({ files, log: () => {} });
+  h.dropped = [];
   h.signer = createOrgSigner({
     session,
     held: () => held,
@@ -266,18 +323,29 @@ async function harness(timing: { ENROLL_POLL_MS?: number } = {}): Promise<Harnes
     hub: () => (h.online ? hub : null),
     store,
     deliveries: { obligation: () => null, send: async () => {} },
+    attempt: (pub) => h.own.byKey(pub) !== null,
+    dropped: (e) => void h.dropped.push(e),
     log: () => {},
   });
-  const result = (outcome: SignOutcome): SignResult =>
-    outcome.ok ? outcome : outcome.reason === 'refused' ? { ok: false, reason: 'refused', detail: outcome.findings.map((f) => f.detail).join('; ') } : { ok: false, reason: outcome.reason, ...(outcome.detail === undefined ? {} : { detail: outcome.detail }) };
-  h.enrollment = createEnrollment({
+  const result = (outcome: SignOutcome): SignResult => {
+    if (outcome.ok) return outcome;
+    const detail = outcome.reason === 'refused' ? outcome.findings.map((f) => f.detail).join('; ') : outcome.detail;
+    return { ok: false, reason: outcome.reason, ...(detail === undefined ? {} : { detail }), ...(outcome.kept === false ? { kept: false as const } : {}) };
+  };
+  h.deps = {
     context: () => (h.signedIn ? { hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.maySign && h.signer.maySign(), client: h.online ? hub : null } : null),
     busy: () => h.busy,
+    own: h.own,
+    waits: (pub) => {
+      const file = store.get();
+      return file !== 'damaged' && file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub);
+    },
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => void h.statuses.push(JSON.stringify(h.enrollment.status())),
     timing: { ENROLL_POLL_MS: 10, ...timing },
     log: () => {},
-  });
+  };
+  h.enrollment = createEnrollment(h.deps);
   return h;
 }
 
@@ -296,7 +364,8 @@ const WINDOW = 'window-a' as ClientId;
 const OTHER = 'window-b' as ClientId;
 
 async function started(h: Harness, name: string, replace?: string) {
-  const answer = await h.enrollment.start({ name, ...(replace === undefined ? {} : { replace }) }, WINDOW, 'sheet');
+  // `same`: a name whose machine is gone is asked about first (RW11 H3), which each test that means another says itself.
+  const answer = await h.enrollment.start({ name, ...(replace === undefined ? { same: true as const } : { replace }) }, WINDOW, 'sheet');
   if (!answer.ok) throw new Error(`refused: ${JSON.stringify(answer)}`);
   const code = decodeEnrollmentCodeV2(answer.code);
   const id = h.hub.enrollments.at(-1)!.id;
@@ -329,12 +398,12 @@ describe('starting an enrollment', () => {
     const h = await harness();
     const enroll = await started(h, 'box');
     const head = h.held.head().state;
-    expect(h.hub.mints).toEqual([{ ttl_s: ENROLL_TTL_S }]);
+    expect(h.hub.mints).toEqual([{ ttl_s: ENROLL_TTL_S, attempt: true, name: 'box' }]);
     expect(ENROLL_TTL_S).toBe(3600);
     expect(enroll.code).toEqual({ hub: HUB, token: h.hub.enrollments[0].token, roots: head.root.keys, recoveryPub: head.root.recoveryPub, k: enroll.code.k, machine: 'box' });
     expect(base64urlDecode(enroll.code.k)).toHaveLength(32);
     expect(enroll.expires).toBe(h.hub.enrollments[0].expires);
-    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null, owner: 'sheet' });
+    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null, owner: 'sheet', beside: false, ended: null, holder: null });
     await pause(30);
     enroll.clean();
     h.enrollment.cancel();
@@ -344,7 +413,7 @@ describe('starting an enrollment', () => {
   it("a re-enrollment names the machine it replaces: the mint's `machine` is its name, the code's too", async () => {
     const h = await harness();
     const enroll = await started(h, 'mini', MINI);
-    expect(h.hub.mints).toEqual([{ ttl_s: 3600, machine: 'mini' }]);
+    expect(h.hub.mints).toEqual([{ ttl_s: 3600, attempt: true, machine: 'mini' }]);
     expect(enroll.code.machine).toBe('mini');
     expect(status(h)).toMatchObject({ name: 'mini', replace: MINI });
     h.enrollment.cancel();
@@ -509,15 +578,7 @@ describe('the polling', () => {
   it('expiry ends it, and its approval reads `stale`', async () => {
     const h = await harness();
     const now = { at: Date.now() };
-    h.enrollment = createEnrollment({
-      context: () => ({ hub: HUB, self: h.self, head: h.held.head(), certificates: h.held.certificates(), maySign: true, client: h.hub }),
-      busy: () => false,
-      sign: async () => ({ ok: true, version: 99 }),
-      changed: () => {},
-      timing: { ENROLL_POLL_MS: 10 },
-      now: () => now.at,
-      log: () => {},
-    });
+    h.enrollment = createEnrollment({ ...h.deps, sign: async () => ({ ok: true, version: 99 }), now: () => now.at });
     const enroll = await started(h, 'box');
     await enroll.post();
     await until(() => status(h).candidate !== null, 'the candidate');
@@ -613,18 +674,7 @@ describe('approving', () => {
     it(`${ending} while the confirmation is held open, then answered yes: no state signature, no slot, no post`, async () => {
       const h = await harness();
       const now = { at: Date.now() };
-      h.enrollment = createEnrollment({
-        context: () => ({ hub: HUB, self: h.self, head: h.held.head(), certificates: h.held.certificates(), maySign: h.signer.maySign(), client: h.hub }),
-        busy: () => false,
-        sign: async (edit) => {
-          const outcome = await h.signer.sign(edit);
-          return outcome.ok ? outcome : { ok: false, reason: outcome.reason };
-        },
-        changed: () => {},
-        timing: { ENROLL_POLL_MS: 10 },
-        now: () => now.at,
-        log: () => {},
-      });
+      h.enrollment = createEnrollment({ ...h.deps, now: () => now.at });
       const enroll = await started(h, 'box');
       await enroll.post();
       await until(() => status(h).candidate !== null, 'the candidate');
@@ -685,5 +735,136 @@ describe('the owner of an enrollment (A36)', () => {
     h.enrollment.matched(shown.generation, shown.digest);
     expect(await h.enrollment.approve(shown, 'ssh')).toEqual({ ok: true, version: 4 });
     expect(h.prompts).toHaveLength(1);
+  });
+});
+
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, "The app"): beside a hub that keeps attempts.
+describe('an enrollment as an attempt (RW11 H3)', () => {
+  const keeping = async (timing?: { ENROLL_POLL_MS?: number }) => {
+    const h = await harness(timing);
+    h.hub.keeps = true;
+    return h;
+  };
+  const candidate = async (h: Harness, enroll: { post(input?: { ref?: string }): Promise<EnrollmentKey> }, ref?: string) => {
+    const key = await enroll.post(ref === undefined ? {} : { ref });
+    await until(() => status(h).candidate !== null, 'the candidate');
+    return { key, shown: { generation: status(h).generation, digest: status(h).candidate!.digest } };
+  };
+  const ended = (h: Harness, id: string) => until(() => h.hub.kept.get(id)?.state === 'ended', 'the attempt’s end at the hub');
+
+  it('its id is on disk before its code is shown; closing the sheet ends it at the hub, and forgets it', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    expect(status(h).beside).toBe(true);
+    expect(await h.files.read('attempts.json')).toMatchObject({ attempts: [{ id: enroll.id, hub: HUB, name: 'box' }] });
+    expect(JSON.stringify(await h.files.read('attempts.json'))).not.toContain(enroll.code.token);
+    h.enrollment.cancel();
+    await ended(h, enroll.id);
+    await until(async () => (await h.own.all()).length === 0, 'its forgetting');
+  });
+
+  it('ended while the hub could not be reached: kept, and ended at the next sign-in by the app opened again', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    h.hub.deaf = 1;
+    h.enrollment.cancel();
+    await until(() => h.hub.deaf === 0, 'the unanswered end');
+    await pause(10);
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('open');
+    const own = createOwnAttempts({ files: h.files, log: () => {} });
+    const opened = createEnrollment({ ...h.deps, own });
+    await opened.sweep();
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('ended');
+    expect(await own.all()).toEqual([]);
+  });
+
+  it('the sweep leaves the one that runs, and one whose signed state waits', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    await h.enrollment.sweep();
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('open');
+    const { key } = await candidate(h, enroll);
+    const own = createOwnAttempts({ files: h.files, log: () => {} });
+    await createEnrollment({ ...h.deps, own, waits: (pub) => pub === key.pub }).sweep();
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('posted');
+    h.enrollment.cancel();
+  });
+
+  it('a name whose machine is gone is asked about before any code: another computer gets a free name, the same one goes on', async () => {
+    const h = await keeping();
+    expect(await h.enrollment.start({ name: 'gone' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'name-bound', suggest: 'gone-2' });
+    expect(h.enrollment.checkName({ name: 'gone', ref: newRef() })).toMatchObject({ reason: 'name-bound' });
+    expect(h.enrollment.checkName({ name: 'gone', ref: GONE })).toBeNull();
+    expect(h.hub.mints).toEqual([]);
+    expect(await h.enrollment.start({ name: 'gone', same: true }, WINDOW, 'sheet')).toMatchObject({ ok: true });
+    h.enrollment.cancel();
+  });
+
+  it('a name another enrollment holds: whose and since when, ended by hand, and the start then goes through', async () => {
+    const h = await keeping();
+    const other: HubAttempt = { id: 'f'.repeat(32), name: 'box', replaces: false, by: BEA, created: iso(Date.now() - 60_000), ends: iso(Date.now() + DAY), state: 'posted' };
+    h.hub.kept.set(other.id, other);
+    h.hub.mintAnswer = { ok: false, kind: 'status', status: 409, error: 'attempt-open' };
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({
+      ok: false,
+      reason: 'attempt-open',
+      underWay: { id: other.id, by: 'bea@example.com', since: other.created, posted: true, mine: false },
+    });
+    expect(await h.enrollment.endAttempt(other.id)).toEqual({ ok: true, state: 'ended' });
+    h.hub.mintAnswer = null;
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: true });
+    h.enrollment.cancel();
+  });
+
+  it('its time is the attempt’s once the key is posted, and somebody else’s end shows as one', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    await candidate(h, enroll);
+    expect(Date.parse(status(h).expires)).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    Object.assign(h.hub.kept.get(enroll.id)!, { state: 'ended', ended: 'machine' });
+    await until(() => status(h).problem !== null, 'the end');
+    expect(status(h)).toMatchObject({ problem: 'ended', ended: 'machine' });
+  });
+
+  it('a machine refused for its identity or its name says so while the code is shown', async () => {
+    const h = await keeping();
+    for (const [code, holder] of [['ref-taken', 'mini'], ['name-retired', undefined]] as const) {
+      const enroll = await started(h, 'box');
+      Object.assign(h.hub.kept.get(enroll.id)!, { problem: { code, ...(holder === undefined ? {} : { holder }) } });
+      await until(() => status(h).problem !== null, 'the refusal');
+      expect(status(h)).toMatchObject({ problem: code, holder: holder ?? null, candidate: null });
+      h.enrollment.cancel();
+    }
+  });
+
+  it('a new key for a listed machine: the old one counts for 25 hours after the signing, since the machine works on until it hears', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'mini', MINI);
+    const { shown } = await candidate(h, enroll, MINI);
+    expect(await h.enrollment.approve(shown, 'sheet')).toEqual({ ok: true, version: 4 });
+    const head = h.held.head().state;
+    const retired = head.retired.find((r) => r.pub === h.miniKey.pub)!;
+    expect(Date.parse(retired.notAfter) - Date.parse(head.issued)).toBe(REPLACED_KEY_S * 1000);
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('listed');
+    await until(async () => (await h.own.all()).length === 0, 'its forgetting');
+  });
+
+  // The race main asked to be proven: the day ends at the hub between the signature and its arrival (a slow connection).
+  it('ended at the hub between the signature and its arrival: the hub decides, nothing is left waiting here, and the sheet says it ended', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { key, shown } = await candidate(h, enroll);
+    h.hub.arriving = () => void Object.assign(h.hub.kept.get(enroll.id)!, { state: 'ended', ended: 'time' });
+    expect(await h.enrollment.approve(shown, 'sheet')).toMatchObject({ ok: false, reason: 'enroll-ended', kept: false });
+    h.hub.arriving = null;
+    expect(h.dropped).toEqual([{ name: 'box', ref: key.ref, pub: key.pub, ended: true }]);
+    expect(h.disk()?.pending).toBeNull();
+    expect(h.held.head().state.version).toBe(3);
+    expect(status(h).problem).toBe('ended');
+    // and the next enrollment isn't stopped by it
+    h.enrollment.cancel();
+    const again = await started(h, 'box');
+    const next = await candidate(h, again);
+    expect(await h.enrollment.approve(next.shown, 'sheet')).toEqual({ ok: true, version: 4 });
   });
 });

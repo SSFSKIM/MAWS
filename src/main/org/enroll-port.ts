@@ -15,8 +15,9 @@
 // (which the Org page shows as the hub's refusal, with Discard), else `retrying`. `onEnded` is the sign-in ending or the session closing. Nothing here deletes a key or a row: the port has no such act. Electron-free.
 import { keyId, type Certificates, type OrgState, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
-import type { EnrollCancelResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
+import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import type { Enrollment, EnrollRefusal } from './enroll';
+import type { HubAttempt } from './hub-client';
 
 /** The verified head as the run reads it: its org and hub, and per ref what it lists, certifies and binds. */
 export type EnrollHead = {
@@ -39,7 +40,8 @@ export type Classified = { kind: 'listed'; version: number } | { kind: 'pending'
 export type EnrollPort = {
   /** Whether this Mac may enroll at all, naming no machine; asked before anything connects (§11). */
   mayEnroll(): EnrollRefusal | null;
-  checkName(input: { name: string }): EnrollRefusal | null;
+  /** `ref`: the machine's, where it has one: a name another computer had is refused before anything is installed (RW11 H3). */
+  checkName(input: { name: string; ref?: string }): EnrollRefusal | null;
   running(): boolean;
   /** The signer holds a state that has not settled. */
   signPending(): boolean;
@@ -49,12 +51,16 @@ export type EnrollPort = {
   classify(ref: string, keyId: string): Promise<Classified>;
   /** The sign-in ended, or the session is closing. */
   onEnded(listener: () => void): () => void;
-  start(input: { name: string }, asker: ClientId): Promise<EnrollStartResult>;
+  start(input: { name: string; ref?: string }, asker: ClientId): Promise<EnrollStartResult>;
   status(): OrgEnrollingStatus;
   onChanged(listener: () => void): () => void;
   matched(generation: number, digest: string): void;
   approve(input: { generation: number; digest: string }): Promise<SignResult>;
   cancelRun(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
+  /** RW11 H3: its generation cancelled, and what became of it at the hub; the enrollments under way under a ref; one ended. */
+  endRun(generation: number): ReturnType<Enrollment['endRun']>;
+  attemptsOf(ref: string): Promise<HubAttempt[] | null>;
+  endAttempt(id: string): Promise<EnrollEndResult>;
   /** The verified head this Mac holds; null while it holds none (signed out). */
   head(): Promise<EnrollHead | null>;
 };
@@ -106,12 +112,15 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
       return { kind: 'none' }; // no snapshot held still: nothing is known
     },
     onEnded: (listener) => deps.onEnded(listener),
-    start: (input, asker) => enrollment.start({ name: input.name }, asker, 'ssh'),
+    start: (input, asker) => enrollment.start(input, asker, 'ssh'),
     status: () => enrollment.status(),
     onChanged: (listener) => deps.onChanged(listener),
     matched: (generation, digest) => enrollment.matched(generation, digest),
     approve: (input) => enrollment.approve(input, 'ssh'),
     cancelRun: (input, asker) => enrollment.cancelRun(input, asker, 'ssh'),
+    endRun: (generation) => enrollment.endRun(generation, 'ssh'),
+    attemptsOf: (ref) => enrollment.attemptsOf(ref),
+    endAttempt: (id) => enrollment.endAttempt(id),
     async head() {
       const view = deps.view();
       const hub = deps.hub();

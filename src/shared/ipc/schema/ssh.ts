@@ -69,7 +69,11 @@ export const SshAddStatusSchema = z
         step: StepIdSchema,
         values: z.record(z.string(), z.string()),
         technical: z.string(),
-        left: z.enum(['unsigned', 'signed-fork', 'unsure', 'unknown']).nullable(),
+        // RW11 H3: `ended`: the hub ended the enrollment, and nothing of it is left; `unended`: the hub couldn't be told yet.
+        // The others stand where the hub keeps no attempts, or where a signature was asked for and no answer proves it unused.
+        left: z.enum(['unsigned', 'signed-fork', 'unsure', 'unknown', 'ended', 'unended']).nullable(),
+        // RW11 H3: the enrollment in the way can be ended by a press, and the run then goes on: Try again with `end`
+        canEnd: z.boolean(),
       })
       .nullable(),
   })
@@ -94,13 +98,13 @@ export type SshHosts = z.infer<typeof SshHostsSchema>;
 
 export const SSH_START_REFUSALS = [...ENROLL_REFUSALS, 'sign-pending', 'no-link'] as const;
 export const SshAddStartInputSchema = z.union([
-  z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add') }),
+  z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add'), end: z.literal(true).optional() }), // `end` (RW11 H3): the person ends the enrollment in the way (`failure.canEnd`)
   z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }),
 ]);
 export type SshAddStartInput = z.input<typeof SshAddStartInputSchema>;
 export const SshAddStartResultSchema = z.union([z.strictObject({ ok: z.literal(true), run: id }), z.strictObject({ ok: z.literal(false), reason: z.enum(SSH_START_REFUSALS), detail: z.string() })]);
 export type SshAddStartResult = z.infer<typeof SshAddStartResultSchema>;
-export const SshNameResultSchema = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), reason: z.enum(ENROLL_REFUSALS), detail: z.string() })]);
+export const SshNameResultSchema = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), reason: z.enum(ENROLL_REFUSALS), detail: z.string(), suggest: z.string().optional() })]);
 export type SshNameResult = z.infer<typeof SshNameResultSchema>;
 const NameInputSchema = z.strictObject({ run: id, name: z.string().max(256) });
 

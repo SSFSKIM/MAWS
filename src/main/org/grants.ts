@@ -73,7 +73,7 @@ import { GrantsDamaged, issuedFor, type GrantsFile, type GrantsStore } from './g
 import { orgTiming, type OrgTiming } from './timing';
 
 /** What a grant needs of a machine's link (main's `Machines.remote(ref)`). */
-export type GrantLink = Pick<RemoteLink, 'state' | 'caps' | 'call' | 'act' | 'onState'>;
+export type GrantLink = Pick<RemoteLink, 'state' | 'caps' | 'call' | 'act' | 'onState'> & Partial<Pick<RemoteLink, 'peerCapabilities'>>;
 /** This Mac's own endpoint, through its local door (mawsd's main-only `endpoint.local.*`). */
 export interface GrantDoor {
   /** `endpoint.local.act`: the act's outcome as `done` carries it, or its refusal (`{state: 'refused', reason}`). */

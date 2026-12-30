@@ -22,6 +22,7 @@ export const HUB_ERRORS: ReadonlySet<string> = new Set([
   'name-taken', 'expired', 'busy', 'mint-failed', 'unknown-token', 'token-used', 'confirmed', 'not-active', 'bad-name', 'bad-shape', 'prefix-mismatch',
   'key-exhausted', 'key-expired', 'key-revoked', 'fence-failed', 'malformed', 'not-yours', 'conflict', 'contested', 'key-held', 'key-posted', 'ref-taken',
   'refused', 'access',
+  'attempt-ended', 'attempt-open', 'name-retired', // RW11 H3
 ]);
 const STATES = ['none', 'hub-confirmed', 'org-listed'] as const;
 export type EnrollmentState = (typeof STATES)[number];
@@ -40,14 +41,14 @@ export type EnrollReading =
 
 /** The endpoint's refusals, each anchored to a whole line: the hub's status and word, where the line names them. */
 const REFUSALS: Array<{ pattern: RegExp; reason: (error: string | null) => EnrollFailureReason }> = [
-  { pattern: new RegExp(`^the hub refused the enrollment: (\\d{3}) ${WORD}$`), reason: (error) => (error === 'name-taken' ? 'hub-name-taken' : 'hub-refused') },
+  { pattern: new RegExp(`^the hub refused the enrollment: (\\d{3}) ${WORD}$`), reason: (error) => (error === 'name-taken' || error === 'name-retired' ? 'hub-name-taken' : 'hub-refused') },
   { pattern: new RegExp(`^the hub refused the machine's key: (\\d{3}) ${WORD}$`), reason: () => 'hub-refused' },
   // undici's network failure, and the endpoint's own request deadline (hub-http.ts's HubError of status 0)
   { pattern: /^enroll failed: fetch failed$/, reason: () => 'hub-unreachable' },
   { pattern: /^enroll failed: the hub did not answer \/[a-z/-]{1,60} in time$/, reason: () => 'hub-unreachable' },
   // the endpoint answered, and refused another way: an error it caught (`runCli`), or an EnrollError's own line
   { pattern: /^enroll failed: /, reason: () => 'enroll' },
-  { pattern: /^(already enrolled as |not an enrollment code: |the code names no machine|the hub answered no enrollment id|the hub answered the org |the endpoint's state directory is refused|unenrolled: |the enrollment code is read from stdin)/, reason: () => 'enroll' },
+  { pattern: /^(already enrolled as |not an enrollment code: |the code names no machine|the hub answered no enrollment id|the hub answered the org |the endpoint's state directory is refused|unenrolled: |the enrollment code is read from stdin|the enrollment as .+ ended before |the enrollment begun before |the hub could not be asked about )/, reason: () => 'enroll' },
 ];
 
 function lastJson(stdout: string): Record<string, unknown> | null {

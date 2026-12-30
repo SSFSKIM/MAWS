@@ -37,9 +37,10 @@ import { createEnrollment, type Enrollment } from '../org/enroll';
 import { createEnrollPort, type EnrollPort } from '../org/enroll-port';
 import { orgFiles } from '../org/files';
 import { startHeldOrg, type HeldOrg } from '../org/held';
-import type { EnrollmentKey, HubClient, HubResult, MintedEnrollment, Served } from '../org/hub-client';
+import type { EnrollmentKey, HubAttempt, HubClient, HubResult, MintedEnrollment, Served } from '../org/hub-client';
 import { heldOrgSession, type SignedIn } from '../org/session';
-import { createOrgSigner, isRaceRefusal, type OrgSigner, type SignOutcome } from '../org/signer';
+import { createOwnAttempts, type OwnAttempts } from '../org/own-attempts';
+import { createOrgSigner, isRaceRefusal, type OrgSigner, type OrgSignerDeps, type SignOutcome } from '../org/signer';
 import { createSigningStore, type SigningStore } from '../org/signing-store';
 import type { SshAsk, SshPrompt, SshSession, SshTarget } from '../ssh';
 import { scriptedSession, type Ran } from './session.fake';
@@ -71,7 +72,7 @@ export const MANIFEST: Manifest = {
 
 /** The hub as the enrollment and the signer meet it. `postAnswer`: what the next post answers instead of judging it. */
 export class FakeHub implements HubClient {
-  mints: Array<{ ttl_s: number; machine?: string }> = [];
+  mints: Array<{ ttl_s: number; machine?: string; name?: string; attempt?: true }> = [];
   enrollments: MintedEnrollment[] = [];
   keys = new Map<string, EnrollmentKey>();
   posts: SignedOrgState[] = [];
@@ -83,15 +84,57 @@ export class FakeHub implements HubClient {
   holdMint: { armed: boolean; release: (() => void) | null } = { armed: false, release: null };
   constructor(public states: SignedOrgState[]) {}
 
-  async mintEnrollment(body: { ttl_s: number; machine?: string }): Promise<HubResult<MintedEnrollment>> {
+  /** RW11 H3: a hub that keeps attempts, as desk-hub's does (objects/attempts.ts); one that doesn't answers no mark. */
+  keeps = false;
+  owner = '';
+  kept = new Map<string, HubAttempt>();
+  /** The next calls to end an attempt that get no answer. */
+  deaf = 0;
+  private marked(minted: MintedEnrollment, body: { name?: string; machine?: string; attempt?: true }): MintedEnrollment {
+    if (!this.keeps || body.attempt !== true) return minted;
+    const name = (body.name ?? body.machine) as string;
+    this.kept.set(minted.id, { id: minted.id, name, replaces: body.machine !== undefined, by: this.owner, created: iso(Date.now()), ends: minted.expires, state: 'open' });
+    return { ...minted, attempt: true };
+  }
+  async attempts(): Promise<HubResult<HubAttempt[]>> {
+    if (!this.keeps) return { ok: false, kind: 'status', status: 404, error: 'no-endpoint' };
+    return { ok: true, value: [...this.kept.values()].filter((a) => a.state !== 'ended' && a.state !== 'listed').map((a) => structuredClone(a)) };
+  }
+  async attempt(id: string): Promise<HubResult<HubAttempt>> {
+    const held = this.kept.get(id);
+    if (held === undefined) return { ok: false, kind: 'status', status: 404, error: 'unknown-enrollment' };
+    const key = this.keys.get(id);
+    if (key !== undefined && held.state === 'open') Object.assign(held, { state: 'posted', ends: iso(Date.now() + 86_400_000), key: { ref: key.ref, pub: key.pub, mac: key.mac } });
+    return { ok: true, value: structuredClone(held) };
+  }
+  async endAttempt(id: string): Promise<HubResult<'ended' | 'listed'>> {
+    if (this.deaf > 0) {
+      this.deaf--;
+      return { ok: false, kind: 'unreachable', detail: 'the link is cut' };
+    }
+    const held = this.kept.get(id);
+    if (held === undefined) return { ok: false, kind: 'status', status: 404, error: 'unknown-enrollment' };
+    if (held.state === 'listed') return { ok: true, value: 'listed' };
+    Object.assign(held, { state: 'ended', ended: 'member' });
+    return { ok: true, value: 'ended' };
+  }
+  /** What the hub answers a state that lists an ended attempt's key; an open one's is listed with it. */
+  private judgedAttempts(signed: SignedOrgState): HubResult<{ version: number }> | null {
+    const posted = signed.state.machines.flatMap((m) => [...this.kept.values()].filter((a) => this.keys.get(a.id)?.pub === m.pub));
+    if (posted.some((a) => a.state === 'ended')) return { ok: false, kind: 'status', status: 409, error: 'attempt-ended' };
+    for (const a of posted) a.state = 'listed';
+    return null;
+  }
+
+  async mintEnrollment(body: { ttl_s: number; machine?: string; name?: string; attempt?: true }): Promise<HubResult<MintedEnrollment>> {
     this.mints.push(body);
     if (this.holdMint.armed) {
       this.holdMint.armed = false;
       await new Promise<void>((release) => (this.holdMint.release = release));
     }
-    const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) };
+    const minted = { id: hex(16), expires: iso(Date.now() + body.ttl_s * 1000), token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))), attempt: false };
     this.enrollments.push(minted);
-    return { ok: true, value: minted };
+    return { ok: true, value: this.marked(minted, body) };
   }
 
   async enrollmentKey(id: string): Promise<HubResult<EnrollmentKey>> {
@@ -113,6 +156,8 @@ export class FakeHub implements HubClient {
     }
     const verdict = await verifySuccessor(this.states.at(-1)!, signed, []);
     if (!verdict.ok) return { ok: false, kind: 'status', status: 409, error: verdict.code };
+    const refused = this.judgedAttempts(signed);
+    if (refused !== null) return refused;
     this.states.push(signed);
     return { ok: true, value: { version: signed.state.version } };
   }
@@ -165,10 +210,14 @@ export type Machine = {
   keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | { failure: unknown } | null;
 };
 
+type DroppedEnrollment = Parameters<NonNullable<OrgSignerDeps['dropped']>>[0];
 export type Harness = {
   hub: FakeHub;
   held: HeldOrg;
   signer: OrgSigner;
+  /** RW11 H3: this Mac's record of the attempts it began, and what the signer dropped because its attempt had ended. */
+  own: OwnAttempts;
+  dropped: DroppedEnrollment[];
   store: SigningStore;
   enrollment: Enrollment;
   port: EnrollPort;
@@ -335,6 +384,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
   const session = heldOrgSession({} as SignedIn);
   held.onAdopted(() => session.changed());
   const hub = new FakeHub([...o.chain]);
+  hub.owner = o.OWNER;
   // The hub as the org session hands it to the signer: an Access end or a denial in an answer disables it (`signerHub`)
   const signerHub = new Proxy(hub, {
     get(target, key, receiver) {
@@ -397,6 +447,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     },
   });
   const stateSigner = await createStateSigner({ key: o.app.stepUp, confirm });
+  h.own = createOwnAttempts({ files, log: () => {} });
+  h.dropped = [];
   h.signer = createOrgSigner({
     session,
     held: () => held,
@@ -405,6 +457,8 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     hub: () => (h.online ? signerHub : null),
     store,
     deliveries: { obligation: () => null, send: async () => {} },
+    attempt: (pub) => h.own.byKey(pub) !== null,
+    dropped: (e) => void h.dropped.push(e),
     log: () => {},
   });
   const result = (outcome: SignOutcome) =>
@@ -418,6 +472,11 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
   h.enrollment = createEnrollment({
     context: () => ({ hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.signer.maySign(), client: h.online ? hub : null }),
     busy: () => false,
+    own: h.own,
+    waits: (pub) => {
+      const file = store.get();
+      return file !== 'damaged' && file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub);
+    },
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => statusListeners.forEach((l) => l()),
     timing: { ENROLL_POLL_MS: 10 },
