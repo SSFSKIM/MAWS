@@ -129,11 +129,12 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
             expect(stage.entered(app, text)).toBe(0);
             expect(stage.reached(app, 'launch')).toBe(1);
           } else {
-            await main(page).getByRole('button', { name: /^Model / }).click();
-            const fast = page.getByRole('switch', { name: 'Fast mode' });
-            await expect(fast).toHaveAttribute('aria-disabled', 'true');
-            await expect(fast).toHaveAccessibleDescription(/Update MAWS on B/);
-            await fast.hover();
+            await open(terminal);
+            await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
+            const item = page.getByRole('menuitem', { name: 'Images and PDFs…' });
+            await expect(item).toBeDisabled();
+            await item.hover();
+            await expect(item).toHaveAccessibleDescription(/Update MAWS on B to attach images or PDFs/);
           }
           await shoot('02-older');
           return;
@@ -209,10 +210,15 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         expect(old.pid).toBeGreaterThan(1);
         process.kill(old.pid, 'SIGKILL');
         await expect.poll(async () => { const s = await status(); return s.pid !== old.pid && s.state === 'ready'; }, budget).toBe(true);
+        await shoot('06-recovering');
+        console.log('RW_DAY adopted', JSON.stringify(await b.request('daemon.status')).match(/"sessionHosts":.+?"adopted":\d+,"failed":\d+/)?.[0]?.slice(-160));
+        await expect.poll(async () => (await b.request<{ appSessionId: string }[]>('engine.sessions')).some(s => s.appSessionId === app.id), budget).toBe(true);
+        await expect(main(page).locator('[data-link-phase]:visible')).toHaveCount(0, budget);
         await expect(primary(page)).toHaveText('Stop', budget);
+        await expect(primary(page)).toBeEnabled();
         await primary(page).click();
+        await expect.poll(() => stage.reached(app, 'stop'), budget).toBe(1);
         await expect.poll(() => stage.running(app), budget).toBe(false);
-        expect(stage.reached(app, 'stop')).toBe(1);
         expect(stage.reached(app, 'launch')).toBe(1);
         await shoot('07-engine-back');
 
