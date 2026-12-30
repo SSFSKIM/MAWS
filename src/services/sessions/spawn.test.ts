@@ -13,7 +13,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base64urlEncode, canonicalize, generateSigningKey, isAction, signStepUp, type Action } from 'org-protocol';
 import type { ClientPort } from '@shared/client/port';
@@ -664,6 +664,53 @@ describe('session.spawn on the spine', () => {
     });
 
     // its engine ended before the first message: until the conversation has a transcript, it is still that start
+    it.each(['opened folder', 'older sender', 'new worktree', ...(process.platform === 'darwin' ? ['decomposed name'] : [])])('keeps the first attachment in the folder the host started in: %s', async (kind) => {
+      const { bus, launched } = await composed(OPENED);
+      const at = kind === 'opened folder' ? folderIn('site') : kind === 'decomposed name' ? folderIn('cafe\u0301') : checkout;
+      trust(at.normalize('NFC'));
+      const args = {
+        checkout: at, permission_mode: 'default',
+        ...(kind !== 'older sender' && { folder: await wordOf(bus, at), until: 'ready' }),
+        ...(kind === 'new worktree' && { worktree: 'side' }),
+      };
+      const opId = '9b8f3a52-0000-4000-8000-0000000000e2';
+      const action = await sealed(opId, args);
+      const answer = await bus.main('machine.op', { opId, opCreated: action.opCreated, claim: { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' }, action, name: 'session.spawn', input: { ...args, by: ME } });
+      expect(answer).toMatchObject({ ok: true, value: { result: { value: { status: 'ok' } } } });
+      const { appSessionId } = (answer as { value: { result: { value: { appSessionId: AppSessionId } } } }).value.result.value;
+      await expect.poll(() => launched.length).toBe(1);
+      const path = launched[0]!.cwd;
+      const files = [{ name: 'doc.pdf', bytes: Buffer.from('%PDF-1.4\noriginal').toString('base64') }];
+      const first = await bus.invoke('files.upload', { appSessionId, files });
+      if (!first.ok || first.value.status !== 'ok') throw new Error(JSON.stringify(first));
+      const saved = first.value.paths[0]!;
+      expect(dirname(saved)).toBe(join(path, '.claude', 'desk-uploads', appSessionId));
+      const read = () => bus.main('files.readUploads', { appSessionId, uploads: [{ uploadId: basename(saved), as: 'document' }] });
+      expect(await read()).toMatchObject({ ok: true, value: { status: 'ok' } });
+
+      swap(path);
+      const refused = { ok: true, value: { status: 'refused', reason: expect.stringContaining('folder') } };
+      expect(await bus.invoke('files.upload', { appSessionId, files })).toMatchObject(refused);
+      expect(await bus.invoke('files.upload', { appSessionId, files, part: { upload: 'remoteUpload000000000A', index: 0, last: true } })).toMatchObject(refused);
+      expect(existsSync(join(path, '.claude'))).toBe(false);
+      mkdirSync(dirname(saved), { recursive: true });
+      writeFileSync(saved, '%PDF-1.4\nreplacement');
+      expect(await read()).toMatchObject(refused);
+    });
+
+    it('does not treat /clear as a return to an old path-only start, even before the next transcript', async () => {
+      const launchedBy = { member: 'mem-a', device: 'dev-1', opId: 'op-1', action: ACTION };
+      let appSessionId!: AppSessionId;
+      const { bus } = await composed({ seed: (index) => {
+        appSessionId = index.sessions.createForLaunch({ directory: checkout, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null }, launchedBy }).record.appId;
+        const first = summary({ directory: checkout });
+        index.sessions.bindEngineId(appSessionId, first.sessionId);
+        index.sessions.upsertFromSummary(first);
+        index.sessions.bindEngineId(appSessionId, '00000002-0000-4000-8000-000000000001' as SessionId);
+      } });
+      expect(await bus.invoke('files.upload', { appSessionId, files: [{ name: 'a.txt', bytes: 'YQ==' }] })).toMatchObject({ ok: true, value: { status: 'ok' } });
+    });
+
     it('starts a chat that never got a message again in that folder, and not in another put in its place', async () => {
       const { bus, launched, sent } = await composed(OPENED);
       const path = folderIn('site');

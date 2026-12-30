@@ -8,19 +8,19 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { LaneAAnswerOutput, LaneARaised } from '@shared/ipc/schema/lane-a';
-import { presentedOf, raisedOf } from '@shared/lane-a/asked';
+import { presentedOf, raisedOf, UNHEARD } from '@shared/lane-a/asked';
 import { REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { machineOf } from '@shared/machine/address';
 import { pastWindow, RACE } from '../../lane-a/race';
 import { askedOfView, useAttention } from '../../stores/attention';
 import { useLaneA } from '../../stores/lane-a';
-import { answered, closed, failed, LANE_A_WORDS, laneAAnswerCapability } from './lane-a';
+import { answered, closed, failed, LANE_A_WORDS, laneAAnswerCapability, type LaneAInputs } from './lane-a';
 import { UNBOUND_ANSWER, type Capability, type SessionControls } from './types';
 
 const AVAILABLE: Capability = { available: true };
-const SCOPED = { 'decide.scope': AVAILABLE }; // the machine's bridge says no where it has none
 
-export function unwatchedControls(port: SessionControls, { appSessionId, client, machine }: { appSessionId: AppSessionId; client: MawsBridge; machine: string }): SessionControls {
+export function unwatchedControls(port: SessionControls, { appSessionId, client, remote }: { appSessionId: AppSessionId; client: MawsBridge; remote: NonNullable<LaneAInputs['remote']> }): SessionControls {
+  const { machine } = remote;
   const away = (): Capability | null => (useAttention.getState().offline.has(machineOf(appSessionId)) ? closed(LANE_A_WORDS.agentOffline(machine)) : null);
   const viewOf = (item: AttentionItem) => useAttention.getState().requests.get(item.id) ?? null;
   return {
@@ -32,7 +32,7 @@ export function unwatchedControls(port: SessionControls, { appSessionId, client,
       const raised = view === null || asked === null ? null : (raisedOf(view, asked) as LaneARaised);
       const told = item.request.requestId === null ? undefined : useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId);
       if (told?.terminalOnly === true || (raised !== null && pastWindow(raised, Date.now()))) return closed(RACE.terminal);
-      return away() ?? laneAAnswerCapability(raised, answer, SCOPED, machine);
+      return away() ?? laneAAnswerCapability(raised, answer, UNHEARD, remote);
     },
     async answer(item: AttentionItem, answer: RequestAnswer, presentedEventId) {
       const { requestId } = item.request;

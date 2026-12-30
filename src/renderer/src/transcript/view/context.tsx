@@ -8,7 +8,7 @@ import type { SheetSessionKnown } from '../../stores/sheet'; // the question she
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
-import { savedCopyOf } from '../model/keys'; // RW5
+import { isFarKey, savedCopyOf } from '../model/keys'; // RW5
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
 import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
 import type { TaskId } from '@shared/graph/ids'; // UX wave U3
@@ -352,6 +352,7 @@ export interface TranscriptContextValue {
   // acts that change the session (a bubble's Edit, a message's Reply, a listing's Message): 'answers' leaves only a
   // waiting request's answer, 'none' leaves none; absent, every act is drawn as before
   acts?: 'answers' | 'none';
+  landed?: { row: RowId; words: string | null } | null; // RW10 P2: the row of the place last gone to, while it is in reach
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
   editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
   findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked
@@ -377,6 +378,11 @@ const TranscriptContext = createContext<TranscriptContextValue>({
 export const TranscriptProvider = TranscriptContext.Provider;
 export const useTranscriptContext = () => useContext(TranscriptContext);
 export const useActions = () => useContext(TranscriptContext).actions;
+/** RW10 P5: an action as the mount gives it; null where it gives none, and what would call it is then words, or not there, and nothing to press. */
+export function useGiven<K extends keyof TranscriptActions>(name: K): NonNullable<TranscriptActions[K]> | null {
+  const action = useActions()[name];
+  return action === undefined || action === NO_ACTIONS[name] ? null : (action as NonNullable<TranscriptActions[K]>);
+}
 export const rowElementId = (idPrefix: string, rowId: string) => `${idPrefix}-${rowId}`;
 // E1: the app session a row belongs to: the store key is the session's id, or `<appSessionId>:<agentId>` for a child's
 // transcript (ipcSource), whose rows act on the parent session; null outside a mounted transcript.
@@ -388,9 +394,9 @@ export function useEditAbove(id: RowId): boolean | undefined {
   const source = useContext(TranscriptContext).editAbove;
   return useSyncExternalStore(source?.subscribe ?? NO_SOURCE, () => source?.get(id));
 }
-/** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none, as of a saved copy's. */
+/** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none, as of a saved copy's or a far window's. */
 export const sessionOfStoreKey = (storeKey: string): AppSessionId | null =>
-  storeKey === '' || savedCopyOf(storeKey) !== null ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);
+  storeKey === '' || savedCopyOf(storeKey) !== null || isFarKey(storeKey) ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);
 // The list's scroll container: the one mounted element a divider's aria-controls can name (its rows are virtual).
 export const listElementId = (idPrefix: string) => `${idPrefix}-list`;
 

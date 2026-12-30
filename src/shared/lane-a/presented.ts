@@ -3,12 +3,18 @@
 // this Mac (src/services/lane-a/driver.ts) and on another machine (src/main/lane-a/remote.ts). Each checks here before
 // anything is posted or sealed; an sminos that takes the turn's id or the request's appearance checks again as it acts.
 import type { LaneAPresentedAnswer, LaneAPresentedStop, LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { TERMINAL_TOOLS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { shownSha256 } from './answers';
 
 export type Stale = { code: string; message: string };
 
 /** The control by which an sminos says its interrupt compares the turn named with the one that runs, as it stops it. */
 export const TURN_CONTROL = 'interrupt.turn';
+
+/** A bridge can take local dismissals long before its uplink and the machine endpoint can carry one. */
+export const relaysDismiss = (controls: LaneAState['controls'], capabilities: readonly string[] | null | undefined, appearance: string | undefined): boolean =>
+  capabilities?.includes(TERMINAL_TOOLS_CAPABILITY) === true && controls['rpc.dismiss']?.available === true && controls['decide.dismiss']?.available === true && !!appearance;
+
 const there = (machine?: string): string => (machine === undefined ? '' : ` on ${machine}`);
 export const TURN_ENDED = (machine?: string): string => `the turn you stopped had already ended${there(machine)}`;
 export const NO_TURN = (machine?: string): string => `no turn was running${there(machine)} when you pressed Stop`;

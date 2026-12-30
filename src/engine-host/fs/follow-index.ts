@@ -14,6 +14,7 @@ import type { IndexReport, TranscriptIndex } from './transcript-index';
 
 /** What a follow's index path reads of its follow. */
 export interface IndexedFollow {
+  place?: MessageUuid; // X9: one row already requested as a cold backfill starts
   follower(): ChainFollower;
   readonly reader: FileReader;
   readonly budget: WindowBudget;
@@ -110,6 +111,9 @@ export class FollowIndex {
     const p = index.occurrences - 1;
     if (!this.follow.backfilled()) {
       if (this.pin !== null) this.pinned(this.pin, p, event);
+      // A far window has no pin. Cache just the requested row as it passes: a giant
+      // prompt should not be read, parsed and mapped twice before its first piece.
+      else if (this.follow.place !== undefined && origin?.uuid === this.follow.place) this.cache?.put(this.cacheId, p, event, this.chargeOf(p));
       return;
     }
     // M2 (§5): what a follow that is not dormant delivers goes into the cache as it passes, once its first read is
@@ -376,7 +380,7 @@ export class FollowIndex {
 
   // The index's reads, through this follow's reader and its follower's rows: one for the index's life, which learns how
   // far events pass their rows (its sizing steps)
-  private pagesOf(): IndexPages {
+  pagesOf(): IndexPages {
     if (this.pages === null) {
       const follower = this.follow.follower();
       this.pages = new IndexPages({
