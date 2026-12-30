@@ -152,9 +152,9 @@ This document had its one architectural review on 30 December: ten findings, all
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
 | H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404); #1409; `rw11-h1-page` | in-flight | X12 and the cold wake landed (`ef81bbe28e`, `3380e88181`); the page next |
-| H2 | direct | `ef81bbe28e` | #1425; doperpowers #1107; `rw11-h2` | in-flight | Adding a machine from its own side is ready, on top of H3's attempt; the last step after it is being built |
-| H3 | spec | `fd0423dc11` | #1413; `rw11-h3-removal` | in-flight | The attempt lands first |
-| H5 | spec | `ef81bbe28e` | #1418; `rw11-h5` | in-flight | Its spec is accepted. First, by itself, a fault it found: an update ends terminals opened before a chat |
+| H2 | direct | `ef81bbe28e` | #1425; doperpowers #1107, #1109; `rw11-h2-ready` | in-flight | `sminos setup` landed (1.163.0; on a Mac with only Apple's Bash it works from #1109 on). Adding a machine from its own side is ready; the last step after it is being checked |
+| H3 | spec | `fd0423dc11` | #1413; `rw11-h3-removal` | in-flight | The attempt landed (`64b1384b14`): an enrollment that breaks off leaves nothing behind, a new key is held beside the old until it counts. The removal next |
+| H5 | spec | `ef81bbe28e` | #1418; `rw11-h5` | in-flight | Its spec is accepted. An update no longer ends terminals opened before a chat (`3b55b2cd8c`). The restart next, then update and a look over SSH |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
 ## Outcomes & Retrospective

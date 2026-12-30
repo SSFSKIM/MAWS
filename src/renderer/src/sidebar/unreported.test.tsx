@@ -93,7 +93,7 @@ describe('an empty list', () => {
     row({});
     expect([saysNothing(), line()]).toEqual([false, 'Update MAWS on mini to see what its terminals ask']);
     expect(unreportedWords(unreportedNow())).toBe('Update MAWS on mini to see what its terminals ask');
-    expect(unreportedWords([{ name: 'mini', older: true, since: null }, { name: 'studio', older: true, since: null }])).toBe('Update MAWS on mini and studio to see what their terminals ask');
+    expect(unreportedWords([{ ref: OTHER_MACHINE, name: 'mini', older: true, since: null }, { ref: TEST_MACHINE, name: 'studio', older: true, since: null }])).toBe('Update MAWS on mini and studio to see what their terminals ask');
     says(OTHER_MACHINE, false);
     pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported');

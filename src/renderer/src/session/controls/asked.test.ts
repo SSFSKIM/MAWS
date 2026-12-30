@@ -98,7 +98,7 @@ describe('a request of a session no window has open', () => {
     expect(await c.answer(ALLOW, null as never)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
     expect(c.fake.invoked('laneA.answer')).toEqual([]);
     useAttention.setState({ offline: new Set([OTHER_MACHINE]) });
-    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: false, reason: 'mini isn’t reachable' });
+    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: false, reason: 'mini doesn’t answer' });
   });
 
   it('is not answered by a view that doesn’t say which process asked, nor read again at the press', async () => {
