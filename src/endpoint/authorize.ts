@@ -841,6 +841,7 @@ export class Authorizer {
       return binding.target !== null && binding.member === who.member && queryable.has(request.name) && owned ? { ok: true, target: binding.target } : refuse('class');
     }
     if (binding.member !== who.member) return refuse('grade');
+    if (request.name === 'session.delete' && !(await reads.owners()).includes(who.member)) return refuse('owners-only');
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.
     if (binding.artifact !== undefined) {
@@ -858,6 +859,7 @@ export class Authorizer {
     if (waited && record === null) return refuse('unavailable');
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
+      if (request.name === 'session.delete' && !owns(record, who.member, await reads.owners())) return refuse('grade');
       if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
       return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
     }

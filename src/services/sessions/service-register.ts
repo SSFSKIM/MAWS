@@ -50,13 +50,16 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
   register('session.archive', ({ appSessionId, onlyIfIdle, unlessWorking }) => service.archive(id(appSessionId), { onlyIfIdle, unlessWorking }));
   register('session.takeOverPane', ({ pid }) => service.takeOverPane(pid));
   register('session.takeOver', ({ appSessionId, holder, paneId }) => service.takeOver(id(appSessionId), holder, paneId)); // W7
-  register('session.delete', ({ appSessionId, stopIfLive }) => service.remove(id(appSessionId), stopIfLive));
+  register('session.delete', ({ appSessionId, stopIfLive, shown }, { op, remote }) => {
+    if ((remote || op) && !shown) throw new Error('Open the delete dialog again.');
+    return service.remove(id(appSessionId), stopIfLive, shown);
+  });
   register('session.addDirectory', (input, { op }) => service.addDirectory(input, op));
   register('session.rename', ({ appSessionId, title }, { reader }) => service.rename(id(appSessionId), title, reader)); // U9 (R9): a reader's answer is their own reading
   register('session.revealPath', ({ path }, { client }) => service.revealPath(path, client));
   register('session.deletions.list', async () => ({ manifests: await service.listDeletions() }));
   register('session.deletions.keep', ({ appSessionId }) => service.keepDeletion(id(appSessionId)));
-  register('session.deletions.preview', ({ appSessionId }) => service.previewDeletion(id(appSessionId)));
+  register('session.deletions.preview', ({ appSessionId }, { remote }) => service.previewDeletion(id(appSessionId), remote));
   // E3 start: the side namespace's main commands (E3 execution document, Design §3, §8 and §9)
   register('side.thread.open', ({ appSessionId, from }) => relaySide(['from'], () => service.openSideThread(id(appSessionId), from)));
   register('side.sendToMain', (input) => relaySide([], () => service.sendToMain(input)));

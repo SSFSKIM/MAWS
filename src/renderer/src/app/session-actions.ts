@@ -76,13 +76,13 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
  * record, the three opens; for lane B, Pin with a record whose machine keeps the member's reading (P5 O8 M6a), Rename…
  * when the session is yours (`mine`, the listing's: nobody else holds `manage`), either Fork, Archive when yours. A terminal
  * session there (lane A) has nothing more: a link act finds a session by a MAWS session id, which it has none of here
- * (UC-7.4). The record's other writes, a delete and a worktree's removal stay declared. U7 adds its opens and Hide to the
+ * (UC-7.4). Delete is offered to the owner, subject to the machine's right too. U7 adds its opens and Hide to the
  * case with no record.
  */
 export function remoteSessionActions({ lane, record, mine, remoteReading }: { lane: 'A' | 'B'; record: boolean; mine: boolean; remoteReading: boolean }): SessionActionId[] {
   const opens: SessionActionId[] = record ? [...OPENS] : [];
   if (lane === 'A') return opens;
-  return [...opens, ...(record && remoteReading ? (['pin'] as const) : []), ...(mine ? (['rename'] as const) : []), 'fork', 'forkToWorktree', ...(mine ? (['archive'] as const) : [])];
+  return [...opens, ...(record && remoteReading ? (['pin'] as const) : []), ...(mine ? (['rename'] as const) : []), 'fork', 'forkToWorktree', ...(mine ? (['archive', 'deleteConversation'] as const) : [])];
 }
 
 /** The command an action issues for a session on another machine: what a menu's item asks the window's helper about. */
@@ -90,6 +90,7 @@ export const REMOTE_ACTION_COMMAND: Readonly<Partial<Record<SessionActionId, Com
   rename: 'session.rename',
   fork: 'session.fork',
   archive: 'session.archive',
+  deleteConversation: 'session.delete',
 };
 
 const registry = createHandlerRegistry<SessionActionId, [AppSessionId]>('session actions');

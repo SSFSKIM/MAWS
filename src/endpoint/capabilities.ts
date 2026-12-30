@@ -227,6 +227,7 @@ export const LATER_CAPABILITIES = [
   'rl2.composer-acts', // at dispatch the engine host must list engine.composerActs (actions.ts)
   'rl2.add-directory',
   'rl2.worktree-fork',
+  'rl2.delete-conversation',
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

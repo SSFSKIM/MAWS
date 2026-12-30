@@ -251,6 +251,15 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // Delete removes its target before the ledger gets its answer. The same member, still a machine
+    // owner, can follow it through that gap. Only a path-free receipt outlives the session.
+    if (owner === 'machine' && value.name === 'session.delete') {
+      const binding = { member: value.member, target: null, name: value.name };
+      if (value.state === 'in-progress') return { state: 'in-progress', binding };
+      if (isObject(done.outcome) && done.outcome.state === 'done' && isObject(done.outcome.result) && done.outcome.result.status === 'deleted') {
+        return { state: 'done', outcome: { state: 'done', result: { status: 'deleted', trashed: [] } }, binding };
+      }
+    }
     // A terminal draft's claim names the engine session directly. Never resolve it as a record of a successor.
     if (owner === 'machine' && value.name === 'session.terminalDraft.set' && isText(value.target)) {
       return { state: value.state as string, ...done, binding: { member: value.member, target: { lane: 'A', session: value.target }, name: value.name } };

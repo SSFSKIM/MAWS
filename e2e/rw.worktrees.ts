@@ -1,5 +1,5 @@
 // RW10 G10 P6: A asks from a listed row; only B has a session, with its own Git repository and profile.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -12,13 +12,13 @@ import { keepMainLines, mainSaid, quoting } from './support/remote-page';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
 import { mainTabs } from './support/shell';
 import { openFolds, showProjectList, sidebarOf } from './support/sidebar';
-import { SideJournal } from './support/side-replay';
+import { SideJournal, slugOf } from './support/side-replay';
 
 const SOURCE = 'b0c0d0e0-0000-4000-8000-0000000000d1';
 const FORK = 'b0c0d0e0-0000-4000-8000-0000000000d2';
 
 for (const carrier of ['direct', 'relay'] as const) {
-  test(`RW10 G10: fork to a new worktree on B, ${carrier}`, async () => {
+  for (const action of ['fork to a new worktree', 'delete a conversation'] as const) test(`RW10 G10: ${action} on B, ${carrier}`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-worktrees-')));
     const repo = await ScratchRepo.create({ sentinels: false });
     let scene: RemoteScene | undefined;
@@ -27,6 +27,10 @@ for (const carrier of ['direct', 'relay'] as const) {
       const aUserData = join(root, 'a');
       mkdirSync(aUserData);
       const cwd = repo.root;
+      const data = join(root, 'data');
+      const files = join(data, 'Trash', 'files');
+      mkdirSync(files, { recursive: true });
+      const trash: Record<string, string> = process.platform === 'linux' ? { XDG_DATA_HOME: data } : { MAWS_E2E_TRASH_DIR: files };
       await repo.git('branch', 'only-on-b');
       const target = repo.path('.claude/worktrees/notes');
       const source = new SideJournal(SOURCE, cwd);
@@ -34,7 +38,7 @@ for (const carrier of ['direct', 'relay'] as const) {
       const fork = new SideJournal(FORK, target);
       const fixture = [source.write(root, 'source'), fork.write(root, 'fork')].join(',');
       const route = new NativeRoute(`macos/${carrier}/quick`);
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' }, prepare: trust(cwd) } });
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { ...trash, MAWS_E2E: '1', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' }, prepare: trust(cwd) } });
       const { b } = scene;
       route.bindTarget(b.ref);
       await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
@@ -64,6 +68,53 @@ for (const carrier of ['direct', 'relay'] as const) {
         await row.click({ button: 'right', timeout: 30_000 });
         return page.getByRole('menuitem', { name, exact: true });
       };
+      const del = 'Delete conversation…';
+      if (action === 'delete a conversation') {
+        await row.click();
+        const tab = mainTabs(page).locator(`[role="tab"][data-tab-id="session:${addressOf(b.ref, app)}"]`);
+        await expect(tab).toBeVisible({ timeout: 30_000 });
+        const path = join(b.claudeConfigDir, 'projects', slugOf(cwd), `${SOURCE}.jsonl`);
+        const original = readFileSync(path);
+        const dialog = page.getByRole('dialog');
+        if (carrier === 'direct' && process.platform === 'linux') {
+          const held = join(data, 'saved-files');
+          renameSync(files, held);
+          writeFileSync(files, 'not a directory');
+          await (await menu(del)).click();
+          await quoting(expect(dialog.getByText(/can’t use its Trash/)).toBeVisible({ timeout: 30_000 }), said);
+          await expect(dialog.getByRole('checkbox')).toBeDisabled();
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+          expect(await status(app)).toMatchObject({ process: 'ready' });
+          unlinkSync(files);
+          renameSync(held, files);
+        }
+        await (await menu(del)).click();
+        const stop = dialog.getByRole('button', { name: 'Stop and delete' });
+        await quoting(expect(stop).toBeVisible({ timeout: 30_000 }), said);
+        await expect(stop).toBeDisabled();
+        await expect(dialog.getByText(/B’s Trash/)).toBeVisible();
+        await dialog.getByRole('checkbox').check();
+        await picture('delete-conversation');
+        if (carrier === 'relay') route.dropReplies();
+        await stop.click();
+        if (carrier === 'relay') {
+          await expect.poll(() => b.request('session.get', { appSessionId: app }), { timeout: 30_000 }).toBeNull();
+          await expect.poll(() => route.droppedBytes).toBeGreaterThan(0);
+          await expect(dialog).toBeVisible();
+          route.cut();
+          route.restore();
+        }
+        await quoting(expect(dialog).toBeHidden({ timeout: 30_000 }), said);
+        await expect(tab).toBeHidden();
+        await expect(row).toBeHidden();
+        expect(await b.request('session.get', { appSessionId: app })).toBeNull();
+        expect(existsSync(path)).toBe(false);
+        const moved = join(files, `${SOURCE}.jsonl`);
+        if (process.platform === 'linux') expect(readFileSync(join(data, 'Trash', 'info', `${SOURCE}.jsonl.trashinfo`), 'utf8')).toContain(`Path=${path}`);
+        renameSync(moved, path);
+        expect(readFileSync(path)).toEqual(original);
+        return;
+      }
       const label = 'Fork to a new worktree…';
       await (await menu(label)).click();
       const sheet = page.getByRole('dialog', { name: 'Fork to a new worktree' });
@@ -92,11 +143,12 @@ for (const carrier of ['direct', 'relay'] as const) {
       await expect.poll(() => status(id), { timeout: 30_000 }).toMatchObject({ process: 'ready' });
       expect(await repo.worktreePaths()).toEqual([cwd, target]);
 
-      await b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.worktree-fork' } });
+      await b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.worktree-fork,rl2.delete-conversation' } });
       await expect.poll(async () => { const link = await linkOf(page, b.ref); return link?.state === 'up' && link.capabilities?.includes('rl2.worktree-fork') === false; }, { timeout: 60_000 }).toBe(true);
       const older = await menu(label);
       await expect(older).toHaveAttribute('aria-disabled', 'true');
       await expect(older).toHaveAccessibleDescription(/Update MAWS on B/);
+      await expect(page.getByRole('menuitem', { name: del, exact: true })).toHaveAccessibleDescription(/Update MAWS on B/);
       await expect(page.getByRole('menuitem', { name: 'Fork', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
     } finally {
       await cleanupAll([() => client?.cleanup(), () => scene?.stop(), () => repo.dispose(), () => rmSync(root, { recursive: true, force: true })]);

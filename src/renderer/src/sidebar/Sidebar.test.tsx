@@ -887,7 +887,7 @@ describe('listed rows from another machine', () => {
     };
     const greyed = (item: HTMLElement) => item.hasAttribute('data-disabled') || item.getAttribute('aria-disabled') === 'true';
     beforeEach(() => {
-      for (const id of ['rename', 'fork', 'forkToWorktree', 'archive'] as const) offs.push(registerSessionAction(id, vi.fn()));
+      for (const id of ['rename', 'fork', 'forkToWorktree', 'archive', 'deleteConversation'] as const) offs.push(registerSessionAction(id, vi.fn()));
       offs.push(registerRemoteOpener('B', vi.fn())); // the chain merge: a listing's opens (U7a) take lane B's opener
     });
     afterEach(async () => {
@@ -915,6 +915,7 @@ describe('listed rows from another machine', () => {
         ['Rename…', true, 'Can’t rename on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork', true, 'Can’t fork on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork to a new worktree…', true, 'Can’t fork to a new worktree on Studio yet. Update MAWS on Studio and try again.'],
+        ['Delete conversation…', true, 'Can’t delete a conversation on Studio yet. Update MAWS on Studio and try again.'],
       ]);
       expect(items.filter((m) => m.hasAttribute('data-disabled')).map(accessibleText)).toEqual(['Open in (the folder is on Studio)']);
     });

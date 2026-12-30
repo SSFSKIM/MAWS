@@ -384,7 +384,7 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'session.drafts.set', // P5 O8 M6a: the caller's own draft, kept per member on the machine (`converse`)
   // the UX wave (U9): behind `rl2.session-acts`; archive, unarchive and rename `manage`, a dismissal `converse`; M2: a fork
   // in place, the machine's owners', stepped up and answered within its command's budget, never through the spawn table
-  'session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.fork',
+  'session.delete', 'session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.fork',
   // the UX wave (U6f): behind `rl2.outside-files`; a file outside a session's folders opened, listed, chosen and saved
   ...OUTSIDE_ACTS,
 ]);
@@ -404,7 +404,7 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
  * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get', 'ownerChannel.folds']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get', 'ownerChannel.folds', 'session.deletions.preview']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -622,6 +622,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane>; off(): void }>();
   const shown = shownSessions(deps.layout, deps.local);
   let revision = 0;
+  const nextRevision = () => (revision = Math.max(revision + 1, now()));
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
   const recordListeners = new Set<() => void>(); // the Peers spec's M1
   const recordsChanged = () => {
@@ -654,6 +655,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     remote: deps.remote,
     emit: deps.emit,
     timing,
+    recordRemoved(machine, app) {
+      sessionOf(machine, app)?.stop('removed', true);
+      deps.emit(machine, 'session.removed', { appSessionId: app as EventPayload<'session.removed'>['appSessionId'], revision: nextRevision() });
+    },
     recordChanged(machine, app, record) {
       terminals.recordChanged(machine, app, record);
       sessionOf(machine, app)?.recordChanged(record);
@@ -851,7 +856,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
-        revision: () => (revision = Math.max(revision + 1, now())),
+        revision: nextRevision,
         subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
         attentionStanding: () => attention.standing(machine), // RW4
@@ -1773,6 +1778,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
+    if (name === 'session.delete') return answered(link, name, (pending) => machineAct(link, name, fields, deadline, { atOnce: true, pending }));
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
     if (name === 'files.write') return save(link, name, fields);
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2

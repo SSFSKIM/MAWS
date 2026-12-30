@@ -28,7 +28,7 @@ import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import { isNoClient, NO_CLIENT_REASON } from '@shared/client/port';
 import type { ClientRef, HandlerOp, Reader } from '@shared/ipc/client';
-import type { ArchiveOutcome, DeleteOutcome, StartOptions } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown, StartOptions } from '@shared/ipc/schema/session';
 import { emptyProgress, HostError, hostCall, STOP_WAIT_MS, WATCHDOG_MS, type SessionServiceDeps } from './context';
 import { DeletionManifests, type DeletionManifest } from './delete-manifest';
 import { checkAdditionalDirectories, checkLocation, sessionDirectoryOf, trustDirectoryOf, type RuleVerdict } from './intent-rules';
@@ -83,7 +83,7 @@ import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
 import { HostCommandError } from '@shared/host/runtime';
-import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
+import { ENGINE_DELETE_CAPABILITY, ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
 import { PrestartRequests, prestartLaunch, prestartShapeRefusal, skipped, type PrestartAnswer } from './prestart'; // ticket 851, M3
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // ticket 851, M3's review
 
@@ -1454,15 +1454,30 @@ export class SessionService {
     if (record !== null && record.engineSessionId !== null) this.deps.releaseEnd?.({ session: record.engineSessionId, cwd: record.directory });
   }
 
-  remove(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome> {
+  private async checkRemoteDelete(): Promise<void> {
+    if (!(await this.hostLists(ENGINE_DELETE_CAPABILITY))) throw new Error('MAWS is finishing an update. Try again in a moment.');
+    if (!this.deps.checkTrash) throw new Error('This machine has no Trash. Nothing was deleted.');
+    await this.deps.checkTrash().catch(() => { throw new Error('This machine can’t use its Trash. Nothing was deleted.'); });
+  }
+
+  remove(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteOutcome> {
     return this.serial(appSessionId, async () => {
+      if (shown) await this.checkRemoteDelete();
       const retiring = this.deps.index.sessions.get(appSessionId); // MAWS #974: read before the record goes
-      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive);
+      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive, shown);
       if (outcome.status === 'deleted') {
-        this.endRelease(retiring); // MAWS #974
-        await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
-        // P5 O12 M11: the spawner's proof goes with the record; one left behind names a session that is gone
-        await this.spawnerProofs.remove(appSessionId).catch((error: unknown) => this.log(`the spawner's proof of ${appSessionId} was not removed: ${error instanceof Error ? error.message : String(error)}`));
+        // The record is gone. A leftover note must not turn a committed delete into a refusal.
+        const clean = async (what: string, remove: () => void | Promise<void>) => {
+          try {
+            await remove();
+          } catch (error) {
+            this.log(`could not clear ${what} for ${appSessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
+        await clean('the deletion manifest', () => this.manifests.remove(appSessionId));
+        await clean('the release', () => this.endRelease(retiring));
+        await clean('the rewind note', () => this.rewinds.clear(appSessionId));
+        await clean('the spawner’s proof', () => this.spawnerProofs.remove(appSessionId));
       }
       return outcome;
     });
@@ -1470,7 +1485,10 @@ export class SessionService {
 
   // What a delete would move, for its sheet; a delete interrupted half-way, for the session's tab ("Finish deleting"
   // is `session.delete` again; "Keep" drops the manifest and leaves what did not move where it is).
-  previewDeletion = async (appSessionId: AppSessionId) => previewDeletion(await this.ready(), appSessionId);
+  previewDeletion = async (appSessionId: AppSessionId, remote = false) => {
+    if (remote) await this.checkRemoteDelete();
+    return previewDeletion(await this.ready(), appSessionId, remote);
+  };
   listDeletions = async (): Promise<DeletionManifest[]> => this.ready().then(() => this.manifests.list());
   keepDeletion = (appSessionId: AppSessionId): Promise<void> => this.serial(appSessionId, () => this.manifests.remove(appSessionId));
 

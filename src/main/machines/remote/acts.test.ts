@@ -158,6 +158,21 @@ describe('an act', () => {
 });
 
 describe('after a lost channel', () => {
+  it('a deletion goes only on its own channel; if the machine never received it, there is no retry', async () => {
+    const h = await harness();
+    h.answer({ t: 'ledgers', names: { machine: 'L1' } });
+    const request = { action: 'session.delete', executor: 'machine' as const, atOnce: true as const, args: { appSessionId: 'app-1' } };
+    const sent = h.table.act(request, null);
+    h.drop();
+    const late = h.table.act(request, null);
+    h.reconnect();
+    expect(await settled(late.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    expect(h.queries()).toMatchObject([{ opId: sent.opId }]);
+    h.answer({ t: 'queried', opId: sent.opId, state: 'not-received', ledger: 'L1' });
+    expect(h.acts()).toHaveLength(1);
+    expect(await settled(sent.outcome)).toEqual({ state: 'not-sent' });
+  });
+
   it('only asks about an act dropped before its ack: no second copy goes', async () => {
     const h = await harness();
     const handle = h.table.act(SEND, null);
