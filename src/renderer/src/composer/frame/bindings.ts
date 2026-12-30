@@ -4,7 +4,7 @@
 // session binds to C10's setup intent, every chip writing through the hook's `patch` and all of them disabled with one
 // reason while the first send is starting or C10 holds the message. A live session binds to C3: model and effort
 // through `session.setModel` and `session.setEffort`, the mode through the shared mode menu's binding (M5), additional
-// directories through `session.applyFlagSettings` (`/add-dir` is gated to remote entrypoints headless, SPEC 28 §22);
+// directories through `session.addDirectory` (`/add-dir` is gated to remote entrypoints headless, SPEC 28 §22);
 // location and branch are read-only under a live engine: where a session runs is fixed once it starts (§19, the C8
 // recomposition entry). New chat (2026-10-01, the owner's ruling after Codex's new-thread composer): an unstarted
 // tab chooses where it runs in the project row above the box (the project chip with its read-only branch, and the
@@ -13,7 +13,6 @@
 // binds the "+" menu's Tools submenu, the set of MAWS's tools it starts with, where that choice is honoured (a spine
 // that knows it, the chat starting on its own machine); a fork, a started or ended session and every other case bind
 // no submenu.
-import { workspaceDirectoriesOf } from '@shared/sessions/directories';
 import type { Effort } from '@shared/engine/launch-spec';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -251,20 +250,10 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       value: directories,
       options: [],
       disabled: writable,
-      // The engine's own list is read at the moment of the change (the chip's value may be the record's, or stale), and
-      // the new directories are added to it: flag settings replace the list, so nothing the engine holds is dropped.
       set: async (next, progress) => {
         const refused = await acquired(progress); // P2-A
         if (refused) return refused;
-        if (!acquires) return addOneDirectory(client, appSessionId, next, directories, reads);
-        const rules = await client.invoke('session.listPermissionRules', { appSessionId });
-        if (!rules.ok) return { ok: false, error: rules.error.message };
-        const held = workspaceDirectoriesOf(rules.value.state.workspaceDirectories);
-        const additionalDirectories = [...held, ...next.filter((d) => !held.includes(d))];
-        const result = await client.invoke('session.applyFlagSettings', { appSessionId, settings: { permissions: { additionalDirectories } } });
-        if (!result.ok) return { ok: false, error: result.error.message };
-        reads.refresh?.();
-        return { ok: true };
+        return addOneDirectory(client, appSessionId, next, directories, reads);
       },
     },
     tools: null, // board ticket 421: a started session keeps the set it started with (D1)

@@ -16,7 +16,7 @@ import { DropdownMenu } from 'radix-ui';
 import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { isAddress, machineOf } from '@shared/machine/address';
-import { DirectorySheet } from '../frame/DirectorySheet';
+import { DirectorySheet, useOtherReaders } from '../frame/DirectorySheet';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
@@ -53,7 +53,7 @@ export interface PlusMenuProps {
   cwd: string;
   terminalMedia?: FrameBindings['terminalMedia'];
   editor: RefObject<EditorHandle | null>;
-  directories?: ChipBinding<string[]>; // the frame's binding: a started session's flag settings, or an unstarted one's intent
+  directories?: ChipBinding<string[]>; // the frame's binding: a started session's folder, or an unstarted one's intent
   tools?: ChipBinding<MawsToolSet> | null; // board ticket 421: the frame's binding; none, no Tools submenu
 }
 
@@ -62,9 +62,11 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
   const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
   const addDirectory = useAddDirectory(directories ?? NO_DIRECTORIES, cwd);
-  const [choosing, setChoosing] = useState<AppSessionId | null>(null);
+  const [choosing, setChoosing] = useState<{ appSessionId: AppSessionId; picked?: string } | null>(null);
+  const shared = useOtherReaders(appSessionId);
   const chooseDirectory = () => {
-    if (appSessionId && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine) setChoosing(appSessionId);
+    if (appSessionId && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine) setChoosing({ appSessionId });
+    else if (appSessionId && shared) void addDirectory.add(undefined, (picked) => setChoosing({ appSessionId, picked }));
     else void addDirectory.add();
   };
   const connectors = useConnectorMenu(appSessionId, { enabled: open });
@@ -143,8 +145,8 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
       </DropdownMenu.Root>
       {/* P2-A (2026-10-09): a directory chosen on a session with no ready process starts it first, shown beside the "+";
           the word cut (C20): the quiet spinner, named by the wait's words, while it starts and while the directory is applied */}
-      {choosing !== null && appSessionId === choosing && (
-        <DirectorySheet appSessionId={choosing} close={() => setChoosing(null)} use={(path) => { setChoosing(null); void addDirectory.add(path); }} />
+      {choosing !== null && appSessionId === choosing.appSessionId && (
+        <DirectorySheet appSessionId={choosing.appSessionId} picked={choosing.picked} close={() => setChoosing(null)} use={(path) => { setChoosing(null); void addDirectory.add(path); }} />
       )}
       {addDirectory.wait !== null && (
         <span data-add-directory-phase="" className="inline-flex size-7 items-center justify-center">

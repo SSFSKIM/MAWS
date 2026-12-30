@@ -170,7 +170,7 @@ beforeEach(() => {
       source: 'cached',
       at: '2026-09-29T09:00:00.000Z',
     }),
-    'session.applyFlagSettings': undefined,
+    'session.addDirectory': { saved: true },
     'session.answer': { outcome: 'delivered' },
     'layout.pickFiles': { files: [{ path: '/work/picked', name: 'picked', bytes: 0, mediaType: 'inode/directory', data: null }] },
     'session.setPermissionMode': { effective: 'default', refusal: 'auto_mode_model', error: 'model does not support auto' },
@@ -638,6 +638,23 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(within(composerOf(0)).queryByRole('note', { name: 'Permission mode notice' })).toBeNull();
   });
 
+  it('warns before a shared chat gains a folder and does nothing on Cancel', async () => {
+    live(A);
+    const { usePolicies } = await import('../stores/policies');
+    usePolicies.setState({ reads: new Map([[TEST_MACHINE, { machine: TEST_MACHINE, ok: true, supported: true, policies: [{ session: A_ID, access: 'org-view', shares: [], policyRev: 1 }] }]]) });
+    try {
+      mount([{ index: 0, id: A }]);
+      const user = userEvent.setup();
+      await user.click(plusOf());
+      await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
+      expect((await screen.findByRole('dialog')).textContent).toContain('People who can read this chat');
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(invoked('session.addDirectory')).toEqual([]);
+    } finally {
+      usePolicies.setState({ reads: new Map() });
+    }
+  });
+
   it('shows the engine’s effective mode with the refusal in words, and the "+" menu’s Add directory… adds to the engine’s directories', async () => {
     live(A, { status: { permissionMode: { requested: 'auto', effective: 'default', refusal: 'auto_mode_model' } } });
     mount([{ index: 0, id: A }]);
@@ -654,8 +671,8 @@ describe("composer DOM under C5's dispatcher", () => {
     await user.click(plusOf());
     await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
     await waitFor(() => expect(invoked('layout.pickFiles')).toEqual([{ kind: 'directory', directory: '/work/app-a', multiple: false }]));
-    await waitFor(() => expect(invoked('session.applyFlagSettings')).toEqual([{ appSessionId: A_ID, settings: { permissions: { additionalDirectories: ['/work/app-a/extra', '/work/picked'] } } }]));
-    await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(3)); // read at the change, and again afterwards
+    await waitFor(() => expect(invoked('session.addDirectory')).toEqual([{ appSessionId: A_ID, directory: '/work/picked' }]));
+    await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(2)); // the window refreshes after the host applied it
     await user.click(chip);
     await waitFor(() => expect(invoked('session.listModels')).toHaveLength(1)); // the mode menu reads the models as it opens
   });

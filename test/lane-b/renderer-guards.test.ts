@@ -65,7 +65,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   'sessions/SessionDialogs.tsx': { commands: ['session.deletions.keep'], guard: 'a manifest’s notice; manifests come from session.deletions.list, which this Mac answers' },
   // the direct tell (ticket 862): lane B's port closes `tell` for any session on another machine, before main's first word too
   'session/controls/lane-b.ts': { commands: ['session.tellAgent'], guard: 'the tell capability reads remoteUnavailableOf for a remote session, and tell() refuses before invoking while it is closed' },
-  'composer/frame/bindings.ts': { commands: ['session.applyFlagSettings'], guard: 'liveBindings serve this Mac’s sessions; a session on another machine takes remoteBindings or lane A’s controls, which refuse the added directories (session/controls/lane-b.ts, lane-a.ts)' },
   'customize/connectors/sign-in.ts': {
     commands: ['connectors.signInDynamicServer'],
     guard:
