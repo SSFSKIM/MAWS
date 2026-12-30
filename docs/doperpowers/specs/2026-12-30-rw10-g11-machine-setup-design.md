@@ -147,8 +147,8 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 |---|---|---|---|
 | P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
 | P2 | `4610756aee` | #1484 | built, reviewed; IPC 150, RL2 1.62 |
-| P3 | `45e076dbff` | #1490 | built, reviewed; IPC 151, RL2 1.63 |
-| P4 | `c6332097cd` (P2) | — | built; IPC 152, RL2 1.64 |
+| P3 | `45e076dbff` | #1490 | merged; IPC 151, RL2 1.63 |
+| P4 | `c6332097cd` (P2) | — | built, reviewed twice; IPC 152, RL2 1.64 |
 | P5 | — | — | not begun |
 | P6 | — | — | not begun |
 
