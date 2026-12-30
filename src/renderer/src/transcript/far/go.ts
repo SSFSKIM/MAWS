@@ -22,6 +22,7 @@ import type { TranscriptState } from '../model/reduce';
 import type { CellId, TurnId } from '../model/rows';
 import { historyHost, type HistoryAsk, type HistoryHeard } from './ask';
 import { FAR, noPlaceWords, type NoPlace } from './copy';
+import { openPlace } from './open';
 import { endFar, leaveFar, openFar, openFarAgent, setFar, useFar } from './store';
 import { FarWindow } from './window';
 
@@ -208,7 +209,12 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
     if (over()) return 'stopped';
     const why = reason === 'absent' && way.supposed === true ? 'not-here' : reason;
     if (conversationsInView(useLayout.getState()).includes(tab)) setFar(tab, { said: { why, machine, open } });
-    else useNotices.getState().toast({ level: 'info', text: noPlaceWords(why, nameOfMachine(machine)), actions: open === null ? [] : [{ label: FAR.open, run: open }], dismissible: true });
+    else {
+      // Unlike the tab, a toast can outlive access. Keep only the place and ask again on Open.
+      const { conversation, message, block } = place;
+      const actions = open === null || conversation === undefined ? [] : [{ label: FAR.open, run: openPlace.bind(null, { machine, place: { conversation, message, block } }) }];
+      useNotices.getState().toast({ level: 'info', text: noPlaceWords(why, nameOfMachine(machine)), actions, dismissible: true });
+    }
     return finish('said');
   };
   const movedOn = () => {
