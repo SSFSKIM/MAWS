@@ -182,7 +182,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
     setRefused(null);
     const again = againOf(status);
     // RW11 H3: pressed on a card that offers it, the start also ends the enrollment in its way
-    void retry(failure?.canEnd === true && again.purpose === 'add' ? { ...again, end: true } : again).then(setRefused);
+    void retry(failure !== null && failure !== undefined && failure.canEnd.length > 0 && again.purpose === 'add' ? { ...again, end: failure.canEnd } : again).then(setRefused);
   };
 
   const live = status.step !== 'failed' && status.step !== 'done';
@@ -194,7 +194,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
         : status.step === 'done'
           ? { submit: ADD.done, can: true, act: cancel, cancel: undefined }
           : failure !== null
-            ? { submit: failure.canEnd ? ADD.endAndGoOn : ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
+            ? { submit: failure.canEnd.length > 0 ? ADD.endAndGoOn : ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
   const title = status.purpose === 'update' ? ADD.updateTitle(host) : ADD.addTitle(host);

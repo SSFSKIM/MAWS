@@ -138,6 +138,11 @@ export interface Enrollment {
    * cancels a start or a run it doesn't own, nor one another path (`by`) started.
    */
   cancelRun(input: { generation: number | null }, asker: ClientId, by: EnrollOwner): EnrollCancelResult;
+  /**
+   * RW11 H3: the signed state that carried the key `pub` was dropped (org-session.ts). True where whoever signed it
+   * learns it here: from the approval's answer, or, `ended`, from the open sheet's status. A run of an SSH path that is over holds nothing more and is ended.
+   */
+  dropped(pub: string, ended: boolean): boolean;
   /** Cancels it, refuses any start from now on, and resolves once the poll in flight has ended. */
   close(): Promise<void>;
 }
@@ -148,8 +153,11 @@ export type EnrollmentDeps = {
   busy(): boolean;
   /** The enrollments this Mac began (RW11 H3). */
   own: OwnAttempts;
-  /** The signed state that waits lists this key. */
-  waits(pub: string): boolean;
+  /**
+   * The signed state that waits lists this key, read behind every write of it under way: a state whose liveness check was
+   * passed is on disk by then, and one that comes to its check after finds its enrollment over. True where it can't be told.
+   */
+  waits(pub: string): Promise<boolean>;
   /** The signer's `sign`, its outcome as `org.*` carries it. */
   sign(edit: Edit): Promise<SignResult>;
   /** The status changed. */
@@ -234,16 +242,26 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   /** RW11 H3: `r` is over here: the hub is told, unless it knows, or the state that waits lists its key. */
   function leave(r: Run): void {
     if (!r.attempt) return;
-    background('ending the attempt', () => (r.problem === 'ended' || r.problem === 'unknown-enrollment' || r.problem === 'not-yours' ? deps.own.drop(r.id) : endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) })));
+    background('ending the attempt', () => (r.problem === 'ended' || r.problem === 'unknown-enrollment' || r.problem === 'not-yours' ? forget({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }) : endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) })));
   }
 
   function background(what: string, body: () => Promise<unknown>): void {
     void body().catch((error: unknown) => log(`${what} failed: ${(error as Error).message}`));
   }
 
+  /**
+   * The attempt is over, or its key listed: it is kept no more, unless the signed state that waits lists its key. The hub then
+   * refuses that state when it comes, and only by the attempt kept here is it known for this Mac's to drop; the next sweep,
+   * which follows every end of a waiting state, forgets it.
+   */
+  async function forget(own: Pick<OwnAttempt, 'id' | 'pub'>): Promise<void> {
+    if (own.pub !== undefined && (await deps.waits(own.pub))) return;
+    await deps.own.drop(own.id).catch(() => {}); // logged there; the next sweep asks the hub again
+  }
+
   /** Ends one of this Mac's own at the hub; it stays kept, and the next sweep asks again, until the hub answered. */
   async function endOwn(own: Pick<OwnAttempt, 'id' | 'pub'>): Promise<'ended' | 'listed' | 'unasked'> {
-    if (own.pub !== undefined && deps.waits(own.pub)) return 'unasked';
+    if (own.pub !== undefined && (await deps.waits(own.pub))) return 'unasked';
     const client = deps.context()?.client ?? null;
     if (client === null) return 'unasked';
     const answer = await client.endAttempt(own.id);
@@ -253,7 +271,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       return 'unasked';
     }
     log(`the attempt ${own.id} is ${answer.ok ? answer.value : 'not this Mac’s to end, or gone'}`);
-    await deps.own.drop(own.id);
+    await forget(own);
     return answer.ok ? answer.value : 'ended';
   }
 
@@ -279,7 +297,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   async function sweep(): Promise<void> {
     const hub = deps.context()?.hub ?? null;
     if (hub === null || closed) return;
-    for (const own of await deps.own.all()) if (own.hub === hub && !(run !== null && run.id === own.id && live(run))) await endOwn(own);
+    for (const own of await deps.own.all()) if (own.hub === hub && !(run !== null && run.id === own.id && run.problem === null)) await endOwn(own);
   }
 
   async function endAttempt(id: string): Promise<EnrollEndResult> {
@@ -297,7 +315,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     stop(r);
     run = null;
     log(`${r.generation} done: ${why}`);
-    if (r.attempt) background('forgetting the attempt', () => deps.own.drop(r.id));
+    if (r.attempt) background('forgetting the attempt', () => forget({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }));
     deps.changed();
   }
 
@@ -317,7 +335,8 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       deps.changed();
       return false;
     }
-    if (now() >= r.expires) {
+    // An attempt's time is the hub's to say: a key posted while this Mac slept gave it a day.
+    if (now() >= r.expires && !r.attempt) {
       end(r, 'expired');
       return false;
     }
@@ -392,6 +411,10 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       r.expires = Math.min(until, now() + REPLACED_KEY_S * 1000);
       deps.changed();
     }
+    if (now() >= r.expires) {
+      end(r, 'expired');
+      return 'ended';
+    }
     return key?.mac === undefined ? { ok: false, kind: 'status', status: 404, error: 'no-key' } : { ok: true, value: { machine: name, pub: key.pub, ref: key.ref, mac: key.mac } };
   }
 
@@ -450,19 +473,23 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     // ref is known, and the person asked where it isn't, instead of at its key, when everything is done.
     const bound = state.machineNames.find((n) => sameName(n.name, input.name));
     if (bound !== undefined && input.same !== true && bound.ref !== input.ref) {
-      return { ...no('name-bound', `${bound.name} belonged to another machine, and stays its name for the life of the org`), suggest: freeName(state, input.name) };
+      const suggest = freeName(state, input.name);
+      return { ...no('name-bound', `${bound.name} belonged to another machine, and stays its name for the life of the org`), ...(suggest === undefined ? {} : { suggest }) };
     }
     return { name: input.name, replace: null };
   }
 
-  /** A name near `name` nobody has or had: `studio-2`, `studio-3`, … */
-  function freeName(state: OrgState, name: string): string {
+  /** A name near `name` nobody has or had: `studio-2`, `studio-3`, …; `studio2`, … where a delegation has every `studio-…`. */
+  function freeName(state: OrgState, name: string): string | undefined {
     const base = name.replace(/-\d+$/, '').slice(0, 58);
-    for (let n = 2; ; n++) {
-      const free = `${base}-${n}`;
-      const taken = [...state.machines, ...state.machineNames].some((m) => sameName(m.name, free));
-      if (!taken && isMachineName(free) && prefixOver(state, free) === null) return free;
+    const had = new Set([...state.machines, ...state.machineNames].map((m) => machineNameKey(m.name)));
+    for (const joint of ['-', '']) {
+      for (let n = 2; n <= had.size + 100; n++) {
+        const free = `${base}${joint}${n}`;
+        if (!had.has(machineNameKey(free)) && isMachineName(free) && prefixOver(state, free) === null) return free;
+      }
     }
+    return undefined;
   }
 
   function checkName(input: { name: string; ref?: string }): EnrollRefusal | null {
@@ -491,10 +518,16 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       throw error;
     }
     // Its id is on disk before its code is shown, a cancelled one's too: whatever stops this app, the next sign-in ends it.
-    if (minted.ok && minted.value.attempt) await deps.own.add({ id: minted.value.id, hub: ctx.hub, name, made: new Date(now()).toISOString() });
+    let unkept: string | null = null;
+    if (minted.ok && minted.value.attempt) await deps.own.add({ id: minted.value.id, hub: ctx.hub, name, made: new Date(now()).toISOString() }).catch((error: unknown) => void (unkept = (error as Error).message));
     const unshown = () => {
       if (minted.ok && minted.value.attempt) background('ending the attempt', () => endOwn({ id: (minted as { value: { id: string } }).value.id }));
     };
+    if (unkept !== null && starting === mark) {
+      starting = null;
+      unshown();
+      return no('refused', `this Mac couldn’t write the enrollment down, so its code isn’t shown: ${unkept as string}`);
+    }
     if (starting !== mark) {
       unshown();
       return no('cancelled', 'the enrollment was cancelled while its token was minted: nothing was shown');
@@ -591,6 +624,14 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     }
   }
 
+  function dropped(pub: string, ended: boolean): boolean {
+    const r = run;
+    if (r === null || r.candidate?.pub !== pub) return false;
+    if (r.approving || (r.owner === 'sheet' && ended)) return true; // the open sheet says an end from the status
+    if (r.owner === 'ssh') clear(r);
+    return false;
+  }
+
   function matched(generation: number, digest: string): void {
     const r = run;
     if (r === null || r.owner !== 'ssh' || r.generation !== generation || r.candidate?.digest !== digest) return;
@@ -649,7 +690,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       replace: r.replace,
       expires: new Date(r.expires).toISOString(),
       candidate: c === null ? null : { name: c.machine, ref: c.ref, keyId: c.keyId, digest: c.digest },
-      problem: r.problem ?? (now() >= r.expires ? 'expired' : null),
+      problem: r.problem ?? (now() >= r.expires && !r.attempt ? 'expired' : null),
       owner: r.owner,
       beside: r.attempt,
       ended: r.ended,
@@ -658,5 +699,5 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     };
   }
 
-  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, endAttempt, endRun, attemptsOf, sweep, approve, matched, cancel, cancelRun, close };
+  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, endAttempt, endRun, attemptsOf, sweep, approve, matched, dropped, cancel, cancelRun, close };
 }

@@ -28,6 +28,7 @@ async function machineOn(dir: string) {
   const state = EndpointState.open(dir);
   const org = new EndpointOrg(state, { log: () => {} });
   const switched: string[] = [];
+  const interrupted: string[] = [];
   const attempt = new HeldAttempt({
     state,
     org,
@@ -36,10 +37,11 @@ async function machineOn(dir: string) {
     hold: () => () => {},
     switched: (key) => void switched.push(key.pub),
     recordsMoved: () => {},
+    interrupted: () => void interrupted.push('interrupted'),
   });
   org.onAdopted((change) => attempt.adopted(change.head));
   await attempt.restore();
-  return { state, org, attempt, switched };
+  return { state, org, attempt, switched, interrupted };
 }
 
 /** A machine in force (`same`: in the org the attempt is of, with a grant; `other`: in another; `none`: not enrolled), an attempt beside it, and the state that lists it. */
@@ -135,7 +137,7 @@ describe.each(['same', 'other', 'none'] as const)('the change, with %s in force 
   async function adoptAside(machine: Awaited<ReturnType<typeof machineOn>>, s: Awaited<ReturnType<typeof scene>>) {
     const page = { head: s.listed, chain: [...s.chain, s.listed], transitions: [], certificates: NO_CERTIFICATES, more: false };
     const fetch: typeof globalThis.fetch = async (url) => (String(url).includes('/org/state') ? Response.json(page) : Response.json({ state: 'listed' }));
-    const attempt = new HeldAttempt({ state: machine.state, org: machine.org, deps: { fetch, sleep: async () => {}, now: Date.now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {} });
+    const attempt = new HeldAttempt({ state: machine.state, org: machine.org, deps: { fetch, sleep: async () => {}, now: Date.now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
     await attempt.restore();
     await attempt.look();
     attempt.stop();
@@ -192,7 +194,7 @@ describe('an attempt', () => {
     let now = Date.now();
     let answer: () => Promise<Response> = () => Promise.reject(new Error('unreachable'));
     const org = new EndpointOrg(state, { log: () => {} });
-    const attempt = new HeldAttempt({ state, org, deps: { fetch: () => answer(), sleep: async () => {}, now: () => now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {} });
+    const attempt = new HeldAttempt({ state, org, deps: { fetch: () => answer(), sleep: async () => {}, now: () => now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
     await attempt.restore();
     now += 40 * 86_400_000;
     expect(await attempt.look()).toBe('unknown');
@@ -205,6 +207,32 @@ describe('an attempt', () => {
     expect(await attempt.look()).toBe('ended');
     expect(fs.existsSync(join(s.dir, 'attempt.json'))).toBe(false);
     attempt.stop();
+  });
+
+  it('a write of the change that fails under a running machine: nothing speaks for it until a later look has finished the change', async () => {
+    for (const name of ['setMachineKey', 'setLedger', 'setEnrollment', 'removeAttempt', 'setAttempt'] as const) {
+      const s = await scene('same');
+      const machine = await machineOn(s.dir);
+      const real = (machine.state[name] as (...args: unknown[]) => unknown).bind(machine.state);
+      let full = true;
+      Object.defineProperty(machine.state, name, {
+        value: (...args: unknown[]) => {
+          if (full) throw new Error('no space left on device');
+          return real(...args);
+        },
+      });
+      await machine.org.adopt([s.listed], []);
+      expect([machine.interrupted, machine.switched], name).toEqual([['interrupted'], []]);
+      expect(await machine.attempt.look(), name).toBe('unknown');
+      expect(await machine.attempt.giveUp(), name).toBe('unknown'); // past taking back
+      full = false;
+      expect(await machine.attempt.look(), name).toBe('taken');
+      machine.attempt.stop();
+      expect([machine.interrupted, machine.switched], name).toEqual([['interrupted'], [s.newKey.pub]]);
+      expect(machine.state.enrollment, name).toMatchObject({ enrollment: 'attempt' });
+      expect(Object.keys(machine.state.ledger!.grants), name).toHaveLength(1);
+      expect(keysOnDisk(s.dir), name).toEqual([s.newId]);
+    }
   });
 
   it('is looked at often at first, and seldom later', () => {

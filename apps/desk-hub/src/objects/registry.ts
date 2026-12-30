@@ -49,7 +49,7 @@ import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
 import { base64urlEncode, isBase64urlOf } from '../protocol/base64url';
-import { directoryMachines, isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type OrgState, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
+import { directoryMachines, isChannelId, isListingGone, isMachineRef, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type OrgState, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
 import type { GridDown, ProjectSummary, PushNotice, RegistryDown } from '../protocol/browser';
 import { LEASE_MS } from '../protocol/machine';
 import { toWire } from '../protocol/parts';
@@ -93,7 +93,7 @@ import {
 } from '../protocol/identity';
 import { attemptTokenName, attemptView, Attempts, type AttemptCaller, type AttemptRow } from './attempts';
 import { Departures, type DepartedCaller } from './departures';
-import { OrgChain } from './org-chain';
+import { OrgChain, type Refused } from './org-chain';
 import { OrgRecords, type HeldProjects } from './org-records';
 import { Policies, type PoliciesAnswer, type Snapshot } from './policies';
 import { OrgKeys, type StoredKey } from './org-keys';
@@ -286,6 +286,8 @@ type EnrollmentRow = EnrollmentRecord & { ttl_s: number; key: string | null; use
 export class Registry extends DurableObject<Env> {
   /** Enrollments whose mint is in flight in this object's life. */
   private readonly busy = new Set<string>();
+  /** The machines (their name keys) whose credential an older app's re-enrollment is fencing: no attempt begins on one meanwhile. */
+  private readonly fencing = new Set<string>();
   /** Per service-token name, the tail of the API work queued under it (an object restart ends the work with it). */
   private readonly nameQueues = new Map<string, Promise<unknown>>();
 
@@ -578,9 +580,13 @@ export class Registry extends DurableObject<Env> {
     const active = () => this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE name_key = ? AND state = 'active'`, machineNameKey(machine)).toArray()[0];
     const held = active();
     if (!held) return fail(409, 'not-active', `"${enrollment.replaces}" is no longer an active machine; ask for an enrollment of a new one`);
+    // An attempt's key may be about to take the machine's place, or never to: what is in force stays till then (RW11 H3).
+    const underWay = this.holding(held.name);
+    if (underWay) return underWay;
     const id = enrollment.id;
-    // A second redemption of this token meanwhile is answered `busy`.
+    // A second redemption of this token meanwhile is answered `busy`, and so is an attempt's that would hold the machine.
     this.busy.add(id);
+    this.fencing.add(machineNameKey(held.name));
     try {
       await this.env.MACHINE.get(this.env.MACHINE.idFromName(`${org}:${held.name}`)).revoke(held.client_id);
     } catch (error) {
@@ -588,6 +594,7 @@ export class Registry extends DurableObject<Env> {
       return fail(503, 'fence-failed', 'the machine’s old credential could not be fenced yet; redeem this token again');
     } finally {
       this.busy.delete(id);
+      this.fencing.delete(machineNameKey(held.name));
     }
     // While its object answered, the machine may have been revoked or re-enrolled, or this token expired.
     const now = active();
@@ -667,8 +674,8 @@ export class Registry extends DurableObject<Env> {
       return fail(409, 'name-taken', `a machine named "${row.name}" is enrolled in this org`);
     }
     if (machine !== undefined && row?.state !== 'active') return fail(409, 'unknown-machine', `no active machine is named "${named}"`);
-    const holding = this.attempts.holding(named);
-    if (holding && Date.parse(holding.ends ?? '') > now) return fail(409, 'attempt-open', `another enrollment of "${holding.name}" is under way`);
+    const underWay = this.holding(named);
+    if (underWay) return underWay;
     const name = row?.name ?? named;
     const enrollment: EnrollmentRecord = { id: newId(), created_by: admin.id, created: iso(now), expires: iso(now + ttl * 1000), state: 'open', machine: null };
     this.attempts.open({ id: enrollment.id, hash, created_by: admin.id, created: enrollment.created, ttl_s: ttl, name, replaces: machine !== undefined, ends: enrollment.expires });
@@ -676,22 +683,43 @@ export class Registry extends DurableObject<Env> {
     return ok({ enrollment, token, attempt: true });
   }
 
+  /** The refusal where another attempt than `own` holds the name, or the computer `ref`; one past its time holds neither, and ends here. */
+  private holding(name: string, ref: string | null = null, own?: string): Refused | null {
+    for (const other of [this.attempts.holding(name), ref === null ? null : this.attempts.holdingRef(ref)]) {
+      if (other === null || other.id === own) continue;
+      if (this.timedOut(other)) continue;
+      return { ok: false, status: 409, error: 'attempt-open', message: `another enrollment ${other.name_key === machineNameKey(name) ? `of "${other.name}"` : `of this computer, as "${other.name}",`} is under way` };
+    }
+    return null;
+  }
+
+  /** Whether the attempt is past its time: it ends here, where the sweep has not met it yet. */
+  private timedOut(row: AttemptRow): boolean {
+    if (row.state === 'listed' || row.state === 'ended' || row.ends === null || Date.parse(row.ends) > Date.now()) return false;
+    this.attempts.end(row.id, 'time', Date.now());
+    return true;
+  }
+
   /**
    * An attempt's code used by its machine, or used again before its key came (a new credential, the one before refused
-   * from now). Nothing of the machine in force is touched. `ref`, from a machine that says it, is held to the name's.
+   * from now). Nothing of the machine in force is touched. `ref`, from a machine that says it, is held to the name's, and is
+   * the attempt's with the name from this step.
    */
   private async redeemAttempt(attempt: AttemptRow, machine: string, ref: unknown): Promise<Result<Redeemed>> {
     const { id } = attempt;
     if (this.busy.has(id)) return fail(409, 'busy', 'a redemption of this token is in flight; try again');
-    if (attempt.state === 'ended') return fail(410, 'expired', 'this enrollment has ended; ask for a new code');
+    // The sweep before may have waited on other objects: its time is read in this step, as its state is.
+    if (attempt.state === 'ended' || this.timedOut(attempt)) return fail(410, 'expired', 'this enrollment has ended; ask for a new code');
     if (attempt.state !== 'open' && attempt.state !== 'redeemed') return fail(409, 'confirmed', 'this code was used, and its machine posted its key; ask for a new one');
     const replaces = attempt.replaces === 1;
     if (machineNameKey(machine) !== attempt.name_key) return fail(409, 'token-used', `this code enrolls the machine "${attempt.name}"`);
     const row = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE name_key = ?`, attempt.name_key).toArray()[0];
     if (replaces && row?.state !== 'active') return fail(409, 'not-active', `"${attempt.name}" is no longer an active machine; ask for an enrollment of a new one`);
     if (!replaces && row) return fail(409, 'name-taken', `a machine named "${row.name}" is enrolled in this org; ask for a code under another name`);
-    const holding = this.attempts.holding(attempt.name);
-    if (holding && holding.id !== id) return fail(409, 'attempt-open', `another enrollment of "${attempt.name}" is under way`);
+    if (this.fencing.has(attempt.name_key)) return fail(409, 'busy', `"${attempt.name}" is being enrolled again with another code; try again`);
+    const computer = isMachineRef(ref) ? ref : null;
+    const underWay = this.holding(attempt.name, computer, id);
+    if (underWay) return underWay;
     const bound = this.records.nameHolder(attempt.name);
     if (typeof ref === 'string' && bound !== null && bound !== ref) {
       this.attempts.trouble(id, { code: 'name-retired' });
@@ -699,7 +727,7 @@ export class Registry extends DurableObject<Env> {
     }
     const org = this.ensureOrg().id;
     const tokenName = attemptTokenName(org, attempt.name, id);
-    this.attempts.redeemed(attempt, tokenName, Date.now());
+    this.attempts.redeemed(attempt, tokenName, computer, Date.now());
     this.busy.add(id);
     try {
       await this.scheduleAlarm();
@@ -739,8 +767,9 @@ export class Registry extends DurableObject<Env> {
       return ok(row);
     };
     const kept = await this.records.keepMachineKey({ name: caller.name, enrollment: caller.id }, body, held, {
+      open: (ref) => this.holding(caller.name, ref, caller.id) ?? ok(null),
       refused: (problem) => this.attempts.trouble(caller.id, problem),
-      kept: () => this.attempts.posted(caller.id, Date.now()),
+      kept: (ref) => this.attempts.posted(caller.id, ref, Date.now()),
     });
     if (kept.ok) await this.scheduleAlarm();
     return kept;
@@ -760,11 +789,15 @@ export class Registry extends DurableObject<Env> {
     return ok({ state: row.ends !== null && Date.parse(row.ends) <= Date.now() ? this.attempts.end(id, 'time', Date.now()) : 'open' });
   }
 
-  /** The attempt's own machine gives it up, or has heard that it ended: nobody asks with its credential any more. */
+  /**
+   * The attempt's own machine gives it up, and its credential stays to ask how it stands, since this answer may be lost.
+   * Sent of one already over, it has heard so: nobody asks with the credential any more.
+   */
   async leaveAttempt(caller: AttemptCaller, id: string): Promise<Result<AttemptEnd>> {
     if (caller.id !== id) return fail(404, 'unknown-enrollment');
+    const heard = this.attempts.byId(id)?.state === 'ended';
     const state = this.attempts.end(id, 'machine', Date.now());
-    const token = this.attempts.release(id);
+    const token = heard ? this.attempts.release(id) : null;
     if (token !== null) {
       this.orphan(token);
       await this.sweepOrphans();
@@ -1863,7 +1896,8 @@ export class Registry extends DurableObject<Env> {
     this.toApps({ t: 'state', version });
     // The store's sessions and feeds the new state ends (a device dropped, or listed with another passkey).
     this.storeGate.stateMoved();
-    // What else it owes is on record in its own step, and is waited for only once every announcement is too.
+    // On record with their retry before anything is waited for: a reset during a fence's call loses none of them.
+    await this.scheduleAlarm();
     await this.sweepFences();
     await this.sweepDepartures();
     await this.passStore();

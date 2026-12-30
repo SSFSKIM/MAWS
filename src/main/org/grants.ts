@@ -566,7 +566,9 @@ export function createGrants(deps: GrantsDeps): Grants {
       }
       const mark = members?.find((e) => e.member === member)?.highWater ?? 0;
       if (mark >= version) continue; // the ledger is past it: its own word is shown
-      rows.set(member, inFlight(i.delivered) ? { member, rights: [...rights], version, state: 'pending' } : { member, rights: [...rights], version, state: 'refused', reason: i.delivered.refused });
+      const there = rows.get(member);
+      const now = there?.state === 'on-machine' ? { now: there.rights } : {};
+      rows.set(member, inFlight(i.delivered) ? { member, rights: [...rights], version, state: 'pending', ...now } : { member, rights: [...rights], version, state: 'refused', reason: i.delivered.refused, ...now });
     }
     const order = new Map(at.head.members.map((m, n) => [m.id, n]));
     const grants = [...rows.values()].sort((a, b) => (order.get(a.member) ?? Infinity) - (order.get(b.member) ?? Infinity));

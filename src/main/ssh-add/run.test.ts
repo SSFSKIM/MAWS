@@ -403,7 +403,7 @@ describe('A19: what the machine already is', () => {
       const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
       await setUp(h);
       await ready(h);
-      expect(h.status(), reason).toMatchObject({ step: 'failed', failure: { reason, step: 'checking', values, left: null, canEnd: false } });
+      expect(h.status(), reason).toMatchObject({ step: 'failed', failure: { reason, step: 'checking', values, left: null, canEnd: [] } });
       expect(h.hub.mints).toEqual([]);
       expect(h.session!.ran.some((r) => r.command.includes('--replace'))).toBe(false);
     }
@@ -1050,13 +1050,14 @@ describe('an enrollment that can be ended (RW11 H3)', () => {
     expect(h.status()).toMatchObject({ failure: { reason: 'sign-refused', left: 'ended' } });
   });
 
-  it('a machine an earlier enrollment left: the card offers to end it, and ended by that press it is enrolled as new', async () => {
+  it.each([['an older mawsd, which replaces it at once', false], ['this one, which keeps it beside the new key', true]])('a machine an earlier enrollment left, with %s: the card offers to end it, and ended by that press it is enrolled as new', async (_, beside) => {
     const h = await keeping(RUNS);
+    h.machine.beside = beside;
     const id = await leftBehind(h);
     await ready(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'left-enrolled', canEnd: true } });
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'left-enrolled', canEnd: [id] } });
     expect(h.hub.kept.get(id)!.state).toBe('posted');
-    const again = await h.run.start({ ...ADD(), end: true }, WINDOW);
+    const again = await h.run.start({ ...ADD(), end: [id] }, WINDOW);
     if (!again.ok) throw new Error(again.reason);
     await h.until(() => step(h) === 'ready', 'the name step');
     expect(h.hub.kept.get(id)!.state).toBe('ended');
@@ -1066,11 +1067,24 @@ describe('an enrollment that can be ended (RW11 H3)', () => {
     expect(enrollRan(h)[0]!.command).toContain("'--replace'");
   });
 
+  it('a press ends what its card named and nothing that came since: another one is asked about again', async () => {
+    const h = await keeping(RUNS);
+    const id = await leftBehind(h);
+    await ready(h);
+    const other = 'd'.repeat(32);
+    h.hub.kept.set(other, { ...structuredClone(h.hub.kept.get(id)!), id: other });
+    Object.assign(h.hub.kept.get(id)!, { state: 'ended' });
+    expect(await h.run.start({ ...ADD(), end: [id] }, WINDOW)).toMatchObject({ ok: true });
+    await h.until(() => step(h) === 'failed', 'the card');
+    expect(h.status()).toMatchObject({ failure: { reason: 'left-enrolled', canEnd: [other] } });
+    expect(h.hub.kept.get(other)!.state).toBe('posted');
+  });
+
   it('an older hub ends none: the card offers nothing', async () => {
     const h = await world(RUNS);
     await leftBehind(h);
     await ready(h);
-    expect(h.status()).toMatchObject({ failure: { reason: 'left-enrolled', canEnd: false } });
+    expect(h.status()).toMatchObject({ failure: { reason: 'left-enrolled', canEnd: [] } });
   });
 
   it('a name another computer had is refused at the name step with a free one; the computer it belonged to keeps it', async () => {

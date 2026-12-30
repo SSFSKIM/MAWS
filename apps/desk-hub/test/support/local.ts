@@ -404,6 +404,8 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       pendingDevice?: { member: string; device: string; expires: string };
       /** A project row's `unlisted` (a sminos channel's: since when no counted record listed it) or `created`. */
       projects?: Array<{ id: string; unlisted?: string; created?: string }>;
+      /** Every fence owed at a machine's object is due now, rather than a minute after it failed (RW11 H3). */
+      fences?: true;
       /** The alarm deleted rather than scheduled, so that nothing but what the suite does next acts on the times. */
       clearAlarm?: boolean;
     }): Promise<number | null> {

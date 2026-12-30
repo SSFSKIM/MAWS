@@ -42,7 +42,7 @@ import type { EnrollmentKey, HubAttempt, HubClient, HubResult, MintedEnrollment,
 import { createOwnAttempts, type OwnAttempts } from './own-attempts';
 import { heldOrgSession, type SignedIn } from './session';
 import { createOrgSigner, type OrgSigner, type OrgSignerDeps, type SignOutcome } from './signer';
-import { createSigningStore } from './signing-store';
+import { createSigningStore, waitingStateLists } from './signing-store';
 
 const ORG = 'org-enroll';
 const HUB = 'https://hub.example.test';
@@ -336,10 +336,7 @@ async function harness(timing: { ENROLL_POLL_MS?: number } = {}): Promise<Harnes
     context: () => (h.signedIn ? { hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.maySign && h.signer.maySign(), client: h.online ? hub : null } : null),
     busy: () => h.busy,
     own: h.own,
-    waits: (pub) => {
-      const file = store.get();
-      return file !== 'damaged' && file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub);
-    },
+    waits: (pub) => waitingStateLists(store, pub),
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => void h.statuses.push(JSON.stringify(h.enrollment.status())),
     timing: { ENROLL_POLL_MS: 10, ...timing },
@@ -785,7 +782,7 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(h.hub.kept.get(enroll.id)?.state).toBe('open');
     const { key } = await candidate(h, enroll);
     const own = createOwnAttempts({ files: h.files, log: () => {} });
-    await createEnrollment({ ...h.deps, own, waits: (pub) => pub === key.pub }).sweep();
+    await createEnrollment({ ...h.deps, own, waits: async (pub) => pub === key.pub }).sweep();
     expect(h.hub.kept.get(enroll.id)?.state).toBe('posted');
     h.enrollment.cancel();
   });
@@ -871,5 +868,120 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     const again = await started(h, 'box');
     const next = await candidate(h, again);
     expect(await h.enrollment.approve(next.shown, 'sheet')).toEqual({ ok: true, version: 4 });
+  });
+
+  it('ended by somebody else while its signed state waits: it stays known as this Mac’s until that state is refused, and dropped', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { key, shown } = await candidate(h, enroll);
+    vi.spyOn(h.hub, 'postState').mockResolvedValue({ ok: false, kind: 'unreachable', detail: 'the link is cut' });
+    expect(await h.enrollment.approve(shown, 'sheet')).toMatchObject({ ok: false, reason: 'hub' });
+    Object.assign(h.hub.kept.get(enroll.id)!, { state: 'ended', ended: 'member', ender: BEA });
+    await until(() => status(h).problem === 'ended', 'the end');
+    await pause(30);
+    expect(await h.own.all()).toMatchObject([{ id: enroll.id, pub: key.pub }]);
+    vi.restoreAllMocks();
+    await h.signer.settle();
+    expect(h.dropped).toMatchObject([{ pub: key.pub, ended: true }]);
+    expect(h.disk()?.pending).toBeNull();
+    await h.enrollment.sweep(); // as the session does after a drop
+    expect(await h.own.all()).toEqual([]);
+  });
+
+  it('closed while its signed state is being written: the state stands, and the attempt isn’t ended under it', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { key, shown } = await candidate(h, enroll);
+    vi.spyOn(h.hub, 'postState').mockResolvedValue({ ok: false, kind: 'unreachable', detail: 'the link is cut' });
+    const write = h.files.write.bind(h.files);
+    let release!: () => void;
+    let writing = false;
+    vi.spyOn(h.files, 'write').mockImplementation(async (name, value) => {
+      await write(name, value);
+      if (name !== SIGNING_FILE || (value as SigningFile).pending === null || writing) return;
+      writing = true; // renamed into place, and not yet answered
+      await new Promise<void>((r) => (release = r));
+    });
+    const approval = h.enrollment.approve(shown, 'sheet');
+    await until(() => writing, 'the slot’s write');
+    h.enrollment.cancel();
+    await pause(20);
+    release();
+    await approval;
+    await pause(20);
+    expect(h.disk()?.pending?.signed.state.machines.some((m) => m.pub === key.pub)).toBe(true);
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('posted');
+    expect(await h.own.all()).toHaveLength(1);
+  });
+
+  it('no code is shown and no key approved that isn’t written down here', async () => {
+    const h = await keeping();
+    const write = h.files.write.bind(h.files);
+    let full = true;
+    vi.spyOn(h.files, 'write').mockImplementation(async (name, value) => {
+      if (full && name === 'attempts.json') throw new Error('no space left on device');
+      await write(name, value);
+    });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'refused', detail: expect.stringContaining('no space left') });
+    await ended(h, h.hub.enrollments[0].id);
+    full = false;
+    const enroll = await started(h, 'box');
+    full = true;
+    await enroll.post();
+    await pause(50);
+    expect(status(h)).toMatchObject({ candidate: null, problem: null });
+    full = false;
+    await until(() => status(h).candidate !== null, 'the candidate, once it is written');
+    h.enrollment.cancel();
+  });
+
+  it('asleep past the code’s hour, with a key posted before it: the day the hub gives counts, and it is approved', async () => {
+    const h = await keeping({ ENROLL_POLL_MS: 40 });
+    let ahead = 0;
+    h.enrollment = createEnrollment({ ...h.deps, now: () => Date.now() + ahead });
+    const enroll = await started(h, 'box');
+    await enroll.post();
+    ahead = 2 * 3_600_000;
+    await until(() => status(h).candidate !== null, 'the candidate');
+    expect(h.hub.kept.get(enroll.id)?.state).toBe('posted');
+    expect(status(h).problem).toBeNull();
+    h.enrollment.cancel();
+    // and one whose hour passed with no key is over, as the hub says
+    ahead = 0;
+    const late = await started(h, 'box');
+    ahead = 2 * 3_600_000;
+    await until(() => status(h).problem !== null, 'the end');
+    expect(status(h).problem).toBe('expired');
+    await ended(h, late.id);
+  });
+
+  it('a name for another computer under a delegation’s prefix: a free one outside it, or none, never a search without end', async () => {
+    const h = await keeping();
+    const { state } = h.held.head();
+    const under = (prefixes: string[]) => ({ ...h.held.head(), state: { ...state, delegations: prefixes.map((prefix) => ({ ...state.delegations[0], prefix })) } });
+    const asked = (prefixes: string[]) => createEnrollment({ ...h.deps, context: () => ({ ...h.deps.context()!, head: under(prefixes) }) }).checkName({ name: 'gone', ref: newRef() });
+    expect(asked(['gone-'])).toMatchObject({ reason: 'name-bound', suggest: 'gone2' });
+    const none = asked(['gone-', ...Array.from({ length: 10 }, (_, n) => `gone${n}`)]);
+    expect(none).toMatchObject({ reason: 'name-bound' });
+    expect(none).not.toHaveProperty('suggest');
+  });
+
+  it('a state dropped later is told by whoever still waits for it, else by a notification; an SSH run’s that is over ends', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { key } = await candidate(h, enroll);
+    expect(h.enrollment.dropped('another', true)).toBe(false);
+    expect(h.enrollment.dropped(key.pub, true)).toBe(true); // the open sheet's status says the end
+    expect(h.enrollment.dropped(key.pub, false)).toBe(false); // another state came first: only this tells it
+    h.enrollment.cancel();
+    const answer = await h.enrollment.start({ name: 'box' }, WINDOW, 'ssh');
+    if (!answer.ok) throw new Error(answer.reason);
+    const id = h.hub.enrollments.at(-1)!.id;
+    const posted = await machineKey(answer.code, id, { name: 'box', ref: newRef(), pub: (await generateSigningKey()).pub });
+    h.hub.keys.set(id, posted);
+    await until(() => status(h).candidate !== null, 'the candidate');
+    expect(h.enrollment.dropped(posted.pub, false)).toBe(false);
+    expect(h.enrollment.status()).toBeNull();
+    await ended(h, id);
   });
 });

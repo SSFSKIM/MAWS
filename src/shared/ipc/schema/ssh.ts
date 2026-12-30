@@ -72,8 +72,9 @@ export const SshAddStatusSchema = z
         // RW11 H3: `ended`: the hub ended the enrollment, and nothing of it is left; `unended`: the hub couldn't be told yet.
         // The others stand where the hub keeps no attempts, or where a signature was asked for and no answer proves it unused.
         left: z.enum(['unsigned', 'signed-fork', 'unsure', 'unknown', 'ended', 'unended']).nullable(),
-        // RW11 H3: the enrollment in the way can be ended by a press, and the run then goes on: Try again with `end`
-        canEnd: z.boolean(),
+        // RW11 H3: the enrollments in the way that a press can end, by their ids at the hub; the run then goes on: Try again with
+        // them as `end`. None that comes in the way later is ended by that press.
+        canEnd: z.array(z.string()),
       })
       .nullable(),
   })
@@ -98,7 +99,7 @@ export type SshHosts = z.infer<typeof SshHostsSchema>;
 
 export const SSH_START_REFUSALS = [...ENROLL_REFUSALS, 'sign-pending', 'no-link'] as const;
 export const SshAddStartInputSchema = z.union([
-  z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add'), end: z.literal(true).optional() }), // `end` (RW11 H3): the person ends the enrollment in the way (`failure.canEnd`)
+  z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add'), end: z.array(z.string()).optional() }), // `end` (RW11 H3): the enrollments in the way the person said to end (`failure.canEnd`)
   z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }),
 ]);
 export type SshAddStartInput = z.input<typeof SshAddStartInputSchema>;

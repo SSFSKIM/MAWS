@@ -170,7 +170,7 @@ import type { RegistryFeedHooks } from './registry-feed';
 import type { OrgSession, SignedIn } from './session';
 import type { SecretStore } from './secret-store';
 import { createOrgSigner, isRaceRefusal, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
-import { createSigningStore, type SigningStore } from './signing-store';
+import { createSigningStore, waitingStateLists, type SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
 import { orgView } from './view';
 import { startWeekly, type Weekly } from './weekly';
@@ -1028,6 +1028,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       changed();
       refreshOffer();
       background('settling the pending state', () => signer.settle());
+      if (followed) background('ending what enrollments were left', () => enrollment.sweep()); // RW11 H3: what waits can be read now
       background('delivering', () => deliveries.send());
       background('delivering the grants', () => grants.send());
     })()
@@ -1379,13 +1380,12 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
 
   /**
    * RW11 H3: a signed state that carried one enrollment was dropped, since that enrollment ended or another state came first.
-   * The open sheet or SSH run it was signed in says so itself; for any other (signed before a restart, or in a sheet closed
-   * since) the person is told here, and what still stands of it is ended.
+   * The open sheet or SSH run it was signed in says so itself; for any other (signed before a restart, in a sheet closed
+   * since, or by an SSH run that ended while it waited) the person is told here, and what still stands of it is ended.
    */
   function enrollmentDropped(e: { name: string; ref: string; pub: string; ended: boolean }): void {
     changed();
-    const c = enrollment.status()?.candidate ?? null;
-    if (c !== null && c.ref === e.ref && c.name === e.name) return;
+    if (enrollment.dropped(e.pub, e.ended)) return;
     deps.signing?.notify(`${e.name} was not enrolled: ${e.ended ? 'its enrollment had ended' : 'another change to the org was signed first'}. Enroll it again when you’re ready.`);
     background('ending what enrollments were left', () => enrollment.sweep());
   }
@@ -1412,10 +1412,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     },
     busy: () => attempt !== null || signingOut || pairing.running(),
     own: ownAttempts,
-    waits: (pub) => {
-      const file = composed?.store.get();
-      return file !== undefined && file !== 'damaged' && file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub);
-    },
+    waits: async (pub) => (composed === null ? true : waitingStateLists(composed.store, pub)), // unread yet: it may
     sign: async (edit) => (composed === null ? notSigning : signResult(await composed.signer.sign(edit))),
     changed: () => changed(),
     timing: deps.timing,

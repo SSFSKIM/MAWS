@@ -41,7 +41,7 @@ import type { EnrollmentKey, HubAttempt, HubClient, HubResult, MintedEnrollment,
 import { heldOrgSession, type SignedIn } from '../org/session';
 import { createOwnAttempts, type OwnAttempts } from '../org/own-attempts';
 import { createOrgSigner, isRaceRefusal, type OrgSigner, type OrgSignerDeps, type SignOutcome } from '../org/signer';
-import { createSigningStore, type SigningStore } from '../org/signing-store';
+import { createSigningStore, waitingStateLists, type SigningStore } from '../org/signing-store';
 import type { SshAsk, SshPrompt, SshSession, SshTarget } from '../ssh';
 import { scriptedSession, type Ran } from './session.fake';
 import { openLinks, type Links } from './links';
@@ -206,6 +206,9 @@ export type Machine = {
   runningCommit?: string;
   /** The probe cannot read the machine's keys (its `keys --json` fails), though its mawsd runs. */
   keysUnread?: boolean;
+  /** RW11 H3: its mawsd keeps an enrollment beside the new key until that is approved (`attempt`); an older one replaces it. */
+  beside?: boolean;
+  attempt?: { name: string; org: string; key: SigningKey };
   /** What `keys --json` answers in place of the machine's own account, read by its count. */
   keys?: (read: number) => { code: number; stdout?: string; stderr?: string } | { failure: unknown } | null;
 };
@@ -473,10 +476,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     context: () => ({ hub: HUB, self: h.self, head: held.head(), certificates: held.certificates(), maySign: h.signer.maySign(), client: h.online ? hub : null }),
     busy: () => false,
     own: h.own,
-    waits: (pub) => {
-      const file = store.get();
-      return file !== 'damaged' && file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub);
-    },
+    waits: (pub) => waitingStateLists(store, pub),
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => statusListeners.forEach((l) => l()),
     timing: { ENROLL_POLL_MS: 10 },
@@ -534,7 +534,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
       if (command.includes("'keys' '--json'")) {
         const scripted = m.keys?.(++keysReads) ?? null;
         if (scripted !== null) return scripted;
-        return { code: 0, stdout: `${JSON.stringify({ enrollment: m.enrollment, ...(m.name === null ? {} : { name: m.name, org: m.org }), ref: m.ref, delegated: m.delegated, ...(m.key === null ? {} : { keyId: await keyId(m.key.pub), heldKeys: 1 }) })}\n` };
+        return { code: 0, stdout: `${JSON.stringify({ enrollment: m.enrollment, ...(m.name === null ? {} : { name: m.name, org: m.org }), ref: m.ref, delegated: m.delegated, ...(m.key === null ? {} : { keyId: await keyId(m.key.pub), heldKeys: 1 }), ...(m.attempt === undefined ? {} : { attempt: { name: m.attempt.name, org: m.attempt.org, keyId: await keyId(m.attempt.key.pub), since: iso(Date.now()) } }) })}\n` };
       }
       if (command.includes("'enroll'")) {
         const code = stdin.toString('utf8').trim();
@@ -542,10 +542,11 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
         const redeem = async () => {
           const decoded = decodeEnrollmentCodeV2(code);
           const minted = hub.enrollments.find((e) => e.token === decoded.token)!;
-          m.key = await generateSigningKey();
-          const mac = await enrollmentMac(base64urlDecode(decoded.k), { name, machinePub: m.key.pub, ref: m.ref, tokenId: minted.id });
-          hub.keys.set(minted.id, { machine: name, ref: m.ref, pub: m.key.pub, mac });
-          Object.assign(m, { enrollment: 'hub-confirmed', name, org: ORG });
+          const key = await generateSigningKey();
+          const mac = await enrollmentMac(base64urlDecode(decoded.k), { name, machinePub: key.pub, ref: m.ref, tokenId: minted.id });
+          hub.keys.set(minted.id, { machine: name, ref: m.ref, pub: key.pub, mac });
+          if (m.beside === true && m.enrollment !== 'none') m.attempt = { name, org: ORG, key };
+          else Object.assign(m, { enrollment: 'hub-confirmed', name, org: ORG, key });
         };
         if (m.enroll !== undefined) return m.enroll(code, redeem);
         await redeem();

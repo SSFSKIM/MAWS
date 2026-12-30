@@ -281,7 +281,8 @@ export type EnrollmentIssued = { enrollment: EnrollmentRecord; token: string; at
  *     was never listed and may be ended; a member: their own); `GET /api/enrollments/<id>` (its maker or an admin; the MAC
  *     its maker's alone); `POST /api/enrollments/<id>/end` (the same): `AttemptEnd`.
  *   - As the machine, with the attempt's credential or, to read, the one in force: `GET /machine/enrollment/attempts/<id>`
- *     answers `AttemptStanding`; `DELETE`, the attempt's own credential alone, gives it up or says that its end was heard.
+ *     answers `AttemptStanding`; `DELETE`, the attempt's own credential alone, gives it up; of one that is over it says that
+ *     this was heard, and ends the credential. So a give-up whose answer was lost is asked about, not sent again.
  *     Beside these the attempt's credential posts its key and reads the org state, and everything else is refused it
  *     `403 not-listed`.
  */
@@ -318,7 +319,7 @@ export type AttemptEnd = { state: 'ended' | 'listed' };
 export type AttemptStanding = { state: 'open' | 'listed' | 'ended' };
 export type AttemptError =
   | 'attempt-ended' // the state lists the key of an attempt that ended: nothing of it is kept, and no later state lists it
-  | 'attempt-open' // another attempt holds the name, or the machine it replaces
+  | 'attempt-open' // another attempt holds the name (or the machine it replaces), or this computer
   | 'name-retired' // the name is another ref's for the life of the org
   | 'unknown-enrollment'
   | 'not-yours';
@@ -336,7 +337,7 @@ export const REDEEM_PATH = '/machine/enroll';
 export type RedeemRequest = {
   token: string;
   machine: string;
-  /** The machine's ref, for an attempt: a name bound to another ref is refused before a credential is made. */
+  /** The machine's ref, for an attempt: a name bound to another ref, or a ref another attempt holds, is refused before a credential is made. */
   ref?: string;
 };
 /** The machine's Access service token; the secret is shown this once. */
@@ -359,7 +360,7 @@ export type RedeemError =
   | 'expired'
   | 'confirmed' // the token's machine already connected: the token is spent
   | 'token-used' // the token is bound to another machine name
-  | 'attempt-open' // another attempt holds the name
+  | 'attempt-open' // another attempt holds the name, this computer, or the machine an older app's code re-enrolls
   | 'name-retired' // the name is another ref's for the life of the org
   | 'name-taken' // another machine holds the name; nothing is bound, so the same token may be redeemed under another name
   | 'busy' // a redemption of this token is in flight: retry

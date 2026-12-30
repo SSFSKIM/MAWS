@@ -154,8 +154,8 @@ type Run = {
   arch: 'x64' | 'arm64' | null;
   pack: ManifestPack | null;
   name: string | null;
-  /** RW11 H3: the person ends the enrollment in this run's way (`failure.canEnd`); `again`: one the machine still held, so its command takes `--replace`. */
-  end: boolean;
+  /** RW11 H3: the enrollments in this run's way the person said to end (`failure.canEnd`), each once; `again`: one the machine still held, so its command takes `--replace`. */
+  end: Set<string>;
   again: boolean;
   enroll: Enrolling | null;
   /** A stop is under way (a cancel after the code, the connection lost, a refusal): the first to finish the run wins. */
@@ -265,13 +265,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     return released;
   }
 
-  function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left; canEnd?: boolean } = {}): void {
+  function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left; canEnd?: string[] } = {}): void {
     cancelUnwritten(run);
     refreshUpdateLink(run);
     const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, scrub(run, value)]));
     // a lookup that did not finish showed no install note (A21); a failed run's details still say it wasn't known
     const unknownClaude = run.facts?.claude === null ? "\ncouldn’t tell whether Claude Code is installed: the login shell's lookup did not finish within 10 s" : '';
-    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null, canEnd: options.canEnd === true };
+    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null, canEnd: options.canEnd ?? [] };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     run.facts = null; // A15: what the machine reported may carry what it reflected; the published status is all that stays
@@ -505,8 +505,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   async function leftBehind(run: Run, ref: string, named: Record<string, string>): Promise<Decision> {
     const open = await port.attemptsOf(ref);
     if (open === null) return { kind: 'refused', reason: 'left-enrolled', values: named };
-    if (!run.end) return { kind: 'refused', reason: 'left-enrolled', values: named, canEnd: true };
+    // what the person was shown and said to end, and nothing that came since
+    if (!open.every((a) => run.end.has(a.id))) return { kind: 'refused', reason: 'left-enrolled', values: named, canEnd: open.map((a) => a.id) };
     for (const attempt of open) {
+      run.end.delete(attempt.id);
       const ended = await port.endAttempt(attempt.id);
       if (!ended.ok) return { kind: 'refused', reason: 'left-enrolled', values: named };
       if (ended.state === 'listed') return { kind: 'refused', reason: 'listed-there', values: named };
@@ -720,12 +722,12 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
    */
   async function mintAndWrite(run: Run, e: Enrolling, name: string): Promise<{ reading: EnrollReading; writtenAt: number } | null> {
     let started = await port.start({ name, ...refOf(run) }, run.asker);
-    // RW11 H3: another enrollment holds the name, and the person said to end it
-    if (!started.ok && started.underWay !== undefined && run.end && at(run, 'enrolling') && (await port.endAttempt(started.underWay.id)).ok && at(run, 'enrolling')) {
+    // RW11 H3: another enrollment holds the name, and it is the one the person was shown and said to end
+    if (!started.ok && started.underWay !== undefined && run.end.delete(started.underWay.id) && at(run, 'enrolling') && (await port.endAttempt(started.underWay.id)).ok && at(run, 'enrolling')) {
       started = await port.start({ name, ...refOf(run) }, run.asker);
     }
     if (!started.ok) {
-      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason, ...(started.underWay?.by == null ? {} : { by: started.underWay.by }) }, canEnd: started.underWay !== undefined });
+      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason, ...(started.underWay?.by == null ? {} : { by: started.underWay.by }) }, canEnd: started.underWay === undefined ? [] : [started.underWay.id] });
       return null;
     }
     e.generation = started.generation;
@@ -756,10 +758,16 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   const wrapperOf = (run: Run): string => run.facts!.wrapper ?? `${run.facts!.profile}/mawsd/bin/mawsd`;
 
-  /** `keys --json` after the code was written, reduced; null for no answer. An enrollment it shows is evidence of the redemption alone. */
+  /**
+   * `keys --json` after the code was written, as this enrollment has it; null for no answer. An enrollment it shows is evidence
+   * of the redemption alone. Beside one that was left there (RW11 H3), this one is the key that waits; without such a key,
+   * what is shown is still the one left there, which an older MAWS replaces instead: a key other than the one read before.
+   */
   async function readKeys(run: Run, timeoutMs: number): Promise<KeysReading | null> {
     try {
-      const keys = readKeysReduced(await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['keys', '--json'] }), { timeoutMs }));
+      let keys = readKeysReduced(await run.session!.run(remoteCommand({ program: wrapperOf(run), args: ['keys', '--json'] }), { timeoutMs }));
+      if (keys !== null && keys.attempt !== null) keys = { ...keys, ...keys.attempt, enrollment: 'hub-confirmed' };
+      else if (keys !== null && run.again && keys.keyId !== null && keys.keyId === run.facts?.keys?.keyId) keys = { ...keys, enrollment: 'none', keyId: null };
       if (keys !== null && keys.enrollment !== 'none' && run.enroll !== null) run.enroll.redeemed = true;
       return keys;
     } catch (error) {
@@ -967,7 +975,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       arch: null,
       pack: null,
       name: null,
-      end: input.purpose === 'add' && input.end === true,
+      end: new Set(input.purpose === 'add' ? input.end : []),
       again: false,
       enroll: null,
       finishing: false,

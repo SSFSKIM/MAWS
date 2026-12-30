@@ -219,8 +219,8 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
   });
 
   // Acceptance 1
-  describe.each([
-    ['before its code is used', async (_h: Host, _code: string) => {}],
+  describe.each<[string, (h: Host, code: string) => Promise<unknown>]>([
+    ['before its code is used', async () => {}],
     [
       'after its code was used and before the key came',
       async (h: Host, code: string) => {

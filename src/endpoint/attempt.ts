@@ -5,7 +5,8 @@
 //
 // The change is one durable write, the file marked `taken`; from there it only goes forward. The key, the ledger, the
 // enrollment and the org file are written from the file, each write repeatable, and the file goes last, so a start that
-// finds the mark (`restore`) finishes them before anything is served. In memory the change is one step with no await: the
+// finds the mark (`restore`) finishes them before anything is served. A write that fails under a running endpoint leaves the
+// machine part of each: it serves nothing from there (`interrupted`) until a later look finished the change. In memory the change is one step with no await: the
 // attempt's key is imported when the attempt is begun or restored, so `Endpoint.#adopted` takes it before it judges the head
 // that lists it, and no channel meets a head under which the machine has no key.
 //
@@ -34,6 +35,8 @@ type Seams = {
   /** The change was written: the key now in force, and the head of another chain than the one held before, if it is one. */
   switched: (key: SigningKey, head: SignedOrgState | null) => void;
   recordsMoved: () => void;
+  /** A write of the change failed: neither key speaks for the machine until `switched`. */
+  interrupted: () => void;
 };
 
 /** The hub refused the attempt's key. */
@@ -44,6 +47,8 @@ const MINUTE = 60_000;
 const OVER_MS = ATTEMPT_LIFE_S * 1000 + 60 * MINUTE;
 /** Access may refuse a credential this young at its edge (`admittedRequest`). */
 const YOUNG_MS = 2 * MINUTE;
+/** How soon a change whose writes failed is tried again. */
+const RESUME_MS = 5000;
 
 /** How long until the next look at an attempt begun `age` ago. */
 export const lookEvery = (age: number): number => (age < 10 * MINUTE ? 3000 : age < 60 * MINUTE ? MINUTE : 10 * MINUTE);
@@ -62,6 +67,8 @@ export class HeldAttempt {
   #looking: Promise<AttemptWord> | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #stopped = false;
+  /** A write of the change failed. */
+  #interrupted = false;
 
   constructor(seams: Seams) {
     this.#seams = seams;
@@ -144,8 +151,7 @@ export class HeldAttempt {
   adopted(head: SignedOrgState): boolean {
     const a = this.held;
     if (a === null || this.#key === null || this.#aside !== null || !listsAttempt(head.state, a, this.#key.pub)) return false;
-    this.#take(a, null);
-    return true;
+    return this.#take(a, null);
   }
 
   /** How the attempt stands, asked now (one at a time), and what follows from it done. */
@@ -175,7 +181,7 @@ export class HeldAttempt {
     const { deps } = this.#seams;
     const word = await this.look();
     const a = this.held;
-    if (a === null) return word;
+    if (a === null || a.taken !== undefined) return word;
     let response: Response;
     try {
       response = deps.now() - Date.parse(a.at) < YOUNG_MS ? await this.#admittedEnd(a) : await this.#end(a);
@@ -183,7 +189,7 @@ export class HeldAttempt {
       return 'unknown';
     }
     if (response.status !== 200) return response.status === 404 ? this.#ended(a) : 'unknown';
-    if (((await response.json()) as AttemptEnd).state === 'ended') return this.#ended(a);
+    if (((await response.json()) as AttemptEnd).state === 'ended') return this.#ended(a, true);
     await this.#read(a);
     return this.held?.id === a.id ? 'unknown' : 'taken';
   }
@@ -200,12 +206,18 @@ export class HeldAttempt {
     const a = this.held;
     return () => {
       this.#forget();
-      if (a !== null) void this.#end(a).catch(() => {});
+      if (a !== null)
+        void this.#end(a)
+          .then(() => this.#end(a)) // the first ends it, the second says that it was heard
+          .catch(() => {});
     };
   }
 
   async #look(): Promise<AttemptWord> {
     const a = this.held as AttemptFile;
+    if (await this.#seams.org.exclusive(async () => this.held === a && this.#resumed(a))) return 'taken';
+    if (this.held?.id !== a.id) return this.#gone(a);
+    if (this.held.taken !== undefined) return 'unknown';
     if (a.posted === undefined) {
       try {
         await this.post();
@@ -291,7 +303,7 @@ export class HeldAttempt {
   #ended(a: AttemptFile, tell = false): 'ended' {
     this.#destroy(a);
     this.#seams.log(`endpoint: the attempt to enroll as ${a.name} in ${a.org} ended; its key is destroyed${this.#seams.state.enrolled ? ', and the machine is as it was' : ''}`);
-    if (tell) void this.#end(a).catch(() => {}); // the hub may let the credential go
+    if (tell) void this.#end(a).catch(() => {}); // it was heard, and is on disk: the hub may let the credential go
     return 'ended';
   }
 
@@ -308,14 +320,34 @@ export class HeldAttempt {
     this.#quiet();
   }
 
-  /** The machine changes over to the attempt, with no await: the mark, the writes, the file's removal, and what is in memory. */
-  #take(a: AttemptFile, head: SignedOrgState | null): void {
+  /**
+   * The machine changes over to the attempt, with no await: the mark, the writes, the file's removal, and what is in memory.
+   * Whether it did: where a write failed, nothing is served until a later look finished it (`#resumed`).
+   */
+  #take(a: AttemptFile, head: SignedOrgState | null): boolean {
     const key = this.#key as SigningKey;
-    this.#write(this.#mark(a));
-    this.#seams.state.removeAttempt();
+    try {
+      this.#write(a.taken === undefined ? this.#mark(a) : a);
+      this.#seams.state.removeAttempt();
+    } catch (error) {
+      this.#seams.log(`endpoint: the change to the new key of ${a.name} could not be written (${(error as Error).message}): nothing is served until it is`);
+      if (!this.#interrupted) this.#seams.interrupted();
+      this.#interrupted = true;
+      this.#next();
+      return false;
+    }
+    this.#interrupted = false;
     this.#forget();
     this.#seams.log(`endpoint: the org state lists ${a.name} with its new key: changed over`);
     this.#seams.switched(key, head);
+    return true;
+  }
+
+  /** The change taken up where its writes failed, or where the head that lists the attempt was adopted and nothing followed. */
+  #resumed(a: AttemptFile): boolean {
+    const view = this.#aside ?? this.#seams.org;
+    if (this.#key === null || !view.ready || !(a.taken !== undefined || listsAttempt(view.head().state, a, this.#key.pub))) return false;
+    return this.#take(a, this.#aside === null ? null : view.head());
   }
 
   #mark(a: AttemptFile): AttemptFile {
@@ -364,7 +396,7 @@ export class HeldAttempt {
     this.#quiet();
     const a = this.held;
     if (a === null || this.#stopped) return;
-    this.#timer = setTimeout(() => void this.look(), lookEvery(this.#seams.deps.now() - Date.parse(a.at)));
+    this.#timer = setTimeout(() => void this.look(), this.#interrupted ? RESUME_MS : lookEvery(this.#seams.deps.now() - Date.parse(a.at)));
     this.#timer.unref?.();
   }
 

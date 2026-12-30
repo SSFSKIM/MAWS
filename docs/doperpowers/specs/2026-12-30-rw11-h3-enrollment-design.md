@@ -42,9 +42,9 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - *Ended by time*: an unused code after its hour, a redeemed one without a key likewise, a posted one 24 hours after its key came. Never a machine's row, certified machines, or rows without a key.
 - *Refused*: a state that newly lists the key of an ended attempt is answered `409 attempt-ended` and nothing of it is kept. A key posted once is never taken for another attempt.
 - *Listed after all*: an attempt whose key the head lists is listed, checked before any end. (A hub rolled back for a while accepts such a state without knowing attempts.)
-- From the use of its code on, an attempt holds its name and its machine: another one's code, and another machine's use of one, are refused `attempt-open`, with whose and since when, and the person may end the first. An unused code holds nothing.
+- From the use of its code on, an attempt holds its name and its machine (by its ref, from when the hub first hears it: with the code, or from an older host with the key): another one's code, an older app's too, and another machine's use of one, are refused `attempt-open`, with whose and since when, and the person may end the first. An unused code holds nothing.
 
-**[binding] What the attempt's credential may do** until then: post its key, read the org's state, ask how the attempt stands, give it up. Everywhere else it is no machine. The in-force credential may also ask how an attempt of its machine stands. An ended attempt's credential may still ask, for seven days or until the machine has heard; its token goes then.
+**[binding] What the attempt's credential may do** until then: post its key, read the org's state, ask how the attempt stands, give it up. Everywhere else it is no machine. The in-force credential may also ask how an attempt of its machine stands. An ended attempt's credential may still ask, for seven days or until the machine says, by giving it up once more, that it has the end on its disk; its token goes then.
 
 **[binding] The state that lists it.**
 
@@ -62,7 +62,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 
 - It is written before the key is posted. A crash in between posts the same key again.
 - It looks for its listing every 3 s for ten minutes, every minute for an hour, then every ten minutes, and at each `state` notice, link stop, start and network return. It reads with the attempt's credential, then with the one in force: after a win the old one is refused, after an end the new one.
-- **[binding] The change** happens when a state it verified lists the ref with the attempt's key. One durable write marks `attempt.json` as taken. From there it only goes forward: key, grants, enrollment and org files are written from it, in memory all of it changes in one step, and the file goes last. A start that finds the mark finishes the writes before anything is served.
+- **[binding] The change** happens when a state it verified lists the ref with the attempt's key. One durable write marks `attempt.json` as taken. From there it only goes forward: key, grants, enrollment and org files are written from it, in memory all of it changes in one step, and the file goes last. A start that finds the mark finishes the writes before anything is served. A write that fails under a running host ends every channel and link there: nothing is served until a later try has finished them.
 - Grants stay where the org, hub and recovery key are the same, and only then.
 - **[binding] The end** is taken from the hub's word for this attempt, or, once the attempt's 24 hours are over, from a refused credential. Never from silence. Then the file and its key are destroyed and the machine is as it was. A first enrollment leaves the machine unenrolled.
 - Entering a code while an attempt is held first asks how that one stands. If it was listed, the machine changes over and the code isn't used. If it is open, it is given up at the hub first. If its hub says nothing, the new code is refused until it does, unless the code is another hub's: then the attempt is dropped here. Unenrolling destroys everything here at once and tells the hub if it can.
@@ -74,12 +74,15 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 |---|---|
 | the app, before the code was shown | nobody has the code; it lapses in an hour and holds no name |
 | the app, after the code was shown (closed, quit, crashed) | its id was written down before the code was shown; at its next sign-in the app ends every such attempt whose key isn't in its signed, waiting change |
+| the id, or the key that came, can't be written down on the Mac | no code is shown and nothing is offered to approve |
 | the redemption's answer lost | the same code again gives a new credential, as today |
 | the host, before or after its key arrived | the same post again; the hub answers the same |
 | the end's answer lost | asked again until answered; repeated ends change nothing |
 | end and state at the same moment | the hub takes them in order. Ended first: the state is refused and dropped. Listed first: the end answers `listed`, and the sheet says that it was enrolled |
 | the state accepted, its answer lost | the app reads the chain, as today |
 | another state accepted while this one waits | dropped, as above |
+| the attempt ended while its signed state waits | it stays written down on the Mac until that state is settled: by it the state is known for its own, and dropped |
+| the Mac asleep past the code's hour | the hub is asked before the sheet calls it over: a key that came in time has its day |
 | the state accepted, the host off | it changes over at its next look, with either credential |
 | the host, in the middle of the change | finished at start |
 | the attempt ended, the host off for a month | the one in force works and tells it; a first enrollment sees its credential refused after its time |
@@ -91,7 +94,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - The compare step names who else has rights on the machine, since they stay.
 - Cancel, close, expiry and a failed SSH run end the attempt, unless its key is in a signed state that waits. Once the key is posted the sheet's time is the attempt's, not the code's.
 - A second computer with the same ref (a copied MAWS folder) can't post its key under another name: the hub keeps that refusal with the attempt, and both ends say whose identity it is.
-- An SSH run that stops says "nothing is left" once the hub ended the attempt, and what is unsure where it couldn't ask. A machine left behind by an older attempt (`left-enrolled`), and a name another enrollment holds, is ended and tried again on a press, never by itself: the enrollment may be another person's.
+- An SSH run that stops says "nothing is left" once the hub ended the attempt, and what is unsure where it couldn't ask. A machine left behind by an older attempt (`left-enrolled`), and a name another enrollment holds, is ended and tried again on a press, never by itself: the enrollment may be another person's. The press ends the one it was shown for and no other.
 
 **Rows stuck today** (#945): an active row with a posted key whose name and ref the head doesn't list. Its maker or an administrator may end it by the same route. Never by itself: an older app may still hold its signed state.
 

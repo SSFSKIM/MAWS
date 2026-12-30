@@ -215,6 +215,22 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     }
   });
 
+  it('makes no code before it is known what that interrupts, and an older MAWS there is said to the end', async () => {
+    let answer!: (effect: { effect: 'stops'; older: 'machine' }) => void;
+    const sheet = await reenroll({ 'org.enroll.effect': () => new Promise((resolve) => (answer = resolve)) });
+    const make = () => within(sheet).getByRole('button', { name: 'Make a code' }) as HTMLButtonElement;
+    expect(make().disabled).toBe(true);
+    answer({ effect: 'stops', older: 'machine' });
+    await vi.waitFor(() => expect(make().disabled).toBe(false));
+    fireEvent.click(make());
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI, beside: true }) }));
+    await said(sheet, CODE);
+    await said(sheet, /MAWS on it is older/);
+    emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI, beside: true, candidate: CANDIDATE, expires: '2026-10-29T12:00:00.000Z' }) }));
+    await said(sheet, /^You can approve it until Thu.*It works again once you do\.$/);
+  });
+
   it('a hub that turns out older says so with the code', async () => {
     const sheet = await reenroll({});
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a code' }));
@@ -261,6 +277,29 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     fireEvent.click(within(sheet).getByRole('button', { name: 'End that one and start again' }));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
     expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }, { id: underWay.id }]);
+  });
+
+  it('who keeps rights is what the machine’s own ledger says: not who is only being given some, and whose are only asked back still do', async () => {
+    renderSection(signing(ROOT), {
+      'org.enroll.start': () => started,
+      'org.grants.view': () => ({
+        ok: true,
+        ref: CANDIDATE.ref,
+        live: true,
+        asOf: null,
+        missing: [],
+        digest: null,
+        grants: [
+          { member: 'new-one', rights: ['machine-admin'], version: 1, state: 'pending' },
+          { member: 'leaving', rights: [], version: 3, state: 'pending', now: ['shell'] },
+        ],
+      }),
+    });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'gpu-box');
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, expires: '2026-10-29T12:00:00.000Z' }) }));
+    await said(sheet, /^These people keep their rights on it: [^()]+ \(terminal\)\.$/);
   });
 
   it('beside what to compare: who keeps rights and until when; an approval another change overtook leaves Approve; an end says who', async () => {
