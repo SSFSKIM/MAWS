@@ -1,0 +1,98 @@
+// Each tab's far window (RW10 P3), and what the way to a place is saying there. A tab has one window at most: another
+// place replaces it, and leaving lets it go, with everything read into it. Over a conversation's window stands, at most,
+// one of an agent it started, opened from it and as much history as it is.
+import { create } from 'zustand';
+import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { VOLATILE } from '../../lane-a/view/keep-place';
+import { useTranscriptStore } from '../../stores/transcript';
+import type { CellId, TurnId } from '../model/rows';
+import { forgetTranscriptScroll } from '../view/scroll-carry';
+import type { NoPlace } from './copy';
+import type { FarWindow } from './window';
+
+/** Where in a window to land, and the words to mark there. */
+export interface Landing {
+  message: MessageUuid;
+  block?: number;
+  cell?: CellId;
+  turnId?: TurnId;
+  words?: string;
+  view?: 'report';
+}
+
+export interface FarOpen {
+  window: FarWindow;
+  landing: Landing | null; // null: at its end, as an agent's transcript opens
+  title: string | null; // an agent's
+}
+
+export type Going = { is: 'finding'; share: number | null } | { is: 'waiting'; machine: string };
+
+export interface FarTab {
+  open: FarOpen | null;
+  agent: FarOpen | null; // over it
+  mark: string | null; // the present's last row as the person left it: another says there are new messages
+  going: Going | null;
+  said: { why: NoPlace; machine: string; open: (() => void) | null } | null;
+}
+
+export const NO_FAR: FarTab = { open: null, agent: null, mark: null, going: null, said: null };
+
+export const useFar = create<{ tabs: Readonly<Record<string, FarTab>> }>(() => ({ tabs: {} }));
+
+export const farOf = (tab: AppSessionId): FarTab => useFar.getState().tabs[tab] ?? NO_FAR;
+
+export function setFar(tab: AppSessionId, patch: Partial<FarTab>): void {
+  useFar.setState(({ tabs }) => {
+    const next = { ...(tabs[tab] ?? NO_FAR), ...patch };
+    if (next.open === null && next.going === null && next.said === null) {
+      if (tabs[tab] === undefined) return {};
+      const rest = { ...tabs };
+      delete rest[tab];
+      return { tabs: rest };
+    }
+    return { tabs: { ...tabs, [tab]: next } };
+  });
+}
+
+const letGo = (open: FarOpen | null) => {
+  if (open === null) return;
+  open.window.close();
+  // once nothing draws it: what left the tree in this commit still reads its rows
+  setTimeout(() => {
+    useTranscriptStore.getState().drop(open.window.key);
+    forgetTranscriptScroll(open.window.key);
+  });
+};
+
+/** The last thing the present shows, by which something new is told. */
+export const lastOf = (tab: AppSessionId): string | null => useTranscriptStore.getState().entries[tab]?.rows.findLast((row) => !VOLATILE.test(row.id))?.id ?? null;
+
+export function openFar(tab: AppSessionId, window: FarWindow, landing: Landing | null): void {
+  const before = farOf(tab);
+  setFar(tab, { open: { window, landing, title: null }, agent: null, mark: before.open === null ? lastOf(tab) : before.mark, going: null, said: null });
+  letGo(before.agent);
+  letGo(before.open);
+}
+
+export function openFarAgent(tab: AppSessionId, window: FarWindow, title: string | null): void {
+  const { open, agent } = farOf(tab);
+  if (open === null) return window.close();
+  setFar(tab, { agent: { window, landing: null, title }, said: null });
+  letGo(agent);
+}
+
+export function closeFarAgent(tab: AppSessionId): void {
+  const { agent } = farOf(tab);
+  setFar(tab, { agent: null });
+  letGo(agent);
+}
+
+/** Back to the present, which has been there all along. */
+export function leaveFar(tab: AppSessionId): void {
+  const { open, agent } = farOf(tab);
+  if (open === null) return;
+  setFar(tab, { open: null, agent: null, mark: null });
+  letGo(agent);
+  letGo(open);
+}

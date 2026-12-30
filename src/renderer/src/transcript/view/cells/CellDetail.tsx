@@ -22,7 +22,7 @@ const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: rea
 function Body({ cell }: { cell: Cell }) {
   const { detail, outcome } = cell;
   if (cell.large?.leftOut === true) return <LeftOutDetail />;
-  if (cell.large !== undefined) return <LargeDetail cell={cell} large={cell.large} />;
+  if (cell.large !== undefined && cell.large.ranThen !== true) return <LargeDetail cell={cell} large={cell.large} />;
   if (outcome?.listing !== undefined) return <ListingDetail cell={cell} listing={outcome.listing} />;
   switch (detail.kind) {
     case 'shell': return <ShellDetail cell={cell} detail={detail} />;

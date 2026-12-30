@@ -15,6 +15,7 @@ import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
+import { nameOfRow } from '../transcript/model/keys';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
 import type { TranscriptSource, WholeResult } from '../transcript/source/types';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
@@ -32,12 +33,13 @@ export interface JumpRequest {
   // shown once it has scrolled); `gap`, the pixels kept above a row brought to `start`
   keepFocus?: true;
   gap?: number;
+  place?: { words?: string }; // RW10 P2: the reader asked for this message: it is marked, and the words in it where any were named
 }
 
 // `jumpTo`'s options: `turnId` names the owning turn when the caller knows it (the search then derives that turn alone);
 // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): `focus: false` leaves the keyboard where it is, `gap` keeps
 // pixels above a row brought to `start`.
-export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number }
+export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number; place?: JumpRequest['place'] }
 
 export interface TranscriptEntry {
   state: TranscriptState;
@@ -74,7 +76,8 @@ export type Reach = { anchor: ReachTarget; phase: 'loading'; progress: number | 
 
 // What a jump into history lands on: an assistant text (a mark's anchor), or a cell of the message `messageUuid` (a
 // Scheduled row's creating call), its turn named when the caller knows it.
-export type ReachTarget = MessageAnchor | { messageUuid: MessageUuid; cell: CellId; turnId?: TurnId };
+// RW10 P1: or the message by itself, with the block of it where one is known (`landAt`).
+export type ReachTarget = MessageAnchor | { messageUuid: MessageUuid; cell: CellId; turnId?: TurnId } | { messageUuid: MessageUuid };
 
 // How `reachMessage` ended. The store has said so on the key (`reach`) for `missing` and `failed`.
 export type ReachOutcome = 'landed' | 'missing' | 'failed' | 'stopped';
@@ -82,6 +85,7 @@ export type ReachOutcome = 'landed' | 'missing' | 'failed' | 'stopped';
 // How long a message the host places at or after what is loaded may take to arrive (a batch on its way) before the
 // jump says it is missing.
 export const REACH_ARRIVAL_MS = 2_000;
+const WALKED_ARRIVAL_MS = 15_000; // RW10 P9: one a walk has found is in what the source holds, and is on its way for certain
 
 // A receipt's undo state and a spill's load live in the state's `ui` (reduce.ts), so `rowsOf` reports them in the rows.
 export { RECEIPT_APPLIED, type ReceiptUndo, type SpillLoad };
@@ -159,6 +163,13 @@ export interface TranscriptStore {
   // M6 (2026-10-10): a jump to the assistant text with this message uuid and block index (a mark's anchor), wherever its
   // turn has it; false when the key has no such text (not attached, not hydrated yet, or another session's)
   jumpToMessage(key: string, anchor: MessageAnchor): boolean;
+  // RW10 P4: what the reader opened and folded in one transcript is so in the other, of the turns both hold: one is about
+  // to stand in the other's place
+  carryChoices(from: string, to: string): void;
+  // RW10 P2: a jump to the message a place names, if the key draws it on its current branch: to its block or its call
+  // where that is named and drawn, else to the first of it; never to a turn that was taken back, shown or not. `near`:
+  // where none of the message is drawn by itself, to the turn it is in
+  landAt(key: string, place: { message: MessageUuid; block?: number; words?: string; cell?: CellId; turnId?: TurnId }, options?: { near?: boolean }): boolean;
   // P2-C end
   // The long-transcript window's jumps into history: whether a source is attached to the key (its history is the
   // source's, not one kept from an earlier mount); a jump to the text wherever it is in the history, the pages back to
@@ -386,7 +397,7 @@ interface Attached {
   restartUi: TranscriptUi | null;
   // The last jump asked for while staging: it opened rows of the old state only, so it is resolved again on the
   // installed one, whether or not the view has handled it meanwhile.
-  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap'> | null;
+  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap' | 'place'> | null;
   // Since when (performance.now) the drawn rows are held for an older page (RETURN_HOLD_MS), over each page of one wait
   holdingSince: number | null;
   holding: (() => void) | null; // while they are held: looks again whether the wait is over
@@ -548,7 +559,7 @@ export function createTranscriptStore() {
           const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
           attached.stagedJump = null;
           put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
-          if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
+          if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }), ...(pending.place && { place: pending.place }) }, true);
         } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
         readAhead(key, attached); // RW5
       };
@@ -642,7 +653,7 @@ export function createTranscriptStore() {
     const jump = (key: string, id: RowId | CellId, options: JumpOptions, reissued: boolean) => {
       const current = entry(key);
       if (!current) return;
-      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }) }; // UX wave U3b, landing 2 (M7)
+      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }), ...(options.place && { place: options.place }) }; // UX wave U3b, landing 2 (M7)
       const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}), ...asked });
       const attached = attachments.get(key);
       if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center', ...asked }; // staging: resolved again at install
@@ -721,6 +732,11 @@ export function createTranscriptStore() {
       }
       set(entries === null ? {} : { entries });
       forgotten(gone);
+    };
+    const stopSeek = (key: string) => {
+      const source = attachments.get(key)?.source;
+      source?.older?.stopSeek?.();
+      source?.reach?.stopSeek();
     };
     const scoped = (turn: TurnId | null): TurnId[] | 'all' => (turn === null ? 'all' : [turn]);
     // A jump to a cell wherever its turn has it (`jumpTo`'s search); false when the key holds no such cell.
@@ -815,6 +831,8 @@ export function createTranscriptStore() {
       detach(key) {
         const attached = attachments.get(key);
         if (!attached || --attached.count > 0) return;
+        // RW10 P9: such a walk goes on over the sources its pages make, each attached as the last is let go, and ends with the last view
+        if (attached.source.reach) queueMicrotask(() => attachments.has(key) || attached.source.reach!.stopSeek());
         release(attached);
         attachments.delete(key);
         // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
@@ -848,6 +866,7 @@ export function createTranscriptStore() {
 
       drop(key) {
         const attached = attachments.get(key);
+        attached?.source.reach?.stopSeek();
         if (attached) release(attached);
         attachments.delete(key);
         lookups.delete(key);
@@ -1036,13 +1055,60 @@ export function createTranscriptStore() {
       },
       attached: (key) => attachments.has(key),
 
+      carryChoices(from, to) {
+        const [source, target] = [entry(from)?.state, entry(to)?.state];
+        if (source === undefined || target === undefined) return;
+        const both = source.order.filter((id) => target.turns.has(id));
+        const { ui } = source;
+        const own = new Set<string>(both.flatMap((id) => expandedTurnRows(source, id).flatMap((row) => [row.id, disclosureKeyOf(row) ?? row.id, ...(row.kind === 'group' ? row.cells.map((cell) => cell.id) : [])])));
+        const carry = <T extends string>(at: ReadonlySet<T>, into: Set<T>, about: (id: T) => boolean) => {
+          for (const id of [...into]) if (about(id) && !at.has(id)) into.delete(id);
+          for (const id of at) if (about(id)) into.add(id);
+        };
+        const shared = new Set(both);
+        changeUi(to, () => both, (next) => {
+          carry(ui.expandedTurns, next.expandedTurns, (id) => shared.has(id));
+          carry(ui.collapsedTurns, next.collapsedTurns, (id) => shared.has(id));
+          carry(ui.expandedGroups, next.expandedGroups, (id) => own.has(id));
+          carry(ui.expandedCells, next.expandedCells, (id) => own.has(id));
+          for (const stretch of ui.openStretches ?? []) next.openStretches!.add(stretch);
+        });
+      },
+
+      landAt(key, { message, block, words, cell, turnId }, { near = false } = {}) {
+        const state = entry(key)?.state;
+        const turn = state?.index.messages.get(message) ?? state?.index.hooks.get(message);
+        if (state === undefined || turn === undefined || state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
+        if (cell !== undefined && jumpToCell(key, cell, turnId ?? turn)) return true;
+        const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message);
+        const named = events.filter((event) => block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block);
+        const names = [...named, ...events].flatMap((event) => {
+          if (event.kind === 'user.message') return [`user:${message}`];
+          if (event.kind === 'tool.use' || event.kind === 'tool.result') return [`call:${event.toolUseId}`];
+          if (event.kind !== 'assistant.block.complete') return [];
+          const id = 'id' in event.block && typeof event.block.id === 'string' ? event.block.id : null;
+          return [event.block.type === 'tool_use' ? `call:${id}` : `${event.block.type === 'text' ? 'text' : 'think'}:${event.apiMessageId}:${event.blockIndex}`];
+        });
+        const rows = expandedTurnRows(state, turn);
+        const cells = rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
+        const found = names.flatMap((name) => {
+          const call = name.startsWith('call:') ? name.slice('call:'.length) : null;
+          return cells.find((each) => nameOfRow(each.id) === name || each.reads?.some((read) => read === call))?.id ?? rows.find((row) => row.kind !== 'group' && nameOfRow(row.id) === name)?.id ?? [];
+        })[0] ?? (near ? rows.find((row) => row.kind !== 'time' && row.kind !== 'divider')?.id : undefined);
+        if (found === undefined) return false;
+        jump(key, found, { turnId: turn, place: { ...(words !== undefined && { words }) } }, false);
+        return true;
+      },
+
       async reachMessage(key, target) {
         const anchor = target;
-        const land = () => ('cell' in target ? jumpToCell(key, target.cell, target.turnId) : get().jumpToMessage(key, target));
+        const place = { message: target.messageUuid, ...('blockIndex' in target && { block: target.blockIndex }), ...('cell' in target && { cell: target.cell, ...(target.turnId !== undefined && { turnId: target.turnId }) }) };
+        const land = () => ('cell' in target ? jumpToCell(key, target.cell, target.turnId) : 'blockIndex' in target ? get().jumpToMessage(key, target) : get().landAt(key, place));
+        const landNear = () => land() || get().landAt(key, place); // once nothing more of it is to come: a block that is gone doesn't take the message with it
         const run = ++reachRun;
         const previous = reaching.get(key);
         reaching.set(key, run);
-        if (previous !== undefined) attachments.get(key)?.source.older?.stopSeek?.();
+        if (previous !== undefined) stopSeek(key);
         const mine = () => reaching.get(key) === run;
         const end = (outcome: ReachOutcome, reach?: Reach): ReachOutcome => {
           if (!mine()) return 'stopped';
@@ -1052,10 +1118,12 @@ export function createTranscriptStore() {
         };
         if (land()) return end('landed');
         const attached = attachments.get(key);
-        const pages = attached?.source.older;
+        const pages = attached?.source.older?.seek ? attached.source.older : attached?.source.reach;
         put(key, { reach: { anchor, phase: 'loading', progress: null } });
+        let walked = false;
         if (attached && pages?.seek) {
           const result = await pages.seek(anchor.messageUuid, (progress) => {
+            walked = true;
             if (mine()) put(key, { reach: { anchor, phase: 'loading', progress } });
           });
           if (!mine()) return 'stopped';
@@ -1065,7 +1133,7 @@ export function createTranscriptStore() {
           if (result.outcome === 'found') {
             await (attachments.get(key) ?? attached).settled; // the rebuild the page started
             if (!mine()) return 'stopped';
-            return land() ? end('landed') : end('missing', { anchor, phase: 'missing' });
+            return landNear() ? end('landed') : end('missing', { anchor, phase: 'missing' });
           }
         }
         // The text is not older than what is loaded: it is on its way, or in none of the history.
@@ -1077,7 +1145,7 @@ export function createTranscriptStore() {
             off();
             resolve(value);
           };
-          const timer = setTimeout(() => finish(false), REACH_ARRIVAL_MS);
+          const timer = setTimeout(() => finish(mine() && landNear()), walked ? WALKED_ARRIVAL_MS : REACH_ARRIVAL_MS);
           let searched: TranscriptEntry | undefined; // searched without the text: unchanged, it is not searched again
           const check = () => {
             if (done) return;
@@ -1119,7 +1187,7 @@ export function createTranscriptStore() {
       },
 
       stopReach(key) {
-        if (reaching.delete(key)) attachments.get(key)?.source.older?.stopSeek?.();
+        if (reaching.delete(key)) stopSeek(key);
         if (entry(key)?.reach) put(key, { reach: undefined });
       },
 

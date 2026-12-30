@@ -12,6 +12,7 @@ import { NOT_IN_CONTEXT } from '../../model/copy';
 import type { Row, RowId } from '../../model/rows';
 import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
 import { inWorkArea } from '../motion';
+import { markPlaceWords } from '../place-words'; // RW10 P2
 import { AskCapsule } from './AskCapsule'; // E1
 import { DeliveryRowView } from './Delivery'; // E1
 import { SideThreadRow } from './SideThread'; // E3
@@ -116,7 +117,7 @@ const NO_MARKS = () => () => {};
 const NONE = () => null;
 
 function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<HTMLDivElement | null>; children: ReactNode }) {
-  const { idPrefix, storeKey, findMarks } = useTranscriptContext();
+  const { idPrefix, storeKey, findMarks, landed } = useTranscriptContext();
   // UX wave U3b, landing 2 (M10; decision 31): once the mount's find has loaded, the row's matches are marked in its
   // drawing while it stays mounted
   const attach = useSyncExternalStore(findMarks?.subscribe ?? NO_MARKS, findMarks?.attach ?? NONE);
@@ -124,6 +125,9 @@ function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<H
     const element = frameRef.current;
     return attach === null || element === null ? undefined : attach(row.id, element);
   }, [attach, row.id, frameRef]);
+  const here = landed?.row === row.id; // RW10 P2
+  const words = here ? landed.words : null;
+  useLayoutEffect(() => (words === null || frameRef.current === null ? undefined : markPlaceWords(frameRef.current, words)), [words, frameRef]);
   const mark = useWhileShown(transcriptStore, (state) => {
     const entry = state.entries[storeKey];
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;
@@ -131,7 +135,7 @@ function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<H
   });
   const muted = mark !== null;
   return (
-    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} data-message={isMessageStop(row) ? '' : undefined} tabIndex={-1}>
+    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} data-message={isMessageStop(row) ? '' : undefined} data-landed={here ? '' : undefined} tabIndex={-1}>
       {mark === 'opens' && <div className="transcript-not-in-context">{NOT_IN_CONTEXT}</div>}
       {children}
     </div>
