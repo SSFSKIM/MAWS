@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, expect, it } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { OwnershipReads } from '../../../src/endpoint/rl10/ownership';
 import { makeOrg, sminos, startEndpoint, stopAll, until, type Fixture, type Org } from '../sub-harness';
 import type { Frame } from './fake-sminos';
 
@@ -15,8 +16,9 @@ async function setup(capabilities = ['ownership']) {
   const s = await sminos(f, [], capabilities);
   await until(() => link.members.linked(), 'restated');
   const next = () => s.next(m => m.t === 'ownership?', 'ownership?');
+  const group = () => s.next(m => m.t === 'ownerships?', 'ownerships?');
   const reply = (ask: Frame, other = {}) => s.send({ ...ask, t: 'ownership', standing: 'never', record: 'none', named: [], machines: [], ...other });
-  return { link, s, next, reply };
+  return { link, s, next, group, reply };
 }
 
 it('one disk read at a time; only simultaneous asks for one session share it', async () => {
@@ -81,4 +83,97 @@ it('does not ask an older sminos', async () => {
   const { link, s } = await setup([]);
   expect(await link.ownership(x)).toBeNull();
   expect(s.received.some(m => m.t === 'ownership?')).toBe(false);
+});
+
+const both = ['ownership', 'ownerships'];
+const never = { standing: 'never', record: 'none', named: [], machines: [] };
+const ended = { ...never, standing: 'ended', record: 'final', lane: 'A', owners: ['@machine'] };
+
+it('a search cannot block or answer a final check, or queue a second group', async () => {
+  const { link, s, next, group, reply } = await setup(both);
+  const search = link.ownerships([x, y]);
+  const ask = await group();
+  expect(ask.sessions).toEqual([x, y]);
+  expect(await link.ownerships([y])).toBeNull();
+  const final = link.ownership(x, true);
+  reply(await next(), { standing: 'running' });
+  expect((await final)?.statement.standing).toBe('running');
+  s.send({ t: 'ownerships', id: ask.id, held: { [y]: never, [x]: ended }, otherStores: true });
+  const result = await search;
+  expect(result?.otherStores).toBe(true);
+  expect(result?.held.get(x)?.statement).toEqual(ended);
+  expect(result?.held.get(y)?.statement).toEqual(never);
+  expect(result?.held.get(x)?.current()).toBe(true);
+  const pending = link.ownerships([x]);
+  expect((await group()).sessions).toEqual([x]);
+  s.close();
+  expect(await pending).toBeNull();
+  expect(result?.held.get(x)?.current()).toBe(false);
+});
+
+it('requires both capabilities, including the separate check after packing', async () => {
+  for (const capability of both) {
+    const { link, s } = await setup([capability]);
+    expect(await link.ownerships([x])).toBeNull();
+    expect(s.received.some(m => m.t === 'ownerships?')).toBe(false);
+  }
+});
+
+it('asks for 1 to 1000 distinct session ids only', async () => {
+  const { link, s, group } = await setup(both);
+  const ids = Array.from({ length: 1000 }, (_, i) => x.slice(0, -4) + String(i).padStart(4, '0'));
+  for (const invalid of [[], [x, x], [x, 'invalid'], [...ids, y]]) {
+    expect(await link.ownerships(invalid)).toBeNull();
+  }
+  const search = link.ownerships(ids);
+  const ask = await group();
+  expect(ask.sessions).toEqual(ids);
+  s.send({ t: 'ownerships', id: ask.id, held: Object.fromEntries(ids.map(id => [id, never])), otherStores: false });
+  expect((await search)?.held.size).toBe(1000);
+});
+
+it('rejects the whole group on a missing, extra, substituted or malformed entry or a missing store flag', async () => {
+  const { link, s, group } = await setup(both);
+  const another = '33333333-3333-4333-8333-333333333333';
+  const held = { [x]: ended, [y]: never };
+  for (const bad of [
+    { held: { [x]: ended } },
+    { held: { ...held, [another]: never } },
+    { held: { [x]: ended, [another]: never } },
+    { held: { ...held, [y]: { ...ended, owners: [] } } },
+    { held, otherStores: undefined },
+    { held, otherStores: 1 },
+  ]) {
+    const search = link.ownerships([x, y]);
+    s.send({ t: 'ownerships', id: (await group()).id, otherStores: false, ...bad });
+    expect(await search).toBeNull();
+  }
+});
+
+it('expires a slow group independently, ignores its late reply and tracks each session separately', async () => {
+  vi.useFakeTimers();
+  try {
+    const known = new Set([x, y]);
+    const sent: Frame[] = [];
+    const reads = new OwnershipReads(id => known.has(id), frame => sent.push(frame as Frame));
+    const first = reads.askMany([x, y]);
+    const single = reads.ask(x);
+    vi.advanceTimersByTime(240);
+    expect(await single).toBeNull();
+    expect(await reads.askMany([x])).toBeNull(); // the first still occupies the lane
+    vi.advanceTimersByTime(5000);
+    expect(await first).toBeNull();
+    const next = reads.askMany([x, y]);
+    const held = { [x]: ended, [y]: never };
+    reads.answer({ t: 'ownerships', id: sent[0].id, held, otherStores: true });
+    reads.answer({ t: 'ownerships', id: sent[2].id, held, otherStores: false });
+    const result = await next;
+    expect(result?.otherStores).toBe(false);
+    known.delete(y);
+    expect(result?.held.get(x)?.current()).toBe(true);
+    expect(result?.held.get(y)?.current()).toBe(false);
+    expect(await reads.askMany([x, y])).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
