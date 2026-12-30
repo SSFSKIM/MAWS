@@ -7,16 +7,20 @@
 // - The act goes at once or not at all, and never by itself again. It is written down before a copy leaves, in
 //   `machine-presses.json` (0600): which press, when, its operation, its binding and the mark of the machine's statement it
 //   was made on. Nothing of what was shown. One that can't be written isn't sent.
+// - One at a time of a part: while one is being confirmed, or for five minutes nobody has said what became of one, the
+//   next is refused here. After that it may go, and the first is asked about all the same.
 // - One whose answer was lost is asked about at the machine's next channel, also after a quit, and never sent again.
 // - What the machine took ends with its own next statement of that part. Until then the window is told that it was asked,
 //   and `@shared/machine/condition` says what that means.
 // - A restart of chats waits there for its moment and may be given up, which no statement says. So the machine is asked now
-//   and then whether one is still out: while its page is open and at a new channel, once a minute at most.
+//   and then whether one is still out: while its page is open and at a new channel, once a minute at most. The same tells
+//   whether a mawsd that started anew forgot it: another start of the marks may be a clock that went back.
 // - What is written of another person, or under other keys than the machine's now, goes unshown; while that can't be told
 //   yet it waits.
 import * as fs from 'node:fs';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { isRestart, namedOf, NOT_YET, partOf, type Pressed, type RestartAnswer, type RestartPress, type StopsAnswer } from '@shared/machine/press';
+import { UNDER_WAY_MS } from '@shared/machine/condition';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { MACHINE_RESTART_ACT, MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, RESTART_REFUSALS, StopsSchema, type RestartArgs, type StopsInput } from '@shared/machine/restart';
 import type { MachineSays } from '@shared/machine/says';
@@ -42,9 +46,9 @@ export interface MachinePressesDeps {
   bound(machine: MachineRef): Bound;
   boundAt(machine: MachineRef): string | null | Promise<string | null>;
   onBound(listener: () => void): () => void;
-  /** What the machine says of itself (./said.ts), and a look at it now. */
+  /** What the machine says of itself (./said.ts), and a look now at the terminals of an older service there. */
   word(machine: MachineRef): MachineWord | null;
-  check(machine: MachineRef): Promise<boolean>;
+  older(machine: MachineRef, chats: readonly string[]): Promise<void>;
   changed(): void;
   now(): number;
   log(line: string): void;
@@ -73,8 +77,11 @@ type Rec = {
   asking: boolean;
   /** Why it was given up while it waited, `null` with no reason said; undefined: it wasn't. */
   gaveUp?: Pressed['why'] | null;
-  /** When it was last asked whether it still waits. */
+  /** When it was last asked whether it still waits, and the last start of the machine's marks that was asked about. */
   looked?: number;
+  start?: string;
+  /** The chats it was asked for, of this run alone. */
+  chats?: readonly string[];
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -83,15 +90,15 @@ const isMark = (mark: unknown): mark is Mark => isRecord(mark) && typeof mark.st
 const keyOf = (machine: MachineRef, press: RestartPress): string => `${machine} ${partOf(press)}`; // one at a time of a part, as the machine has it
 const codeOf = (error: unknown): string | null => (isRecord(error) && typeof error.code === 'string' ? error.code : null);
 
-function readKept(file: string, log: (line: string) => void): Map<string, Rec> {
-  const recs = new Map<string, Rec>();
+function readKept(file: string, log: (line: string) => void): Rec[] {
+  const recs: Rec[] = [];
   try {
     const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.presses)) throw new Error('not a version 1 list');
     for (const one of data.presses as unknown[]) {
       if (!isRecord(one) || !MachineRefSchema.safeParse(one.ref).success || typeof one.under !== 'string' || typeof one.press !== 'string' || !isRestart(one.press) || typeof one.at !== 'string' || !Number.isFinite(Date.parse(one.at)) || !isOp(one.op)) continue;
       const machine = one.ref as MachineRef;
-      recs.set(keyOf(machine, one.press), { machine, under: one.under, press: one.press, at: Date.parse(one.at), op: one.op, mark: isMark(one.mark) ? one.mark : null, stands: one.taken === true ? 'taken' : 'sent', begun: false, asking: false });
+      recs.push({ machine, under: one.under, press: one.press, at: Date.parse(one.at), op: one.op, mark: isMark(one.mark) ? one.mark : null, stands: one.taken === true ? 'taken' : 'sent', begun: false, asking: false });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what was asked of the machines before is not known`);
@@ -101,8 +108,9 @@ function readKept(file: string, log: (line: string) => void): Map<string, Rec> {
 
 export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
   const { log } = deps;
-  const recs = readKept(deps.file, log);
+  let recs = readKept(deps.file, log); // a part's last one is what is told of it; those before it are here until it is known what became of them
   const questions = new Map<MachineRef, Question>();
+  const confirming = new Set<string>(); // the parts for which a question is being confirmed
   const links = new Map<MachineRef, { link: RemoteLink; off(): void }>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   /** Those with a new channel, whose statement on it is still to come. */
@@ -113,7 +121,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
   // ---- The file: what isn't over ----
 
   function write(): void {
-    const presses = [...recs.values()].filter(({ stands }) => stands === 'sent' || stands === 'taken').map(({ machine, under, press, at, op, mark, stands }) => ({ ref: machine, under, press, at: new Date(at).toISOString(), op, mark, taken: stands === 'taken' }));
+    const presses = recs.filter(({ stands }) => stands === 'sent' || stands === 'taken').map(({ machine, under, press, at, op, mark, stands }) => ({ ref: machine, under, press, at: new Date(at).toISOString(), op, mark, taken: stands === 'taken' }));
     atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, presses })}\n`);
   }
   function keep(): void {
@@ -128,10 +136,21 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
     keep();
   }
   function drop(rec: Rec): void {
-    recs.delete(keyOf(rec.machine, rec.press));
+    recs = recs.filter((one) => one !== rec);
     keep();
   }
-  const holds = (rec: Rec): boolean => !stopped && recs.get(keyOf(rec.machine, rec.press)) === rec;
+  const lastOf = (key: string): Rec | undefined => recs.findLast((rec) => keyOf(rec.machine, rec.press) === key);
+  const holds = (rec: Rec): boolean => !stopped && recs.includes(rec);
+  /** What came before the part's last press is told no more once that one is told of itself. */
+  function settle(rec: Rec): void {
+    const key = keyOf(rec.machine, rec.press);
+    const last = lastOf(key);
+    if (last === undefined || last.stands === 'sent') return;
+    const left = recs.filter((one) => one === last || one.stands === 'sent' || keyOf(one.machine, one.press) !== key);
+    if (left.length === recs.length) return;
+    recs = left;
+    keep();
+  }
   const boundNow = (machine: MachineRef, under: string): boolean => {
     const bound = deps.bound(machine);
     return bound.is === 'bound' && bound.binding === under;
@@ -140,13 +159,13 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
   let shown = '';
   function tell(): void {
     if (stopped) return;
-    const now = JSON.stringify([...new Set([...recs.values()].map(({ machine }) => machine))].map((machine) => [machine, of(machine)]));
+    const now = JSON.stringify([...new Set(recs.map(({ machine }) => machine))].map((machine) => [machine, of(machine)]));
     if (now === shown) return;
     shown = now;
     deps.changed();
   }
   function of(machine: MachineRef): Pressed[] | undefined {
-    const told = [...recs.values()].filter((rec) => rec.machine === machine && rec.stands !== 'worked' && boundNow(machine, rec.under));
+    const told = recs.filter((rec) => rec.machine === machine && rec === lastOf(keyOf(machine, rec.press)) && rec.stands !== 'worked' && boundNow(machine, rec.under));
     return told.length === 0 ? undefined : told.map(({ press, at, stands, gaveUp }) => ({ press, at: new Date(at).toISOString(), stands: stands as Pressed['stands'], ...(stands === 'undone' && gaveUp && { why: gaveUp }) }));
   }
 
@@ -155,54 +174,73 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
   function read(rec: Rec): void {
     const word = deps.word(rec.machine);
     if (word === null || !word.live || rec.stands === 'sent') return; // of one nobody answered for, the ledger speaks first
-    if (rec.mark !== null && word.mark.start === rec.mark.start && word.mark.at <= rec.mark.at) return; // what it was made on
     if (rec.press === 'end-older-terminals') {
       if (word.older !== null && !word.older.is && word.older.asked >= rec.at) drop(rec);
       return;
     }
+    if (rec.mark !== null && word.mark.start === rec.mark.start && word.mark.at <= rec.mark.at) return; // what it was made on
     const says = word.parts[partOf(rec.press)];
     const was = rec.stands;
     if (says?.is === 'ok') {
       if (was === 'taken') put(rec, 'worked');
-      else if (was !== 'worked') drop(rec);
+      else if (was !== 'worked' && was !== 'lost') drop(rec); // of one that is lost it says nothing
     } else if (says?.is === 'restarting') rec.begun = true;
     else if (says?.is === 'down') {
       if (was === 'worked' && deps.now() - rec.at > LASTS_MS) drop(rec);
       else if (was === 'worked' || (was === 'taken' && rec.begun)) put(rec, 'again');
-      else if ((was === 'taken' || (was === 'undone' && rec.gaveUp !== undefined)) && says.why === 'record' && rec.mark !== null && word.mark.start !== rec.mark.start) put(rec, 'forgotten');
     }
+    if (rec.gaveUp && says?.why !== 'record') rec.gaveUp = null; // why that fault couldn't be mended
   }
   function heard(): void {
     if (stopped) return;
-    for (const rec of [...recs.values()]) read(rec);
+    for (const rec of recs) read(rec);
     tell();
+    for (const { machine, press } of recs) if (press === 'restart-chats') void lookAt(machine, true);
     for (const machine of [...fresh]) if (deps.word(machine)?.live === true && fresh.delete(machine)) void lookAt(machine);
   }
-  async function lookAt(machine: MachineRef): Promise<void> {
-    const rec = recs.get(keyOf(machine, 'restart-chats'));
+  /** `anew`: only for a start of the machine's marks that nobody asked about yet, whenever it was asked last. */
+  async function lookAt(machine: MachineRef, anew = false): Promise<void> {
+    const rec = lastOf(keyOf(machine, 'restart-chats'));
     const word = deps.word(machine);
-    if (rec === undefined || !(rec.stands === 'taken' || (rec.stands === 'undone' && rec.gaveUp)) || word?.live !== true || word.parts.chats?.why !== 'record') return;
+    const waits = () => rec !== undefined && holds(rec) && (rec.stands === 'taken' || (rec.stands === 'undone' && !!rec.gaveUp)) && deps.word(machine)?.parts.chats?.why === 'record';
+    if (rec === undefined || !waits() || word?.live !== true) return;
+    const { start } = word.mark;
+    const other = rec.stands === 'taken' && rec.mark !== null && start !== rec.mark.start;
+    if (anew && (!other || rec.start === start)) return;
     const link = deps.remote(machine);
     if (link === null || link.peerCapabilities()?.includes(MACHINE_RESTART_CAPABILITY) !== true || !boundNow(machine, rec.under)) return;
-    if (rec.looked !== undefined && deps.now() - rec.looked < LOOK_MS) return;
+    if (!anew && rec.looked !== undefined && deps.now() - rec.looked < LOOK_MS) return;
     rec.looked = deps.now();
+    rec.start = start;
     const input: StopsInput = { of: 'chats' };
     const answer = await link.call(MACHINE_STOPS_CALL, input, { oneChannel: true, timeoutMs: STOPS_MS }).catch(() => null);
     const stops = answer?.ok === true ? StopsSchema.safeParse(answer.output) : null;
-    if (stops?.success !== true || !holds(rec) || !boundNow(machine, rec.under) || (rec.stands !== 'taken' && rec.stands !== 'undone')) return;
+    if (stops?.success !== true || !waits() || !boundNow(machine, rec.under)) return;
     const { can, asked: out } = stops.data;
-    if (can === 'nothing' || out === true) return; // its next statement says the end; and one that is out goes on
+    if (can === 'nothing') return; // its next statement says the end
+    if (out === true) {
+      if (other) {
+        rec.mark = word.mark; // the same MAWS, whose clock went back
+        keep();
+      }
+      return;
+    }
+    if (other) {
+      put(rec, 'forgotten');
+      return tell();
+    }
     rec.gaveUp = NOT_YET.find((why) => why === can) ?? null;
     put(rec, 'undone');
     tell();
   }
   function look(): void {
     if (stopped) return;
-    let gone = false;
-    for (const [key, { machine, under }] of [...recs]) {
+    const left = recs.filter(({ machine, under }) => {
       const bound = deps.bound(machine);
-      if (bound.is === 'none' || (bound.is === 'bound' && bound.binding !== under)) gone = recs.delete(key);
-    }
+      return bound.is === 'unread' || (bound.is === 'bound' && bound.binding === under);
+    });
+    const gone = left.length < recs.length;
+    recs = left;
     if (gone) keep();
     for (const machine of links.keys()) askAll(machine);
     tell(); // what waited for its binding may be shown now
@@ -217,28 +255,29 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
         });
       }
       if (!holds(rec) || rec.stands !== 'taken') return;
-      await deps.check(rec.machine);
+      await deps.older(rec.machine, rec.chats ?? []);
       if (!holds(rec)) return;
       read(rec);
       tell();
     }
+    if (!holds(rec) || rec.stands !== 'taken' || (deps.word(rec.machine)?.older?.asked ?? 0) >= rec.at) return;
+    put(rec, 'lost'); // no answer since has said it
+    tell();
   }
 
   // ---- What the ledger says of the act ----
 
-  /** `prior`: what a press that was refused leaves as it was. `told`: the person was told that it left, so its end is told too. */
-  function end(rec: Rec, outcome: ActOutcome, { told, prior }: { told: boolean; prior?: Rec | undefined }): RestartAnswer {
+  /** `told`: the person was told that it left, so its end is told too. One that wasn't leaves nothing but what was before it. */
+  function end(rec: Rec, outcome: ActOutcome, told: boolean): RestartAnswer {
     rec.asking = false;
     if (!holds(rec)) return { is: 'sent' };
     const code = outcome.state === 'failed' ? codeOf(outcome.error) : null;
     const why = outcome.state === 'refused' ? outcome.reason : outcome.state === 'not-sent' ? 'offline' : code !== null && NOTHING_DONE.includes(code) ? code : null;
-    if (why !== null && !told) {
-      if (prior === undefined) recs.delete(keyOf(rec.machine, rec.press));
-      else recs.set(keyOf(rec.machine, rec.press), prior);
-      keep();
-    } else if (why !== null) put(rec, 'undone');
+    if (why !== null && !told) drop(rec);
+    else if (why !== null) put(rec, 'undone');
     else if (outcome.state === 'done') put(rec, 'taken');
     else if (outcome.state !== 'unknown' || outcome.reason !== 'closed') put(rec, 'lost'); // else its link ended, and the machine's next one is asked
+    settle(rec);
     if (rec.stands === 'taken' && rec.press === 'end-older-terminals') void untilNoneOlder(rec);
     if (holds(rec)) read(rec);
     if (rec.stands === 'sent') askAll(rec.machine);
@@ -249,12 +288,12 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
     rec.asking = true;
     const under = await deps.boundAt(rec.machine);
     if (!holds(rec) || under !== rec.under) return void (rec.asking = false); // it is another's, which `look` puts away once that is known
-    end(rec, await link.requery({ ...rec.op, executor: 'endpoint' }).outcome, { told: true });
+    end(rec, await link.requery({ ...rec.op, executor: 'endpoint' }).outcome, true);
   }
   function askAll(machine: MachineRef): void {
     const link = links.get(machine)?.link;
     if (link === undefined || link.ended() !== null || link.peerCapabilities() === null) return;
-    for (const rec of recs.values()) if (rec.machine === machine && rec.stands === 'sent' && !rec.asking) void ask(rec, link);
+    for (const rec of recs) if (rec.machine === machine && rec.stands === 'sent' && !rec.asking) void ask(rec, link);
   }
 
   function came(machine: MachineRef): void {
@@ -297,35 +336,38 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
       const stops = StopsSchema.safeParse(answer.output);
       if (!stops.success) return { answered: false, why: 'unreadable' };
       if ((await deps.boundAt(machine)) !== under) return { answered: false, why: 'rebound' };
-      const { can, start, stops: ends, goesOn, known } = stops.data;
+      const { can, start, quiet, stops: ends, goesOn, known } = stops.data;
       const question = can === 'yes' && start !== undefined ? String((asked += 1)) : null;
       if (question !== null) questions.set(machine, { id: question, under, press, args: { part: partOf(press), start: start!, ...held } });
-      return { answered: true, question, can, stops: ends.map(namedOf), goesOn: goesOn.map(namedOf), known };
+      return { answered: true, question, can, ...(quiet && { quiet }), stops: ends.map(namedOf), goesOn: goesOn.map(namedOf), known };
     },
     async restart(machine, question) {
       const held = questions.get(machine);
       if (held?.id !== question) return { is: 'refused', why: 'changed' };
       const { under, press, args } = held;
+      const key = keyOf(machine, press);
+      const last = lastOf(key);
+      if (confirming.has(key) || (last?.stands === 'sent' && deps.now() - last.at < UNDER_WAY_MS)) return { is: 'refused', why: 'busy' };
       if (!boundNow(machine, under)) return { is: 'refused', why: 'rebound' };
       const link = deps.remote(machine);
       if (link === null || link.peerCapabilities() === null) return { is: 'refused', why: 'offline' };
-      const key = keyOf(machine, press);
-      const prior = recs.get(key);
+      confirming.add(key);
       let rec: Rec | null = null;
       let told = false;
       const handle: ActHandle = link.act({
         action: MACHINE_RESTART_ACT, args, executor: 'endpoint', stepUp: 'required', requires: MACHINE_RESTART_CAPABILITY, atOnce: true,
         open: () => boundNow(machine, under),
         leaving: async ({ opId, opCreated, ledger }) => {
-          const next: Rec = { machine, under, press, at: deps.now(), op: { opId, opCreated, ledger }, mark: deps.word(machine)?.mark ?? null, stands: 'sent', begun: false, asking: true };
-          recs.set(key, next);
+          const next: Rec = { machine, under, press, at: deps.now(), op: { opId, opCreated, ledger }, mark: deps.word(machine)?.mark ?? null, stands: 'sent', begun: false, asking: true, ...(args.chats && { chats: args.chats }) };
+          const were = recs;
+          recs = [...recs, next];
           try {
             write();
           } catch (error) {
-            if (prior === undefined) recs.delete(key);
-            else recs.set(key, prior);
+            recs = were;
             throw error;
           }
+          confirming.delete(key); // its record keeps the next one away from here on
           rec = next;
           tell();
         },
@@ -336,10 +378,11 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
         },
       });
       const ended = handle.outcome.then((outcome): RestartAnswer => {
+        if (rec === null) confirming.delete(key);
         const refused = outcome.state === 'refused' ? outcome.reason : null;
         if (refused !== 'step-up-cancelled' && questions.get(machine) === held) questions.delete(machine);
         if (rec !== null) {
-          const answer = end(rec, outcome, { told, prior });
+          const answer = end(rec, outcome, told);
           return answer.is === 'refused' && answer.why === 'withdrawn' ? { is: 'refused', why: 'rebound' } : answer;
         }
         return { is: 'refused', why: refused === 'withdrawn' ? 'rebound' : (refused ?? 'offline') }; // no copy left

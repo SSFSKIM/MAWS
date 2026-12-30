@@ -1,6 +1,7 @@
 // A restart asked for from a machine's page (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md; drawing 07):
 // the machine is asked what stops, the person reads it by the names this window has, and confirms. A part that has stopped,
-// where nothing stops with it, is restarted by the one press. Where something else is there by then the question is asked
+// where nothing stops with it and nothing is waited for, is restarted by the one press. What happens is by the machine's
+// answer, never by what this page had of it before. Where something else is there by then the question is asked
 // anew. What came of it is told by the machine's state, and the words are @shared/machine/restart-words'.
 import { useId, useState, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -34,7 +35,7 @@ async function restart(machine: MachineRef, question: string): Promise<RestartAn
 }
 
 interface Told { words: string; /** What to do on the machine, where that helps. */ there: Fault['there'] }
-interface Open { press: RestartPress; why: Fault['why']; asked: StopsAsked; note: string | null; refused: Told | null; sending: boolean }
+interface Open { press: RestartPress; asked: StopsAsked; note: string | null; refused: Told | null; sending: boolean }
 
 export interface Restart {
   /** `fault`: what the press mends; null: nothing is wrong. */
@@ -68,14 +69,14 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
     setTold(null);
     let found = await ask(press);
     let changed = false;
-    if ('asked' in found && fault?.why === 'stopped' && found.asked.stops.length === 0 && found.asked.known.stops) {
+    if ('asked' in found && fault?.why === 'stopped' && found.asked.stops.length === 0 && found.asked.known.stops && found.asked.quiet !== true) {
       const answer = await restart(machine, found.question);
       if (answer.is !== 'refused') return setGoing(null);
       changed = answer.why === 'changed';
       found = changed ? await ask(press) : refused(press, answer.why);
     }
     setGoing(null);
-    if ('asked' in found) setOpen({ press, why: fault?.why, asked: found.asked, note: changed ? CHANGED : null, refused: null, sending: false });
+    if ('asked' in found) setOpen({ press, asked: found.asked, note: changed ? CHANGED : null, refused: null, sending: false });
     else setTold(found);
   };
   const confirm = async (from: Open) => {
@@ -97,7 +98,7 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
 function Question({ machine, name, open, onConfirm, onClose }: { machine: MachineRef; name: string; open: Open; onConfirm(): void; onClose(): void }) {
   const { press, asked, note, refused, sending } = open;
   const about = useId();
-  const { title, lead, stops, goesOn, act } = questionOf(press, open.why, name, asked);
+  const { title, lead, stops, goesOn, act } = questionOf(press, name, asked);
   if (refused !== null) {
     return (
       <Sheet title={title} describedBy={about} width="w-[min(480px,92vw)]" onClose={onClose}>

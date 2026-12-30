@@ -6,13 +6,12 @@ import { useNow } from '../app/use-now';
 import { PLACE_WORDS, QUIET_WORDS, wakeWords } from '../triage/copy';
 import type { Counts, PlacementKey } from '../triage/groups';
 import type { GroupKey } from '../triage/places';
-import { Tip } from '../ui/tip';
 import type { AttentionLists } from './arrange';
-import { SeeMachine } from '../machine/See';
 import { SIDEBAR } from './copy';
-import type { Silent } from './unreported';
 import { Caption, clearOfHeadings, Heading, RowList, SHOW_MORE, WordRow } from './RowList';
 import { ARCHIVED, listNodeId, moreNodeId } from './tree';
+import type { Coverage } from './unreported';
+import { UnreportedWords } from './UnreportedWords';
 
 export const FOUR = ['attention', 'working', 'snoozed', 'completed'] as const;
 export interface Tally extends Counts { quiet: number; nextWake: number | null }
@@ -23,7 +22,7 @@ export interface AttentionListProps {
   unlisted: number; // how many need the person and are not in the held list yet
   open: ReadonlySet<PlacementKey>;
   nameOf(key: GroupKey): string;
-  unreported: readonly Silent[]; // the machines it can't speak for
+  coverage: Coverage; // whether it can speak for every machine, and those it can't
   reconnecting: boolean; // this machine's sessions could not be read
   onToggle(id: string): void;
   onMore(id: string): void;
@@ -31,29 +30,7 @@ export interface AttentionListProps {
 
 const LINE = 'm-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted';
 
-/** Said, never why: a machine that is off, asleep or out of reach is silent alike. */
-function Unreported({ silent }: { silent: readonly Silent[] }) {
-  const [only] = silent;
-  if (silent.length === 1) {
-    // a long name gives way, never what is said of it
-    return (
-      <p data-unreported className={`${LINE} flex`}>
-        <SeeMachine machine={only!.ref} className="min-w-0 truncate">{only!.name}</SeeMachine>
-        <span className="shrink-0 whitespace-pre"> {SIDEBAR.hasNotReported}</span>
-      </p>
-    );
-  }
-  const all = silent.map(({ name }) => name).join(', ');
-  return (
-    <p data-unreported className={LINE}>
-      <Tip side="bottom" content={all} description={all}>
-        <span tabIndex={0}>{SIDEBAR.haveNotReported(silent.length)}</span>
-      </Tip>
-    </p>
-  );
-}
-
-export function AttentionList({ lists, tally, unlisted, open, nameOf, unreported, reconnecting, onToggle, onMore }: AttentionListProps) {
+export function AttentionList({ lists, tally, unlisted, open, nameOf, coverage, reconnecting, onToggle, onMore }: AttentionListProps) {
   const now = useNow();
   const hints: Record<(typeof FOUR)[number], string | null> = {
     attention: unlisted > 0 ? SIDEBAR.unlisted(unlisted) : null,
@@ -73,9 +50,9 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, unreported
     });
   const more = (key: PlacementKey, level: number) => lists[key].more > 0 && <WordRow id={moreNodeId(key)} label={SHOW_MORE} level={level} onPress={onMore} />;
   const body = (key: (typeof FOUR)[number]) => {
-    const silent = key === 'attention' && unreported.length > 0 && <Unreported silent={unreported} />;
+    const silent = key === 'attention' && coverage.silent.length > 0 && <p data-unreported className={LINE}><UnreportedWords silent={coverage.silent} /></p>;
     if (key === 'attention' && lists.attention.groups.length === 0) {
-      const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : silent ? null : SIDEBAR.nothing;
+      const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : coverage.all ? SIDEBAR.nothing : silent ? null : '\u00a0'; // the line keeps its room while a machine may still report
       return words === null ? silent : <p className={LINE}>{words}</p>;
     }
     return (

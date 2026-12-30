@@ -256,7 +256,8 @@ export interface DetachedTransport {
   // E10 start
   // The owner's Restart now while waiting: a fresh attempt in which an incompatible supervisor is asked to exit now on
   // its refused connection, sessions live or not, and a fresh one started once it is gone. RW11 H5: `only`, where
-  // somebody decided on one process: that one is asked, once; any other that refuses is waited for as before.
+  // somebody decided on one process: that one is asked, once, and from then on waited for as `leave`'s is; any other that
+  // refuses is waited for as before.
   replaceIncompatible(only?: Proc): void;
   // Main is about to send the served supervisor a command after which it exits whatever its answer (`host.stopAll`):
   // its close is then deliberate. False when nothing is served. P5 O16 M3b: `replace`, a handover's: the close spawns
@@ -347,7 +348,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   const attemptSockets = new Set<Socket>();
   let served: Served | null = null;
   let awaitDeath: Proc | null = null; // the next attempt waits for this process to be gone (a deliberate close)
-  let leaving: Proc | null = null; // RW11 H5: asked to exit for good (`leave`): waited for by every attempt, never connected to again
+  let leaving: Proc | null = null; // RW11 H5: asked to exit for good (`leave`, or refused and named by `replaceIncompatible`): waited for by every attempt, never connected to again
   let idleArmed: Proc | null = null; // the supervisor main asked to exit when idle: remembered across reconnects to it
   let unserved: Proc | null = null; // the welcomed supervisor whose connection closed while it may live on (quiet)
   // while waiting, the refusal last reported, whole (P5 O2 M3: reported again when any field changes, so a relay never
@@ -630,11 +631,14 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       const speaks = on === 'wire' ? `wire ${refuse.wire}` : `protocol ${refuse.protocol}`;
       // RW11 H5: the refusal doesn't name its process; the lock did before the connection, and still does
       const named = (by: LockFile | null) => typeof replaceRefused === 'object' && by?.pid === replaceRefused.pid && by.procStart === replaceRefused.procStart;
+      const only = typeof replaceRefused === 'object';
       const asked = replaceRefused === true || (named(lock) && named(lockOf(files)));
       if (asked && replaceRefused !== true) replaceRefused = false;
       if ((refuse.liveSessions === 0 && options.counted === undefined) || asked) {
         log(`supervisor ${holder ? `pid ${holder.pid} ` : ''}speaks ${speaks} with ${refuse.liveSessions === 0 ? 'nothing live' : `${refuse.liveSessions} sessions live, restarted as asked`}; replacing it`);
-        return replace(socket, holder ? { pid: holder.pid, procStart: holder.procStart } : null);
+        const proc = holder ? { pid: holder.pid, procStart: holder.procStart } : null;
+        if (asked && only && !options.relayed) leaving = proc; // it was asked: what goes on refusing isn't to be asked again
+        return replace(socket, proc);
       }
       const armed = holder !== null && idleArmed !== null && idleArmed.pid === holder.pid && idleArmed.procStart === holder.procStart;
       if (armed || buildPolicy === 'serve') socket.destroy();

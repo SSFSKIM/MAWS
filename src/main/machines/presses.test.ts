@@ -81,6 +81,7 @@ class App {
   word: MachineWord | null = null;
   looks: (() => void) | null = null;
   checks = 0;
+  readonly lookedWith: string[][] = [];
   readonly presses: MachinePresses;
   readonly logs: string[] = [];
   readonly #onRemote = new Set<(machines: readonly MachineRef[]) => void>();
@@ -97,7 +98,7 @@ class App {
       boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
       word: () => this.word,
-      check: async () => ((this.checks += 1), this.looks?.(), this.looks !== null),
+      older: async (_machine, chats) => ((this.checks += 1), this.lookedWith.push([...chats]), this.looks?.()),
       changed: () => {},
       now: () => Date.now(),
       log: (line) => void this.logs.push(line),
@@ -171,9 +172,10 @@ const kept = (): { presses: Record<string, unknown>[] } => JSON.parse(readFileSy
 describe('the question', () => {
   it('is asked of the machine with the chats that hold terminals there, and hands the window everything but the word that restarts it', async () => {
     const app = new App(new Machine());
+    app.machine.stops = { ...YES, quiet: true };
     const asked = await app.presses.stops(MINI, 'end-older-terminals', ['chat-1']);
     expect(app.link!.calls).toEqual([{ name: MACHINE_STOPS_CALL, input: { of: 'terminals', chats: ['chat-1'] } }]);
-    expect(asked).toEqual({ answered: true, question: expect.any(String), can: 'yes', stops: [{ kind: 'terminal', terminal: 'p1', session: 's-secret', cwd: '/home/me/secret-folder' }], goesOn: YES.goesOn, known: YES.known });
+    expect(asked).toEqual({ answered: true, question: expect.any(String), can: 'yes', quiet: true, stops: [{ kind: 'terminal', terminal: 'p1', session: 's-secret', cwd: '/home/me/secret-folder' }], goesOn: YES.goesOn, known: YES.known });
     await app.answer((asked as { question: string }).question);
     expect(app.machine.asked).toEqual([{ part: 'terminals', start: 'w1', chats: ['chat-1'] }]);
   });
@@ -291,6 +293,61 @@ describe('the record', () => {
   });
 });
 
+describe('one press at a time', () => {
+  const question = async (app: App, press: RestartPress = 'restart-chats') => ((await app.presses.stops(MINI, press)) as { question: string }).question;
+  it('a question that is being confirmed is answered once, and no other press on that part goes meanwhile; not confirmed, it can be again', async () => {
+    const app = new App(new Machine());
+    let confirm!: (yes: boolean) => void;
+    app.confirming = () => new Promise<boolean>((resolve) => (confirm = resolve));
+    const first = await question(app);
+    const answering = app.presses.restart(MINI, first);
+    await settle();
+    expect(await app.presses.restart(MINI, first)).toEqual({ is: 'refused', why: 'busy' });
+    const second = await question(app);
+    expect(await app.presses.restart(MINI, second)).toEqual({ is: 'refused', why: 'busy' });
+    confirm(false);
+    expect(await answering).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    app.confirming = () => true;
+    expect(await app.answer(second)).toEqual({ is: 'taken' });
+    expect(app.machine.asked).toHaveLength(1);
+  });
+
+  it('nor while nobody has said yet what became of one: its record stays, and it alone is asked about', async () => {
+    const app = new App(new Machine());
+    app.loses = 'coming';
+    const answering = app.press();
+    await settle();
+    const written = kept().presses;
+    expect(await app.presses.restart(MINI, await question(app))).toEqual({ is: 'refused', why: 'busy' });
+    expect(kept().presses).toEqual(written);
+    app.cut();
+    await answering;
+    app.back();
+    await settle();
+    expect([app.stands, app.machine.asked.length]).toEqual(['restart-chats taken', 1]);
+  });
+
+  it('after five minutes without an answer the next one may go, and the first is asked about all the same', async () => {
+    const app = new App(new Machine());
+    app.machine.how = 'silent';
+    void app.press();
+    await settle();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    app.machine.how = { failed: 'busy' };
+    expect(await app.press()).toEqual({ is: 'refused', why: 'busy' });
+    expect([app.stands, kept().presses.length]).toEqual(['restart-chats sent', 1]);
+    app.machine.how = 'done';
+    expect(await app.press()).toEqual({ is: 'taken' });
+    expect([app.stands, kept().presses.length]).toEqual(['restart-chats taken', 2]);
+    app.quit();
+    app.machine.restarted();
+    const next = new App(app.machine, { up: false });
+    next.back();
+    await settle();
+    expect([next.stands, kept().presses.length], 'what became of the first is told no more').toEqual(['restart-chats taken', 1]);
+  });
+});
+
 describe('a lost answer', () => {
   it.each(['going', 'coming'] as const)('of an act lost %s is asked about at the next channel, and never sent again', async (loses) => {
     const app = new App(new Machine());
@@ -349,7 +406,12 @@ describe('a lost answer', () => {
     expect(next.stands).toBe('restart-chats lost');
     expect(kept().presses).toEqual([]);
     next.say({ chats: { is: 'ok' } });
-    expect(next.stands, 'the part works: what became of the press matters to nobody').toBeNull();
+    expect(next.stands, 'a part that is well doesn’t say what became of the press').toBe('restart-chats lost');
+    app.machine.how = 'done';
+    next.say({ chats: STOPPED });
+    await next.press();
+    next.say({ chats: { is: 'ok' } });
+    expect(next.stands, 'the next press').toBeNull();
   });
 
   it('written under another person or other keys is dropped and never asked about; while that can’t be told it waits, unshown', async () => {
@@ -451,12 +513,36 @@ describe('a restart that waits for a quiet moment', () => {
     expect(app.stands).toBe('restart-chats undone');
   });
 
-  it('a mawsd that started anew has forgotten it, also where that is heard after it said that none is out', async () => {
+  it('another start of the machine’s marks ends it only where the machine says that none is out: its clock may have gone back', async () => {
     const app = await waiting();
-    app.machine.stops = YES;
-    await look(app);
     app.say({ chats: RECORD }, 'start-2');
+    expect(app.stands, 'nothing is told before the machine was asked').toBe('restart-chats taken');
+    await settle();
+    expect([app.stands, looks(app).length]).toEqual(['restart-chats taken', 1]);
+    app.say({ chats: RECORD }, 'start-2');
+    await settle();
+    expect(looks(app), 'that start was asked about').toHaveLength(1);
+    app.machine.stops = { code: 'busy-now' };
+    app.say({ chats: RECORD }, 'start-3');
+    await settle();
+    expect(app.stands, 'no answer').toBe('restart-chats taken');
+    app.machine.stops = YES;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await look(app);
     expect(app.stands).toBe('restart-chats forgotten');
+  });
+
+  it('that a full disk ended says so no longer once the part has another fault, also where that comes while it is asked about', async () => {
+    const full: Stops = { ...YES, can: 'no-room', start: undefined };
+    const app = await waiting();
+    app.machine.stops = full;
+    expect(await look(app)).toMatchObject({ why: 'no-room' });
+    app.say({ chats: STOPPED });
+    expect(app.presses.of(MINI)![0]).toEqual({ press: 'restart-chats', at: new Date(T0).toISOString(), stands: 'undone' });
+
+    const other = await waiting();
+    other.link!.answers.set(MACHINE_STOPS_CALL, () => (other.say({ chats: STOPPED }), { ok: true, output: full }) as CallResult);
+    expect(await look(other)).toEqual({ press: 'restart-chats', at: expect.any(String), stands: 'taken' });
   });
 
   it('is asked about under its own binding alone, and an answer that comes for another press or another person changes nothing', async () => {
@@ -526,11 +612,13 @@ describe('what came of it', () => {
     const next = new App(app.machine, { up: false });
     next.back();
     next.say({ chats: RECORD }, 'start-2');
+    await settle();
     expect(next.stands).toBe('restart-chats forgotten');
     expect(kept().presses).toEqual([]);
     next.say({ chats: STOPPED }, 'start-2');
     await next.press();
     next.say({ chats: STOPPED }, 'start-3');
+    await settle();
     expect(next.stands).toBe('restart-chats taken');
   });
 
@@ -546,5 +634,15 @@ describe('what came of it', () => {
     expect([app.stands, app.checks]).toEqual([null, 2]);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(app.checks).toBe(2);
+    expect(app.lookedWith).toEqual([[], []]);
+  });
+
+  it('older terminals of which no answer tells after the press: nobody can say; and the look knows the chats that were named', async () => {
+    const app = new App(new Machine(), { of: 'terminals', part: { is: 'ok' } });
+    app.say({ terminals: { is: 'ok' } }, 'start-1', { is: true, asked: T0 - 1 });
+    app.looks = () => {};
+    await app.press('end-older-terminals', ['mine']);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect([app.stands, app.lookedWith[0]]).toEqual(['end-older-terminals lost', ['mine']]);
   });
 });

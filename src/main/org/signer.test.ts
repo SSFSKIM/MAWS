@@ -128,6 +128,8 @@ class FakeHub implements HubClient {
    * `lying`: a 201 for a post it never kept.
    */
   mode: 'accept' | 'unreachable' | 'lost-answer' | 'purged' | 'lying' = 'accept';
+  /** RW11 H3: the attempts ended at this hub, by the key each one's machine posted. */
+  ended = new Set<string>();
   /** Runs at each post before it is judged (an admin's state landing first, a look at the profile's files). */
   beforePost: ((signed: SignedOrgState) => Promise<void> | void) | null = null;
 
@@ -143,6 +145,7 @@ class FakeHub implements HubClient {
     if (this.mode === 'lying') return { ok: true, value: { version: signed.state.version } };
     const verdict = await verifySuccessor(this.states.at(-1)!, signed, this.transitions);
     if (!verdict.ok) return { ok: false, kind: 'status', status: 409, error: verdict.code };
+    if (signed.state.machines.some((m) => this.ended.has(m.pub))) return { ok: false, kind: 'status', status: 409, error: 'attempt-ended' };
     this.states.push(signed);
     if (this.mode === 'lost-answer') return { ok: false, kind: 'unreachable', detail: 'the answer was lost' };
     return { ok: true, value: { version: signed.state.version } };
@@ -165,6 +168,15 @@ class FakeHub implements HubClient {
   }
   mintEnrollment(): never {
     throw new Error('unused');
+  }
+  attempts(): never {
+    throw new Error('no attempts here');
+  }
+  attempt(): never {
+    throw new Error('no attempts here');
+  }
+  endAttempt(): never {
+    throw new Error('no attempts here');
   }
   enrollmentKey(): never {
     throw new Error('unused');
@@ -223,6 +235,9 @@ type Harness = {
   deliveries: ReturnType<typeof fakeDeliveries>;
   /** Each slot the signer's settlement callback heard of, in order (this start's). */
   settled: Pending[];
+  /** RW11 H3: the keys of attempts this Mac began, which outlive a restart, and what this start's signer dropped of them. */
+  attempts: Set<string>;
+  dropped: Array<{ name: string; ref: string; pub: string; ended: boolean }>;
   prompts: StepUpPrompt[];
   /** What the person answers; `during` runs while they are asked. */
   answer: Confirmation;
@@ -260,7 +275,7 @@ async function harness(options: Options = {}): Promise<Harness> {
   if (!started.ok) throw new Error(started.reason);
   const hub = new FakeHub([g]);
   const registration: { signing?: true } = {};
-  const shared = { dir, files, writes, faults, gates, hub, registration, genesis: g, prompts: [] as StepUpPrompt[] };
+  const shared = { dir, files, writes, faults, gates, hub, registration, genesis: g, prompts: [] as StepUpPrompt[], attempts: new Set<string>() };
 
   async function compose(held: HeldOrg, online: boolean): Promise<Harness> {
     let commits: Promise<unknown> = Promise.resolve();
@@ -288,6 +303,7 @@ async function harness(options: Options = {}): Promise<Harness> {
       store,
       deliveries: fakeDeliveries(),
       settled: [],
+      dropped: [],
       answer: { ok: true },
       during: null,
       signer: null as unknown as OrgSigner,
@@ -321,6 +337,8 @@ async function harness(options: Options = {}): Promise<Harness> {
       store,
       deliveries: { obligation: (signed, parent) => h.deliveries.obligation(signed, parent), send: () => h.deliveries.send() },
       settled: (slot) => void h.settled.push(structuredClone(slot)),
+      attempt: (pub) => h.attempts.has(pub),
+      dropped: (e) => void h.dropped.push(e),
       now: () => NOW,
       log: () => {},
     });
@@ -656,6 +674,79 @@ describe('the pending slot', () => {
     expect(h.hub.posts).toEqual([]);
     expect(h.held.head()).toEqual(theirs);
     await vi.waitFor(() => expect(h.signer.pending()).toMatchObject({ version: 2, exposed: false, fork: true }));
+  });
+});
+
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, "One signed state decides"): a state that carries
+// one enrollment and nothing more, once the hub can't take it any more, is dropped with nobody asked.
+describe('a signed enrollment that can no longer be taken (RW11 H3)', () => {
+  const enrolling = async (h: Harness, more: (draft: OrgState) => void = () => {}) => {
+    const machine = { name: 'studio', ref: 'studio-ref-000000001', pub: (await generateSigningKey()).pub, owners: h.genesis.state.members.slice(0, 1).map((m) => m.id) };
+    h.attempts.add(machine.pub);
+    const edit: Edit = {
+      ...noChangeEdit(),
+      apply: (draft) => {
+        draft.machines.push(structuredClone(machine));
+        draft.machineNames.push({ name: machine.name, ref: machine.ref });
+        more(draft);
+      },
+    };
+    return { machine, edit, dropped: (ended: boolean) => [{ name: machine.name, ref: machine.ref, pub: machine.pub, ended }] };
+  };
+
+  it('ended at the hub before its state came: dropped, and the next sign is free', async () => {
+    const h = await harness();
+    const { machine, edit, dropped } = await enrolling(h);
+    h.hub.ended.add(machine.pub);
+    expect(await h.signer.sign(edit)).toEqual({ ok: false, reason: 'enroll-ended', kept: false });
+    expect(h.disk()?.pending).toBeNull();
+    expect(h.dropped).toEqual(dropped(true));
+    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: true, version: 2 });
+  });
+
+  it('signed while the hub was away, and ended meanwhile: dropped at the next start', async () => {
+    const h = await harness({ hub: false });
+    const { machine, edit, dropped } = await enrolling(h);
+    expect(await h.signer.sign(edit)).toMatchObject({ ok: false, reason: 'hub' });
+    h.hub.ended.add(machine.pub);
+    const next = await h.restart();
+    next.online = true;
+    await next.signer.settle();
+    expect(next.disk()?.pending).toBeNull();
+    expect(next.dropped).toEqual(dropped(true));
+  });
+
+  it('another state taken first, at the post and at a later start: dropped, and signed again it is taken', async () => {
+    const h = await harness();
+    const { edit, dropped } = await enrolling(h);
+    h.hub.beforePost = async () => {
+      h.hub.beforePost = null;
+      h.hub.states.push(await adminSuccessor(h.genesis));
+    };
+    expect(await h.signer.sign(edit)).toEqual({ ok: false, reason: 'overtaken', kept: false });
+    expect(h.dropped).toEqual(dropped(false));
+    expect(await h.signer.sign(edit)).toEqual({ ok: true, version: 3 });
+
+    const away = await harness({ hub: false });
+    const second = await enrolling(away);
+    expect(await away.signer.sign(second.edit)).toMatchObject({ ok: false, reason: 'hub' });
+    away.hub.states.push(await adminSuccessor(away.genesis));
+    away.online = true;
+    await away.signer.settle();
+    expect(away.dropped).toEqual(second.dropped(false));
+    expect(away.signer.pending()).toBeNull();
+  });
+
+  it('one that carries anything more, or that this Mac did not begin, waits for the person as before', async () => {
+    for (const mine of [true, false]) {
+      const h = await harness();
+      const { machine, edit } = await enrolling(h, (draft) => void (mine && draft.members.push({ id: 'f'.repeat(32), email: 'new@example.com', role: 'member', devices: [] })));
+      if (!mine) h.attempts.clear();
+      h.hub.ended.add(machine.pub);
+      expect(await h.signer.sign(edit), String(mine)).toMatchObject({ ok: false, reason: 'hub' });
+      expect(h.signer.pending()).toMatchObject({ version: 2 });
+      expect(h.dropped).toEqual([]);
+    }
   });
 });
 

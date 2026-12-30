@@ -60,16 +60,19 @@ const MAX_PAGES = 1000;
 /** `maxPages`: a suite's lower cap on the pages one read takes (MAX_PAGES otherwise). */
 type Options = { log: (line: string) => void; now?: () => number; maxPages?: number };
 
+/** Where a view keeps its org file: the endpoint's state, or an attempt's file (attempt.ts). */
+export type OrgKept = Pick<EndpointState, 'org' | 'setOrg'>;
+
 export class EndpointOrg implements OrgView {
   #queue: Promise<unknown> = Promise.resolve();
   readonly #listeners = new Set<(change: OrgChange) => void>();
   readonly #certificateListeners = new Set<() => void>();
-  readonly #state: EndpointState;
+  readonly #state: OrgKept;
   readonly #log: (line: string) => void;
   readonly #now: () => number;
   readonly #maxPages: number;
 
-  constructor(state: EndpointState, options: Options) {
+  constructor(state: OrgKept, options: Options) {
     this.#state = state;
     this.#log = options.log;
     this.#now = options.now ?? Date.now;

@@ -11,8 +11,8 @@
 //   is bound to anyone or any keys but those of now is not shown, and goes; while that can't be told yet it waits, unshown.
 // - A loss of the right to know takes what was known before anything else is told: a statement without facts, a machine that
 //   says this Mac was removed, one that left the org.
-// - Whether terminals run on there in an older build's service (RW11 H5) comes with a look's answer and beside the
-//   statement, since it tells of terminals: it is held for this run alone, and while this person may manage the machine.
+// - Whether terminals run on there in an older build's service (RW11 H5) is no statement's: `machine.stops` tells it with a
+//   look, to who may manage the machine and has terminals there. It is held for this run alone, and goes with either right.
 // - Whether Claude Code's sign-in there works is told between two looks by the chats this person has open there, by the
 //   engine's own mark on a refused request and never by words: for this run, and to nobody else.
 import * as fs from 'node:fs';
@@ -20,6 +20,8 @@ import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import type { MachineSaid } from '@shared/ipc/schema/machines';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
+import { olderIn } from '@shared/machine/press';
+import { MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, StopsSchema, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL, MACHINE_SAYS_CAPABILITY, readFacts, readSays, type MachineFacts, type MachineMay, type MachineSays } from '@shared/machine/says';
 import type { Bound } from '../keep/binding';
 import type { RemoteLink, Subscription } from './remote/link';
@@ -47,7 +49,8 @@ export interface MachineSaidDeps {
   log(line: string): void;
   feedRetryMs?: readonly [number, number];
 }
-/** `older`: what the last look found of an older service that still runs terminals, and when it was asked for; null: none was. */
+export const STOPS_MS = 15_000;
+/** `older`: whether an older service still runs terminals, by the last answer that said it, and when that was asked for; null: none did. */
 export interface MachineWord { mark: MachineSays['mark']; live: boolean; parts: MachineFacts['parts']; older: { is: boolean; asked: number } | null }
 export interface MachinesSaid {
   /** What the machine said, as this person may see it now. */
@@ -55,17 +58,19 @@ export interface MachinesSaid {
   /** The same as the machine gave it, for what this app asked of its parts (./presses.ts); null: nothing this person may be shown. */
   word(machine: MachineRef): MachineWord | null;
   /** A person asks: one look, or a try of the link and the look once it answers. Whether the machine answered. */
-  check(machine: MachineRef): Promise<boolean>;
+  check(machine: MachineRef, chats?: readonly string[]): Promise<boolean>;
+  /** Asks whether terminals run on there in an older service. `chats`: those not started yet that hold some for this app. */
+  older(machine: MachineRef, chats?: readonly string[]): Promise<void>;
   /** Every event that a session of another machine says to this app's windows. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
   stop(): void;
 }
 
-type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay; mark?: MachineSays['mark']; ahead: number; live: boolean; older?: { is: boolean; asked: number } };
+type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay; mark?: MachineSays['mark']; ahead: number; live: boolean; older?: { is: boolean; asked: number }; /** Another one with each change of the rights that `older` needs. */ rights?: object };
 type Following = {
   link: RemoteLink; sub: Subscription | null; again: Retry; refusedOn: readonly string[] | null;
   channel: number; under: string | null | Promise<string | null>;
-  checks: number; failed: boolean; wanted: number; barred: boolean; tries: Set<(answered: boolean | Promise<boolean>) => void>;
+  checks: number; failed: boolean; wanted: number; chats: readonly string[]; barred: boolean; tries: Set<(answered: boolean | Promise<boolean>) => void>;
   off(): void;
 };
 /** `looked`: the last look that said how the sign-in is, which settles what was met before it; by this Mac's clock, the others by the machine's. */
@@ -77,6 +82,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** `then` at once where the value is here, so that what comes in order is taken in order. */
 const once = <T, R>(value: T | Promise<T>, then: (value: T) => R | Promise<R>): R | Promise<R> => (value instanceof Promise ? value.then(then) : then(value));
 
+/** Who is told of terminals in an older service. */
+const looksAt = (may: MachineMay | undefined): boolean => may?.manage === true && may.terminal;
 const NO_RIGHT: MachineMay = { chat: false, terminal: false, folder: false, manage: false };
 /** The channel's own word that this device's person has no right of the machine's there; an owner has all of them. */
 const noRight = (link: Pick<RemoteLink, 'caps' | 'peerCapabilities'>): boolean => link.peerCapabilities() !== null && link.caps()?.machine.grades.length === 0;
@@ -204,7 +211,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   }
 
   /** Whether it was taken as this machine's word of now, whatever became of what it says. */
-  function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null, looked?: Held['older']): boolean | Promise<boolean> {
+  function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null): boolean | Promise<boolean> {
     const { channel } = follows;
     const says = readSays(value);
     if (says === null) {
@@ -220,15 +227,12 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       if (later) {
         const at = deps.now();
         const ahead = Math.round((says.mark.at - at) / 5_000) * 5_000; // its clock's error, not the way here
-        const older = !says.may.manage ? undefined : (looked ?? (was?.under === under ? was.older : undefined));
-        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }), ...(older !== undefined && { older }) };
+        const stands = was?.under === under && looksAt(was.may) && looksAt(says.may);
+        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }), rights: stands ? (was.rights ?? {}) : {}, ...(stands && was.older !== undefined && { older: was.older }) };
         held.set(machine, next);
         settle(machine, next);
         if (JSON.stringify(next.facts) !== JSON.stringify(was?.facts)) keep(); // before the window hears of it: what it may no longer know is gone
-      } else {
-        if (feed !== null) was!.live = true;
-        if (looked !== undefined && was!.may?.manage === true) was!.older = looked; // the feed was before the look's answer with the same word
-      }
+      } else if (feed !== null) was!.live = true;
       tell();
       return true;
     }));
@@ -251,6 +255,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const { facts } = one;
     delete one.facts;
     delete one.older;
+    one.rights = {};
     one.may = NO_RIGHT;
     if (facts !== undefined) keep();
   }
@@ -304,7 +309,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   }
 
   function attach(machine: MachineRef, link: RemoteLink): void {
-    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, barred: noRight(link), tries: new Set(), off: () => offs.forEach((off) => off()) };
+    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, chats: [], barred: noRight(link), tries: new Set(), off: () => offs.forEach((off) => off()) };
     const current = () => {
       follows.channel += 1;
       follows.under = deps.boundAt(machine);
@@ -313,7 +318,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       follow(machine, follows);
       const looks = follows.wanted > deps.now() && link.peerCapabilities()?.includes(MACHINE_SAYS_CAPABILITY) === true;
       follows.wanted = 0;
-      const answered = looks ? ask(machine, follows) : true;
+      const answered = looks ? ask(machine, follows, follows.chats) : true;
       for (const tried of [...follows.tries]) tried(answered);
     };
     const offs = [
@@ -362,13 +367,34 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   // ---- A person asks ----
 
-  async function ask(machine: MachineRef, follows: Following): Promise<boolean> {
-    const { channel } = follows;
+  /** Whether it was asked: not before the machine has said on this channel what this person may do there. */
+  function askOlder(machine: MachineRef, follows: Following, chats: readonly string[]): Promise<void> | null {
+    const { link, channel, under } = follows;
+    const one = held.get(machine);
+    if (one?.rights === undefined || !looksAt(one.may) || link.peerCapabilities()?.includes(MACHINE_RESTART_CAPABILITY) !== true) return null;
+    const { rights } = one;
     const asked = deps.now();
+    const input: StopsInput = { of: 'terminals', ...(chats.length > 0 && { chats: [...chats] }) };
+    return link.call(MACHINE_STOPS_CALL, input, { oneChannel: true, timeoutMs: STOPS_MS }).catch(() => null).then((answer) => {
+      const stops = answer?.ok === true ? StopsSchema.safeParse(answer.output) : null;
+      const is = stops?.success === true ? olderIn(stops.data) : null;
+      return once(under, (was) => once(deps.boundAt(machine), (now) => {
+        const here = held.get(machine);
+        if (is === null || stopped || followed.get(machine) !== follows || follows.channel !== channel || now === null || now !== was || here?.rights !== rights) return;
+        here.older = { is, asked };
+        tell();
+      }));
+    });
+  }
+
+  async function ask(machine: MachineRef, follows: Following, chats: readonly string[]): Promise<boolean> {
+    const { channel } = follows;
+    const older = held.get(machine)?.live === true && askOlder(machine, follows, chats) !== null;
     follows.checks += 1;
     tell();
     const answer = await follows.link.call(MACHINE_CHECK_CALL, null, { oneChannel: true, timeoutMs: CHECK_MS }).catch(() => null);
-    const taken = answer?.ok === true && isRecord(answer.output) && channel === follows.channel && (await take(machine, follows, answer.output.says, null, { is: isRecord(answer.output.terminals) && answer.output.terminals.older === true, asked }));
+    const taken = answer?.ok === true && isRecord(answer.output) && channel === follows.channel && (await take(machine, follows, answer.output.says, null));
+    if (taken && !older) void askOlder(machine, follows, chats);
     follows.checks -= 1;
     follows.failed = !taken;
     tell();
@@ -391,16 +417,21 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   return {
     of,
     word,
-    async check(machine) {
+    async older(machine, chats = []) {
+      const follows = followed.get(machine);
+      if (follows !== undefined && !stopped) await askOlder(machine, follows, chats);
+    },
+    async check(machine, chats = []) {
       const follows = followed.get(machine);
       if (follows === undefined || stopped) return false;
       const peers = follows.link.peerCapabilities();
-      if (peers?.includes(MACHINE_SAYS_CAPABILITY) === true) return ask(machine, follows);
+      if (peers?.includes(MACHINE_SAYS_CAPABILITY) === true) return ask(machine, follows, chats);
       if (peers !== null) {
         follows.link.probe('person'); // it says nothing of itself: whether it is there is all there is to ask
         return true;
       }
       follows.wanted = deps.now() + WANTED_MS;
+      follows.chats = chats;
       return new Promise<boolean>((resolve) => {
         const tried = (answered: boolean | Promise<boolean>) => {
           clearTimeout(timer);

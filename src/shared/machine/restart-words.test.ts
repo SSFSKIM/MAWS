@@ -49,6 +49,17 @@ describe('what the page says of a restart that was asked for', () => {
     });
   });
 
+  it('that nobody answered for: under way for five minutes, and not as one that waits; then that the machine can’t say yet, beside what it says of itself', () => {
+    expect(head(machine(RECORD, press('sent')))).toEqual({
+      words: 'The part of MAWS that runs chats on studio is being restarted',
+      more: ['No chat there can be started or answered until it runs again.', 'You asked to restart chats at 10:43 AM.'],
+    });
+    expect(head(machine(RECORD, press('sent', 15)))).toEqual({
+      words: head(machine(RECORD)).words,
+      more: ['No chat there can be started or answered until then.', 'studio can’t say yet whether the restart of chats you asked for at 10:30 AM happened.'],
+    });
+  });
+
   it('at it after a long wait: no more than when it was asked', () => {
     expect(head(machine({ is: 'restarting' }, press('taken', 45)))).toMatchObject({ words: 'The part of MAWS that runs chats on studio is restarting', more: [expect.any(String), 'You asked to restart chats at 10:00 AM.'] });
   });
@@ -59,7 +70,8 @@ describe('what the page says of a restart that was asked for', () => {
     ['undone', 2, STOPPED, 'The restart of chats you asked for at 10:43 AM didn’t happen.'],
     ['again', 2, STOPPED, 'Chats were restarted at 10:43 AM, as you asked, and that didn’t last.'],
     ['taken', 15, STOPPED, 'You asked to restart chats at 10:30 AM, and that hasn’t helped.'],
-    ['sent', 15, STOPPED, 'You asked to restart chats at 10:30 AM. studio hasn’t said yet whether it did.'],
+    ['sent', 15, RECORD, 'studio can’t say yet whether the restart of chats you asked for at 10:30 AM happened.'],
+    ['sent', 15, STOPPED, 'studio can’t say yet whether the restart of chats you asked for at 10:30 AM happened.'],
   ])('%s, beside what it says of itself now, and the press again', (stands, min, says, words) => {
     const entry = machine(says, press(stands, min));
     expect(head(entry).more.at(-1)).toBe(words);
@@ -80,8 +92,19 @@ describe('what the page says of a restart that was asked for', () => {
     expect(of('no-write')).toEqual([`${it}: MAWS can’t write on studio now, and its disk may be full. Chats that run there go on. Free some space on studio, then it can be asked for again.`, 'check', null]);
   });
 
-  it('nothing of a part that works, or of one it says nothing of, and nothing of what might be forgotten beforehand', () => {
-    for (const stands of PRESS_STANDS) expect(askedWords(machine({ is: 'ok' }, press(stands)), conditionOf(machine({ is: 'ok' }, press(stands)), NOW), NOW)).toEqual([]);
+  it('that nobody can tell of, also where the part is well or says nothing of itself', () => {
+    const words = 'studio can’t say whether the restart of chats you asked for at 10:43 AM happened.';
+    expect(head(machine({ is: 'ok' }, press('lost')))).toEqual({ words: 'You can work on studio', more: [words] });
+    expect(head(machine({ is: 'unknown' }, press('lost'))).more.at(-1)).toBe(words);
+    expect(head(machine({ is: 'ok' }, press('lost'), DOWN)).more.at(-1)).toBe(words);
+  });
+
+  it('with the reason of a fault that is gone no more', () => {
+    expect(head(machine(STOPPED, [{ ...press('undone')[0]!, why: 'no-room' }])).more.at(-1)).toBe('The restart of chats you asked for at 10:43 AM didn’t happen.');
+  });
+
+  it('nothing else of a part that works, or of one it says nothing of, and nothing of what might be forgotten beforehand', () => {
+    for (const stands of PRESS_STANDS.filter((stands) => stands !== 'lost')) expect(askedWords(machine({ is: 'ok' }, press(stands)), conditionOf(machine({ is: 'ok' }, press(stands)), NOW), NOW)).toEqual([]);
     expect(askedWords(machine(STOPPED), conditionOf(machine(STOPPED), NOW), NOW)).toEqual([]);
     expect(askedWords(machine(STOPPED, press('taken'), { said: undefined }), conditionOf(machine(STOPPED, press('taken'), { said: undefined }), NOW), NOW)).toEqual([]);
     expect(head(machine(RECORD, press('taken'))).more.join()).not.toMatch(/forg|anew/);
@@ -93,7 +116,7 @@ describe('what the page says of a restart that was asked for', () => {
     expect(of('taken')).toEqual({ words: 'The older terminals on studio are being ended. You asked for it at 10:43 AM.', offered: false });
     expect([of('taken', 15), of('sent', 15), of('lost'), of('undone')].map(({ words, offered }) => [words.split('until they end. ')[1], offered])).toEqual([
       ['You asked to end them at 10:30 AM, and some still run.', true],
-      ['You asked to end them at 10:30 AM. studio hasn’t said yet whether it did.', true],
+      ['studio can’t say yet whether it ended them, as you asked at 10:30 AM.', true],
       ['studio can’t say whether it ended them, as you asked at 10:43 AM.', true],
       ['They weren’t ended when you asked at 10:43 AM.', true],
     ]);
@@ -108,29 +131,35 @@ describe('the question', () => {
   const OTHERS = 'Terminals other people opened there may be among them.';
 
   it('names the act and the machine, and what of other people’s may end with it', () => {
-    expect(RESTART_PRESSES.map((press) => [questionOf(press, 'record', 'studio', asked()).title, questionOf(press, 'record', 'studio', asked()).act])).toEqual([
+    expect(RESTART_PRESSES.map((press) => [questionOf(press, 'studio', asked()).title, questionOf(press, 'studio', asked()).act])).toEqual([
       ['Restart chats on studio?', 'Restart chats'], ['Restart terminals on studio?', 'Restart terminals'], ['End the older terminals on studio?', 'End terminals'],
     ]);
-    for (const known of [true, false]) expect(RESTART_PRESSES.map((press) => questionOf(press, press === 'restart-chats' ? 'record' : 'other-build', 'studio', asked({ stops: press === 'restart-chats' ? [] : [TERMINAL], known: { stops: known, goesOn: known } })).stops.includes(OTHERS))).toEqual([false, true, true]);
+    for (const known of [true, false]) expect(RESTART_PRESSES.map((press) => questionOf(press, 'studio', asked({ stops: press === 'restart-chats' ? [] : [TERMINAL], known: { stops: known, goesOn: known } })).stops.includes(OTHERS))).toEqual([false, true, true]);
   });
 
-  it('of chats that wait for a quiet moment says so beforehand, and what may end though no chat does', () => {
-    expect(questionOf('restart-chats', 'record', 'studio', asked({ goesOn: [CHAT] }))).toMatchObject({
+  it('of chats says that it waits for a quiet moment where the machine says so now, and what may end though no chat does', () => {
+    expect(questionOf('restart-chats', 'studio', asked({ quiet: true, goesOn: [CHAT] }))).toMatchObject({
       lead: 'It happens at the next moment when none of MAWS’s tools is at work there. Until then chats go on as they are.',
       stops: ['No chat.', 'A side question that waits for its answer and a connector’s sign-in that is under way may end.'], goesOn: [],
     });
-    expect(questionOf('restart-chats', 'stopped', 'studio', asked())).toMatchObject({ lead: null, stops: ['Nothing.'] });
+    expect(questionOf('restart-chats', 'studio', asked())).toMatchObject({ lead: null, stops: ['Nothing.'] });
+  });
+
+  it('of terminals says that another version runs them where the machine says now that some end or can’t say which', () => {
+    const lead = 'Another version of MAWS still runs the terminals there. It is asked to end, and this one takes over.';
+    expect([asked({ stops: [TERMINAL] }), asked({ known: { stops: false, goesOn: true } }), asked()].map((each) => questionOf('restart-terminals', 'studio', each).lead)).toEqual([lead, lead, null]);
+    expect(questionOf('end-older-terminals', 'studio', asked({ stops: [TERMINAL] })).lead).toBeNull();
   });
 
   it('says what isn’t known as that, and never as nothing', () => {
     const none = { known: { stops: false, goesOn: false } };
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.', OTHERS], goesOn: ['Chats, and terminals opened since.'] });
-    expect(questionOf('restart-terminals', 'other-build', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.', OTHERS] });
-    expect(questionOf('restart-chats', 'record', 'studio', asked(none)).stops[0]).toBe('What stops isn’t known.');
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked({ ...none, stops: [TERMINAL], goesOn: [CHAT] }))).toMatchObject({
+    expect(questionOf('end-older-terminals', 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.', OTHERS], goesOn: ['Chats, and terminals opened since.'] });
+    expect(questionOf('restart-terminals', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.', OTHERS] });
+    expect(questionOf('restart-chats', 'studio', asked(none)).stops[0]).toBe('What stops isn’t known.');
+    expect(questionOf('end-older-terminals', 'studio', asked({ ...none, stops: [TERMINAL], goesOn: [CHAT] }))).toMatchObject({
       stops: ['What runs in them ends with them.', 'Others may end too. Which ones isn’t known.', OTHERS], goesOn: ['There may be more that isn’t known here.'],
     });
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked({ stops: [TERMINAL] }))).toMatchObject({ stops: ['What runs in them ends with them.', OTHERS], goesOn: ['Nothing else of yours runs there.'] });
+    expect(questionOf('end-older-terminals', 'studio', asked({ stops: [TERMINAL] }))).toMatchObject({ stops: ['What runs in them ends with them.', OTHERS], goesOn: ['Nothing else of yours runs there.'] });
   });
 });
 

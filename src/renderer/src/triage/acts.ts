@@ -5,12 +5,14 @@
 // that was open does not.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput } from '@shared/ipc/schema';
+import { machineOf } from '@shared/machine/address';
 import { COVERS_NOTHING, type Triage } from '@shared/triage/state';
 import { membersOf } from '../fleet-page/roster';
 import { ipc } from '../ipc/client';
 import { registerWindowUndo } from '../keymap/edit-claimants';
 import { openDialog } from '../sessions/dialogs';
 import { archiveSession, onAnotherMachine } from '../sessions/record-ops';
+import { unreportedNow, unreportedWords } from '../sidebar/unreported';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { titleOf, TOLD } from './copy';
@@ -135,7 +137,10 @@ export function moveToWorking(id: AppSessionId): Promise<boolean> {
 export function takeBackToAttention(id: AppSessionId): Promise<boolean> {
   const place = placesStore.getState().of.get(id)?.placed.place;
   if (place === 'snoozed' || place === 'completed') return wake(id);
-  if (place !== 'attention') say(TOLD.nothingNew);
+  if (place !== 'attention') {
+    const silent = unreportedNow(machineOf(id));
+    say(silent.length > 0 ? unreportedWords(silent) : TOLD.nothingNew);
+  }
   return Promise.resolve(false);
 }
 

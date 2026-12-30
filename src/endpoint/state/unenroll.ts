@@ -20,7 +20,7 @@ import { removeFile, syncDirectory, writeAtomic } from './files';
 export const STALE_DIRECTORY = (now: number) => `stale-${new Date(now).toISOString().replace(/:/g, '-')}`;
 
 /** Holding private key material, destroyed: the provisioning's record first (it holds the machine key too). */
-const PRIVATE = ['provisioning.json', 'machine-key.json', 'delegation.json'] as const;
+const PRIVATE = ['provisioning.json', 'attempt.json', 'machine-key.json', 'delegation.json'] as const;
 /** The records RL10 keeps by project and position, and the marker naming the authority they were made under. */
 const RECORDS = ['signatures', 'inbound', 'records-authority.json'] as const;
 /** The hosted store's files (H2) and Fleet View's reader's (FV2), each made under one enrollment: moved aside at an unenrolment and under another authority. The last two are keys no build writes any more (a private session's records were counted under them); one an earlier build left goes with the rest. */

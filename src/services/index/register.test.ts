@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import type { CommandName } from '@shared/ipc/schema';
@@ -12,6 +12,7 @@ import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from './index';
+import { SearchTextReader } from '../../engine-host/fs/search-text';
 import { registerIndexHandlers } from './register';
 
 // The handlers answer through the services bus (P5 O3-C M1), routed as main's router routes them.
@@ -31,6 +32,50 @@ describe('main answers the record side of session.* from the index', () => {
   });
 
   const invoke = (name: CommandName, input?: unknown, context?: HandlerContext) => bus.invoke(name, input, context) as Promise<{ ok: boolean; value?: unknown; error?: { code: string; message: string } }>;
+
+  it('never replaces a pre-upgrade match in a synthetic marker with a later real reply', async () => {
+    const transcriptPath = join(dir.path, 'earlier.jsonl');
+    const lines = ['No response requested.', 'A response from the person'];
+    writeFileSync(transcriptPath, lines.map((content, i) => JSON.stringify({
+      type: i ? 'user' : 'assistant', uuid: i ? 'real' : 'marker', message: { model: i ? undefined : '<synthetic>', content },
+    })).join('\n'));
+    const { size, mtimeMs } = statSync(transcriptPath);
+    const s = summary({ transcriptPath, size, mtimeMs });
+    const { appId } = index.sessions.upsertFromSummary(s).record;
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, lines.join('\n'));
+    for (const query of ['response', 'person']) {
+      const first = await invoke('session.search', { query, places: true });
+      const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
+      const found = await invoke('session.search', { query, places: true, locate });
+      expect(found).toMatchObject({ value: { hits: query === 'response' ? [] : [{ place: { message: 'real' } }] } });
+    }
+  });
+
+  it('locates a pre-upgrade hit only on demand, only in that transcript and only while still allowed', async () => {
+    const transcriptPath = join(dir.path, 'earlier.jsonl');
+    const words = 'an earlier needle';
+    writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'earlier', message: { content: words } }));
+    const { size, mtimeMs } = statSync(transcriptPath);
+    const s = summary({ transcriptPath, size, mtimeMs });
+    const { appId } = index.sessions.upsertFromSummary(s).record;
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, words);
+    const ask = { query: 'needle', places: true };
+    const first = await invoke('session.search', ask);
+    expect(first).toMatchObject({ value: { hits: [{ snippet: words, locate: expect.any(String) }] } });
+    const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
+    expect(await invoke('session.search', { ...ask, locate, within: [] })).toMatchObject({ value: { hits: [] } });
+    expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [{ place: { conversation: s.sessionId, message: 'earlier', words: 'needle' } }] } });
+    const read = SearchTextReader.prototype.read;
+    const watch = vi.spyOn(SearchTextReader.prototype, 'read').mockImplementationOnce(async function (this: SearchTextReader, ...args) {
+      const result = await read.apply(this, args);
+      writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'a replacement', message: { content: words } }));
+      return result;
+    });
+    try {
+      expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [] } });
+    } finally { watch.mockRestore(); }
+    expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [] } });
+  });
 
   it('session.list and session.get answer records with the index revision; get answers null for an id with no row', async () => {
     const { record } = index.sessions.upsertFromSummary(summary());

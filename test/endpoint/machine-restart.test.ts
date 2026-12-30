@@ -182,7 +182,7 @@ describe('what stops and what goes on', () => {
     renew.held = [shell('p3', { appSessionId: 'app-private' }), shell('p2', { appSessionId: 'app-listed' }), shell('p1', { appSessionId: 'app-seen' }), shell('p4', { appSessionId: 'app-nowhere' }), shell('p5', { chat: 'mine' }), shell('p6', { chat: 'theirs' })];
     const b = await openRemote(f, org.b1, org.B);
     const answer = await stops(b, 'chats', ['mine']);
-    expect(answer).toEqual({
+    expect(answer, 'and nothing of a quiet moment: it is started at once').toEqual({
       can: 'yes',
       start: expect.any(String),
       stops: [],
@@ -638,33 +638,18 @@ describe('chats’ part that can’t write', () => {
     renew.chatsStand = WELL;
     const { start } = await stops(a, 'chats');
     renew.chatsStand = { is: 'rests' };
-    expect((await stops(a, 'chats')).start).toBe(start);
+    expect((await stops(a, 'chats')), 'nobody learns that it rests').toMatchObject({ start, quiet: true });
     expect(await press(f, a, { part: 'chats', start: start! })).toEqual(TAKEN);
   });
 });
 
-it('machine.check says that an older service still runs terminals, to who may manage and is told of one', async () => {
+it('machine.check says nothing of terminals, which only machine.stops tells: one opened before a chat too, to who holds it', async () => {
   const { f, renew } = await machine();
-  await sessions(f, { 'app-seen': SEEN, 'app-private': PRIVATE });
-  const older = async (r: Remote) => ((await call(r, 'machine.check', null)).output as { terminals?: unknown }).terminals;
-  await grant(f, org.B, ['machine-admin', 'shell']);
-  const b = await openRemote(f, org.b1, org.B);
-  renew.held = [shell('p1', { appSessionId: 'app-seen' })];
-  expect(await older(b)).toBeUndefined();
   renew.terminalsStand = OLDER;
-  expect(await older(b)).toEqual({ older: true });
-  renew.held = [shell('p3', { appSessionId: 'app-private' })];
-  expect(await older(b)).toBeUndefined();
-  renew.held = [shell('p1', { appSessionId: 'app-seen' })];
-  f.endpoint.policy.set({ read_only: true });
-  expect(await older(b), 'what is refused as a question isn’t told beside another answer').toBeUndefined();
-  f.endpoint.policy.set({ read_only: false });
-  expect(await older(b)).toEqual({ older: true });
-  renew.listed = () => ((renew.listed = () => {}), void f.endpoint.policy.set({ read_only: true }));
-  expect(await older(b), 'closed while it was read').toBeUndefined();
-  f.endpoint.policy.set({ read_only: false });
-  for (const rights of [['machine-admin'], ['shell'], []] as const) {
-    await grant(f, org.B, [...rights]);
-    expect(await older(b)).toBeUndefined();
-  }
+  renew.held = [shell('p1', { chat: 'mine' })];
+  const a = await openRemote(f, org.a1, org.A);
+  expect(Object.keys((await call(a, 'machine.check', null)).output as object)).toEqual(['says']);
+  expect(renew.asked).not.toContain('list');
+  expect(await stops(a, 'terminals', ['mine'])).toMatchObject({ can: 'yes', stops: [{ kind: 'terminal', ptyId: 'p1', chat: 'mine' }] });
+  expect(await stops(a, 'terminals')).toMatchObject({ can: 'nothing', stops: [] });
 });

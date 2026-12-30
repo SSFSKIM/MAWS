@@ -6,7 +6,10 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId, RequestId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { digest, item, record, remoteRow, status, humanTurn } from '../../../../test/support/builders';
+import type { LaneARaised } from '@shared/ipc/schema/lane-a';
+import { askedOf } from '@shared/lane-a/asked';
+import { laneAEntryOf } from '@shared/lane-a/attention-entry';
+import { digest, item, record, remoteRow, status, humanTurn, T0 } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
 import { machineKey } from '@shared/machine/org-key';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -206,6 +209,7 @@ describe('a session row’s hover card', () => {
   // Another machine's session with no record here draws the listed card; its Enter or Space opens the session as a record's
   // row does, so its card closes the same way
   it('closes a listed row’s card on Enter and on Space, under what needs attention', async () => {
+    withMain();
     const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
     useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'idle', title: 'Studio build' }), appId: b1 }]]) });
     act(() => useAttention.getState().applyChanged({ appSessionId: b1, items: [item(b1, 'permission', '2026-09-01T00:00:00.000Z', { id: addressOf(OTHER_MACHINE, 'att-b1') as never })] }, OTHER_MACHINE));
@@ -220,6 +224,29 @@ describe('a session row’s hover card', () => {
       fireEvent.keyDown(button, { key });
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Studio build' }), `closed on ${JSON.stringify(key)}`).toBeNull());
     }
+  });
+
+  // RW10 G1: the request itself, not only that there is one, for a terminal session of another machine's that no window has open
+  it('shows what another machine’s unopened terminal session asks, and answers it there', async () => {
+    registerSlot('requestCard', RequestCard);
+    offs.push(resetSlots);
+    const s1 = addressOf(OTHER_MACHINE, 'eng-1' as AppSessionId);
+    const of = { session: 'eng-1', mac: 'm', request: 'rq-1', tool: 'Bash', input: { command: 'ls docs' }, appearance: 'raise-1' } as LaneARaised;
+    const { item: bare, request } = laneAEntryOf(s1, of, T0);
+    fake = fakeClient({ 'attention.request': { event: request, asked: await askedOf(of, 'L1') }, 'laneA.answer': { outcome: 'delivered' } } as never);
+    window.maws = fake.client as unknown as PreloadBridge;
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-10-28T10:00:00Z', generation: 0 }]);
+    useSessions.setState({ listed: new Map([[s1, { ...remoteRow(OTHER_MACHINE, 'eng-1', { lane: 'A', availability: 'foreign_held', title: 'Studio build' }), appId: s1 }]]) });
+    act(() => useAttention.getState().applyChanged({ appSessionId: s1, items: [{ ...bare, id: addressOf(OTHER_MACHINE, bare.id) as never }] }, OTHER_MACHINE));
+    act(() => useSidebarView.setState((s) => ({ state: { ...s.state, view: 'attention' } })));
+    render(<Sidebar />);
+    const user = userEvent.setup();
+    await hover(user, screen.getByRole('treeitem', { name: /^Studio build/ }));
+    const card = await screen.findByRole('dialog', { name: 'Studio build' });
+    expect(await within(card).findByText('ls docs')).toBeTruthy();
+    await user.click(within(card).getByRole('button', { name: 'Allow once' }));
+    await waitFor(() => expect(fake.invoked('laneA.answer')).toMatchObject([{ appSessionId: 'eng-1', request: 'rq-1', answer: { kind: 'permission', decision: 'allow' }, presented: { launch: 'L1' } }]));
+    expect(fake.invoked('laneA.watch'), 'nothing is opened for it').toEqual([]);
   });
 
   // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline".

@@ -35,6 +35,7 @@
 // `machine.browserControl`'s claim has a null target, as the other acts': a query by the same member reads it whatever their standing on the
 // session, which tells them only of their own act.
 import type { Action } from 'org-protocol';
+import { TerminalMedia, type MediaPart } from './media';
 import { OpLedger, type OpAnswer, type OpQueryAnswer } from '@shared/host/op-ledger';
 import { MACHINE_RESTART_ACT, type RestartArgs } from '@shared/machine/restart';
 import type { RemoteChannel } from './channels';
@@ -61,10 +62,11 @@ export type EndpointActionsContext = {
   log(line: string): void;
 };
 
-export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT]);
+export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT]);
 
 export class EndpointActions {
   #ledger: OpLedger | null = null;
+  readonly media = new TerminalMedia();
 
   constructor(private readonly ctx: EndpointActionsContext) {}
 
@@ -115,6 +117,7 @@ export class EndpointActions {
 
   async #effect(action: Action, who: { member: string; device: string }): Promise<EffectResult> {
     try {
+      if (action.action === 'endpoint.mediaPart') return { ok: true, value: this.media.prefix(who, action.args as MediaPart) };
       if (action.action === 'endpoint.grant') return await this.ctx.grant(action.args.grant);
       if (action.action === 'forward.open') return await this.ctx.openForward(who, action.args.port as number);
       if (action.action === 'machine.browserControl') return this.#browserControl(action.args.appSessionId as string, action.args.epoch as string);

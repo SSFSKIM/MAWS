@@ -294,6 +294,8 @@ export interface AddedColumn {
 }
 
 export const ADDED_COLUMNS: readonly AddedColumn[] = [
+  // RW10 G5: public message ids at their starts in this chunk's text, including its overlap. Null for older writes.
+  { table: 'session_text_chunks', column: 'spans', definition: 'TEXT' },
   // a session a remote spawn launched keeps who asked and the signed action (`SessionRecord.launchedBy`, JSON), for O12's
   // observer (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O); null for every other session
   { table: 'sessions', column: 'launched_by', definition: 'TEXT' },

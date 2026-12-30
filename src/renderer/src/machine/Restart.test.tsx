@@ -86,6 +86,30 @@ describe('a part that has stopped', () => {
     expect(fake.invoked('machines.restart')).toEqual([]);
   });
 
+  it('that runs by now and would wait for a quiet moment is never restarted without the question', async () => {
+    page(studio({ chats: STOPPED }));
+    await press('Restart chats');
+    await reply('machines.stops', asked({ quiet: true, goesOn: [{ kind: 'session', session: 'b1' }] }));
+    expect(fake.invoked('machines.restart')).toEqual([]);
+    expect(dialog()!.textContent).toContain('It happens at the next moment when none of MAWS’s tools is at work there.');
+    expect(row('Stops')).toContain('A side question that waits for its answer and a connector’s sign-in that is under way may end.');
+  });
+
+  it('and is something else by the one press is asked about anew, by what the machine says now', async () => {
+    page(studio({ chats: STOPPED }));
+    await press('Restart chats');
+    await reply('machines.stops', asked());
+    await reply('machines.restart', { is: 'refused', why: 'changed' });
+    await reply('machines.stops', asked({ question: 'q2', quiet: true }));
+    expect(fake.invoked('machines.restart')).toHaveLength(1);
+    expect(dialog()!.textContent).toMatch(/has changed since you were asked.*It happens at the next moment/);
+    await press('Restart chats');
+    await reply('machines.restart', { is: 'refused', why: 'changed' });
+    await reply('machines.stops', asked({ question: 'q3' }));
+    expect(dialog()!.textContent).not.toContain('It happens at the next moment');
+    expect(row('Stops')).toBe('StopsNothing.');
+  });
+
   it('says why nothing was done beside the press; where the machine can’t write, what to do there and no line that would restart it', async () => {
     page(studio({ chats: STOPPED }));
     await press('Restart chats');
@@ -134,7 +158,7 @@ describe('the question', () => {
   it('of chats that can’t write says when it happens; Cancel sends nothing', async () => {
     page(studio({ chats: RECORD }));
     await press('Restart chats…');
-    await reply('machines.stops', asked({ goesOn: [{ kind: 'session', session: 'b1' }] }));
+    await reply('machines.stops', asked({ quiet: true, goesOn: [{ kind: 'session', session: 'b1' }] }));
     expect(dialog()!.textContent).toContain('It happens at the next moment when none of MAWS’s tools is at work there.');
     expect([row('Stops'), row('Goes on')]).toEqual([expect.stringContaining('No chat.'), expect.stringContaining('Redraw the coast')]);
     expect(dialog()!.textContent).not.toContain('ther people');
@@ -203,6 +227,11 @@ describe('what isn’t offered', () => {
     unmount();
     page(studio({ chats: STOPPED }, {}, { may: { chat: true, terminal: true, folder: true, manage: false } }));
     expect(read()).toEqual(['Check again', 'mawsd restart']);
+  });
+
+  it('older terminals are looked for with the page’s look, also those of a chat that isn’t started', () => {
+    page(studio());
+    expect(fake.invoked('machines.check')).toEqual([{ machine: OTHER_MACHINE, chats: ['chat-7'] }]);
   });
 
   it('older terminals are a quiet part of the page alone: not in its head, not coloured, and gone once the machine finds none', () => {

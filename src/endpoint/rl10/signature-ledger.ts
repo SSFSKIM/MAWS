@@ -10,6 +10,10 @@
 // `words?`'s comparison and the echo check all use the upload form, so one body has one hash wherever it is met.
 //
 // One line per signed position: `{writer, seq, hash, sig, attest?, mac?, audience?, policyRev?, redacted?}`, appended and fsynced before the event leaves.
+// One position may be signed a second time (`again`; RW11 H3): the key it was signed with left at a `notAfter` before the
+// event's `created`, so nobody takes that signature, and the hub never held it (it took nothing under that key's credential
+// once the state retired it). Then the line marked `again` is the position's. A machine that worked on for days away from its
+// hub while its key was replaced signed such events, each when it was written.
 // A torn last line is left out on reading, which only means the position is signed again (it never left).
 import { createHash } from 'node:crypto';
 import { canonicalize, isSig, type Sig } from 'org-protocol';
@@ -68,7 +72,7 @@ export type Signature = {
   policyRev?: number;
   redacted?: { paths: string[]; hash: string };
 };
-type Line = Signature & { writer: string; seq: number };
+type Line = Signature & { writer: string; seq: number; again?: true };
 
 /** A project id as a file name: what sminos and the hub use (a UUID, a machine project's), nothing that leaves the directory. */
 export const isProjectFileName = (project: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(project);
@@ -106,9 +110,9 @@ export class SignatureLedger {
     this.#projects.clear();
   }
 
-  /** Keeps what was signed at a position, on disk before it returns. */
-  put(project: string, writer: string, seq: number, signature: Signature): void {
-    const line: Line = { writer, seq, ...signature };
+  /** Keeps what was signed at a position, on disk before it returns; `again`, in the place of what was kept there (see the header). */
+  put(project: string, writer: string, seq: number, signature: Signature, again = false): void {
+    const line: Line = { writer, seq, ...signature, ...(again ? { again: true } : {}) };
     appendLines(this.#dir(), `${project}.jsonl`, [JSON.stringify(line)]);
     this.#load(project).set(key(writer, seq), signature);
   }
@@ -121,8 +125,8 @@ export class SignatureLedger {
     for (const raw of readLines(this.#dir(), `${project}.jsonl`)) {
       const line = raw as Partial<Line> | null;
       if (typeof line?.writer !== 'string' || !Number.isSafeInteger(line.seq) || typeof line.hash !== 'string' || !isSig(line.sig)) continue;
-      // The first signature at a position is the one that went up; a later line there (none is written) is ignored.
-      if (!held.has(key(line.writer, line.seq as number))) {
+      // The first signature at a position is the one that went up; a later line there is taken only where it says `again`.
+      if (line.again === true || !held.has(key(line.writer, line.seq as number))) {
         held.set(key(line.writer, line.seq as number), {
           hash: line.hash,
           sig: line.sig,

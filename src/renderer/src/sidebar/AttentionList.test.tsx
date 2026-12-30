@@ -13,6 +13,7 @@ import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
+import { useMachines } from '../stores/machines';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
@@ -135,6 +136,8 @@ describe('the four lists', () => {
 
   it('says that nothing needs the person', () => {
     fillStores(scenarioFile('empty'));
+    useMachines.getState().applyRoster([]); // no other machine: unreported.test.tsx has those
+    onTestFinished(() => useMachines.setState(useMachines.getInitialState(), true));
     view();
     expect(screen.getByText('Nothing needs you right now.')).toBeTruthy();
   });

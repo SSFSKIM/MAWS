@@ -403,7 +403,7 @@ describe('A19: what the machine already is', () => {
       const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
       await setUp(h);
       await ready(h);
-      expect(h.status(), reason).toMatchObject({ step: 'failed', failure: { reason, step: 'checking', values, left: null } });
+      expect(h.status(), reason).toMatchObject({ step: 'failed', failure: { reason, step: 'checking', values, left: null, canEnd: [] } });
       expect(h.hub.mints).toEqual([]);
       expect(h.session!.ran.some((r) => r.command.includes('--replace'))).toBe(false);
     }
@@ -1006,3 +1006,124 @@ describe('A22: the name prefilled', () => {
   });
 });
 
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, "The app"): beside a hub that keeps attempts.
+describe('an enrollment that can be ended (RW11 H3)', () => {
+  const keeping = async (options: Parameters<typeof world>[0] = {}) => {
+    const h = await world(options);
+    h.hub.keeps = true;
+    return h;
+  };
+  const leftBehind = async (h: Harness) => {
+    const key = await generateSigningKey();
+    Object.assign(h.machine, { enrollment: 'hub-confirmed', name: 'build-box', org: ORG, key });
+    const id = 'e'.repeat(32);
+    h.hub.kept.set(id, { id, name: 'build-box', replaces: false, by: h.members.BEA, created: '2026-11-01T00:00:00.000Z', ends: null, state: 'posted', key: { ref: h.machine.ref, pub: key.pub } });
+    return id;
+  };
+  const RUNS = { machine: { wrapper: true, running: true, installed: { state: 'identified' as const, identity: APP } } };
+
+  it('stopped after the code: nothing is left once the hub ended it; where it could not be told, that is said', async () => {
+    for (const [deaf, left] of [[0, 'ended'], [1, 'unended']] as const) {
+      const h = await keeping();
+      h.hub.deaf = deaf;
+      let release!: () => void;
+      h.machine.enroll = () => new Promise((resolve) => (release = () => resolve({ code: 4, stdout: '' })));
+      const run = await ready(h);
+      await pressed(h, run);
+      await h.until(() => enrollRan(h).length === 1, 'the code written');
+      await h.run.cancel({ run });
+      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'stopped', left } });
+      expect([...h.hub.kept.values()].map((a) => a.state)).toEqual([deaf === 0 ? 'ended' : 'open']);
+      release();
+    }
+  });
+
+  it('a signature asked for with no answer proving it unused: the hub’s end settles it', async () => {
+    const h = await keeping();
+    h.hub.postAnswer = { answer: { ok: false, kind: 'status', status: 503, error: 'hub-updating' }, keep: false };
+    h.port.classify = async () => ({ kind: 'none' });
+    h.signer.pending = () => null;
+    h.enrollment.endRun = async () => 'ended';
+    const run = await ready(h);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ failure: { reason: 'sign-refused', left: 'ended' } });
+  });
+
+  it.each([['an older mawsd, which replaces it at once', false], ['this one, which keeps it beside the new key', true]])('a machine an earlier enrollment left, with %s: the card offers to end it, and ended by that press it is enrolled as new', async (_, beside) => {
+    const h = await keeping(RUNS);
+    h.machine.beside = beside;
+    const id = await leftBehind(h);
+    await ready(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'left-enrolled', canEnd: [id] } });
+    expect(h.hub.kept.get(id)!.state).toBe('posted');
+    const again = await h.run.start({ ...ADD(), end: [id] }, WINDOW);
+    if (!again.ok) throw new Error(again.reason);
+    await h.until(() => step(h) === 'ready', 'the name step');
+    expect(h.hub.kept.get(id)!.state).toBe('ended');
+    await pressed(h, again.run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box' } });
+    expect(enrollRan(h)[0]!.command).toContain("'--replace'");
+  });
+
+  it('a press ends what its card named and nothing that came since: another one is asked about again', async () => {
+    const h = await keeping(RUNS);
+    const id = await leftBehind(h);
+    await ready(h);
+    const other = 'd'.repeat(32);
+    h.hub.kept.set(other, { ...structuredClone(h.hub.kept.get(id)!), id: other });
+    Object.assign(h.hub.kept.get(id)!, { state: 'ended' });
+    expect(await h.run.start({ ...ADD(), end: [id] }, WINDOW)).toMatchObject({ ok: true });
+    await h.until(() => step(h) === 'failed', 'the card');
+    expect(h.status()).toMatchObject({ failure: { reason: 'left-enrolled', canEnd: [other] } });
+    expect(h.hub.kept.get(other)!.state).toBe('posted');
+  });
+
+  it('a computer being enrolled under another name: asked about before a code is made, and ended by that press alone', async () => {
+    const h = await keeping(RUNS);
+    const id = 'd'.repeat(32);
+    h.hub.kept.set(id, { id, name: 'studio', replaces: false, by: h.members.BEA, created: '2026-11-01T00:00:00.000Z', ends: null, state: 'redeemed', ref: h.machine.ref });
+    const run = await ready(h);
+    await h.run.install({ run, name: 'build-box' });
+    await h.until(() => step(h) === 'failed', 'the card');
+    expect(h.status()).toMatchObject({ failure: { reason: 'start-refused', values: { reason: 'held', as: 'studio', by: 'bea@example.com' }, canEnd: [id] } });
+    expect(h.hub.mints).toEqual([]);
+    const again = await h.run.start({ ...ADD(), end: [id] }, WINDOW);
+    if (!again.ok) throw new Error(again.reason);
+    await h.until(() => step(h) === 'ready', 'the name step');
+    await pressed(h, again.run);
+    await settled(h);
+    expect(h.hub.kept.get(id)!.state).toBe('ended');
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box' } });
+  });
+
+  it('an older hub ends none: the card offers nothing', async () => {
+    const h = await world(RUNS);
+    await leftBehind(h);
+    await ready(h);
+    expect(h.status()).toMatchObject({ failure: { reason: 'left-enrolled', canEnd: [] } });
+  });
+
+  it('a name another computer had is refused at the name step with a free one; the computer it belonged to keeps it', async () => {
+    const h = await keeping();
+    const had = newRef();
+    await listed(h, 'studio', had);
+    const { pub } = h.held.head().state.machines.find((m) => m.ref === had)!;
+    const id = await keyId(pub);
+    await h.moveHead((s) => {
+      s.machines = s.machines.filter((m) => m.ref !== had);
+      s.retired.push({ keyId: id, pub, notAfter: s.issued, holder: { machine: had } });
+    });
+    const run = await ready(h);
+    expect(await h.run.checkName({ run, name: 'studio' })).toMatchObject({ ok: false, reason: 'name-bound', suggest: 'studio-2' });
+    expect(await h.run.checkName({ run, name: 'studio-2' })).toEqual({ ok: true });
+    await h.run.cancel({ run });
+    Object.assign(h.machine, { wrapper: true, running: true, ref: had, installed: { state: 'identified', identity: APP } });
+    const back = await ready(h);
+    expect(h.status().ready).toMatchObject({ name: 'studio', nameLocked: true });
+    await pressed(h, back, 'studio');
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'studio' } });
+  });
+});

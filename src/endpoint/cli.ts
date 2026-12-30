@@ -188,9 +188,10 @@ async function keys(endpoint: Endpoint, args: readonly string[]): Promise<Out> {
     {
       ref: services.machine.ref,
       enrollment,
-      pending: enrollment === null ? (state.provisioning?.redeemed ?? null) : null,
+      pending: enrollment === null ? (state.provisioning?.redeemed ?? (state.attempt === null ? null : { machine: state.attempt.name, org: state.attempt.org })) : null,
+      ...(enrollment === null || state.attempt === null ? {} : { attempt: { name: state.attempt.name, org: state.attempt.org, keyId: state.attempt.machineKey.keyId, since: state.attempt.at } }),
       delegation: state.delegation,
-      key: key === null || enrollment === null ? null : { keyId: await keyId(key.pub), heldKeys: state.ledger?.heldKeys.length ?? 0 },
+      key: enrollment === null && state.attempt !== null ? { keyId: state.attempt.machineKey.keyId, heldKeys: 0 } : key === null || enrollment === null ? null : { keyId: await keyId(key.pub), heldKeys: state.ledger?.heldKeys.length ?? 0 },
       refusing: state.refusing,
     },
     values.json === true,
@@ -212,8 +213,10 @@ function status(endpoint: Endpoint, args: readonly string[]): Out {
  */
 async function sync(endpoint: Endpoint, args: readonly string[]): Promise<Out> {
   const { values } = parse(args, { json: { type: 'boolean' } });
-  if (!endpoint.parts!.state.enrolled) return { code: EXIT.failed, out: 'not enrolled: there is no org state to read' };
+  const { state } = endpoint.parts!;
+  if (!state.enrolled && state.attempt === null) return { code: EXIT.failed, out: 'not enrolled: there is no org state to read' };
   await endpoint.syncAfter();
+  await endpoint.enrollContext().attempt.look(); // RW11 H3: a look in flight asked the hub a moment ago; its word is the hub's
   await promoteIfListed(endpoint.enrollContext());
   // judged on the state after the read: an unenrollment or retirement while it was held leaves none
   const now = endpoint.status();
