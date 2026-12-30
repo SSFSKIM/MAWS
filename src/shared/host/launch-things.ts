@@ -8,12 +8,15 @@ import { blockedCallOf, blockedKey } from '../engine/blocked-call';
 import { parseCronResult } from '../engine/cron-result';
 import { handbackOf } from '../engine/handback';
 import { isInterruptionMarker, isLocalCommand } from '../engine/prompt-kind';
-import type { EventKind, SessionEvent } from '../graph/events';
+import { takenBackBy, type EventKind, type SessionEvent } from '../graph/events';
 import type { EventId } from '../graph/ids';
 import type { LaunchTally, OpeningShort } from '../ipc/schema/session';
 import { relayedMessageOf } from '../owner/relayed';
 import { readMarked } from '../owner/marked';
-import { isMessageTool } from '../owner/message-call';
+import { finishedTextOf, messageOfCall } from '../owner/to-human-items';
+import { plainWords } from '../owner/plain-line';
+import { markFreeText } from '../owner/preview';
+import { artifactRef, noteArtifactTitles } from '../maws/artifact-titles';
 import { parseSheetResult } from '../sheet/call';
 import { ASYNC_RESULT, SHEET_TOOL } from '../sheet/form';
 
@@ -101,40 +104,52 @@ export interface Indexed {
   initial?: Indexed;
   named?: (string | Indexed)[];
   taken?: Indexed;
+  exit?: Indexed;
   start?: boolean;
+  changes?: Fact | Fact[];
 }
 interface Turn {
   edges: Indexed[];
   human: boolean;
   hidden?: Indexed;
+  changed?: Indexed[];
+  pending?: Set<string>;
+  priorEnds?: Set<string>;
+  model?: Indexed;
+  edit?: Indexed;
+  outcomes?: Indexed[];
 }
-const limits = { turns: Infinity, waits: 100, work: 500, now: 64, jobs: 100, blocked: 100, teammates: 100, last: 3, names: 200 };
+const limits = { turns: Infinity, waits: 100, work: 500, now: 64, jobs: 100, blocked: 100, teammates: 100, last: Infinity, names: 200 };
 type Sort = keyof typeof limits;
 type Status = keyof LaunchTally['agents'];
 const counts = () => ({ running: 0, completed: 0, failed: 0, stopped: 0, exited: 0, unknown: 0 });
 const visible = (p: Indexed) => !p.taken && !p.turn?.hidden;
-type Change = { at: Indexed; key: string; sort: Sort; remove: boolean };
+interface Fact {
+  sort: Sort;
+  key: string;
+  history: (Indexed | { removed: Indexed })[];
+  subject?: string;
+}
 
 export class LaunchThings {
   private readonly places = new Map<string, Indexed | Indexed[]>();
   private readonly blocks = new Map<string, Indexed>();
   private readonly open = new Map<Sort, Map<string, Indexed>>();
-  private readonly history: Change[] = [];
+  private readonly facts = new Map<string, Fact>();
   private readonly plugins = new Map<string, Map<string, Indexed>>();
   private readonly turns: Turn[] = [];
   private readonly prompts = new Map<string, Indexed>();
-  private readonly messages: Indexed[] = [];
+  private first = 0;
   private readonly statuses = new Map<string, { group: 'agents' | 'tasks'; status: Status; at: Indexed }>();
   private readonly totals = { agents: counts(), tasks: counts(), reviews: { evaluated: 0, flagged: 0 } };
   private readonly verdicts = new Map<string, string>();
-  private readonly ended = new Set<string>();
-  private readonly calls = new Map<string, { place: Indexed; tool: string; subject?: string; deletion?: string }>();
+  private ended = new Set<string>();
+  private readonly calls = new Map<string, { place: Indexed; tool: string; subject?: string; deletion?: string; message?: boolean }>();
   private readonly blocked = new Map<string, Set<string>>();
   private readonly grants = new Map<string, string[]>();
   private current?: Turn;
   private stopped?: Turn;
   private promptCount = 0;
-  private firstMessage?: Indexed;
 
   private group(sort: Sort): Map<string, Indexed> {
     let found = this.open.get(sort);
@@ -142,11 +157,24 @@ export class LaunchThings {
     return found;
   }
 
-  // Only the facts a revision can uncover need a history. A take-back pays for
-  // restoring them once, never a later opening or page.
-  private change(at: Indexed, sort: Sort, key: string, remove = false): void {
-    this.history.push({ at, key, sort, remove });
-    if (visible(at)) this.set(at, sort, key, remove);
+  // A revision visits only the facts the taken message or turn changed.
+  // Each fact unwinds its own history; a removed entry is a change too
+  // (rewinding an approval uncovers the blocks it settled).
+  private change(at: Indexed, sort: Sort, key: string, remove = false, subject?: string): void {
+    if (!visible(at)) return;
+    const id = sort + ':' + key;
+    let fact = this.facts.get(id);
+    if (!fact) {
+      fact = { sort, key, history: [], subject };
+      this.facts.set(id, fact);
+    }
+    if (!at.changes) {
+      at.changes = fact;
+      if (at.turn) this.track(at.turn, at);
+    } else if (Array.isArray(at.changes)) at.changes.push(fact);
+    else at.changes = [at.changes, fact];
+    fact.history.push(remove ? { removed: at } : at);
+    this.restore(fact);
   }
 
   private set(at: Indexed, sort: Sort, key: string, remove = false): void {
@@ -155,20 +183,45 @@ export class LaunchThings {
     else things.set(key, at);
   }
 
-  private revise(): void {
-    for (const { key, sort } of this.history) this.group(sort).delete(key);
-    for (const { at, key, sort, remove } of this.history) if (visible(at)) this.set(at, sort, key, remove);
-    this.promptCount = 0;
-    for (const p of this.prompts.values()) if (visible(p)) ++this.promptCount;
-    for (const [id, { place }] of this.calls) this.set(place, 'work', 'c:' + id, !visible(place));
-    this.firstMessage = this.messages.find(visible);
-    const asked = this.turns.findLast((turn) => turn.human && !turn.hidden)?.edges[0]?.order ?? -1;
-    for (const [id, { at, status }] of this.statuses) {
-      if (status === 'running') continue;
-      this.set(at, 'work', 't:' + id, at.order < asked);
-      if (at.order >= asked) this.ended.add(id);
-      else this.ended.delete(id);
+  private restore({ sort, key, history, subject }: Fact): void {
+    let top = history.at(-1);
+    while (top && !visible('removed' in top ? top.removed : top)) {
+      history.pop();
+      top = history.at(-1);
     }
+    const present = top && !('removed' in top);
+    if (present) this.group(sort).set(key, top);
+    else this.group(sort).delete(key);
+    if (subject) {
+      if (present) {
+        const active = this.blocked.get(subject) ?? new Set<string>();
+        this.blocked.set(subject, active.add(key));
+      } else this.blocked.get(subject)?.delete(key);
+    }
+    if (sort === 'last' && key === 'message') {
+      while (this.first < history.length && !visible(history[this.first] as Indexed)) ++this.first;
+      this.first = Math.min(this.first, history.length);
+    }
+  }
+
+  private revise(at: Indexed): void {
+    for (const fact of Array.isArray(at.changes) ? at.changes : at.changes ? [at.changes] : []) {
+      if (fact.sort === 'last' && fact.key === 'prompt') --this.promptCount;
+      this.restore(fact);
+    }
+  }
+
+  private track(turn: Turn, at: Indexed): void {
+    const changed = turn.changed;
+    if (!changed) turn.changed = [at];
+    else if (changed.length < 8) turn.changed = [...changed, at];
+    else changed.push(at);
+  }
+
+  private attach(prompt: Indexed, turn: Turn): void {
+    if (prompt.turn === turn) return;
+    prompt.turn = turn;
+    if (prompt.changes) this.track(turn, prompt);
   }
 
   // Most identifiers name one place only (the message of a single block).
@@ -226,7 +279,8 @@ export class LaunchThings {
   }
 
   messageBefore(place: Indexed): boolean {
-    return this.firstMessage !== undefined && this.firstMessage.order < place.order;
+    const first = this.facts.get('last:message')?.history[this.first] as Indexed | undefined;
+    return first !== undefined && first.order < place.order;
   }
 
   add(e: SessionEvent, p: Indexed, initial?: Indexed): void {
@@ -250,6 +304,13 @@ export class LaunchThings {
           p.initial = this.blocks.get(key);
           this.blocks.delete(key);
         }
+      } else if (e.kind === 'tool.use' && key.startsWith('m:')) {
+        // The block and the normalized use already travel together by call
+        // id. A second pair of backlinks for their shared UUID buys nothing.
+        const prior = this.places.get(key);
+        const id = call(e.toolUseId)!;
+        if (prior && !Array.isArray(prior) && (prior.keys === id || Array.isArray(prior.keys) && prior.keys.includes(id))) this.places.set(key, p);
+        else this.link(p, key);
       } else this.link(p, key);
     }
     if (e.parentToolUseId !== null) (p.named ??= []).push('c:' + e.parentToolUseId);
@@ -264,21 +325,22 @@ export class LaunchThings {
       p.start = true;
     }
     if (e.parentToolUseId === null) p.turn = this.current;
-    if (e.parentToolUseId === null && e.agentId === null && (
-      (e.kind === 'tool.use' && isMessageTool(e.toolName)) || relayedMessageOf(e) ||
-      (e.kind === 'assistant.block.complete' && e.block.type === 'text' && typeof e.block.text === 'string' && e.block.text.includes('<') && readMarked(e.block.text).spans.length > 0)
-    )) {
-      this.change(p, 'last', 'message');
-      this.messages.push(p);
-      this.firstMessage ??= p;
+    if (e.parentToolUseId === null && e.agentId === null) {
+      if (e.kind === 'assistant.block.complete' && p.turn) p.turn.model = p;
+      const text = finishedTextOf(e)?.text;
+      if (text && plainWords(markFreeText(text)) !== null) this.change(p, 'last', 'text');
+      if (relayedMessageOf(e) || (text?.includes('<') && readMarked(text).spans.length > 0)) this.change(p, 'last', 'message');
     }
     switch (e.kind) {
       case 'session.started': case 'session.init': case 'session.state': case 'plugin.panes': case 'process.exited': case 'session.reconnect':
         this.set(p, 'now', e.kind);
         if (e.kind === 'process.exited') {
-          for (const [id, old] of this.statuses) if (old.status === 'running') this.status(p, id, 'exited');
+          for (const [id, old] of this.statuses) if (old.status === 'running') {
+            old.at.exit = p; // never show a child without the exit that ended it
+            this.status(old.at, id, 'exited');
+          }
           this.group('turns').clear();
-          this.group('waits').clear();
+          if (this.current) this.set(this.current.edges[0]!, 'turns', 'exited');
           for (const key of this.group('work').keys()) if (key.startsWith('c:')) this.group('work').delete(key);
           this.current = undefined;
         }
@@ -296,7 +358,8 @@ export class LaunchThings {
         const prompt = id ? this.prompts.get(id) : undefined;
         if (id) this.began(p, id);
         if (this.current && prompt && !prompt.turn) {
-          prompt.turn = p.turn = this.current;
+          this.attach(prompt, this.current);
+          p.turn = this.current;
           this.current.edges.push(p);
           break;
         }
@@ -307,12 +370,15 @@ export class LaunchThings {
         const turn: Turn = { edges: [p], human: e.origin === null || e.origin === 'human' || e.origin === 'peer' };
         this.turns.push(turn);
         this.current = p.turn = turn;
-        if (prompt) prompt.turn = turn;
+        if (prompt) this.attach(prompt, turn);
         this.set(p, 'turns', 'running');
         (prompt ?? p).start = true;
         if (turn.human) {
           for (const ended of this.ended) this.group('work').delete('t:' + ended);
-          this.ended.clear();
+          if (this.ended.size) {
+            turn.priorEnds = this.ended;
+            this.ended = new Set();
+          }
         }
         break;
       }
@@ -322,7 +388,7 @@ export class LaunchThings {
           ?? (e.userMessageUuids.length === 0 ? this.current ?? this.stopped : undefined);
         p.turn = turn;
         if (!turn) break;
-        turn.edges.push(p);
+        turn.edges = [...turn.edges, p];
         if (this.current === turn) {
           this.current = undefined;
           this.group('turns').delete('running');
@@ -332,13 +398,15 @@ export class LaunchThings {
           this.group('turns').delete('stopped');
         }
         if (turn.human) this.change(p, 'last', 'asked');
+        const text = this.group('last').get('text');
+        if (text?.turn === turn) this.change(text, 'last', 'answer');
         break;
       }
       case 'command.lifecycle':
         if (e.state === 'started') {
           this.began(p, e.commandUuid);
           const prompt = this.prompts.get(e.commandUuid);
-          if (prompt && this.current) prompt.turn = this.current;
+          if (prompt && this.current) this.attach(prompt, this.current);
         } else if (e.state !== 'queued') this.group('waits').delete('m:' + e.commandUuid);
         break;
       case 'user.message':
@@ -348,7 +416,11 @@ export class LaunchThings {
       case 'tool.use': {
         const { to, name, id } = object(e.input);
         const blocked = blockedCallOf(e.toolName, e.input);
-        this.calls.set(e.toolUseId, { place: p, tool: e.toolName, subject: blocked ? subjectOf(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
+        const ref = artifactRef(e.toolName, e.input);
+        const title = ref && this.group('names').get('artifact:' + ref);
+        if (title) (p.named ??= []).push(title);
+        if (p.turn) (p.turn.pending ??= new Set()).add(e.toolUseId);
+        this.calls.set(e.toolUseId, { place: p, tool: e.toolName, message: messageOfCall(e, null) !== null, subject: blocked ? subjectOf(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
         this.set(p, 'work', 'c:' + e.toolUseId);
         if (e.toolName === 'Agent' || e.toolName === 'Task') {
           if (typeof name === 'string') this.change(p, 'names', name);
@@ -364,6 +436,9 @@ export class LaunchThings {
         break;
       }
       case 'tool.result': this.result(e, p); break;
+      case 'error.raised':
+        if (p.turn) (p.turn.outcomes ??= []).push(p);
+        break;
       case 'tool.safeguard': this.review(e.toolUseId, e.verdict); break;
       case 'maws.ask.opened': this.change(p, 'waits', 'a:' + e.askId); break;
       case 'maws.ask.answered': case 'maws.ask.cancelled': this.change(p, 'waits', 'a:' + e.askId, true); break;
@@ -392,18 +467,35 @@ export class LaunchThings {
       case 'boundary.rewind': {
         const turn = this.of('m:' + e.targetMessageUuid).find((q) => q !== p && q.turn)?.turn;
         if (!turn || turn.hidden) break;
-        for (const t of this.turns.splice(this.turns.indexOf(turn))) t.hidden = p;
+        while (this.turns.length) {
+          const t = this.turns.pop()!;
+          t.hidden = p;
+          for (const q of t.changed ?? []) if (!q.taken) this.revise(q);
+          for (const id of t.pending?.keys() ?? []) this.group('work').delete('c:' + id);
+          for (const id of t.priorEnds ?? []) {
+            const status = this.statuses.get(id);
+            if (status && status.status !== 'running') {
+              this.ended.add(id);
+              this.set(status.at, 'work', 't:' + id);
+            }
+          }
+          if (t === turn) break;
+        }
         if (this.current?.hidden) {
           this.current = undefined;
           this.group('turns').delete('running');
         }
-        this.revise();
         break;
       }
       case 'boundary.retraction': case 'assistant.block.complete': {
-        const ids = e.kind === 'boundary.retraction' ? e.retractedMessageUuids : e.supersedes;
-        for (const id of ids) for (const q of this.of('m:' + id)) if (q !== p) q.taken = p;
-        if (ids.length) this.revise();
+        const ids = takenBackBy(e);
+        for (const id of ids) for (const q of this.of('m:' + id)) if (q !== p && visible(q)) {
+          q.taken = p;
+          this.revise(q);
+          for (const key of typeof q.keys === 'string' ? [q.keys] : q.keys ?? []) {
+            if (key.startsWith('c:') && this.group('work').get(key) === q) this.group('work').delete(key);
+          }
+        }
         break;
       }
     }
@@ -411,8 +503,17 @@ export class LaunchThings {
 
   private began(p: Indexed, uuid: string): void {
     this.group('waits').delete('m:' + uuid);
-    for (const key of this.grants.get(uuid) ?? []) {
-      for (const id of this.blocked.get(key) ?? []) this.change(this.prompts.get(uuid) ?? p, 'blocked', id, true);
+    const grants = this.grants.get(uuid);
+    if (!grants) return;
+    this.grants.delete(uuid); // a lifecycle start and a turn start can name the same prompt
+    for (const key of grants) {
+      const prompt = this.prompts.get(uuid) ?? p;
+      this.change(prompt, 'names', 'grant:' + key);
+      for (const id of this.blocked.get(key) ?? []) {
+        const use = this.group('blocked').get(id)!;
+        (use.named ??= []).push(prompt);
+        this.change(prompt, 'blocked', id, true);
+      }
     }
   }
 
@@ -449,12 +550,23 @@ export class LaunchThings {
     if (!called) return;
     this.calls.delete(e.toolUseId);
     const { place: use, tool: toolName, subject, deletion } = called;
+    if (use.turn?.pending?.delete(e.toolUseId) && use.turn.pending.size === 0) use.turn.pending = undefined;
     if (e.denial === 'automode-blocked' && !e.parentToolUseId && subject) {
-      const same = this.blocked.get(subject) ?? new Set<string>();
-      this.blocked.set(subject, same.add(e.toolUseId));
-      this.change(use, 'blocked', e.toolUseId);
+      const grant = this.group('names').get('grant:' + subject);
+      if (grant) (use.named ??= []).push(grant);
+      this.change(use, 'blocked', e.toolUseId, false, subject);
     }
+    // Only the reader knows whether a later success repaired a failure.
+    // Carry the evidence together, not a host-side imitation of that rule.
+    if (use.turn && (e.isError || use.turn.outcomes)) (use.turn.outcomes ??= []).push(use);
     if (e.isError || e.parentToolUseId !== null) return;
+    if (called.message) this.change(use, 'last', 'message');
+    if (use.turn && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) use.turn.edit = use;
+    if (toolName.startsWith('mcp__maws__artifact_')) {
+      const titles = new Map<string, string>();
+      noteArtifactTitles(toolName, e, titles);
+      for (const ref of titles.keys()) this.change(use, 'names', 'artifact:' + ref);
+    }
     if (toolName === 'ListAgents') this.change(use, 'teammates', 'listing');
     if (deletion !== undefined) this.change(use, 'jobs', deletion, true);
     if (toolName !== SHEET_TOOL && toolName !== 'CronCreate') return;
@@ -487,8 +599,8 @@ export class LaunchThings {
     const named = new Set<string | Indexed>();
     const omittedNames = new Set<string | Indexed>();
     let work = bytes + part.length * 10;
-    const take = (root: Indexed): boolean => {
-      const queue = [root];
+    const take = (root: Indexed, also: Indexed[] = []): boolean => {
+      const queue = [root, ...also];
       const next = new Set<Indexed>();
       const links = new Set<string>();
       let need = 0;
@@ -501,7 +613,10 @@ export class LaunchThings {
         if (p.turn) {
           for (const edge of p.turn.edges) if (edge.order < first) queue.push(edge);
           if (p.turn.hidden) queue.push(p.turn.hidden);
+          if (p.turn.model) queue.push(p.turn.model);
+          if (p.turn.edit) queue.push(p.turn.edit);
         }
+        if (p.exit) queue.push(p.exit);
         if (p.taken) queue.push(p.taken);
         if (p.initial) queue.push(p.initial);
         for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) {
@@ -548,7 +663,65 @@ export class LaunchThings {
         }
       }
     }
-    for (const p of part) if (!take(p)) short.work ??= Math.max(1, this.group('work').size);
+    const latest = includeOpen ? this.turns.at(-1) : undefined;
+    if (latest) {
+      const outcomes = latest.outcomes ?? [];
+      if (outcomes.length > limits.work || !take(latest.edges[0]!, outcomes)) {
+        if (outcomes.length) short.work = this.group('work').size + outcomes.length;
+        else short.last = this.group('last').size + 1;
+      }
+    }
+    // An older page can need many things no longer open. Count the actual
+    // crossing identities, once each, including those that did fit. A request
+    // and its tool id often point to the very same event.
+    const failed = new Set<Indexed>();
+    for (const p of part) if (!take(p)) failed.add(p);
+    if (failed.size) {
+      const extra = new Map<Sort, Set<string | Indexed>>();
+      const missing = new Set<Sort>();
+      const note = (sort: Sort, id: string | Indexed, absent: boolean) => {
+        if (absent) missing.add(sort);
+        if (includeOpen && (typeof id === 'string' ? this.group(sort).has(id)
+          : sort === 'turns' && id.turn && [this.current, this.stopped, this.group('turns').get('exited')?.turn].includes(id.turn))) return;
+        let entries = extra.get(sort);
+        if (!entries) extra.set(sort, (entries = new Set()));
+        entries.add(id);
+      };
+      for (const p of part) {
+        const lost = failed.has(p);
+        const seen = new Set<Indexed>();
+        for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) {
+          const at = this.of(key)[0];
+          if (!at || at.order >= first) continue;
+          if (key.startsWith('c:') && seen.has(at)) continue; // the request or task already named it
+          seen.add(at);
+          const absent = lost && !done.has(key);
+          if (/^[ras]:/.test(key)) note('waits', key, absent);
+          else if (key.startsWith('m:')) note('turns', at.turn?.edges[0] ?? at, absent);
+          else note('work', key, absent);
+        }
+        for (const key of p.named ?? []) {
+          const who = typeof key === 'string' ? this.of(key)[0] : key;
+          if (who && who.order < first) note('names', key, lost && !kept.has(who));
+        }
+        const turn = p.turn?.edges[0];
+        if (turn && turn.order < first) note('turns', turn, lost && !kept.has(turn));
+        if (p.initial && p.initial.order < first) note('turns', turn ?? p.initial, lost && !kept.has(p.initial));
+      }
+      for (const sort of missing) {
+        const base = includeOpen && sort !== 'names' ? this.group(sort).size : 0;
+        short[sort] = Math.max(short[sort] ?? 0, base + (extra.get(sort)?.size ?? 0));
+      }
+    }
+    // A live send can be the first mention of an older peer. Spend spare
+    // room on names only after those named in this answer have had theirs.
+    if (includeOpen) {
+      let n = 0;
+      for (const p of this.group('names').values()) {
+        if (++n > limits.names - named.size || work <= 0) break;
+        if (p.order < first) take(p);
+      }
+    }
     return { events: [...kept].filter((p) => p.order < first).sort((a, b) => a.order - b.order) as T[], short };
   }
 }

@@ -109,9 +109,9 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
     const known = artifacts.length > 0 && chance(0.6);
     if (!known) artifacts.push(`00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`);
     const artifactId = one(artifacts);
-    if (known) return result(use('mcp__maws__artifact_edit', { artifactId, baseRevision: 1, ops: [{ op: 'replace', text: said('new') }] }), JSON.stringify({ status: 'edited', artifactId, revision: 2 }));
+    if (known) return result(use('mcp__maws__artifact_edit', { artifact: artifactId, baseRevision: 1, ops: [{ op: 'replace', text: said('new') }] }), JSON.stringify({ status: 'edited', artifactId, revision: 2 }));
     const read = { status: 'read', artifactId, kind: 'document', files: { 'a.md': said('# A', 900) }, json: { blocks: Array.from({ length: below(400) }, (_, n) => ({ id: `b-${n}`, text: 'short', style: { size: n } })) }, title: said('Notes', chance(0.2) ? 600 : 20), revision: 1, versions: [] };
-    result(use('mcp__maws__artifact_read', { artifactId }), JSON.stringify(read, null, 2));
+    result(use('mcp__maws__artifact_read', { artifact: artifactId }), JSON.stringify(read, null, 2));
   };
   // A message to several sessions, whose result has a line for each: one may not have got it
   const tell = () => {
@@ -590,7 +590,7 @@ export function streamingTurn(): SessionEvent[] {
 }
 
 // Things that live across several turns, including references carried in text alone.
-export function acrossTurns(): SessionEvent[] {
+export function acrossTurns(scenario: 'across' | 'grant' | 'plain' | 'exit' | 'refused' | 'sent' | 'unsent' | 'artifact' | 'withdrawn' | 'failure' = 'across'): SessionEvent[] {
   const samples = new Map(everyKind().map((e) => [e.kind, e]));
   const out: SessionEvent[] = [];
   let seq = 0;
@@ -598,8 +598,8 @@ export function acrossTurns(): SessionEvent[] {
     if (!same) seq++;
     out.push(SessionEventSchema.parse({ ...samples.get(kind), ...over, seq, id: `app:launch:${seq}:${same ? 1 : 0}`, at: new Date(1_800_000_000_000 + out.length * 200).toISOString() }));
   };
-  const begin = (uuid: string) => {
-    event('user.message', { messageUuid: uuid, content: 'Prompt ' + uuid });
+  const begin = (uuid: string, extra = {}) => {
+    event('user.message', { messageUuid: uuid, content: 'Prompt ' + uuid, ...extra });
     event('command.lifecycle', { commandUuid: uuid });
     event('turn.started', { userMessageUuid: uuid }, true);
   };
@@ -613,6 +613,69 @@ export function acrossTurns(): SessionEvent[] {
   event('plugin.status');
   event('plugin.panes');
   begin('one');
+  if (scenario !== 'across') {
+    const tool = 'mcp__to-human__message';
+    const block = (id: string) => {
+      use(id, 'Bash', { command: 'echo hi' });
+      result(id, 'Blocked', { denial: 'automode-blocked', isError: true });
+    };
+    if (scenario === 'failure') {
+      use('fails', 'Bash', { command: 'npm test' });
+      result('fails', 'Exit code 1\nTypeError: x is undefined', { isError: true });
+      event('assistant.block.complete');
+      end('one');
+      event('notice.posted');
+      return out;
+    }
+    if (scenario === 'withdrawn') {
+      event('assistant.block.complete');
+      use('sent', tool, { text: 'Taken back' });
+      result('sent', 'ok');
+      event('boundary.retraction', { retractedMessageUuids: ['sent-use'] });
+      end('one');
+      begin('two');
+      event('notice.posted');
+      return out;
+    }
+    if (scenario === 'grant') {
+      block('original');
+      end('one');
+      begin('approve', { arrival: [{ class: 'consent', kind: 'command', subject: 'echo hi' }] });
+      end('approve');
+      begin('again');
+      block('repeat');
+      end('again');
+    } else {
+      if (scenario === 'artifact') {
+        use('read', 'mcp__maws__artifact_read', { artifact: 'notes' });
+        result('read', JSON.stringify({ artifactId: 'notes', title: 'Shopping list' }));
+      } else if (scenario === 'plain') event('assistant.block.complete');
+      else if (scenario === 'exit') {
+        use('child', 'Agent', { name: 'reader', description: 'Read', prompt: 'Read' });
+        event('subagent.started', { toolUseId: 'child' });
+        result('child', 'Started');
+        event('task.started');
+      } else {
+        if (scenario === 'sent') {
+          use('sent', tool, { text: 'I started' });
+          result('sent', 'ok');
+        }
+        use('bad', tool, { text: 'Not sent' });
+        if (scenario !== 'unsent') result('bad', 'Failed', { isError: true });
+        use('blank', tool, { text: '' });
+        result('blank', 'Failed', { isError: true });
+      }
+      end('one');
+    }
+    begin('two');
+    event('elicitation.requested');
+    event('plugin.log');
+    event('elicitation.resolved');
+    if (scenario === 'exit') event('process.exited');
+    if (scenario === 'artifact') use('edit', 'mcp__maws__artifact_edit', { artifact: 'notes', ops: [] });
+    event('notice.posted');
+    return out;
+  }
   use('create', 'CronCreate', { cron: '0 * * * *', prompt: 'Check' });
   result('create', 'Scheduled recurring job job-a (every hour). Session-only (not written to disk, dies when Claude exits).');
   use('blocked', 'Bash', { command: 'test -f sample' });
