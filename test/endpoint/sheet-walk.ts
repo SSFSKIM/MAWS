@@ -310,6 +310,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { of: 'chats' };
     case 'machine.restart':
       return { part: 'chats', start: 'walk-start' };
+    case 'session.applyFlagSettings':
+      return { appSessionId: appId, settings: { fastMode: true } };
     case 'session.update':
       return { appSessionId: appId, patch: { archived: false } };
   }

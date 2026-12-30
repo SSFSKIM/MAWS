@@ -5,6 +5,7 @@
 // handed and answers what the test scripted; and each call is counted, those that would load the spine apart, and each
 // can be made to fail. Every id, session and text here is invented. The Task Board's B9 (J11): linked copies are bytes by
 // id too, read through `linked`, counted apart from `file`, their kind text.
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { BoardFileRead, BoardLinkedRead } from '@shared/task-board/model';
 import type { TaskHanded, TaskSource, TaskWhole } from '@shared/task-store/source';
@@ -209,6 +210,20 @@ export class FakeTaskSource implements TaskSource {
   async doorSet(): Promise<number | null> {
     this.calls.doorSet += 1;
     return this.failing.has('doorSet') ? null : this.door;
+  }
+  readonly staged: Buffer[] = [];
+  readonly lookups: string[] = [];
+  keptAnswer: TaskHanded | null = null;
+  async stage(path: string, holds: () => boolean): Promise<{ ok: true; id: string } | { ok: false; why: string }> {
+    if (!holds()) return { ok: false as const, why: 'failed' as const };
+    const bytes = readFileSync(path);
+    this.staged.push(bytes);
+    return { ok: true as const, id: fileIdOf(bytes) };
+  }
+  async kept(text: string): Promise<TaskHanded> {
+    this.lookups.push(text);
+    const { key, act } = JSON.parse(text) as { key: string; act: string };
+    return this.keptAnswer ?? { ran: true, code: 0, printed: [{ v: 1, act, key, verdict: 'not-kept' }] };
   }
   async hand(text: string, stands: () => boolean): Promise<TaskHanded> {
     this.calls.hand += 1;

@@ -1,6 +1,7 @@
 // Lane B behind the controls port (P5 O9 M4): what the port decides itself: its gates, the grant rule, and a session on
 // another machine. Its plain pass-throughs are proven at their call sites (the composer, its queue, the widgets).
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -20,7 +21,8 @@ import { useHosts } from '../../stores/hosts';
 import { useSessions } from '../../stores/sessions';
 import { hostStatus, supervisorStatus } from '../../test-support/host-status';
 import { useSetup } from '../../sessions/store';
-import { laneBControls, PLAN_MODE_WORDS, TELL_WORDS } from './lane-b';
+import { leaveRl2, overRl2 } from '../../test-support/code-disk'; // RW10 G10
+import { laneBControls, PLAN_CLEARS_OWNERS, PLAN_MODE_WORDS, TELL_WORDS } from './lane-b';
 import { HOST_UPDATING } from '../../composer/queue/host-wire';
 import type { ControlKey } from './types';
 
@@ -106,8 +108,8 @@ describe('lane B’s capabilities are today’s gates', () => {
 
 // The direct tell (the charter's Decision Log, 2026-11-24): a session whose engine took the built-in mod tells an agent
 // itself through `session.tellAgent`; one without the mod (a rollout that serves mods off, a session from before its
-// first turn), one in plan mode (which refuses the host's call: uxwave-tell-builtin-plan) and one on another machine
-// offer no tell, and the drill-in keeps the relay through the parent.
+// first turn), one in plan mode (which refuses the host's call: uxwave-tell-builtin-plan) and one on a machine that
+// doesn't offer it (RW10 G10) offer no tell, and the drill-in keeps the relay through the parent.
 describe('lane B tells an agent through the built-in mod', () => {
   const withMod = (over: Parameters<typeof status>[1] = {}) => ({ ...status(APP, over), tell: true as const });
   const readyWith = (s: ReturnType<typeof withMod>) => useSessions.getState().applyStatus({ appSessionId: APP, status: s }, TEST_MACHINE);
@@ -129,7 +131,7 @@ describe('lane B tells an agent through the built-in mod', () => {
     const failed = fakeClient();
     const told = laneBControls(null, { appSessionId: APP, client: failed.client }).tell('a1', 'hi');
     await failed.fail('session.tellAgent', 'mcp_call unanswered after 8 s', 'timeout');
-    expect(await told).toEqual({ state: 'refused', code: 'timeout', message: 'mcp_call unanswered after 8 s' });
+    expect(await told, 'it may have gone').toEqual({ state: 'unknown', why: 'timeout' });
   });
 
   it('offers no tell without the mod, in plan mode, or with no ready process, and sends nothing then', async () => {
@@ -145,10 +147,25 @@ describe('lane B tells an agent through the built-in mod', () => {
     expect(fake.invoked('session.tellAgent')).toEqual([]);
   });
 
-  it('offers no tell for a session on another machine, before main\'s first word on it too', () => {
-    readyWith(withMod());
-    const remote = laneBControls(null, { appSessionId: APP, client: fakeClient().client, remote: { state: null } });
-    expect(remote.capability('tell')).toEqual({ available: false, reason: TELL_WORDS.elsewhere });
+  // RW10 G10: the same two conditions, and the machine's own: one too old for it relays, as before
+  it('tells an agent on another machine where that machine offers it, before main\'s first word on the session too', async () => {
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    onTestFinished(leaveRl2);
+    for (const state of [null, remoteSessionState(REMOTE)]) {
+      const fake = fakeClient({ 'session.tellAgent': { delivered: true } });
+      const port = laneBControls(null, { appSessionId: REMOTE, client: fake.client, remote: { state } });
+      overRl2(REMOTE, { capabilities: [] });
+      useSessions.getState().applyStatus({ appSessionId: REMOTE, status: { ...withMod(), appSessionId: REMOTE } }, OTHER_MACHINE);
+      expect(port.capability('tell')).toMatchObject({ available: false, reason: expect.stringContaining('Update MAWS on') });
+      expect(await port.tell('a1', 'hi')).toMatchObject({ state: 'refused' });
+      expect(fake.invoked('session.tellAgent')).toEqual([]);
+      overRl2(REMOTE, { capabilities: [RUN_ACTS_CAPABILITY] });
+      expect(port.capability('tell')).toEqual({ available: true });
+      expect(await port.tell('a1', 'hi')).toEqual({ state: 'done' });
+      expect(fake.invoked('session.tellAgent')).toEqual([{ appSessionId: REMOTE, agentId: 'a1', text: 'hi' }]);
+      useSessions.getState().applyStatus({ appSessionId: REMOTE, status: { ...status(REMOTE), appSessionId: REMOTE } }, OTHER_MACHINE);
+      expect(port.capability('tell')).toEqual({ available: false, reason: TELL_WORDS.absent });
+    }
   });
 });
 
@@ -318,7 +335,8 @@ describe('lane B on another machine', () => {
 // UX wave U1a §F, the gate: a plan answer that names a mode leaves the window only for a session MAWS runs on this Mac
 // whose engine host has this build's wire (`host.status`: `supervisor.wire` equal to `appWire`). Under another build's
 // host, or none, the port closes it and refuses to send it: that host would drop the key and implement in the earlier
-// mode, under a button that named another. A session on another machine is never sent one (its endpoint refuses it).
+// mode, under a button that named another. A session on another machine is judged by that machine (RW10 G10): its
+// capability, and whose the session is, since a mode and a cleared conversation take its owners.
 describe('lane B’s gate on a plan’s named mode', () => {
   const named: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null, mode: 'acceptEdits' };
   const plain: RequestAnswer = { kind: 'plan', outcome: 'implement', feedback: null };
@@ -358,18 +376,44 @@ describe('lane B’s gate on a plan’s named mode', () => {
     expect(port.answerCapability(asked, named)).toEqual({ available: false, reason: PLAN_MODE_WORDS.otherHost });
   });
 
-  it('never carries a named mode to a session on another machine, whatever this Mac’s host, before main’s first word too', async () => {
-    useHosts.setState({ supervisor: hostStatus() });
+  it('carries a named mode to a session on another machine by that machine’s capability, whatever this Mac’s host, before main’s first word too', async () => {
+    useHosts.setState({ supervisor: null });
+    onTestFinished(leaveRl2);
     const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    const THERE = 'app-r:L1:7:0' as EventId;
+    const asked = item(REMOTE, 'plan', T0);
     for (const state of [remoteSessionState(REMOTE), null]) {
       const fake = fakeClient({ 'session.answer': { outcome: 'delivered' } });
       const port = laneBControls(record(REMOTE), { appSessionId: REMOTE, client: fake.client, remote: { state } });
-      const asked = item(REMOTE, 'plan', T0);
-      expect(port.answerCapability(asked, named)).toEqual({ available: false, reason: PLAN_MODE_WORDS.elsewhere });
-      expect(await port.answer(asked, named)).toMatchObject({ ok: false, error: { message: PLAN_MODE_WORDS.elsewhere } });
-      expect(fake.invoked('session.answer')).toEqual([]);
+      overRl2(REMOTE, { capabilities: [] });
+      expect(port.answerCapability(asked, named)).toEqual({ available: false, reason: PLAN_MODE_WORDS.older });
+      expect(await port.answer(asked, named, THERE)).toMatchObject({ ok: false, error: { message: PLAN_MODE_WORDS.older } });
       expect(port.answerCapability(asked, plain)).toEqual({ available: true });
+      expect(fake.invoked('session.answer')).toEqual([]);
+      overRl2(REMOTE, { capabilities: [RUN_ACTS_CAPABILITY] });
+      expect(port.answerCapability(asked, named)).toEqual({ available: true });
+      expect(await port.answer(asked, named, THERE)).toMatchObject({ ok: true });
+      expect(fake.invoked('session.answer')).toMatchObject([{ answer: named }]);
     }
+  });
+
+  it('closes a named mode and a cleared conversation for who may only approve another member’s session, and leaves the plan’s own answers', () => {
+    onTestFinished(leaveRl2);
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    overRl2(REMOTE, { capabilities: [RUN_ACTS_CAPABILITY] });
+    const port = laneBControls(record(REMOTE), { appSessionId: REMOTE, client: fakeClient().client, remote: { state: remoteSessionState(REMOTE) } });
+    const clears: RequestAnswer = { kind: 'plan', outcome: 'clear_and_implement', feedback: null };
+    const asked = item(REMOTE, 'plan', T0);
+    for (const answer of [named, clears, plain]) expect(port.answerCapability(asked, answer)).toEqual({ available: true });
+    useSessions.setState((s) => ({ listed: new Map(s.listed).set(REMOTE, { ...s.listed.get(REMOTE)!, mine: false }) }));
+    expect(port.answerCapability(asked, named)).toEqual({ available: false, reason: PLAN_MODE_WORDS.owners });
+    expect(port.answerCapability(asked, clears)).toEqual({ available: false, reason: PLAN_CLEARS_OWNERS });
+    expect(port.answerCapability(asked, plain)).toEqual({ available: true });
+    // an older machine clears it for whoever may approve, so there the row must say it is the person's own
+    overRl2(REMOTE, { capabilities: [] });
+    expect(port.answerCapability(asked, clears)).toEqual({ available: true });
+    useSessions.setState({ listed: new Map() });
+    expect(port.answerCapability(asked, clears)).toEqual({ available: false, reason: PLAN_CLEARS_OWNERS });
   });
 });
 

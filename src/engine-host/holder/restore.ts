@@ -14,12 +14,13 @@
 // (`maws_ask_answered`) nor cancelled is an open async ask, restored as one. Our own requests (`control_request` out)
 // with no `control_response` in are the outbound set. Nothing is identified by content beyond these ids.
 import { closeSync, openSync, readSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { RequestId } from '@shared/graph/ids';
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc';
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
-import { JournalReader } from '../journal';
+import { JournalReader, type JournalPosition } from '../journal';
 
 export interface OutstandingRequest {
   request: ControlRequestFrame;
@@ -125,11 +126,18 @@ const CHUNK_BYTES = 1024 * 1024;
 // any record is consumed) a chunk at a time. A last line with no newline (a torn append the resumed writer has not
 // truncated yet) is not a row.
 export function* launchRows(dir: string, launchId: string): Generator<JournalRow> {
-  const launch = JournalReader.launches(dir).find((l) => l.launchId === launchId);
-  for (const file of launch?.files ?? []) yield* fileRows(file);
+  for (const { row } of positionedRows(dir, launchId)) yield row;
 }
 
-function* fileRows(path: string): Generator<JournalRow> {
+// Offsets are bytes in this rotation, not characters or bytes since the last chunk.
+export function* positionedRows(dir: string, launchId: string): Generator<{ row: JournalRow; position: JournalPosition }> {
+  const launch = JournalReader.launches(dir).find((l) => l.launchId === launchId);
+  for (const [index, file] of (launch?.files ?? []).entries()) yield* fileRows(file, index);
+}
+
+function* fileRows(path: string, index: number): Generator<{ row: JournalRow; position: JournalPosition }> {
+  const file = basename(path);
+  let offset = 0;
   const fd = openSync(path, 'r');
   try {
     const chunk = Buffer.alloc(CHUNK_BYTES);
@@ -144,7 +152,8 @@ function* fileRows(path: string): Generator<JournalRow> {
         const line = carry.length > 0 ? Buffer.concat([...carry, chunk.subarray(start, nl)]) : chunk.subarray(start, nl);
         carry = [];
         start = nl + 1;
-        if (line.length > 0) yield parseJournalRow(JSON.parse(line.toString('utf8')));
+        offset += line.length + 1;
+        if (line.length > 0) yield { row: parseJournalRow(JSON.parse(line.toString('utf8'))), position: { file, index, offset } };
       }
       if (start < read) carry.push(Buffer.from(chunk.subarray(start, read)));
     }

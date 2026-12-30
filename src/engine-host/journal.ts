@@ -291,11 +291,8 @@ export class JournalReader {
 // Pruning at host start: keep the most recent launches per session and nothing older than the age limit; a session
 // directory left empty goes too. Counts launches removed. E10: `keep` names launches never removed whatever their age
 // or rank (the rows the host holds, once pruning also runs in a host that has been up for days).
-// P5 O16 M2 (Interfaces §C): a hosted launch's host map files, `<launchId>.hseq` and its rotations (holder/checkpoint.ts).
-const HOST_MAP_FILE = /^([A-Za-z0-9_-]+?)(?:\.(\d+))?\.hseq$/;
-function hostMapsOf(dir: string, launchId: string): string[] {
-  return readdirSync(dir).filter((name) => HOST_MAP_FILE.exec(name)?.[1] === launchId).map((name) => join(dir, name));
-}
+// A hosted launch's host map files and its stream's scratch checkpoints (left behind on a crash).
+const SIDECAR = /^([A-Za-z0-9_-]+)(?:\.\d+)?\.(?:hseq|jsonl\.checkpoints)$/;
 
 export async function pruneJournals(root: string, opts: { keepPerSession: number; maxAgeDays: number; now?: Date; keep?: ReadonlySet<string> }): Promise<{ removed: number }> {
   if (!existsSync(root) || !statSync(root).isDirectory()) return { removed: 0 };
@@ -308,7 +305,7 @@ export async function pruneJournals(root: string, opts: { keepPerSession: number
     launches.forEach((launch, index) => {
       if ((index < opts.keepPerSession && launch.startedAt >= cutoff) || opts.keep?.has(launch.launchId)) return;
       for (const file of launch.files) unlinkSync(file);
-      for (const file of hostMapsOf(dir, launch.launchId)) unlinkSync(file); // P5 O16 M2: a hosted launch's map goes with it
+      for (const file of readdirSync(dir)) if (SIDECAR.exec(file)?.[1] === launch.launchId) unlinkSync(join(dir, file));
       removed += 1;
     });
     if (readdirSync(dir).length === 0) rmdirSync(dir);

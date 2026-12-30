@@ -1,5 +1,7 @@
 // Board ticket 703: the transcript's blocked calls, folded turns included, as the card column lists them and the
 // transcript's rows read them. Built from the reducer's events, so a closed turn folds as the store folds it.
+import type { EventId } from '@shared/graph/ids';
+import { lightOf } from '@shared/graph/light-event';
 import { consentMessage } from '@shared/engine/arrival';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
@@ -79,5 +81,42 @@ describe('the blocked calls of a transcript, folded turns included (board ticket
     const entry = entryOf(b.events);
     expect(listed(entry)).toEqual(['cell:t2 make once none']);
     expect([...blockedCallsOf(entry).states.keys()]).toEqual(['cell:t2']);
+  });
+});
+
+// RW10 G13: a launch held from a place on, what is older of it there as witnesses, never drawn
+describe('the blocked calls of a launch that isn’t all here', () => {
+  const placed = (events: SessionEvent[]) => events.map((event, i) => ({ ...event, seq: i + 1, id: `app:l:${i + 1}:0` as EventId }) as SessionEvent);
+  const heldFrom = (events: SessionEvent[], seq: number) => {
+    const state = applyEvents(createState(null, null, { launchId: 'l', seq, idx: 0 }), events);
+    return { state, rows: rowsOf(state) };
+  };
+  it('lists one whose turn is only witnessed as the whole launch does', () => {
+    const b = builder();
+    blockedTurn(b, 'u1', [{ id: 't1', command: 'make a' }]);
+    const first = b.events.length;
+    blockedTurn(b, 'u2', [{ id: 't2', command: 'make b' }]);
+    const events = placed(b.events);
+    const entry = heldFrom(events, first + 1);
+    expect(entry.rows.some((row) => row.turnId === 'turn:u1')).toBe(false);
+    expect(listed(entry)).toEqual(listed(entryOf(events)));
+    expect(listed(entry)).toHaveLength(2);
+  });
+  it('says which call isn’t here whole, a grant that begins as it does no answer to whether it was approved', () => {
+    const b = builder();
+    const command = `make ${'a very long target '.repeat(200)}`;
+    blockedTurn(b, 'u1', [{ id: 't1', command }]);
+    const first = b.events.length;
+    b.turn('u2');
+    const cut = (events: SessionEvent[]) => heldFrom(placed(events).map((event) => (event.kind === 'tool.use' ? (lightOf(event) as SessionEvent) : event)), first + 1);
+    const [block] = blockedCallsOf(cut(b.events)).unapproved;
+    expect(block!.cut).toBe(placed(b.events).find(({ kind }) => kind === 'tool.use')!.id);
+    expect(command.startsWith(block!.call.subject) && block!.call.subject.length < command.length).toBe(true);
+    b.end(['u2']);
+    grant(b, 'u3', `${command.slice(0, -2)}x `);
+    expect(blockedCallsOf(cut(b.events)).unapproved.map(({ cell, cut: event }) => [cell, event])).toEqual([[block!.cell, block!.cut]]);
+    expect(listed(heldFrom(placed(b.events), first + 1)), 'once it is whole').toHaveLength(1);
+    grant(b, 'u4', command);
+    expect(listed(heldFrom(placed(b.events), first + 1))).toEqual([]);
   });
 });

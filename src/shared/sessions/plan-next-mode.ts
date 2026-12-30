@@ -18,6 +18,12 @@ export function hostAppliesPlanMode(status: Pick<HostStatus, 'state' | 'supervis
   return status !== null && status.state === 'ready' && status.supervisor !== null && status.supervisor.wire === status.appWire;
 }
 
+/**
+ * RW10 G10: an answer that changes more than what was asked: it names the session's next mode, or clears the conversation
+ * as `/clear` does. Over a machine link it takes `manage`, which who may only approve doesn't hold.
+ */
+export const managesSession = (answer: { kind?: unknown; outcome?: unknown; mode?: unknown }): boolean => answer.kind === 'plan' && (answer.outcome === 'clear_and_implement' || answer.mode !== undefined);
+
 /** Whether an answer is a plan's approval that names the mode after it. */
 export const namesPlanMode = (answer: Pick<RequestAnswer, 'kind'> & { mode?: unknown }): boolean => answer.kind === 'plan' && answer.mode !== undefined;
 

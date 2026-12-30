@@ -117,7 +117,9 @@ import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
-import { failureWords, refusalReason, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { RequestAnswer } from '@shared/engine/answers';
+import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
@@ -139,6 +141,7 @@ import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
 import { gradeOf } from '@shared/ipc/grades';
 import { onThisChannel } from '../machines/remote/this-channel';
+import { withOlderRows } from '../sessions/older-rows'; // RW10 G13
 import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -157,6 +160,7 @@ import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
 import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
+import { basisOf } from '@shared/graph/opening-basis';
 import { RemoteSession, type KeptApp, type ReadHistory, type RemoteSessionTiming } from './remote-session';
 import type { KeptSessions } from '../sessions/kept'; // RW5
 import { ownerOf } from '../machines/remote/owner';
@@ -354,6 +358,7 @@ export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'maws.ask.answer', 'side.question.clear', 'session.reloadPlugins', // P5 O7 M8 (§U)
   'session.steer.cancel', 'maws.pane.answer', // the UX wave (U9): behind `rl2.session-acts`; a pane's answer never resumes a session
   'session.steer.sendNow', // the UX wave (U4b): behind `rl2.send-now`
+  'session.tellAgent', 'session.applyFlagSettings', 'session.reloadSkills', // RW10 G10: behind `rl2.run-acts`
 ]);
 /** The `machine` acts §L offers for lane B: placed by their args (or, a spawn, on the machine), neither a session nor a context. */
 export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
@@ -421,7 +426,7 @@ export { MACHINE_CALLS } from './remote-connectors';
  */
 export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models', 'session.fates.follow']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
-export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
+export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent', 'session.earlier']); // RW10 G13: session.earlier
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
 export const PAGED_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.events', 'files.read']); // files.read: M4's milestone review
 /**
@@ -1237,12 +1242,13 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // particular launch. Request ids and the same tool/input digest can recur after replacement.
     // No ready launch means there is no known live request: never start a process to answer one.
     const answering = name === 'session.answer';
+    const namesMode = answering && namesPlanMode(fields.answer as RequestAnswer); // RW10 G10
     if (answering) {
       if (context === null) return failure('internal', `Not answered: the session isn’t ready on ${link.name}`, { refusal: 'not-live' });
       if (typeof fields.presentedEventId !== 'string' || !fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
       if (liveEventIdOf(fields.presentedEventId)?.launchId !== context.launchId) return requestChanged(link);
       const peers = link.peerCapabilities();
-      if (peers !== null && !peers.includes(REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
+      if (peers !== null && !peers.includes(namesMode ? RUN_ACTS_CAPABILITY : REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
     }
     // RW10 G2: what belongs to a launch goes to the one it was pressed on: with none now it starts nothing, and it touches no
     // successor. A setting starts one only where it was pressed on this conversation shown at rest. A send is the
@@ -1328,7 +1334,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // U9: judged at each transmission, as the uploads' capability is; RW1: a bound Stop's, so a channel's
     // older endpoint after a reconnect or a rollback refuses it `not-offered` rather than run it unbound
     const bound = name === 'session.interrupt' && presented !== undefined;
-    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : fields.point !== undefined ? PRESSED_WAKES_CAPABILITY : REMOTE_NEEDS[name];
+    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : namesMode ? RUN_ACTS_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : fields.point !== undefined ? PRESSED_WAKES_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
@@ -1369,6 +1375,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
+    if (answering && refusal === 'grade' && managesSession(fields.answer as RequestAnswer)) return failure('internal', 'Not answered: only the session’s owners can do that', { refusal });
     if (launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
     // device's check: nothing written to the engine, the turn not known to have ended (`unconfirmedStop`)
@@ -1583,6 +1590,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
   }
 
+  function lossOf(session: RemoteSession | undefined, fields: Fields) {
+    return session?.lossOf(basisOf(String(fields.appSessionId), { launchId: String(fields.launchId), build: typeof fields.build === 'string' ? fields.build : null }));
+  }
+
   /**
    * RW5: whole events of the launch a window opened, a page the channel carries at a time (what alone passes one is left
    * out, as `session.events` leaves it). A machine that has the launch no more, or whose engine host can't give its
@@ -1590,12 +1601,37 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
    */
   async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
     const app = String(fields.appSessionId);
+    const lost = lossOf(laneNow(link, app)?.session, fields);
     const maxBytes = Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES);
     const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk' /* RW7: as older history is, on screen too */), 'session.content', { ...fields, maxBytes }), false);
     const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
     const gone = answer.ok ? (answer.value as CommandOutput<'session.content'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
     if (!gone) return answer;
-    laneNow(link, app)?.session.lost(String(fields.launchId));
+    lost?.();
+    return { ok: true, value: { page: null } };
+  }
+
+  /**
+   * RW10 G13: the page of a launch before what a window holds of it, from its machine, with the app's own rows of its
+   * time. Null, as `content` is, of a launch or a build that is gone there: the window opens the session again.
+   */
+  async function earlier(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
+    const app = String(fields.appSessionId);
+    const turn = inTurn(link, () => shown(link.machine, app), 'bulk');
+    const session = laneNow(link, app)?.session;
+    const lost = lossOf(session, fields);
+    const rows = session?.olderRows(async () => {
+      const read = await dispatchOverLink(turn, 'session.appEvents', { appSessionId: app });
+      return read.ok ? (read.value as CommandOutput<'session.appEvents'>).events : null;
+    });
+    const answer = await withOlderRows(
+      readHistory(link, app, () => dispatchOverLink(turn, 'session.earlier', { ...fields, maxBytes: Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES) }), false),
+      rows ?? Promise.resolve(null),
+    );
+    const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
+    const gone = answer.ok ? (answer.value as CommandOutput<'session.earlier'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
+    if (!gone) return answer;
+    lost?.();
     return { ok: true, value: { page: null } };
   }
 
@@ -1674,6 +1710,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           carried: (sent) => void (bytes += sent),
           log: deps.log,
         });
+      const lost = laneNow(link, app)?.session.lossOf();
       const answer = await readHistory(link, app, read, fields.before === undefined && fields.seek === undefined);
       if (answer.ok) {
         const value = answer.value as CommandOutput<'session.events'>;
@@ -1681,7 +1718,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         if (newest && value.lastSeq === 0) laneNow(link, app)?.session.read({ events: value, bytes });
       }
       // RW5: the window starts over from the launch held here, whose own cursor is the engine host's run that is gone
-      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) laneNow(link, app)?.session.lost(null);
+      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) lost?.();
       return answer;
     }
     if (name === 'session.open') {
@@ -1694,6 +1731,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       return { ok: true, value: { opened } };
     }
     if (name === 'session.content') return content(link, fields);
+    if (name === 'session.earlier') return earlier(link, fields);
     if (name === 'session.recentContent') {
       const [app, maxBytes] = [String(fields.appSessionId), Number(fields.maxBytes)];
       return (maxBytes >= CONTENT_STEP ? laneNow(link, app)?.session.recent() : null) ?? recentContent(link, app, maxBytes)();
@@ -1717,6 +1755,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
     if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client }));
+    if (name === 'session.tellAgent') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown })); // RW10 G10: words, so never said twice
     return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
   }
 

@@ -220,6 +220,8 @@ export type CallsContext = {
 
 /** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
 const BULK_ANSWER_BYTES = 64 * 1024;
+/** RW5, RW10 G13: a launch's events, which go packed to a device that reads them so. */
+const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session.recentContent', 'session.earlier']);
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
 export const HISTORY_READS = 3;
 
@@ -529,7 +531,7 @@ export class Calls {
       // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
       const as: SendAs = { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
-      if ((m.name !== 'session.content' && m.name !== 'session.recentContent') || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
+      if (!PACKED_ANSWERS.has(m.name) || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
       packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);

@@ -7,6 +7,9 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../../ipc/client';
 import { watchLaunch } from '../../lane-b/open-launch'; // RW5
 
+/** How long before it is asked about a prompt can have been written, by two machines' clocks: a long launch is read back so far before nothing is said of it. */
+export const WRITTEN_WITHIN_MS = 2 * 60_000;
+
 type DeliveredMessage = Extract<SessionEvent, { kind: 'user.message' }>;
 
 // No deadline is imposed on a prompt waiting in the engine: the caller owns its lifetime and can abort when its
@@ -47,7 +50,7 @@ export function waitForHumanPromptDelivery(appSessionId: AppSessionId, messageUu
     };
     if (signal?.aborted) return abort();
     signal?.addEventListener('abort', abort, { once: true });
-    off = watchLaunch(client, appSessionId, ['user.message', 'command.lifecycle'], observe, fail);
+    off = watchLaunch(client, appSessionId, ['user.message', 'command.lifecycle'], observe, fail, { since: Date.now() - WRITTEN_WITHIN_MS, heard: () => settled });
     // A stream adapter may replay synchronously on subscribe.
     if (settled) { cleanup(); return; }
   });
