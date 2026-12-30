@@ -45,7 +45,7 @@ export async function available(l: Looking, path: string): Promise<string> {
     throw error;
   });
   const file = await location(l, path);
-  if (pending.has(file) || pending.has(join(l.root, path))) throw new Halt({ is: 'refused', why: 'disk' });
+  if (pending.has(file) || pending.has(join(l.root, path))) throw new Halt({ is: 'refused', why: 'unread' });
   return file;
 }
 async function prepare(l: Looking, path: string) {

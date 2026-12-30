@@ -584,6 +584,17 @@ describe('skills and instructions', () => {
     }
   });
 
+  it('does not call a pending script absent, even before there is a hook on the other machine', async () => {
+    file('here', 'settings.json', '{"hooks":{"Stop":[{"hooks":[{"command":"sh ~/.claude/run.sh"}]}]}}');
+    file('here', 'run.sh', 'echo ok');
+    const app = await settingsApp();
+    const held = app.held!;
+    held.there.look.scripts = [{ path: 'run.sh', file: null, unread: true }];
+    held.beside = beside(held.here, held.there);
+    expect(held.beside.settings.runs).toMatchObject([{ is: 'unknown', file: 'unknown' }]);
+    expect((await app.list()).is).toBe('none');
+  });
+
   it('lists settings by entry, never ticking a grant or exposing a value, and only where offered', async () => {
     file('here', 'settings.json', JSON.stringify({
       permissions: { allow: ['Bash(git *)', 'Read'], ask: ['Write'], deny: ['Edit'], defaultMode: 'auto', additionalDirectories: ['/other'] },

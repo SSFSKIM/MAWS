@@ -115,7 +115,7 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
     const { id: name, is } = beside.settings.runs[i]!;
     const { key: id, on } = (h ?? t)!;
     if (asked('run-remove', name) && t) add({ do: 'run-remove', id, on, was: t.mark }, { there: t.program, event: on, wider: on !== null }, {}, undefined, name);
-    if (!h || !offer('run-put', name, is)) continue;
+    if (!h || is === 'unknown' || !offer('run-put', name, is)) continue;
     const value = raw(h.mark);
     const probe = there.look.scripts?.find(({ path }) => path === h.script);
     const other = probe?.file ?? (h.script === t?.script ? t.file : null);

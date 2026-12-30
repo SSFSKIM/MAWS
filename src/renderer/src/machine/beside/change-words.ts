@@ -185,6 +185,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   gone: `It was taken away on ${machine} to be replaced, and Claude Code took neither the new one nor the old one back. Add it again`,
   time: 'It took too long and was ended',
   claude: `Claude Code on ${machine} refused it`,
+  unread: `The file on ${machine} can’t be read right now. Try again`,
   invalid: `The settings on ${machine} or the new value aren’t valid. Check them there`,
   'unknown-setting': `Claude Code on ${machine} doesn’t take this setting`,
   restless: `The file on ${machine} kept changing. Try it again`,

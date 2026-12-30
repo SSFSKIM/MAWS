@@ -274,7 +274,7 @@ it('withholds a pending settings file through its link, not the rest of the look
       const view = await lookAt({ key, programs: [] }, { captureEnv, plugins: async () => [], manifests: async () => [], marketplaces: async () => [] });
       expect(view.settings).toMatchObject({ read: false, variables: [] });
       expect(view.instructions.rows).toMatchObject([{ id: 'CLAUDE.md' }]);
-      expect(await act({ do: 'variable-remove', id: 'A', was })).toEqual({ is: 'refused', why: 'disk' });
+      expect(await act({ do: 'variable-remove', id: 'A', was })).toEqual({ is: 'refused', why: 'unread' });
     },
   });
 });
@@ -294,8 +294,8 @@ it.each([false, true])('withholds only a pending script, even before publication
       expect(view.settings).toMatchObject({ read: true, runs: [{ why: 'unread', file: null }] });
       expect(view.scripts).toEqual([{ path, file: null, unread: true }]);
       const item = { do: 'run-put', id: 'fileSuggestion', on: null, was: 'absent', json: JSON.stringify({ command }) } as const;
-      expect(await act({ ...item, uses: { path, was } })).toEqual({ is: 'refused', why: 'disk' });
-      expect(await act({ ...item, script: { path, was, size: 0, program: false } })).toEqual({ is: 'refused', why: 'disk' });
+      expect(await act({ ...item, uses: { path, was } })).toEqual({ is: 'refused', why: 'unread' });
+      expect(await act({ ...item, script: { path, was, size: 0, program: false } })).toEqual({ is: 'refused', why: 'unread' });
       expect(await act({ do: 'variable-put', id: 'A', json: '"one"', was: 'absent' })).toMatchObject({ is: 'done' });
     },
   });

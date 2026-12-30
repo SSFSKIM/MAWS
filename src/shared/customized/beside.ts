@@ -164,11 +164,12 @@ function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
     const { key, on } = (h ?? t)!;
     const starts = (row: typeof h) => row && { program: row.program, script: row.script };
     const lacks = lacking(h, t, there.has);
-    const file = h === null || t === null || h.script === null || t.script !== h.script ? null
-      : h.why !== undefined || t.why !== undefined ? ('unknown' as const)
+    const unread = h?.why !== undefined || t?.why !== undefined || there.scripts?.some((probe) => probe.path === h?.script && probe.unread);
+    const file = unread ? ('unknown' as const)
+      : h === null || t === null || h.script === null || t.script !== h.script ? null
         : h.file === null ? null // it isn't here either, or no more than there
           : t.file === null ? ('absent' as const) : t.file.mark !== h.file.mark ? ('different' as const) : null;
-    const is: State = h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || (file !== null && file !== 'unknown') ? 'different' : file === 'unknown' ? 'unknown' : 'same';
+    const is: State = file === 'unknown' ? 'unknown' : h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || file !== null ? 'different' : 'same';
     return { id: `${key} ${at}`, on, is, here: starts(h), there: starts(t), lacks, file };
   });
 }

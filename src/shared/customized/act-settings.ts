@@ -42,4 +42,4 @@ export const SETTING_DOS = ['setting-put', 'setting-remove', 'entry-add', 'entry
 export const isSettingDo = (act: string): act is SettingDo => (SETTING_DOS as readonly string[]).includes(act);
 export const isSettingItem = (item: { do: string }): item is SettingsItem | MawsItem => isSettingDo(item.do);
 export const isMawsItem = (item: { do: string }): item is MawsItem => item.do === 'maws-set' || item.do === 'chat-put' || item.do === 'chat-remove';
-export const WHY_SETTINGS = ['invalid', 'unknown-setting', 'restless', 'needs-tools'] as const;
+export const WHY_SETTINGS = ['unread', 'invalid', 'unknown-setting', 'restless', 'needs-tools'] as const;
