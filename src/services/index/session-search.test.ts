@@ -170,3 +170,14 @@ it('finds punctuation literally and marks only that occurrence', () => {
   index.sessionSearch.replace(appId, s.sessionId, 100, 1000, 'axb\na.b', true, null, [[0, 'wrong'], [3, 'right']]);
   expect(index.sessionSearch.search('a.b', undefined, undefined, undefined, true)).toMatchObject([{ place: { message: 'right', words: 'a.b' } }]);
 });
+
+it('keeps an FTS hit even when the literal occurrence cannot be located', () => {
+  const s = summary();
+  const { appId } = index.sessions.upsertFromSummary(s).record;
+  // SQLite reads this noncharacter as U+FFFD when tokenizing, but not when returning the body.
+  index.sessionSearch.replace(appId, s.sessionId, 100, 1000, 'ab\ufffe', true, null, [[0, 'not-a-literal']]);
+  expect(index.sessionSearch.search('ab\ufffd')).toHaveLength(1);
+  expect(index.sessionSearch.search('ab\ufffd', undefined, undefined, undefined, true)).toEqual([
+    { appSessionId: appId, sessionId: s.sessionId, snippet: null },
+  ]);
+});

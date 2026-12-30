@@ -182,7 +182,11 @@ export class SessionSearchStore {
           SELECT t.body, c.spans, st.size, st.mtime_ms AS mtime FROM session_text t JOIN session_text_chunks c ON c.id = t.rowid
           JOIN session_text_state st ON st.app_id = c.app_id WHERE t.rowid = ?`, id)!;
         const match = matchIn(chunk.body, query, sessionId, chunk.spans ? (JSON.parse(chunk.spans) as Starts).spans : []);
-        if (!match) continue;
+        if (!match) {
+          // The tokenizer can fold text differently. Keep the authorized winner, but don't guess at an occurrence.
+          if (!found.has(appSessionId)) found.set(appSessionId, { appSessionId, sessionId, snippet: null });
+          continue;
+        }
         // The opaque key grants nothing: locate repeats this same authorized search. No cursor or checkpoint goes out.
         const locate = match.place ? undefined : createHash('sha256').update(JSON.stringify([appSessionId, sessionId, chunk.size, chunk.mtime, query, match.snippet])).digest('hex');
         found.set(appSessionId, { appSessionId, sessionId, ...match, ...(locate && { locate }) });
