@@ -584,6 +584,18 @@ describe('what came of it', () => {
     expect(kept().presses).toEqual([]);
   });
 
+  it.each([[{ is: 'ok' }], [{ is: 'restarting' }]] as const)('a part that was started and can’t write after that has another fault: the start is told no more (%o)', async (then) => {
+    const app = new App(new Machine());
+    await app.press();
+    app.say({ chats: then });
+    app.say({ chats: RECORD });
+    expect([app.stands, kept().presses]).toEqual([null, []]);
+    await app.press();
+    app.say({ chats: { is: 'ok' } });
+    app.say({ chats: RECORD });
+    expect(app.stands, 'one that was asked for this fault didn’t last').toBe('restart-chats again');
+  });
+
   it('a part that works again and stops within the hour is told as restarted in vain', async () => {
     const app = new App(new Machine());
     await app.press();

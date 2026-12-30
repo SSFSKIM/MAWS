@@ -25,7 +25,7 @@ import { UNDER_WAY_MS } from '@shared/machine/condition';
 import type { DepartureMark } from '@shared/machine/departures';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { MACHINE_RESTART_ACT, MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, RESTART_REFUSALS, StopsSchema, type RestartArgs, type StopsInput } from '@shared/machine/restart';
-import type { MachineSays } from '@shared/machine/says';
+import type { MachineSays, PartSays } from '@shared/machine/says';
 import type { Bound } from '../keep/binding';
 import { readMark, type DepartureStore } from './departures';
 import type { ActHandle, ActOutcome, LeavingOp } from './remote/acts';
@@ -77,6 +77,8 @@ type Rec = {
   stands: Pressed['stands'] | 'worked';
   /** The machine said that it is at it. */
   begun: boolean;
+  /** What was wrong with the part as it was asked for, of this run alone. */
+  of?: PartSays['why'];
   /** Its act, or the question what became of it, is out. */
   asking: boolean;
   /** Why it was given up while it waited, `null` with no reason said; undefined: it wasn't. */
@@ -194,6 +196,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
       else if (was !== 'worked' && was !== 'lost') drop(rec); // of one that is lost it says nothing
     } else if (says?.is === 'restarting') rec.begun = true;
     else if (says?.is === 'down') {
+      if (rec.of === 'stopped' && says.why === 'record' && was !== 'lost') return drop(rec); // it was started, and can't write now: another fault, for which nothing was asked yet
       if (was === 'worked' && deps.now() - rec.at > LASTS_MS) drop(rec);
       else if (was === 'worked' || (was === 'taken' && rec.begun)) put(rec, 'again');
     }
@@ -384,7 +387,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
         action: MACHINE_RESTART_ACT, args, executor: 'endpoint', stepUp: 'required', requires: MACHINE_RESTART_CAPABILITY, atOnce: true,
         open: () => boundNow(machine, under),
         leaving: async ({ opId, opCreated, ledger }) => {
-          const next: Rec = { machine, under, press, at: deps.now(), op: { opId, opCreated, ledger }, mark: deps.word(machine)?.mark ?? null, stands: 'sent', begun: false, asking: true, ...(args.chats && { chats: args.chats }) };
+          const next: Rec = { machine, under, press, at: deps.now(), op: { opId, opCreated, ledger }, mark: deps.word(machine)?.mark ?? null, stands: 'sent', begun: false, asking: true, of: deps.word(machine)?.parts[partOf(press)]?.why, ...(args.chats && { chats: args.chats }) };
           const were = recs;
           recs = [...recs, next];
           try {

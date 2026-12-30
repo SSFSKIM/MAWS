@@ -164,9 +164,21 @@ A kill of a part that doesn't answer; an update a host fetches for itself; an up
 
 ## Progress
 
-- [ ] M1
+- [x] M1: the restart, played in the real app against a real `mawsd` on Linux
 - [ ] M2
 
 ## Outcomes & Retrospective
 
-Pending.
+**M1, the restart.** Each row of "What each fault gets" that has a press works from the page: parts that stopped or can't write, over the relay and directly, and terminals of an older service, by name. The chats' processes are the same ones afterwards and take an exchange. `e2e/machine-restart.spec.ts` plays it, with the breaks, two Macs, a disk that is really full and an older build on either side.
+
+What building it changed here:
+
+- A press that waits can end without a statement of the machine: the room goes while it waits, or `mawsd` itself starts anew. `machine.stops` got `asked` for it, and `quiet`, because the page's own word of the part may be older than the press.
+- A clock that goes back makes a new `start` too, so another start alone proves nothing, and main asks.
+- An update ended shells opened before a chat. That was older than this work and landed ahead of it.
+- What was asked of a machine goes when the machine leaves the org or is enrolled again (H3).
+- The scene found three wrong words that the unit tests had not: what to do for a fault was still shown under "Reconnecting to M…"; a terminal its owner had just ended was called out of reach; and a part that was started and then couldn't write was told as "that didn't last", though it is another fault.
+
+Not played: a machine that reboots in the middle, an engine host killed during a handover, a cut between an act's arrival and its claim, a chat that can't be taken up again, a Mac as the host. The last starts its parts by the same code; launchd knows `mawsd` alone, which a restart never touches.
+
+**M2.** Pending.
