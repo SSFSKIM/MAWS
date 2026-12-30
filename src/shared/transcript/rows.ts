@@ -1,6 +1,8 @@
 // X3, the presentation model (charter §13 X3, owned by C6; C6 execution document, Interfaces "X3"). The tree of rows,
 // cells and cell detail that C7's cards and C8's drill-in render; derived from X1 events and never crossing a process,
 // so these are TypeScript types (the zod schemas tests validate them with are in schema.ts).
+import type { Fate } from '@shared/sessions/fate'; // RW10 G7
+import type { Delivery, RecordedRef } from './sminos/message'; // RW10 G7
 import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
@@ -253,6 +255,7 @@ export interface PeerMessage {
   parties?: MessageParty[];
   started?: { machine: string | null; outcome: 'started' | 'accepted' | 'failed' | 'unknown' };
   repaired?: true; // it failed, and a later one of the turn got there
+  refs?: RecordedRef[]; // RW10 G7: where a MessageAgent's message stands in the logs it was written in, by which a later step of it is found
 }
 
 /** One a message names: a session MAWS may know by `address`, an agent of this transcript, or neither (a broadcast). */
@@ -260,8 +263,10 @@ export interface MessageParty {
   name: string;
   address: string | null;
   agent?: SubagentRef;
-  delivery: 'sent' | 'held' | 'failed' | 'unknown'; // unknown with no `why`: nothing was said of it, and nothing is drawn
+  delivery: Delivery; // as the sending call said it at once; unknown with no `why`: nothing was said of it, and nothing is drawn
   why: string | null;
+  machine?: string; // the recipient's, where the call's words name it
+  fate?: Fate; // RW10 G7: how far it is known to have come since, which is then what is drawn (`reachOf`)
 }
 
 // Whether a message's preview leaves some of its body out (more lines, or a cut first line): then the row offers the

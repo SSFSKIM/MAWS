@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { endableClientRef } from '@shared/ipc/client';
-import { TERMINAL_RECORDS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { FATES_CAPABILITY, TERMINAL_RECORDS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { CommandName, EventName, EventPayload } from '@shared/ipc/schema';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { validateEventPayload } from '@shared/ipc/validate';
@@ -114,6 +114,18 @@ describe('a terminal session’s record from its machine', () => {
     event(l, 'session.changed', { record: theirs({ directory: '/work/other' }), cause: 'update', revision: 2 });
     expect(l.words().at(-1)).toMatchObject({ standing: 'held', record: { appId: E, directory: '/work/other' } });
     expect(l.emitted.some((e) => e.name === 'session.changed')).toBe(false); // the window's own records keep their meaning
+  });
+
+  it('reads what became of the session’s messages by its record there, and tells their change under the session’s own id (RW10 G7)', async () => {
+    const l = lab({ peers: [...SERVES, FATES_CAPABILITY] });
+    await held(l);
+    const answer = { session: E, messages: [] };
+    l.link.answers.set('session.fates', () => ({ ok: true, output: answer }));
+    expect(await l.cmd('session.fates', { appSessionId: E })).toEqual({ ok: true, value: answer });
+    expect(l.asked('session.fates')).toEqual([{ name: 'session.fates', input: { appSessionId: P } }]);
+    event(l, 'session.fatesChanged', { appSessionId: P });
+    event(l, 'session.fatesChanged', { appSessionId: 'app-other' });
+    expect(l.emitted.filter((e) => e.name === 'session.fatesChanged').map((e) => e.payload)).toEqual([{ appSessionId: E }]);
   });
 
   it('asks nothing and opens nothing for a session no tab holds, and lets both go after the linger', async () => {

@@ -23,10 +23,6 @@ export type Phase = 'pending' | 'answering' | 'sent' | 'not_pending' | 'closed' 
 const presentedOf = (item: AttentionItem, request: SessionEvent | null): EventId | null =>
   request !== null && 'requestId' in request && request.requestId === item.request.requestId ? request.id : null;
 
-// A delivered answer's follow-up (`submit`'s third argument: a dialog's Edit prompt opens the prompt's edit), by item,
-// while its write is out or failed, so a Retry from a card mounted again still runs it.
-const followUps = new Map<AttentionItem['id'], () => void>();
-
 // The one delivery path, held by the request (UX wave U1b M2, decision 17): the attention store's `deliver` sends the
 // answer, keeps its phase under the item's id (a failure with the answer a Retry sends again; answered elsewhere for two
 // seconds) and writes a question's receipt; every mounted card of the item reads that one entry. RW1: an answer goes with
@@ -39,15 +35,7 @@ export function useDelivery(item: AttentionItem, request: SessionEvent | null, o
       if (item.request.requestId === null) return;
       const held = useAttention.getState().deliveries.get(item.id);
       if (held !== undefined && held.phase !== 'failed') return; // one answer per request: in flight, sent, answered elsewhere, or unconfirmed
-      if (delivered) followUps.set(item.id, delivered);
-      else followUps.delete(item.id);
-      void useAttention.getState().deliver(item, answer, presented).then((outcome: Outcome) => {
-        onAnswered?.(outcome);
-        if (outcome === 'write_failed' || outcome === 'unconfirmed') return; // RW1: an unconfirmed one may yet get its Retry
-        const then = followUps.get(item.id);
-        followUps.delete(item.id);
-        if (outcome === 'delivered') then?.();
-      });
+      void useAttention.getState().deliver(item, answer, presented, delivered).then(onAnswered);
     },
     [item, onAnswered],
   );
@@ -58,7 +46,7 @@ export function useDelivery(item: AttentionItem, request: SessionEvent | null, o
   );
 
   const phase: Phase = entry === undefined || entry.phase === 'failed' ? 'pending' : entry.phase;
-  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, followUps.get(item.id)), detail: entry.detail, unsure: entry.unsure === true, changed: entry.answer === null && !entry.recovered } : null;
+  const failed = entry?.phase === 'failed' ? { retry: entry.answer === null ? null : () => send(entry.answer!, entry.presented, entry.delivered), detail: entry.detail, unsure: entry.unsure === true, changed: entry.answer === null && !entry.recovered } : null;
   return { phase, failed, submit, entry };
 }
 

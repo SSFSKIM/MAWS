@@ -109,6 +109,7 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
 import type { RemoteChannel } from './channels';
+import type { MediaPart } from './media';
 import type { EndpointActions } from './endpoint-actions';
 import type { Freshness } from './freshness';
 import type { Granted } from './gate';
@@ -271,6 +272,7 @@ export class Actions {
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
       rl10: ctx.rl10,
+      media: ctx.own.media,
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
       // UX wave U1a (UC-1, Interfaces §B): this machine's lane A list hides an answer sminos took, before its settlement
@@ -507,6 +509,21 @@ export class Actions {
     }
     // A re-enrollment or a handoff to a different engine session cannot complete a prefix already held. Folder
     // saves have the enrollment in their checked X7 binding. The operation's fingerprint stays the signed one's.
+    let effective = action;
+    const media = action.action === 'endpoint.mediaPart' || action.action === 'sminos.mediaCommit';
+    if (media) {
+      const ctx = this.ctx.standings?.();
+      const held = ctx?.org();
+      if (!ctx || !held) return refuse('unavailable');
+      const word = await ctx.enrollments.word(held.org, channel.member, held.machine);
+      if (channel.closed) return;
+      const { context, args } = action;
+      if (context?.lane !== 'A' || decision.target?.lane !== 'A' || context.session !== decision.target.session ||
+          context.launch !== this.ctx.records.record(decision.target)?.launch) return refuse('context');
+      const { part } = args as MediaPart;
+      const id = createHash('sha256').update(JSON.stringify([word, context.session, context.launch, part.id])).digest('base64url');
+      effective = { ...action, args: { ...args, part: { ...part, id } } };
+    }
     let scoped: Record<string, unknown> | undefined;
     if (action.action === 'files.writePart' || action.action === 'files.writeOutsidePart') {
       const ctx = this.ctx.standings?.();
@@ -525,8 +542,8 @@ export class Actions {
       // Its own waits (its turn, sminos's admission query) end in the step the copy goes down: a decision that moved
       // meanwhile is taken again, as lane B's after its status read.
       // P5 O8 M6b: a record act on the session its decision placed it on (`no-session` past RL4's vocabulary: rl10/link.ts)
-      const refusal = await this.#laneA.hand(channel, action, who, fingerprint, () => decision.stands?.() !== false, decision.target);
-      if (refusal === DECISION_MOVED) return this.#again(m, refuse);
+      const refusal = await this.#laneA.hand(channel, effective, who, fingerprint, () => decision.stands?.() !== false, decision.target);
+      if (refusal === DECISION_MOVED) return media ? refuse('context') : this.#again(m, refuse);
       if (refusal !== null) return this.refused(channel, m, refusal);
       accept();
       return;
@@ -536,7 +553,7 @@ export class Actions {
       accept();
       const release = this.#hold();
       try {
-        channel.send(doneMessage(channel, action.opId, answered(await this.ctx.own.run(action, who, fingerprint, channel))));
+        channel.send(doneMessage(channel, action.opId, answered(await this.ctx.own.run(effective, who, fingerprint, channel))));
       } finally {
         release();
       }

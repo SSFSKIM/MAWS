@@ -53,14 +53,15 @@ export function scratchDir(prefix: string): { root: string; dir(name: string): s
   };
 }
 
-/** `deployment admin`'s world, recorded; the terminal is never asked (every verb runs with --yes). */
-export function adminIo(scratch: string): { io: AdminIo; out: string[]; err: string[] } {
+/** `deployment admin`'s world, recorded; the terminal is never asked (every verb runs with --yes), and what is written there (`enroll`'s code) is `terminal`. */
+export function adminIo(scratch: string): { io: AdminIo; out: string[]; err: string[]; terminal: string[] } {
   const out: string[] = [];
+  const terminal: string[] = [];
   const err: string[] = [];
   const io: AdminIo = {
     out: (line) => void out.push(line),
     err: (line) => void err.push(line),
-    openTerminal: () => ({ write: () => {}, readLine: async () => '' }),
+    openTerminal: () => ({ write: (text) => void terminal.push(text), readLine: async () => '' }),
     secrets: async () => ({}),
     exec: async () => {},
     volumeOf,
@@ -76,7 +77,7 @@ export function adminIo(scratch: string): { io: AdminIo; out: string[]; err: str
     },
     stdoutIsTerminal: false,
   };
-  return { io, out, err };
+  return { io, out, err, terminal };
 }
 
 /** The hub's answer to `GET /api/org/state?since=0`. */
@@ -94,7 +95,7 @@ export interface LocalOrg {
    * A verb run against the local deployment (`--hub`, `--user`, `--keys` added before any `--`), its lines readable as it
    * runs. A device id goes after `--`, options before it.
    */
-  start(...args: string[]): { status: Promise<number>; out: string[]; err: string[] };
+  start(...args: string[]): { status: Promise<number>; out: string[]; err: string[]; terminal: string[] };
   /** A verb run to its end; a non-zero status throws. */
   admin(...args: string[]): Promise<{ out: string[]; err: string[] }>;
   served(as?: string): Promise<Served>;
@@ -114,7 +115,7 @@ export async function startLocalOrg(scratch: { root: string; dir(name: string): 
     // The local options go before a `--`, after which every argument is a positional (a device id may start with '-').
     const end = args.indexOf('--');
     const argv = end < 0 ? [...args, ...local()] : [...args.slice(0, end), ...local(), ...args.slice(end)];
-    return { status: runAdmin(argv, run.io), out: run.out, err: run.err };
+    return { status: runAdmin(argv, run.io), out: run.out, err: run.err, terminal: run.terminal };
   };
   const admin = async (...args: string[]) => {
     const run = start(...args);

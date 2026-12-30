@@ -54,8 +54,11 @@ import { answeredWords } from './answered'; // UX wave U3
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { parseListing } from './agent-listing'; // E7
 import { MESSAGE, peerMessageCopy } from './copy'; // E7
-import { nameOf, partiesOf, unwrapped, whoOf } from './message';
-import { parseMessageAgent, parseSpawn } from './sminos';
+import { namedBy, nameOf, partiesOf, sameRecipient, reachOf, unwrapped, whoOf, whyOf } from './message';
+import { fateWords, handedOver } from '@shared/sessions/fate'; // RW10 G7
+import { fatesFor, refKey, type KnownFate } from './fates'; // RW10 G7
+import { sameValue } from '../../stores/same';
+import { parseMessageAgent, parseSpawn, type Address, type RecordedRef } from './sminos';
 import type { ToolText } from './sminos/text';
 import { textOf } from './told';
 // E4c start
@@ -425,13 +428,21 @@ export function withAllExpanded(state: TranscriptState): TranscriptState {
 // Per-turn derivation
 
 const waitsChanged = ({ waits }: MemoEntry, state: TranscriptState): boolean => waits !== undefined && waits.read !== state.waits && waits.of.some((id) => waits.read?.get(id) !== state.waits?.get(id));
+const fatesChanged = ({ fates }: MemoEntry, state: TranscriptState): boolean => fates !== undefined && fates.read !== state.fates && fates.of.some((key) => fates.read?.get(key) !== state.fates?.get(key)); // RW10 G7
+/** RW10 G7: a turn read again for a message's later step alone: every row that says what it said is the row it was. */
+const keptRows = (rows: Row[], before: readonly Row[]): Row[] => {
+  const held = new Map(before.map((row) => [row.id, row]));
+  return rows.map((row) => (sameValue(held.get(row.id), row) ? held.get(row.id)! : row));
+};
 
 function rowsOfTurn(state: TranscriptState, turn: TurnState): Row[] {
   let memo = state.memo.get(turn.id);
   const stamp = state.ui.stamps.get(turn.id) ?? 0;
-  if (!memo || memo.version !== turn.version || memo.uiVersion !== state.ui.global || memo.uiStamp !== stamp || (memo.agents !== undefined && memo.agents.read !== state.agents) || waitsChanged(memo, state)) {
+  const stale = !memo || memo.version !== turn.version || memo.uiVersion !== state.ui.global || memo.uiStamp !== stamp || (memo.agents !== undefined && memo.agents.read !== state.agents) || waitsChanged(memo, state);
+  if (!memo || stale || fatesChanged(memo, state)) {
     const derived = deriveTurn(turn, state);
-    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, messages: derived.messages, work: derived.work, ...(derived.readAgents && { agents: { read: state.agents } }), ...(derived.agentIds.length > 0 && { waits: { read: state.waits, of: derived.agentIds } }) };
+    if (memo && !stale) derived.rows = keptRows(derived.rows, memo.rows);
+    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, messages: derived.messages, work: derived.work, ...(derived.readAgents && { agents: { read: state.agents } }), ...(derived.agentIds.length > 0 && { waits: { read: state.waits, of: derived.agentIds } }), ...(derived.sent.length > 0 && { fates: { read: state.fates, of: derived.sent } }) };
     state.memo.set(turn.id, memo);
   }
   const { receipts, spills } = state.ui;
@@ -528,6 +539,7 @@ interface TurnDerivation {
   work: TurnWork; // what the turn did, disclosed or not
   agentIds: readonly string[]; // the agents its rows name
   readAgents: boolean; // the rows read the host's agent lookup (L197): they re-derive when it changes
+  sent: readonly string[]; // RW10 G7: where the messages it sent stand (`refKey`)
 }
 
 // How many per-turn derivations ran (instrumentation: the memo tests pin that readers of the memo derive nothing).
@@ -589,6 +601,11 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     readAgents = true;
     const looked = state.agents?.get(key);
     return looked?.kind === 'agent' ? looked : null;
+  };
+  const sentRefs: string[] = []; // RW10 G7
+  const fatesOf: FatesOf = (to, refs) => {
+    sentRefs.push(...refs.map(refKey));
+    return fatesFor(to, refs, state?.fates);
   };
   const titleOf = artifactTitlesIn(state, turn); // UX wave U2 (l6-artifacts-12)
 
@@ -1151,7 +1168,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         break;
       case 'message': { // P4-R7
         const rec = messageCalls.get(item.toolUseId)!;
-        const row = presentationOf(rec.use.toolName) === 'sent' ? sentRow(rec, turn.id, agentOf, context) : toHumanRow(rec, turn.id, context);
+        const row = presentationOf(rec.use.toolName) === 'sent' ? sentRow(rec, turn.id, agentOf, fatesOf, context) : toHumanRow(rec, turn.id, context);
         resolved.push(row !== null ? { kind: 'row', row } : { kind: 'cell', cell: headCell(cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf), rec, state?.cut?.heads) });
         break;
       }
@@ -1304,8 +1321,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
-  if (cutAt >= 0) return { rows: afterUnread(rows, unreadRows, unreadOpening ? new Set([user, ...userBeside].map((row) => row?.id)) : new Set()), messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents }; // RW5
-  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents };
+  if (cutAt >= 0) return { rows: afterUnread(rows, unreadRows, unreadOpening ? new Set([user, ...userBeside].map((row) => row?.id)) : new Set()), messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents, sent: sentRefs }; // RW5
+  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents, sent: sentRefs };
 }
 
 const agentIdsOf = (subagents: readonly SubagentGroup[]): string[] => subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId])));
@@ -1893,28 +1910,32 @@ function sendMessageRow(use: Event<'tool.use'>, result: Event<'tool.result'> | u
 // Tool rows (spec 2026-12-23, binding 4): what the sminos plugin's MessageAgent sent and its SpawnThread started, read
 // leniently from the call and its result's text (./sminos). Null for a call the engine or the person refused and for one
 // that is no message, which are the cell their record makes.
-function sentRow(rec: ToolRecord, turnId: TurnId, agentOf: (key: string) => SubagentRef | null, context: TurnContext): RowOf<'agent_message'> | null {
+function sentRow(rec: ToolRecord, turnId: TurnId, agentOf: (key: string) => SubagentRef | null, fatesOf: FatesOf, context: TurnContext): RowOf<'agent_message'> | null {
   if (rec.result !== null && rec.result.denial !== null) return null;
   const said = rec.result === null ? null : { text: resultText(rec.result.content), isError: rec.result.isError };
-  const read = rec.use.toolName === 'SpawnThread' ? spawnedBy(rec.use.input, said) : messagedBy(rec.use.input, said, agentOf);
+  const unsaid = said !== null ? fateWords({ step: 'unknown' }, null).why : context.closed ? MESSAGE.unanswered : null;
+  const read = rec.use.toolName === 'SpawnThread' ? spawnedBy(rec.use.input, said, unsaid) : messagedBy(rec.use.input, said, unsaid, agentOf, fatesOf);
   if (read === null) return null;
-  const { parties, body, started } = read;
-  const failed = parties.filter((party) => party.delivery === 'failed');
+  const { parties, body, started, refs } = read;
+  const failed = parties.filter((party) => reachOf(party) === 'undelivered');
   const preview = previewOf(body);
   const row: RowOf<'agent_message'> = {
     id: rowId.agentMessage(rec.use.id), turnId, at: rec.use.at, kind: 'agent_message', flow: 'out', direction: 'between', from: null, to: null, text: '',
     peer: {
       sender: null, recipient: { name: parties[0]!.name, address: parties[0]!.address ?? parties[0]!.name }, body, preview, replyTo: null, toolUseId: rec.use.toolUseId, messageUuid: null,
-      result: said === null ? (context.closed ? 'unanswered' : 'pending') : failed.length > 0 ? 'failed' : 'sent', resultText: failed[0]?.why ?? null, summary: null, parties, ...(started !== undefined && { started }),
+      result: said === null ? (context.closed ? 'unanswered' : 'pending') : failed.length > 0 ? 'failed' : 'sent', resultText: failed[0] === undefined ? null : whyOf(failed[0]), summary: null, parties, ...(started !== undefined && { started }), ...(refs !== undefined && refs.length > 0 && { refs }),
     },
   };
   return { ...row, text: `${textOf(whoOf(row))}: ${preview}` };
 }
 // Tool rows (spec 2026-12-23, binding 3): the messages, session starts and agents of a turn that failed and that a later
 // one of the turn made good: every party it did not reach was reached, the session was started, the agent of that name
-// finished. A message's row says so itself; its red would claim what no longer stands.
+// finished. A message's row says so itself; its red would claim what no longer stands. RW10 G7: only what is known to have
+// been handed to the same session does so for a message (`sameRecipient`): one that is only written here may never arrive,
+// and one name can be two sessions.
 function laterAnswered(rows: readonly Row[], sent: SentOutcome): Set<unknown> {
   const made = new Set<string>();
+  const reachedLater: ReturnType<typeof namedBy>[] = [];
   const answered = new Set<unknown>();
   const known = (name: string) => name.replace(/^@/, '').toLowerCase();
   for (const row of rows.toReversed()) {
@@ -1927,16 +1948,17 @@ function laterAnswered(rows: readonly Row[], sent: SentOutcome): Set<unknown> {
       const { started, body = '' } = row.peer ?? {};
       const lost = sent(row) === 'failed';
       const parties = partiesOf(row);
-      const failed = row.peer == null ? parties : parties.filter((party) => party.delivery === 'failed');
-      const reached = lost && row.peer == null ? [] : parties.filter((party) => party.delivery === 'sent');
+      const failed = row.peer == null ? parties : parties.filter((party) => reachOf(party) === 'undelivered');
+      const reached = lost && row.peer == null ? [] : parties.filter((party) => handedOver(reachOf(party)));
       if (lost) {
-        const good = failed.length > 0 && (started === undefined ? failed.every((party) => made.has(`message ${known(party.name)}`)) : made.has(`start ${known(failed[0]!.name)}`) || made.has(`brief ${body}`));
+        const good = failed.length > 0 && (started === undefined ? failed.every((party) => reachedLater.some((later) => sameRecipient(later, namedBy(row, party)))) : made.has(`start ${known(failed[0]!.name)}`) || made.has(`brief ${body}`));
         if (good) {
           answered.add(row);
           if (row.peer != null) row.peer = { ...row.peer, repaired: true };
         }
       }
-      for (const party of reached) made.add(`${started === undefined ? 'message' : 'start'} ${known(party.name)}`);
+      if (started === undefined) reachedLater.push(...reached.map((party) => namedBy(row, party)));
+      else for (const party of reached) made.add(`start ${known(party.name)}`);
       if (started !== undefined && reached.length > 0) made.add(`brief ${body}`);
     }
   }
@@ -1944,26 +1966,34 @@ function laterAnswered(rows: readonly Row[], sent: SentOutcome): Set<unknown> {
 }
 // "message to planner not delivered", "2 messages not delivered", "planner not started"
 function failedMessage(row: RowOf<'agent_message'>): string {
-  const failed = partiesOf(row).filter((party) => party.delivery === 'failed');
+  const failed = partiesOf(row).filter((party) => reachOf(party) === 'undelivered');
   if (row.peer?.started !== undefined) return `${failed[0]?.name ?? 'a session'} ${MESSAGE.notStarted}`;
   if (failed.length > 1) return `${failed.length} messages ${MESSAGE.failed}`;
   return `message to ${(failed[0] ?? partiesOf(row)[0]!).name} ${MESSAGE.failed}`;
 }
-function messagedBy(input: unknown, said: ToolText | null, agentOf: (key: string) => SubagentRef | null): { parties: MessageParty[]; body: string; started?: undefined } | null {
+// RW10 G7: what became since of a call's message at each of its recipients, before its row is made: the turn's last line and the
+// mending of an earlier failure read the row
+type FatesOf = (to: readonly Address[], refs: readonly RecordedRef[]) => (KnownFate | null)[];
+// `unsaid`: why nothing is known of one the call's result says nothing of; null while the call still runs, which is no doubt
+function messagedBy(input: unknown, said: ToolText | null, unsaid: string | null, agentOf: (key: string) => SubagentRef | null, fatesOf: FatesOf): { parties: MessageParty[]; body: string; started?: undefined; refs: RecordedRef[] } | null {
   const sent = parseMessageAgent(input, said);
   if (sent === null) return null;
-  const parties = sent.to.map(({ address, name, delivery, why }): MessageParty => {
+  const known = fatesOf(sent.to.map(({ address }) => address), sent.refs);
+  const parties = sent.to.map(({ address, name, delivery, why: given, machine: named }, i): MessageParty => {
+    // a broadcast that was recorded and names no one reached no one
+    const why = given ?? (delivery === 'unknown' && !(address.kind === 'broadcast' && sent.refs.length > 0) ? unsaid : null);
+    const machine = known[i]?.machine ?? named;
     const agent = address.kind === 'agent' && address.id === null ? agentOf(address.agent ?? address.name ?? '') : null;
-    return { name: agent?.name ?? nameOf(address, name), address: address.kind === 'session' ? address.written : null, ...(agent !== null && { agent }), delivery, why };
+    return { name: agent?.name ?? nameOf(address, name), address: address.kind === 'session' ? address.written : null, ...(agent !== null && { agent }), delivery, why, ...(machine !== null && { machine }), ...(known[i] != null && { fate: known[i].fate }) };
   });
-  return { parties, body: unwrapped(sent.message) };
+  return { parties, body: unwrapped(sent.message), refs: sent.refs };
 }
-function spawnedBy(input: unknown, said: ToolText | null) {
+function spawnedBy(input: unknown, said: ToolText | null, unsaid: string | null) {
   const spawned = parseSpawn(input, said);
   if (spawned === null) return null;
   const { outcome, name, id, address, machine, why } = spawned;
-  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why };
-  return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome } };
+  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why: why ?? (outcome === 'unknown' ? unsaid : null) };
+  return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome }, refs: undefined };
 }
 
 // A subagent's message to the person, or their reply to it, where it reached the main conversation: headed by the task the

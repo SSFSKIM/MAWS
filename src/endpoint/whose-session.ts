@@ -79,7 +79,7 @@ export function mayReadEnded(held: Ownership, member: string, alone: (name?: str
 }
 
 type RunByMaws = Extract<SessionTarget, { lane: 'B' }>;
-type Ranks = Pick<SessionRanks, 'holds' | 'terminal' | 'recorded'>;
+type Ranks = Pick<SessionRanks, 'holds' | 'terminal' | 'recorded' | 'ended'>;
 
 /** Whether sminos holds a terminal's record of an engine session. */
 export const isTerminal = (records: Pick<RecordSource, 'record'>, engineSession: string): boolean => records.record({ lane: 'A', session: engineSession }) !== null;
@@ -109,6 +109,24 @@ export type Came = {
 export type Whose = { lane: 'A' | 'B'; address: string };
 
 /**
+ * Of a record the member holds, whether what is of the engine session `from` is theirs too, where the record has moved on
+ * from that, or hasn't got to it: held on sminos's record of it, or where sminos dropped it, by its statement (earlier.ts).
+ * A sminos that makes none can't say here whose it was, and it goes to whom it goes without asking.
+ */
+export function holdsEarlier(ranks: Ranks, named: NonNullable<Placement>, from: string | null, grade: SessionRank): boolean {
+  if (from === null || named.target.session === from) return true;
+  if (ranks.terminal?.(from)) return ranks.holds({ target: { lane: 'A', session: from } }, grade);
+  if (ranks.recorded?.(from) === true) return ranks.holds({ ...named, target: { ...named.target, session: from } }, grade);
+  return ranks.ended?.(from) ?? true;
+}
+
+/** The engine session `came` is of, where the record `seen` places last names another; none for a terminal's request, which ends with its process. */
+export function earlierOf(seen: readonly Placement[], came: Came): string | null {
+  const named = seen.at(-1) ?? null;
+  return named === null || came.session === null || came.session === named.target.session || (came.by !== undefined && came.by !== 'maws') ? null : came.session;
+}
+
+/**
  * Whose `came` is, where the member holds `grade` on that; else null, without a reason: a session they don't, one that is
  * gone, a request of a process that isn't the one there now, a record that moved under the read. `seen`: every placement
  * the caller read or heard of the record it hangs on, the latest last; none may widen a right.
@@ -126,20 +144,21 @@ export function whose(ranks: Ranks, seen: readonly Placement[], came: Came, grad
   }
   if (named === null || (came.by !== undefined && came.by !== 'maws')) return null;
   if (!seen.every((placement) => ranks.holds(placement, grade))) return null;
-  // of an engine session the record has moved on from, or hasn't got to: where sminos has a record of it, held on that one
-  // too. Where it has none (it dropped it) nobody can say here whose it was, and it goes to whom it goes without asking.
-  if (named.target.session !== from && ranks.recorded?.(from) === true && !ranks.holds({ ...named, target: { ...named.target, session: from } }, grade)) return null;
+  if (!holdsEarlier(ranks, named, from, grade)) return null;
   return { lane: 'B', address: named.target.appSessionId };
 }
+
+/** A terminal's request: its launch is what says whose it is, and a device that doesn't ask is told of none. */
+const ofTerminal = (item: unknown): boolean => typeof (item as { id?: unknown } | null)?.id === 'string' && isLaneAItem((item as { id: string }).id);
 
 /** The kinds of attention item read from a conversation; any other is a process's, asked or lost by it. */
 const OF_THE_CONVERSATION: ReadonlySet<unknown> = new Set(['error', 'async_input', 'essential_unread']);
 
 /** Where an attention item came from; `launch`, the one it was raised under, as the attention service says it (`launches`). */
 export function cameOf(item: unknown, launch: string | undefined): Came {
-  const { id, sessionId, kind } = (typeof item === 'object' && item !== null ? item : {}) as { id?: unknown; sessionId?: unknown; kind?: unknown };
+  const { sessionId, kind } = (typeof item === 'object' && item !== null ? item : {}) as { sessionId?: unknown; kind?: unknown };
   const session = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
-  if (typeof id === 'string' && isLaneAItem(id)) return { session, by: { launch: launch ?? null } };
+  if (ofTerminal(item)) return { session, by: { launch: launch ?? null } };
   return OF_THE_CONVERSATION.has(kind) ? { session } : { session, by: 'maws' };
 }
 
@@ -148,8 +167,10 @@ export const whoseItem = (ranks: Ranks, seen: readonly Placement[], item: unknow
 
 /**
  * Whether an attention item goes to a device that doesn't ask for terminal sessions, which is told what it was before one
- * could ask: what hangs on a record whose every placement seen is a session MAWS runs that the member views, whatever
- * engine session it came from; and where it lists `rl2.sheet` (`listed`), a blocking task's mark on a terminal session.
+ * could ask: what hangs on a record whose every placement seen is a session MAWS runs that the member views; and where it
+ * lists `rl2.sheet` (`listed`), a blocking task's mark on a terminal session. The engine session it came from counts
+ * where sminos can say whose one was that it dropped (`ended`).
  */
 export const goesUnasked = (ranks: Ranks, seen: readonly Placement[], item: unknown, listed: boolean): boolean =>
-  seen.length > 0 && seen.every((placement) => ranks.holds(placement, 'view') || (listed && isMark(item) && placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, 'view')));
+  seen.length > 0 && seen.every((placement) => ranks.holds(placement, 'view') || (listed && isMark(item) && placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, 'view'))) &&
+  (ranks.ended === undefined || (!ofTerminal(item) && holdsEarlier(ranks, seen.at(-1)!, cameOf(item, undefined).session, 'view')));

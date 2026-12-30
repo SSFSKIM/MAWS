@@ -19,7 +19,7 @@ import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
 import { HiddenBandItems } from '../frame/BandMenu'; // the mod client repair's U4
-import type { ChipBinding } from '../frame/bindings';
+import type { ChipBinding, FrameBindings } from '../frame/bindings';
 import { useOpenWhileShown } from '../frame/draft-shown';
 import { UNAVAILABLE_HINT } from '../mentions/items';
 import { useRegisteredWidgets, type WidgetCommandName } from '../mentions/widgets';
@@ -49,12 +49,13 @@ const NO_DIRECTORIES: ChipBinding<string[]> = { value: [], options: [], disabled
 export interface PlusMenuProps {
   appSessionId?: AppSessionId;
   cwd: string;
+  terminalMedia?: FrameBindings['terminalMedia'];
   editor: RefObject<EditorHandle | null>;
   directories?: ChipBinding<string[]>; // the frame's binding: a started session's flag settings, or an unstarted one's intent
   tools?: ChipBinding<MawsToolSet> | null; // board ticket 421: the frame's binding; none, no Tools submenu
 }
 
-export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null }: PlusMenuProps) {
+export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia, tools = null }: PlusMenuProps) {
   const widgets = useRegisteredWidgets();
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
   const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
@@ -64,9 +65,21 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
   const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out
   const pick = async (kind: 'files' | 'photos') => {
-    const result = await ipc.invoke('layout.pickFiles', { kind, directory: cwd === '' ? null : cwd, multiple: true });
-    if (!result.ok) return void toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
-    await editor.current?.attachPicked(result.value.files);
+    const files = ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || cwd === '' ? null : cwd, multiple: true }).then((result) => {
+      if (result.ok) return result.value.files;
+      toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
+      return [];
+    });
+    if (terminalMedia) return editor.current?.attachPicked(files);
+    const picked = await files;
+    await editor.current?.attachPicked(picked);
+  };
+  const picker = (kind: 'files' | 'photos') => {
+    const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : 'Files and folders…';
+    const icon = kind === 'photos' ? <PhotoIcon /> : <AttachIcon />;
+    return terminalMedia && !terminalMedia.available
+      ? <RefusedMenuItem kit={DropdownMenu} label={label} reason={terminalMedia.reason} lead={icon} className={`${ACTION} aria-disabled:text-fg-faint`} />
+      : <DropdownMenu.Item onSelect={() => void pick(kind)} className={ACTION}>{icon}{label}</DropdownMenu.Item>;
   };
   const widgetItem = (label: string, name: Extract<WidgetCommandName, 'mcp' | 'plugins'>) => {
     const { rows, empty }: { rows: { name: string; detail?: string }[]; empty: string | null } = name === 'mcp' ? connectors : plugins;
@@ -98,14 +111,8 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
         </Tip>
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="start" side="top" sideOffset={8} collisionPadding={8} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-ui text-fg shadow-float">
-            <DropdownMenu.Item onSelect={() => void pick('files')} className={ACTION}>
-              <AttachIcon />
-              Files and folders…
-            </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => void pick('photos')} className={ACTION}>
-              <PhotoIcon />
-              Photos…
-            </DropdownMenu.Item>
+            {picker('files')}
+            {picker('photos')}
             {directories && (
               <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ACTION}>
                 <FolderIcon className="size-4" />
