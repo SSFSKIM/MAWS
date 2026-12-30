@@ -6,7 +6,6 @@
 //
 // Closing it at any point loses nothing but what runs in its own terminal, which is asked about first.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, linkFault, type Condition, type Press } from '@shared/machine/condition';
 import { readyOf, type ReadyStep } from '@shared/machine/ready';
 import type { MachineRef } from '@shared/machine/ref';
@@ -15,6 +14,7 @@ import { Sheet } from '../../sessions/Sheet';
 import { chooseSpawnTarget } from '../../sessions/remote-spawn';
 import { readMachines, tabProject } from '../../sessions/remote-setup';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
+import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { SPINNER } from '../../ui/spinner';
 import { newChatOn } from '../acts';
@@ -37,11 +37,12 @@ const CONNECTS_MS = 60_000;
 /** Whether the machine answered: it is up, and it said of itself what it says, or is too old to. */
 export const answers = (condition: Condition | undefined): boolean => condition !== undefined && condition.phase === 'up' && (condition.older || condition.asOf === null);
 
-export function ReadySheet({ machine, name, added, lead, chat, press, how, onClose = closeDialog }: {
+export function ReadySheet({ machine, name, added, title = added ? READY.addTitle(name) : READY.setUpTitle(name), lead, chat, press, how, onClose = closeDialog }: {
   machine: MachineRef;
   /** What it is called where the roster doesn't name it yet. */
   name: string;
   added: boolean;
+  title?: string;
   /** What came of the steps before, where the machine wasn't added by them. */
   lead?: string;
   chat: AddMachineChat | null;
@@ -123,7 +124,7 @@ export function ReadySheet({ machine, name, added, lead, chat, press, how, onClo
 
   return (
     <Sheet
-      title={added ? READY.addTitle(name) : READY.setUpTitle(name)}
+      title={title}
       width="w-[min(520px,90vw)]"
       onClose={close}
       // a key for the program in the terminal is no close of the sheet
@@ -132,7 +133,7 @@ export function ReadySheet({ machine, name, added, lead, chat, press, how, onClo
     >
       <div className="flex flex-col gap-3 text-ui-sm leading-normal">
         {lead !== undefined && <p className="m-0 text-fg">{lead}</p>}
-        <Head well={there} words={ready?.head ?? (added ? READY.waiting(name) : READY.looking(name))} how={how} />
+        <Head well={there} words={ready?.head ?? (added ? READY.added : '') + READY.waiting(name)} how={how} />
         {!there && <Waiting machine={machine} name={name} added={added} waited={now - opened} />}
         {ready?.note != null && <p className="m-0 text-warning" data-ready-note="">{ready.note}</p>}
         {ready !== null && ready.steps.length > 0 && (
@@ -266,6 +267,7 @@ function StepMark({ state }: { state: 'waiting' | 'running' | 'done' }) {
 }
 
 /** The sheet as a machine's page opens it, for one step or for whatever is left to do. */
-export function SetUpMachine({ machine, press, entry }: { machine: MachineRef; press?: Press; entry: MachineState | undefined }) {
-  return <ReadySheet machine={machine} name={entry?.name ?? ''} added={false} chat={null} press={press} />;
+export function SetUpMachine({ machine, press }: { machine: MachineRef; press?: Press }) {
+  const name = useMachines((s) => s.machines.get(machine)?.name ?? '');
+  return <ReadySheet machine={machine} name={name} added={false} chat={null} press={press} />;
 }

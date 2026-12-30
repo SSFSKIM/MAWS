@@ -288,7 +288,10 @@ export function EnrollSheet({ replace, chat = null, follow, enrolling, may, sign
   const rights = useRightsOn(candidate?.ref ?? null);
 
   // RW11 H2: signed isn't done: the machine is to answer, and to be worked on, as after the way over SSH
-  if (done !== null) return <ReadySheet machine={done.ref} name={done.name} added chat={chat} onClose={onClose} />;
+  if (done !== null) {
+    const again = replace !== null;
+    return <ReadySheet machine={done.ref} name={done.name} added={!again} title={again ? ORG.reenrollTitle(done.name) : undefined} lead={again ? ORG.reenrolled(done.name) : undefined} chat={chat} onClose={onClose} />;
+  }
   return (
     <Sheet title={replace === null ? ORG.enrollTitle : ORG.reenrollTitle(replace.name)} width="w-[min(520px,90vw)]" onClose={close}>
       <SheetForm submitLabel={form.submit} submitClass={PRIMARY} canSubmit={form.can} onSubmit={form.act} cancelLabel={form.cancel} pressOnly={inTheWay !== null && !inTheWay.other.mine}>

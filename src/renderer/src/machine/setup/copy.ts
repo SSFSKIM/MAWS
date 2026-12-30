@@ -3,8 +3,8 @@
 export const READY = {
   addTitle: (machine: string) => `Add ${machine}`,
   setUpTitle: (machine: string) => `Set up ${machine}`,
-  waiting: (machine: string) => `Added. Waiting for ${machine} to answer…`,
-  looking: (machine: string) => `Looking at ${machine}…`,
+  added: 'Added. ',
+  waiting: (machine: string) => `Waiting for ${machine} to answer…`,
   // said once the wait has lasted: nothing of it is lost by closing
   goesOn: (machine: string) => `It goes on by itself, also with this closed: ${machine} is in the sidebar, and can be chosen for a chat once it answers.`,
   before: 'Before you can chat there',

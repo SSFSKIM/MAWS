@@ -833,7 +833,7 @@ export const ORG = {
   endAndStart: 'End it and start again',
   endListed: (name: string) => `${name} was approved in the meantime and is in your org.`,
   endFailed: 'It couldn’t be ended: the hub didn’t answer, or refused. Try again.',
-  enrollApproved: (name: string, version: number) => `Enrolled ${name}. Signed version ${version}.`,
+  reenrolled: (name: string) => `The new key of ${name} is approved.`, // RW11 H2: over the last step, which says when it answers
   enrollProblems: {
     expired: 'The enrollment expired before it was approved. Start over.',
     'not-yours': 'Another admin started this enrollment, and the hub answers only to them. Ask them to finish it, or Start over to enroll the machine yourself.',

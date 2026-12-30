@@ -277,6 +277,35 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
   });
 
 
+  // RW11 H2: the add sheet's last step waits for this, and asks the link to try as the sheet does
+  it('added isn’t done at the signature: the machine answers this Mac over its link within seconds of it, and one that was off once it is back', async () => {
+    const took: number[] = [];
+    for (const off of [false, true]) {
+      const h = await host();
+      const name = named();
+      await enter(h, await start({ name }));
+      await candidate();
+      let signed = 0;
+      const sign = async () => {
+        expect(await approve()).toMatchObject({ ok: true });
+        signed = Date.now();
+      };
+      if (off) await h.restart(async () => (await sign(), await sleep(3_000)));
+      else await sign();
+      const link = relayLink({ session: a, machine: { ref: h.ref, name }, profile: scratch.dir('a'), log });
+      const asks = setInterval(() => link.carrier() === null && link.probe('person'), 3_000);
+      try {
+        await until(() => link.carrier() === 'relay', `${name} answers`, 30_000);
+        took.push(Date.now() - signed);
+      } finally {
+        clearInterval(asks);
+        link.close();
+      }
+    }
+    console.info(`[ready] signature to answer over the relay: ${took[0]} ms; off for 3 s meanwhile: ${took[1]} ms`);
+    expect(took[0]).toBeLessThan(10_000);
+  });
+
   it('the machine is off as its state is signed: started again it changes over by itself', async () => {
     const h = await host();
     await enter(h, await start({ name: 'asleep' }));
