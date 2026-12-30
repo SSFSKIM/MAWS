@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 [[ $(uname) == Linux && -n ${DEVCLOUD_CORES:-} ]] || { echo 'The Linux pool only' >&2; exit 2; }
 for tool in xvfb-run Xvfb xauth sudo; do command -v "$tool" || { echo "Missing $tool"; exit 2; }; done
 if [[ -z ${DISPLAY:-} ]]; then exec xvfb-run -a -s '-screen 0 1920x1080x24' bash scripts/rw-transition.sh "$@"; fi
-pin=470ad9add79dce27941ddad62e06c067b09c1fa2
+pin=${RW_OUTGOING:-700945310f70951ac78573158d6f0b620f308a7c} # the installed build, Staging 21; its commit has to be in this checkout's history
 echo "RW12: $pin <-> $(git rev-parse HEAD)"
 scratch=$(mktemp -d)
 peer="$PWD/.claude/worktrees/rw12-peer-$$"
