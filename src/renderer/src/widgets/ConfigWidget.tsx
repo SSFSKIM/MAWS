@@ -7,6 +7,7 @@
 import * as z from 'zod';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GetSettingsResponse } from '@shared/wire/control';
+import { ipc } from '../ipc/client';
 import { runAction } from '../keymap/actions-runtime';
 import { useSessions } from '../stores/sessions';
 import { CONFIG, SHARED, WIDGET_TITLE } from './copy';
@@ -96,7 +97,7 @@ export function ConfigBody({ view, machine, cwd, configHome, close }: { view: Co
             runAction('settings.open');
           }}
         >
-          {CONFIG.mawsSettings}
+          {machine === ipc.localMachine ? CONFIG.mawsSettings : `${CONFIG.mawsSettings} on this Mac`}
         </TextButton>
       </div>
     </div>

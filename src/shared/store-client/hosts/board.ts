@@ -37,6 +37,8 @@ export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy
 export type BoardHostDeps = {
   machine: string; // the machine's ref
   copy: Pick<StoreCopy, 'records' | 'presses'> & { machines(): readonly MachineStanding[] };
+  /** Supplied by a surface taking files: the sign-in they were chosen under. */
+  fileGeneration?(): number;
   acts: Pick<Pressing, 'press' | 'again' | 'upload'> & { cancelPress(machine: string, key: string): Promise<unknown> };
   frames: SealedFrameHost;
   openLink: (url: string) => void;
@@ -63,6 +65,9 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
   /** An act the set takes, the part takes acts, and H3's kind names (S14). */
   const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
   const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
+  const takesFiles = () => deps.fileGeneration !== undefined && takes() && !status()?.gone && copied().takesFiles === true;
+  // A surface that does not offer attachments keeps the store adapter's original, lower-level staging contract.
+  const canStage = deps.fileGeneration === undefined ? takes : takesFiles;
   const staging = inTurn(async (file, admitted) => {
     const check = await checkAttached(file);
     if (!check.ok) return { ok: false, why: check.why, message: check.why === 'kind' ? 'Not a picture or a video this page can attach.' : 'Too large to attach.' };
@@ -94,7 +99,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
     get takesDismiss() {
       return takesAct('dismiss', setTakesDismiss);
     },
-    takesFiles: false, // S14: until H3's M7 says from which version a press brings files
+    get takesFiles() { return takesFiles(); },
     markdown: { diagrams: deps.diagrams },
     openLink: deps.openLink,
     async file(id, kind, signal) {
@@ -103,12 +108,16 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       if (record === undefined || named === undefined || named.type !== kind) return { ok: false, why: 'gone' };
       return deps.file(record.envelope.id, id, kind, signal);
     },
-    admit: () => () => takes(),
-    stage: (file, admitted) => staging(file, () => takes() && (admitted?.() ?? true)),
+    admit() {
+      const chosen = deps.fileGeneration?.();
+      return () => chosen === deps.fileGeneration?.() && canStage();
+    },
+    stage: (file, admitted) => staging(file, () => canStage() && (admitted?.() ?? true)),
     frame: (document) => deps.frames.frame(document),
     open: (href) => deps.frames.open(href),
-    press: (line) =>
-      acts.press({
+    press: (line) => deps.fileGeneration && 'files' in line && line.files?.length && !takesFiles()
+      ? Promise.resolve({ sent: 'no', message: 'This machine is not taking files. Open the task there to attach one.' })
+      : acts.press({
         machine,
         kind: TASK,
         record: line.task,

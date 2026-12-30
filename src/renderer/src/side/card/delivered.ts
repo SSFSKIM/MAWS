@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { waitForHumanPromptDelivery } from '../../composer/submit/human-prompt-delivery';
+import { waitForHumanPromptDelivery, WRITTEN_WITHIN_MS } from '../../composer/submit/human-prompt-delivery';
 import type { HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { ipc } from '../../ipc/client';
 import { watchLaunch } from '../../lane-b/open-launch'; // RW5
@@ -52,7 +52,7 @@ function queuedDelivery(child: AppSessionId, queueId: string, signal: AbortSigna
     };
     if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
-    off = watchLaunch(client, child, ['queue.transition'], observe, fail);
+    off = watchLaunch(client, child, ['queue.transition'], observe, fail, { since: Date.now() - WRITTEN_WITHIN_MS, heard: () => released.size > 0 });
   });
 }
 

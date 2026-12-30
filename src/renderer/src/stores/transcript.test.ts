@@ -532,7 +532,11 @@ describe('transcript store: the to-human view', () => {
     await back;
     expect(ui(store).noTurnFold).toBe(true);
 
-    expect(ui((await attach(false)).store).noTurnFold).toBe(false); // a session that never sent one: the plain transcript
+    const none = await attach(false);
+    expect(ui(none.store).noTurnFold).toBe(false); // a session that never sent one: the plain transcript
+    // RW10 G13: known only once what came first is on screen
+    none.pages.setState({ olderMessage: true });
+    expect(ui(none.store).noTurnFold).toBe(true);
   });
 
   it('the flip derives every turn once, and no token batch after it derives any', async () => {

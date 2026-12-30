@@ -83,7 +83,7 @@ export interface EditorHandle {
   serialize(): Serialized;
   clear(): void;
   removeAttachment(id: string): void;
-  attachPicked(files: PickedFile[] | Promise<PickedFile[]>): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
+  attachPicked(files: PickedFile[] | Promise<PickedFile[]>, canAddDirectory?: boolean): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
   // P3-G (§D4.3): as a drop of the files at the caret, once the stored draft is restored (Mark-up's Add to chat, the
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
@@ -1552,7 +1552,7 @@ export class EditorController {
         this.setDoc(emptyDoc(), { silently: false, caret: null });
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
-      attachPicked: (files) => this.readBatch(async () => {
+      attachPicked: (files, canAddDirectory) => this.readBatch(async () => {
         // The native picker may already be open while a previous submission is settling. Hold this
         // batch through its selection, at the same editor epoch, and judge availability on return.
         const epoch = this.attachmentEpoch;
@@ -1570,9 +1570,23 @@ export class EditorController {
               continue;
             }
           }
+          const machine = this.inputs.uploadsTo ?? null;
+          if (machine !== null && !terminalMedia) {
+            if (file.mediaType === 'inode/directory') {
+              warn(canAddDirectory ? `To add a folder on ${machine}, use Add directory…` : `A folder on ${machine} can’t be added from here.`);
+              continue;
+            }
+            const action = classifyRemoteFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes }, machine);
+            if (action.kind === 'refused') {
+              warn(action.reason);
+              continue;
+            }
+            if (action.kind === 'upload' && file.data !== null) {
+              this.addAttachment({ id: atomId('attachment'), kind: 'file', name: file.name, mediaType: file.mediaType ?? 'application/octet-stream', bytes: file.bytes, data: file.data, persisted: true });
+              continue;
+            }
+          }
           if (file.data === null) {
-            // P5 O7 M4: a path names nothing on another machine, and the + menu read no bytes of this file
-            const machine = this.inputs.uploadsTo ?? null;
             const refusal = pathRefusal(file.name, file.path); // U1c: such a path is mentioned by no one (paste.ts)
             if (machine !== null) warn(PICKED_BY_PATH(file.name, machine));
             else if (refusal !== null) warn(refusal);
