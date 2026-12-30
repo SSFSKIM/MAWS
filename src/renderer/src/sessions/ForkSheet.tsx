@@ -8,9 +8,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { BranchChoice } from '@shared/sessions/intent';
 import { defaultBranchName, validateWorktreeName } from '@shared/sessions/worktree';
 import { ipc } from '../ipc/client';
-import { useSessions } from '../stores/sessions';
+import { useElsewhereMachine } from '../lane-b/remote-session';
+import { useForkUnavailable } from '../lane-b/remote-unavailable';
 import { closeDialog } from './dialogs';
-import { forkSession } from './record-ops';
+import { forkSession, useRecord } from './record-ops';
 import { Sheet, SheetForm } from './Sheet';
 import { CHOICE, FIELD, PRIMARY } from './ui';
 import { defaultWorktreeName } from './useSetupIntent';
@@ -18,7 +19,10 @@ import { displayTitle } from './title';
 import { machineOf } from '@shared/machine/address';
 
 export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useSessions((s) => s.records.get(appSessionId) ?? null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const record = useRecord(appSessionId, setReadError);
+  const machine = useElsewhereMachine(appSessionId);
+  const unavailable = useForkUnavailable(appSessionId, true);
   const [name, setName] = useState(() => defaultWorktreeName());
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [branchName, setBranchName] = useState<string | null>(null); // null: follows the name
@@ -34,14 +38,16 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
     if (directory === null) return;
     let live = true;
     void ipc.invoke('git.branches', { directory }, { machine: machineOf(appSessionId), session: appSessionId }) /* P5 O7 M4: made from the session */.then((result) => {
-      if (live && result.ok) setBranches(result.value.branches.map((b) => b.name));
+      if (!live) return;
+      if (result.ok) setBranches(result.value.branches.map((b) => b.name));
+      else setReadError(result.error.message);
     });
     return () => {
       live = false;
     };
   }, [appSessionId, directory]);
 
-  if (record === null) return null;
+  if (record === null) return <Sheet title="Fork to a new worktree">{unavailable ?? readError ?? 'Reading the session…'}</Sheet>;
   const nameProblem = validateWorktreeName(name);
   const newBranch = branchName ?? defaultBranchName(name);
   const branch: BranchChoice = mode === 'new' ? { kind: 'new', name: newBranch.trim(), base: base.trim() || 'HEAD' } : { kind: 'existing', name: existing };
@@ -58,8 +64,8 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
 
   return (
     <Sheet title="Fork to a new worktree">
-      <SheetForm canSubmit={valid && !busy} onSubmit={() => void submit()} submitLabel={busy ? 'Forking…' : 'Fork'} submitClass={PRIMARY}>
-        <p className="m-0 text-ui-sm text-fg-muted">from {displayTitle(record)}</p>
+      <SheetForm canSubmit={valid && !busy && unavailable === null} onSubmit={() => void submit()} submitLabel={busy ? 'Forking…' : 'Fork'} submitClass={PRIMARY}>
+        <p className="m-0 text-ui-sm text-fg-muted">from {displayTitle(record)}{machine !== null && ` on ${machine}`}</p>
         <label className="flex flex-col gap-1 text-ui-sm text-fg-muted">
           Worktree
           <input
@@ -110,7 +116,7 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
             </select>
           )}
         </fieldset>
-        {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
+        {(unavailable ?? error ?? readError) && <p className="m-0 text-ui-sm text-danger">{unavailable ?? error ?? readError}</p>}
       </SheetForm>
     </Sheet>
   );

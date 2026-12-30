@@ -21,6 +21,7 @@ import type { HandlerContext } from '@shared/ipc/client';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { registerSessionServiceHandlers } from '../../src/services/sessions/service-register';
 import { sessionIdFor, summary } from '../support/index-fixture';
+import { ScratchRepo } from '../support/scratch-repo';
 import { SessionHarness } from '../support/session-harness';
 import { iso } from './org-fixtures';
 import { act, done, makeOrg, openRemote, ORG, startEndpoint, stopAll, type Fixture, type Org, type Remote } from './sub-harness';
@@ -52,12 +53,12 @@ async function machine(): Promise<{ f: Fixture; h: SessionHarness }> {
 
 let sid = 0x9f00;
 /** A lane B session MAWS runs, with a conversation to fork, `owners` its record's (the machine's by default). */
-function source(f: Fixture, h: SessionHarness, owners: string[] = ['@machine']): { app: AppSessionId; engine: SessionId } {
+function source(f: Fixture, h: SessionHarness, owners: string[] = ['@machine'], directory = h.work): { app: AppSessionId; engine: SessionId } {
   const engine = sessionIdFor(sid++);
-  h.trustDirectory(h.work);
-  const record = h.index.sessions.upsertFromSummary(summary({ sessionId: engine, directory: h.work, customTitle: 'Studio plan' })).record;
+  h.trustDirectory(directory);
+  const record = h.index.sessions.upsertFromSummary(summary({ sessionId: engine, directory, customTitle: 'Studio plan' })).record;
   h.index.sessions.applyEngineStatus(record.appId, { permissionMode: DEFAULT_MODE });
-  h.writeTranscript(h.work, engine);
+  h.writeTranscript(directory, engine);
   f.records.set({ lane: 'B', session: engine, owners, shares: [] }, record.appId);
   return { app: record.appId, engine };
 }
@@ -108,6 +109,35 @@ describe('a fork from another machine', () => {
     expect(h.host.calledWith('session.send')).toEqual([{ appSessionId: forkId, content: 'Reply OK' }]);
   });
 
+  it('forks in a new checkout on the source machine at the chosen base, never at a path sent from here', async () => {
+    const { f, h } = await machine();
+    const repo = await ScratchRepo.create({ sentinels: false });
+    try {
+      const { app, engine } = source(f, h, ['@machine'], repo.root);
+      const a = await openRemote(f, org.a1, org.A);
+      const base = await repo.head();
+      await repo.git('branch', 'loft-base');
+      await repo.commitIn(repo.root, 'newer');
+      const target = { kind: 'newWorktree', name: 'loft', branch: { kind: 'new', name: 'new-loft', base: 'loft-base' } };
+      const args = forkArgs(app, { target });
+      expect(await act(a, a.device.action({ machine: f.ref, action: 'session.fork', args }))).toBe('step-up');
+      const ran = await run(a, await stepped(f, a, args));
+      expect(ran).toMatchObject({ ack: 'ok', outcome: { state: 'done', result: { status: 'starting' } } });
+      const forkId = (ran.outcome as { result: { appSessionId: AppSessionId } }).result.appSessionId;
+      const path = repo.path('.claude/worktrees/loft');
+      expect(h.index.sessions.get(forkId)).toMatchObject({ directory: path, worktree: { path, branch: 'new-loft' } });
+      expect(await h.settled(forkId)).toMatchObject({ phase: 'ready' });
+      expect(h.host.launches).toMatchObject([{ cwd: path, resume: { sessionId: engine, fork: true } }]);
+      expect(await repo.head('new-loft')).toBe(base);
+      expect(claimed(f)).toHaveLength(1);
+      const again = await run(a, await stepped(f, a, args));
+      expect(again.outcome).toMatchObject({ state: 'done', result: { status: 'invalid', message: expect.stringMatching(/exists/) } });
+      expect(h.host.launches).toHaveLength(1);
+    } finally {
+      repo.dispose();
+    }
+  });
+
   it('refuses a member who is not one of the machine’s owners `owners-only`, a holder of a spawn grant included, unrun', async () => {
     const { f, h } = await machine();
     const { app } = source(f, h);
@@ -126,12 +156,12 @@ describe('a fork from another machine', () => {
     expect(claimed(f)).toEqual([]);
   });
 
-  it('refuses in read-only mode `read-only`, a target other than in place `malformed`, and an unsigned fork `step-up`, each unrun', async () => {
+  it('refuses in read-only mode `read-only`, a target naming a directory `malformed`, and an unsigned fork `step-up`, each unrun', async () => {
     const { f, h } = await machine();
     const { app } = source(f, h);
     const a = await openRemote(f, org.a1, org.A);
     const worktree = { kind: 'newWorktree', name: 'loft', branch: { kind: 'new', name: 'loft', base: 'HEAD' } };
-    expect(await act(a, await stepped(f, a, forkArgs(app, { target: worktree })))).toBe('malformed');
+    expect(await act(a, await stepped(f, a, forkArgs(app, { target: { ...worktree, repoRoot: '/here' } })))).toBe('malformed');
     expect(await act(a, a.device.action({ machine: f.ref, action: 'session.fork', args: forkArgs(app) }))).toBe('step-up');
     f.endpoint.policy.set({ read_only: true });
     expect(await act(a, await stepped(f, a, forkArgs(app)))).toBe('read-only');
