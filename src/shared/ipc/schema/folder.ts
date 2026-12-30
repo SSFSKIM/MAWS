@@ -13,7 +13,7 @@ import * as z from 'zod';
 import { BINDING_MAX, PlacedSchema } from '../../machine/folder-binding';
 import type { CommandSpec } from './common';
 import { GitBranchCommitsInputSchema, GitBranchCommitsSchema, GitChangeReasonSchema, GitChangesSinceInputSchema, GitChangesSinceSchema, GitCommitDiffInputSchema, GitCommitDiffSchema, GitDiffInputSchema, GitDiffSchema, GitStatusSchema } from './git';
-import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema, FilesWriteInputSchema, FilesWriteOutputSchema } from './files';
+import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema, FilesWriteInputSchema, FilesWriteOutputSchema, MoreSchema, SavePartSchema } from './files';
 
 const BindingString = z.string().min(1).max(BINDING_MAX);
 const RefusedSchema = z.strictObject({ status: z.literal('refused'), reason: z.string(), path: z.string().optional() });
@@ -93,7 +93,7 @@ const gitCommands = {
 type FolderGitAnswer = z.infer<(typeof gitCommands)[keyof typeof gitCommands]['output']>;
 
 type AskAnswer = z.infer<typeof FolderOpenOutputSchema> | z.infer<typeof FolderListOutputSchema> | z.infer<typeof FolderReadOutputSchema> | z.infer<typeof FolderWatchOutputSchema> | z.infer<typeof FolderEntryOutputSchema> | FolderGitAnswer | void;
-type ActAnswer = z.infer<typeof FolderWriteOutputSchema>;
+type ActAnswer = z.infer<typeof FolderWriteOutputSchema> | z.infer<typeof MoreSchema>;
 
 export const commands = {
   'folder.open': { input: FolderOpenInputSchema, output: FolderOpenOutputSchema, owner: 'machine' },
@@ -102,6 +102,7 @@ export const commands = {
   'folder.watch': { input: FolderPathSchema, output: FolderWatchOutputSchema, owner: 'machine' },
   'folder.unwatch': { input: FolderPathSchema, output: z.void(), owner: 'machine' },
   'folder.entry': { input: z.strictObject({ binding: BindingString }), output: FolderEntryOutputSchema, owner: 'machine' }, // RW9 F6
+  'folder.writePart': { input: FolderWriteInputSchema.omit({ content: true }).extend({ part: SavePartSchema }), output: z.discriminatedUnion('status', [...FolderWriteOutputSchema.options, MoreSchema]), owner: 'machine' },
   'folder.write': { input: FolderWriteInputSchema, output: FolderWriteOutputSchema, owner: 'machine' }, // RW9 F3
   ...gitCommands, // RW9 F4
   // main-only, the endpoint's. `command` is one of the above and `input` what the caller sent, read here by that
@@ -117,7 +118,7 @@ export const commands = {
 export const FOLDER_ASKS = ['folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.git.watch', 'folder.git.unwatch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits', 'folder.entry'] as const;
 export type FolderAsk = (typeof FOLDER_ASKS)[number];
 /** What `folder.acted` may be asked: what changes something there. */
-export const FOLDER_ACTS = ['folder.write'] as const;
+export const FOLDER_ACTS = ['folder.write', 'folder.writePart'] as const;
 export type FolderAct = (typeof FOLDER_ACTS)[number];
 
 /** A change in a watched directory of the folder `id`; `invalidated`: the watch has ended, list and watch again. */

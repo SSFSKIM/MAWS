@@ -15,6 +15,7 @@ import { requestKind } from './answers';
 export interface LaneAEntry {
   item: AttentionItem;
   request: SessionEvent;
+  raised: LaneARaised;
   launch?: string; // RW10 X8: the launch that raised it, set by the spine's list; absent where its bridge names none
 }
 
@@ -92,5 +93,5 @@ export function laneAEntryOf(appId: AppSessionId, raised: LaneARaised, createdAt
             ...base, kind: 'permission.requested', requestId, toolUseId, toolName: raised.tool, displayName: null, input: raised.input,
             description: null, decisionReasonType: null, suggestions: raised.suggestions ?? [], blockedPath: null,
           };
-  return { item, request };
+  return { item, request, raised };
 }
