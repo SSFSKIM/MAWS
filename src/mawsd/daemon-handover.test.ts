@@ -3,10 +3,13 @@
 // answers `host.handover` as the engine host does. Detaching: the answer waits for the successor's welcome and its
 // start's adoptions, and names its pid and how many it adopted. A deferred handover's drain, a host met draining and the
 // refusals are src/shared/host/detached-transport.test.ts's; what is here is what crosses the daemon's own parts.
+import { mkdirSync, rmdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import type { RequestId } from '@shared/graph/ids';
 import { PANE_ANSWER_MS } from '@shared/maws/panes';
 import { HostBridge } from '../engine-host/tool-server/bridge'; // UX wave U9: the old host's pane request
+import type { DaemonServices, EndpointModule } from './endpoint-seam';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 
 let scene: MawsdScene;
@@ -26,6 +29,49 @@ afterEach(async () => {
 
 // its pid the answering host's (the newest engine host, the one served), as an engine host's status names its own
 const holder = (adopted: number, adopting = false) => ({ mode: 'detached', pid: scene.engines.length > 0 ? scene.lastEngine().pid : 1, startedAt: 'T', buildId: 'b', protocol: 3, wire: 'w', liveSessions: adopted, rows: adopted, idleExitMs: null, idleExitAt: null, exitWhenIdle: false, socketPath: null, logPath: null, orphansKilled: 0, holder: { hosts: adopted, adopted, failed: 0, gate: null, handover: 'none', adopting } });
+
+// RW11 H5: a press on the machine's page, through the seam its endpoint has
+it('a press hands the chats’ part over once no tool is at work and a new one could write, and not where it couldn’t', async () => {
+  let inFlight = 1;
+  let seam: DaemonServices | null = null;
+  const endpoint = { start: async (services: DaemonServices) => void (seam = services), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) } satisfies EndpointModule;
+  scene.engineSpawn = {
+    answers: {
+      'host.handover': () => {
+        scene.lastEngine().handOver();
+        return { state: 'detaching' };
+      },
+      'host.supervisorStatus': () => ({ ...holder(0), startedAt: scene.lastEngine().supervisor.startedAt, holder: { ...holder(0).holder, inFlight } }),
+    },
+  };
+  const daemon = await scene.start({ endpoint });
+  const renew = seam!.renew!;
+  expect(renew.stands('chats')).toEqual({ is: 'rests' });
+  daemon.hosts.wake('engine-host');
+  await until(() => renew.stands('chats').is === 'runs');
+  const old = scene.lastEngine();
+  const stood = renew.stands('chats');
+  const ledger = join(scene.profile.dir, 'ops.jsonl');
+  const quiet = () => {
+    inFlight = 0;
+    old.emitRaw('host.supervisorStatus', { ...holder(0), startedAt: old.supervisor.startedAt, rows: Math.random(), holder: { ...holder(0).holder, inFlight } });
+  };
+
+  expect([renew.room(), await renew.chats()]).toEqual([null, 'taken']);
+  rmSync(ledger, { force: true });
+  mkdirSync(ledger); // since the press nothing can be written there any more
+  expect(renew.room()).toBe('no-write');
+  daemon.hosts.sayReady('engine-host');
+  quiet();
+  await until(() => !renew.renewing('chats'));
+  expect([old.named('host.handover'), renew.stands('chats')]).toEqual([[], stood]);
+
+  rmdirSync(ledger);
+  expect(await renew.chats()).toBe('taken');
+  await until(() => scene.engines.length === 2 && renew.stands('chats').is === 'runs');
+  expect(renew.stands('chats')).not.toEqual(stood);
+  expect([old.named('host.handover').length, daemon.hosts.snapshot('engine-host').restarts, scene.processes.kills]).toEqual([1, 0, []]);
+});
 
 describe('daemon.restartEngineHost', () => {
   it('detaching: answered once the successor is welcomed and its adoptions have ended, with its pid and the sessions it adopted', async () => {

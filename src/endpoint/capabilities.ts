@@ -207,5 +207,9 @@ export const ENDPOINT_CAPABILITIES = [
   // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
   // it too (`Endpoint.fatesListed`).
   'rl2.fates', // FATES_CAPABILITY
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): this endpoint tells who may manage the
+  // machine what a restart or an update would stop (`machine.stops`), and takes the restart of a part (`machine.restart`).
+  // A device asks neither, and offers no restart, unless its `h2` listed this.
+  'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
   'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;
