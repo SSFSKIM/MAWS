@@ -91,11 +91,21 @@ async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean, shown?
     useLayout.getState().dropSession(appSessionId);
     useSetup.getState().setDeletion(appSessionId, null);
   } else if (result.value.status === 'partial') {
-    if (shown) return { status: 'error', error: `The conversation was only partly moved to the Trash. Finish deleting it on ${machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)}.` };
+    if (shown) return { status: 'error', error: interruptedDeleteWords(result.value, machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) };
     const manifests = await ipc.invoke('session.deletions.list', undefined);
     if (manifests.ok) useSetup.getState().applyDeletions(manifests.value.manifests);
   }
   return result.value;
+}
+
+function interruptedDeleteWords({ trashed, failed }: Extract<DeleteOutcome, { status: 'partial' }>, machine?: string): string {
+  const next = machine ? `Finish deleting it on ${machine}.` : 'Choose “Finish deleting” to try again.';
+  if (!failed.path) {
+    const moved = trashed.length ? 'The conversation is in the Trash.' : 'There were no files to move.';
+    return `${moved} MAWS couldn’t remove the session (${failed.error}). ${next}`;
+  }
+  const progress = trashed.length ? `Moved ${trashed.length}` : 'Nothing was moved';
+  return `${progress} to the Trash; ${failed.path} could not be moved (${failed.error}). ${next}`;
 }
 
 export function deleteOutcomeWords(outcome: DeleteAnswer): string | null {
@@ -110,7 +120,7 @@ export function deleteOutcomeWords(outcome: DeleteAnswer): string | null {
     case 'stop_unconfirmed':
       return 'The session has not exited yet; try again in a moment';
     case 'partial':
-      return `Moved ${outcome.trashed.length} to the Trash; ${outcome.failed.path} could not be moved (${outcome.failed.error}). Finish deleting to move the rest.`;
+      return interruptedDeleteWords(outcome);
     case 'error':
       return outcome.error;
   }

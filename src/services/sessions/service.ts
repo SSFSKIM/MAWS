@@ -1459,10 +1459,18 @@ export class SessionService {
       const retiring = this.deps.index.sessions.get(appSessionId); // MAWS #974: read before the record goes
       const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive, shown);
       if (outcome.status === 'deleted') {
-        this.endRelease(retiring); // MAWS #974
-        await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
-        // P5 O12 M11: the spawner's proof goes with the record; one left behind names a session that is gone
-        await this.spawnerProofs.remove(appSessionId).catch((error: unknown) => this.log(`the spawner's proof of ${appSessionId} was not removed: ${error instanceof Error ? error.message : String(error)}`));
+        // The record is gone. A leftover note must not turn a committed delete into a refusal.
+        const clean = async (what: string, remove: () => void | Promise<void>) => {
+          try {
+            await remove();
+          } catch (error) {
+            this.log(`could not clear ${what} for ${appSessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
+        await clean('the deletion manifest', () => this.manifests.remove(appSessionId));
+        await clean('the release', () => this.endRelease(retiring));
+        await clean('the rewind note', () => this.rewinds.clear(appSessionId));
+        await clean('the spawner’s proof', () => this.spawnerProofs.remove(appSessionId));
       }
       return outcome;
     });

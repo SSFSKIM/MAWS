@@ -670,8 +670,8 @@ export const ArchiveOutcomeSchema = z.union([
 export type ArchiveOutcome = z.infer<typeof ArchiveOutcomeSchema>;
 
 // What `session.delete` answers: the conversation moved to the Trash whole, or a refusal with nothing moved, or a stop
-// the host could not confirm (nothing moved), or a failure half-way (the transcript last, so the conversation stays
-// discoverable; a retry re-enumerates).
+// the host could not confirm (nothing moved), or an interrupted delete. On interruption, failed.path is
+// empty if all files moved but retiring the session failed. A retry re-enumerates what is left.
 export const DeleteOutcomeSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('deleted'), trashed: z.array(z.string()) }),
   z.strictObject({ status: z.literal('held'), holder: SessionHolderSchema }),

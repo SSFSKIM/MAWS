@@ -30,7 +30,7 @@ for (const carrier of ['direct', 'relay'] as const) {
       const data = join(root, 'data');
       const files = join(data, 'Trash', 'files');
       mkdirSync(files, { recursive: true });
-      const trash = process.platform === 'linux' ? { XDG_DATA_HOME: data } : { MAWS_E2E_TRASH_DIR: files };
+      const trash: Record<string, string> = process.platform === 'linux' ? { XDG_DATA_HOME: data } : { MAWS_E2E_TRASH_DIR: files };
       await repo.git('branch', 'only-on-b');
       const target = repo.path('.claude/worktrees/notes');
       const source = new SideJournal(SOURCE, cwd);

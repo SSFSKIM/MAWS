@@ -829,8 +829,13 @@ export class Members implements RecordSource, CheckoutSource {
   // The index is authoritative for a deleted conversation. Withdraw it as for Archive even if the
   // session's last member report is still here. A later discovery will say what stands then.
   async recordRemoved(app: string): Promise<void> {
-    if (!this.sessions().some((id) => this.#members.get(id)?.lane === 'B' && this.listingId(id) === app)) return;
-    this.#records.set(app, { archived: true, title: null });
+    // A member restated after restart must not rejoin by the old binding, even if sminos was
+    // away when the record went. A restored transcript can join again by its new index binding.
+    const kept = [...(this.#keptJoins() ?? [])].filter(([, id]) => id === app);
+    for (const [engine] of kept) this.#forgetJoin(engine);
+    const joined = this.sessions().some((id) => this.#members.get(id)?.lane === 'B' && this.listingId(id) === app);
+    if (joined) this.#records.set(app, { archived: true, title: null });
+    else if (kept.length === 0) return;
     await this.#ctx.listings.gone(app);
   }
 
