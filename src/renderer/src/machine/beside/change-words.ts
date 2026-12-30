@@ -80,7 +80,7 @@ export function askedOf(machine: string, of: Thing | null, ticked: number): Aske
 
 const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, string> => {
   if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
-    const own = `Which marketplace it comes from on ${machine} isn’t known, so this Mac’s says nothing of it`;
+    const own = `That it comes from the same marketplace on ${machine} as here isn’t known, so nothing of this Mac’s goes to it`;
     return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}` };
   }
   const market = thing.do === 'plugin-add' ? 'Its marketplace' : 'It';

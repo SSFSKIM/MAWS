@@ -1,7 +1,7 @@
 // What of a comparison can go to the other machine, as a list to look over (RW10 G11, P2; docs/doperpowers/specs/2026-12-30-
 // rw10-g11-machine-setup-design.md, "Make it like this Mac"). Each line has the item that would be sent for it, made from the
 // two statements that were shown and nothing read since: what goes is what was looked over.
-import { marketplaceWord, marksOfSource, pluginWord, SourceSchema, ValuesSchema, type Item, type Values } from '@shared/customized/act';
+import { marketplaceMark, marketplaceWord, marksOfSource, pluginWord, SourceSchema, ValuesSchema, type Item, type Values } from '@shared/customized/act';
 import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
@@ -27,9 +27,11 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
 }
 
 /** An option that by what it is called holds a key, whatever its value looks like. */
-const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|jwt|webhook|\bpin\b/i;
+const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
+/** What it is called in words: `device_pin` and `accessPin` have a `pin` in them. */
+const inWords = (name: string): string => name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' ');
 /** Whether a value is plainly no secret, and means the same on another machine. */
-const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value) || plainAddress(value));
+const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
 export function planOf({ key, beside, here, there, markets, options, connectors = [] }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
@@ -63,12 +65,19 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
       if (!set) return toType && required ? as(several ? 'there' : 'typed') : [];
       if (of !== null && !of.has(name)) return [];
       if (several || value === null || !ValuesSchema.safeParse({ [name]: value }).success) return as('there');
-      const goes = plain(value, home) && !NAMED_KEY.test(`${name} ${title}`);
+      const goes = plain(value, home) && !NAMED_KEY.test(inWords(`${name} ${title}`));
       (goes ? copied : own)[name] = value;
       return goes ? as('copied', value) : as('chosen');
     });
     return { options: said, own, ...(Object.keys(copied).length > 0 && { values: copied }) };
   };
+  /** This Mac's marketplace of a plugin is still the one that was shown: its options, read now, are of the plugin that is meant. */
+  const still = (id: string): boolean => {
+    const own = markets.find((each) => each.name === marketOf(id));
+    const shown = here.marketplaces.rows.find((each) => each.name === marketOf(id))?.mark;
+    return own !== undefined && [own.locator, own.locator?.replace(new RegExp(`^${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/|$)`), '~') ?? null].some((locator) => marketplaceMark(mark, own.name, own.source, locator, own.ref ?? null) === shown);
+  };
+  const moved = (id: string): boolean => (options?.[id]?.length ?? 0) > 0 && !still(id);
   /** Those that are set here and aren't there. */
   const lacking = (id: string): Set<string> => {
     const theirs = there.plugins.rows.find((each) => each.id === id)?.set;
@@ -82,10 +91,10 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
     const mine = here.marketplaces.rows.find((each) => each.name === marketOf(id));
     const was = pluginWord(mark, there.plugins.rows.find((each) => each.id === id), theirs);
     // what this Mac has says nothing of a plugin of that name from another marketplace
-    const other = mine === undefined || theirs === undefined ? 'source' as const : mine.mark !== theirs.mark ? 'other-marketplace' as const : null;
+    const other = mine === undefined || theirs === undefined || moved(id) ? 'source' as const : mine.mark !== theirs.mark ? 'other-marketplace' as const : null;
     const later = laterOf(row.here?.version ?? null, row.there?.version ?? null);
     if (of !== undefined ? of.do === 'plugin-add' && was === 'absent' : row.is === 'absent') {
-      const at = theirs === undefined ? source(marketOf(id)) : other !== null ? { no: 'other-marketplace' as const } : { market: marketplaceWord(mark, theirs) };
+      const at = moved(id) ? { no: 'source' as const } : theirs === undefined ? source(marketOf(id)) : other !== null ? { no: 'other-marketplace' as const } : { market: marketplaceWord(mark, theirs) };
       const { options: beside, own, ...set } = 'no' in at ? { options: [], own: {} } : optionsOf(id, null, true);
       line({ do: 'plugin-add', id }, 'no' in at ? null : { do: 'plugin-add', id, was: 'absent', ...at, ...accept, ...set }, { options: beside, group: of === undefined ? 'added' : 'asked', runs: row.here?.runs ?? null, needs: needsOf(id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) }, own);
       continue;

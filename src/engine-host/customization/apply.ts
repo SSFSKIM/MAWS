@@ -135,14 +135,14 @@ export class Applying {
 
     const first = await look();
     const { cwd } = first;
-    /** The same plugin still, from the marketplace it was asked of. */
-    const same = (now: Looked): boolean => now.folder === folder && plugin(now) !== undefined && (marketplace(now)?.mark === marketplace(first)?.mark || (item.do === 'plugin-add' && item.from !== undefined && ours(now, market, item.from)));
+    /** The same plugin still as the step before left it (`then`), from the marketplace it was asked of. */
+    const same = (now: Looked, then: Looked): boolean => now.folder === folder && plugin(now) !== undefined && plugin(now)!.version === plugin(then)?.version && (marketplace(now)?.mark === marketplace(first)?.mark || (item.do === 'plugin-add' && item.from !== undefined && ours(now, market, item.from)));
     /** One run of Claude Code; null: it did what it was asked. `check`: what keeps it from that, read in the runner's queue right before it. */
     let result: Record<string, unknown> = {};
-    const run = async (start: (check: PreRunCheck, ref: (opId: string) => void) => Promise<PluginsOutcome>, check: (now: Looked) => End | null): Promise<End | null> => {
+    const run = async (start: (check: PreRunCheck, ref: (opId: string) => void) => Promise<PluginsOutcome>, check: (now: Looked) => End | null | Promise<End | null>): Promise<End | null> => {
       if (this.#stopped) return { is: 'stopped' };
       let halted: End | null = null;
-      const outcome = await start(async () => ((halted = check(await look())) === null ? null : HALTED), (opId) => { this.#opId = opId; });
+      const outcome = await start(async () => ((halted = await check(await look())) === null ? null : HALTED), (opId) => { this.#opId = opId; });
       this.#opId = null;
       if (outcome.ok) {
         result = outcome.result;
@@ -154,37 +154,48 @@ export class Applying {
 
     /** Null: it is there under its name. A repository can call its marketplace otherwise than it was shown here: what came is taken away again, where it is still that one and has no plugin installed. */
     const brought = async (name: string, from: string): Promise<End | null> => {
-      const added = await does('marketplace-add', { source: from, scope: 'user' });
+      let had: string[] = [];
+      const added = await does('marketplace-add', { source: from, scope: 'user' }, (now) => { had = now.marketplaces.map((row) => row.name); return halts(now); });
       if (added !== null) return added;
       const named = result.marketplace;
       if (typeof named !== 'string' || named === name) return null;
-      if (marketplace(first, named) !== undefined) did.some = false; // it was there before
+      if (had.includes(named)) did.some = false; // it was there before
       else {
+        // a Stop doesn't end this one: it undoes what this item did
         const away = await this.deps.one('marketplace-remove', { name: named, scope: 'user' }, cwd, binary, async () => {
           const now = await look();
-          return ours(now, named, from) && !now.used.has(named) ? null : HALTED;
+          return now.folder === folder && ours(now, named, from) && !now.used.has(named) ? null : HALTED;
         }, () => {});
         did.some = !away.ok;
       }
       return refused('other-marketplace');
     };
 
-    /** Its options, once the rest is done, each still as it was in `then`; null: they were taken. */
-    const set = (values: Values, then: Looked): Promise<End | null> => {
-      const of = (now: Looked) => JSON.stringify(Object.keys(values).sort().map((name) => plugin(now)?.set?.find((each) => each.name === name)?.mark ?? null));
-      return run((before, ref) => this.deps.configure(item.id, values, cwd, binary, before, ref), (now) => (same(now) && of(now) === of(then) ? null : { is: 'changed' }));
+    /** The names of its options that are set, a secret's among them, as Claude Code tells them; null: it doesn't. */
+    const told = (): Promise<Set<string> | null> => this.deps.options(item.id, cwd).then((all) => new Set(all.filter((each) => each.set).map(({ name }) => name)), () => null);
+    /** Which of `names` can't be written over: those that aren't as they were (`then`, `at`), and of a plugin that is new here (`at` null) all that are set. */
+    const held = async (names: string[], now: Looked, then: Looked, at: ReadonlySet<string> | null): Promise<boolean> => {
+      const set = await told();
+      const is = (of: Looked, name: string) => plugin(of)?.set?.find((each) => each.name === name)?.mark ?? null;
+      return names.some((name) => set === null || (set.has(name) && at?.has(name) !== true) || is(now, name) !== (at === null ? null : is(then, name)));
+    };
+    /** Its options, once the rest is done; `kept`: they weren't taken, or it has some of its own there. Null: they were. */
+    const set = async (values: Values, left: Looked, then: Looked, at: ReadonlySet<string> | null): Promise<'kept' | 'changed' | 'stopped' | null> => {
+      const end = await run((before, ref) => this.deps.configure(item.id, values, cwd, binary, before, ref), async (now) => (!same(now, left) ? { is: 'changed' } : (await held(Object.keys(values), now, then, at)) ? refused('values') : null));
+      return end === null ? null : end.is === 'changed' || end.is === 'stopped' ? end.is : 'kept';
     };
 
     const before = halts(first);
     if (before?.is === 'already' && item.do === 'plugin-add' && item.values !== undefined) {
       // another item brought it, or somebody did: its options are set where it has none of these yet
-      const names = await this.deps.options(item.id, cwd).then((all) => all.filter((each) => each.set).map(({ name }) => name), () => null);
-      const free = names !== null && !Object.keys(item.values).some((name) => names.includes(name) || plugin(first)?.set?.some((each) => each.name === name));
-      return free && (await set(item.values, first)) === null ? { is: 'done' } : { is: 'already', unset: true };
+      const end = await set(item.values, first, first, null);
+      return end === null ? { is: 'done' } : end === 'kept' ? { is: 'already', unset: true } : { is: end };
     }
     if (before !== null) return before;
 
-    if (item.do === 'plugin-set') return (await run((check, ref) => this.deps.configure(item.id, item.values, cwd, binary, check, ref), halts)) ?? { is: 'done' };
+    const at = (item.do === 'plugin-set' || item.do === 'plugin-update') && item.values !== undefined ? await told() : null;
+    if (item.do === 'plugin-set' && at === null) return refused('claude');
+    if (item.do === 'plugin-set') return (await run((check, ref) => this.deps.configure(item.id, item.values, cwd, binary, check, ref), async (now) => halts(now) ?? ((await held(Object.keys(item.values), now, first, at)) ? { is: 'changed' } : null))) ?? { is: 'done' };
     if (item.do === 'marketplace-add') {
       const end = await brought(item.id, item.from);
       if (end !== null) return end;
@@ -212,14 +223,15 @@ export class Applying {
       newer = said === undefined ? version === null || version !== plugin(first)?.version : said !== 'up_to_date';
       did.some = newer;
       if (item.on === true) {
-        const on = await does('enable', { plugin: item.id, scope: 'user' }, (then) => (!same(then) ? { is: 'changed' } : plugin(then)!.on ? { is: 'already' } : null));
+        const on = await does('enable', { plugin: item.id, scope: 'user' }, (then) => (!same(then, now) ? { is: 'changed' } : plugin(then)!.on ? { is: 'already' } : null));
         if (on !== null && on.is !== 'already') return on;
       }
     }
     if (there(now) === false) return refused('claude');
     if ((item.do === 'plugin-add' || item.do === 'plugin-update') && item.values !== undefined) {
-      const took = (await set(item.values, plugin(first) === undefined ? now : first)) === null;
-      if (newer) return took ? { is: 'done' } : { is: 'done', unset: true };
+      const end = await set(item.values, now, first, at);
+      if (end === 'changed' || end === 'stopped') return { is: end };
+      if (newer) return end === null ? { is: 'done' } : { is: 'done', unset: true };
     }
     return newer ? { is: 'done' } : refused('no-newer');
   }

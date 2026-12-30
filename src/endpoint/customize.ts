@@ -83,9 +83,10 @@ export class Customizer {
     const work: Work = { opId, member, signIns: new Set(items.flatMap((item, at) => (item.do === 'connector-signin' ? [at] : []))), ends: [], at: null, stopped: false };
     this.#work = work;
     let begun = false;
+    let gone: No | null = null; // seen once, it stays so for the rest of the list, also where the right comes back
     try {
       for (const [at, item] of items.entries()) {
-        const no = work.stopped ? null : await this.#refusal(member);
+        const no: No | null = work.stopped ? null : (gone ?? (await this.#refusal(member)));
         if (at === 0 && no !== null) return refused(no);
         const rest: End | null = work.stopped ? { is: 'not-begun' }
           : no !== null ? taken(no)
@@ -99,6 +100,7 @@ export class Customizer {
         const watched = this.#watch(work, at);
         const answer = await (isConnectorItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyConnector', { op: opId, at, key, folder, item }) : this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, folder, item })).catch(() => null);
         const lost = watched();
+        gone = lost;
         const read = answer?.ok === true ? EndSchema.safeParse(answer.value) : null;
         const said: End = read?.success === true ? read.data : { is: 'unknown' };
         const end: End = lost !== null && said.is === 'stopped' ? { ...taken(lost), ...(said.part && { part: true }) } : said;
