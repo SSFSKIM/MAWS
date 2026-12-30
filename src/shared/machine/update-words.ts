@@ -239,6 +239,8 @@ function refusal(why: UpkeepRefusal, act: Act, machine: string, host: string, va
       return { words: `${machine} took too long and gave up. Try again.` };
     case 'install':
       return { words: 'It failed there, and the MAWS from before runs on. Try again.' };
+    case 'not-running':
+      return { words: `It failed there, and MAWS doesn’t run on ${machine} now. Look over SSH to get it running.` };
     case 'broken-off':
       return { words: act === 'update' ? 'Either version may run there now. Update it again, and it is completed.' : 'MAWS may run there now or not. Look again to see.' };
     case 'service':
@@ -269,7 +271,7 @@ function titleOf({ why }: Extract<RunEnd, { is: 'refused' }>, act: Act, machine:
   if (act === 'look') return `${machine} wasn’t looked at.`;
   if (why === 'broken-off') return act === 'update' ? `The update of ${machine} was broken off.` : `The ${act} of MAWS on ${machine} was broken off.`;
   const not = `MAWS on ${machine} wasn’t ${act === 'update' ? 'updated' : act === 'start' ? 'started' : 'restarted'}`;
-  return why === 'install' ? `${not}.` : `${not}, and nothing was changed there.`;
+  return why === 'install' || why === 'not-running' ? `${not}.` : `${not}, and nothing was changed there.`;
 }
 
 // ---- What a look found --------------------------------------------------------------------------------------------------

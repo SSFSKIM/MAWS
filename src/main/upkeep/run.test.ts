@@ -291,6 +291,7 @@ describe('an update', () => {
     [{ reason: 'no-room' }, { why: 'no-room' }],
     [{ reason: 'newer' }, { why: 'newer' }],
     [{ reason: 'linger', user: 'dev' }, { why: 'linger', values: { user: 'dev' } }],
+    [{ reason: 'not-running' }, { why: 'not-running' }],
     [{ reason: 'something-of-later' }, { why: 'install' }],
   ])('tells the installer’s %o', async (answer, end) => {
     w = await world();

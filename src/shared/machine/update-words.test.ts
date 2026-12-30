@@ -138,6 +138,7 @@ describe('how a run ended', () => {
     expect(title('auth', 'restart')).toBe('MAWS on studio wasn’t restarted, and nothing was changed there.');
     expect(title('stopped', 'look')).toBe('studio wasn’t looked at.');
     expect(title('install')).toBe('MAWS on studio wasn’t updated.');
+    expect(title('not-running')).toBe('MAWS on studio wasn’t updated.');
     expect(title('broken-off')).toBe('The update of studio was broken off.');
     expect(title('broken-off', 'restart')).toBe('The restart of MAWS on studio was broken off.');
   });

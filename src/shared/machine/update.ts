@@ -130,6 +130,7 @@ export const UPKEEP_REFUSALS = [
   'busy', // another install, or another start, holds the machine
   'late', // it took too long there, and gave up
   'install', // it failed there, and what ran before runs
+  'not-running', // it failed there, and MAWS doesn't run there now
   'broken-off', // it was ended there in the middle: the old build runs or the new one does, and the next press completes it
   'service', // the system's service manager refused
 ] as const;
@@ -138,7 +139,7 @@ export type UpkeepRefusal = (typeof UPKEEP_REFUSALS)[number];
 /**
  * `found`: a look's. `in`: the machine did what was asked; whether it answers is for it to say. `current`: nothing had to be
  * done: the build asked for runs there already, or a start found it running. `unknown`: the machine has all it needs, and
- * its answer didn't come. `refused`: nothing was changed there, but for `install` and `broken-off`; `step`: where.
+ * its answer didn't come. `refused`: nothing was changed there, but for `install`, `not-running` and `broken-off`; `step`: where.
  */
 export const RunEndSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('found'), finding: FindingSchema }),
