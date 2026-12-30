@@ -4,6 +4,7 @@
 // would be left in that session's folder, and would ask for `manage` where opening the thread doesn't. The act is one
 // operation, asked about until its end is known (`answered`, ./remote.ts), and goes at once or not at all: a thread the
 // person stopped waiting for is not started later.
+import { withoutScreenshot } from '@shared/anchor/content';
 import { InvalidSideInput } from '@shared/anchor/invalid';
 import { readScreenshot, screenshotPreview } from '@shared/anchor/screenshot';
 import { ipcError } from '@shared/ipc/errors';
@@ -21,7 +22,7 @@ export async function threadForThere(input: OpenInput, pictures: string | null):
   if (input.from.kind !== 'comment') return { ok: true, input };
   const { more, ...first } = input.from;
   try {
-    const from = { ...first, ...(await withPicture(first, pictures, ['from'])), ...(more && { more: await Promise.all(more.map((comment, at) => withPicture(comment, pictures, ['from', 'more', at]))) }) };
+    const from = { kind: first.kind, ...(await withPicture(first, pictures, ['from'])), ...(more && { more: await Promise.all(more.map((comment, at) => withPicture(comment, pictures, ['from', 'more', at]))) }) };
     const there = { ...input, from };
     if (Buffer.byteLength(JSON.stringify(there)) > REMOTE_INLINE_MAX_BYTES) return { ok: false, error: ipcError('invalid_input', PICTURES_TOO_LARGE) };
     return { ok: true, input: there };
@@ -30,12 +31,11 @@ export async function threadForThere(input: OpenInput, pictures: string | null):
   }
 }
 
-async function withPicture(comment: Comment, pictures: string | null, at: (string | number)[]): Promise<Comment> {
-  const { screenshot: _path, ...anchor } = comment.anchor;
-  const { screenshot, picture: _given, ...rest } = comment; // a window sends none
-  if (screenshot === null) return { ...rest, anchor, screenshot: null };
+async function withPicture({ anchor, text, screenshot }: Comment, pictures: string | null, at: (string | number)[]): Promise<Comment> {
+  const there = { anchor: withoutScreenshot(anchor), text, screenshot: null };
+  if (screenshot === null) return there;
   try {
-    return { ...rest, anchor, screenshot: null, picture: await readScreenshot(screenshot.path, pictures === null ? [] : [pictures]) };
+    return { ...there, picture: await readScreenshot(screenshot.path, pictures === null ? [] : [pictures]) };
   } catch (error) {
     throw error instanceof InvalidSideInput ? new InvalidSideInput([...at, ...error.path], error.message) : error;
   }

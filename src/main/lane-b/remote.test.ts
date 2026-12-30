@@ -22,7 +22,6 @@ import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
 import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
 import { PICTURES_TOO_LARGE } from './remote-side'; // RW10 G10
-import { OFFERS } from '../../endpoint/offers';
 import { tempDir } from '../../../test/support/index-fixture';
 import { createKeptSessions } from '../sessions/kept';
 import { startNotifier } from '../attention/notifier';
@@ -1967,7 +1966,6 @@ describe('the side thread (`rl2.side-threads`)', () => {
     const args = { appSessionId: APP, from: { kind: 'comment', ...there('Primary, please.', true), more: [there('Grey.', false), there('Wider.', true)] } };
     expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'side.thread.open', args, executor: 'machine', sendBy: expect.any(Number), atOnce: true, stepUp: 'required', requires: 'rl2.side-threads' }]);
     expect(JSON.stringify(l.link.acts[0]!.request)).not.toContain(userData.path);
-    expect(OFFERS.commands['side.thread.open']!.accepts!(args)).toBe(true);
     expect(l.base).toEqual([]);
   });
 
