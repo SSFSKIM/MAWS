@@ -11,7 +11,7 @@ RW4 to RW9 made one remote conversation and one remote folder feel local: openin
 
 - **[binding — the parent's]** The parent's "Owner decisions", its scope (Mac first; mobile, web and Fleet Web out) and "No attempt to grant a terminal bridge powers it lacks".
 - **[binding — ruled 26 to 30 December]** Nothing goes out by itself after more than 5 s away, and nothing outlives the app but what was queued by a press.
-- **Open, asked of the owner:** whether another machine's Customize page (skills, plugins, connectors) and engine settings can be changed from this Mac (G11, question q12). Nothing else waits for it.
+- **[binding]** Another of the person's machines can be set up from this Mac: its skills, plugins, connectors and Claude Code settings (q12, 30 December: "Yes, change it from here"). That is G11.
 
 ## Parent-Level Acceptance
 
@@ -90,6 +90,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 
 - **Purpose.** Follow a remote session without opening it.
 - **Acceptance.** Point 2, for an unopened session of either kind, in the sidebar, Fleet, the hover card and Recent: failed, finished and unread, last activity as distinct from last issue, agents and jobs at work, its last words where the reader may view it, and a reply from there. Sorting and filters use the same facts as for local ones. A finished turn is announced as a local one is. "Unknown" is drawn as unknown. Cost: bytes and wakes for 50 rows at rest and at work, measured and bounded; no engine kept alive for it.
+- **Also.** A member who may only list a machine is sent every folder's name and path there today, hidden ones too (`session.projects.list`, graded `list` and answered whole; found by RW11's H1). Such a reader gets the folders that hold a session they may list, by X8, and is not told that others were left out; who may start work there or owns the machine gets all, as today.
 - **Edges.** Blocked by G1's X8. **Contracts:** X6, X8. **Required.**
 
 ### G4 · Long conversations — spec (MAWS, sminos)
@@ -135,10 +136,10 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 - **Intent.** The survey's rows, sorted by what they need from the host, since each kind has its own right and its own life: acts on a child agent and side threads; commands and modes (a plan's other ways out, `!`, `#`, further folders, fast, reloading skills); sign-in to a server added later; pictures and files on question sheets and hosted tasks. Approve never comes to mean manage. Cut when G2 and G6 have landed, with one list that shows for every row of the survey which child closed it, or the true limit and its words.
 - **Edges.** After G2 and G6. **Contracts:** X4, X5, X10. Bears on MAWS #686, #709, #862, #903. **Required.**
 
-### G11 · Another machine's setup — conditional
+### G11 · Another machine's setup — decomposing
 
 - **Purpose.** Skills, plugins, connectors and engine settings of a machine the person owns, seen and changed from here.
-- **Edges.** `conditional-on` the owner's answer to q12; after G10. Holds nothing else up. Its machine is chosen as in RW11's page of a machine.
+- **Edges.** After G10, and RW11's H1 for the page it starts from. **Required** since the owner's answer; G12's proof may run before it and G11 then proves itself. Its machine is chosen as in RW11's page of a machine.
 
 ### G12 · One proof of it all — direct
 
@@ -180,7 +181,7 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 | G8 | direct | — | — | not-dispatched | G2, G7 |
 | G9 | direct | — | — | not-dispatched | G1's X8 |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
-| G11 | — | — | — | conditional | The owner's answer to q12 |
+| G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
 | G12 | direct | — | — | not-dispatched | G1–G10 |
 
 ## Outcomes & Retrospective
