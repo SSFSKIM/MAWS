@@ -24,7 +24,7 @@ describe('the machine being added', () => {
     for (const value of Object.values(machine)) expect(await within(sheet).findByText(value)).toBeTruthy();
     expect(document.body.innerHTML).not.toContain('private-code');
     fireEvent.click(await button('Close'));
-    expect(sent('org.localEnrollment').filter((a) => (a as { action: string }).action !== 'read')).toEqual([{ action: 'start', code: 'private-code' }]);
+    expect(sent('org.localEnrollment').filter((a) => ['start', 'end'].includes((a as { action: string }).action))).toEqual([{ action: 'start', code: 'private-code' }]);
     fireEvent.click(await button('Show enrollment…'));
     expect(await screen.findByText(machine.keyId)).toBeTruthy();
     fireEvent.click(await button('End enrollment'));

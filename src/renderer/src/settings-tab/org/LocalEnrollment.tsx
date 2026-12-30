@@ -20,6 +20,7 @@ export function LocalEnrollment() {
   const [ended, setEnded] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
+  const phase = standing?.state;
   const waiting = standing?.state === 'waiting' ? standing : null;
 
   async function ask(input: CommandInput<'org.localEnrollment'>) {
@@ -44,7 +45,6 @@ export function LocalEnrollment() {
 
   // A read overtaken by a press cannot decide it. Closing the sheet stops no work, even during a start.
   const read = useEffectEvent(() => ask({ action: open && waiting ? 'watch' : 'read' }));
-  const phase = standing?.state;
   useEffect(() => {
     if (busy || phase === 'approved') return;
     let live = true;

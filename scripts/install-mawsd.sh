@@ -101,12 +101,12 @@
   if ! setsid -w "$node" "$cli" install --json --unprivileged --if-newer </dev/null >"$tmp/answer" 2>"$tmp/diagnostic"; then
     case $(cat "$tmp/answer") in
       *'"reason":"newer"'*) fail 'This machine has a newer MAWS; update the other Mac and try again.' ;;
-      *'"reason":"incomparable"'*|*'"reason":"unknown-release"'*) fail 'MAWS can’t compare these builds; use the same build on both machines.' ;;
+      *'"reason":"incomparable"'*|*'"reason":"unknown-release"'*) fail "MAWS can’t compare these builds; use the same build on both machines." ;;
       *'"reason":"no-user-manager"'*) fail "$manager" ;;
       *'"reason":"linger"'*) fail "Ask an admin to run loginctl enable-linger $(id -un) so MAWS can keep running after logout." ;;
       *'"reason":"other-profile"'*) fail 'Another MAWS profile may be in use; check your systemd user service before trying again.' ;;
       *'"reason":"busy"'*) fail 'Another installation is in progress; wait for it to finish and try again.' ;;
-      *) fail 'MAWS couldn’t finish installing; check your home directory and try again.' ;;
+      *) fail "MAWS couldn’t finish installing; check your home directory and try again." ;;
     esac
   fi
 
@@ -118,7 +118,7 @@
   until "$wrapper" status --json >"$tmp/status" 2>/dev/null &&
     "$node" -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(s.running === true && s.build?.commit === process.argv[1] ? 0 : 1)' "$commit" <"$tmp/status"; do
     tries=$((tries - 1))
-    [ "$tries" -gt 0 ] || fail 'MAWS didn’t start this build; check systemctl --user status mawsd.service and try again.'
+    [ "$tries" -gt 0 ] || fail "MAWS didn’t start this build; check systemctl --user status mawsd.service and try again."
     sleep 1
   done
   rm -rf -- "$tmp"

@@ -25,7 +25,7 @@ beforeEach(() => {
   stub('curl', `for arg; do case "$arg" in https:*) url=$arg;; esac; done
 echo "$url" >>"$HOME/requests"
 case "$url" in
-  */runs\?*) echo '{"workflow_runs":[{"head_sha":"${sha}"}]}' ;;
+  */runs?*) echo '{"workflow_runs":[{"head_sha":"${sha}"}]}' ;;
   */git/commits/${sha}) echo '{"author":{"date":"wrong"},"committer":{"date":"${day}T10:00:00Z"}}' ;;
   */mawsd-packs-${day}/mawsd-${sha}.json) cat "$HOME/manifest" ;;
   */mawsd-packs-${day}/mawsd-${sha}-linux-x64.tar.gz) cat "$HOME/pack" ;;

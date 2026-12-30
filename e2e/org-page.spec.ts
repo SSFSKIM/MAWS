@@ -259,7 +259,8 @@ test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnp
 test.describe('Enroll this Mac', () => {
   // A trace would retain a fill argument. Only the empty field and public comparison may be pictured.
   test.use({ trace: 'off', video: 'off' });
-  test('a Mac with no membership compares its own key, ends one attempt and follows approval of the next', async ({}, info) => {
+  test('a Mac with no membership compares its own key, ends one attempt and follows approval of the next', async () => {
+    const info = test.info();
     test.setTimeout(150_000);
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'maws-receive-')));
     try {
