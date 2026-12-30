@@ -240,8 +240,9 @@ export interface HeldLaunch {
   before: { earlier?: EventId; olderMessage?: true; olderMessageKnown?: boolean };
   /** RW10 G13: the engine host's build that placed its events, where the machine bounds an opening; null where it told all of it. */
   build: string | null;
-  /** RW10 G13: of one held from a place on. */
+  /** RW10 G13: of one held from a place on. The time of the cut stays with the copy across channel changes. */
   messages: HeldMessages | null;
+  rowsSince: number | null;
   /** Its process exited: whatever launch comes next follows it with nothing between. */
   over: boolean;
   /** Where events of it stand that this build can't read. */
@@ -780,7 +781,7 @@ export class RemoteSession {
           starts('snapshot', starting.gap, at.epoch);
         }
         if (!this.#view.state().verifies) this.#returned = false; // no mark will say so: what it sends stands, as ever
-        this.#parts(at.epoch, value);
+        this.#parts(at.epoch, value, opening);
         if (opening !== null) {
           this.state.stream = 'live';
           this.#answeredWith(this.#take(opening) ? 'replay' : 'snapshot');
@@ -863,6 +864,7 @@ export class RemoteSession {
    */
   open(): Promise<boolean> {
     if (!this.#running) return Promise.resolve(false);
+    this.#flush(); // a take-back in the last live batch can invalidate the copy before this ask
     if (this.#held !== null) return Promise.resolve(this.#tell());
     if (this.keptHistory !== null) return Promise.resolve(this.#refuse()); // which the window reads next
     if (this.state.stream === 'idle' || this.state.stream === 'ended' || this.#plain || this.link.state() === 'down' || !this.#mayOpen()) return Promise.resolve(this.#refuse());
@@ -930,7 +932,7 @@ export class RemoteSession {
     if ('text' in text && text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
     for (const at of gaps) this.#sayGap(launchId, at); // before it, so who asked places each in it
-    const rows = 'kind' in text && text.kind === 'first' ? firstRows(this.#rows, beginsAt(text)) : this.#rows;
+    const rows = 'kind' in text ? firstRows(this.#rows, beginsAt(text)) : this.#rows;
     this.#sayOpened(launchId, text, { ...before, ...(build !== null && { build }) }, rows, this.#returned);
     if (gaps.length > 0 && this.state.status !== null) this.#emit('session.status', { appSessionId: this.state.app, status: this.state.status }); // what of it runs, whatever the gap took
     this.#windows = 'here';
@@ -963,40 +965,47 @@ export class RemoteSession {
     const held = this.#held;
     const build = after === null ? (bounded?.build ?? null) : (held?.build ?? null);
     const since = held?.launchId === launchId ? held.launch.place : null;
-    if (after !== null && since === null) {
+    if (after !== null && (since === null || (bounded?.build ?? null) !== build)) {
+      this.#held = null;
+      this.#windows = 'unsure';
       this.#reopen(); // what it goes on from is not held
       return false;
     }
     // RW10 G13: what replaces the launch as it was held has a gap to it, or is of another build's places
     const replaces = after === null && (bounded?.kind === 'first' || (since !== null && (build !== null || held!.build !== null)));
-    const sparse = after === null && bounded?.kind === 'first' ? bounded : null;
-    const launch = sparse !== null ? LightLaunch.of(sparse) : after === null ? new LightLaunch() : held!.launch;
-    if (sparse === null) launch.push(opened, lightThrough);
-    const messages = sparse?.from !== undefined ? new HeldMessages(sparse.from, opened) : after === null ? null : held!.messages;
-    if (after !== null) messages?.push(opened);
-    this.#held = { launchId, launch, build, messages, before: after === null ? before : held!.before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [...(after === null ? [] : held!.gaps), ...(unread === null ? [] : [unread])] };
+    if (after === null) {
+      const launch = bounded ? LightLaunch.of(bounded) : new LightLaunch();
+      if (!bounded) launch.push(opened, lightThrough);
+      const messages = bounded?.from ? new HeldMessages(bounded.from, opened) : null;
+      this.#held = { launchId, launch, build, messages, rowsSince: bounded ? beginsAt(bounded) : null, before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [] };
+    }
+    const copy = this.#held!;
+    const here = this.#windows === 'here';
+    if (after !== null) this.#append(copy, opened, lightThrough);
+    if (unread !== null) copy.gaps.push(unread);
     this.#plain = false;
     this.#history = null;
     if (this.#yield(true)) return false;
     let follows = true;
-    if (this.#windows === 'here' && !replaces && (since !== null || held === null || (held.over && this.#unbroken))) {
+    if (here && !replaces && (since !== null || held === null || (held.over && this.#unbroken))) {
       if (unread !== null) this.#sayGap(launchId, unread);
-      this.#tellSince(launch.opening(since), since);
+      this.#tellSince(copy, since);
     } else if (this.#windows !== 'nothing') {
       this.#sayAskAgain();
       this.#windows = 'nothing';
       this.#rowsOwed = [];
       follows = false;
     }
+    if (this.#held === null) return false; // a take-back: only a new copy may answer the asks
     this.#answerAsks(() => this.#tell());
     if (unread !== null) this.#readAgain(this.#token);
     return follows;
   }
 
-  #tellSince(opening: Opening, since: LaunchPlace | null): void {
-    const { launchId } = this.#held!;
+  #tellSince({ launchId, launch, build }: HeldLaunch, since: LaunchPlace | null): void {
+    const opening = launch.opening(since);
     const { events: told, light } = marksApart(opening.events);
-    if (light.length > 0) return this.#sayOpened(launchId, opening, { after: since ?? { seq: 0, idx: -1 } }, this.#rowsOwed.splice(0)); // placed among its events there
+    if (light.length > 0) return this.#sayOpened(launchId, opening, { after: since ?? { seq: 0, idx: -1 }, ...(build !== null && { build, kind: 'after' as const }) }, this.#rowsOwed.splice(0)); // placed among its events there
     this.#sayBatches(this.#withRows(told));
   }
 
@@ -1042,14 +1051,16 @@ export class RemoteSession {
   }
 
   /** The app's own rows, whole; the new ones go to the windows as this Mac's do, as a batch: at once, or among what the stream catches up on. */
-  #readRows(raw: unknown[]): void {
+  #readRows(raw: unknown[], replacement: boolean): void {
+    // The endpoint of a new channel has the cursor, but not the original opening's time. Don't turn history into live rows.
+    const since = replacement ? null : this.#held?.rowsSince;
     const rows = raw.flatMap((event) => {
       const read = readTolerant(SessionEventSchema, event);
-      return read.ok ? [read.value] : [];
+      return read.ok && (since == null || Date.parse(read.value.at) >= since) ? [read.value] : [];
     });
     const known = new Set(this.#rows.map((event) => event.id));
     this.#rows = rows;
-    if (this.#windows === 'nothing') return;
+    if (replacement || this.#windows === 'nothing') return;
     this.#rowsOwed = [...this.#rowsOwed, ...rows.filter((event) => !known.has(event.id))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     if (this.#view.state().state === 'current') this.#sayRows();
   }
@@ -1179,7 +1190,7 @@ export class RemoteSession {
   }
 
   /** The replace-whole parts of a snapshot, the status first. */
-  #parts(launchId: string, value: unknown): void {
+  #parts(launchId: string, value: unknown, opening: ReadOpening | null = null): void {
     if (!isObject(value)) return;
     const app = this.state.app;
     if (value.status !== undefined) this.#statuses += 1;
@@ -1207,7 +1218,7 @@ export class RemoteSession {
       if (this.#deps.attentionFed?.() !== true) this.#emit('attention.changed', { appSessionId: app, items });
       this.#deps.attentionChanged?.();
     }
-    if (Array.isArray(value.rows)) this.#readRows(value.rows); // RW5
+    if (Array.isArray(value.rows)) this.#readRows(value.rows, opening?.after === null && (opening.bounded !== null || this.#held?.build != null));
     if (value.tally !== undefined) { // RW10 G13
       delete this.#lastParts.tally;
       if (value.tally !== null) this.#lastParts.tally = this.#emit('session.tally', { appSessionId: app, tally: value.tally })?.tally;
@@ -1420,15 +1431,19 @@ export class RemoteSession {
     if (this.#batch.length === 0) return;
     const batch = this.#batch;
     this.#batch = [];
-    if (this.#held !== null) {
-      this.#held.launch.push(batch);
-      this.#held.messages?.push(batch);
-      this.#held.over ||= batch.some((event) => event.kind === 'process.exited');
-    }
+    if (this.#held !== null) this.#append(this.#held, batch);
     this.#sayBatches(this.#withRows(batch));
-    if (this.#yield(true) || this.#held === null) return;
-    const { messages, launchId } = this.#held;
-    if (messages === null || !batch.some((event) => messages.asks(event))) return;
+    this.#yield(true);
+  }
+
+  /** Live and packed continuations have the same effect on what the copy can answer. */
+  #append(held: HeldLaunch, batch: OpeningEvent[], lightThrough: number | null = null): void {
+    const { messages, launchId } = held;
+    held.launch.push(batch, lightThrough);
+    held.over ||= batch.some((event) => event.kind === 'process.exited');
+    if (messages === null) return;
+    messages.push(batch);
+    if (!batch.some((event) => messages.asks(event))) return;
     // RW10 G13: nothing is told of it from here on; its stream opens anew once whoever flushed is done with this one
     this.#held = null;
     this.#windows = 'unsure';

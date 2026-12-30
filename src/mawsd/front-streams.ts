@@ -224,7 +224,15 @@ class ClientStream implements StreamSink {
     if (this.ended) return;
     this.#flush();
     // a whole launch's `text` goes on as the engine host said it, unread: the window that draws it checks it (`spelled`)
-    this.post('session.opened', { appSessionId: this.app, opening, rows: opening.kind === 'first' ? firstRows(this.rows, beginsAt(opening)) : this.rows });
+    // A packed continuation carries only engine events: the spine's live rows did not stop with the engine link.
+    const rows = opening.after ? [] : opening.build !== undefined ? firstRows(this.rows, beginsAt(opening)) : this.rows;
+    this.post('session.opened', { appSessionId: this.app, opening, rows });
+  }
+
+  reset(): void {
+    if (this.ended) return;
+    this.#flush();
+    this.post('session.opened', { appSessionId: this.app, opening: null, rows: [] });
   }
 
   ev(_at: StreamPosition, event: SessionEvent): void {

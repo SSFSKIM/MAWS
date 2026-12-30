@@ -402,6 +402,27 @@ describe('the spine mirror (Interfaces §F)', () => {
     });
   });
 
+  it('re-follows from the opening actually delivered, including packed tails and positions remapped by a new build', async () => {
+    const host = new FakeMachine({ records: [record({ appId: A })] });
+    const { view } = mirrorOver(host);
+    host.stream();
+    await loaded(view);
+    host.fire('session.status', { appSessionId: A, status: status({ appSessionId: A, process: 'ready', launchId: 'LA', lastEventSeq: 3 }) });
+    const opened = (build: string, lastSeq: number, lastIdx: number, after?: { seq: number; idx: number }) => {
+      host.fire('session.opened', { appSessionId: A, opening: { launchId: 'LA', build, kind: after ? 'after' : 'whole', after, lastSeq, lastIdx, events: [], light: [], lightThrough: null }, rows: [] });
+    };
+    const followAgain = () => {
+      host.lose();
+      host.stream();
+      return host.asked.filter((a) => a.name === 'session.follow').at(-1)?.input;
+    };
+    opened('one', 3, 0);
+    opened('one', 7, 2, { seq: 3, idx: 0 });
+    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', seq: 7, idx: 2 } }], live: true });
+    opened('two', 7, 0);
+    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', seq: 7, idx: 0 } }], live: true });
+  });
+
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 8): the app's bundle, one
   // of MAWS's own folders the files service never writes, told with the browser socket at each streaming
   it('tells mawsd the bundle the app runs from at each streaming, and null where its executable is in none', async () => {

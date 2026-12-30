@@ -13,9 +13,11 @@ export function beginsAt({ kind, from, events }: Pick<OpeningAnswer, 'kind' | 'f
   return first === undefined ? null : Date.parse(first.at);
 }
 
-/** The rows from `since` on that a first answer carries, in their order. */
+/** Providers need not be chronological: a thread opened long ago can have the very newest summary. */
 export function firstRows(rows: readonly SessionEvent[], since: number | null, maxBytes = FIRST_ROWS_BYTES): SessionEvent[] {
-  let left = maxBytes;
-  const from = rows.findLastIndex((row) => (since !== null && Date.parse(row.at) < since) || (left -= Buffer.byteLength(JSON.stringify(row)) + 1) < 0);
-  return rows.slice(from + 1);
+  const eligible = rows.filter((row) => since === null || Date.parse(row.at) >= since);
+  eligible.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let left = maxBytes - 1; // each row pays for a comma, the first for the opening bracket
+  const from = eligible.findLastIndex((row) => (left -= Buffer.byteLength(JSON.stringify(row)) + 1) < 0);
+  return eligible.slice(from + 1);
 }
