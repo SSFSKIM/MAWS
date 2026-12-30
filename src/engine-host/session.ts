@@ -642,6 +642,12 @@ export class EngineSession {
     return this.starting;
   }
 
+  /** Reservation makes the row visible before loadState and the journal fold. A
+   * launch read needs that fold, not the later engine handshake (adoption). */
+  get restoringHistory(): Promise<void> | null {
+    return this.opts.adopted && this.processState === 'starting' ? this.starting : null;
+  }
+
   // One line straight to the engine. Until it names the row we hold the queue, but never put the words in it:
   // a later launch must have nothing it could submit in our place.
   async sendWaited(input: Waited & { by?: number }): Promise<WaitedOutcome> {

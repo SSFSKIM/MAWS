@@ -194,7 +194,21 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
         chain.write('big');
         open();
         break;
-      case 'same': case 'mawsd': await chain.restart(step); break;
+      case 'same': {
+        const journal = chain.journalReads;
+        const held = partOf(ipc, id);
+        const current = held && held.launchId === chain.launch && held.build === chain.build && !chain.pending.length;
+        await chain.restart('same', false, async () => {
+          if (current && !held.beginning) run('adopting page', readEarlier(ipc, id).then((result) => {
+            if (result !== 'read') fault = new Error('a page asked during adoption did not arrive');
+          }));
+          await pass(25);
+          if (chain.journalReads !== journal) fail('read the journal while adopting');
+          if (current && partOf(ipc, id)?.opening !== held.opening) fail('discarded the visible page while adopting');
+        });
+        break;
+      }
+      case 'mawsd': await chain.restart(step); break;
       case 'build': await chain.restart('changed'); break;
       case 'older-peer': await chain.restart('older'); break;
       case 'next': {

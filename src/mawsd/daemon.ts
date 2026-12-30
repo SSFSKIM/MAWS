@@ -1695,8 +1695,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const front = createServicesFront({
     spine,
     work: (name) => idle.work(`machine.sock ${name}`), // P5 Decision Log 273
-    opens: () => hosts.peer('engine-host')?.capabilities.includes(ENGINE_OPENING_CAPABILITY) ?? false, // RW5
-    firsts: () => hosts.peer('engine-host')?.capabilities.includes(ENGINE_FIRST_ANSWER_CAPABILITY) ?? false, // RW10 G13
+    // A restarting host has no welcome yet. The front still won't wake a parked one.
+    opens: () => engineHostOffers(ENGINE_OPENING_CAPABILITY),
+    firsts: () => engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY),
     hosts: { forward: clientEngine.forward, onRaw: hosts.onRaw, onStreaming: hosts.onStreaming, parked: hosts.parked }, // P5 O5: forward through the park's guard
     intercept: (request) => interceptEngine(request),
     daemon: daemonCommand,

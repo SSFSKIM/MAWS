@@ -489,6 +489,23 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const settling = table.adoptionSettled(id as AppSessionId, ADOPTION_READ_WAIT_MS);
     if (settling !== null) await settling;
   };
+  // A reserved session already answers status, but the successor may not have
+  // folded the journal yet. A null opening/page means *gone* to its readers.
+  const restored = async (app: string): Promise<void> => {
+    const until = Date.now() + ADOPTION_READ_WAIT_MS;
+    await adopted(app);
+    const id = app as AppSessionId;
+    const timeout = () => new HostCommandError({ code: 'timeout', message: 'The session is still restoring its history' });
+    if (table.isAdopting(id)) throw timeout();
+    const restoring = table.get(id)?.restoringHistory;
+    if (!restoring) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([restoring, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(timeout()), Math.max(0, until - Date.now()))))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const ready = (id: string): { session: EngineSession; client: ControlClient } => {
     const session = sessionOf(id);
     if (session.lifecycle !== 'ready' || !session.control) throw new Error(`session ${id} is not ready (${session.lifecycle})`);
@@ -735,7 +752,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // all been published by then (`SessionStream.opening`), so whoever hears both hears them first.
   const build = deps.buildId ?? run; // an unidentified build can only resume in this process
   handle('session.opening', async ({ appSessionId, after, first, build: reader }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
     const stream = streams.get(id);
@@ -758,12 +775,12 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return { opening: { ...answer, events: [], light: [], ...('text' in opening && { text: opening.text }), ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
   });
   handle('session.tally', async ({ appSessionId }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     return { tally: streams.get(appSessionId as AppSessionId)?.tally() ?? null };
   });
   handle('session.earlier', async ({ appSessionId, launchId, build: reader, before, maxBytes, retry }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
     const transcript = deps.diskTranscript?.(id) ?? null;
@@ -784,7 +801,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return { page: issuing(id, launchId, transcript) === stream ? page : null };
   });
   handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes, build: reader }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     const stream = streams.get(appSessionId as AppSessionId);
     if (stream?.launchId !== launchId || (reader !== undefined && reader !== build)) return { page: null };
@@ -792,7 +809,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     return { page: streams.get(appSessionId as AppSessionId) === stream ? page : null };
   });
   handle('session.recentContent', async ({ appSessionId, maxBytes }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     const stream = streams.get(appSessionId as AppSessionId);
     const page = (await stream?.recent(maxBytes)) ?? null;

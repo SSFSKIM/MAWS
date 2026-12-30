@@ -15,7 +15,8 @@ export interface LaunchChain {
   sides: SessionEvent[];
   start(long: boolean): Promise<void>;
   write(input: Input): void;
-  restart(kind: 'same' | 'changed' | 'older' | 'mawsd' | 'next', long?: boolean): Promise<void>;
+  restart(kind: 'same' | 'changed' | 'older' | 'mawsd' | 'next', long?: boolean, whileReserved?: () => Promise<void>): Promise<void>;
+  readonly journalReads: number;
   cut(): void;
   back(channel: boolean): void;
   /** Wire faults are one-shot. A late reply stays on the wire until release. */

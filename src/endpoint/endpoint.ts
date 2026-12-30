@@ -1079,7 +1079,8 @@ export class Endpoint implements EndpointModule {
       backlogBytes: seams.backlogBytes,
       resumeMs: seams.resumeMs,
     });
-    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
+    // The host in a handover hasn't welcomed us yet, not evidence of a downgrade.
+    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostOffers(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
     // C6.3 (§Q4): the sheet part a `cards` subscription carries, by the one resolver at ownership
     this.sheetCards = new SheetCards({ dispatch, ranks, bindings: sheetBindings, records: recordSource, sheetCardsListed, log, recheckRetryMs: seams.recheckRetryMs });
     // C6.3 (§Q5): the sheets' waiting questions in the count, by the one resolver, from this build only (V10)

@@ -105,6 +105,9 @@ const SETTLE_ROUNDS = 5;
  * link's next streaming or a new launch: reads that fail this often fail for a reason a status does not change.
  */
 export const CATCHUP_RESTARTS = 3;
+// A successor can already answer status but not yet give a first answer. Keep
+// these retries short: the requesting window also has a deadline.
+const OPEN_RETRY_MS = [40, 120, 320] as const;
 /** RW4: a part of the state that couldn't be read is read again after each of these; then its next change repairs it. */
 const REPAIR_MS: readonly number[] = [1000, 4000, 15000];
 
@@ -453,9 +456,12 @@ export class SessionStreams {
     if (stream.repair !== null) clearTimeout(stream.repair);
     stream.repair = null;
     stream.hydrated = ++stream.hydration;
-    const read = await this.#read(stream, 'status');
+    const read = await this.#retryFirst(stream, stream.basis?.build != null, () => this.#read(stream, 'status'));
     if (gen !== stream.gen) return;
-    if (read === undefined || Array.isArray(read)) return this.#fail(stream);
+    if (read === undefined || Array.isArray(read)) {
+      if (stream.basis?.build != null) this.#options.log(`session ${stream.app}: status still unavailable at a first answer; leaving it to the next link`);
+      return this.#fail(stream);
+    }
     const status = read;
     const launch = String(status.launchId);
     const relaunched = stream.epoch !== null && stream.epoch !== launch;
@@ -486,6 +492,7 @@ export class SessionStreams {
       } else if (opening !== null) return this.#openLight(stream, gen, { status, parts, asked, opening, quiet: catchUp });
     }
 
+    if (lit && this.#first(stream)) this.#journalFallback(stream);
     // No opening validated these places. Never replay the journal from an unverified build's cursor.
     // Two consecutive fallbacks can't validate each other either: the engine
     // behind this link may have changed even where no opening was held.
@@ -589,16 +596,45 @@ export class SessionStreams {
     return stream.basis?.build != null && (!this.#first(stream) || !this.#lit(stream));
   }
 
+  /** Keep the same request and hold across a short outage. Another opening,
+   * an overflow while a local ask waits, or closing retires that request. */
+  async #retryFirst<T>(stream: Stream, retry: boolean, read: () => Promise<T | undefined>): Promise<T | undefined> {
+    const { gen, asking } = stream;
+    const current = () => stream.gen === gen && stream.asking === asking && !stream.sink.ended;
+    let answer = await read();
+    if (retry) {
+      for (const delay of OPEN_RETRY_MS) {
+        if (answer !== undefined || !current()) break;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!current()) break;
+        answer = await read();
+      }
+    }
+    return answer;
+  }
+
   /** The events of `launch` after `since` (null, or its start: all of them), all of another's where that one runs now, or null where the engine host has none to give. */
   async #opening(stream: Stream, launch: string | null, since: At | null): Promise<OpeningAnswer | null> {
     const after = since === null || since.seq === 0 || launch === null ? {} : { after: { launchId: launch, seq: since.seq, idx: since.idx } };
-    let response;
-    try {
-      response = await this.#options.read('session.opening', { appSessionId: stream.app, ...after, ...(this.#first(stream) && { first: true, ...('after' in after && stream.basis?.build != null && { build: stream.basis.build }) }) });
-    } catch {
-      return null;
-    }
-    return response.ok ? ((response.value as { opening?: OpeningAnswer | null }).opening ?? null) : null;
+    const first = this.#first(stream);
+    const input = { appSessionId: stream.app, ...after, ...(first && { first, ...('after' in after && stream.basis?.build != null && { build: stream.basis.build }) }) };
+    const opening = await this.#retryFirst(stream, first, async () => {
+      try {
+        const response = await this.#options.read('session.opening', input);
+        if (response.ok) return (response.value as { opening?: OpeningAnswer | null }).opening ?? undefined;
+      } catch {
+        // A disconnected host is no more evidence of a missing opening than a refusal.
+      }
+      return undefined;
+    });
+    return opening ?? null;
+  }
+
+  // Last resort only. session.events reads forward, with no way to name a
+  // suffix or supply its witnesses. Each page is bounded but a correct legacy
+  // fold must read all of them; skipping to the end would lose open work.
+  #journalFallback(stream: Stream): void {
+    this.#options.log(`session ${stream.app}: first answer still unavailable after retries; falling back to the journal`);
   }
 
   /** Whether what came since the reader's place goes event by event, as live ones do. */
@@ -683,8 +719,10 @@ export class SessionStreams {
     if (opening === null || opening.launchId !== stream.epoch) {
       const gen = stream.gen;
       for (const [name, payload] of asking.held) this.#live(stream, name, payload);
-      if (opening === null) this.#answerAsks(stream, false);
-      else if (gen === stream.gen) void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
+      if (opening === null) {
+        if (this.#first(stream)) this.#journalFallback(stream);
+        this.#answerAsks(stream, false);
+      } else if (gen === stream.gen) void this.#open(stream, 'relaunch'); // the new launch is told, then asked for
     } else {
       // What the opening tells goes before it, the rest after: a batch can hold both
       const end = endOf(opening);

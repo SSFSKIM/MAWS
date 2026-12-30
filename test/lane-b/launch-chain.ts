@@ -60,6 +60,7 @@ export const makeChain: MakeChain = (remote, seed) => {
     return () => void set.delete(listener);
   };
   const reads: string[] = [];
+  let journalReads = 0;
   const pending = new Map<object, string>();
   const later: (() => void)[] = [];
   const faults = new Map<string, Fault>();
@@ -217,6 +218,7 @@ export const makeChain: MakeChain = (remote, seed) => {
     if (name === 'fs.workflows') return yes({ runs: [] });
     const handle = handlers.get(name);
     if (!handle) throw new Error('unexpected command ' + name);
+    if (name === 'session.events' && !(input as { before?: string }).before) journalReads += 1;
     const reading = handle(input);
     io.add(reading);
     try { return yes(await reading); }
@@ -317,7 +319,8 @@ export const makeChain: MakeChain = (remote, seed) => {
     write,
     cut() { listening = false; },
     back,
-    async restart(kind, long = false) {
+    get journalReads() { return journalReads; },
+    async restart(kind, long = false, whileReserved) {
       if (kind === 'mawsd') {
         if (remote) back(true); else newFront();
         return;
@@ -331,6 +334,27 @@ export const makeChain: MakeChain = (remote, seed) => {
       await engine.shutdown(0, 'detach');
       if (kind === 'changed' || kind === 'older') build += 1;
       firsts = kind !== 'older';
+      if (whileReserved) {
+        // The successor already serves the session: ProcessTable.reserve woke the
+        // stream, but EngineSession.run still reads state before folding its journal.
+        let reserved!: () => void;
+        let proceed!: () => void;
+        const starting = new Promise<void>((resolve) => (reserved = resolve));
+        const barrier = new Promise<void>((resolve) => (proceed = resolve));
+        const load = store.loadKeep.bind(store);
+        store.loadKeep = async (id) => { reserved(); await barrier; return load(id); };
+        const adopting = boot(false, false);
+        try {
+          await Promise.race([starting, adopting]);
+          back(!link.peers.includes('rl2.first-answer'));
+          await whileReserved();
+        } finally {
+          store.loadKeep = load;
+          proceed();
+          await adopting;
+        }
+        return;
+      }
       await boot(kind === 'next', long);
       if (kind === 'next') {
         listening = true;

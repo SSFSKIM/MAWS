@@ -15,7 +15,7 @@ const row = (n: number, bytes = 10) => ({ id: `${APP}:side:${n}`, seq: null, at:
 const tally = (prompts: number, launchId = 'launch-1') => ({ launchId, prompts });
 
 function script() {
-  const host = { launch: 'launch-1', first: true, opening: true, unavailable: false, unread: false, rows: [] as SessionEvent[], tally: tally(1) as unknown, answer: null as Partial<OpeningAnswer> | null };
+  const host = { launch: 'launch-1', first: true, opening: true, unavailable: false, refused: false, unread: false, rows: [] as SessionEvent[], tally: tally(1) as unknown, answer: null as Partial<OpeningAnswer> | null };
   const asked: Record<string, unknown>[] = [];
   const told: [string, unknown?][] = [];
   const subs: [StreamMode, StreamPosition][] = [];
@@ -32,9 +32,10 @@ function script() {
     ready: (_at, unknown) => void told.push(['ready', unknown]),
     end: (reason) => void told.push(['end', reason]),
   };
+  const log = vi.fn();
   const streams = new SessionStreams({
     available: true,
-    log() {},
+    log,
     opens: () => host.opening,
     firsts: () => host.first,
     async read(name, input) {
@@ -46,6 +47,7 @@ function script() {
       if (name === 'session.pendingItems') return ok({ items: [] });
       if (name !== 'session.opening') return ok({});
       asked.push(input);
+      if (host.refused) return { ok: false };
       if (host.unavailable) return ok({ opening: null });
       return ok({ opening: { launchId: host.launch, events: [event(5), event(90), event(100)], light: [], lastSeq: 100, lastIdx: 0, lightThrough: null, ...(input.first === true && { kind: 'first', build: 'b1', from: { seq: 90, idx: 0 }, short: {} }), ...host.answer } });
     },
@@ -53,7 +55,7 @@ function script() {
   const open = (more: Partial<OpenStream> = {}) => streams.openStream({ app: APP, cursor: null, view: 'full', from: 'start', light: true, first: true, ...more }, sink);
   const opened = () => told.flatMap(([name, value]) => (name === 'opening' ? [value as { state: Record<string, unknown>; opening: OpeningAnswer }] : []));
   const ready = async (n = 1) => vi.waitFor(() => expect(told.filter(([name]) => name === 'ready')).toHaveLength(n));
-  return { host, asked, told, subs, streams, open, opened, ready };
+  return { host, asked, told, subs, streams, open, opened, ready, log };
 }
 
 describe('a stream whose reader takes first answers', () => {
@@ -128,6 +130,35 @@ describe('a stream whose reader takes first answers', () => {
     });
   }
 
+  it.each(['refused', 'unavailable'] as const)('does not replay the journal or release a local ask while a first answer is %s', async (problem) => {
+    vi.useFakeTimers();
+    try {
+      for (const light of [true, false]) {
+        const s = script();
+        const handle = s.open({ light, first: light, from: light ? 'start' : 'now' });
+        await vi.advanceTimersByTimeAsync(0);
+        if (!light) expect(await s.streams.ask(handle, true)).toBe(true);
+        s.told.length = 0;
+        s.host[problem] = true;
+        s.streams.relinked();
+        const answer = vi.fn();
+        if (!light) void s.streams.ask(handle, true).then(answer);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(s.told).toEqual([]);
+        expect(answer).not.toHaveBeenCalled();
+        s.host[problem] = false;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(s.asked[2]).toEqual(s.asked[1]);
+        expect(s.told.map(([what]) => what)).not.toContain('ev');
+        if (light) expect(s.opened()).toHaveLength(1);
+        else expect(answer).toHaveBeenCalledWith(true);
+        s.streams.stop();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never exceeds the JSON budget, even if a first ask has to fall back to the journal', async () => {
     const s = script();
     const extra = FIRST_ROWS_BYTES + 1 - Buffer.byteLength(JSON.stringify([row(1, 0), row(2)]));
@@ -138,6 +169,8 @@ describe('a stream whose reader takes first answers', () => {
     const state = s.told.find(([name]) => name === 'state')![1] as { rows: SessionEvent[] };
     expect(Buffer.byteLength(JSON.stringify(state.rows))).toBeLessThanOrEqual(FIRST_ROWS_BYTES);
     expect(state.rows).toEqual([row(2)]);
+    expect(s.asked.length).toBeGreaterThan(1);
+    expect(s.log).toHaveBeenCalledWith(expect.stringContaining('journal'));
   });
 
   it('gives a reader that asks for none all of the rows, and no tally, ever', async () => {
