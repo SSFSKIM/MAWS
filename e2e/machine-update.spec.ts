@@ -39,7 +39,7 @@ async function journey({ linked = 'linux', build = 'older', without, ...options 
   } catch (error) {
     console.log(`[machine-update] ${error instanceof Error ? error.message : String(error)}`);
     if (s !== null) {
-      console.log(`[machine-update] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-update] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-update] main: ${readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8').slice(-4_000)}\n[machine-update] there: runs ${m.runs()}, ${JSON.stringify(m.lies())}\n${s.b.log().slice(-4_000)}\n[machine-update] its terminals’ part: ${m.log('pty-host')}`);
+      console.log(`[machine-update] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-update] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-update] main: ${readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8').slice(-4_000)}\n[machine-update] there: runs ${m.runs()}, ${JSON.stringify(m.lies())}\n${s.b.log().slice(-4_000)}\n[machine-update] its terminals’ part: ${m.log('pty-host')}\n[machine-update] the sshd that asks: ${readFileSync(join(RUN, 'ssh', 'password.log'), 'utf8').slice(-1_500)}\n[machine-update] the keyboard is in ${await s.page.evaluate(() => document.activeElement?.outerHTML.slice(0, 300) ?? 'nothing').catch(() => 'nothing')}`);
       await s.page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
     }
     throw error;
@@ -283,8 +283,10 @@ test('an update that is broken off: stopped, the app gone before and after its l
     await test.step('the installer is ended there in the middle: broken off, and not known', async () => {
       await ask(page);
       await confirm(page);
+      const held = await m.slow(); // before it changed anything there
       await acting(page);
-      await expect.poll(() => m.installers().map((pid) => process.kill(pid, 'SIGKILL')).length, { timeout: 60_000, intervals: [10] }).toBeGreaterThan(0);
+      expect(m.installers().map((pid) => process.kill(pid, 'SIGKILL')).length).toBeGreaterThan(0);
+      held();
       await expect(told(page)).toContainText(`The update of ${NAME} was broken off.`, { timeout: 60_000 });
       await picture(page, 'broken-off');
       await well(page);
