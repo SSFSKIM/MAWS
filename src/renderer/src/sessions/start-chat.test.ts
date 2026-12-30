@@ -21,6 +21,9 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
 import { useLayout } from '../stores/layout';
+import { useHubAccess } from '../stores/hub-access';
+import { heldTabs } from '../stores/spaces';
+import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { startOf } from '../stores/starts';
@@ -29,6 +32,7 @@ import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
 import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
+import { useSetup } from './store';
 import { connectStarts, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -404,7 +408,7 @@ describe('after a quit', () => {
     await load();
     void fake.fail('session.drafts.get', 'away', 'timeout');
     await pass(10_000);
-    expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
+    expect([shows(TAB), shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, false, true, false]);
   });
 
   it('sends nothing again where the message had left: its line has the words back, and the New chat goes once it has landed', async () => {
@@ -425,7 +429,7 @@ describe('after a quit', () => {
     expect([main.start, main.order.includes('discard')]).toEqual([null, true]);
   });
 
-  it('leaves the New chat the person’s where its machine says it has no such chat, and only then', async () => {
+  it.each(['unknown', 'grade'])('leaves the New chat the person’s where its machine says it has no such chat (%s)', async (why) => {
     useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
     offs.forEach((off) => off());
     resetStarts();
@@ -433,12 +437,121 @@ describe('after a quit', () => {
     offs = [followIntents(fake.client), connectStarts(fake.client)];
     await pass(5_000);
     expect(main.start).not.toBeNull();
-    for (let i = 0; i < 3; i++) {
+    if (why === 'grade') {
+      for (let i = 0; i < 3; i++) {
+        void fake.fail('session.drafts.get', 'refused grade', 'internal', { refusal: 'grade' });
+        await pass(2_100);
+      }
+    } else {
       void fake.fail('session.drafts.get', 'unknown app session: app-9');
-      await pass(2_100);
+      await pass();
     }
     expect([main.start, main.order.includes('discard'), useUnsent.getState().unsent.size]).toEqual([null, false, 0]);
     expect(isStarting(useComposerStore.getState(), TAB)).toBe(false);
+    expect([shows(TAB), shows(CHAT), useRemoteSpawn.getState().chosen.get(TAB)]).toEqual([true, false, target]);
+    expect(fake.invoked('browser.tabs.handOver')).toEqual([]);
+  });
+
+  it('a window other than the presser never ends a live start or misses the move while waiting on a draft', async () => {
+    main.taken = true;
+    hasRecord();
+    main.say({ ...left, cut: false });
+    await pass(5_000);
+    expect(fake.invoked('session.drafts.get')).toEqual([]);
+    expect(shows(CHAT)).toBe(true);
+    expect(main.start).not.toBeNull();
+  });
+
+  it.each([true, false])('a second window moves on a recovered start only if the winner released the New chat (released: %s)', async (released) => {
+    main.taken = true;
+    main.say(left);
+    await pass(5_000);
+    expect(shows(TAB)).toBe(true);
+    if (released) useSetup.getState().applyIntentChanged({ appSessionId: TAB, intent: null });
+    main.gone();
+    await pass();
+    expect([shows(TAB), shows(CHAT)]).toEqual([!released, released]);
+    expect(fake.invoked('intent.startOver')).toEqual([]);
+  });
+
+  it('another window can use a recovered session while the winner still holds the draft backup', async () => {
+    main.taken = true;
+    main.say(left);
+    await pass(5_000);
+    hasRecord();
+    await pass();
+    expect([shows(CHAT), shows(TAB)]).toEqual([true, false]);
+    expect(main.start).not.toBeNull();
+    expect(fake.invoked('session.intent.discard')).toEqual([]);
+  });
+
+  it('moves the standalone browser tab even if main no longer lists it under New chat', async () => {
+    const browserTabId = 'b_aaaaaaaaaaaa';
+    useLayout.getState().openTab({ kind: 'browser', appSessionId: TAB, browserTabId });
+    main.taken = true;
+    main.say({ ...left, cut: false });
+    hasRecord();
+    await pass();
+    expect(heldTabs(useLayout.getState()).map(({ tab }) => tab)).toContainEqual(expect.objectContaining({ kind: 'browser', appSessionId: CHAT, browserTabId }));
+  });
+
+  it('treats a missing machine as gone only on a complete roster while signed in', async () => {
+    const was = useHubAccess.getState();
+    try {
+      useHubAccess.setState({ standing: 'signed-out', member: null });
+      useMachines.getState().applyRoster([]);
+      await load();
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass(2_100);
+      expect(main.start).not.toBeNull();
+      useHubAccess.setState({ standing: 'signed-in', member: 'owner' });
+      useMachines.getState().applyRoster([], true);
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass(2_100);
+      expect(main.start).not.toBeNull();
+      useMachines.getState().applyRoster([]);
+      void fake.fail('session.drafts.get', 'not here', 'host_unavailable');
+      await pass();
+      expect([main.start, shows(TAB), main.order.includes('discard')]).toEqual([null, true, false]);
+    } finally {
+      useHubAccess.setState(was);
+    }
+  });
+
+  it('unlocks the original draft and says why when the machine permanently removed access', async () => {
+    await load();
+    useNotices.setState({ notices: [] });
+    void fake.fail('session.drafts.get', 'No access to this chat', 'internal', { refusal: 'removed' });
+    await pass();
+    expect(useNotices.getState().notices.at(-1)?.text).toContain('mini');
+    expect([main.start, shows(TAB), useRemoteSpawn.getState().chosen.get(TAB)]).toEqual([null, true, target]);
+    expect(main.order).not.toContain('discard');
+  });
+
+  it('waits out a grade refused while the new session is still being placed', async () => {
+    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+    main.say(left);
+    await pass(5_000);
+    void fake.fail('session.drafts.get', 'refused grade', 'internal', { refusal: 'grade' });
+    await pass(2_100);
+    expect(main.start).not.toBeNull();
+    expect(shows(TAB)).toBe(true);
+    await reply('session.drafts.get', null);
+    expect(shows(CHAT)).toBe(true);
+  });
+
+  it('does not take three failed reads for a vanished chat', async () => {
+    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+    main.say(left);
+    await pass(5_000);
+    for (let i = 0; i < 3; i++) {
+      void fake.fail('session.drafts.get', 'temporary read failure');
+      await pass(2_100);
+    }
+    expect(main.start).not.toBeNull();
+    expect(shows(TAB)).toBe(true);
+    await reply('session.drafts.get', null);
+    expect(shows(CHAT)).toBe(true);
   });
 
   it('puts them there once, though the last run ended before it could say so', async () => {

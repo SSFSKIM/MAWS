@@ -797,7 +797,8 @@ const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'BashOut
 
 function assistantEvents(record: TranscriptRecord, uuid: MessageUuid, ctx: BackfillContext, base: Base, events: SessionEvent[]): void {
   const message = record.message as { id?: unknown; model?: unknown; content?: unknown } | undefined;
-  const content = Array.isArray(message?.content) ? message.content.filter(isContentBlock) : [];
+  const content: ContentBlock[] = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }]
+    : Array.isArray(message?.content) ? message.content.filter(isContentBlock) : [];
   // Every disk assistant record carries the API message id; the record uuid stands in if one ever lacks it.
   const apiMessageId = (typeof message?.id === 'string' && message.id.length > 0 ? message.id : uuid) as ApiMessageId;
   const model = typeof message?.model === 'string' ? message.model : '';

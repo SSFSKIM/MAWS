@@ -118,7 +118,7 @@ import { PrivatePathError } from '@shared/host/private-path';
 import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
-import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
 import { serveSocketClients, type SocketClients, type SupervisorIdentity } from '@shared/host/socket-server';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/client';
@@ -1020,9 +1020,30 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     return hosts.forward('engine-host', { name: request.name, input: request.input, ...(request.client && { client: request.client }) });
   }
 
+  // This Mac's app comes over the local relay. A retained index entry is
+  // not a live session; check terminal holders and MAWS's process table.
+  // On an enrolled Mac, sminos also knows members at rest without a process.
+  async function localHistory(request: RelayRequest, input: Record<string, unknown>): Promise<HostResponse> {
+    const ask = { ...input };
+    delete ask.ended;
+    const conversation = isRecord(ask.of) && ask.of.conversation;
+    if (typeof conversation === 'string' && engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) {
+      const sessions = await hosts.forward('engine-host', { name: 'engine.sessions', input: undefined });
+      if (sessions.ok && Array.isArray(sessions.value) && sessions.value.every(row =>
+        row?.process === 'exited' || (typeof row?.engineSessionId === 'string' && row.engineSessionId && row.engineSessionId !== conversation))) {
+        const held = await hosts.forward('engine-host', { name: 'fs.holders', input: { sessionIds: [conversation], directories: null } });
+        if (held.ok && isRecord(held.value) && Array.isArray(held.value.holders) && !held.value.holders.length &&
+            (!endpoint?.enrollment() || await endpoint.historyEnded?.(conversation)) && engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) ask.ended = true;
+      }
+    }
+    return hosts.forward('engine-host', { name: request.name, input: ask, client: request.client });
+  }
+
   function interceptEngine(request: RelayRequest): Promise<HostResponse> | null {
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
+      case 'history.window':
+        return localHistory(request, input);
       case 'host.interest': {
         // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
         // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it

@@ -174,6 +174,17 @@ export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const edge = edgeOf(state);
   return edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
 }
+
+/** A light opening holds facts from before the rows begin. Find and the rows share this cut. */
+const lastUndrawn = (state: TranscriptState | null, turn: TurnState): number =>
+  state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+
+export function drawnEvents(state: TranscriptState, id: TurnId): readonly SessionEvent[] {
+  const turn = state.turns.get(id)!;
+  const cut = lastUndrawn(state, turn);
+  return cut < 0 ? turn.events : turn.events.slice(cut + 1);
+}
+
 /** RW5: the events the state holds light from the turn on, whose content brings its rows; the turn's own alone with `alone`, its heads and its child agents' among them. */
 export function lightFrom(state: TranscriptState, id: TurnId, alone = false): EventId[] {
   const { cut } = state;
@@ -715,7 +726,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   };
 
   // RW5: the last event of the turn whose content has not come; of what the walk made up to it nothing is drawn
-  const cutAt = state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+  const cutAt = lastUndrawn(state, turn);
   let unread: { items: number; opening: boolean } | null = null;
   const passed = () => (unread = { items: items.length, opening: user !== null });
 

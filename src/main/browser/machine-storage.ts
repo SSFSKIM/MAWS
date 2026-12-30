@@ -42,7 +42,7 @@ export class MachineStorage {
   readonly #live = new Map<string, Live>(); // by partition
   #storages: Storage[];
   #enrolled: Enrolled | null = null;
-  #retired: (partition: string) => void = () => {};
+  #retired: (partition: string, machine: MachineRef) => void = () => {};
 
   constructor(private readonly deps: MachineStorageDeps) {
     this.#file = join(deps.userData, 'browser', 'machines.json');
@@ -119,7 +119,7 @@ export class MachineStorage {
   }
 
   /** Told of a storage that is no more, before its data goes: its pages close. */
-  onRetired(listener: (partition: string) => void): void {
+  onRetired(listener: (partition: string, machine: MachineRef) => void): void {
     this.#retired = listener;
   }
 
@@ -142,7 +142,7 @@ export class MachineStorage {
     for (const { key, machine } of gone) {
       const partition = `${PARTITION_PREFIX}${key}`;
       this.deps.log(`[browser] ${machine} is no longer the machine its pages were stored for: what they stored is deleted`);
-      this.#retired(partition);
+      this.#retired(partition, machine);
       const live = this.#live.get(partition);
       this.#live.delete(partition);
       if (live !== undefined) void this.#clear(live);

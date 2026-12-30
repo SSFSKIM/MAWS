@@ -81,12 +81,12 @@ async function startIn(chat: AppSessionId): Promise<StartIn> {
       if (reason !== OLDER_TERMINALS) sayFolder(chat, target, { at: 'refused', reason: reasonOf(reason) }); // the folder's, so every tool of the chat hears it
       return words(reason);
     };
-    return { machine, binding: place.folder.binding, refused };
+    return { machine, cwd: place.folder.path, binding: place.folder.binding, refused };
   }
   if (place.why !== 'home') return { words: folderNotice(place.why, name).title };
   const home = await ipc.invoke('folder.open', { path: '~' }, { machine });
   if (!home.ok) return { words: home.error.message };
-  return home.value.status === 'open' ? { machine, binding: home.value.binding, refused: words } : { words: words(home.value.reason) };
+  return home.value.status === 'open' ? { machine, cwd: home.value.path, binding: home.value.binding, refused: words } : { words: words(home.value.reason) };
 }
 
 // ---- what still runs, and its end --------------------------------------------------------------------------------

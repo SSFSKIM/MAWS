@@ -44,6 +44,10 @@ This holds for a device that asks for terminal sessions and for one that doesn't
 - "Dropped" is sminos's word. While its link is being restated, and while a session turns from a terminal's into MAWS's or back, an absent record is no such word (`RecordSource.knows`), and what hangs on it is left out.
 - A device that asks is sent that as well, less what is known to be of a session its member may not view. What is only sent because it asked, a terminal session's, is left out.
 
+**Ended history (X9).** For `history.window` and `history.find`, [P6](../doperpowers/specs/2026-12-30-rw10-g4-long-conversations-design.md#p6-who-may-read) applies now. The endpoint asks the local sminos link (`ownership?`) before reading and again after packing; a statement already requested before packing is not the latter. Alongside each it checks the engine host's process table. A member returning in between invalidates that read, even if the new right would also have done. A missing capability or uncertain answer confers no right.
+
+`mayReadEnded` uses the record's literal member ids. Only for a final record naming no member, or no record, does it ask `theirsAlone` of the reader and this machine, and of every other machine the evidence names. That predicate is prepared with the ranks from the verified enrollment and certificate facts, including the retained states. Each adoption compares the owner note before pruning or replacing the chain: a second owner observed only between two heads or on the abandoned side of a recovery still counts.
+
 `list` shows that a session is there, and its folder. Everything else in this document asks for `view` or more.
 
 ### Examples
@@ -113,4 +117,4 @@ A **draft** can arrive before that record does. Under `rl2.terminal-tools`, `ses
 
 ## Not here
 
-Rights stricter than the session's stay as they are: a question sheet goes by its keeper (`sheet-standing.ts`), a board task's mark also needs an owner of the machine. Which conversations that have ended may still be read, and by whom, is X9's.
+Rights stricter than the session's stay as they are: a question sheet goes by its keeper (`sheet-standing.ts`), a board task's mark also needs an owner of the machine. X9's rule for an ended conversation gives no right to list it.

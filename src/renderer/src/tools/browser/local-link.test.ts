@@ -137,6 +137,24 @@ describe('openWebLink', () => {
     expect(main.callsOf('browser.tabs.open')).toEqual([]);
   });
 
+  // RW10 P5: history read from another machine than the session's, or of no session
+  it('goes by the machine the link is of, whatever the session’s is', () => {
+    openWebLink(LOCAL, A, { machine: OTHER_MACHINE });
+    openWebLink(LOCAL, R, { machine: TEST_MACHINE });
+    expect(main.callsOf('browser.tabs.open')).toEqual([expect.objectContaining({ url: LOCAL, machine: OTHER_MACHINE }), expect.objectContaining({ url: LOCAL, machine: TEST_MACHINE })]);
+    expect(main.callsOf('layout.openExternal')).toEqual([]);
+  });
+
+  it('opens another machine’s localhost nowhere for a link of no session, and says so; any other as that machine’s', () => {
+    openWebLink(LOCAL, null, { machine: OTHER_MACHINE });
+    openWebLink(LOCAL, null, { machine: OTHER_MACHINE, external: true });
+    expect(sent()).toEqual([]);
+    expect(toasts()).toContain(BROWSER_COPY.forwarded.refused('mini'));
+    openWebLink('https://example.com/', null, { machine: OTHER_MACHINE });
+    expect(main.callsOf('layout.openExternal')).toEqual([{ url: 'https://example.com/' }]);
+    expect(main.targetsOf('layout.openExternal')).toEqual([OTHER_MACHINE]);
+  });
+
   it('tells main the session’s machine for another machine’s link it does not take, and opens one it does here', () => {
     openWebLink('https://example.com/', R);
     expect(main.callsOf('layout.openExternal')).toEqual([{ url: 'https://example.com/' }]);

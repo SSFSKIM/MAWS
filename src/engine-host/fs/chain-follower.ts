@@ -241,6 +241,9 @@ class FollowerCore {
   gap: FollowerState['gap'] = null;
   out: Produced[] = [];
   facts: FollowerFacts = {};
+  // Unlike the facts delta, these survive a flush. A listing may describe a
+  // successor; an ended window asks for the titles of this file alone.
+  titles: Pick<FollowerFacts, 'customTitle' | 'aiTitle'> = {};
   groups = 0;
   // 2026-11-24, tail-first: the byte position of the last record the read could not root (its branch walk met a parent
   // it never read, or an anchor named a leaf it never read): -1 when none. A read from the file's start roots everything
@@ -280,6 +283,7 @@ class FollowerCore {
       this.rewind = state.rewind;
       this.groups = state.groups;
       this.facts = state.facts;
+      this.titles = state.titles;
       this.continued = state.continued;
       this.diverged = state.diverged;
       this.skippedLines = state.skippedLines;
@@ -425,10 +429,10 @@ class FollowerCore {
         this.handleAnchor(record, offset);
         return;
       case 'custom-title':
-        if (typeof record.customTitle === 'string') this.facts.customTitle = record.customTitle === '' ? null : record.customTitle;
+        if (typeof record.customTitle === 'string') this.titles.customTitle = this.facts.customTitle = record.customTitle === '' ? null : record.customTitle;
         return;
       case 'ai-title':
-        if (typeof record.aiTitle === 'string') this.facts.aiTitle = record.aiTitle;
+        if (typeof record.aiTitle === 'string') this.titles.aiTitle = this.facts.aiTitle = record.aiTitle;
         return;
       case 'relocated':
         if (typeof record.relocatedCwd === 'string') this.facts.relocatedCwd = record.relocatedCwd;
@@ -1399,6 +1403,16 @@ export class ChainFollower {
 
   get cuts(): number {
     return this.core.cuts;
+  }
+
+  get transcriptTitle(): string | null {
+    return this.core.titles.customTitle || this.core.titles.aiTitle || null;
+  }
+
+  timestampOf(uuid: MessageUuid): string | null {
+    const rows = this.core.rows;
+    const id = rows.find(uuid);
+    return id === NO_KEY ? null : rows.timestampOf(id);
   }
 
   get foldedFile(): FileStat | null {

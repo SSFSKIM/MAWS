@@ -139,6 +139,8 @@ export interface EndpointModule {
   // its policy stands when asked, refuses a session started from another machine in `mode`, which the daemon hands the
   // session service. Absent from a module that has none: every mode is refused
   aboveCeiling?(mode: string): boolean;
+  /** On an enrolled Mac only: sminos's standing, not a grant of remote access. */
+  historyEnded?(conversation: string): Promise<boolean>;
 }
 
 // O10's endpoint module (P5 O10 M10), one for each daemon, loaded when it is needed; `build` is the daemon's build id,
@@ -186,6 +188,10 @@ export class LazyEndpoint implements EndpointModule {
   /** The project registry's M12: the loaded module's read of the org's projects; none while nothing is loaded. */
   get registryRead(): RegistryRead | undefined {
     return this.#module?.registryRead;
+  }
+
+  async historyEnded(conversation: string): Promise<boolean> {
+    return (await this.#loaded())?.historyEnded?.(conversation) ?? false;
   }
 
   /**
