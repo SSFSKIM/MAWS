@@ -61,10 +61,12 @@ import type { SessionEvent } from '../src/shared/graph/events';
 import { addressOf } from '../src/shared/machine/address';
 import { machineProjectId } from '../src/shared/machine/project-ids'; // the UX wave, U9: a plain folder's project, as sminos derives it
 import type { MachineRef } from '../src/shared/machine/ref';
+import { REMOTE_INPUT_MAX } from '../src/shared/machine/keys-away';
 import { REMOTE_ACT_PENDING_MS, REMOTE_ATTACH_PENDING_MS } from '../src/shared/machine/remote-pending';
 import { worktreeDirName } from '../src/shared/sessions/worktree';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
+import { shellQuoted } from './support/connector-direct-checks';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
 import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
@@ -2430,6 +2432,52 @@ for (const carrier of ['relay', 'direct'] as const) {
         [took.folderKeyMedian, took.folderKeyP95] = (await echoes(terminal)) as [number, number];
       });
 
+      await test.step('a refused paste sends no bytes, not even its brackets, and the terminal says why', async () => {
+        // Record the actual bytes at B, before line editing could hide a partial paste. Only a, b and q should arrive.
+        const reader = join(root, 'input.mjs');
+        const log = join(root, 'input.log');
+        writeFileSync(reader, `import { appendFileSync } from 'node:fs';
+process.stdin.setRawMode(true);
+process.stdin.on('data', bytes => {
+  appendFileSync(process.argv[2], bytes);
+  if (bytes.includes(113)) {
+    process.stdin.setRawMode(false);
+    process.stdin.pause();
+    process.stdout.write('\\x1b[?2004lDone\\r\\n');
+  }
+});
+process.stdout.write('\\x1b[?2004hReady for input\\r\\n');
+`);
+        await typeInTerminal(page, terminal, [process.execPath, reader, log].map(shellQuoted).join(' '));
+        await answers(terminal, 'Ready for input', 'B reads raw bytes with bracketed paste on');
+        const received = () => existsSync(log) ? readFileSync(log, 'utf8') : '';
+        const strip = tool().getByRole('status', { name: 'keys not sent' });
+        const paste = (bytes: number) => tool().locator(`[data-terminal-id="${terminal}"] textarea`).evaluate((target, size) => {
+          const data = new DataTransfer();
+          data.setData('text/plain', 'é'.repeat(size / 2));
+          target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, bytes);
+        const start = performance.now();
+        await paste(REMOTE_INPUT_MAX + 2);
+        await expect(strip).toContainText(`Paste not sent. Paste less than ${REMOTE_INPUT_MAX / 2 ** 20} MiB at a time.`);
+        took.pasteRefused = Math.round(performance.now() - start);
+        await picture('11-paste-too-large');
+        await page.keyboard.press('a');
+        await expect(strip).toHaveCount(0);
+        await expect.poll(received).toBe('a');
+        for (const way of ways) way.cut();
+        await page.keyboard.press('b'); // waiting for B, so even a paste exactly at the limit no longer fits
+        await paste(REMOTE_INPUT_MAX - 12); // xterm adds the two six-byte markers
+        await expect(strip).toContainText(`Input not sent. Wait for ${B_NAME} to catch up.`);
+        for (const way of ways) way.restore();
+        await expect.poll(received, { timeout: 30_000 }).toBe('ab');
+        await picture('12-input-full');
+        await page.keyboard.press('q');
+        await expect(strip).toHaveCount(0);
+        await answers(terminal, 'Done', 'B has finished reading');
+        expect(received()).toBe('abq');
+      });
+
       type Tab = { tabId: string; url: string; title: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown };
       let owner: { chat: string; machine?: MachineRef } = { chat: (await invoke<{ intents: { appSessionId: string }[] }>(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId };
       const tabNow = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs[0];
@@ -3358,6 +3406,17 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.page.waitForTimeout(3_000);
         expect(await s.written(app), 'not sent by itself').toHaveLength(0);
         await s.shot(`7-unsent-${names[i]}`);
+        if (i === 1) {
+          // The old upload request names only the session. After the cut, B must still know where it started.
+          const folder = join(s.bHome, names[i]!);
+          renameSync(folder, `${folder}.original`);
+          mkdirSync(folder);
+          const answer = await invoke(s.page, 'files.upload', { appSessionId: app, files: [{ name: 'loose.txt', bytes: 'YQ==' }] }, b.ref);
+          expect(answer).toMatchObject({ status: 'refused', reason: expect.stringContaining('folder') });
+          expect(existsSync(join(folder, '.claude'))).toBe(false);
+          renameSync(folder, `${folder}.replacement`);
+          renameSync(`${folder}.original`, folder);
+        }
         await composerOf(s.page).click();
         await s.page.keyboard.press('Enter');
         await inTheChat(i, app);

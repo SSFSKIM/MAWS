@@ -1,0 +1,300 @@
+// A far window as its tab shows it (RW10 P3 to P5): the transcript's own rows, drawn at rest and with nothing in them that
+// acts, under one quiet line that says what this is, with the way back to now standing on it at all times. What reads
+// stays: copying, links, a file or an agent's transcript, each as history of this conversation and never by way of what the
+// tab shows.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import { formatDate } from '@shared/app/date-format';
+import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { usePromptAuthor } from '../../sessions/share/reader';
+import { useSessions } from '../../stores/sessions';
+import { selectWaitingRequests, useAttention } from '../../stores/attention';
+import { useTranscriptStore } from '../../stores/transcript';
+import { Mark } from '../../ui/Mark';
+import { QuietSpinner } from '../../ui/spinner';
+import { VOLATILE } from '../../lane-a/view/keep-place';
+import { machineFor } from '../../ipc/machine';
+import { nameOfRow } from '../model/keys';
+import { NO_ACTIONS, type TranscriptActions } from '../view/context';
+import { useRegisteredActions } from '../view/registry';
+import { mountedList, transcriptScrollOf, type TranscriptScroll } from '../view/scroll-carry';
+import { Transcript, type TranscriptListHandle } from '../view/Transcript';
+import { LIVE_LINE_ALONE, useViewLane } from '../view/TranscriptSlot';
+import { FAR, noPlaceWords } from './copy';
+import { conversationIn, goToAgent, nameOfMachine } from './go';
+import { handOver, rowsInView, seamAt } from './seam';
+import { closeFarAgent, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
+import { messageOf } from './stretch';
+import type { BeingRead, FarWindow } from './window';
+
+const NEAR_PX = 800; // of the window's end: what comes after is asked for, so that a reader seldom meets it
+const INTENT_MS = 1_000; // a scroll this soon after the reader's own hand is theirs, its glide included
+const AGAIN_MS = 80; // between two tries at a handover, each of which lays the present out
+const HEARD_MS = 700; // the present has something new: the transcript has it a moment later
+const DOWN_KEYS = new Set(['ArrowDown', 'PageDown', 'End', ' ']);
+
+/** What the row at the top of the reader's view is of. */
+function beingRead(window: FarWindow, list: TranscriptListHandle | null): BeingRead | null {
+  const state = useTranscriptStore.getState().entries[window.key]?.state;
+  if (state === undefined || !list?.scrollElement) return null;
+  for (const { id } of rowsInView(list.scrollElement)) {
+    const name = nameOfRow(id);
+    if (name === null) continue;
+    const [kind, rest] = [name.slice(0, name.indexOf(':')), name.slice(name.indexOf(':') + 1)];
+    if (kind === 'user') return { message: rest as MessageUuid };
+    const { events } = window.held;
+    const block = events.find((each) => each.kind === 'assistant.block.complete' && (kind === 'call' ? each.block.type === 'tool_use' && each.block.id === rest : `${each.apiMessageId}:${each.blockIndex}` === rest));
+    const event = block ?? events.find((each) => kind === 'call' && each.kind === 'tool.use' && each.toolUseId === rest);
+    const message = event === undefined ? null : messageOf(event);
+    if (message !== null) return { message, ...(block?.kind === 'assistant.block.complete' && { block: block.blockIndex }) };
+  }
+  return null;
+}
+
+/**
+ * Reads the window on as the reader comes near its end, and hands them to the present where it can take its place.
+ * `apart`: the window holds the last thing written and can't be shown to go on in the present.
+ */
+function useOnwards(tab: AppSessionId, window: FarWindow, root: React.RefObject<HTMLElement | null>, list: React.RefObject<TranscriptListHandle | null>, handsOver: boolean): boolean {
+  const { end, loadingNewer } = useStore(window.state);
+  const rows = useTranscriptStore((state) => state.entries[window.key]?.rows);
+  const [apart, setApart] = useState(false);
+  const left = useRef<TranscriptScroll | null>(null); // where the present's reader was, before a try moved it
+  const look = useRef<(moving: boolean) => void>(() => {});
+  useLayoutEffect(() => {
+    let last = -Infinity;
+    look.current = (moving) => {
+      const scroller = list.current?.scrollElement;
+      if (!scroller || !root.current) return;
+      const gap = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      const state = window.state.getState();
+      if (gap <= NEAR_PX && !state.end && !state.loadingNewer) window.loadNewer();
+      if (!handsOver) return;
+      const now = performance.now();
+      if (moving && now - last < AGAIN_MS) return;
+      if (!moving && !state.end) return setApart(false);
+      const { seam, row } = seamAt(tab, window, scroller);
+      if (seam === 'joined' && row !== null && moving) {
+        last = now;
+        const place = left.current ?? mountedList(tab)?.now() ?? null;
+        left.current = null; // the window goes inside this call, where the present takes over
+        if (handOver(tab, window, root.current, scroller, row)) return;
+        left.current = place;
+      }
+      setApart(state.end && (seam === 'apart' || (seam === 'joined' && gap <= 2)));
+    };
+  });
+  // The present as its reader left it, where a try moved it and it was not they who went on in it
+  useEffect(() => () => {
+    const place = left.current;
+    if (place !== null) mountedList(tab)?.bring(place);
+  }, [tab]);
+  useEffect(() => {
+    const scroller = list.current?.scrollElement;
+    if (!scroller) return;
+    let intent = -Infinity;
+    let before = scroller.scrollTop;
+    let touch: number | null = null;
+    const on = (down: boolean) => {
+      intent = down ? performance.now() : -Infinity;
+      if (down && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) look.current(true); // there is no further to scroll
+    };
+    const wheel = (event: WheelEvent) => event.deltaY !== 0 && on(event.deltaY > 0);
+    const key = (event: KeyboardEvent) => on(DOWN_KEYS.has(event.key) && !event.shiftKey);
+    const touchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY ?? null;
+      if (y !== null && touch !== null && y !== touch) on(y < touch);
+      touch = y;
+    };
+    const touchEnd = () => (touch = null);
+    let dragging = false;
+    const press = (event: PointerEvent) => (dragging = event.target === scroller);
+    const release = () => (dragging = false);
+    const scrolled = () => {
+      const down = scroller.scrollTop > before;
+      before = scroller.scrollTop;
+      look.current(down && (dragging || performance.now() - intent < INTENT_MS));
+    };
+    const passive = { passive: true } as const;
+    scroller.addEventListener('scroll', scrolled, passive);
+    scroller.addEventListener('wheel', wheel, passive);
+    scroller.addEventListener('keydown', key);
+    scroller.addEventListener('touchmove', touchMove, passive);
+    scroller.addEventListener('touchend', touchEnd, passive);
+    scroller.addEventListener('pointerdown', press, passive);
+    addEventListener('pointerup', release, passive);
+    return () => {
+      scroller.removeEventListener('scroll', scrolled);
+      scroller.removeEventListener('wheel', wheel);
+      scroller.removeEventListener('keydown', key);
+      scroller.removeEventListener('touchmove', touchMove);
+      scroller.removeEventListener('touchend', touchEnd);
+      scroller.removeEventListener('pointerdown', press);
+      removeEventListener('pointerup', release);
+    };
+  }, [list]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => look.current(false)); // once the list has laid out what came
+    return () => cancelAnimationFrame(frame);
+  }, [rows, end, loadingNewer]);
+  // At its end, what the present hears next is soon written: it is read on, while the reader is there to see it
+  useEffect(() => {
+    if (!end) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = useTranscriptStore.subscribe((state, before) => {
+      if (state.entries[tab]?.rows === before.entries[tab]?.rows || timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        const scroller = list.current?.scrollElement;
+        if (scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= NEAR_PX) window.loadNewer();
+      }, HEARD_MS);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, [end, tab, window, list]);
+  return end && apart;
+}
+
+function Down() {
+  return (
+    <Mark className="size-3.5">
+      <path d="M10 3v13.4M3.9 10.3l6.1 6.2 6.1-6.2" strokeWidth="2" />
+    </Mark>
+  );
+}
+
+/** The way back, with what is there now: a request that waits comes before new messages. */
+function BackToNow({ tab }: { tab: AppSessionId }) {
+  const mark = useFar((state) => state.tabs[tab]?.mark ?? null);
+  const waits = useAttention((state) => selectWaitingRequests(state, tab).length > 0);
+  const last = useTranscriptStore((state) => state.entries[tab]?.rows.findLast((row) => !VOLATILE.test(row.id))?.id ?? null);
+  // a tab opened for the place alone: what its transcript first shows is not new
+  useEffect(() => {
+    if (mark === null && last !== null) setFar(tab, { mark: lastOf(tab) });
+  }, [mark, last, tab]);
+  const says = waits ? 'waiting' : mark !== null && last !== mark ? 'new' : 'now';
+  return (
+    <button type="button" className="far-now" data-says={says} aria-label={says === 'now' ? undefined : `${says === 'waiting' ? FAR.waiting : FAR.newMessages}. ${FAR.back}`} onClick={() => leaveFar(tab)}>
+      {says === 'waiting' ? FAR.waiting : says === 'new' ? FAR.newMessages : FAR.back}
+      <Down />
+    </button>
+  );
+}
+
+function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpen; agent: boolean }) {
+  const { window, landing } = shown;
+  const { key } = window;
+  const root = useRef<HTMLElement>(null);
+  const list = useRef<TranscriptListHandle>(null);
+  const state = useStore(window.state);
+  const phase = useTranscriptStore((store) => store.entries[key]?.phase);
+  const registered = useRegisteredActions();
+  const ownerLane = useViewLane(tab);
+  const promptAuthor = usePromptAuthor(tab);
+  const now = useSessions(() => conversationIn(tab));
+  const machine = nameOfMachine(window.machine);
+  const ended = state.session.is === 'ended';
+  const presents = !ended && window.held.conversation === now && window.machine === machineFor(tab); // the present is of the same conversation, on the same machine
+  const apart = useOnwards(tab, window, root, list, presents && !agent);
+
+  useLayoutEffect(() => window.readBy(() => beingRead(window, list.current)), [window]);
+  useEffect(() => {
+    const { setLive } = useTranscriptStore.getState();
+    setLive(key, false);
+    return () => setLive(key, null);
+  }, [key]);
+  // Once its rows are there, before they are drawn: at the place, or at its end; or where the reader left it for an agent's
+  const landed = useRef(false);
+  useLayoutEffect(() => {
+    if (phase !== 'live' || landed.current) return;
+    landed.current = true;
+    const store = useTranscriptStore.getState();
+    const view = landing?.view ?? store.entries[tab]?.state.ui.view;
+    if (view !== undefined) store.setView(key, view);
+    if (transcriptScrollOf(key) !== null) return void root.current?.focus({ preventScroll: true });
+    if (landing !== null && store.landAt(key, landing, { near: true })) return;
+    list.current?.scrollToIndex((store.entries[key]?.rows.length ?? 1) - 1, 'end');
+    root.current?.focus({ preventScroll: true });
+  }, [phase, key, landing, tab]);
+
+  // P5: what is opened from here is this conversation's history. A file goes by the session's own id and folder where the
+  // session is in this conversation, and is its name otherwise; an agent's transcript opens over this window
+  const actions = useMemo<TranscriptActions>(() => ({
+    ...NO_ACTIONS,
+    openExternal: (url, _, options) => registered.openExternal(url, tab, options),
+    openSubagent: (ref) => void goToAgent(tab, window, ref),
+    ...(presents && {
+      openFile: (path, line, _, options) => registered.openFile(path, line, tab, options),
+      loadSpill: (spill) => registered.loadSpill(spill, tab),
+    }),
+  }), [registered, tab, window, presents]);
+
+  const back = useCallback(() => leaveFar(tab), [tab]);
+  const other = now !== null && window.held.conversation !== now;
+  const heading = agent ? FAR.headingAgent(shown.title) : ended && state.session.is === 'ended' ? FAR.headingEnded(state.session.title) : other ? FAR.headingOther : FAR.heading;
+  const where = ended && state.session.is === 'ended' ? FAR.ended(state.session.at === null ? null : formatDate(Date.parse(state.session.at)), machine) : window.machine !== machineFor(tab) ? FAR.on(machine) : null;
+  const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
+  const foot = (
+    <div className="far-foot thread-column">
+      {!agent && !ended && state.end && (other || apart) ? (
+        <div className="transcript-boundary" data-far-foot="">
+          <span className="transcript-boundary-rule" aria-hidden="true" />
+          <button type="button" className="far-goes-on" onClick={back}>{other ? FAR.startedOver : FAR.goesOn}</button>
+          <span className="transcript-boundary-rule" aria-hidden="true" />
+        </div>
+      ) : state.loadingNewer ? <div className="flex justify-center pt-3"><QuietSpinner label={FAR.loading} /></div> : null}
+    </div>
+  );
+  return (
+    <section ref={root} tabIndex={-1} aria-label={heading} className="far" data-far={agent ? 'agent' : ended ? 'ended' : 'window'}>
+      <header className="far-heading">
+        <div className="thread-column">
+          {agent && <button type="button" className="far-back-up" onClick={() => closeFarAgent(tab)}>‹ {FAR.backToConversation}</button>}
+          <h2>{heading}</h2>
+          {where !== null && <span className="min-w-0 truncate">{where}</span>}
+          <span role="status" data-far-note="">{trouble}</span>
+        </div>
+      </header>
+      <Transcript
+        source={window}
+        place={key}
+        variant={window.agentId === undefined ? 'session' : 'child'}
+        actions={actions}
+        acts="none"
+        atRest
+        browserActivity={false}
+        className="flex-1"
+        handle={list}
+        ownerLane={ownerLane}
+        promptAuthor={promptAuthor}
+        summaries={LIVE_LINE_ALONE}
+        navigationKeys
+        history={{ foot }}
+      />
+      <BackToNow tab={tab} />
+    </section>
+  );
+}
+
+export function FarView({ tab }: { tab: AppSessionId }) {
+  const { open, agent } = useFar((state) => state.tabs[tab] ?? NO_FAR);
+  // What brings the person to something in the present brings the present back: a message they sent, a jump to one of its rows
+  useEffect(() => {
+    const at = () => {
+      const entry = useTranscriptStore.getState().entries[tab];
+      return { sent: entry?.sendFollowRequest ?? 0, jump: entry?.jump != null && entry.jump.reissued !== true ? entry.jump.nonce : null };
+    };
+    let was = at();
+    return useTranscriptStore.subscribe((state, before) => {
+      if (state.entries[tab] === before.entries[tab]) return;
+      const is = at();
+      const called = is.sent > was.sent || (is.jump !== null && is.jump !== was.jump);
+      was = is;
+      if (called) leaveFar(tab);
+    });
+  }, [tab]);
+  const shown = agent ?? open;
+  return shown === null ? null : <FarWindowView key={shown.window.key} tab={tab} shown={shown} agent={agent !== null} />;
+}

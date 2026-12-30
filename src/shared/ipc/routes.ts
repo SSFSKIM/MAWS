@@ -53,6 +53,7 @@ export const PATH_COMMANDS = [
   'projects.forward', // the project registry's M12: main-only (`maws` aimed at another machine), never bridged; a path there
   'session.terminalDraft.get', 'session.terminalDraft.set', // RW10 G9: as terminalRecord, by the engine session there
   'session.terminalRecord', // 2026-12-23: main's own (src/main/lane-b/remote-terminal.ts), by the engine's session id on that machine
+  'history.window', // RW10 X9: the engine session on that machine
   'folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.write', // RW9 F1: a folder on that machine, before any chat
   'folder.git.watch', 'folder.git.unwatch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits', // RW9 F4: and its checkout
   'folder.entry', // RW9 F6: before a chat's start in one
