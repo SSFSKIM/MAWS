@@ -3932,6 +3932,129 @@ for (const direct of [false, true]) {
   });
 }
 
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, Acceptance 7): the org drops B, which A has a chat, a
+// terminal, a file with unsaved edits, a waiting message and an unsent one of: once with A there, cut off from it as it happens,
+// and once with A not running. What A keeps of B goes, the person's words stay as text and go nowhere, and B enrolled again
+// starts from nothing.
+const DROPPED_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000db';
+/** The tabs of machine `ref` in A's layout on its disk, by their kinds and files, and the unsaved file's. */
+function tabsOn(userData: string, ref: string): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (typeof value !== 'object' || value === null) return;
+    const { kind, appSessionId, machine, path, pinned } = value as Record<string, unknown>;
+    if (typeof kind === 'string' && pinned !== undefined && (machine === ref || String(appSessionId).startsWith(`${ref}/`))) found.push(kind === 'file' ? `file ${String(path)}` : kind);
+    for (const [key, one] of Object.entries(value)) if (key !== 'closedTabs') walk(one);
+  };
+  walk(JSON.parse(readFileSync(join(userData, 'layout.json'), 'utf8')));
+  return [...new Set(found)].sort();
+}
+for (const away of [false, true]) {
+  test(`B dropped from the org ${away ? 'while A isn’t running' : 'while A is cut off from it'}: its tabs, copies and waiting message go from A, ${away ? 'and nothing of it comes back' : 'the person’s unsent words and unsaved file stay'}, and B enrolled again is there with nothing from before`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-drop-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-drop-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const checkout = join(root, 'b-checkout');
+      const journal = new SideJournal(DROPPED_SESSION, checkout);
+      journal.turn('Ready to go.');
+      const { scene, b, page: first, app } = await laneBOpened({ root, aUserData, journal, first: 'Get ready.', firstReply: 'Ready to go.', title: 'B’s session before it goes', transcript: true }, held);
+      const chat = addressOf(b.ref, app);
+      let page = first;
+      const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
+      const file = join(checkout, 'notes.txt');
+      writeFileSync(file, 'as it is on B\n');
+      const line = () => main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
+
+      await test.step('what A has of B: a terminal, a file and a kept copy; cut off, a message that waits', async () => {
+        await openSurface(page, 'Files');
+        const files = surface(page, 'files');
+        const row = (path: string) => files.locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
+        await quoting(expect(async () => {
+          if ((await row(checkout).getAttribute('aria-expanded', { timeout: 2_000 })) !== 'true') await row(checkout).click();
+          await expect(row(file)).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 60_000 }), said);
+        await row(file).click();
+        const viewer = page.locator(`[data-file-viewer][data-path="${file}"]`);
+        await quoting(expect(viewer.locator('.cm-content .cm-line').first()).toHaveText('as it is on B', { timeout: 60_000 }), said);
+        await expect(viewer).toHaveAttribute('data-editable', 'true', { timeout: 60_000 });
+        await openSurface(page, 'Terminal');
+        const terminal = await shownTerminal(page);
+        await expect.poll(async () => (await terminalRows(page, terminal)).some((text) => text.trim() !== ''), { timeout: 60_000 }).toBe(true);
+        await expect.poll(() => keptIn(aUserData).map(({ kind }) => kind), { timeout: 60_000, message: `a copy is kept\n${said()}` }).toEqual(['copy']);
+        await pointSaid(b, app, page);
+        scene.aHub.cut();
+        await quoting(expect(linkLine(page)).toHaveText(RECONNECTING, { timeout: 60_000 }), said);
+        await composerOf(page).click();
+        await page.keyboard.type('Say this once you are back.');
+        await page.keyboard.press('Enter');
+        const wait = line().getByRole('button', { name: `Send when ${B_NAME} is back` });
+        await quoting(expect(wait).toBeVisible({ timeout: 30_000 }), said);
+        await wait.click();
+        await expect(line().getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
+        await expect.poll(() => tabsOn(aUserData, b.ref), { timeout: 30_000 }).toEqual([`file ${file}`, 'session']);
+        expect(keptIn(aUserData).map(({ kind }) => kind).sort()).toEqual(['copy', 'message']);
+      });
+
+      if (away) {
+        await held.a!.cleanup();
+        await scene.org.drop(b.ref);
+        scene.aHub.restore();
+        const a = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+        keepMainLines(a);
+        page = a.page;
+      } else {
+        await composerOf(page).click();
+        await page.keyboard.type('And this I had not sent.');
+        const tab = mainTabs(page).locator(`[role="tab"][data-tab-id="file:${b.ref}:${file}"]`);
+        if (await tab.count()) await tab.click();
+        const viewer = page.locator(`[data-file-viewer][data-path="${file}"]`).first();
+        await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
+        await page.keyboard.type('mine, ');
+        await expect(viewer).toHaveAttribute('data-dirty', 'true');
+        await page.waitForTimeout(1_000); // the draft's debounce
+        await scene.org.drop(b.ref);
+        scene.aHub.restore();
+      }
+
+      await test.step('A hears that B is gone: what it kept of it is off its disk, and its rows are gone', async () => {
+        await expect.poll(() => keptIn(aUserData), { timeout: 120_000, message: `the copy and the waiting message\n${said()}` }).toEqual([]);
+        await expect.poll(async () => (await machineOf(page, b.ref)) ?? null, { timeout: 60_000, message: said() }).toBeNull();
+        await expect.poll(async () => (await rowsOf(page)).filter((row) => row.machine === b.ref), { timeout: 60_000 }).toEqual([]);
+        await expect.poll(() => tabsOn(aUserData, b.ref), { timeout: 60_000, message: said() }).toEqual(away ? [] : [`file ${file}`, 'session']);
+        await expect.poll(() => mainSaid(page), { timeout: 10_000 }).toMatch(/the messages sent: .+ was removed/);
+      });
+
+      if (!away) {
+        await test.step('and what the person wrote is there to read: the unsent words where the chat was, the edit in its file', async () => {
+          const pane = main(page);
+          if (!(await pane.locator('[data-left-words]').first().isVisible().catch(() => false))) await mainTabs(page).locator(`[role="tab"][data-tab-id="session:${chat}"]`).click();
+          await quoting(expect(pane.locator('[data-left-words]')).toHaveText(['And this I had not sent.'], { timeout: 30_000 }), said);
+          await expect(pane.getByText(`${B_NAME} is no longer one of your machines`)).toBeVisible();
+          expect(readFileSync(file, 'utf8'), 'nothing was saved by itself').toBe('as it is on B\n');
+        });
+      }
+
+      await test.step('B enrolled again, without --replace: a machine of A’s again, to which nothing of before goes', async () => {
+        await expect.poll(async () => (JSON.parse((await b.cli(['endpoint', 'keys', '--json'])).stdout) as { enrollment: string }).enrollment, { timeout: 60_000, message: said() }).toBe('none');
+        await scene.org.enroll(B_NAME, (code) => b.cli(['enroll', '--name', B_NAME, '--wait', '60', '--json'], `${code}\n`));
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 120_000, message: said() }).toBe('up');
+        await page.waitForTimeout(5_000);
+        expect(await b.request<{ process: string; turn: unknown }>('session.status', { appSessionId: app }).then(({ turn }) => turn), 'no message went').toBeNull();
+        expect(keptIn(aUserData).filter(({ kind }) => kind === 'message')).toEqual([]);
+        expect(readFileSync(file, 'utf8')).toBe('as it is on B\n');
+      });
+    } finally {
+      held.transcript?.();
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 // RW5's saved copy (docs/doperpowers/specs/2026-12-29-rw5-saved-report.md): A quits with B's session open and the reader
 // scrolled up, and starts again with no way to B. What only the whole path shows: the window's last hand-over as it goes and
 // main's write at the quit; the copy drawn from the encrypted file in the restored tab, where the reader was; and B's own

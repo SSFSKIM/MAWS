@@ -34,6 +34,8 @@ export interface LocalOrg {
    * returns once its key is posted (no `--wait`). It then waits to be approved (`list`) or ended (`end`, the hub's answer).
    */
   replace(name: string, run: (code: string) => Promise<Ran>): Promise<{ ran: Ran; list(): Promise<void>; end(): Promise<string> }>;
+  /** RW11 H3: the machine `ref` out of the org, its key retired, as the admin's app signs it. */
+  drop(ref: string): Promise<void>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -48,7 +50,7 @@ export interface LocalOrg {
 
 // What the bundle of local-hub.ts gives, as far as this module uses it.
 type IssuedCode = { code: string; k: Uint8Array; enrollment: string };
-type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
+type OrgStateLike = { version: number; issued: string; machines: { ref: string; pub: string }[]; retired: Record<string, unknown>[]; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
 type Member = {
   readonly id: string;
   readonly admin: { org: string };
@@ -118,6 +120,15 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
         const ran = await run(issued.code);
         if ((await member.awaitPosted(issued.enrollment, 0)) === null) throw new Error(`${name} posted no key to the hub: ${ran.status}: ${ran.stdout}${ran.stderr}`);
         return { ran, list: async () => void (await member.list(issued.enrollment, issued.k, 25 * 3600)), end: () => member.end(issued.enrollment) };
+      },
+      async drop(ref) {
+        const gone = (await member.head()).state.machines.find((m) => m.ref === ref);
+        if (gone === undefined) throw new Error(`the org lists no machine ${ref}`);
+        const kid = await keyId(gone.pub);
+        await member.amend(`machine ${ref} dropped`, (state) => {
+          state.machines = state.machines.filter((m) => m.ref !== ref);
+          state.retired.push({ keyId: kid, pub: gone.pub, notAfter: state.issued, holder: { machine: ref } });
+        });
       },
       admin: { member: member.id, email: LOCAL_ADMIN },
       async listDevice(device) {
