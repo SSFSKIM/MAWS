@@ -7,6 +7,8 @@ import { app, type App, type BrowserWindow, type WebContentsDidStartNavigationEv
 import type { ClientPort } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientId } from '@shared/ipc/client';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import type { Settings } from '@shared/ipc/schema';
 import { clientOf } from '../ipc/clients';
 import { emit, emitFrom, emitTo } from '../ipc/events';
@@ -24,10 +26,10 @@ import { startNotifier, type NotifierDeps, type NotifierView } from './notifier'
 // question sheet's C6.2: `remoteQuestions`, the sheet questions of other machines accounted for (./remote-questions.ts).
 export function startAttention(
   view: NotifierView,
-  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions' | 'isMine'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; remoteTurns?: Pick<RemoteSummaries, 'onChange' | 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'>; onShowAsked?(listener: (appSessionId: AppSessionId) => void): () => void },
+  deps: { local: MachineRef; actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions' | 'isMine'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; remoteTurns?: Pick<RemoteSummaries, 'onChange' | 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'>; onShowAsked?(listener: (appSessionId: AppSessionId) => void): () => void },
 ): () => void {
   const viewing = new Map<ClientId, { appSessionId: AppSessionId | null; release(): void }>();
-  registerMainHandler('attention.viewing', ({ appSessionId }, { client }) => {
+  registerMainHandler('attention.viewing', ({ appSessionId }, { client, target }) => {
     let page = viewing.get(client.id);
     if (!page) {
       const entry = {
@@ -44,7 +46,7 @@ export function startAttention(
       if (!viewing.has(client.id)) return;
       page = entry;
     }
-    page.appSessionId = appSessionId as AppSessionId | null;
+    page.appSessionId = appSessionId === null || target === deps.local ? (appSessionId as AppSessionId | null) : addressOf(target, appSessionId as AppSessionId); // RW10 G3: another machine's by its address
     seen();
   });
   // A window's page views what its live client last reported; a page that has not reported since it loaded views nothing.

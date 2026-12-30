@@ -128,6 +128,22 @@ describe('a record kept after its tab closed', () => {
     expect(useSessions.getState().records.get(FAR)!.person!.words).toBeUndefined();
     expect(placed(FAR)).toMatchObject({ activeAt: NOW - 5 * MIN, placed: { place: 'attention', why: 'addressed' } });
   });
+  it('says no more what was told of it once its machine tells of it no more, but where its tab is open', () => {
+    list({ state: 'idle' });
+    useSessions.setState({ records: new Map([[FAR, record(FAR, { directory: '/srv/far' })]]) });
+    const wants = () => tell({ person: facts({ addressed: word(2) }), held: { state: 'waiting', what: 'a secret' } as never, reading: { unread: true, seenAt: null } });
+    wants();
+    expect(placed(FAR).placed.place).toBe('attention');
+    useSessions.getState().applyTold({ machine: OTHER_MACHINE, current: true, at: ago(0), sessions: [], gone: [FAR] });
+    const kept = useSessions.getState().records.get(FAR)!;
+    expect(kept).toMatchObject({ directory: '/srv/far', unread: false });
+    expect([kept.person, kept.held]).toEqual([undefined, undefined]);
+    expect(placed(FAR).placed.place).not.toBe('attention');
+    wants();
+    useSessions.setState({ liveWords: new Map([[FAR, 'resting']]) as never });
+    useSessions.getState().applyTold({ machine: OTHER_MACHINE, current: true, at: ago(0), whole: true, sessions: [], gone: [] });
+    expect(useSessions.getState().records.get(FAR)!.person).toBeDefined();
+  });
   it('is not taken over by a word it had already, nor by another machine’s', () => {
     useSessions.setState({ records: new Map([[FAR, record(FAR, { person: facts() })]]) });
     const before = useSessions.getState().records;

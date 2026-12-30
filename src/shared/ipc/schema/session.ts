@@ -570,6 +570,9 @@ export const SessionDigestSchema = z.strictObject({
   // list; of one a terminal holds, driven through its bridge, the engine's record of the process, which says no number.
   // Absent for none, and from a service before wire minor 95.
   background: z.strictObject({ waiting: z.number().int() }).optional(),
+  // RW10 G3: the engine sessions its last line, activity and context are of, each once: a record moves on to the next one
+  // before what is said here does, and who may view only that one is not to be told of the last. Absent for none known.
+  from: z.array(SessionIdSchema).optional(),
   availability: z.enum(AVAILABILITY), // P2-A (2026-10-09; X16): main's read model derives it at every commit
 });
 export type SessionDigest = z.infer<typeof SessionDigestSchema>;

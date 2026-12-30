@@ -1,5 +1,5 @@
 // A reply to another machine's session from outside a tab: a row's hover card, the status over Fleet (RW10 G3). The session
-// is followed from when the field has the keyboard until its message has gone, one at a time and no row for being on
+// is followed from when the field has the keyboard until its message has gone, two at most and no row for being on
 // screen: one MAWS runs there by main (`remote.replying`, src/main/lane-b/replying.ts), a terminal's by this window's own
 // watch. Before that nothing here says what it takes, so the field is open wherever its machine can be reached, and what
 // the machine then says closes it, in its words.
@@ -19,7 +19,7 @@ import { useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { STATUS } from './copy';
 
-const REPLIES = 2; // as many as main follows
+const REPLIES = 2; // of either kind together; as many as main follows of all windows'
 /** How long a session is waited for before the reply is refused: a machine that answers says how the session stands well before. */
 export const REACH_MS = 10_000;
 
@@ -38,8 +38,16 @@ function hold(id: AppSessionId, by: 1 | -1): number {
 const watches = new Map<AppSessionId, () => void>();
 let said = '';
 let saying: Promise<unknown> = Promise.resolve();
-function tell(): void {
-  const to = [...useHeld.getState().of.keys()].filter(isRemoteLaneB).slice(-REPLIES);
+function follow(): void {
+  const newest = [...useHeld.getState().of.keys()].slice(-REPLIES);
+  const terminals = newest.filter(isRemoteLaneA);
+  for (const [id, off] of watches) {
+    if (terminals.includes(id)) continue;
+    watches.delete(id);
+    off();
+  }
+  for (const id of terminals) if (!watches.has(id)) watches.set(id, watchLaneA(id, () => {}));
+  const to = newest.filter(isRemoteLaneB);
   if (to.join('\n') === said) return;
   said = to.join('\n');
   saying = ipc.invoke('remote.replying', { to }).catch(() => {});
@@ -47,19 +55,14 @@ function tell(): void {
 
 /** Follows the session, of another machine, until the returned function is called. */
 export function followToReply(id: AppSessionId): () => void {
-  const lane = isRemoteLaneA(id) ? 'A' : isRemoteLaneB(id) ? 'B' : null;
-  if (lane === null) return () => {};
+  if (!isRemoteLaneA(id) && !isRemoteLaneB(id)) return () => {};
   hold(id, 1);
-  if (lane === 'A' && !watches.has(id)) watches.set(id, watchLaneA(id, () => {}));
-  if (lane === 'B') tell();
+  follow();
   let over = false;
   return () => {
     if (over) return;
     over = true;
-    if (hold(id, -1) > 0) return;
-    watches.get(id)?.();
-    watches.delete(id);
-    tell();
+    if (hold(id, -1) === 0) follow();
   };
 }
 

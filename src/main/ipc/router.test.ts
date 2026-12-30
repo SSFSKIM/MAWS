@@ -79,6 +79,13 @@ describe('main ipc router', () => {
 
   // P5 O6 M2 (OX2): the machine each invoke names
   describe('the machine an invoke names', () => {
+    it('hands the notifier the conversation a page is at on another machine, with that machine (RW10 G3)', async () => {
+      const handler = vi.fn<(input: unknown, context: MainContext) => void>();
+      router.registerMainHandler('attention.viewing', handler);
+      await expect(invoke(appWindow(), 'attention.viewing', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: undefined });
+      expect(handler.mock.calls.map(([input, { target }]) => [input, target])).toEqual([[{ appSessionId: 'app-1' }, OTHER]]);
+    });
+
     it('refuses a client command whose ids name another machine before its handler runs, and hands the local one as ctx.target', async () => {
       const handler = vi.fn<(input: unknown, context: MainContext) => { navigate: null }>(() => ({ navigate: null }));
       router.registerMainHandler('attention.pendingNavigate', handler);

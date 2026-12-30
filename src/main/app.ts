@@ -570,7 +570,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const remoteLaneB = createRemoteLaneB({
     local,
     layout,
-    starting: () => [...chatsStarting(), ...replying.now()], // RW10 G3: and those a reply field is in
+    starting: () => chatsStarting(),
+    replying: () => replying.now(), // RW10 G3
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
@@ -1430,6 +1431,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
 
   // ---- C5: notifications, dock badge and the quit guard ----
   startAttention(view, {
+    local,
     actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
     settings: () => settings.state().settings,
     port: clientPort,

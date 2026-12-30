@@ -144,3 +144,9 @@ export function recordAsTold(record: SessionRecord, told: Partial<SummaryParts>)
   }
   return next;
 }
+
+/** Such a record once its machine tells of the session no more: what stood in it from what was told goes, so that none of it is said of a session this person may only list. */
+export function recordUntold({ person: _person, held: _held, ...record }: SessionRecord): SessionRecord {
+  void [_person, _held];
+  return { ...record, unread: false };
+}

@@ -49,7 +49,7 @@ describe('createRemoteInterest', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function harness(value: unknown, laneA: Set<string> = new Set(), starting: string[] = []) {
+  function harness(value: unknown, laneA: Set<string> = new Set(), starting: string[] = [], replying: () => string[] = () => []) {
     const store = layout(value);
     const calls: string[] = [];
     const interest = createRemoteInterest({
@@ -59,6 +59,7 @@ describe('createRemoteInterest', () => {
       isLaneA: (machine, app) => laneA.has(`${machine}/${app}`),
       lingerMs: 10_000,
       starting: () => starting,
+      replying,
       open: (machine, app) => void calls.push(`open ${machine}/${app}`),
       close: (machine, app) => void calls.push(`close ${machine}/${app}`),
     });
@@ -74,6 +75,25 @@ describe('createRemoteInterest', () => {
     vi.advanceTimersByTime(10_000);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatch(/close.*new/);
+  });
+
+  it('holds no more than two for a reply, those just let go among them; one a tab holds is none of them (RW10 G3)', () => {
+    let replying: string[] = [];
+    const { calls, interest } = harness(tabs(session(at(MINI, 'tab'))), new Set(), [], () => replying);
+    const reply = (...apps: string[]) => {
+      calls.length = 0;
+      replying = apps.map((app) => at(MINI, app));
+      interest.refresh();
+      return calls.filter((call) => !call.endsWith('/tab')).map((call) => call.replace(`${MINI}/`, ''));
+    };
+    expect(reply('a')).toEqual(['open a']);
+    expect(reply('b')).toEqual(['open b']); // a lingers
+    expect(reply('tab')).toEqual([]);
+    expect(reply('c')).toEqual(['open c', 'close a']);
+    expect(reply('b')).toEqual(['open b']); // back within its linger
+    calls.length = 0;
+    vi.advanceTimersByTime(10_000);
+    expect(calls).toEqual([`close ${MINI}/c`]);
   });
 
   it('leaves a tab of a session the org rows list as lane A to lane A’s adapter, and lets one go at once when the rows say so', () => {

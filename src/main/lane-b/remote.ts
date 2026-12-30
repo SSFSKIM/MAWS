@@ -229,8 +229,10 @@ export interface RemoteLaneBDeps {
   local: MachineRef;
   /** `main.tabs`: the addresses of RL2 machines are the interest. */
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
-  /** RW9 F6: the chats started on other machines whose first message is still to go, and (RW10 G3) the sessions replied to with no tab; `refresh` reads them again. */
+  /** RW9 F6: the chats started on other machines whose first message is still to go; `refresh` reads them again. */
   starting?(): readonly string[];
+  /** RW10 G3: those a reply field is in (./replying.ts). */
+  replying?(): readonly string[];
   /** Machines.remote. */
   remote(machine: MachineRef): RemoteLink | null;
   /** Machines.onRemote: a link closed ends its sessions. */
@@ -895,6 +897,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
+    ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
     left: (machine, app) => void Object.assign(machines.get(machine)?.lanes.get(app) ?? {}, { shown: false }),

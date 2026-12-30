@@ -1375,7 +1375,7 @@ export class IndexSessionSource implements SessionSource {
       childAgents: { active: 0, done: 0 },
       pendingRequests: 0,
       ...(bridged && bridgedDigest(bridged, record.held)), // P5 O9 M6
-    });
+    }, { line: record.describes ?? record.engineSessionId ?? undefined, activity: record.engineSessionId ?? undefined }); // RW10 G3
   }
 
   private schedule(): void {

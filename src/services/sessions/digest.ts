@@ -8,7 +8,7 @@
 // over a bounded window lives in `foldEvents`, since `foldDigest` is pure per event.
 import { basename } from 'node:path';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionDigest } from '@shared/ipc/schema';
 import type { HeldState } from '@shared/triage/facts';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -143,6 +143,22 @@ const withCost = (d: SessionDigest, totalUsd: number): SessionDigest => ({ ...d,
 // becomes the last line, as a text block's does (`@shared/owner/message-call`).
 export type MessageCalls = Map<string, string | null>;
 
+/** RW10 G3: the engine session each of a digest's words is of (its `from`), the read model's to keep. */
+export interface DigestSources { line?: SessionId; activity?: SessionId; context?: SessionId }
+const SAID = { line: 'lastAssistantLine', activity: 'activity', context: 'context' } as const;
+const PARTS = Object.keys(SAID) as (keyof DigestSources)[];
+/** What moved from `prev` to `next` was said by `session`; what is as it was is still whose it was. */
+export function noteSources(sources: DigestSources, prev: Omit<SessionDigest, 'availability'>, next: Omit<SessionDigest, 'availability'>, session: SessionId): void {
+  for (const part of PARTS) if (next[SAID[part]] !== prev[SAID[part]]) sources[part] = session;
+}
+/** The digest with whose its words are. */
+export function withSources<D extends Omit<SessionDigest, 'availability'>>(d: D, sources: DigestSources): D {
+  const { from: _from, ...rest } = d;
+  void _from;
+  const from = [...new Set(PARTS.flatMap((part) => (rest[SAID[part]] === null ? [] : (sources[part] ?? []))))];
+  return { ...rest, ...(from.length > 0 && { from }) } as D;
+}
+
 // One event on its own: the digest's cost is taken as its process's running total (`foldEvents` carries the ledger,
 // and a message call's wait for its result).
 export function foldDigest(prev: SessionDigest, event: SessionEvent): SessionDigest {
@@ -258,6 +274,7 @@ export function foldEvents(
   ledger: CostLedger = costLedger(prev),
   live = true,
   messages: MessageCalls = new Map(),
+  sources: DigestSources = {}, // RW10 G3: the caller's too
 ): SessionDigest {
   let digest = prev;
   for (const event of events) {
@@ -266,9 +283,11 @@ export function foldEvents(
     if (seen.size > SEEN_WINDOW) seen.delete(seen.values().next().value as string);
     Object.assign(ledger, foldCost(ledger, event));
     const next = foldWithLedger(digest, event, ledger, messages);
+    const was = digest;
     digest = live
       ? next
       : { ...next, phase: digest.phase, activity: digest.activity, turnStartedAt: digest.turnStartedAt, lastTurnEndedAt: digest.lastTurnEndedAt, childAgents: digest.childAgents };
+    noteSources(sources, was, digest, event.sessionId);
   }
   return digest;
 }

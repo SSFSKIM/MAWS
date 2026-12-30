@@ -16,7 +16,13 @@ const EMPTY: Reply = { value: '', sending: false, told: null };
 
 const useReplies = create<{ of: ReadonlyMap<AppSessionId, Reply> }>(() => ({ of: new Map() }));
 export const useReply = (id: AppSessionId): Reply => useReplies((s) => s.of.get(id) ?? EMPTY);
-export const clearReplies = (): void => useReplies.setState({ of: new Map() });
+const sends = new Map<AppSessionId, object>(); // those that are out
+export const clearReplies = (): void => forgetReplies(() => true);
+/** The replies to the sessions `which` names go, what was written and what became of it: another person is at this Mac. */
+export function forgetReplies(which: (id: AppSessionId) => boolean): void {
+  for (const id of sends.keys()) if (which(id)) sends.delete(id);
+  useReplies.setState(({ of }) => ({ of: new Map([...of].filter(([id]) => !which(id))) }));
+}
 
 function change(id: AppSessionId, by: Partial<Reply>): void {
   useReplies.setState(({ of }) => {
@@ -53,6 +59,8 @@ function endOf({ disposition, reason, intent }: HumanPromptResult): { told: Told
 export async function sendReply(id: AppSessionId): Promise<string | null> {
   const { value, sending } = useReplies.getState().of.get(id) ?? EMPTY;
   if (sending || value.trim() === '') return null;
+  const send = {};
+  sends.set(id, send);
   change(id, { sending: true, told: null });
   let end: ReturnType<typeof endOf>;
   let line: string | null = null;
@@ -63,6 +71,8 @@ export async function sendReply(id: AppSessionId): Promise<string | null> {
   } catch (error) {
     end = { told: { as: 'failed', text: error instanceof Error ? error.message : STATUS.notSent }, gone: false };
   }
+  if (sends.get(id) !== send) return null; // forgotten since, and it is another's field now
+  sends.delete(id);
   const now = useReplies.getState().of.get(id)?.value ?? '';
   change(id, { sending: false, told: end.told, ...(end.gone && { value: lessSent(now, value) }) });
   return line;

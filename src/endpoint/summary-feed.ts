@@ -41,7 +41,7 @@ export type SummaryFeedsContext = {
 type Row = {
   record: SessionRecord;
   digest: SessionDigest | null;
-  /** The placements of its record since its digest last moved: its text may be of any of them. */
+  /** The placements of its record since its digest last moved, beside what the digest says it is of (`from`). */
   seen: Placement[];
   /** Each part as it goes on the wire. */
   parts: Record<SummaryPart, string>;
@@ -50,7 +50,11 @@ type Row = {
 };
 /** What the device holds of each address: its parts as they went. */
 type Given = Map<string, { lane: 'A' | 'B'; parts: Partial<Record<SummaryPart, string>> }>;
-type Pending = { snapshot: boolean; from: Array<[app: string, address: string]>; given: Given; gone: string[]; steps: boolean };
+/** What a row that is on its way was judged by, and is again as it leaves: the row itself may be another conversation's by then. */
+type Judged = { app: string; address: string; seen: Placement[]; of: Of };
+/** The engine session a row's record names, and the ones its words are of. */
+type Of = { named: string | null; words: string[] };
+type Pending = { snapshot: boolean; from: Judged[]; given: Given; gone: string[]; steps: boolean };
 
 type Feed = {
   sub: Subscription;
@@ -80,6 +84,8 @@ type Feed = {
   stepsAt: number;
   readTimer: NodeJS.Timeout | null;
   readAt: number;
+  /** What was told of each session while a read is out, whose answer may be from before it. */
+  since: Map<string, 'changed' | 'removed'>;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -101,7 +107,7 @@ export class SummaryFeeds {
   open(sub: Subscription): void {
     const feed: Feed = {
       sub, seq: 0, ranks: null, reader: null, rows: null, generation: 0, asks: { sessions: new Set(), engines: new Set() }, unknown: new Set(), reading: false, judged: 0,
-      subbed: false, snapshotted: false, given: new Map(), pending: null, timer: null, due: 0, sentAt: 0, stepsAt: 0, readTimer: null, readAt: 0,
+      subbed: false, snapshotted: false, given: new Map(), pending: null, timer: null, due: 0, sentAt: 0, stepsAt: 0, readTimer: null, readAt: 0, since: new Map(),
     };
     this.#feeds.set(sub, feed);
     sub.onRoom = () => this.#room(feed);
@@ -148,6 +154,7 @@ export class SummaryFeeds {
     } else if (name === 'session.changed' && isObject(payload.record) && isId(payload.record.appId)) {
       const record = payload.record as unknown as SessionRecord;
       for (const feed of this.#feeds.values()) {
+        if (feed.reading) feed.since.set(record.appId, 'changed');
         const row = feed.rows?.get(record.appId);
         if (row === undefined) {
           // one the index had no record of, or had under another engine session
@@ -159,7 +166,10 @@ export class SummaryFeeds {
         if (feed.reader !== 'owner') this.#ask(feed, record.appId);
       }
     } else if (name === 'session.removed' && isId(payload.appSessionId)) {
-      for (const feed of this.#feeds.values()) if (feed.rows?.delete(payload.appSessionId) === true) this.#retell(feed);
+      for (const feed of this.#feeds.values()) {
+        if (feed.reading) feed.since.set(payload.appSessionId, 'removed');
+        if (feed.rows?.delete(payload.appSessionId) === true) this.#retell(feed);
+      }
     }
   }
 
@@ -232,6 +242,7 @@ export class SummaryFeeds {
     const [sessions, engines] = [[...asks.sessions], [...asks.engines]];
     feed.asks = { sessions: new Set(), engines: new Set() };
     feed.reading = true;
+    feed.since.clear();
     const answer = await dispatchAs(this.#ctx.dispatch, feed.sub.channel.client, reader!)('machine', 'session.summaries', { engines, sessions })
       .catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
     feed.reading = false;
@@ -246,8 +257,11 @@ export class SummaryFeeds {
     for (const session of engines) if (!found.has(session)) feed.unknown.add(session);
     const apps = new Set(list.map(({ record }) => record.appId as string));
     for (const app of sessions) if (!apps.has(app)) rows.delete(app);
-    for (const { record, digest } of list) {
-      const row = rows.get(record.appId);
+    for (const { record: read, digest } of list) {
+      const told = feed.since.get(read.appId);
+      if (told === 'removed') continue; // since it was read
+      const row = rows.get(read.appId);
+      const record = told === 'changed' && row !== undefined ? row.record : read; // the row has the newer one
       // a digest told of while this was read may be the newer one (its revision only rises)
       const latest = row?.digest != null && (digest === null || row.digest.revision > digest.revision) ? row.digest : digest;
       if (row !== undefined) this.#changed(feed, row, record, latest);
@@ -289,9 +303,7 @@ export class SummaryFeeds {
     if (row.whose.at === feed.judged) return row.whose.is;
     const { ranks } = feed;
     if (ranks === null) return null;
-    const { engineSessionId, describes, archived } = row.record;
-    let is = archived || engineSessionId === null ? null : whose(ranks, row.seen, { session: engineSessionId }, 'view');
-    if (is !== null && describes !== undefined && describes !== engineSessionId && whose(ranks, row.seen, { session: describes }, 'view') === null) is = null;
+    const is = row.record.archived ? null : judge(ranks, row.seen, ofRow(row));
     row.whose = { at: feed.judged, is };
     return is;
   }
@@ -356,7 +368,7 @@ export class SummaryFeeds {
         later = true;
         continue;
       }
-      pending.from.push([app, address]);
+      pending.from.push({ app, address, seen: row.seen, of: ofRow(row) });
       pending.given.set(address, { lane, parts: row.parts });
       sessions.push({ session: address, ...(lane === 'A' && { lane }), ...Object.fromEntries(moved.map((part) => [part, JSON.parse(row.parts[part])])) });
     }
@@ -381,10 +393,11 @@ export class SummaryFeeds {
 
   /** Whether each row in it may still go, and is still whose it was. That a session is gone may always be told. */
   #stands(feed: Feed, { from }: Pending): boolean {
-    if (feed.ranks === null || !feed.ranks.current()) return false;
-    return from.every(([app, address]) => {
+    const { ranks } = feed;
+    if (ranks === null || !ranks.current()) return false;
+    return from.every(({ app, address, seen, of }) => {
       const row = feed.rows?.get(app);
-      return row !== undefined && this.#whose(feed, row)?.address === address;
+      return row !== undefined && this.#whose(feed, row)?.address === address && judge(ranks, seen, of)?.address === address;
     });
   }
 
@@ -429,6 +442,17 @@ export class SummaryFeeds {
   #now(): number {
     return this.#ctx.now?.() ?? Date.now();
   }
+}
+
+const ofRow = ({ record: { engineSessionId, describes }, digest }: Row): Of => ({
+  named: engineSessionId,
+  words: [...new Set([...(describes === undefined ? [] : [describes as string]), ...(digest?.from ?? [])])].filter((session) => session !== engineSessionId),
+});
+
+/** Whose it is, where the member views that and every session its words are of. */
+function judge(ranks: SessionRanks, seen: readonly Placement[], { named, words }: Of): Whose | null {
+  const is = named === null ? null : whose(ranks, seen, { session: named }, 'view');
+  return is !== null && words.every((session) => whose(ranks, seen, { session }, 'view') !== null) ? is : null;
 }
 
 function wireOf(record: SessionRecord, digest: SessionDigest | null): Record<SummaryPart, string> {

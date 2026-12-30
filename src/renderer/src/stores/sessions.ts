@@ -23,7 +23,7 @@ import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/sch
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { lastActivity, listedActivity, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../sessions/activity';
-import { recordAsTold, rowDigests, toldAfter, type ToldSessions } from '../sessions/told'; // RW10 G3
+import { recordAsTold, recordUntold, rowDigests, toldAfter, type ToldSessions } from '../sessions/told'; // RW10 G3
 import { orderProjects } from './org-projects';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
@@ -326,6 +326,10 @@ export function createSessionsStore() {
             if (held === undefined) continue;
             const now = recordAsTold(held, parts);
             if (!sameValue(held, now)) (written ??= new Map(records)).set(appSessionId, now);
+          }
+          for (const id of told.keys()) {
+            const held = next.has(id) || get().liveWords.has(id) ? undefined : records.get(id); // an open one says all of it itself
+            if (held !== undefined) (written ??= new Map(records)).set(id, recordUntold(held));
           }
           set({ told: next, ...(written !== null && { records: written, recordsVersion: get().recordsVersion + 1 }) });
         },

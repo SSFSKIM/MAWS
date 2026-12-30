@@ -169,6 +169,65 @@ describe('the summaries of a machine’s sessions, to another machine', () => {
     await expect.poll(() => [...held(first, b).keys()]).toEqual([E]);
   });
 
+  it('words go only to who may view the engine session that said them, whichever the record names by then', async () => {
+    const m = await machine({ run: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    const first = await feed(b);
+    m.s.send({ t: 'member', ...laneAMember({ session: NEXT, lane: 'B', policyRev: 1 }) });
+    m.run(NEXT, NOBODY);
+    m.digest(APP, { lastAssistantLine: 'said by the next one', from: [NEXT] as never }); // before the record names it
+    await expect.poll(() => [...held(first, b).keys()]).toEqual([E]);
+    m.run(NEXT, to(org.B, 'view'));
+    m.changed(APP, { engineSessionId: NEXT as never });
+    await expect.poll(() => held(first, b).get(APP)?.says?.line).toBe('said by the next one');
+    m.run(RUN, NOBODY); // and the one before is closed to them
+    m.digest(APP, { lastAssistantLine: 'said before', from: [RUN] as never });
+    m.digest(APP, { phase: 'idle' }); // a digest of the next one, which still has the last one's line
+    await expect.poll(() => [...held(first, b).keys()]).toEqual([E]);
+    m.digest(APP, { lastAssistantLine: 'and its own again', from: [NEXT] as never });
+    await expect.poll(() => held(first, b).get(APP)?.says?.line).toBe('and its own again');
+    expect(JSON.stringify(frames(b))).not.toContain('said before');
+  });
+
+  it('what waits for credit is judged by the engine session it was made of, though its row is of the next one as it leaves', async () => {
+    const m = await machine({ run: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect(await open(b, 1)).toMatchObject({ t: 'subbed' });
+    await snapshot(b, 'sum');
+    m.digest(APP, { phase: 'failed', lastAssistantLine: 'its secret', from: [RUN] as never });
+    await settle();
+    m.s.send({ t: 'member', ...laneAMember({ session: NEXT, lane: 'B', policyRev: 1 }) });
+    m.run(NEXT, to(org.B, 'view'));
+    m.changed(APP, { engineSessionId: NEXT as never });
+    m.digest(APP, { phase: 'idle', lastAssistantLine: 'the next one', from: [NEXT] as never });
+    m.run(RUN, NOBODY);
+    await settle();
+    await b.channel.send({ t: 'credit', sub: 'sum', bytes: 1024 * 1024 });
+    await until(() => frames(b).length > 0, 'the frame');
+    await settle();
+    expect(JSON.stringify(frames(b))).not.toContain('its secret');
+    expect(JSON.stringify(frames(b))).toContain('the next one');
+  });
+
+  it('a read says nothing of a session removed since, nor anything older than was told since', async () => {
+    const m = await machine();
+    let answer = () => {};
+    const held0 = m.records;
+    m.f.spine.handle('session.summaries', async () => {
+      const sessions = [...held0.values()].map((record) => ({ record: { ...record }, digest: m.digests.get(record.appId) ?? null }));
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { sessions };
+    });
+    const a = await openRemote(m.f, org.a1, org.A);
+    const asked = open(a);
+    await settle();
+    m.f.host.emitMachine('session.removed', { appSessionId: P, revision: 9 });
+    await settle();
+    answer();
+    expect(await asked).toMatchObject({ t: 'subbed' });
+    expect(names(readSummaries((await snapshot(a, 'sum')).body)!.sessions)).toEqual([APP]);
+  });
+
   it('says a terminal’s and an app session’s record that name one engine session once, under the terminal', async () => {
     const m = await machine();
     m.record('app-other', E, { updatedAt: at(5), title: { text: 'later', source: 'user' } as never });

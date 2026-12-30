@@ -8,6 +8,7 @@ import { record, remoteRow } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { ipc } from '../ipc/client';
+import { forgetUnsent } from '../lane-b/access-forget';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
 import { useLayout } from '../stores/layout';
@@ -19,6 +20,8 @@ import { followToReply, REACH_MS } from './reply-follow';
 import { connectReplyHandOver } from './reply-handover';
 
 const given = vi.hoisted(() => vi.fn());
+const watched = vi.hoisted(() => new Set<string>());
+vi.mock('../lane-a/watches', async (original) => ({ ...(await original<object>()), watchLaneA: (id: string) => (watched.add(id), () => void watched.delete(id)) }));
 vi.mock('../composer/editor/controller', async (original) => ({ ...(await original<object>()), giveBackWords: given }));
 
 const far = (id: string) => addressOf(OTHER_MACHINE, id as AppSessionId);
@@ -55,6 +58,20 @@ describe('what is followed for a reply', () => {
     expect(followed().at(-1)).toEqual([]);
   });
 
+  it('is two at most of either kind together', () => {
+    const terminal = far('t');
+    const row = { ...remoteRow(OTHER_MACHINE, terminal, { lane: 'A' }), appId: terminal };
+    useSessions.setState((s) => ({ listed: new Map(s.listed).set(terminal, row) }));
+    const offs = [followToReply(terminal), followToReply(A)];
+    expect([followed().at(-1), [...watched]]).toEqual([[A], [terminal]]);
+    const last = followToReply(B);
+    expect([followed().at(-1), [...watched]], 'the terminal, held longest, makes room').toEqual([[A, B], []]);
+    last();
+    expect([followed().at(-1), [...watched]]).toEqual([[A], [terminal]]);
+    offs.forEach((off) => off());
+    expect(watched.size).toBe(0);
+  });
+
   it('is refused in words where the machine doesn’t say how the session stands, the words kept', async () => {
     writeReply(A, 'Go on');
     const sent = sendReply(A);
@@ -81,6 +98,23 @@ describe('what is followed for a reply', () => {
 });
 
 describe('a reply not sent', () => {
+  it('is the writer’s alone: another person who signs in finds neither it nor what became of a send', async () => {
+    useSessions.getState().holdUnlisted([record(A)], OTHER_MACHINE);
+    applyRemoteSession(remoteSessionState(A));
+    const here = at('here' as AppSessionId);
+    writeReply(B, 'Half a thought');
+    writeReply(here, 'of this Mac');
+    writeReply(A, 'Go on');
+    const sent = sendReply(A);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    forgetUnsent();
+    writeReply(A, 'Mine');
+    void fake.reply('session.send', SENT);
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    await sent;
+    expect([takeReply(A), takeReply(B), takeReply(here)]).toEqual(['Mine', null, 'of this Mac']);
+  });
+
   it('is in the composer once the session is brought before the person, and in the field no more', () => {
     const off = connectReplyHandOver(ipc);
     writeReply(A, 'Half a thought');
