@@ -43,7 +43,7 @@ async function fingerprint(createHash: (algorithm: string) => { update(data: Uin
 // consumed: a complete line, or a last line that has no newline yet but already parses (a torn one is left for the next
 // pass, which starts at it). Lines are split on \n alone; a transcript's JSON never holds a raw line break.
 const WORKER = String.raw`
-const { parentPort } = require('node:worker_threads');
+const { parentPort, workerData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const PAGE_CHARS = ${PAGE_CHARS};
 const FINGERPRINT_BYTES = ${FINGERPRINT_BYTES};
@@ -91,8 +91,11 @@ function blocksOf(line) {
     const content = row.message?.content;
     // Backfill suppresses the engine's empty prompt and its synthetic no-response marker. Neither is a place.
     const single = typeof content === 'string' ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' ? content[0].text : null;
-    if (row.type === 'user' && single === ${JSON.stringify(NO_CONTENT)}) return [];
-    if (row.type === 'assistant' && row.isApiErrorMessage !== true && row.message?.model === '<synthetic>' && single === 'No response requested.') return [];
+    if ((row.type === 'user' && single === ${JSON.stringify(NO_CONTENT)}) ||
+        (row.type === 'assistant' && row.isApiErrorMessage !== true && row.message?.model === '<synthetic>' && single === 'No response requested.')) {
+      // When locating a pre-upgrade snippet, keep its original occurrence, but with no place to land.
+      return workerData.legacy ? [{ text: single, message: null }] : [];
+    }
     const texts = typeof content === 'string' ? [block(content)] : Array.isArray(content)
       ? content.flatMap((b, i) => b && b.type === 'text' && typeof b.text === 'string' ? [block(b.text, i)] : []) : [];
     const kind = row.origin != null && typeof row.origin === 'object' ? row.origin.kind : undefined;
@@ -180,6 +183,7 @@ parentPort.on('message', (message) => {
 `;
 
 export class SearchTextReader {
+  constructor(private readonly extraction?: 'legacy') {}
   private worker: Worker | null = null;
   private active: Read | null = null;
   private stopped = false;
@@ -243,7 +247,7 @@ export class SearchTextReader {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker(WORKER, { eval: true });
+    const worker = new Worker(WORKER, { eval: true, workerData: { legacy: this.extraction === 'legacy' } });
     worker.on('message', (page: Page & { id: string; error?: string; progress?: boolean }) => {
       if (this.active?.id !== page.id) return;
       this.active.lastProgressAt = Date.now();

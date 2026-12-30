@@ -33,6 +33,24 @@ describe('main answers the record side of session.* from the index', () => {
 
   const invoke = (name: CommandName, input?: unknown, context?: HandlerContext) => bus.invoke(name, input, context) as Promise<{ ok: boolean; value?: unknown; error?: { code: string; message: string } }>;
 
+  it('never replaces a pre-upgrade match in a synthetic marker with a later real reply', async () => {
+    const transcriptPath = join(dir.path, 'earlier.jsonl');
+    const lines = ['No response requested.', 'A response from the person'];
+    writeFileSync(transcriptPath, lines.map((content, i) => JSON.stringify({
+      type: i ? 'user' : 'assistant', uuid: i ? 'real' : 'marker', message: { model: i ? undefined : '<synthetic>', content },
+    })).join('\n'));
+    const { size, mtimeMs } = statSync(transcriptPath);
+    const s = summary({ transcriptPath, size, mtimeMs });
+    const { appId } = index.sessions.upsertFromSummary(s).record;
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, lines.join('\n'));
+    for (const query of ['response', 'person']) {
+      const first = await invoke('session.search', { query, places: true });
+      const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
+      const found = await invoke('session.search', { query, places: true, locate });
+      expect(found).toMatchObject({ value: { hits: query === 'response' ? [] : [{ place: { message: 'real' } }] } });
+    }
+  });
+
   it('locates a pre-upgrade hit only on demand, only in that transcript and only while still allowed', async () => {
     const transcriptPath = join(dir.path, 'earlier.jsonl');
     const words = 'an earlier needle';

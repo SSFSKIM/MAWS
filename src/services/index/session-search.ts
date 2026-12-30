@@ -211,7 +211,7 @@ export class SessionSearchStore {
       WHERE s.app_id = ? AND st.session_id = ? AND ${SAME_STAMP} AND s.transcript_path IS NOT NULL`, appSessionId, sessionId);
     const stamp = binding();
     if (!stamp) return [];
-    const reader = new SearchTextReader();
+    const reader = new SearchTextReader('legacy');
     try {
       let cursor: string | undefined;
       let tail = '';
