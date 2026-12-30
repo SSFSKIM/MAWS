@@ -7,8 +7,8 @@
 // Its life: `exit {when: 'now'}` and SIGTERM end every live pty through the kill ladder (the exit order's shutdown) and
 // exit. It never exits on its own and has no exit-when-idle (`exit idle` is logged and ignored): its client decides when
 // it is idle (`mawsd` parks it when no app is attached and no pty is alive), so nothing has to disarm one. Its welcome
-// counts the live ptys as `liveSessions` (RW11 H5: those starting too) and every entry, the dead ones kept for a reload included, as `rows`, so a
-// client of another build replaces one with nothing live and serves one whose terminals run.
+// counts the live ptys as `liveSessions` (RW11 H5: those starting too) and every entry, the dead ones kept for a reload
+// included, as `rows`, so a client of another build replaces one with nothing live and serves one whose terminals run.
 import type { HostRegister } from '@shared/host/runtime';
 import { runSocketHost, startSocketHost, type HostProcess, type SocketHost } from '@shared/host/socket-host';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol'; // P5 O3-D
