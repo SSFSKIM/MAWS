@@ -313,6 +313,54 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     }
   });
 
+  it('answers a query and a stop while a spawn is outstanding, and recovers its lost reply without replay', async () => {
+    epA.peerRpc.closeAll('removed');
+    const spawn = await openPeerDoor(svcA);
+    const stop = await openPeerDoor(svcA);
+    const ledger = await openPeerDoor(svcA);
+    const targetRef = svcB.machine.ref;
+    const peer = svcA.machine.ref;
+    const opCreated = new Date().toISOString();
+    const opId = crypto.randomUUID();
+    const halt = crypto.randomUUID();
+    const query = { t: 'peer-query', targetRef, opId, opCreated };
+    const sockets = vi.spyOn(WebSocket.prototype, 'send');
+    const relays = () => [...new Set(sockets.mock.contexts as WebSocket[])].filter(ws => ws.url.includes('/machine/peer/'));
+    try {
+      spawn.send({ t: 'peer-rpc', targetRef, opId, opCreated, rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' } });
+      const started = (await smB.next(f => (f.rpc as Frame)?.opId === opId, 'spawn')).rpc as Frame;
+      stop.send({ t: 'peer-rpc', targetRef, opId: halt, opCreated, rpc: 'peer.stop', project: '',
+        args: { mode: 'halt', session: crypto.randomUUID() }, timeoutMs: 3000 });
+      ledger.send({ ...query, timeoutMs: 3000 });
+      const stopping = (await smB.next(f => (f.rpc as Frame)?.opId === halt, 'stop during spawn', 2000)).rpc as Frame;
+      await smB.next(f => f.t === 'query' && f.opId === opId, 'query during spawn and stop', 2000);
+      smB.send({ t: 'queried', peer, opId, state: 'in-progress' });
+      expect(await ledger.next(f => f.opId === opId, 'live query')).toMatchObject({ state: 'in-progress', targetRef });
+      smB.send({ t: 'rpc-result', peer, project: '', opId: halt, nonce: stopping.nonce, outcome: { state: 'done', result: { stopped: true } } });
+      expect(await stop.next(f => f.opId === halt, 'stop result')).toMatchObject({ state: 'done', targetRef });
+      expect(spawn.received.some(f => f.opId === opId)).toBe(false);
+      expect(relays()).toHaveLength(3);
+
+      // The action may already have happened. Tear down both idle and active lanes, then ask for that same claim.
+      epA.peerRpc.closeAll('removed');
+      expect(await spawn.next(f => f.opId === opId, 'lost result')).toMatchObject({ state: 'unknown', targetRef });
+      expect(relays().every(ws => ws.readyState !== WebSocket.OPEN)).toBe(true);
+      const outcome = { state: 'done', result: { thread: 'original' } };
+      smB.send({ t: 'rpc-result', peer, project: 'repo', opId, nonce: started.nonce, outcome });
+      ledger.send(query);
+      await smB.next(f => f.t === 'query' && f.opId === opId, 'recovery');
+      smB.send({ t: 'queried', peer, opId, state: 'done', outcome });
+      expect(await ledger.next(f => f.opId === opId, 'recovered result')).toMatchObject({ state: 'done', targetRef, outcome });
+      expect(smB.received.filter(f => (f.rpc as Frame)?.opId === opId)).toHaveLength(1);
+    } finally {
+      sockets.mockRestore();
+      spawn.close();
+      stop.close();
+      ledger.close();
+      epA.peerRpc.closeAll('removed');
+    }
+  });
+
   it('does not dispatch an expired or disconnected call queued behind a live action', async () => {
     const first = await openPeerDoor(svcA);
     const timed = await openPeerDoor(svcA);
@@ -330,9 +378,9 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
       smB.send({ t: 'rpc-result', peer: svcA.machine.ref, project: 'repo', opId, nonce, outcome: { state: 'done', result: {} } });
       expect(await first.next((f) => f.opId === opId, 'first completed')).toMatchObject({ state: 'done' });
       const barrier = 'queue-barrier-001';
-      first.send({ t: 'peer-query', opId: barrier, opCreated: frame.opCreated, targetRef: svcB.machine.ref });
-      await smB.next((f) => f.opId === barrier, 'queue drained', 1500);
-      expect(smB.received.filter((f) => String((f.rpc as Frame)?.opId).startsWith('queue-'))).toHaveLength(1);
+      first.send({ ...frame, opId: barrier });
+      await smB.next((f) => (f.rpc as Frame)?.opId === barrier, 'spawn queue drained', 1500);
+      expect(smB.received.filter((f) => String((f.rpc as Frame)?.opId).startsWith('queue-'))).toHaveLength(2);
     } finally {
       first.close();
       timed.close();
@@ -597,6 +645,19 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
       t: 'peer-result', state: 'refused',
       code: 'not-owner-subset',
     });
+
+    // Recovery can reveal a prior result or permanently prevent execution. A caller named on either frame
+    // must still be eligible, even on an authenticated machine which could make the call on its own.
+    for (const t of ['peer-query', 'peer-tombstone']) {
+      const recovery = { t, targetRef: svcB.machine.ref, timeoutMs: 500 };
+      expect(await call(t, { ...recovery, caller: { session: 'sess-shared-ab' } })).toMatchObject({
+        state: 'unavailable', code: 'not-owner-subset', targetRef: svcB.machine.ref,
+      });
+      expect(await call(t + '-gone', { ...recovery, caller: { session: 'absent' } })).toMatchObject({
+        state: 'unavailable', code: 'session-unknown',
+      });
+      expect(smB.received.some(f => String(f.opId).startsWith('peer-gate-' + t))).toBe(false);
+    }
 
     // 3b. Local '@machine' session resolves to [A] ⊆ [A] and passes initiator session-owner gate (hits target ceiling gate next)
     await until(() => epA.rl10.members.get('sess-local-at-machine') !== null, 'sess-local-at-machine recorded on epA');

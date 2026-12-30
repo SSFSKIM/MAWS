@@ -727,13 +727,14 @@ export class PeerRpc {
       if (ref === identity.ref) throw new PeerCallError('wrong-machine', 'cannot peer-RPC self');
       if (!this.presence.hubConnected) throw new PeerCallError('hub-disconnected', 'endpoint is disconnected from the hub');
       if (!this.presence.peersSupported) throw new PeerCallError('hub-updating', 'hub does not advertise peer relay capability');
-      const caller = action ? frame.caller : undefined;
+      const caller = frame.caller;
       if (caller !== undefined && (!record(caller) || (caller.session !== undefined && !nonempty(caller.session)))) {
         return refuse('malformed', 'invalid caller');
       }
       const session = record(caller) && typeof caller.session === 'string' ? caller.session : undefined;
       await bounded(this.#authorizeInitiator(identity, ref, undefined, session), budget);
-      await this.#pool.use({ ref, hub, identity, org, now: () => new Date(this.#ctx.now()) }, budget, async ({ channel, capabilities, next, identity: authenticated }) => {
+      const lane = recovery ? 'ledger' : frame.rpc === 'peer.stop' ? 'stop' : 'spawn';
+      await this.#pool.use({ ref, hub, identity, org, now: () => new Date(this.#ctx.now()) }, lane, budget, async ({ channel, capabilities, next, identity: authenticated }) => {
         // A queued call or p2 catch-up may have moved the head. Reauthorize the actual channel before sending.
         const epoch = await this.#authorizeInitiator(authenticated, ref, channel.responderPub, session);
         if (channel.closed || this.#stopped || epoch !== this.#standingEpoch) throw new PeerCallError('removed', 'local standing changed');
@@ -778,6 +779,7 @@ export class PeerRpc {
         if (terminalLedger(answer.state) && !record(answer.outcome)) {
           if (!tombstone) return result('unavailable');
           // A pre-upgrade endpoint may itself have forwarded a lost race without looking up its winner.
+          if (session) await this.#authorizeInitiator(authenticated, ref, channel.responderPub, session);
           if (epoch !== this.#standingEpoch) return result('unavailable');
           remaining(budget);
           await channel.send({ t: 'peer-query', opId, opCreated });

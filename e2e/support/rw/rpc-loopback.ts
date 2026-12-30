@@ -23,7 +23,7 @@ import { startProfileDaemon, type ProfileDaemonOptions } from '../profile-daemon
 import { QUIET_READ_EVERY_MS } from '../quiet';
 import { isolated, scratchHome } from './source';
 
-type Action = 'retire' | 'busy-query' | 'spawn';
+type Action = 'retire' | 'stop' | 'busy-query' | 'busy-stop' | 'spawn';
 export type Phase = 'pins' | 'hub' | 'control-hub' | 'target' | 'source' | 'shaper' | 'target-x2' | 'source-x2' |
   'declare' | 'projection' | 'verify' | 'prepare-source' | 'prepare-target' | 'idle' | 'arm' | 'rpc-calibrate' |
   'rpc-quiet' | 'rpc-busy' | 'rpc-held' | 'rpc-invoke' | 'rpc-audit' | 'rpc-confirm' | 'proof' | 'cleanup' | 'child-error' | 'pass';
@@ -56,6 +56,12 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
     const machine = (calibration ? 'control-' : 'rpc-') + role;
     const userData = join(root, role);
     mkdirSync(userData, { mode: 0o700 });
+    // A wakeable synthetic job requires an eligible host. Seed only this new, private target before it starts.
+    if (role === 'target' && ['peer/stop', 'peer/busy-stop'].includes(cell.scene.id)) {
+      const state = join(userData, 'mawsd', 'endpoint');
+      mkdirSync(state, { recursive: true, mode: 0o700 });
+      writeFileSync(join(state, 'policy.json'), JSON.stringify({ read_only: false, ceiling: 'auto' }), { flag: 'wx', mode: 0o600 });
+    }
     const daemon = await startProfileDaemon({
       userData, buildRoot, ...options,
       env: { ...scratchHome(root, role + '-home'), MAWS_MACHINE_NAME: machine, ...(options && { MAWS_E2E_PEER_METER: '1' }) },
@@ -184,8 +190,19 @@ export async function exerciseRpc(action: Action, step: Step) {
     let finish: Promise<boolean> | undefined;
     step('verify');
     add(async () => { if (finish) check(await finish); });
+    let busyStart: number | undefined;
     const trial = await rpcTrial(slot, {
-      pair: { source: subject.source, async target(op, input) {
+      pair: { async source(op, input) {
+        if (op === 'rpc-busy') busyStart = performance.now();
+        const reply = await subject.source(op, input);
+        if (op === 'rpc-invoke') {
+          console.log('RW_RPC ' + action + ' sender ms ' + reply.end);
+          // The independent audit verifies a two-second launch hold, begun *after* rpc-busy. Even including
+          // the blocker's own setup here, the foreground result must already be back before that gate opens.
+          if (busyStart !== undefined) check(performance.now() - busyStart < 2000);
+        }
+        return reply;
+      }, async target(op, input) {
         if (op === 'rpc-audit') check(await finish);
         return subject.target(op, input);
       } },
@@ -211,7 +228,7 @@ export async function exerciseRpc(action: Action, step: Step) {
       executor.hops.endpoint === 'real' && executor.hops.uplink === 'real' && executor.hops.daemon === 'real' &&
       sender.result === slot.cell.scene.effect && executor.result === sender.result && executor.wireBytes > 0 &&
       executor.reads === (action === 'busy-query' ? 1 : 0) && probe.rtt.length === 5 &&
-      subject.route.revision === 1 && (!calibration || calibration.route.revision === 1));
+      subject.route.revision === (action.startsWith('busy-') ? 2 : 1) && (!calibration || calibration.route.revision === 1));
     step('cleanup');
   }));
 }

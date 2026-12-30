@@ -51,6 +51,7 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
       throw new Error('missing peer entry interval');
     const control = spawn && !!sample;
     const base = spawn ? 1 : busy ? 3 : 2;
+    const sockets = busy ? 2 : 1;
     const failed = receipt && receipt.outcome!=='ok';
     if (!from || overlap!==busy || !Number.isSafeInteger(calls) || calls<base || route.droppedBytes ||
         (receipt && (control || !attemptSchema.shape.outcome.safeParse(receipt.outcome).success ||
@@ -61,15 +62,14 @@ export function startPeerRpcMeter(route:NativeRoute, barrier:string, observer:Rp
     // Preserve actual failure traffic (even a one-way request), not a pass:
     // every additional dial still needs a corresponding observed recovery.
     if (failed) {
-      if (calls>base+receipt.retries || route.revision<1 || route.revision>2*(1+calls-base) ||
+      if (calls>base+receipt.retries || route.revision<1 || route.revision>2*(sockets+calls-base) ||
           up<0 || down<0 || up+down<=0)
         throw new Error('unverified failed peer invocation');
       return {wireBytes:up+down,calls,overlap,...(busy && {entryGapMs})};
     }
-    // X2 verifies each recovery against the same operation. Every credited
-    // exchange must have used this calibrated session, including the query.
-    // With concurrent dispatch the foreground may finish before the blocker.
-    if (ready!==true || (!busy && idle!==true) || route.revision!==1 || calls!==base+(receipt?.retries??0))
+    // On this same shaped route, the blocker uses the calibrated session and the foreground
+    // opens its own. Count that handshake too. A close would also advance the revision.
+    if (ready!==true || (!busy && idle!==true) || route.revision!==sockets || calls!==base+(receipt?.retries??0))
       throw new Error('unverified peer exchange');
     if (control ? up!==0 || down!==0 : up<=0 || down<=0)
       throw new Error('unverified peer traffic');

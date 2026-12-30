@@ -65,9 +65,9 @@ They fail if the other source is missing, and give no latency.
 - [Two endpoints](../../../e2e/rw.peer.ts) (`-g 'X2: loopback peer'`): two scratch daemons and their sminos producers
   share a local test hub. It requires a projected checkout, one remote spawn claim, the exact running seat and signed
   membership imported at the opposite endpoint in each direction; a local listing alone cannot establish replication.
-- [Peer RPC](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`): retire, a query beside held work and a cold spawn over a
-  shaped peer channel with a real idle gap. `stop` and `busy-stop` need a target whose policy allows a halt, which a fresh
-  profile's doesn't.
+- [Peer RPC](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`): retire, halt, a cold spawn and a query or halt during a
+  held spawn. The halt cases start with an eligible synthetic target. The foreground opens its own authenticated
+  channel on the same shaped route and has to answer before the unrelated launch is released.
 - [Local delivery](../../../e2e/rw.peer-local.ts) (`-g 'X2: local peer'`): one session's message reaches another on this Mac
   and is answered, beside the app with ten tabs and twenty sessions. A separate process, the pinned tree's
   `peer_local.py`, is the peer and the only clock.
