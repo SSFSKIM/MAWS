@@ -6,6 +6,7 @@
 // `org.pair.start`, whose answer carries the code this Mac made for another device, once, to show; no status does.
 import * as z from 'zod';
 import { ProjectIdSchema } from '../../graph/ids';
+import { LocalEnrollmentSchema } from '../../machine/local-enrollment';
 import { OrgKeySchema } from '../../machine/org-key';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
@@ -959,6 +960,17 @@ export const OrgOwnersAddInputSchema = z.strictObject({ address: PolicyAddressSc
 
 export const commands = {
   'org.status': { input: z.void(), output: OrgStatusSchema, owner: 'main' },
+  // This machine, not the signer's session. The code travels only in the start request.
+  'org.localEnrollment': {
+    input: z.discriminatedUnion('action', [
+      z.strictObject({ action: z.literal('read') }),
+      z.strictObject({ action: z.literal('watch'), keyId: z.string().min(1).max(128) }),
+      z.strictObject({ action: z.literal('start'), code: z.string().min(1).max(32768) }),
+      z.strictObject({ action: z.literal('end'), keyId: z.string().min(1).max(128) }),
+    ]),
+    output: LocalEnrollmentSchema,
+    owner: 'main',
+  },
   'org.register': { input: CodeInputSchema, output: OrgAttemptSchema, owner: 'main' },
   'org.signIn': { input: z.void(), output: OrgAttemptSchema, owner: 'main' },
   'org.reanchor': { input: CodeInputSchema, output: OrgAttemptSchema, owner: 'main' },
