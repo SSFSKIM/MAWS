@@ -11,9 +11,9 @@
 // attention store and never the lane A store, which imports MAWS's IPC client (desk web bundles the rows).
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId, ToolUseId } from '@shared/graph/ids';
-import type { LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneAAsked, LaneAState } from '@shared/ipc/schema/lane-a';
 import { raceOf, SETTLED_MS, settledWords } from '../lane-a/race';
-import { selectWaitingRequests, useAttention, type Receipt, type Settling } from '../stores/attention';
+import { askedOfView, selectWaitingRequests, useAttention, type Receipt, type Settling } from '../stores/attention';
 import { useLaneA, type RequestSettlement } from '../stores/lane-a';
 import { useSessions, type SessionsState } from '../stores/sessions';
 
@@ -80,13 +80,13 @@ export function followSessionsLeaving(): () => void {
 // session's list with a settlement naming somewhere other than this app ("Answered in the terminal: Allowed") stands
 // SETTLED_MS where it stood, as `useSettling` kept it in the docked card; one this app answered, or one whose settlement
 // has no words, writes none.
-function settlingOf(item: AttentionItem): Settling | null {
+function settlingOf(item: AttentionItem, asked: LaneAAsked | null): Settling | null {
   const { requestId } = item.request;
   if (requestId === null) return null;
   const lanes = useLaneA.getState();
   const state = lanes.states.get(item.appSessionId) ?? null;
   const told = lanes.told.get(item.appSessionId)?.get(requestId) ?? null;
-  const settled = raceOf(state, told, requestId, 0).settled;
+  const settled = raceOf(state, told, requestId, 0, asked).settled;
   if (settled === null || settled.where === 'maws') return null;
   const words = settledWords(settled, { asyncQuestion: item.kind === 'async_input' });
   if (words === null) return null;
@@ -103,7 +103,7 @@ export function followSettling(): () => void {
       const still = new Set(selectWaitingRequests(now, id).map((item) => item.id));
       for (const item of selectWaitingRequests(before, id)) {
         if (still.has(item.id)) continue;
-        const entry = settlingOf(item);
+        const entry = settlingOf(item, askedOfView(before.requests.get(item.id)));
         if (entry === null) continue;
         useAttention.getState().holdSettling(id, entry);
         const timer = setTimeout(() => {

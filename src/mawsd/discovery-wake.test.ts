@@ -72,8 +72,8 @@ describe('the discovery wake', () => {
     await Promise.all(reads);
     expect([answered, parks, listeners.size]).toEqual([2, 1, 0]);
     parked = true; // it parked
-    await before('session.list', false, Date.now());
-    expect(wakes, 'within DISCOVERY_FRESH_MS').toBe(1);
+    for (const read of ['session.list', 'session.search', 'session.get', 'session.search', 'library.list']) await before(read, false, Date.now());
+    expect(wakes, 'the palette’s narrowing, read and recheck within DISCOVERY_FRESH_MS').toBe(1);
     await vi.advanceTimersByTimeAsync(DISCOVERY_FRESH_MS);
     void before('session.list', false, Date.now());
     expect(wakes).toBe(2);

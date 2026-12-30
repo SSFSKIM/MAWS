@@ -96,6 +96,42 @@ describe('connectRemoteLaneA', () => {
     expect(selectQuestion(useAttention.getState(), card)?.draft).toBe(draft);
   });
 
+  // RW10 G1
+  it('adds to the feed’s requests what it has first, and takes from them only what it knows is over', () => {
+    const say = (more: Partial<Parameters<typeof laneAState>[1]>) => applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], ...more }));
+    say({ pending: [raised] });
+    const [card] = useAttention.getState().bySession.get(REMOTE)!;
+    say({ bridge: 'starting', pending: [] });
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [card], greyed: false });
+    const ids = () => (useAttention.getState().bySession.get(REMOTE) ?? []).map((i) => i.id);
+    expect(ids(), 'being opened: the feed’s').toEqual([card.id]);
+    say({ pending: [] });
+    expect(ids(), 'its watch has said none yet, or stalls').toEqual([card.id]);
+    say({ pending: [{ ...raised, request: 'toolu_2' }] });
+    expect(ids(), 'heard by the watch first').toHaveLength(2);
+    say({ pending: [], settled: [{ request: 'toolu_1', session: 'eng-r', winner: 'terminal', outcome: 'allow', by: 'terminal' } as never] });
+    expect(ids(), 'settled: the feed is yet to say so').toEqual([]);
+  });
+
+  // An id asked under anew, or by the next process, is another request than the one a closed watch drew
+  it('leaves no view of its own behind for a card to be answered by', () => {
+    const say = (pending: LaneAState['pending']) => applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending }));
+    say([raised]);
+    const [card] = useAttention.getState().bySession.get(REMOTE)!;
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [card], greyed: false });
+    expect(useAttention.getState().requests.has(card.id)).toBe(true);
+    say([]);
+    expect(useAttention.getState().requests.has(card.id), 'gone from the watch').toBe(false);
+    say([raised]);
+    applyLaneAState(REMOTE, null);
+    expect(useAttention.getState().bySession.get(REMOTE)).toEqual([card]);
+    expect(useAttention.getState().requests.has(card.id), 'the watch ended').toBe(false);
+    const own = { kind: 'permission.requested' } as never;
+    useAttention.setState({ requests: new Map([[card.id, own]]) });
+    say([]);
+    expect(useAttention.getState().requests.get(card.id), 'one the card read itself').toBe(own);
+  });
+
   it('leaves a local state’s requests to main’s own list', () => {
     const local = 'TestMachineRef00000000/app-l' as AppSessionId;
     applyLaneAState(local, laneAState(local, { pending: [raised] }));

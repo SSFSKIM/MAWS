@@ -52,6 +52,7 @@
     "src/engine-host/fs/paths.ts",
     "src/engine-host/fs/discovery.ts", // the profile-sized fixture (test/support/spine-fixture.ts) reads its transcripts by it; to surface-wire.ts, its graph
     "src/engine-host/fs/backfill.ts",
+    "src/engine-host/fs/search-text.ts", // a pre-upgrade hit reads its place through the index
     "src/engine-host/fs/person-facts.ts",
     "src/engine-host/fs/sidecars.ts",
     "src/engine-host/fs/summarize.ts",

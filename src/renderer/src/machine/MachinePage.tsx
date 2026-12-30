@@ -76,13 +76,14 @@ export function MachinePage({ machine }: { machine: MachineRef }) {
   const found = useCondition(machine, now);
   const left = useMachines((s) => s.left.get(machine) ?? null);
   const roster = useMachines((s) => s.roster);
+  const whole = useMachines((s) => s.whole);
   const look = useLooks(machine, found !== null, found !== null && unlooked(found.entry));
   return (
     <div className="@container/machine h-full min-h-0 min-w-0 overflow-y-auto bg-bg text-ui text-fg" data-machine-page={machine}>
       <div className="mx-auto w-full max-w-3xl px-4 pt-[34px] pb-6">
         {found === null ? (
           // read last: "none of yours" is said only once the org's machines were read
-          <Heading words={roster === 'unread' ? MACHINE.notYet : roster === 'failed' ? MACHINE.unread : MACHINE.gone(left)} name={left} />
+          <Heading words={roster === 'failed' ? MACHINE.unread : roster === 'unread' || (!whole && left === null) ? MACHINE.notYet : MACHINE.gone(left)} name={left} />
         ) : (
           <Machine entry={found.entry} condition={found.condition} now={now} look={look} />
         )}

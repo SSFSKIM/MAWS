@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
-import { record, status } from '../../../test/support/builders';
+import { digest, record, status } from '../../../test/support/builders';
 import { deliver, FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
@@ -631,6 +631,31 @@ describe('sends', () => {
     expect(await l.adapter.outcome('never-named')).toMatchObject({ ok: false, error: { issues: { unknown: 'lost' } } });
   });
 
+  it.each([5000, 5001].flatMap(away => ['before', 'after'].map(cut => ({ away, cut }))))('after $away ms away, cut $cut the answer, only a cut of at most five seconds lets the save go on', async ({ away, cut }) => {
+    const l = lab();
+    l.link.peers = [...l.link.peers, 'rl2.paced', 'rl2.save-parts'];
+    const saving = l.cmd('files.write', { appSessionId: APP, path: '/site/a', content: 'x'.repeat(5 * 1024 ** 2), expectedHash: 'a'.repeat(64) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts[0].request.action).toBe('files.writePart');
+    const answer = () => l.link.acts[0].settle({ state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } });
+    if (cut === 'after') answer(); // a close in the same turn, before the reader resumes
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(away);
+    expect(l.link.acts).toHaveLength(1);
+    l.link.relink();
+    if (cut === 'before') answer();
+    await vi.advanceTimersByTimeAsync(0);
+    if (away > 5000) {
+      expect(l.link.acts).toHaveLength(1);
+      expect(await saving).toMatchObject({ ok: false, error: { message: expect.stringMatching(/not saved/i) } });
+    } else {
+      expect(l.link.acts).toHaveLength(2);
+      expect(l.link.acts[1].request.args).toMatchObject({ part: { offset: 2 * 1024 ** 2 } });
+      l.link.acts[1].settle({ state: 'refused', reason: 'grade' });
+      expect(await saving).toMatchObject({ ok: false });
+    }
+  });
+
   // RW9 F3: a second save would find the first one's text on the disk and call it someone else's
   it('answers a save still out at the pending bound as asked about, makes no second one, and gives its end by its name', async () => {
     const l = lab();
@@ -838,6 +863,22 @@ describe('session.events', () => {
     await vi.advanceTimersByTimeAsync(0); // its record read refused: board #525's reader's grade, said at once
     expect(await l.cmd('session.events', { appSessionId: 'app-theirs', afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
     expect(l.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(2);
+  });
+
+  it('drops only the session whose access went during a digest snapshot, even if already granted again', async () => {
+    const l = lab();
+    const sub = await live(l);
+    const other = digest('app-2');
+    const route = routeLaneB((_machine, name, input) => dispatchOverLink(l.link, name, input), () => l.link, l.adapter);
+    let answer!: (result: CallResult) => void;
+    l.link.answers.set('session.digests', () => new Promise((resolve) => (answer = resolve)));
+    const reading = route(MINI, 'session.digests', undefined, { client: endableClientRef('page-1'), target: MINI });
+    sub.sink.ended('grade');
+    l.link.set('down');
+    l.link.set('up');
+    await live(l);
+    answer({ ok: true, output: { digests: [digest(APP, { lastAssistantLine: 'private' }), other] } });
+    expect(await reading).toEqual({ ok: true, value: { digests: [other] } });
   });
 
   // RW4: access taken away while the link stays up

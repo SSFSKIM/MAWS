@@ -46,7 +46,7 @@ const sentence = (words: string): string => (/[.!?…]$/.test(words) ? words : `
 
 function silence(machine: string, now: number, { heard, hub }: { heard: number | null; hub: LinkWhy['hub'] }): string[] {
   return [
-    heard === null ? 'When it was last heard from isn’t known here.' : `Last heard from at ${atTime(heard, now)}, ${formatAgo(Math.max(0, now - heard))}.`,
+    heard === null ? 'When it was last heard from isn’t known here.' : `Last heard from at ${atTime(heard, now)}${now - heard < 60_000 ? '' : `, ${formatAgo(now - heard)}`}.`,
     `This Mac is online and keeps trying${hub === 'connected' ? ', and the hub answers' : ''}.`,
     `Nobody can tell from here whether ${machine} is off, asleep or off its network.`,
   ];

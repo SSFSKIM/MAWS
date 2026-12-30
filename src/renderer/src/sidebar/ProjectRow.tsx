@@ -97,9 +97,10 @@ export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false
           <ChevronDownIcon className={`invisible absolute size-4 transition-transform group-hover/line:visible group-focus-visible/project:visible motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
         )}
       </span>
-      <span id={nameId} className={`min-w-0 flex-1 truncate text-ui font-medium ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
+      <span id={nameId} className={`min-w-0 truncate text-ui font-medium ${offline ? 'grow text-fg-faint' : project ? 'flex-1 text-fg' : 'flex-1 text-fg-muted'}`}>{name}</span>
+      {/* why it is away has the room the name leaves, and gives way with it */}
       {machinesLine !== null && (
-        <span data-row-machines title={machinesLine} className="max-w-[36%] truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden">
+        <span data-row-machines title={machinesLine} className={`${offline ? 'min-w-0' : 'max-w-[36%]'} truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden`}>
           {machinesLine}
         </span>
       )}
