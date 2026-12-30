@@ -77,6 +77,7 @@ export class SideJournal {
     readonly sessionId: string,
     private readonly cwd: string,
     private readonly sessionRows: readonly { label: string; value: string }[] = [],
+    private readonly launch = 0, // RW10 G2: which launch of the session this is: no two of them say a message under one uuid
   ) {
     // the prelude, its `get_status` answered as a direct session's (no custom base URL), so the session verifies
     // `direct`: no mismatch notice, and a fork of it is direct too, never meeting the relay pre-check
@@ -107,7 +108,7 @@ export class SideJournal {
   // A uuid of this journal's own (its last hex digit is the session id's, so two journals never mint the same one).
   private uuid(): string {
     this.minted += 1;
-    return `f${this.sessionId.at(-1)}e30000-0000-4000-8000-${String(this.minted).padStart(12, '0')}`;
+    return `f${this.sessionId.at(-1)}e3${String(this.launch).padStart(4, '0')}-0000-4000-8000-${String(this.minted).padStart(12, '0')}`;
   }
 
   // A human prompt the replay holds at until MAWS writes one (matched by type), then the engine's `started`; the first

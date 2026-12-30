@@ -3829,8 +3829,9 @@ for (const carrier of ['relay', 'direct'] as const) {
     const held: Held = { scene: null, a: null };
     try {
       const checkout = join(root, 'b-checkout');
+      let launches = 0;
       const launchOf = (...replies: string[]) => {
-        const journal = new SideJournal(PRESSED_SESSION, checkout);
+        const journal = new SideJournal(PRESSED_SESSION, checkout, [], launches++);
         for (const reply of replies) journal.turn(reply);
         return journal;
       };
