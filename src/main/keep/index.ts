@@ -31,13 +31,17 @@ const ASK_AGAIN_MS = [1_000, 5_000, 15_000, 60_000] as const;
 const ASK_MOST = 50;
 
 export type SessionAt = { machine: MachineRef; session: string; lane: 'A' | 'B' };
+/** Only these labels, never the binding or address, may go to the log. */
+type Unbound = 'account-unread' | 'signed-out' | 'machine-keys-unread' | 'machine-absent' | 'barred';
+type NotKept = Unbound | 'standing-unbound' | 'standing-unknown' | 'not-exclusive' | 'missing-mark';
+type NotWaiting = NotKept | 'no-wait-support' | 'no-copy' | 'copy-binding' | 'already-stated';
 
 export interface Kept {
   readonly store: KeptStore;
   /** What something of the session is kept under now; null: nothing may be. The Keychain is another question (`store.usable`). */
   under(machine: MachineRef, session: string): KeptUnder | null;
-  /** What the copy an earlier run kept of the session stands under, while its machine has said nothing in this one; null: there is none, or it isn't this person's. */
-  left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | null;
+  /** A message may wait under the machine's last word, or a matching copy where it gave none. */
+  forWait(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | NotWaiting;
   /** Whether what was kept under `under` may still be there: `unknown`, its machine hasn't said in this run, or can't tell. */
   stands(at: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands;
   /** Whether what was kept under `binding` is of who is signed in here, whatever became of its machine; null while that isn't known. */
@@ -123,16 +127,34 @@ export function createKept(deps: KeptDeps): Kept {
     return standing.yours && standing.mark === mark ? 'yes' : 'no';
   }
 
-  function left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | null {
-    if (said.has(`${machine} ${session}`) || barred(machine, session)) return null;
+  function allowed(machine: MachineRef, session: string): { binding: string } | Unbound {
     const bound = boundTo(binding, machine);
-    const copy = bound.is === 'bound' ? store.there().find((header) => header.kind === COPY && header.machine === machine && header.session === session && header.binding === bound.binding) : undefined;
-    return copy === undefined ? null : { mark: copy.mark, binding: copy.binding, lane: copy.lane };
+    if (bound.is === 'unread') return whose(binding) === null ? 'account-unread' : 'machine-keys-unread';
+    if (bound.is === 'none') return account() === 'out' ? 'signed-out' : 'machine-absent';
+    return barred(machine, session) ? 'barred' : bound;
+  }
+  function under(machine: MachineRef, session: string): KeptUnder | NotKept {
+    const bound = allowed(machine, session);
+    if (typeof bound === 'string') return bound;
+    if (saidUnder.get(`${machine} ${session}`) !== bound.binding) return 'standing-unbound';
+    const standing = stated.last(machine, session)?.standing;
+    if (standing == null) return 'standing-unknown';
+    if (!standing.yours) return 'not-exclusive';
+    if (standing.mark === null) return 'missing-mark';
+    return { mark: standing.mark, binding: bound.binding };
+  }
+  function left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | NotWaiting {
+    if (said.has(`${machine} ${session}`)) return 'already-stated';
+    const bound = allowed(machine, session);
+    if (typeof bound === 'string') return bound;
+    const copy = store.there().find((header) => header.kind === COPY && header.machine === machine && header.session === session);
+    if (copy === undefined) return 'no-copy';
+    return copy.binding === bound.binding ? { mark: copy.mark, binding: copy.binding, lane: copy.lane } : 'copy-binding';
   }
   function may(header: Pick<KeptHeader, 'kind' | 'machine' | 'session' | 'mark' | 'binding'>): boolean {
     if (stands(header) === 'yes') return true;
     const copy = header.kind === COPY ? null : left(header.machine, header.session);
-    return copy !== null && copy.mark === header.mark && copy.binding === header.binding;
+    return typeof copy === 'object' && copy.mark === header.mark && copy.binding === header.binding;
   }
 
   const store: KeptStore = (deps.store ?? createKeptStore)({ dir: deps.dir, ensure: deps.ensure, keychain: deps.keychain, stands, may, lost: (header) => losses.tell(header), now: deps.now, log });
@@ -211,9 +233,12 @@ export function createKept(deps: KeptDeps): Kept {
   }
 
   /** Follows the links of the machines something is kept of, or asked about. */
-  async function attend(): Promise<void> {
-    const machines = new Set([...wanted.values(), ...(await store.headers())].map(({ machine }) => machine));
+  async function attend(initial = false): Promise<void> {
+    const headers = await store.headers();
     if (stopped) return;
+    // Sign-in can finish before the first inventory. An offline machine won't announce the copy we just found.
+    if (initial) changes.tell();
+    const machines = new Set([...wanted.values(), ...headers].map(({ machine }) => machine));
     for (const [machine, one] of [...followed]) if (!machines.has(machine) || remote(machine) !== one.link) end(machine);
     for (const machine of machines) {
       const link = remote(machine);
@@ -234,7 +259,7 @@ export function createKept(deps: KeptDeps): Kept {
       if (link.peerCapabilities() !== null) void ask(machine, one);
     }
   }
-  const attending = () => void attend().catch((error: Error) => log(`the sessions something is kept of could not be asked about: ${error.message}`));
+  const attending = (initial = false) => void attend(initial).catch((error: Error) => log(`the sessions something is kept of could not be asked about: ${error.message}`));
 
   const offs = [
     deps.session.onChanged(look),
@@ -268,7 +293,7 @@ export function createKept(deps: KeptDeps): Kept {
     .then(() => {
       loaded = true;
       look();
-      attending();
+      attending(true);
     });
 
   return {
@@ -287,11 +312,16 @@ export function createKept(deps: KeptDeps): Kept {
       },
     },
     under(machine, session) {
-      const bound = boundTo(binding, machine);
-      const standing = standingNow(machine, session);
-      return bound.is === 'bound' && standing?.yours === true && standing.mark !== null && !barred(machine, session) ? { mark: standing.mark, binding: bound.binding } : null;
+      const result = under(machine, session);
+      return typeof result === 'string' ? null : result;
     },
-    left,
+    forWait(machine, session) {
+      const last = stated.last(machine, session);
+      if (last === null) return left(machine, session);
+      const result = under(machine, session);
+      if (typeof result === 'string') return result;
+      return last.waits ? { lane: last.lane, ...result } : 'no-wait-support';
+    },
     stands,
     mine(binding) {
       const now = account() === 'out' ? '' : whose({ session: deps.session, account });

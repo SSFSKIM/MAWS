@@ -21,6 +21,7 @@ import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
+import { ownerOf } from '../machines/remote/owner';
 import type { ActRecord, Attempt, IntentBook, Reach, Way } from './book';
 import { fateOf, fateOfDelivery, fateOfError, mayHaveRunHere, type Fate } from './fates';
 import { isPlain, type KeptOp } from './store';
@@ -106,7 +107,7 @@ export interface RemoteWayDeps {
 }
 
 /** A machine's link by turns: `null` while there is none, another one after a roster change. */
-function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef, changed: () => void): () => void {
+function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef, changed: () => void, access?: () => void): () => void {
   let link: RemoteLink | null = null;
   let off = () => {};
   const look = () => {
@@ -116,6 +117,8 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
     link = now;
     if (now === null) return void (off = () => {});
     const offs = [now.onState(() => changed()), now.onChannel((event) => void (event === 'current' ? changed() : setTimeout(changed, SWAP_MS).unref?.()))];
+    // Before anything is kept for this machine the store need not be watching its access yet.
+    if (access !== undefined) offs.push(ownerOf(now).onBarred(access));
     off = () => offs.forEach((each) => each());
   };
   look();
@@ -131,7 +134,7 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
 
 /** Whether `machine` can be reached now, and each change of that. */
 export function reachOf(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef): Reach {
-  return { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
+  return { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener, access) => followLink(deps, machine, listener, access) };
 }
 
 /** The machine's link, or null at `until` with none that is alive (not `spent`, a closed one) by then. */
