@@ -108,7 +108,13 @@ it('gives the line to copy where the terminal can’t be opened after all', asyn
   press('Open a terminal there');
   await past(50);
   expect(dialog()!.querySelector('[data-setup-line] code')!.textContent).toBe(LINE);
-  expect(button(READY.tryAgain)).not.toBeNull();
+  expect(says(), 'it isn’t being opened').toBe('');
+  replies.set('ssh.upkeep.begin', { is: 'refused', why: 'no-right' });
+  replies.delete('folder.open');
+  press(READY.tryAgain);
+  await past(50);
+  expect(dialog()!.textContent, 'the right is asked for before each try').toContain('You may not manage mini-linux from here.');
+  expect(pty.alive).toBe(false);
 });
 
 describe('something else that runs in the machine’s setup terminal', () => {

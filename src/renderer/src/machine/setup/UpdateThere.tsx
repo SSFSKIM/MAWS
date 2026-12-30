@@ -16,18 +16,20 @@ import { StepMark } from '../../machines-add/StepMark';
 import { openDialog } from '../../sessions/dialogs';
 import { Sheet } from '../../sessions/Sheet';
 import { SECONDARY } from '../../sessions/ui';
+import { useTerminals } from '../../stores/terminals';
 import { useCondition } from '../condition';
 import { MACHINE } from '../copy';
 import { checkMachine } from '../presses';
 import { READY } from './copy';
 import { beginRun, endRun, useSetupRuns } from './run';
-import { SetupTerminal } from './SetupTerminal';
+import { neverOpened, SetupTerminal } from './SetupTerminal';
 import { keepsEscape, tryEvery, useSetup, useSetupClose } from './sheet';
 
 export function UpdateThere({ machine, name, title, lead, facts, line, allowed, onClose }: { machine: MachineRef; name: string; title: string; lead: string | null; facts: UpdateFacts; line: string; allowed(): Promise<boolean>; onClose(): void }) {
   const any = useSetupRuns((s) => s.runs.get(machine));
   const run = any?.press === 'update-maws' ? any : undefined;
   const other = any !== undefined && run === undefined && any.at === 'running' ? any : null;
+  const never = useTerminals((s) => run !== undefined && neverOpened(s.terminals.find(({ id }) => id === run.terminal)));
   const elsewhere = useSetupRuns((s) => s.elsewhere.has(machine));
   const found = useCondition(machine);
   const up = found?.condition.phase === 'up';
@@ -98,7 +100,7 @@ export function UpdateThere({ machine, name, title, lead, facts, line, allowed, 
     : at === 'ended' ? READY.checking
     : at === 'running' ? READY.running(name)
     : at === 'typed' ? READY.pressReturn
-    : at === 'untyped' ? null // what to do instead is said beside the line
+    : at === 'untyped' || never ? null // what to do instead is said beside the line
     : READY.opening;
   const works = !done && (at === 'running' || (at === 'ended' && !failed) || (!up && found !== null));
   return (
@@ -110,7 +112,7 @@ export function UpdateThere({ machine, name, title, lead, facts, line, allowed, 
             {words !== null && <span className="flex h-[1.5em] items-center"><StepMark state={done ? 'done' : failed ? 'failed' : works ? 'running' : 'waiting'} /></span>}
             <p role="status" className="m-0 min-w-0 flex-1 text-fg">{words}</p>
           </div>
-          {run !== undefined && <SetupTerminal machine={machine} name={name} />}
+          {run !== undefined && <SetupTerminal machine={machine} name={name} again={() => void begin(true)} />}
         </div>
         {asks || (
           <div className="flex items-center justify-end gap-2 text-ui">
