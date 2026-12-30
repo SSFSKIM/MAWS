@@ -8,7 +8,7 @@ G2 of [RW10](2026-12-30-rw10-supervision-depth-peers-design.md), as built. It ex
 2. **A setting or a command that this Mac too would start the engine for** may wake a session on X only when it was pressed on that conversation shown at rest, and never one a person stopped. These are model, effort, thinking, permission mode, `/btw`, rewind, MCP on and off and reconnect, and Reload plugins (`WAKES_AT_REST`).
 3. **Everything else belongs to a launch.** It starts nothing, and reaches no later launch and no other conversation in the same process (`/clear`). Compact and a message relayed to an agent travel as a send does and belong here too: nobody wrote them to the conversation.
 4. **Five seconds.** A press that couldn't reach X in that time starts nothing later, one that waited behind another message included: "the session isn't running on X. Send it again to start it". A session that runs still takes it.
-5. **A rewind also names the point it was pressed on.** If the conversation went on since, it is refused.
+5. **A rewind also names the point it was pressed on.** If the conversation went on since, or the window doesn't show its end, it is refused and starts nothing. An edit of a message, which starts the session to rewind there, is held to the same.
 
 The lists are in [`src/shared/sessions/waking.ts`](../../../src/shared/sessions/waking.ts), with every code and its words.
 
@@ -40,13 +40,13 @@ The tab and Peers read one answer. A terminal session's answer is `no-wake` ("th
 | Answer to a permission, question or plan | launch and request (RW6), read again first | Refused | launch and the request's own event, in one exchange | the same |
 | Answer to a MAWS ask | launch, set after a start | **Started the session**, then "not pending" | launch | Refused |
 | Answer to a pane | live launch | Refused; pressed on the launch before, **reached the later one** | launch | Refused |
-| Compact, a relay to an agent | as a Send | **Started the session** to do it | launch | Refused |
+| Compact, a relay to an agent | as a Send | **Started the session** to do it | launch | Refused. The box under a transcript row that writes to an agent starts the session first where it is shown at rest, as Load now does |
 | Stop a task | launch, set after a start | **Started the session**; the later launch was asked to stop a task of that name | launch, and the engine host knows the task | Refused |
 | Queue: edit, promote, pause, hold, remove | launch, set after a start | **Started the session**, and changed the later launch's queue | launch | Refused |
 | Send now, take back | live launch | Refused; pressed before, reached the later one, which had no such message | launch | Refused |
 | Clear a side question; close a session (`forget`); keep; make a title | launch, set after a start | **Started the session** to do it | launch | Refused |
 | Model, effort, thinking, mode, `/btw`, MCP, Reload plugins | launch, set after a start | **Started the session**, a stopped one too; set on a later launch | launch, or the conversation shown at rest | Wakes only at rest as shown |
-| Rewind | as above, and the engine's own check of the last message | Started the session, a stopped one too | the same, and the point | Refused where it went on |
+| Rewind | as above, and the engine's own check of the last message | Started the session, a stopped one too | the same, and the point | Refused where it went on, before anything starts |
 | Restore files | as above, with no check | Started the session; **restored over newer work** | the same, and the point (`point`), checked by the engine host | Refused where it went on, and by this app where X can't check it ("update MAWS on X"). The dry run never starts one |
 | Load now, a chip's start | nothing | **Started the session**, a stopped one too | the conversation (`pressed`) | Starts only that conversation, never one stopped; shown running, it joins that launch and starts none |
 
@@ -81,6 +81,7 @@ Archive, unarchive, rename, dismiss, acknowledge, fork, a session's draft, deliv
 | **An older app, this X** | Its start says nothing of what was pressed. X starts the session only after MAWS's own release of it (idle or memory), else refuses: "Update MAWS on this Mac to start this session from here". The words stay in that app's line. One case is left open: a stale answer to a session MAWS released still starts it. It reaches nothing there: the engine host refuses an ask or a task that isn't that launch's |
 | **This app, an older X** | A setting, a rewind or Load now pressed at rest is refused: "update MAWS on X and try again". **A Send goes as it did,** a start and then the words, so there it still starts a session that a person stopped. That X marks its own releases as stopped too, so this app couldn't tell them apart. It ends with X's update |
 | | An answer: this app names the event, and where X wants the digest it reads the request and answers again, as before |
+| **An older app, restoring files** | It can't say where the conversation stood, so X restores nothing: "Update MAWS on this Mac to restore this session's files from here". Its dry run answers as before |
 | **An older engine host under this endpoint** | The answer goes again with its digest; the rest as an older X |
 | **An older sminos** | No Stop, with why. Everything else as before |
 
@@ -90,6 +91,8 @@ RW6 read the request again before each answer, to give X its digest. The event's
 
 ## Limits
 
+- **The five seconds are kept here, not at X.** An act that left in time and crawled over a slow link still starts the session when it lands; the message reads as on its way until then. X can't tell a late one from a Mac whose clock is behind.
+- **An older X, or an older engine host, keeps a row that ended under the same launch.** A queue edit or a Keep that crosses with that end changes the saved queue, where a newer one refuses. It is the queue the person saw; it ends with the update.
 - A refusal `undelivered` that is itself lost on the way back is told later as "X never got it", not with its reason. Nothing was done either way.
 - A start that failed can leave the session marked as stopped, since the clean-up ends its process as a Stop does; the next Send asks once.
 - A message that waited behind another past the five seconds isn't sent to a session at rest: the person presses again.

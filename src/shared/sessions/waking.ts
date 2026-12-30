@@ -88,6 +88,8 @@ const NOT: Readonly<Record<string, string>> = {
 export const STARTED_AGAIN = (machine: string): string => `the session on ${machine} has started again since`;
 /** The same, where only the launch's end is known. */
 export const ENDED_SINCE = (machine: string): string => `the session on ${machine} has ended since, or started again`;
+/** A rewind's, or an edit's: the window doesn't show where the conversation stands now. */
+export const WENT_ON = (machine: string): string => `the conversation on ${machine} went on since`;
 /** The sentence of a press that ended with nothing done. */
 export const notPressedWords = (command: string, why: string): string => `${NOT[command] ?? 'Not changed'}: ${why}`;
 

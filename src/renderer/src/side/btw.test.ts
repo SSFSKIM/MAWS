@@ -143,6 +143,16 @@ describe('the side-question store', () => {
     expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not cleared: the session isn’t running on mini']);
   });
 
+  it('a question that fails while a clear is out stays', async () => {
+    void askSide(A, 'and this?', fake.client);
+    const clearing = clearSide(A, fake.client);
+    await fake.fail('session.sideQuestion', 'Not asked');
+    await fake.reply('side.question.clear', null);
+    await fake.reply('side.question.list', { exchanges: [] });
+    await clearing;
+    expect(exchanges()).toMatchObject([{ question: 'and this?', state: 'failed' }]);
+  });
+
   it('a question is pending at once; the listing after its receipt holds the host’s entry in its place', async () => {
     const asked = askSide(A, 'Q?');
     expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:1', state: 'pending' })]);

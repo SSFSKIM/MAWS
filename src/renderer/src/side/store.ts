@@ -188,7 +188,8 @@ export function retrySide(parent: AppSessionId, exchange: SideExchange, client: 
 // A new side conversation: the host drops its answered and failed exchanges (pending ones stay, so their completions
 // find them), and so does this window.
 export async function clearSide(parent: AppSessionId, client: MawsBridge = ipc): Promise<void> {
-  const drop = () => keepLocals(parent, (e) => e.state === 'pending');
+  const over = new Set(localsOf(parent).filter((e) => e.state !== 'pending').map((e) => e.id)); // as they were when it was pressed
+  const drop = () => keepLocals(parent, (e) => !over.has(e.id));
   if (drivenByBridge(parent)) return void (drop(), show(parent, [])); // P5 O9 M5
   const result = await client.invoke('side.question.clear', { appSessionId: parent });
   if (result.ok) drop();

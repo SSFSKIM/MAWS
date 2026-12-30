@@ -95,6 +95,7 @@
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
 import { createHash } from 'node:crypto';
+import type { RewindFilesOutcome } from '@shared/engine/rewind-outcome'; // RW10 G2
 import type { AppSessionId } from '@shared/graph/ids';
 import type { WaitedLook, WakePressed, WakeWaited } from '@shared/host/op-waited';
 import { WAKES_FIRST, WAKING_SEND, type WakingWhy } from '@shared/sessions/waking'; // RW10 G2
@@ -799,6 +800,12 @@ export class Actions {
     if (action.action === 'session.answer' && isObject(read.args) && Object.hasOwn(read.args, 'presentedEventId') && this.ctx.engineHostLists?.(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) !== true) {
       this.ctx.log(`endpoint: the engine host does not list \`${ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY}\`: a request-bound answer on channel ${channel.key} refused unavailable, unrun`);
       if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'refused', reason: 'unavailable' }));
+      return;
+    }
+    // RW10 G2: an app from before `point` can't say which conversation it restores files to, and the newer work would go
+    if (action.action === 'session.rewindFiles' && isObject(read.args) && read.args.dryRun !== true && read.args.point === undefined) {
+      const why: RewindFilesOutcome = { ok: false, enabled: true, message: 'Update MAWS on this Mac to restore this session’s files from here.', dryRun: false, changedFiles: null, insertions: null, deletions: null, skippedLinks: null };
+      if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'done', result: why }));
       return;
     }
     const release = this.#hold();

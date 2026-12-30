@@ -63,6 +63,7 @@ function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
     ...(options.kept && { kept: createKeptSessions({ remote: (m) => links.get(m) ?? null }) }), // RW5
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
+    stated: { streamed: () => {}, fed: () => {}, atLast: (_machine: unknown, _session: unknown, given: (row: string | null) => boolean) => (given('last') ? { name: 'last', mark: 'm' } : null) } as never, // RW10 G2: the conversation stands at row `last`
     timing: { sendPendingMs: 60_000, ...options.timing },
     log: (line) => void logs.push(line),
   });
@@ -2094,7 +2095,7 @@ describe('an act pressed on what has ended', () => {
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
-    ['session.rewind', { targetMessageUuid: uuid, lastSeenMessageUuid: uuid, files: false }], ['session.reloadPlugins', {}],
+    ['session.reloadPlugins', {}],
   ];
   const EVERY = ['rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
@@ -2154,6 +2155,24 @@ describe('an act pressed on what has ended', () => {
     expect(l.link.acts).toHaveLength(1);
   });
 
+  it('a rewind, and the start an edit of a message asks for, wake the session only where the window showed the conversation’s end', async () => {
+    const l = await opened(WAKES);
+    ends(l);
+    const rewind = { appSessionId: APP, targetMessageUuid: uuid, lastSeenMessageUuid: uuid, files: false };
+    for (const [name, args] of [['session.rewind', rewind], ['session.acquire', { appSessionId: APP, reason: 'resubmit' }]] as const) {
+      for (const rows of [['before'], undefined]) expect(await l.cmd(name, args, MINI, { ...rest, rows })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/went on since$/), issues: { refusal: 'moved' } } });
+    }
+    expect(l.link.acts).toEqual([]);
+    const point = { name: 'last', mark: 'm' };
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'resubmit' }, MINI, { ...rest, rows: ['last'] })).toMatchObject({ ok: true });
+    const pressing = l.cmd('session.rewind', rewind, MINI, { ...rest, rows: ['last'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((a) => (a.request.args as { pressed?: unknown }).pressed)).toEqual([{ conversation: `eng-${APP}`, point }, { conversation: `eng-${APP}`, point }]);
+    becomes(l, 'L2');
+    await pressing;
+    expect(l.link.acts[2].request).toMatchObject({ action: 'session.rewind', context: { launchId: 'L2' } });
+  });
+
   it('a dry run of the files’ rewind starts nothing', async () => {
     const l = await opened(WAKES);
     ends(l);
@@ -2192,6 +2211,7 @@ describe('an act pressed on what has ended', () => {
     const l = await opened(WAKES);
     const on = { launch: 'L1', conversation: `eng-${APP}` };
     expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: true, value: { status: 'ready', launched: false, joined: true } });
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { issues: { refusal: 'moved' } } });
     ends(l);
     expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
     becomes(l, 'L2');
@@ -2223,6 +2243,21 @@ describe('an act pressed on what has ended', () => {
       expect(waking(l)[1]).toMatchObject({ action: 'session.send.waking', args: { steer: 'now' } });
       await l.cmd('session.steer', { appSessionId: APP, content: 'when it can', priority: 'next' });
       expect(waking(l)[2]).toMatchObject({ args: { steer: 'next' } });
+    });
+
+    it('held to a Peers rule wakes nothing of its own while a setting’s start is out', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      let answer!: (outcome: unknown) => void;
+      l.link.onAct = (act) => void (answer = (outcome) => act.settle(outcome as never));
+      const setting = l.cmd('session.setModel', { appSessionId: APP, model: 'opus' }, MINI, rest);
+      await vi.advanceTimersByTimeAsync(0);
+      const sending = l.cmd('session.steer', { appSessionId: APP, content: 'x', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(0);
+      answer({ state: 'failed', error: { code: 'internal', message: 'no', issues: { refusal: 'stopped' } } });
+      expect(await setting).toMatchObject({ ok: false });
+      expect(await sending).toMatchObject({ ok: false });
+      expect(waking(l).map((r) => r.action)).toEqual(['session.acquire']);
     });
 
     it('that waited more than five seconds behind another starts nothing', async () => {

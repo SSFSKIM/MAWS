@@ -121,7 +121,7 @@ import { failureWords, refusalReason, REMOTE_NEEDS } from '@shared/ipc/remote-un
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
-import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
+import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { BUILTIN_MODELS } from '@shared/sessions/models';
 import type { FilesUploadInput } from '@shared/ipc/schema/files';
 import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote';
@@ -1169,10 +1169,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const context = session === undefined ? null : (session.context() ?? (session.launching() ? await session.whenContext(deadline, now) : null));
       if (context === null) return failure('internal', notPressedWords(name, `the session isn’t running on ${link.name}`), { refusal: 'not-live' });
       if (context.launchId !== view.launch) return startedAgain(link, name);
+      if (context.engineSessionId !== view.conversation) return failure('internal', notPressedWords(name, wakingWords('moved', link.name)), { refusal: 'moved' });
       return { ok: true, value: { status: 'ready', appSessionId: fields.appSessionId, launched: false, joined: true } } as CommandResult<CommandName>;
     }
     if (cantCheck(link)) return unchecked(link, name);
-    const answer = await machineAct(link, name, { ...fields, pressed: { conversation: view.conversation } }, deadline, { sendBy: startsBy(deadline, now()) });
+    // an edit of a message starts it to rewind there
+    const point = fields.reason === 'resubmit' ? pointShown(link, String(fields.appSessionId), view) : undefined;
+    if (point === null) return failure('internal', notPressedWords(name, WENT_ON(link.name)), { refusal: 'moved' });
+    const answer = await machineAct(link, name, { ...fields, pressed: { conversation: view.conversation, ...(point && { point }) } }, deadline, { sendBy: startsBy(deadline, now()) });
     return answer.ok ? answer : notStarted(link, name, answer.error);
   }
 
@@ -1239,7 +1243,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (refusal !== null) return refusal;
       context = lane.session.context();
     }
-    if (context === null && sends && !lane.session.launching()) {
+    // Peers' own rule was asked of no start but this one's: beside another's it only joins that
+    if (context === null && sends && !lane.session.launching() && (resume === undefined || lane.acquiring === null)) {
       const sent = await wakingSend(link, lane, name, fields, deadline, by);
       if (sent !== null) return sent;
       context = lane.session.context();
@@ -1249,7 +1254,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       // A launch already on its way is waited for; one that ended (its row kept, `exited`) or none is resumed first.
       const pressedAt = attempt?.pressedAt ?? by.pressedAt ?? now();
       const point = REWIND_ACTS.has(name) && view !== undefined ? pointShown(link, app, view) : null;
-      if (point === null && name === 'session.rewindFiles') return failure('internal', notPressedWords(name, `the conversation on ${link.name} went on since`), { refusal: 'moved' });
+      if (point === null && !sends && REWIND_ACTS.has(name)) return failure('internal', notPressedWords(name, WENT_ON(link.name)), { refusal: 'moved' });
       const resumedTo = lane.session.launching()
         ? ((await lane.session.whenContext(deadline, now)) ?? failure('host_unavailable', notPressedWords(name, `${link.name} didn’t resume the session in time`)))
         : await resumed(link, app, lane, deadline, { name, sendBy: startsBy(deadline, pressedAt), ...(!sends && { pressed: { conversation: view!.conversation!, ...(point !== null && { point }) } }) });
@@ -1264,7 +1269,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       // its engine has no word for a conversation that went on; a rewind of the conversation is refused by the engine itself
       if (cantCheck(link)) return unchecked(link, name);
       const point = pointShown(link, app, view!);
-      if (point === null) return failure('internal', notPressedWords(name, `the conversation on ${link.name} went on since`), { refusal: 'moved' });
+      if (point === null) return failure('internal', notPressedWords(name, WENT_ON(link.name)), { refusal: 'moved' });
       fields.point = point;
     }
     let requestDigest: NonNullable<ReturnType<typeof requestDigestOf>> | undefined;

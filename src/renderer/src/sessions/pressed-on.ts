@@ -21,7 +21,7 @@ export function pressedOn(name: string, appSessionId: AppSessionId): Shown {
   const status = engine.get(appSessionId);
   const runs = status !== undefined && RUNS.has(status.process);
   const conversation = (runs ? status.engineSessionId : null) ?? records.get(appSessionId)?.engineSessionId ?? null;
-  return { launch: runs ? (status.launchId ?? null) : null, conversation, ...(REWIND_ACTS.has(name) && { rows: rowsGiven(appSessionId) }) };
+  return { launch: runs ? (status.launchId ?? null) : null, conversation, ...((REWIND_ACTS.has(name) || name === 'session.acquire') && { rows: rowsGiven(appSessionId) }) };
 }
 
 export const connectPressedOn = (): (() => void) => showPressedOn(pressedOn);

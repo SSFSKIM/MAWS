@@ -118,3 +118,14 @@ it('an act sealed for a launch whose process has ended is refused, its row still
   expect(await send(r, a)).toBe('context');
   expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
 });
+
+it('an older app restores no files: it can’t say where the conversation stood', async () => {
+  const { f, r } = await fixture(async () => null);
+  const row = f.host.add(id, session);
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  f.host.handlers.set('session.rewindFiles', () => ({ ok: true, enabled: true, message: null, dryRun: true, changedFiles: [], insertions: 0, deletions: 0, skippedLinks: null }));
+  const restore = (args: Record<string, unknown>) => send(r, r.device.action({ machine: f.ref, action: 'session.rewindFiles', session: id, context: { lane: 'B', launchId: row.launchId, engineSessionId: session }, args: { appSessionId: id, userMessageUuid: uuid, ...args } } as never));
+  expect(await restore({ dryRun: false })).toMatchObject({ state: 'done', result: { ok: false, message: expect.stringMatching(/^Update MAWS on this Mac/) } });
+  expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
+  for (const args of [{ dryRun: true }, { dryRun: false, point: { name: 'last', mark: 'm' } }]) expect(await restore(args)).toMatchObject({ state: 'done', result: { ok: true } });
+});

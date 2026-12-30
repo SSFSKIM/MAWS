@@ -1128,13 +1128,16 @@ export class SessionService {
   // RW10 G2: it starts nothing for an act on what has ended. `pressed` names the conversation the person saw at rest; an
   // app from before it asks the same way for a Send and for an answer to a process that is gone, so for one a start is
   // made only after MAWS's own release, which ends no session with a request open or a task running.
-  acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, pressed?: PressedOn): Promise<AcquireOutcome> {
+  async acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, pressed?: PressedOn): Promise<AcquireOutcome> {
     this.log(`acquire ${appSessionId} (${reason}, from another machine${pressed === undefined ? ', which names no press' : ''})`);
     const mayStart = async (record: SessionRecord) => {
       if (pressed !== undefined) return pressedWake(this.s, this.deps.userData, record, pressed, false);
       if (this.deps.released?.(appSessionId) !== true) throw new WakeRefused('older');
     };
-    return this.acquireOrJoin(appSessionId, options, true, { mayStart });
+    const outcome = await this.acquireOrJoin(appSessionId, options, true, { mayStart });
+    // one that runs by now, or was starting, is joined with nothing asked: it may have another conversation
+    if (pressed !== undefined && outcome.status === 'ready' && !outcome.launched && this.deps.index.sessions.get(appSessionId)?.engineSessionId !== pressed.conversation) throw new WakeRefused('moved');
+    return outcome;
   }
 
   // RW10 G2: the wake of `session.send.waking`: a start under way is joined, since the words are for the conversation,

@@ -93,4 +93,5 @@ it('a setting wakes the conversation it was pressed on, where it stood, and neve
   await expect(press({ conversation: sessionId, point })).rejects.toMatchObject({ why: 'moved' });
   expect(launches()).toBe(0);
   expect(await press({ conversation: sessionId })).toMatchObject({ status: 'ready', launched: true });
+  await expect(press({ conversation: sessionIdFor(0xac904) }), 'one that runs, with another conversation').rejects.toMatchObject({ why: 'moved' });
 });
