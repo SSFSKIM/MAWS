@@ -219,7 +219,7 @@ describe('the line that mends a part there', () => {
     expect(line({ claude: { is: 'ok', looked, settings: 'other' }, sminos: { is: 'missing', looked } })).toBe(of('~/.claude').replace(/~\/\.claude(.*) setup$/, '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}$1" setup'));
   });
   it('starts sminos whether its service is loaded or not, and has its setup make one that isn’t there', () => {
-    const setup = '~/.claude/plugins/marketplaces/doperpowers/sminos/bin/sminos setup';
+    const setup = '{ PATH="$HOME/.local/bin:$PATH" claude plugin marketplace update doperpowers; ~/.claude/plugins/marketplaces/doperpowers/sminos/bin/sminos setup; }';
     expect(line({ sminos: { is: 'down', why: 'not-running', looked } }, 'darwin')).toBe('launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon || ' + setup);
     expect(line({ sminos: { is: 'down', why: 'not-connected', looked } })).toBe('systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service || ' + setup);
   });

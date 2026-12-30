@@ -114,7 +114,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     const line = press === undefined ? undefined : ready.steps.find((step) => step.press?.name === press)?.press?.line;
     if (press !== undefined && line === undefined && found?.entry.said?.check === 'asking') return; // the look may still say that it is missing
     begun.current = true;
-    if (line !== undefined && line !== '') void beginRun(machine, press!, line, { unless: true });
+    if (line !== undefined && line !== '') void beginRun(machine, press!, line);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is known what there is to do
   }, [looks, found?.entry.said?.check]);
 

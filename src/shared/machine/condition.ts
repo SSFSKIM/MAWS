@@ -88,7 +88,7 @@ const LINES = {
   signIn: 'PATH="$HOME/.local/bin:$PATH" claude auth login',
   // each starts one that isn't loaded, and restarts one that runs without a connection. launchd waits a minute with one
   // that is ended right after its start, so the Mac's does one or the other. One whose service was never made, or is broken,
-  // fails both, and sminos's own setup makes it
+  // fails both, and sminos's own setup makes it, which one from before 1.163.0 hasn't got until its marketplace is updated
   sminos: {
     darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon',
     linux: 'systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service',
@@ -181,7 +181,7 @@ function sminosFault({ is, why }: PartSays, machine: string, blocks: readonly Ac
     });
   }
   if (is !== 'down') return null;
-  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: `${LINES.sminos[platform]} || ${sminosSets(settings)}` };
+  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: `${LINES.sminos[platform]} || { PATH="$HOME/.local/bin:$PATH" claude plugin marketplace update doperpowers; ${sminosSets(settings)}; }` };
   if (why === 'not-running') return fault('sminos-stopped', 'bridge', blocks, `sminos isn’t running on ${machine}`, 'sminos isn’t running', { presses: ['start-sminos', 'check'], there });
   return fault('sminos-apart', 'bridge', blocks, `sminos on ${machine} isn’t connected to MAWS there`, 'sminos isn’t connected', { presses: ['start-sminos', 'check'], there });
 }

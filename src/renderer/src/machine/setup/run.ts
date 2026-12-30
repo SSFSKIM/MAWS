@@ -46,6 +46,8 @@ const NO_PROMPT_MS = 15_000;
 const TICK_MS = 250;
 /** A shell that is still starting is asked again this long after. */
 const START_ASK_MS = 1_000;
+/** These ask for bracketed paste at every prompt, and at no question their own start asks (oh-my-zsh's, to update). Another shell may never. */
+const TELLS_ITS_PROMPT = /(^|\/)-?(zsh|fish)$/;
 /** How often what runs in front is asked for while nothing is printed. */
 const ASK_MS = 3_000;
 
@@ -90,9 +92,9 @@ function hold(machine: MachineRef): Promise<boolean> {
     const alone = () => (holds.set(machine, async () => {}), resolve(true));
     const locks = navigator.locks as LockManager | null | undefined; // none in a page without a secure origin
     if (locks == null) return alone();
-    const held: Promise<void> = locks.request(`maws.machine-setup ${machine}`, { ifAvailable: true }, (lock) => {
+    const held: Promise<void> = locks.request(`maws.machine-setup ${machine}`, { ifAvailable: true }, async (lock) => {
       if (lock === null) return resolve(false);
-      return new Promise<void>((letGo) => {
+      await new Promise<void>((letGo) => {
         holds.set(machine, () => (letGo(), held));
         resolve(true);
       });
@@ -147,11 +149,14 @@ function follow(machine: MachineRef, terminal: TerminalId): void {
     if (!due) return;
     asking = true;
     askedAt = now;
-    const busy = await terminals.foreground(terminal).then((front) => front.busy, () => null); // null: it can't say, and is asked again
+    const listed = await ipc.invoke('pty.listBefore', { chat: word() }, { machine });
     asking = false;
-    if (busy === null || mine()?.at !== run.at) return;
+    if (!listed.ok || mine()?.at !== run.at) return; // it can't say, and is asked again
+    const shell = listed.value.ptys.find((pty) => pty.ptyId === info.ptyId && pty.alive);
+    const busy = shell?.idle === false;
     if (run.at !== 'starting') return busy ? move('running') : run.at === 'running' && sentAt <= askedAt ? move('ended') : undefined;
     if (busy || heardAt > askedAt) return; // it wasn't at its prompt yet
+    if (TELLS_ITS_PROMPT.test(shell?.shell ?? '') && terminals.get(terminal)?.renderer?.probe().modes().bracketedPaste !== true) return; // nor is it at a question
     move('typed'); // before it leaves: a write that isn't answered is never made again
     const written = await ipc.invoke('pty.write', { ptyId: info.ptyId, data: run.line });
     if (!written.ok && mine()?.at === 'typed') move('untyped');
@@ -187,7 +192,7 @@ async function resume(machine: MachineRef, setup: Setup): Promise<void> {
   const listed = await ipc.invoke('pty.listBefore', { chat: word() }, { machine });
   if (!listed.ok || setup.closed) return;
   const alive = listed.value.ptys.filter((pty) => pty.alive);
-  for (const pty of alive) if (pty.idle) void ipc.invoke('pty.kill', { ptyId: pty.ptyId });
+  await Promise.all(alive.filter((pty) => pty.idle).map((pty) => ipc.invoke('pty.kill', { ptyId: pty.ptyId })));
   const left = alive.find((pty) => !pty.idle);
   if (left === undefined) return;
   const [terminal] = await terminals.adopt((pty) => pty.ptyId === left.ptyId, undefined, holderOn(machine));
@@ -223,14 +228,15 @@ export function closeSetup(machine: MachineRef, { keep = false } = {}): Promise<
   });
 }
 
-/** Opens a terminal there with the line typed, in the place of the last one; `unless` there is one, where nobody pressed for it here. */
-export function beginRun(machine: MachineRef, press: Press, line: string, { unless = false } = {}): Promise<void> {
+/** Opens a terminal there with the line typed, in the place of the one that was in sight, but not of one found or begun since. */
+export function beginRun(machine: MachineRef, press: Press, line: string): Promise<void> {
   const setup = setups.get(machine);
   if (setup === undefined) return Promise.resolve();
   const begin = (setup.latest = {});
+  const seen = runOn(machine)?.terminal;
   return inTurn(machine, async () => {
     const stale = () => setup.closed || setup.latest !== begin || !holds.has(machine);
-    if (stale() || (unless && runOn(machine) !== undefined) || !(await endNow(machine)) || stale()) return;
+    if (stale() || runOn(machine)?.terminal !== seen || !(await endNow(machine)) || stale()) return;
     const terminal = terminals.open({ appSessionId: addressOf(ipc.localMachine, word()) as AppSessionId, holder: holderOn(machine), label: press, cwd: '~' });
     change(machine, { press, line, terminal, at: 'starting', endedAt: null, closing: null });
     follow(machine, terminal);

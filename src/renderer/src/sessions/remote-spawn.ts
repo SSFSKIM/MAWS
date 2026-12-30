@@ -201,8 +201,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   const outcome = await spawnOnce(request, client);
   // one that checked on an earlier start tells of that one: its refusal is the person's to answer
   if (outcome.started || outcome.ceiling === undefined || outcome.checked === true || !lowers(outcome.ceiling, request.own)) return outcome;
-  const again = await spawnOnce({ ...request, fresh: false }, client, 'default'); // refused, so nothing was started
-  return again.started ? { started: true, note: again.note ?? SPAWN_WORDS.lowered(request.target.name) } : again;
+  return spawnOnce({ ...request, fresh: false }, client, 'default'); // refused, so nothing was started
 }
 
 async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: 'default'): Promise<SpawnOutcome> {
@@ -271,5 +270,6 @@ async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: 'd
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);
   });
-  return editKept ? { started: true, note: SPAWN_WORDS.editKept(target.name) } : { started: true };
+  if (editKept) return { started: true, note: SPAWN_WORDS.editKept(target.name) };
+  return mode === instead ? { started: true, note: SPAWN_WORDS.lowered(target.name) } : { started: true };
 }

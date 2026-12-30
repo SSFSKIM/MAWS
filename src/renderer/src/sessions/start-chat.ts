@@ -138,8 +138,8 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   const intent = stored ?? drawn;
   const mode = loweredTo(instead, stored?.permissionMode ?? request.mode);
   modes.set(message, mode);
-  if (instead !== undefined) lowered.add(message);
-  else if (lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void startChat(request, client, 'default') });
+  if (mode === instead) lowered.add(message);
+  else if (instead === undefined && lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void startChat(request, client, 'default') });
   let word: string | undefined;
   if (folder !== undefined) {
     const asked = await client.invoke('folder.entry', { binding: folder.binding }, { machine }).catch(() => null);

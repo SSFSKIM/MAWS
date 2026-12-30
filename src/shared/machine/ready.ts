@@ -4,7 +4,7 @@
 // of a row and the line it types, so no place offers another for the same fault.
 import type { MachineState } from '../ipc/schema/machines';
 import type { Condition, Fault, FaultName, Press } from './condition';
-import { headOf } from './page-words';
+import { headOf, isNow } from './page-words';
 import type { PartSays } from './says';
 
 export type ReadyStepId = 'claude' | 'sign-in' | 'sessions';
@@ -39,7 +39,7 @@ function pressOf(fault: Fault | undefined, label?: string): ReadyStep['press'] {
   return name === undefined || line == null ? null : { name, label: label ?? LABELS[name] ?? name, line };
 }
 
-function claudeSteps(claude: PartSays | undefined, of: (name: FaultName) => Fault | undefined, machine: string): ReadyStep[] {
+function claudeSteps(claude: PartSays | undefined, of: (name: FaultName) => Fault | undefined, machine: string, stands: boolean): ReadyStep[] {
   const [missing, out] = [of('claude-missing'), of('claude-signed-out')];
   const version = claude?.version;
   if (missing !== undefined) {
@@ -54,7 +54,7 @@ function claudeSteps(claude: PartSays | undefined, of: (name: FaultName) => Faul
       { id: 'sign-in', state: 'do', title: 'Sign in to Claude Code', words: 'With the account its chats are to run on. The link it gives opens on this Mac.', press: pressOf(out) },
     ];
   }
-  if (claude?.is === 'ok') return [{ id: 'claude', state: 'done', title: 'Claude Code', words: `${version === undefined ? '' : `${version}, `}${claude.why === 'gateway' ? 'through the gateway' : 'signed in'}`, press: null }];
+  if (claude?.is === 'ok' && stands) return [{ id: 'claude', state: 'done', title: 'Claude Code', words: `${version === undefined ? '' : `${version}, `}${claude.why === 'gateway' ? 'through the gateway' : 'signed in'}`, press: null }];
   return [{ id: 'claude', state: 'unknown', title: 'Claude Code', words: version === undefined ? 'Whether it is there isn’t known yet.' : `${version}. Whether it is signed in isn’t known yet.`, press: null }];
 }
 
@@ -73,11 +73,12 @@ function sessionStep(sminos: PartSays | undefined, of: (name: FaultName) => Faul
 export function readyOf(entry: MachineState, condition: Condition, now: number, { added }: { added: boolean }): Ready {
   const { name: machine, said } = entry;
   const { does, faults, older } = condition;
-  const parts = said?.heard?.facts?.parts;
+  const parts = said?.heard?.facts === undefined ? undefined : condition.parts;
+  const chat = isNow(entry, condition, 'chat'); // what a look found stands no more once the next one failed
   const of = (name: FaultName) => faults.find((fault) => fault.name === name);
   const version = parts?.maws?.version;
   const head =
-    does.chat.is === 'yes' ? `You can work on ${machine}.`
+    chat === 'yes' ? `You can work on ${machine}.`
     : added ? `Added. It answers this Mac${version === undefined ? '' : `, and MAWS ${version} runs there`}.`
     : `${machine} answers${version === undefined ? '' : `, and MAWS ${version} runs there`}.`;
   const bar = does.chat.is === 'no' && does.chat.why !== null && !SETS_UP.has(does.chat.why.name) ? does.chat.why : null;
@@ -85,13 +86,14 @@ export function readyOf(entry: MachineState, condition: Condition, now: number, 
   const note =
     older ? (headOf(entry, condition, now, { heard: null, hub: null }).more[0] ?? null)
     : bar !== null ? sentence((none ?? bar).words)
+    : of('unchecked') !== undefined ? sentence(of('unchecked')!.words)
     : null;
-  if (parts === undefined) return { head, chat: does.chat.is, steps: [], note, works: null };
-  const claude = claudeSteps(parts.claude, of, machine);
+  if (parts === undefined) return { head, chat, steps: [], note, works: null };
+  const claude = claudeSteps(parts.claude, of, machine, said?.check !== 'failed');
   const working = [does.folder.is === 'yes' ? ['files', 'folders'] : [], does.terminal.is === 'yes' ? ['terminals'] : []].flat();
   return {
-    head, chat: does.chat.is, note,
+    head, chat, note,
     steps: [...claude, sessionStep(parts.sminos, of, of('claude-missing') === undefined)],
-    works: does.chat.is === 'yes' || working.length === 0 ? null : `${capital(working.length === 1 ? working[0]! : `${working.slice(0, -1).join(', ')} and ${working.at(-1)!}`)} on ${machine} work already.`,
+    works: chat === 'yes' || working.length === 0 ? null : `${capital(working.length === 1 ? working[0]! : `${working.slice(0, -1).join(', ')} and ${working.at(-1)!}`)} on ${machine} work already.`,
   };
 }

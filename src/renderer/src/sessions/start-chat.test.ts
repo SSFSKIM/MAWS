@@ -21,13 +21,14 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
 import { useLayout } from '../stores/layout';
+import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { startOf } from '../stores/starts';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
-import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
+import { resetRemoteSpawn, SPAWN_WORDS, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
 import { connectStarts, modeOfStart, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
@@ -171,6 +172,9 @@ describe('the press', () => {
     main.say(ceiling);
     await pass();
     expect(main.input!.spawn.permission_mode).toBe('plan');
+    main.say({ stands: 'started', session: CHAT });
+    await pass(20_000);
+    expect(JSON.stringify(useNotices.getState()), 'it started in the mode they chose').not.toContain(SPAWN_WORDS.lowered('mini'));
   });
 
   it('names the folder by its real path, whatever link it was chosen through', async () => {

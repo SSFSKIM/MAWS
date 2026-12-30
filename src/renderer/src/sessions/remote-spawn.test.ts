@@ -103,7 +103,7 @@ describe('a spawn on another machine', () => {
       const fake = fakeClient({ 'session.intent.discard': { leftover: null } });
       const doc = docOf([paragraph(textNode('fix the build'))]);
       const run = spawnOnMachine({ from: LOCAL_TAB, target, s: serializeDraft(doc, { sessionId: null, cwd: '' }), doc, intent: { model: null, effort: null, location: null }, mode: 'auto', own }, fake.client);
-      await fake.fail('session.spawn', 'refused', 'permission_denied', { refusal: 'ceiling' });
+      await fake.fail('session.spawn', 'refused', 'internal', { refusal: 'ceiling' });
       return { fake, run };
     };
     const picked = await start('default');

@@ -251,7 +251,7 @@ for (const direct of [false, true]) {
         await expect(step(page, 'sessions')).toHaveAttribute('data-state', 'do', { timeout: 90_000 });
         await step(page, 'sessions').getByRole('button').click();
         await at(page, 'typed');
-        await shows(page, 'sminos/bin/sminos setup');
+        await shows(page, /sminos\/bin\/sminos"? setup/);
         await picture(page, '9-sminos');
         await step(page, 'sessions').getByRole('button', { name: 'Close' }).click();
         await expect(terminal(page)).toHaveCount(0);

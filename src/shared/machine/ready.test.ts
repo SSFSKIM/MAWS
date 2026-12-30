@@ -33,6 +33,21 @@ describe('a machine that was just added', () => {
     ]);
   });
 
+  it('claims nothing of a look whose next one failed, and says how old it is', () => {
+    const entry = machine();
+    entry.said = { ...entry.said, check: 'failed' } as MachineSaid;
+    expect(of(entry)).toMatchObject({ head: 'Added. It answers this Mac, and MAWS 1.24.0 runs there.', chat: 'unknown' });
+    expect(of(entry).note).toMatch(/^What is below is from .*; mini-linux answers, but not the last check\.$/);
+    expect(rows(entry)[0]).toEqual(['unknown', 'Claude Code', '2.9.4. Whether it is signed in isn’t known yet.', null]);
+  });
+
+  it('believes a chat that was answered there over an older look', () => {
+    const entry = machine({ claude: { is: 'signed-out', version: '2.9.4', looked } });
+    entry.said = { ...entry.said, signIn: { is: 'answered', at: new Date(NOW).toISOString() } } as MachineSaid;
+    expect(of(entry).chat).toBe('yes');
+    expect(rows(entry)[0]).toEqual(['done', 'Claude Code', '2.9.4, signed in', null]);
+  });
+
   it('without anything on it: what a chat needs first, one after the other, then what can wait, and what works already', () => {
     const bare = machine({ claude: { is: 'missing', looked }, sminos: { is: 'missing', looked } });
     expect(of(bare)).toMatchObject({ head: 'Added. It answers this Mac, and MAWS 1.24.0 runs there.', chat: 'no', works: 'Files, folders and terminals on mini-linux work already.' });

@@ -16,9 +16,9 @@ vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] })
 
 const LINE = 'PATH="$HOME/.local/bin:$PATH" claude auth login';
 type Pty = { ptyId: string; label: string; chat: string; alive: boolean; process: string; idle: boolean };
-const there = { ptys: [] as Pty[], written: [] as string[], folder: 'open' as 'open' | 'refused', made: 0, keeps: false };
+const there = { ptys: [] as Pty[], written: [] as string[], folder: 'open' as 'open' | 'refused', made: 0, keeps: false, shell: '/bin/bash' };
 let main: ReturnType<typeof installFakeMain> | undefined; // the first: the page's one registry listens to it from then on
-const whole = ({ ptyId, label, chat, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId: null, chat, pid: 1, cwd: '/home/j', alive, process, idle, shell: '/bin/bash', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
+const whole = ({ ptyId, label, chat, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId: null, chat, pid: 1, cwd: '/home/j', alive, process, idle, shell: there.shell, cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
 function answer(name: string, input: Record<string, unknown>): unknown {
   if (name === 'folder.open') return there.folder === 'open' ? ok({ status: 'open', binding: 'f1.home', id: 'id', path: '/home/j', name: 'j', repository: null, tools: false }) : ok({ status: 'refused', reason: 'not-owner' });
   if (name === 'pty.spawnIn') {
@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   offset = 0;
-  Object.assign(there, { ptys: [], written: [], folder: 'open', keeps: false });
+  Object.assign(there, { ptys: [], written: [], folder: 'open', keeps: false, shell: '/bin/bash' });
   const fake = installFakeMain((name, input, machine) => ((machine ?? TEST_MACHINE) === OTHER_MACHINE || name.startsWith('pty.') ? answer(name, input ?? {}) : fail(`${name} asked of this Mac`)) as never);
   main ??= fake;
   if (main !== fake) window.maws = main.bridge;
@@ -119,6 +119,19 @@ describe('the line', () => {
     await past(16_000);
     expect(there.written).toEqual([]);
     expect(run()!.at).toBe('untyped');
+  });
+
+  it('answers no question a shell asks as it starts, where that shell says when it is at its prompt', async () => {
+    there.shell = '/bin/zsh';
+    await begun();
+    await past(10);
+    prints('[oh-my-zsh] Would you like to update? [Y/n] ');
+    await past(5_000);
+    expect(there.written).toEqual([]);
+    vi.spyOn(terminals.get(run()!.terminal)!.renderer as FakeRenderer, 'probe').mockReturnValue({ modes: () => ({ bracketedPaste: true }) } as never);
+    prints('$ ');
+    await past(1_000);
+    expect(there.written).toEqual([LINE]);
   });
 
   it('is left to them too where they type first, were it while its shell is asked what runs', async () => {
@@ -193,6 +206,14 @@ describe('an app started again', () => {
     await past(4_000);
     expect(ended).toHaveBeenCalledTimes(1);
     expect(there.written, 'and types nothing into it').toEqual([]);
+  });
+
+  it('leaves what it finds running, whatever was pressed before it was found', async () => {
+    localStorage.setItem('maws.machine-setup.word', 'setup-of-this-profile');
+    const runs = left('sign-in-claude', false);
+    void openSetup(OTHER_MACHINE, vi.fn());
+    await beginRun(OTHER_MACHINE, 'install-claude', 'a');
+    expect([run()!.press, runs.alive, there.ptys.length]).toEqual(['sign-in-claude', true, 1]);
   });
 
   it('asks nothing of a machine it never opened one on', async () => {
