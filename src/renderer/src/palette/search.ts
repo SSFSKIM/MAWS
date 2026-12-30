@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import type { LibraryRow } from '@shared/ipc/schema/library';
-import { SEARCH_PLACES_CAPABILITY } from '@shared/ipc/schema/session';
+import { SEARCH_ENDED_CAPABILITY, SEARCH_PLACES_CAPABILITY } from '@shared/ipc/schema/session';
 import { WHOSE_SESSION_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { silentMachinesWords, silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
@@ -20,13 +20,14 @@ import { QUIET_MS } from '../ui/spinner';
 type Scope = 'all' | 'sessions';
 export type SearchHit = CommandOutput<'session.search'>['hits'][number];
 export type HitGroup = { machine: MachineRef; hits: SearchHit[] };
-type Gap = 'failed' | 'older' | 'indexing' | 'partial' | 'slow' | 'terminal' | 'place' | 'unlisted';
+type Gap = 'failed' | 'older' | 'indexing' | 'partial' | 'slow' | 'terminal' | 'place' | 'unlisted' | 'checking' | 'coverage';
 type Answer = { hits?: SearchHit[]; rows?: LibraryRow[]; gap?: Gap };
 
 export async function ask(client: MawsBridge, scope: Scope, query: string, machine: MachineRef, capabilities?: string[]): Promise<Answer> {
   const local = machine === client.localMachine;
   const opts = local ? undefined : { machine };
   const places = local || capabilities?.includes(SEARCH_PLACES_CAPABILITY);
+  const ended = !local && places && capabilities?.includes(SEARCH_ENDED_CAPABILITY) && !!query.trim();
   const terminal = !local && (places || capabilities?.includes(WHOSE_SESSION_CAPABILITY));
   const failed = (error: { issues?: unknown }): Answer => ({ gap: (error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-offered' ? 'older' : 'failed' });
   try {
@@ -34,10 +35,10 @@ export async function ask(client: MawsBridge, scope: Scope, query: string, machi
       const found = await client.invoke('library.list', { filter: { query: query.trim() } }, opts);
       return found.ok ? { rows: found.value.rows } : failed(found.error);
     }
-    const found = await client.invoke('session.search', { query, ...(terminal && { terminal: true }), ...(places && { places: true }) }, opts);
+    const found = await client.invoke('session.search', { query, ...(terminal && { terminal: true }), ...(places && { places: true }), ...(ended && { ended: true }) }, opts);
     if (!found.ok) return failed(found.error);
     const { hits, indexing, incomplete } = found.value;
-    const gap = indexing ? 'indexing' : incomplete ? 'partial' : !local && !terminal ? 'terminal' : !places && hits.some((h) => h.snippet) ? 'place' : null;
+    const gap = indexing ? 'indexing' : found.value.ended === 'filling' ? 'checking' : incomplete ? 'partial' : !local && !!query.trim() && places && found.value.ended !== 'complete' && !hits.length ? 'coverage' : !local && !terminal ? 'terminal' : !places && hits.some((h) => h.snippet) ? 'place' : null;
     return { hits, ...(gap && { gap }) };
   } catch { return { gap: 'failed' }; }
 }
@@ -130,7 +131,7 @@ export function useSearch(scope: Scope, query: string) {
         if (active.get(machine) !== reader) return;
         clearTimeout(slow);
         publish(answer);
-        if (answer.gap === 'indexing') timer = setTimeout(() => void read(), 1000);
+        if (answer.gap === 'indexing' || answer.gap === 'checking') timer = setTimeout(() => void read(), 1000);
       };
       timer = setTimeout(() => void read(), 150);
     }
@@ -177,7 +178,7 @@ export function useSearch(scope: Scope, query: string) {
     if (answer.hits) groups.push({ machine, hits: answer.hits });
     if (answer.rows) artifacts.push({ machine, rows: answer.rows });
     if (answer.gap === 'slow' || answer.refreshing) searching = true;
-    const missing = answer.hits?.some(({ appSessionId: id }) => !records.has(id) && !rows.has(id) && accessGone(id) === null);
+    const missing = answer.hits?.some(({ appSessionId: id, ended }) => !ended && !records.has(id) && !rows.has(id) && accessGone(id) === null);
     if (missing && (!answer.gap || answer.gap === 'place')) add('unlisted', name);
     else if (answer.gap && !(answer.gap === 'partial' && answer.hits?.length && !missing)) add(answer.gap, name);
   }
@@ -186,6 +187,8 @@ export function useSearch(scope: Scope, query: string) {
     switch (gap) {
       case 'silent': lines.add(silentMachinesWords(names)); break;
       case 'slow': lines.add(`Still searching ${where}…`); break;
+      case 'checking': lines.add(`Checking older conversations on ${where}…`); break;
+      case 'coverage': lines.add(`Some older conversations on ${where} aren’t searched`); break;
       case 'indexing': lines.add(`Indexing on ${where}…`); break;
       case 'partial': lines.add(`Some conversations on ${where} aren’t indexed`); break;
       case 'failed': lines.add(`Search failed on ${where}. Type again to retry.`); break;

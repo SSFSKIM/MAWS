@@ -16,6 +16,8 @@ export const noAnswerWords = (machine: string): string => notSentWords(`${machin
 export const unknownWords = (machine: string | null): string => (machine === null ? 'MAWS can’t say whether this arrived' : `${machine} can’t say whether this arrived`);
 export const CLEARED_WORDS = notSentWords('the conversation was cleared');
 export const UNRECORDED_WORDS = notSentWords('this Mac couldn’t save it before sending');
+export const UNKNOWN_MEDIA = 'The images or PDFs may have reached the session: check the transcript before sending them again';
+export const wordsAfterFiles = (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`;
 export const WINDOW_GONE_WORDS = notSentWords('the window closed first');
 export const CANCEL_LOST_WORDS = 'It had already gone out';
 // A message that waits, and what it says when it comes back (2026-12-28-rw6-wait-report.md)
@@ -24,6 +26,8 @@ export const MOVED_WORDS = 'The conversation may have moved on since you wrote t
 export const STOPPED_WORDS = (machine: string): string => `The session was stopped on ${machine}. Send this now?`;
 export const NOT_STARTED_WORDS = (machine: string): string => `${machine} couldn’t start the session. Send this now?`;
 export const LATE_WORDS = (machine: string): string => notSentWords(`${machine} wasn’t back within 24 hours`);
+/** RW11 H3: the notice for messages that waited for a machine the org removed. */
+export const removedWords = (count: number, name: string): string => `${count === 1 ? `Your message to ${name} was` : `${count} messages to ${name} were`} not sent: the machine was removed from your org.`;
 export const STANDING_WORDS = notSentWords('who can use this session has changed');
 export const NO_LONGER_WORDS = (machine: string): string => notSentWords(`it no longer waits for ${machine}`);
 export const UNREADABLE_WORDS = notSentWords('its words can’t be read any more');

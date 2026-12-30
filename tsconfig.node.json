@@ -82,6 +82,7 @@
     "src/renderer/src/transcript/dev/journal.ts",
     // RW5: src/shared/host/light-launch.test.ts reads an opening's content the way the renderer does
     "src/renderer/src/transcript/source/launch.ts",
+    "src/renderer/src/transcript/source/result.ts",
     "src/renderer/src/transcript/source/older.ts",
     "src/renderer/src/transcript/source/types.ts",
     // C8a end
@@ -113,6 +114,7 @@
     "src/renderer/src/attention/derive.ts",
     "src/renderer/src/attention/glyph.ts",
     "src/renderer/src/sessions/activity.ts",
+    "src/renderer/src/sessions/told.ts", // RW10 G3: what activity.ts reads another machine's session from
     "src/renderer/src/sessions/listed-state.ts", // P5 O7 M10: what glyph.ts reads a remote lane B record's state from
     // P5 O8 M6a's re-review: test/lane-b/drafts-enumerated.test.ts runs the renderer's draft queue against the machine's
     // index, and the graph that queue imports (DOM-free)

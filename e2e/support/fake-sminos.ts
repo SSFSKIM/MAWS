@@ -45,6 +45,8 @@ export interface LaneASession {
   /** UX wave U8b M9: the main snapshot's jobs (DX4 `Job`s), the loop's background tasks sminos derives from its rows
    * (sminos_jobs.py's `derive`, whose body the plane spreads into a snapshot); none when absent. */
   jobs?: Array<Record<string, unknown>>;
+  /** RW10 G3: what its bridge declares, in its presence; an old sminos's without, which nothing can be sent through. */
+  capabilities?: unknown;
   /** RW10 G1: a command another device sent the session (`decide`, `answer`), and what became of it; unanswered when absent. */
   rpc?(command: { rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }): Record<string, unknown>;
 }
@@ -68,6 +70,8 @@ export interface FakeSminos {
   gone(engine: string): void;
   /** A terminal session of the machine's, listed and served on the session plane (2026-11-06). */
   laneA(project: string, session: LaneASession): LaneAPlane;
+  /** Ends a restatement left open (`open`): the endpoint withdraws the listings it left out, and no other. */
+  restated?(): void;
   /** What the endpoint wrote, for a failure to quote. */
   said(): string;
   close(): void;
@@ -75,16 +79,16 @@ export interface FakeSminos {
 
 /**
  * sminos connected to the endpoint whose `rl10.json` is `info` (`{socket, token}`) as machine `machine`, welcomed, its
- * restatement closed with no session yet. The bundle is written under `scratch`.
+ * restatement closed with no session yet, or left `open` for what it holds, as sminos restates. The bundle is written under `scratch`.
  */
-export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string): Promise<FakeSminos> {
+export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string, open?: 'open', ended?: { session: string; owner: string }): Promise<FakeSminos> {
   const outfile = join(scratch, 'fake-sminos.cjs');
   await build({ entryPoints: [FAKE_SMINOS], outfile, bundle: true, format: 'cjs', platform: 'node', target: 'node22', logLevel: 'error', alias: { '@shared': join(REPO_ROOT, 'src/shared') } });
   const { FakeSminos } = createRequire(__filename)(outfile) as FakeSminosModule;
   const s = await FakeSminos.open(info.socket);
-  s.send(helloFrame(info.token, 'e2e-remote'));
+  s.send({ ...helloFrame(info.token, 'e2e-remote'), capabilities: ended ? ['ownership', 'ownerships'] : [] });
   await expect.poll(() => s.received.some((frame) => frame.t === 'welcome'), { timeout: 15_000, message: 'the endpoint’s welcome' }).toBe(true);
-  s.send(restatedFrame());
+  if (open === undefined) s.send(restatedFrame());
   const present = new Set<string>();
   // The lane A plane: each session's transcripts, the upstreams open on them, and the frames read so far.
   const sessions = new Map<string, { project: string; spec: LaneASession; presence: Record<string, unknown> }>();
@@ -103,7 +107,13 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     for (; read < s.received.length; read++) {
       const f = s.received[read];
       const sub = typeof f.sub === 'string' ? f.sub : '';
-      if (f.t === 'subscribe') {
+      if (ended && (f.t === 'ownership?' || f.t === 'ownerships?')) {
+        const of = (id: unknown) => id === ended.session
+          ? { standing: 'ended', reason: 'ended', record: 'final', owners: [ended.owner], lane: 'A', named: [], machines: [] }
+          : { standing: 'unknown', record: 'none', named: [], machines: [] };
+        if (f.t === 'ownership?') s.send({ t: 'ownership', id: f.id, session: f.session, ...of(f.session) });
+        else s.send({ t: 'ownerships', id: f.id, held: Object.fromEntries((f.sessions as string[]).map(id => [id, of(id)])), otherStores: false });
+      } else if (f.t === 'subscribe') {
         const held = sessions.get(String(f.session));
         if (held === undefined) continue;
         const agentId = typeof f.agentId === 'string' ? f.agentId : null;
@@ -145,16 +155,18 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     member: (project, m) => s.send(memberFrame(project, m)),
     gone: (engine) => s.send(goneFrame(engine)),
     laneA(project, spec) {
-      const held = { project, spec, presence: { record: { status: 'busy' }, bridge: true, launch: spec.launch } as Record<string, unknown> };
+      const bridge = { bridge: true, launch: spec.launch, ...(spec.capabilities !== undefined && { capabilities: spec.capabilities }) };
+      const held = { project, spec, presence: { record: { status: 'busy' }, ...bridge } as Record<string, unknown> };
       sessions.set(spec.engine, held);
       s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
       return {
         presence(record) {
-          held.presence = record === null ? { record: null, bridge: false } : { record, bridge: true, launch: spec.launch };
+          held.presence = record === null ? { record: null, bridge: false } : { record, ...bridge };
           s.send(envelope(project, spec.engine, 'presence', null, null, held.presence));
         },
       };
     },
+    restated: () => s.send(restatedFrame()),
     said: () => s.received.map((frame) => JSON.stringify(frame).slice(0, 300)).join('\n'),
     close: () => {
       clearInterval(pumping);

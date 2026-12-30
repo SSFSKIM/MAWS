@@ -144,6 +144,7 @@ import type { ClientRef } from '@shared/ipc/client';
 import { DOCUMENT_OPEN_MS } from '../artifacts/remote-open';
 import { createRemoteArtifacts, type RemoteArtifacts } from './remote-artifacts';
 import { createRemoteAttention, type RemoteAttention } from './remote-attention';
+import { createRemoteSummaries, type RemoteSummaries } from './remote-summaries'; // RW10 G3
 import { closeLease, createRemoteConnectors, MACHINE_CALLS, reportWindow, type MachineActOptions } from './remote-connectors';
 import { createRemotePort, type CallbackServer, type CallbackHandler, type RemotePortTiming } from './remote-port';
 import { createRemoteWindows } from './remote-windows';
@@ -231,6 +232,8 @@ export interface RemoteLaneBDeps {
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
   /** RW9 F6: the chats started on other machines whose first message is still to go; `refresh` reads them again. */
   starting?(): readonly string[];
+  /** RW10 G3: those a reply field is in (./replying.ts). */
+  replying?(): readonly string[];
   /** Machines.remote. */
   remote(machine: MachineRef): RemoteLink | null;
   /** Machines.onRemote: a link closed ends its sessions. */
@@ -311,6 +314,8 @@ export interface RemoteLaneB {
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join' | 'terminalRequest'>;
+  /** RW10 G3: what every RL2 machine's sessions say of themselves, for the notifier. */
+  summaries: Pick<RemoteSummaries, 'of' | 'onChange' | 'sayAgain'>;
   /** The hosted store's H8: each machine's word on its questions, from its `sheet` feed. */
   sheetWords: Pick<RemoteSheets, 'words' | 'onWords' | 'names'>;
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
@@ -384,9 +389,9 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * names goes only to a machine whose handshake lists it. A current channel's peer that lacks it is refused here,
  * `not-offered`, nothing sent; with no channel current an act waits under the link's hold (no outbox, A4), carrying the
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
- * adapter's to send for that reason, a call by name on the channel it was checked on.
+ * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.terminalDraft.get']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -408,9 +413,10 @@ const BUDGETED_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['session.f
 export { MACHINE_CALLS } from './remote-connectors';
 /**
  * Reads the pane makes that no row offers, answered here from one that is. The UX wave (obs 4): `engine.models` with no
- * route is offered (`rl2.engine-models`) and goes to the machine; with one it is still answered here.
+ * route is offered (`rl2.engine-models`) and goes to the machine; with one it is still answered here. RW10 G7: a page's
+ * following of a session's `session.fates` asks nothing there: the session's `checkout` feed follows it for this app.
  */
-export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models']);
+export const SUBSTITUTES: ReadonlySet<CommandName> = new Set<CommandName>(['attention.request', 'engine.models', 'session.fates.follow']);
 /** RW5: a launch as main holds it, told in its stream's order, and the whole events of a range of it, the machine's to give. */
 export const LAUNCH_READS: ReadonlySet<CommandName> = new Set<CommandName>(['session.open', 'session.content', 'session.recentContent']);
 /** Reads offered as calls that the adapter makes in pages the channel carries (./remote-history.ts). */
@@ -476,6 +482,10 @@ function withoutBarred(name: CommandName, answer: CommandResult<CommandName>, ba
     const value = answer.value as CommandOutput<'session.list'>;
     return { ok: true, value: { ...value, sessions: value.sessions.filter((record) => !barred(record.appId)) } } as CommandResult<CommandName>;
   }
+  if (name === 'session.digests') {
+    const value = answer.value as CommandOutput<'session.digests'>;
+    return { ok: true, value: { ...value, digests: value.digests.filter((digest) => !barred(digest.appSessionId)) } } as CommandResult<CommandName>;
+  }
   if (name === 'attention.list') return { ok: true, value: (answer.value as CommandOutput<'attention.list'>).filter((item) => !barred(item.appSessionId)) } as CommandResult<CommandName>;
   return answer;
 }
@@ -515,7 +525,7 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     // on its way included. `laneA.*` reads only what its own watch holds, which ended with it
     const grade = gradeOf(name);
     const floor = typeof grade === 'object' ? grade.floor : grade;
-    const reads = !name.startsWith('laneA.') && !LETS_GO.has(name) && (floor === 'list' || floor === 'view');
+    const reads = !name.startsWith('laneA.') && !LETS_GO.has(name) && (floor === 'list' || floor === 'view' || name === 'session.fates'); // RW10 G7: graded `manage`, and a read
     const owner = ownerOf(link);
     const sheet = name.startsWith('sheet.') ? (input as { session?: unknown } | null | undefined)?.session : undefined;
     // a sheet is its keeper's, whichever session's storage holds it
@@ -615,6 +625,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     holds: (machine, app) => machines.get(machine)?.lanes.get(app)?.open === true, // a lane a tab holds, not one a send keeps
     log: deps.log,
   });
+  const summaries = createRemoteSummaries({ remote: deps.remote, onRemote: deps.onRemote, emit: deps.emit, timing, log: deps.log }); // RW10 G3
   const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
   const folders = createRemoteFolders({ save: (link, fields) => save(link, 'folder.write', fields), remote: deps.remote, emit: deps.emit, log: deps.log, feedRetryMs: timing.feedRetryMs }); // RW9 F1
   const checkout = createRemoteCheckout({
@@ -891,6 +902,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
+    ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
     left: (machine, app) => void Object.assign(machines.get(machine)?.lanes.get(app) ?? {}, { shown: false }),
@@ -1481,7 +1493,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
-      if (name === 'history.window') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
+      if (name === 'history.window' || name === 'history.find' || name === 'history.result') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
       if (GIT_READ_CALLS.has(name)) {
         if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
@@ -1494,6 +1506,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (name === 'files.upload') return upload(link, fields);
     // the tab it is made from (the envelope's session), and the page asking: an answer to a page gone isn't taken
     if (name === 'session.spawn') return spawns.spawn(link, fields, ctx.session, ctx.client);
+    if (name === 'session.fates.follow') return { ok: true, value: undefined };
     if (name === 'attention.request') return attention.terminalRequest(link.machine, String(fields.appSessionId), String(fields.requestId)) ?? dispatchOverLink(link, 'session.pendingRequest', { appSessionId: fields.appSessionId, requestId: fields.requestId });
     if (name === 'engine.models') return models(link, fields);
     if (name === 'files.read' && fields.named === true) return outside.read(link, fields, ctx.client); // the UX wave (U6f): a keyed read
@@ -1576,7 +1589,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => name === 'history.window' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
+    handles: (name) => name === 'history.window' || name === 'history.find' || name === 'history.result' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);
@@ -1627,6 +1640,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, 'binding' in source ? source : { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
     },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits), terminalRequest: (...request) => attention.terminalRequest(...request) },
+    summaries: { of: (machine, app) => summaries.of(machine, app), onChange: (listener) => summaries.onChange(listener), sayAgain: () => summaries.sayAgain() },
     sheetWords: { names: (machine, session) => sheets.names(machine, session), words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
     replay(machine, app) {
       const lane = machines.get(machine)?.lanes.get(app);
@@ -1641,6 +1655,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       checkout.stop();
       folders.stop();
       attention.stop();
+      summaries.stop();
       sheets.stop(); // C6.2
       spawns.stop();
       ptys.stop();

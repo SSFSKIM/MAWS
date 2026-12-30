@@ -69,11 +69,12 @@ import type { RecordSigner, StepUpPrompt } from '../device/step-up';
 import type { RemoteLink } from '../machines/remote/link';
 import type { Brought } from './deliveries';
 import type { IssuedGrant } from './files';
+import type { DepartureStore } from '../machines/departures';
 import { GrantsDamaged, issuedFor, type GrantsFile, type GrantsStore } from './grants-store';
 import { orgTiming, type OrgTiming } from './timing';
 
 /** What a grant needs of a machine's link (main's `Machines.remote(ref)`). */
-export type GrantLink = Pick<RemoteLink, 'state' | 'caps' | 'call' | 'act' | 'onState'>;
+export type GrantLink = Pick<RemoteLink, 'state' | 'caps' | 'call' | 'act' | 'onState'> & Partial<Pick<RemoteLink, 'peerCapabilities'>>;
 /** This Mac's own endpoint, through its local door (mawsd's main-only `endpoint.local.*`). */
 export interface GrantDoor {
   /** `endpoint.local.act`: the act's outcome as `done` carries it, or its refusal (`{state: 'refused', reason}`). */
@@ -122,6 +123,8 @@ export interface Grants {
   send(): Promise<void>;
   /** The sign-in ended: the ledger answers held for it are dropped (an operation in flight sees it through `context`). */
   fence(): void;
+  /** RW11 H3: grants-store.ts's, with the change said. */
+  readonly departures: DepartureStore;
   /** Stops: nothing more is sent or written. Resolves once the operations in flight have ended. */
   close(): Promise<void>;
 }
@@ -566,7 +569,9 @@ export function createGrants(deps: GrantsDeps): Grants {
       }
       const mark = members?.find((e) => e.member === member)?.highWater ?? 0;
       if (mark >= version) continue; // the ledger is past it: its own word is shown
-      rows.set(member, inFlight(i.delivered) ? { member, rights: [...rights], version, state: 'pending' } : { member, rights: [...rights], version, state: 'refused', reason: i.delivered.refused });
+      const there = rows.get(member);
+      const now = there?.state === 'on-machine' ? { now: there.rights } : {};
+      rows.set(member, inFlight(i.delivered) ? { member, rights: [...rights], version, state: 'pending', ...now } : { member, rights: [...rights], version, state: 'refused', reason: i.delivered.refused, ...now });
     }
     const order = new Map(at.head.members.map((m, n) => [m.id, n]));
     const grants = [...rows.values()].sort((a, b) => (order.get(a.member) ?? Infinity) - (order.get(b.member) ?? Infinity));
@@ -777,6 +782,17 @@ export function createGrants(deps: GrantsDeps): Grants {
     regrant,
     send,
     fence: () => answers.clear(),
+    departures: {
+      name: 'the grants this Mac gave',
+      mark: async () => (await storeOf()).departures.mark(),
+      async tell(told, mark) {
+        await (await storeOf()).departures.tell(told, mark);
+        for (const ref of told.keys()) {
+          answers.delete(ref);
+          deps.changed(ref);
+        }
+      },
+    },
     close() {
       closed = true;
       clearInterval(timer);

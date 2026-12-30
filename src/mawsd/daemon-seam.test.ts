@@ -79,15 +79,47 @@ describe('the seam’s life', () => {
     expect(scene.logs.join('\n')).not.toContain('s3cret');
   });
 
+  it('only the local relay decides when to ask for an ended title and date', async () => {
+    const conversation = '11111111-1111-4111-8111-111111111111';
+    let engine = false;
+    let terminal = false;
+    scene.engineSpawn = {
+      capabilities: [ATTACHMENT_CAPABILITY, ENGINE_PLACES_CAPABILITY, 'engine.places.ended'],
+      answers: {
+        'engine.sessions': () => engine ? [{ engineSessionId: conversation, process: 'running' }] : [],
+        'fs.holders': () => ({ holders: terminal ? [{ sessionId: conversation }] : [], refreshedAt: new Date().toISOString() }),
+        'history.window': input => ({ is: 'window', conversation, session: (input as { ended?: true }).ended
+          ? { is: 'ended', title: 'Old chat', at: '2026-12-01T00:00:00Z' } : { is: 'there', appSessionId: 'still-listed' } }),
+      },
+    };
+    const { endpoint } = await started();
+    const app = await scene.app();
+    const ask = (ended?: true) => app.request('history.window', { of: { conversation }, from: { end: true }, maxBytes: 8192, ended });
+    expect(await ask()).toMatchObject({ ok: true, value: { session: { is: 'ended', title: 'Old chat', at: '2026-12-01T00:00:00Z' } } });
+    engine = true;
+    expect(await ask(true)).toMatchObject({ ok: true, value: { session: { is: 'there' } } });
+    engine = false;
+    terminal = true;
+    expect(await ask(true)).toMatchObject({ ok: true, value: { session: { is: 'there' } } });
+    terminal = false;
+    Object.assign(endpoint, { enrollment: () => ({ name: 'local', org: 'org' }), historyEnded: async () => false });
+    expect(await ask(true)).toMatchObject({ ok: true, value: { session: { is: 'there' } } });
+    Object.assign(endpoint, { historyEnded: async () => true });
+    expect(await ask()).toMatchObject({ ok: true, value: { session: { is: 'ended' } } });
+  });
+
   it('offers what this build’s engine host lists while none runs, and only what the one that runs lists', async () => {
     const { endpoint, daemon } = await started();
     const says = () => [endpoint.s.engineHostLists(ENGINE_PLACES_CAPABILITY), endpoint.s.engineHostOffers(ENGINE_PLACES_CAPABILITY)];
     expect(daemon.hosts.parked('engine-host')).toBe(true);
     expect(says()).toEqual([false, true]);
+    expect(endpoint.s.engineParked?.()).toBe(true);
+    expect(endpoint.s.engineHostOffers('engine.places.ended')).toBe(true);
     expect(endpoint.s.engineHostOffers('engine.none-such')).toBe(false);
     scene.engineSpawn = { capabilities: [ATTACHMENT_CAPABILITY] }; // an older one, met by the request that would have woken this build's
     await endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
     expect(says()).toEqual([false, false]);
+    expect(endpoint.s.engineParked?.()).toBe(false);
   });
 
   it('its parts (RW11 H1): looked at without a host started, and told once the engine host’s ends for good', async () => {

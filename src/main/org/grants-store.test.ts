@@ -124,3 +124,34 @@ describe('the grants store', () => {
     expect(held.issued[0].signed.body.version).toBe(1);
   });
 });
+
+// RW11 H3: ../machines/departures.ts tells it.
+describe('a machine the org removed', () => {
+  const mark = { version: 4, hash: 'h', certified: {} };
+  const [gone, again] = ['mref-grants-00001', 'mref-grants-00002'];
+
+  it('takes the grants given on it along, in one write with the mark; one enrolled again keeps its own', async () => {
+    const p = await profile();
+    let store = await p.open();
+    for (const ref of [gone, again]) await store.update(keep(await grant(ref, BEA, 1)));
+    expect(await store.departures.mark()).toBeNull();
+    p.failing(true);
+    const told = new Map([[gone, { is: 'removed' as const, name: 'a' }], [again, { is: 'enrolled' as const, name: 'b' }]]);
+    await expect(store.departures.tell(told, mark)).rejects.toThrow('disk full');
+    expect([await store.departures.mark(), store.get()]).toEqual([null, p.disk()]); // neither
+    p.failing(false);
+    await store.departures.tell(told, mark);
+    store = await p.open();
+    expect(await store.departures.mark()).toEqual(mark);
+    expect((store.get() as GrantsFile).issued.map((i) => i.signed.body.machine)).toEqual([again]);
+  });
+
+  it('writes no file for a profile that never gave one, and its mark with the first', async () => {
+    const p = await profile();
+    const store = await p.open();
+    await store.departures.tell(new Map(), mark);
+    expect([p.order, await store.departures.mark()]).toEqual([[], mark]);
+    await store.update(keep(await grant(gone, BEA, 1)));
+    expect(p.disk().mark).toEqual(mark);
+  });
+});

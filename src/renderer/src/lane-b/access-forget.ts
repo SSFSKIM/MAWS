@@ -10,6 +10,7 @@ import { ipc } from '../ipc/client';
 import { forgetFolders, sayFolder } from '../ipc/place';
 import { queryClient } from '../ipc/query';
 import { forgetTerminalRecords } from '../lane-a/terminal-records';
+import { forgetReplies } from '../projects/reply';
 import { useRemoteSpawn } from '../sessions/spawn-target';
 import { forgetSideQuestions } from '../side/store';
 import { useAttention } from '../stores/attention';
@@ -94,11 +95,13 @@ export function forgetUnsent(): void {
   resetRemoteDrafts();
   const elsewhere = (id: string) => isAddress(id) && machineOf(id) !== ipc.localMachine;
   forgetGivenBack(elsewhere);
+  forgetReplies(elsewhere); // RW10 G3
   const here = <K extends string, T>(map: ReadonlyMap<K, T>, idOf: (key: K) => string = (key) => key): Map<K, T> => new Map([...map].filter(([key]) => !elsewhere(idOf(key))));
   useAttention.setState((s) => ({ textDrafts: here(s.textDrafts), elicitationDrafts: here(s.elicitationDrafts), questions: here(s.questions, (incarnation) => (JSON.parse(incarnation) as string[])[0]!) }));
   useSheets.setState((s) => ({ memories: here(s.memories) }));
   // The reader connection has already withheld their New chats. Clear the files and edits, not their saved choice.
   const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
+  endFarOf(elsewhere, (at) => there(at as MachineRef)); // RW10: read by the right of the one before, and asked for anew by this one's
   useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
   useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
   forgetFolders();

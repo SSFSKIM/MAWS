@@ -104,6 +104,8 @@ import type {
   HubHalfResult,
   HubKeysRead,
   EnrollCancelResult,
+  EnrollEffect,
+  EnrollEndResult,
   EnrollStartResult,
   OrgAttempt,
   OrgChange,
@@ -157,9 +159,11 @@ import { createDelegations } from './delegations';
 import { composeChange, normalizeChange, type ChangeEdit, type EditSelf } from './edits';
 import { rereadFrom, startHeldOrg, type HeldOrg } from './held';
 import { hubClient, type HubClient, type HubResult, type Me, type ProvisioningKeyRoutes, type Served } from './hub-client';
-import { createEnrollment } from './enroll';
+import { createEnrollment, type EnrollInput } from './enroll';
+import { createOwnAttempts } from './own-attempts';
 import { createEnrollPort, type EnrollPort } from './enroll-port';
 import { createGrants, type GrantDoor, type GrantLink } from './grants';
+import type { DepartureStore } from '../machines/departures';
 import { createGrantsStore, type GrantsStore } from './grants-store';
 import { createPairing } from './pairing';
 import type { ProvisioningSecretStore } from './provisioning-secret-store';
@@ -167,7 +171,7 @@ import type { RegistryFeedHooks } from './registry-feed';
 import type { OrgSession, SignedIn } from './session';
 import type { SecretStore } from './secret-store';
 import { createOrgSigner, isRaceRefusal, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
-import { createSigningStore, type SigningStore } from './signing-store';
+import { createSigningStore, waitingStateLists, type SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
 import { orgView } from './view';
 import { startWeekly, type Weekly } from './weekly';
@@ -213,7 +217,10 @@ export interface OrgSessionService extends OrgSession {
   pairCancel(): void;
   /** M4b: an enrollment this Mac runs (enroll.ts); the code is in this answer alone. */
   /** `asker`: the window that sent it (enroll.ts's `start`). */
-  enrollStart(input: { name: string; replace?: string }, asker: ClientId): Promise<EnrollStartResult>;
+  enrollStart(input: EnrollInput, asker: ClientId): Promise<EnrollStartResult>;
+  /** RW11 H3: an enrollment under way ended by hand, and what a listed machine's new key would interrupt. */
+  enrollEnd(input: { id: string }): Promise<EnrollEndResult>;
+  enrollEffect(input: { ref: string }): Promise<EnrollEffect>;
   enrollApprove(input: { generation: number; digest: string }): Promise<SignResult>;
   /** A window's cancel of the enrollment it owns (enroll.ts's `cancelRun`). */
   enrollCancel(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
@@ -233,6 +240,8 @@ export interface OrgSessionService extends OrgSession {
   delegationRevokeHub(id: string): Promise<HubHalfResult>;
   /** M4b: a machine's grants (grants.ts): the ledger's word, this Mac's pending ones, and the missing ones. */
   grantsView(input: { ref: string }): Promise<GrantsView>;
+  /** RW11 H3: what this session keeps of the org's other machines, told when one is removed or enrolled again. */
+  readonly departures: readonly DepartureStore[];
   /** M4b: a member's rights on a machine granted, changed or withdrawn (`rights: []`), behind one confirmation. */
   grantsSet(input: { ref: string; member: string; rights: readonly ('spawn' | 'shell' | 'machine-admin')[] }): Promise<GrantSetResult>;
   /** M4b: every missing grant on a machine signed again under one confirmation, while they are the ones shown (`digest`). */
@@ -402,6 +411,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.log(`[org] ${line}`);
   const files = deps.files ?? orgFiles({ userData: deps.userData, excludeFromBackup: deps.excludeFromBackup, log });
+  const ownAttempts = createOwnAttempts({ files, log }); // RW11 H3
   const loadKeys = deps.loadKeys ?? loadDeviceKeys;
   const transfer = deps.login ?? cloudflareLoginTransfer({ openExternal: deps.openExternal, fetch: deps.fetch, timing: deps.timing, log: (line) => deps.log(`[org-login] ${line}`) });
   const keyFiles: DeviceKeyFiles = {
@@ -781,6 +791,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     if (feedOpen && credential === cred && held === view && !followed) {
       followed = true;
       changed();
+      background('ending what enrollments were left', () => enrollment.sweep());
     }
   }
 
@@ -962,6 +973,9 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       pendingOf: (member, signal) => watched(inner.pendingOf(member, signal)),
       mintEnrollment: (body, signal) => watched(inner.mintEnrollment(body, signal)),
       enrollmentKey: (id, signal) => watched(inner.enrollmentKey(id, signal)),
+      attempts: (signal) => watched(inner.attempts(signal)),
+      attempt: (id, signal) => watched(inner.attempt(id, signal)),
+      endAttempt: (id, signal) => watched(inner.endAttempt(id, signal)),
       machines: (signal) => watched(inner.machines(signal)),
       deleteMachine: (name, key, signal) => watched(inner.deleteMachine(name, key, signal)),
       // M4c: the provisioning keys (the create's mint, the hub halves, the view's key list)
@@ -993,7 +1007,10 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
           if (slot.hubRow !== undefined) queueRowDelete(slot.hubRow);
           // M4c: a renewal's or a drop's hub half, read off the settled state against its parent
           delegations.settled(slot);
+          background('ending what enrollments were left', () => enrollment.sweep());
         },
+        attempt: (pub) => ownAttempts.byKey(pub) !== null,
+        dropped: enrollmentDropped,
         now: deps.now,
         log,
       });
@@ -1014,6 +1031,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       changed();
       refreshOffer();
       background('settling the pending state', () => signer.settle());
+      if (followed) background('ending what enrollments were left', () => enrollment.sweep()); // RW11 H3: what waits can be read now
       background('delivering', () => deliveries.send());
       background('delivering the grants', () => grants.send());
     })()
@@ -1130,6 +1148,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     changed();
     if (!outcome.ok) return outcome;
     if (slotted !== null) await retireDiscardedEnrollment(slotted);
+    background('ending what enrollments were left', () => enrollment.sweep()); // RW11 H3: the one the state listed is free to end now
     // M4c: an unsent delegation's hub key goes with its Discard (a failed revoke leaves a stray key, never a held-up
     // Discard). The `marker` stays in main; the answer keeps its shape.
     await delegations.discarded(outcome.marker);
@@ -1201,7 +1220,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     let edit: ChangeEdit;
     let draft: OrgState;
     try {
-      edit = await composeChange(head.state, change, selfOf(reg), view.certificates());
+      const lists = change.kind === 'machine.drop' ? (deps.grants?.link(change.ref as MachineRef)?.peerCapabilities?.() ?? null) : null;
+      edit = await composeChange(head.state, change, selfOf(reg), view.certificates(), { endsRights: lists?.includes('rl2.removal') ?? null });
       draft = await successorDraft(head, at);
       await edit.apply(draft);
     } catch (error) {
@@ -1363,6 +1383,30 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     log,
   });
 
+  /**
+   * RW11 H3: a signed state that carried one enrollment was dropped, since that enrollment ended or another state came first.
+   * The open sheet or SSH run it was signed in says so itself; for any other (signed before a restart, in a sheet closed
+   * since, or by an SSH run that ended while it waited) the person is told here, and what still stands of it is ended.
+   */
+  function enrollmentDropped(e: { name: string; ref: string; pub: string; ended: boolean }): void {
+    changed();
+    if (enrollment.dropped(e.pub, e.ended)) return;
+    deps.signing?.notify(`${e.name} was not enrolled: ${e.ended ? 'its enrollment had ended' : 'another change to the org was signed first'}. Enroll it again when you’re ready.`);
+    background('ending what enrollments were left', () => enrollment.sweep());
+  }
+
+  /** RW11 H3: what a new key for the machine `ref` interrupts: the hub's word and the machine's own, each asked now. */
+  async function enrollEffect(ref: string): Promise<EnrollEffect> {
+    const hub = signerHub();
+    const me = hub === null ? null : await hub.me();
+    if (me === null || !me.ok) return { effect: 'unknown', silent: 'hub' };
+    if (!me.value.features.includes('attempts')) return { effect: 'stops', older: 'hub' };
+    if (ref === deps.local) return { effect: 'works' }; // this Mac's MAWS is this build
+    const lists = deps.grants?.link(ref as MachineRef)?.peerCapabilities?.() ?? null;
+    if (lists === null) return { effect: 'unknown', silent: 'machine' };
+    return lists.includes('rl2.attempt') ? { effect: 'works' } : { effect: 'stops', older: 'machine' };
+  }
+
   /** M4b's enrollment: this Mac as the enrolling admin's device, one at a time, never beside another of the session's attempts. */
   const enrollment = createEnrollment({
     context: () => {
@@ -1372,6 +1416,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
       return { hub: reg.hub, self: selfOf(reg), head: v.head(), certificates: v.certificates(), maySign: composed !== null && maySign(composed.signer), client: signerHub() };
     },
     busy: () => attempt !== null || signingOut || pairing.running(),
+    own: ownAttempts,
+    waits: async (pub) => (composed === null ? true : waitingStateLists(composed.store, pub)), // unread yet: it may
     sign: async (edit) => (composed === null ? notSigning : signResult(await composed.signer.sign(edit))),
     changed: () => changed(),
     timing: deps.timing,
@@ -2221,6 +2267,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     enrollStart: (input, asker) => enrollment.start(input, asker, 'sheet'),
     enrollApprove: (input) => enrollment.approve(input, 'sheet'),
     enrollCancel: (input, asker) => enrollment.cancelRun(input, asker, 'sheet'),
+    enrollEnd: ({ id }) => enrollment.endAttempt(id),
+    enrollEffect: ({ ref }) => enrollEffect(ref),
     enrollPort: () => enrollPort,
     dropRetry,
     delegationCreate: (input) => delegations.create(input),
@@ -2233,6 +2281,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     delegationRenewHub: (id) => delegations.renewHub(id),
     delegationRevokeHub: (id) => delegations.revokeHub(id),
     grantsView: (input) => grants.view(input),
+    departures: [grants.departures],
     grantsSet: (input) => grants.set(input),
     grantsRegrant: (input) => grants.regrant(input),
     onGrants(listener) {

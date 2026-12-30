@@ -5,7 +5,7 @@
 import { TRUNCATE_OVER, truncationOf } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
 import type { Cell } from '../../model/rows';
-import { useGiven } from '../context';
+import { useRowSession, useGiven } from '../context';
 import { Markdown } from '../markdown/Markdown';
 
 export function Truncated({ text }: { text: string }) {
@@ -29,14 +29,24 @@ export function Output({ text, className }: { text: string; className?: string }
   );
 }
 
+// A single clipped result has its marker inside the text. Keep the way to the middle outside
+// the scroller, just as for a loaded spill; a partial result has its own loader instead.
+export function InlineLog({ cell }: { cell: Cell }) {
+  const openFullLog = useGiven('openFullLog');
+  const session = useRowSession();
+  if (!openFullLog || cell.large || ('spill' in cell.detail && cell.detail.spill)) return null;
+  return <div className="transcript-spill"><button type="button" onClick={() => openFullLog(cell, session)}>{DETAIL.openFullLog}</button></div>;
+}
+
 // Where a detail stopped rendering a result made of parts (blocks, diff lines): what was left out, and the route to it.
 export function Omitted({ cell, text }: { cell: Cell; text: string }) {
   const openFullLog = useGiven('openFullLog');
+  const session = useRowSession();
   return (
     <div className="transcript-omitted-row" data-omitted="">
       <span className="transcript-omitted">{text}</span>
       {openFullLog !== null && (
-        <button type="button" onClick={() => openFullLog(cell)}>
+        <button type="button" onClick={() => 'spill' in cell.detail && cell.detail.spill ? openFullLog(cell, session) : openFullLog(cell)}>
           {DETAIL.openFullLog}
         </button>
       )}

@@ -16,9 +16,9 @@ To see it: open a 30 MB conversation on another machine, press a search hit from
 - [x] Architectural review folded (2026-12-30): rights to ended conversations, the window's list, the join and Find's text were tightened, and P8 became conditional.
 - [x] Read and approved by RW10's coordinator (2026-12-30, at `d9c6bfd5f1`).
 - [x] sminos: what it can prove of a session that ended (doperpowers PR 1101, sminos 1.159.0, 2026-12-30).
-- [ ] MAWS, the host's half and the client's one way to a place: built and reviewed; hosted run and pull request next.
-- [ ] MAWS, Find past what is loaded, and ended conversations.
-- [x] The opening of the very long, as the baseline decides: it asks for it, and has become G13, with [a design of its own](2026-12-30-rw10-g13-first-answer-design.md). It lands before Find and ended conversations.
+- [x] MAWS, the host's half and the client's one way to a place (PR 1416, 2026-12-30). At 30 MB a jump takes 137 to 156 ms, where it took 1.9 to 2.7 s.
+- [x] MAWS, Find past what is loaded, and ended conversations (2026-12-30). A word near the beginning of 30 MB is found in 0.6 to 0.8 s, then in 0.3 to 0.4 s; it took 4.1 s.
+- [x] The opening of the very long, as the baseline decides: it asks for it, and has become G13, with [a design of its own](2026-12-30-rw10-g13-first-answer-design.md). It lands after Find and ended conversations, on the coordinator's word.
 - [ ] After-figures, whole-branch review, pull requests.
 
 ## Terms

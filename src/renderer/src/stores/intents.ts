@@ -152,7 +152,8 @@ export function followIntents(client: MawsBridge): () => void {
     client.on('intent.changed', ({ intent, sameDoc }) => {
       since.add(intent.id);
       const held = intentOf(intent.id) ?? withheld.get(intent.id);
-      if (sameDoc && held === undefined) docless.add(intent.id);
+      if (!sameDoc) docless.delete(intent.id); // a newer document supersedes the one still coming in the list
+      else if (held === undefined) docless.add(intent.id);
       applyIntent(sameDoc && held !== undefined ? { ...intent, doc: held.doc } : intent);
     }),
     client.on('intent.gone', ({ id }) => {
@@ -189,7 +190,7 @@ export function linesOf(s: IntentsStore, to: string): readonly Intent[] {
 // ---- the stored draft a message's words are ---------------------------------------------------------------------------
 
 /** What became of a message's words, told to main and held here at once; `of`: said of that version, and nothing where the record names another. */
-export async function tellWords(client: MawsBridge, id: string, words: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; less?: true }): Promise<void> {
+export async function tellWords(client: MawsBridge, id: string, words: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; less?: true; remaining?: { text: string; doc: unknown } }): Promise<void> {
   const held = intentOf(id);
   const { of, draft, text, doc, less } = words;
   if (held !== undefined && (of === undefined || held.draft === of)) applyIntent({ ...held, ...(draft !== undefined && { draft }), ...(text !== undefined && { text, doc }), ...(less && { less }) });

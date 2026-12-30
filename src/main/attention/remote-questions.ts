@@ -11,6 +11,7 @@ import * as z from 'zod';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import type { MachineRef } from '@shared/machine/ref';
+import { readMark, type DepartureStore, type Mark } from '../machines/departures';
 
 /** The most questions kept per machine, the set's one bound (none leaves it for being absent); past it the oldest accounted go first. */
 export const REMOTE_QUESTIONS_MAX = 1000;
@@ -27,6 +28,8 @@ export interface RemoteQuestions {
   forget(machine: MachineRef): void;
   /** What changed since the last write, written. */
   commit(): void;
+  /** RW11 H3: a machine removed, or enrolled again, has none. */
+  readonly departures: DepartureStore;
 }
 
 /** A sheet item's question, the set's key: `<engine session>:<question id>`; null for any other item. */
@@ -35,12 +38,17 @@ export function questionOf(id: string): string | null {
   return question === null ? null : `${question.session}:${question.questionId}`;
 }
 
+/** The mark's place among the machines, no machine's ref: a build from before it reads the file as it was, and carries it. */
+const MARK = '@mark';
+
 const FileSchema = z.strictObject({ version: z.literal(1), machines: z.record(z.string(), z.array(z.string())) });
 
 /** The store over `load` and `save` (false: not written, tried again at the next commit); `max` the cap per machine. In memory when given neither. */
 export function createRemoteQuestions(io: { load?(): unknown; save?(value: unknown): boolean } = {}, max = REMOTE_QUESTIONS_MAX): RemoteQuestions {
   const read = FileSchema.safeParse(io.load?.() ?? { version: 1, machines: {} });
   const machines = new Map<string, string[]>(read.success ? Object.entries(read.data.machines) : []);
+  let mark: Mark | null = readMark(machines.get(MARK)?.[0]);
+  machines.delete(MARK);
   let dirty = false;
   const changed = () => void (dirty = true);
   return {
@@ -60,11 +68,22 @@ export function createRemoteQuestions(io: { load?(): unknown; save?(value: unkno
     forget(machine) {
       if (machines.delete(machine)) changed();
     },
-    commit() {
-      if (!dirty) return;
-      dirty = io.save?.({ version: 1, machines: Object.fromEntries(machines) }) === false;
+    commit,
+    departures: {
+      name: 'the questions remembered',
+      mark: () => mark,
+      tell(told, next) {
+        for (const machine of told.keys()) machines.delete(machine);
+        mark = next;
+        changed();
+        commit();
+      },
     },
   };
+  function commit(): void {
+    if (!dirty) return;
+    dirty = io.save?.({ version: 1, machines: { ...Object.fromEntries(machines), ...(mark !== null && { [MARK]: [JSON.stringify(mark)] }) } }) === false;
+  }
 }
 
 /** The store kept in `file`; a write that fails is logged and tried again at the next change. */

@@ -56,6 +56,7 @@ import { noticeOf } from './docked/swap';
 import { attachmentsOf, emptyDoc, type ComposerDoc } from './editor/doc';
 import { boxOf, sentDraftOf, sessionDrafts, type DraftPort, type EditorHandle, type Submitted } from './editor/controller';
 import { isEmptyDoc } from './editor/drafts'; // P5 O7 M2; ticket 851, M3: isEmptyDoc
+import { useRemoteLaneA } from '../lane-a/remote-session';
 import { isRemoteLaneB, useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
@@ -340,6 +341,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // P5 O7 M4: a lane B session on another machine takes its files as uploads to that machine (remote-uploads.ts), and so
   // does a New chat tab whose machine menu chose another machine (sessions/remote-spawn.ts), where Send spawns it
   const remoteB = useIsRemoteLaneB(appSessionId);
+  const remoteA = useRemoteLaneA(appSessionId);
+  const terminalMedia = !setup && remoteA ? controls?.capability('media') : undefined;
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
   const start = useChatStart(appSessionId);
@@ -348,7 +351,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const placed = usePlaceState(appSessionId);
   const awaitingPeer = useMachines((s) => spawnAt !== null && s.machines.get(spawnAt.machine)?.capabilities === undefined);
   const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name) : null;
-  const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
+  const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteA || remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
   const holder = record?.holder ?? null;
@@ -788,7 +791,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         // C10 seam: only a chip opened on the live frame asks for the engine's lists (the intent's frame shows none of them),
         // so the launch never reads what an unstarted chip opened, racing C10's first message
         onOpen={(what) => !unstarted && setOpened((o) => (o[what] ? o : { ...o, [what]: true }))}
-        bindings={bindings}
+        bindings={terminalMedia === undefined ? bindings : { ...bindings, terminalMedia }}
         cwd={cwd}
         dirty={gone === null && (repo?.status?.dirty ?? false)}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
@@ -817,6 +820,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               onSuggestionTaken={() => setSuggestion(null)}
               placeholder={placeholder}
               uploadsTo={uploadsTo}
+              terminalMedia={terminalMedia}
               searchesFiles={spawnAt === null}
               marksPress={!unstarted && !local /* what becomes of it is a round trip away */}
               tellsMods

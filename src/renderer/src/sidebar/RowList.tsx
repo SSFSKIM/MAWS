@@ -1,5 +1,6 @@
 // A list's rows, and the headings and buttons around them, as the tree's items (`tree.ts`).
-import { memo, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
+import { useHeldToReply } from '../projects/reply-follow'; // RW10 G3
 import { ChevronDownIcon } from '../ui/icons';
 import type { RowAt } from './arrange';
 import { useDropTarget, type DropPlace } from './drop';
@@ -11,8 +12,12 @@ import { useTree, useTreeMark } from './tree';
 
 // Memoised by its own facts: a list that changes draws the rows that changed with it
 const Row = memo(function Row({ kind, ...row }: RowProps & { kind: RowAt['kind'] }) {
+  // RW10 G3: a record that comes while its listed row's card is being written in takes the row once that is over
+  const held = useHeldToReply(row.id);
+  const [drawn, setDrawn] = useState(kind);
+  if (drawn !== kind && !(held && drawn === 'listed')) setDrawn(kind);
   if (kind === 'draft') return <DraftRow {...row} />;
-  return kind === 'session' ? <SessionRow {...row} /> : <ListedRow {...row} />;
+  return drawn === 'session' ? <SessionRow {...row} /> : <ListedRow {...row} />;
 });
 
 /** `level`, a root row's; a nested one is as deep as it is. */

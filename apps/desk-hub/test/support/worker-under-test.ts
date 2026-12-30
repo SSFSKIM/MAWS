@@ -325,12 +325,15 @@ export class Registry extends DeployedRegistry {
       return new Response(release ? 'released' : 'none');
     }
     if (url.pathname === BACKDATE_PATH) {
-      const { machines, key, enrollment, pendingDevice, projects, clearAlarm } = (await request.json()) as {
+      const { machines, key, enrollment, attempt, departure, pendingDevice, projects, fences, clearAlarm } = (await request.json()) as {
         machines?: Array<{ name: string; seen?: string; confirmed?: string }>;
         key?: { id: string; expires: string };
         enrollment?: { machine: string; expires: string };
+        attempt?: { id: string; ends?: string; ended_at?: string; unlisted?: true };
+        departure?: { ref: string; at?: string; due?: number };
         pendingDevice?: { member: string; device: string; expires: string };
         projects?: Array<{ id: string; unlisted?: string; created?: string }>;
+        fences?: true;
         clearAlarm?: boolean;
       };
       const sql = this.ctx.storage.sql;
@@ -344,6 +347,15 @@ export class Registry extends DeployedRegistry {
       }
       if (key) sql.exec('UPDATE provisioning_keys SET expires = ? WHERE id = ?', key.expires, key.id);
       if (enrollment) sql.exec('UPDATE enrollments SET expires = ? WHERE id = (SELECT enrollment FROM machines WHERE name = ?)', enrollment.expires, enrollment.machine);
+      if (attempt?.ends !== undefined) sql.exec('UPDATE attempts SET ends = ? WHERE id = ?', attempt.ends, attempt.id);
+      if (attempt?.ended_at !== undefined) sql.exec('UPDATE attempts SET ended_at = ? WHERE id = ?', attempt.ended_at, attempt.id);
+      if (departure?.at !== undefined) sql.exec('UPDATE departures SET at = ? WHERE ref = ?', departure.at, departure.ref);
+      if (departure?.due !== undefined) sql.exec('UPDATE departures SET due = ? WHERE ref = ?', departure.due, departure.ref);
+      if (fences) sql.exec('UPDATE fences SET due = 0');
+      if (attempt?.unlisted) {
+        sql.exec("UPDATE attempts SET state = 'posted' WHERE id = ?", attempt.id);
+        sql.exec('DELETE FROM machines WHERE enrollment = ?', attempt.id);
+      }
       if (pendingDevice) sql.exec('UPDATE pending_devices SET expires = ? WHERE member = ? AND device = ?', pendingDevice.expires, pendingDevice.member, pendingDevice.device);
       // `clearAlarm`: no alarm is left, so that what follows is the one thing that can act on the moved times.
       if (clearAlarm) await this.ctx.storage.deleteAlarm();

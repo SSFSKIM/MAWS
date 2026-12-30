@@ -24,7 +24,7 @@ import { basename } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { decodeProvisioningCodeV2, isIsoMillis, keyId, stateHash, type ProvisioningCodeV2, type SignedOrgState } from 'org-protocol';
 import { keysAnswer, policyAnswer, statusAnswer } from './answers';
-import { EnrollError, enrollAttended, promoteIfListed } from './enroll';
+import { EnrollError, enrollAttended, localEnrollment, promoteIfListed } from './enroll';
 import { attestHistory, checkHistory, historyNames, type Attested, type Checked } from './history';
 import { defaultMachineName, provisionInto } from './provision';
 import type { Endpoint } from './endpoint';
@@ -46,6 +46,14 @@ export async function runCli(endpoint: Endpoint, command: string, args: readonly
   if (endpoint.parts === null) return { code: EXIT.notRunning, out: 'the endpoint has not started' };
   try {
     switch (command) {
+      case 'local-enrollment': {
+        const ctx = endpoint.enrollContext();
+        const flags = args[0] === 'prompt' ? parse(normalizeWait(args.slice(1)), { name: { type: 'string' }, replace: { type: 'boolean' }, wait: { type: 'string' } }).values : null;
+        const legacy = args[0] === 'watch' && ctx.state.attempt === null && ctx.state.enrollment?.state === 'hub-confirmed' ? await endpoint.syncAfter() : undefined;
+        const result = await localEnrollment(ctx, args, secret, flags === null ? undefined : { name: flags.name, replace: flags.replace === true });
+        if (legacy?.refused && result.state === 'waiting' && !result.canEnd) result.problem = 'verification';
+        return { code: EXIT.done, out: JSON.stringify(result) };
+      }
       case 'enroll':
         return await enroll(endpoint, args, secret);
       case 'provision':
@@ -182,15 +190,16 @@ async function unenroll(endpoint: Endpoint, args: readonly string[]): Promise<Ou
 async function keys(endpoint: Endpoint, args: readonly string[]): Promise<Out> {
   const { values } = parse(args, { json: { type: 'boolean' } });
   const { state, services } = endpoint.parts!;
-  const enrollment = state.enrolled ? state.enrollment : null;
+  const enrollment = state.enrolled && state.removed === null ? state.enrollment : null;
   const key = endpoint.key;
   const out = keysAnswer(
     {
       ref: services.machine.ref,
       enrollment,
-      pending: enrollment === null ? (state.provisioning?.redeemed ?? null) : null,
+      pending: enrollment === null ? (state.provisioning?.redeemed ?? (state.attempt === null ? null : { machine: state.attempt.name, org: state.attempt.org })) : null,
+      ...(enrollment === null || state.attempt === null ? {} : { attempt: { name: state.attempt.name, org: state.attempt.org, keyId: state.attempt.machineKey.keyId, since: state.attempt.at } }),
       delegation: state.delegation,
-      key: key === null || enrollment === null ? null : { keyId: await keyId(key.pub), heldKeys: state.ledger?.heldKeys.length ?? 0 },
+      key: enrollment === null && state.attempt !== null ? { keyId: state.attempt.machineKey.keyId, heldKeys: 0 } : key === null || enrollment === null ? null : { keyId: await keyId(key.pub), heldKeys: state.ledger?.heldKeys.length ?? 0 },
       refusing: state.refusing,
     },
     values.json === true,
@@ -212,8 +221,10 @@ function status(endpoint: Endpoint, args: readonly string[]): Out {
  */
 async function sync(endpoint: Endpoint, args: readonly string[]): Promise<Out> {
   const { values } = parse(args, { json: { type: 'boolean' } });
-  if (!endpoint.parts!.state.enrolled) return { code: EXIT.failed, out: 'not enrolled: there is no org state to read' };
+  const { state } = endpoint.parts!;
+  if (!state.enrolled && state.attempt === null) return { code: EXIT.failed, out: 'not enrolled: there is no org state to read' };
   await endpoint.syncAfter();
+  await endpoint.enrollContext().attempt.look(); // RW11 H3: a look in flight asked the hub a moment ago; its word is the hub's
   await promoteIfListed(endpoint.enrollContext());
   // judged on the state after the read: an unenrollment or retirement while it was held leaves none
   const now = endpoint.status();

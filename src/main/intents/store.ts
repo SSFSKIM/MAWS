@@ -14,6 +14,7 @@ import { access, mkdir, open, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import * as z from 'zod';
 import { MachineRefSchema } from '@shared/machine/ref';
+import { readMark, type Mark } from '../machines/departures';
 
 /** A terminal of this Mac: its delivery's, whose end the terminals' driver may name when no ledger can. */
 const KeySchema = z.strictObject({ writer: z.string(), seq: z.number() });
@@ -27,6 +28,7 @@ export const KeptAttemptSchema = z.union([
     executor: z.enum(['engine-host', 'sminos', 'machine', 'endpoint', 'pty-host']),
     ledger: z.string().nullable(),
     name: z.string(), // the command it went as
+    caption: z.literal(true).optional(), // a media commit leaves a separate message of words
     key: KeySchema.optional(),
   }),
 ]);
@@ -40,7 +42,7 @@ export const KeptIntentSchema = z.strictObject({
   to: z.string(),
   machine: z.string().nullable(),
   pressedAt: z.number(),
-  stands: z.enum(['out', 'taken', 'landed', 'unknown']),
+  stands: z.enum(['out', 'taken', 'landed', 'unknown', 'not-sent']),
   conversation: z.string().nullable(),
   /** The name its machine stated for that branch of the conversation at the press (../sessions/stated.ts); null where it stated none. */
   named: z.string().nullable(),
@@ -72,7 +74,7 @@ const WaitSchema = z.object({
   back: z.boolean(),
 });
 export type KeptWait = z.infer<typeof WaitSchema>;
-const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks', 'not-sent']), wait: WaitSchema });
+const KeptWaitingSchema = z.object({ ...KeptIntentSchema.shape, stands: z.enum([...KeptIntentSchema.shape.stands.options, 'waits', 'asks']), wait: WaitSchema });
 /** A record as it is written down; `wait` of one whose words are on the disk. */
 export type KeptIntent = Written | z.infer<typeof KeptWaitingSchema>;
 const waits = (one: KeptIntent): one is z.infer<typeof KeptWaitingSchema> => 'wait' in one;
@@ -99,6 +101,8 @@ export interface IntentStore {
   save(now: () => KeptIntent[], sync: boolean): Promise<void>;
   /** Whether a next run may read that message as one that waits, or was on its way from there: a write that was refused says nothing of what is on the disk. */
   waits(id: string): boolean;
+  /** RW11 H3: up to where these records were told of the org's machines; set, it goes with the next write. Read once they are loaded. */
+  mark?: Mark | null;
 }
 
 const mayGo = (one: KeptIntent): boolean => waits(one) && (one.stands === 'waits' || one.stands === 'out');
@@ -106,13 +110,14 @@ const mayGo = (one: KeptIntent): boolean => waits(one) && (one.stands === 'waits
 /** Such a record without its `wait`, as an older version reads it. */
 const PlainSchema = z.object(KeptIntentSchema.shape);
 
-const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]), starts: z.array(z.unknown()).default([]) });
+const FileSchema = z.object({ version: z.literal(1), intents: z.array(z.unknown()), waiting: z.array(z.unknown()).default([]), starts: z.array(z.unknown()).default([]), mark: z.unknown().optional() });
 
 /** The two lists of the file. */
 function written(all: readonly KeptIntent[]): { intents: Written[]; waiting: KeptIntent[] } {
   const waiting = all.filter(waits);
   const intents = all.flatMap((one) => {
     if (!waits(one)) return [one];
+    if (one.stands === 'not-sent') return []; // only the separate caption of a confirmed upload lives here in this state
     const plain = PlainSchema.safeParse(one);
     return plain.success ? [plain.data] : [];
   });
@@ -135,6 +140,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   let loaded: KeptIntent[] = [];
   let loadedStarts: KeptStart[] = [];
   let loading: Promise<KeptIntent[]> | null = null;
+  let mark: Mark | null = null;
   let writing = false;
   let partial = false;
   /** The ids of those that wait in a file that a next run may read: the last one that is surely there, or any that took its place since. */
@@ -177,7 +183,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
         const intents = latest();
         const starts = latestStarts();
         const { waiting: kept, ...file } = written(intents);
-        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }), ...(starts.length > 0 && { starts }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
+        await write(JSON.stringify({ version: 1, ...file, ...(kept.length > 0 && { waiting: kept }), ...(starts.length > 0 && { starts }), ...(mark !== null && { mark }) }), asked.some((one) => one.sync) || intents.some((one) => one.stands === 'out' && one.machine !== null), new Set(intents.filter(mayGo).map(({ id }) => id)));
         for (const one of asked) one.done();
       } catch (error) {
         for (const one of asked) one.failed(error);
@@ -189,6 +195,12 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
   return {
     get partial() {
       return partial;
+    },
+    get mark() {
+      return mark;
+    },
+    set mark(next: Mark | null) {
+      mark = next;
     },
     load: () => (loading ??= read()),
     async starts() {
@@ -232,6 +244,7 @@ export function intentStore(path: string, log: (line: string) => void): IntentSt
         }
       }
       loaded = [...kept.values()];
+      mark = readMark(file.mark);
       loadedStarts = file.starts.flatMap((one) => {
         const read = KeptStartSchema.safeParse(one);
         if (!read.success) log('a record of a chat’s start does not read, and is let go');

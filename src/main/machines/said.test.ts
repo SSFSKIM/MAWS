@@ -1,6 +1,6 @@
 // What the machines said of themselves, as this app holds and keeps it (RW11 H1): which statement stands as live, whose it
 // must be to be shown or kept, and what takes it away.
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -253,6 +253,39 @@ describe('a right that was lost', () => {
     expect(l.heard()?.live ?? false, 'nor does it speak for the new right until the new feed does').toBe(false);
     l.tell(l.says());
     expect(l.heard()).toMatchObject({ live: true, facts: factsOf() });
+  });
+});
+
+// RW11 H3: ./departures.ts tells it.
+describe('a machine that was removed, or enrolled again', () => {
+  const mark = { version: 4, hash: 'h', certified: {} };
+  const removed = new Map([[MINI as string, { is: 'removed' as const, name: 'mini' }]]);
+
+  it('is forgotten here and on the disk, once, with the mark in the same write; what it said since is left', () => {
+    const l = lab();
+    expect(l.said.departures.mark()).toBeNull();
+    l.tell(l.says());
+    l.s.bound = { is: 'unread' }; // nobody can say yet whose it would be
+    void l.said.departures.tell(removed, mark);
+    expect([l.kept(), l.said.of(MINI)?.heard]).toEqual([[], undefined]);
+    l.s.bound = { is: 'bound', binding: 'me.keys-2' };
+    l.s.at = 'me.keys-2';
+    l.s.link!.lose();
+    l.s.link!.relink(PEERS);
+    l.tell(l.says());
+    void l.said.departures.tell(removed, { ...mark, version: 5 });
+    expect(l.kept()).toMatchObject([{ under: 'me.keys-2' }]);
+    expect(restarted(l).said.departures.mark()).toEqual({ ...mark, version: 5 });
+  });
+
+  it('is told again where the disk refuses it', () => {
+    const l = lab();
+    l.tell(l.says());
+    l.s.bound = { is: 'none' };
+    rmSync(l.file);
+    mkdirSync(join(l.file, 'in-the-way'), { recursive: true });
+    expect(() => l.said.departures.tell(removed, mark)).toThrow('could not be written');
+    expect([l.said.departures.mark(), l.heard()]).toEqual([null, undefined]);
   });
 });
 

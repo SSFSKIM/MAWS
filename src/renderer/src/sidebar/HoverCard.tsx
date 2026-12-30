@@ -10,7 +10,8 @@
 // for a machine that removed this device, that. Opening it answers nothing:
 // approval is an explicit click inside the card, and the slot offers it only for read-only tools. The project row's
 // card is `ProjectHoverCard.tsx`. P5 O8 M2: a listed row's card (`ListedHoverCard`) says what its listing does: the title,
-// the machine, the state and when it was issued, and (RW10 G1) the request it waits on, but no reply. P5 O8 M5 (Q2): a session you don't own alone, listed or a
+// the machine, the state, and (RW10 G1) the request it waits on; RW10 G3, with what its machine told of it, the rest of a
+// session row's card, and the reply. P5 O8 M5 (Q2): a session you don't own alone, listed or a
 // record at a listed address, has its card list every owner. P5 O8 M6b: a session whose row has a reach mark says its
 // access, and how many it is shared with (or, another's private session, that it is shared with you).
 // The word cut (W69, W70, W71, W73, W75, W77): the second line is the age alone (the context share from 80 % up), the
@@ -34,24 +35,28 @@ import { QuickReply, useQuickReply, type QuickReplyState } from './QuickReply';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { formatAgo } from '@shared/app/date-format';
 import { plainLine } from '@shared/owner/plain-line';
 import { removedWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
-import { BRIDGED_LINE, heldLine, waitingItem } from '../attention/derive';
+import { BRIDGED_LINE, heldLine, heldLineOf, waitingItem } from '../attention/derive';
 import { GlyphMark } from '../attention/GlyphMark';
-import { glyphFor, listedGlyph, outOfReach, withBack, wordAtRest, type Glyph } from '../attention/glyph';
+import { glyphFor, listedGlyph, NOT_KNOWN, outOfReach, withBack, wordAtRest, type Glyph } from '../attention/glyph';
 import { Tip } from '../ui/tip';
 import { ipc } from '../ipc/client';
 import { branchLabel } from '../sessions/branch-label';
 import { GONE, useGone, type Gone } from '../sessions/gone-folder';
+import { SUMMARIES_CAPABILITY } from '@shared/sessions/summary'; // RW10 G3
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents';
+import { useMachines } from '../stores/machines';
 import { selectSeenAt, useSessions } from '../stores/sessions';
-import { listedTitle, rowBranch, sessionAge } from './derive';
+import { listedAge, listedTitle, rowBranch, sessionAge } from './derive';
+import { useHeldToReply, useOpenToReply } from '../projects/reply-follow'; // RW10 G3
+import { digestOf, lastLineOf, toldOf } from '../sessions/told'; // RW10 G3
+import { behindWords } from '../sessions/work-words'; // RW10 G3
 import { ownerEntries, ownersLabel } from './owners'; // P5 O8 M5
 import { PullLine } from '../pulls/marks';
 import { ReachLine } from './ReachMark'; // P5 O8 M6b
@@ -300,7 +305,10 @@ function placeOf(record: SessionRecord, gone: Gone | null): { text: string; titl
 
 function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: QuickReplyState }) {
   const record = useSessions((s) => s.records.get(appSessionId));
-  const digest = useSessions((s) => s.digests.get(appSessionId) ?? null);
+  const digest = useSessions((s) => digestOf(s, appSessionId) ?? null);
+  const told = useSessions((s) => toldOf(s, appSessionId)); // RW10 G3: another machine's, kept after its tab closed
+  const behind = useSessions((s) => behindWords(s, appSessionId));
+  const line = useSessions((s) => lastLineOf(s, appSessionId));
   const seenAt = useSessions((s) => selectSeenAt(s, appSessionId)); // P5 O7 M10
   const listing = useSessions((s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
@@ -311,7 +319,9 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   });
   const now = useNow();
   const machine = useMachineMark(appSessionId);
-  const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M4: a session held elsewhere takes no reply
+  const controls = useSessionControls(appSessionId) !== null;
+  const open = useOpenToReply(appSessionId); // RW10 G3: another machine's, followed once its field has the keyboard
+  const controlled = controls || (open && !machine.offline); // P5 O9 M4: a session held elsewhere takes no reply
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
   const terminalContext = useDrivenContext(appSessionId);
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
@@ -330,10 +340,10 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   // P5 O9 M5 (the owner's Q1): a foreign session MAWS drives through its bridge says so (a terminal's line already does)
   const doing = compacting ? COMPACTING_SESSION : ((held !== null && bridged && record.holder.kind !== 'terminal' ? BRIDGED_LINE(held) : held) ?? (working ? digest?.activity : null) ?? null); // UX wave U3b (M4)
   // a session a terminal or a job holds: its engine's reading where this page has one, never an earlier MAWS run's sample
-  const filled = record.holder.kind === 'terminal' || record.holder.kind === 'background_job' ? terminalContext?.window?.percent : digest?.context?.percent;
-  const context = filled !== undefined && filled >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(filled)}%` : null; // W69
+  const filled = record.holder.kind === 'terminal' || record.holder.kind === 'background_job' ? terminalContext?.window?.percent : (digest?.context?.percent ?? told?.parts.context);
+  const context = filled != null && filled >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(filled)}%` : null; // W69
   // W69: the age; the state word the glyph's, at rest only on a card the keyboard opened, or a word the glyph doesn't tell (N155)
-  const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing), context].filter(Boolean).join(' · ');
+  const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing, machine.offline), context].filter(Boolean).join(' · ');
 
   return (
     <div className="flex flex-col gap-2 text-ui-sm text-fg">
@@ -378,19 +388,20 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
           {doing}
         </p>
       )}
-      {digest?.lastAssistantLine && (
+      {behind !== null && <p data-testid="hover-behind" className="m-0 truncate text-fg-muted">{behind}</p>}
+      {line !== null && (
         <p data-testid="hover-answer" className="m-0 line-clamp-3 break-words">
-          {plainLine(digest.lastAssistantLine)}
+          {plainLine(line)}
         </p>
       )}
-      {waiting === null && <Wants appId={appSessionId} words={digest?.lastAssistantLine ?? null} />}
+      {waiting === null && <Wants appId={appSessionId} words={line} />}
       {waiting && (
         <div className="mt-1 border-t border-border pt-3">
           {isBoardItem(waiting.oldest.id) ? <TaskPreview item={waiting.oldest} /> : <Request item={waiting.oldest} />}
         </div>
       )}
       {!pending.some((item) => item.kind === 'question') && !record.archived && controlled &&
-        <QuickReply record={record} reply={reply} />}
+        <QuickReply id={appSessionId} title={displayTitle(record)} reply={reply} />}
     </div>
   );
 }
@@ -398,30 +409,45 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
 // P5 O8 M2: another machine's listed session. Controlled, so a click on its row with no opener for its lane shows it.
 // `closesOnActivate`: with an opener, whose Enter or Space opens the session; without one, the row's Enter opens its card.
 export function ListedHoverCard({ appId, title, open, onOpenChange, closesOnActivate = false, children }: { appId: AppSessionId; title: string; open: boolean; onOpenChange(open: boolean): void; closesOnActivate?: boolean; children: ReactNode }) {
-  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<QueryClientProvider client={queryClient}><ListedBody appId={appId} /></QueryClientProvider>} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
+  const reply = useQuickReply(appId); // RW10 G3
+  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<QueryClientProvider client={queryClient}><ListedBody appId={appId} reply={reply} /></QueryClientProvider>} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
 }
 
 // RW10 G1: a request of the session's own is shown as a record's card shows it, answered there by the same rule; a sheet's
 // question (its sheet's to answer) and what isn't answered with a request stay words.
 const asksHere = (item: AttentionItem) => item.request.requestId !== null && questionOfItem(item.id) === null;
 
-function ListedBody({ appId }: { appId: AppSessionId }) {
+// RW10 G3: with what its machine told of it, the card says what a record's says, by the same rules, and has the reply too.
+function ListedBody({ appId, reply }: { appId: AppSessionId; reply: QuickReplyState }) {
   const listed = useSessions((s) => s.listed.get(appId));
+  const digest = useSessions((s) => digestOf(s, appId));
+  const told = useSessions((s) => s.told.get(appId));
+  const parts = useSessions((s) => toldOf(s, appId)?.parts);
+  const line = useSessions((s) => lastLineOf(s, appId));
+  const behind = useSessions((s) => behindWords(s, appId));
+  const controls = useSessionControls(appId);
+  const open = useOpenToReply(appId);
+  const writing = useHeldToReply(appId);
   const pending = useAttention((s) => selectPendingOf(s, appId)); // its machine's feed, as its row reads it
   const machine = useMachineMark(appId);
   const now = useNow();
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appId);
   const back = useMessageBack(appId); // RW6: as its row's mark
+  const tellsNothing = useTellsNothing(machine);
   if (!listed) return null;
-  const said = listedGlyph(listed.state, pending);
+  const said = listedGlyph(listed, pending, digest, parts?.reading?.unread === true);
   const glyph = withBack(machine.offline ? outOfReach(said) : said, back);
+  const tooOld = tellsNothing && glyph.label === NOT_KNOWN.label;
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   // The Task Board's B3: a task shown as the record's card shows it, with no Open (but where its Mac's tasks are here, H8)
   const waiting = waitingItem(pending);
-  const issued = Date.parse(listed.issued);
+  const context = parts?.context != null && parts.context >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(parts.context)}%` : null;
+  const branch = branchLabel(parts?.branch);
+  const doing = heldLineOf(parts?.holder) ?? (digest?.phase === 'working' || digest?.phase === 'starting' ? digest.activity : null);
+  const send = controls?.capability('send') ?? null;
   // W77: the age alone, the state word the glyph's (at rest on a card the keyboard opened); N155: "Stopped" stays, since its glyph is Done's
-  const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), Number.isFinite(issued) ? formatAgo(Math.max(0, now - issued), { narrow: true }) : null].filter(Boolean).join(' · ');
+  const meta = [atRest && resting === null && !tooOld ? glyph.label : wordAtRest(glyph), listedAge(listed, digest, told, now, machine.offline), context].filter(Boolean).join(' · ');
   return (
     <div className="flex flex-col gap-2 text-ui-sm text-fg">
       <div className="flex min-w-0 items-start gap-2">
@@ -434,8 +460,13 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       </WhereLine>
       <Owners appId={appId} />
       <ReachLine address={appId} />
+      {tooOld && <p data-testid="hover-too-old" className="m-0 text-fg-muted">{CARD.tooOld(machine.name)}</p>}
+      {branch !== null && <p data-testid="hover-place" className="m-0 truncate text-fg-muted">{`⎇ ${branch}`}</p>}
+      {doing !== null && <p data-testid="hover-activity" className="m-0 truncate text-fg-muted">{doing}</p>}
+      {behind !== null && <p data-testid="hover-behind" className="m-0 truncate text-fg-muted">{behind}</p>}
+      {line !== null && <p data-testid="hover-answer" className="m-0 line-clamp-3 break-words">{plainLine(line)}</p>}
       {waiting === null ? (
-        <Wants appId={appId} words={null} />
+        <Wants appId={appId} words={line} />
       ) : isBoardItem(waiting.oldest.id) ? (
         <div className="mt-1 border-t border-border pt-3">
           <TaskPreview item={waiting.oldest} />
@@ -447,15 +478,25 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       ) : (
         <p data-testid="hover-wants" className="m-0 line-clamp-3 break-words">{requestWords(waiting.oldest)}</p>
       )}
+      {!pending.some((item) => item.kind === 'question') && (
+        <>
+          {/* what is found out of the session once it is followed never takes the field from under the hands */}
+          {(writing || (open ? !machine.offline : send?.available === true)) && <QuickReply id={appId} title={listedTitle(listed)} reply={reply} />}
+          {!open && send?.available === false && <p data-testid="hover-no-reply" className="m-0 text-fg-muted">{send.reason}</p>}
+        </>
+      )}
     </div>
   );
 }
+
+// RW10 G3: whether the machine answers with a MAWS from before it told of its sessions; one that doesn't answer lists nothing.
+const useTellsNothing = (machine: MachineMark): boolean => useMachines((s) => s.machines.get(machine.machine)?.capabilities?.includes(SUMMARIES_CAPABILITY) === false);
 
 // Why the lists have it under Needs attention, where nothing else in the card says so: a dialog open in its terminal,
 // which no request here carries; a turn that ended in an error; a snooze that ran out; a message whose words are not known.
 function Wants({ appId, words }: { appId: AppSessionId; words: string | null }) {
   const why = useListing(appId)?.placed.why;
-  const what = useSessions((s) => s.records.get(appId)?.held?.what);
+  const what = useSessions((s) => s.records.get(appId)?.held?.what ?? toldOf(s, appId)?.parts.held?.what);
   const line = why === 'blocked' ? CARD.waits(what ?? null) : why === 'error' ? CARD.failed : why === 'reminder' ? CARD.reminder : why === 'addressed' && words === null ? CARD.wrote : null;
   return line === null ? null : <p data-testid="hover-wants" className="m-0 break-words">{line}</p>;
 }

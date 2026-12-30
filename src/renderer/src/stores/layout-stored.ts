@@ -29,6 +29,7 @@ export function storedLayout(state: LayoutState): Map<LayoutKey, unknown> {
   return values
     .set('regions', state.regions)
     .set('cards.open', { version: 1, open: state.cardsOpen })
+    .set('machines.departed', state.departed)
     .set('destination', page === null ? null : { version: 1, destination: page.kind === 'projects' ? { kind: 'projects' } : page })
     .set('projects.open', project === null ? null : { version: 1, project });
 }

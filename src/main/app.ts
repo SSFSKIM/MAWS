@@ -60,6 +60,8 @@ import { storeLinks } from './store/links'; // the hosted store's H8
 import { registerStoreHandlers } from './store/register'; // the hosted store's H8
 import { createStore } from './store/store'; // the hosted store's H8
 import { createStoreWaits, type StoreWaits } from './store/waits';
+import { readLocalEnrollment } from '@shared/machine/local-enrollment';
+import { REDEEM_BUDGET_MS, ADMIT_MS } from '@shared/machine/enroll-budgets';
 import { orgStanding } from '@shared/org/standing'; // the hosted store's H8
 import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
@@ -75,6 +77,7 @@ import { installChannelFixture } from './org/channel-fixture'; // P5 O8 M7a Task
 import { installRegistryFixture } from './org/registry-fixture'; // the project registry's M11: a harness build's only
 import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
 import { shownSessions } from './lane-b/remote-interest'; // RW4
+import { createReplying } from './lane-b/replying'; // RW10 G3
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
 import { ArtifactMachines } from './artifacts/machines'; // P5 O7 M5a
 import { dialDirect } from './machines/remote/carriers'; // P5 O7 M2: the dev session's directMap in front of it
@@ -324,7 +327,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const profile = app.getPath('userData');
   // D11: a scenario's path made absolute before mawsd is started with this environment, so its own root is never consulted
   absoluteScenarioPath();
-  const { hosts, daemon } = createHosts(MAIN_BUILD, launch, { machineBudgetsMs: COMMAND_BUDGETS_MS }); // E11 §2.7: main's build for host.status; P5 O2 M7: the launch's daemon
+  const { hosts, daemon } = createHosts(MAIN_BUILD, launch, { machineBudgetsMs: { ...COMMAND_BUDGETS_MS, 'daemon.endpoint': REDEEM_BUDGET_MS + ADMIT_MS + 60_000 } }); // E11 §2.7: main's build for host.status; P5 O2 M7: the launch's daemon
   // P5 O3-D M5b (§G, D20): the machine half mirrors mawsd's, from machine-settings.json read and never written; a client
   // change waits for mawsd's settings split at the first launch on a profile before it (composeSettings)
   const mirror = createMachineSettingsMirror({ file: settingsPaths(profile).machine, hosts, log: (line) => console.log(line) });
@@ -460,6 +463,14 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M7a: the project channels (org/channel/), composed in the production session; org.channel.changed forwarded
   // for the app's life
   let rowsHeld = false; // a harness build's registry fixture seeds the rows (org/registry-fixture.ts)
+  // The machine being added needn't even be signed in. Never forward a renderer-supplied command or
+  // target, and never return the endpoint's free text (including parser diagnostics) to a window.
+  registerMainHandler('org.localEnrollment', async (input) => {
+    const args = input.action === 'read' ? [] : input.action === 'start' ? ['start'] : [input.action, input.keyId];
+    const request = { command: 'local-enrollment', args, ...(input.action === 'start' && { secret: input.code }) };
+    const answer = await hosts.dispatch('machine', 'daemon.endpoint', request);
+    return readLocalEnrollment(answer.ok ? answer.value as CommandOutput<'daemon.endpoint'> : { code: 1, out: '' });
+  });
   const unpublishOrgStatus = registerOrgHandlers({
     register: registerMainHandler,
     emit: (name, status) => void emit(name, status),
@@ -472,7 +483,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M4a Task 8: the Org page's e2e look seeds org.* from a fixture (org/page-fixture.ts), which also stops the
   // session's org.changed. The guard folds to false outside a harness build, which then carries none of it.
   if (typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__) {
-    installOrgPageFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
+    installOrgPageFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus, changed: (status) => void emit('org.changed', status) });
     // P5 O8 M7a Task 3: the Channel tab's e2e look seeds org.status and a project's org.channel.open (org/channel-fixture.ts)
     installChannelFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
     installRegistryFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, standIn: standInForMachines, emit, onEmitted, unpublish: unpublishOrgStatus, holdRows: () => void (rowsHeld = true) }); // the project registry's M11: org.* and org.projects seeded, the other machines' project acts stood in for (org/registry-fixture.ts)
@@ -564,10 +575,13 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     return win ? electronWindowShown(win) : null;
   };
   let chatsStarting: () => readonly string[] = () => []; // RW9 F6: startIntents' below
+  const replying = createReplying(() => remoteLaneB.refresh()); // RW10 G3
+  registerMainHandler('remote.replying', ({ to }, { client }) => replying.set(client, to));
   const remoteLaneB = createRemoteLaneB({
     local,
     layout,
     starting: () => chatsStarting(),
+    replying: () => replying.now(), // RW10 G3
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
@@ -814,7 +828,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('kept', () => savedCopies.stop().finally(() => keptHere.stop()));
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
-  const { book: intents, starting, stop: stopIntents } = startIntents({
+  const { book: intents, departures: sentDepartures, starting, stop: stopIntents } = startIntents({
     userData: app.getPath('userData'),
     local,
     remote: {
@@ -842,9 +856,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     waits: { kept: keptHere, stated },
     emit: (name, payload) => void emit(name, payload),
     startsChanged: () => remoteLaneB.refresh(),
+    notify: (text) => void clientPort.notify(null, { title: 'MAWS', body: text, silent: false }, () => {}),
     log: (line) => console.log(`[intents] ${line}`),
   });
   chatsStarting = starting;
+  machines.departures.add(sentDepartures); // RW11 H3
   const offIntentsUnlock = wake.onUnlock(() => intents.unlocked());
   shutdown.add('intents', () => {
     offIntentsUnlock();
@@ -895,6 +911,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(line),
   });
   shutdown.add('project registry', () => registry.close());
+  for (const store of [...registry.departures, ...(orgSession?.departures ?? [])]) machines.departures.add(store); // RW11 H3
   registerProjectsHandlers({ register: registerMainHandler, registry });
   const projectActs = startProjectActs({ hosts, registry, roster: () => roster, link: (ref) => machines.remote(ref), send: (link, name, input) => remoteLaneB.dispatch(link, name, input, { client: mainClient, target: link.machine }), register: registerMainHandler, emit: (value) => void emit('org.projectActs.changed', value), log: (line) => console.log(line) });
   shutdown.add('project acts', projectActs.stop);
@@ -1213,6 +1230,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     },
   });
   shutdown.add('browser', browser.stop);
+  machines.departures.add(browser.departures); // RW11 H3
   cuaSockets = browser.cua; // E13
   // UX wave U6b-5b: the window's zoom (`window.zoom`, main's own key; S3), before any window, which is made at it
   // (`openAt`), and with the browser, whose placements follow it
@@ -1426,7 +1444,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // E5 end
 
   // ---- C5: notifications, dock badge and the quit guard ----
+  const remoteQuestions = openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json'));
+  machines.departures.add(remoteQuestions.departures); // RW11 H3
   startAttention(view, {
+    local,
     actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
     settings: () => settings.state().settings,
     port: clientPort,
@@ -1434,9 +1455,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     remote: remoteLaneB.attention,
     mods: { hosts, view }, // the mod client repair's U4: a mod's own notifications
     onShowAsked: (listener) => hosts.onEvent('attention.showAsked', ({ appSessionId }) => listener(appSessionId as AppSessionId)), // the Messages page
+    remoteTurns: remoteLaneB.summaries, // RW10 G3
+    isMine: (machine, app) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === app && row.mine),
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
     // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
-    remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
+    remoteQuestions,
   }); // P5 O3-C (readers R1, R2)
   // C12: the busy report asks C9's pty host (read only: pty.list and pty.foreground)
   const quitGuard = (quits = installQuitGuard(view, { // P5 O3-C (reader R3)

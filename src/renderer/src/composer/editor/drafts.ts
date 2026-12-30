@@ -93,6 +93,8 @@ export function createDraftWriter(save: (draft: Draft | null) => void, options: 
 // refuses them (an endpoint older than M6a, ../../lane-b/reader-rows.ts), and a spawn's handed document until the first save.
 const remoteDrafts = new Map<AppSessionId, Draft>();
 const warned = new Set<AppSessionId>();
+/** RW11 H3: what this app's memory has of the session. */
+export const rememberedDraft = (appSessionId: AppSessionId): Draft | null => remoteDrafts.get(appSessionId) ?? null;
 /** RW6: the draft of that version leaves this app's memory; false: it is not there. */
 export function forgetRemembered(appSessionId: AppSessionId, version: string): boolean {
   if (remoteDrafts.get(appSessionId)?.updatedAt !== version) return false;
@@ -100,6 +102,7 @@ export function forgetRemembered(appSessionId: AppSessionId, version: string): b
 }
 export const resetRemoteDrafts = (): void => {
   remoteDrafts.clear();
+  writtenIn.clear();
   warned.clear();
   resetRemoteDraftSaves();
 }; // for suites
@@ -148,6 +151,17 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
       return true; // taken in hand: the session's saves go one after another, and stand apart from another device's
     },
   };
+}
+
+/**
+ * RW11 H3: what was written in a session's box as it closed, as text, sent or saved by nobody: its machine may have the draft,
+ * and the machine may be gone before the box is back. For this run, until a box has the stored draft again.
+ */
+const writtenIn = new Map<AppSessionId, string>();
+export const writtenHere = (appSessionId: AppSessionId): string | null => writtenIn.get(appSessionId) ?? null;
+export function leaveWritten(appSessionId: AppSessionId, text: string | null): void {
+  if (text === null || text.trim() === '') writtenIn.delete(appSessionId);
+  else writtenIn.set(appSessionId, text);
 }
 
 // Close guards read the editor before persistence catches up. Until it loads or changes, use the stored draft.

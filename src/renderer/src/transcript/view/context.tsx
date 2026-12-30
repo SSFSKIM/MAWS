@@ -3,6 +3,9 @@
 // request-card renderer, and view-only disclosure state (bubbles, pasted blocks, thinking) that must survive a row
 // scrolling out of the virtualised list and back.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { TurnState } from '../model/reduce'; // RW10 G7
+import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
+import type { RecordedRef } from '../model/sminos';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
@@ -11,13 +14,13 @@ import type { ArtifactOpenAt } from '../../artifacts/open-at';
 import { isFarKey, savedCopyOf } from '../model/keys'; // RW5
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
 import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
-import type { TaskId } from '@shared/graph/ids'; // UX wave U3
+import type { AgentId, TaskId, ToolUseId } from '@shared/graph/ids'; // UX wave U3
 import type { BlockedCall } from '../model/blocked'; // UX wave U1c
 import { WorkMotion } from './motion';
 
 export interface TranscriptActions {
   openSubagent(ref: SubagentRef): void; // C8: Subagents tool with that agent selected
-  openFullLog(cell: Cell): void; // C8: destination of "Open full log"
+  openFullLog(cell: Cell, appSessionId?: AppSessionId | null): void; // C8: destination of "Open full log"
   // A keyboard activation or a popover can belong to a different session from the focused pane.
   reviewChanges(turnId: TurnId, path?: string, appSessionId?: AppSessionId | null): void;
   // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, R8, decision 28): the chip of a
@@ -39,11 +42,11 @@ export interface TranscriptActions {
   // transcript: a loopback link of another machine's session opens forwarded in the in-app browser (App.tsx's E4d block).
   // UX wave U6b-4b (R3, decision 13): `external`, a ⌘-click, asks for the system browser where the mount would open the
   // link in the app (a loopback link of a session on this Mac: tools/browser/local-link.ts); a mount may ignore it.
-  openExternal(url: string, appSessionId?: AppSessionId | null, options?: { external?: boolean }): void;
+  // RW10 P5: `machine`, whose link it is where that isn't the session's to say: history read from another, or of no session.
+  openExternal(url: string, appSessionId?: AppSessionId | null, options?: { external?: boolean; machine?: string }): void;
   editAndResubmit(row: Extract<Row, { kind: 'user' }>): void; // C7: prefill the composer; forks history (§4.2)
   editPrompt(row: Extract<Row, { kind: 'user' }>): void; // C7 (W1): a prompt that never reached the model (a hook blocked it) back into the composer, as a new message
-  // C4: fs.readSpill; default adapter provided (DEFAULT_ACTIONS, ./default-actions.ts). P5 O6 M4: `appSessionId` is the session
-  // of the row the spill is in, whose machine holds the file.
+  // The row's session names the machine. The default loader reads a local path here, a result reference elsewhere.
   loadSpill(spill: Spill, appSessionId?: AppSessionId | null): Promise<string>;
   // E1 start: the `maws` server's rows (tools/maws/actions.ts, registered from App.tsx's E1 block)
   openAsk(appSessionId: AppSessionId, ask: AskRowData): void; // the Question sheet with this ask, from the capsule's own data (residue 14)
@@ -132,13 +135,17 @@ export interface BlockedCallProps { cell: CellId; call: BlockedCall; again: bool
 // and the line's words as the view's title.
 export interface TaskOutput {
   taskId: TaskId | null;
+  toolUseId?: ToolUseId | null;
+  conversation?: SessionId;
+  outputAgent?: AgentId;
+  branch?: string;
   path: string;
   title: string;
 }
 
 // E7 start: who a Reply or a Message goes to, and what became of the last one to that address (E7 execution document,
-// Design §4): asked (the steer answered), forwarded (the session's SendMessage carries the text), sent, or failed with
-// the reason. A source the row subscribes to, so the transcript reads the agent tools' relay store without importing it.
+// Design §4): asked (the steer answered), forwarded (the session's SendMessage carries the text), sent, recorded (RW10 G7:
+// how far it is known to have come where that is less than sent), or failed with the reason. A source the row subscribes to, so the transcript reads the agent tools' relay store without importing it.
 export interface PeerAddress {
   address: string; // SendMessage's `to`
   name: string | null; // the sender's name, when the envelope gave one
@@ -146,12 +153,14 @@ export interface PeerAddress {
 }
 export interface PeerReply {
   text: string;
-  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true } | { kind: 'failed'; message: string };
+  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; reworded?: true; refs?: RecordedRef[] } | { kind: 'failed'; message: string; reworded?: true; refs?: RecordedRef[] };
 }
 export interface PeerReplies {
   subscribe(listener: () => void): () => void;
   get(appSessionId: AppSessionId, address: string): PeerReply | undefined; // the same object until it changes
   dismiss(appSessionId: AppSessionId, address: string): void;
+  /** RW10 G7: MAWS started again, the last one is found in the session's conversation: its turns, in order. */
+  recall?(appSessionId: AppSessionId, target: PeerAddress, turns: readonly TurnState[]): void;
 }
 const NO_PEER_REPLIES: PeerReplies = { subscribe: () => () => {}, get: () => undefined, dismiss: () => {} };
 // E7 end

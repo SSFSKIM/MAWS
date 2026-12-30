@@ -19,6 +19,7 @@ import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
 import { useWhatWaits } from '../session/offline/what-waits'; // the hosted store's H8
 import { WhatWaitsHere } from '../session/offline/WhatWaitsHere'; // the hosted store's H8
+import { GonePane } from '../session/GonePane';
 import { SessionPane } from '../session/SessionPane';
 import { cardSession, expandPane } from '../shell/floating'; // P3-G; P4-B3: expandPane
 import { ShowChat } from '../shell/ShowChat'; // UX wave U10b (O-43): Show chat, before Restore split
@@ -155,7 +156,7 @@ export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind
   useRemoteTranscriptHold(tab.appSessionId, line.gone === null);
   const keeps = usePaneToKeep(tab.appSessionId);
   const { waits, onAt } = useWhatWaits(tab.appSessionId, line.phase === 'offline'); // H8
-  if (line.gone !== null) return inCard ? null : <LinkMiddleWords phase="removed" words={line.gone} />;
+  if (line.gone !== null) return inCard ? null : <GonePane appSessionId={tab.appSessionId} words={line.gone} />;
   if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) {
     const middle = <LinkMiddleWords phase={line.phase} words={line.words} />;
     return inCard ? middle : <LinesUnder appSessionId={tab.appSessionId}>{middle}</LinesUnder>; // the card's pane draws them

@@ -160,7 +160,7 @@ G2, G1's X8, G4 and G7 first: G2 because a wrong effect costs most, the others b
 
 ## Verification
 
-This document gets one architectural review. G4 and G7 get specs of their own. Reviews of code: `high` for G1's X8, G2, G4, G6, G7, G8 and each part of G10 that adds a right or a command; `medium` for the rest. All on hosted machines with test profiles, no model call where a recorded engine will do. The owner's two Macs only after asking.
+This document gets one architectural review. G4 and G7 get specs of their own. Reviews of code: `high` for G1's X8, G2, G4, G6, G7, G8 and each part of G10 that adds a right or a command; `medium` for the rest. All on hosted machines with test profiles, no model call where a recorded engine will do. The owner's two Macs only after asking. Since 30 December, with hosted Macs queueing for hours: a scene of a feature that is green in the real app on the Linux pool lands; a hosted Mac is a condition only for what is the Mac's own (signing, launchd, install and removal, the menu bar, quit and launch, Gatekeeper, file watching). Before anything is installed, every e2e group runs once on Macs on the integrated master.
 
 ## Risks & Mitigations
 
@@ -178,19 +178,19 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| G1 | direct | `1778c5c78b` | [X8 #1402](https://github.com/SSFSKIM/MAWS/pull/1402); #1422 | in-flight | X8 landed (`05234eb630`). Its screens next, then the full rule for sessions sminos has dropped (`theirsAlone`), which also closes the earlier title that `session.get` and `session.terminalRecord` still give |
+| G1 | direct | `1778c5c78b` | [X8 #1402](https://github.com/SSFSKIM/MAWS/pull/1402), #1422, #1428 | landed | X8 (`05234eb630`), its screens (`ac09e66332`), and what is of a dropped session by whose it was (`1487cc7789`). A request shows in 14 to 61 ms, a silent machine is named in 1.8 to 2 s. After this Mac slept, "since" can give the time it woke |
 | G2 | direct | `1778c5c78b` | `rw10-g2` | in-flight | |
-| G3 | direct | `05234eb630` | #1412; `rw10-g3` | in-flight | The list of folders is cut by its reader (`9f0152c652`); the rows next |
-| G4 | spec | `1778c5c78b` | [X9 #1416](https://github.com/SSFSKIM/MAWS/pull/1416); `rw10-g4-ended` | in-flight | Places landed (`dff53cce8b`): a jump near the beginning of 30 MB in 0.14–0.16 s, 1.9–2.7 s before. G13 next, then Find and ended conversations |
-| G5 | direct | `dff53cce8b` | #1421; doperpowers #1106 | in-flight | Sessions that are listed first; ended ones with G4's door to them |
-| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411, #1419 | in-flight | Landed: a paste too large is refused in words (`d437b19fa2`); first files go to the folder the chat started in (`896bf022b4`) |
-| G7 | spec | `1778c5c78b` | doperpowers #1102, #1103; `rw10-g7` | in-flight | sminos's parts landed (1.160.0, 1.161.0), proved on a hosted Mac too; MAWS's next |
+| G3 | direct | `05234eb630` | #1412, #1427 | landed | The rows (`58ba0f99b4`): a session elsewhere shows on every list what a local one does, answered from the card. Once in a whole run a finished session read "Open, nothing running" for 150 s after its MAWS restarted; not seen in 14 plays since, and the scene now says which side was wrong |
+| G4 | spec | `1778c5c78b` | [X9 #1416](https://github.com/SSFSKIM/MAWS/pull/1416), #1430 | landed | Places (`dff53cce8b`): a jump near the beginning of 30 MB in 0.14–0.16 s, 1.9–2.7 s before. Find past what is loaded and conversations that ended (`f8e873f192`): 0.6–0.8 s the first time in 30 MB, 4.1 s before |
+| G5 | direct | `dff53cce8b` | #1421, #1429, doperpowers #1106 | landed | The listed sessions (`24dadee4f1`) and those that ended (`40458d4d5e`, sminos 1.164.0). Among 5,000 ended ones the first partial answer is there in 231 ms, all in about 1.9 s, then 0.36 s. Archived sessions stay out |
+| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411, #1419 | in-flight | Landed: a paste too large is refused in words (`d437b19fa2`); first files go to the folder the chat started in (`896bf022b4`); X10, with results and saves of any size (`a317a173f1`); images and PDFs into a terminal session there (`6fecf0729b`). #1419, a job, a result or a picture read from the conversation it came from, is in its last checks |
+| G7 | spec | `1778c5c78b` | #1423; doperpowers #1102, #1103, #1108 | landed | sminos (1.160.0, 1.161.0, 1.165.0) and MAWS (`da99581c2d`), proved between two hosts on Linux and on a hosted Mac. On the person's own machine `session.fates` doesn't ask whose session it is |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
 | G9 | direct | `05234eb630` | [#1410](https://github.com/SSFSKIM/MAWS/pull/1410); doperpowers #1105 | landed | `537879748`, sminos 1.162.0. Files and pictures into a terminal session are G6's |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
 | G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
 | G12 | direct | — | — | not-dispatched | G1–G10, G13 |
-| G13 | direct | `05234eb630` | with G4 | in-flight | Its design comes before its code and gets one architectural read |
+| G13 | direct | `05234eb630` | `rw10-g13-main` | in-flight | Its design had its one read. On hosted Macs, before the last fixes: newest work 136–146 ms after the press direct and 247–301 ms over the relay, the same at 3, 30 and 300 MB (before: 73 s at 300 MB). Lands after #1419 and G2 |
 
 ## Outcomes & Retrospective
 

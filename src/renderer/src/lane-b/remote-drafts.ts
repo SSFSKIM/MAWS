@@ -319,8 +319,11 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
       const now = recordOfDraft(appSessionId, draft.updatedAt);
       if (!current() || now?.id !== record.id || now.text !== null || over(now)) return null;
     }
-    if (start === undefined || !useSetup.getState().intents.get(start.tab as AppSessionId)?.draft)
-      void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
+    if (start === undefined || !useSetup.getState().intents.get(start.tab as AppSessionId)?.draft) {
+      // A recovered media claim may still be awaiting its answer. Give main both versions until it knows.
+      const remaining = boxWords(withoutFiles(doc));
+      void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...(record.less ? remaining : boxWords(doc)), ...(record.stands === 'out' && !record.less && { remaining }) });
+    }
   }
   return null;
 }

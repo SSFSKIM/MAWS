@@ -63,6 +63,7 @@ import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded 
 // P2-C start (2026-10-09)
 import { PromptHistoryEventSchema } from '../../graph/events';
 import { SessionCapabilitiesSchema } from './session-capabilities'; // P5 O5 M5
+import { MessageFatesSchema } from '../../sessions/fates'; // RW10 G7
 // P2-C end
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
@@ -120,7 +121,9 @@ export type LaunchResult = z.infer<typeof LaunchResultSchema>;
 // row of a live launch (its `seq`, its `events`). Such a page carries no events, and its cursor moves past what it left
 // out (`earlier` for a window, `lastSeq` for a live page), so the next page goes on beyond it.
 export const EVENTS_MIN_BYTES = 4096; // the least `maxBytes`: an answer's envelope and cursor always fit
-export const EventsOmittedSchema = z.strictObject({ events: z.number().int().positive(), bytes: z.number().int().positive(), seq: z.number().int().nullable() });
+export const OmittedItemSchema = z.strictObject({ conversation: SessionIdSchema, event: EventIdSchema, kind: z.enum(['user.message', 'assistant.block.complete', 'tool.use', 'tool.result', 'subagent.started']), at: z.string() });
+export type OmittedItem = z.infer<typeof OmittedItemSchema>;
+export const EventsOmittedSchema = z.strictObject({ events: z.number().int().positive(), bytes: z.number().int().positive(), seq: z.number().int().nullable(), items: z.array(OmittedItemSchema).max(32).optional() });
 // 2026-11-24, tail-first (minor 63): `provisional`, a newest window the engine host read from the transcript's end while
 // its read from the start runs, answered only to a read that asked for one; that read's `fs.followState` `following`
 // says the window it then answers is there.
@@ -191,7 +194,7 @@ const c3Commands = {
   // reaches what it left out, so a reader behind a bounded channel pages every window within it.
   // 2026-11-24, tail-first (minor 63): `provisional`, a newest window read from the transcript's end will do while the
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
-  'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
+  'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional(), results: z.literal(true).optional() }), EventsSnapshotSchema),
   // RW5: a live launch's opening; null where there is none to give (no live stream here, or a light form that is not
   // whole, or past `OPENING_MAX_BYTES`), and `session.events` answers as ever. `after`, where the asker stands in the
   // launch it names: it is answered with what came since, or, that launch over, with the one here. `session.content`, the whole events of that launch after `after` up to
@@ -436,6 +439,7 @@ export type SessionChangeCause = (typeof SESSION_CHANGE_CAUSES)[number];
 const appSession = z.strictObject({ appSessionId: AppSessionIdSchema });
 /** The most hits `session.search` answers (title matches first). */
 export const SESSION_SEARCH_LIMIT = 50;
+export const SEARCH_ENDED_CAPABILITY = 'rl2.search-ended';
 export const SEARCH_PLACES_CAPABILITY = 'rl2.search-places';
 /**
  * P5 O7 M6: the most sessions `session.search`'s `sessions` may name. The endpoint names the sessions a remote member
@@ -450,14 +454,14 @@ const c4Commands = {
       query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(),
       within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional(),
       // G5: ask for a place with each text hit. For a pre-upgrade index, repeat the search with that hit's opaque key to locate it.
-      places: z.literal(true).optional(), locate: z.string().max(64).optional(),
+      ended: z.literal(true).optional(), places: z.literal(true).optional(), locate: z.string().max(64).optional(),
     }),
     output: z.strictObject({
       hits: z.array(z.strictObject({
         appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional(),
-        place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
+        ended: z.literal(true).optional(), lastAt: z.string().max(64).optional(), title: z.string().max(512).optional(), place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
       })),
-      indexing: z.boolean(), incomplete: z.boolean(),
+      indexing: z.boolean(), incomplete: z.boolean(), ended: z.enum(['filling', 'partial', 'complete']).optional(),
     }),
     owner: 'machine',
   },
@@ -587,6 +591,9 @@ export const SessionDigestSchema = z.strictObject({
   // list; of one a terminal holds, driven through its bridge, the engine's record of the process, which says no number.
   // Absent for none, and from a service before wire minor 95.
   background: z.strictObject({ waiting: z.number().int() }).optional(),
+  // RW10 G3: the engine sessions its last line, activity and context are of, each once: a record moves on to the next one
+  // before what is said here does, and who may view only that one is not to be told of the last. Absent for none known.
+  from: z.array(SessionIdSchema).optional(),
   availability: z.enum(AVAILABILITY), // P2-A (2026-10-09; X16): main's read model derives it at every commit
 });
 export type SessionDigest = z.infer<typeof SessionDigestSchema>;
@@ -1004,6 +1011,14 @@ const o3dCommands = {
   'session.engineStatuses': { input: z.void(), output: z.strictObject({ statuses: z.array(EngineSessionStatusSchema) }), owner: 'machine' },
   // RW6 (X4): where an app session's conversation stands as its transcript shows it (src/services/sessions/point.ts)
   'session.point': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ name: z.string().nullable(), mark: z.string().nullable() }), owner: 'machine' },
+  // RW10 G3 (docs/protocol/session-summaries.md): the records, as the reader reads them, and the digests of the sessions
+  // named by the engine session a record names now or by the app's own id; one the index has no record of is left out. It
+  // is made from what the services hold, and wakes no engine host (src/mawsd/discovery-wake.ts).
+  'session.summaries': {
+    input: z.strictObject({ engines: z.array(z.string()).max(10_000).optional(), sessions: z.array(AppSessionIdSchema).max(10_000).optional() }),
+    output: z.strictObject({ sessions: z.array(z.strictObject({ record: SessionRecordSchema, digest: SessionDigestSchema.nullable() })) }),
+    owner: 'machine',
+  },
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union
@@ -1021,6 +1036,18 @@ const o5Commands = {
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o5Events = {
   'session.capabilitiesChanged': z.strictObject({ appSessionId: AppSessionIdSchema, capabilities: SessionCapabilitiesSchema }), // one session's, at each flip
+} as const satisfies Record<`session.${string}`, z.ZodType>;
+
+// RW10 G7 (X11; docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md, "In MAWS"): what became of the messages
+// the session sent to sessions on other machines, as its own machine knows it, for the session's owner alone. Read for
+// the engine session the machine keeps under this id. Its changes are told while someone follows it: a page until it
+// lets go or ends (`on`; again changes nothing), another machine's app by its `checkout` feed.
+const fatesCommands = {
+  'session.fates': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: MessageFatesSchema, owner: 'machine' },
+  'session.fates.follow': { input: z.strictObject({ appSessionId: AppSessionIdSchema, on: z.boolean() }), output: z.void(), owner: 'machine' },
+} as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+const fatesEvents = {
+  'session.fatesChanged': z.strictObject({ appSessionId: AppSessionIdSchema }),
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 
 // P5 O7 M4 start (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O; O10's "lane B spawn"): a lane
@@ -1158,6 +1185,7 @@ export const commands = {
   ...o10Commands, // P5 O10 M8
   ...o3dCommands, // P5 O3-D
   ...o5Commands, // P5 O5 M5
+  ...fatesCommands, // RW10 G7
   ...o7Commands, // P5 O7 M4
   ...o7m8Commands, // P5 O7 M8
   ...u4aCommands, // UX wave U4a
@@ -1175,5 +1203,6 @@ export const events = {
   ...c10Events, // C10
   ...o3dEvents, // P5 O3-D
   ...o5Events, // P5 O5 M5
+  ...fatesEvents, // RW10 G7
   ...r2Events, // R2
 } as const satisfies Record<`session.${string}`, z.ZodType>;

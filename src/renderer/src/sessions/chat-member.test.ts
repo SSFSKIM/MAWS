@@ -273,6 +273,26 @@ it('withholds an unlabelled layout on a failed first setup read until the first 
   expect(heldFiles(useLayout.getState())).toHaveLength(1);
 });
 
+it('removes a departed machine’s files from a withheld space in the same write as its mark, but leaves the chat’s words', async () => {
+  await leaveChat();
+  useLayout.getState().setPanelTabs(TAB, { tabs: [{ id: 'studio-files', toolId: 'files', pinned: false }], activeTabId: 'studio-files' });
+  useLayout.setState({ panelParams: { 'studio-files': { file: '/private/plan/extra.txt', line: null, machine: OTHER_MACHINE } } });
+  expect(heldFiles(useLayout.getState())).toHaveLength(2);
+  enter('b');
+  const mark = { version: 7, hash: 'h', certified: {} };
+  const lost = useLayout.getState().tellDepartures(new Map([[OTHER_MACHINE, { is: 'removed', name: 'studio' }]]), mark, () => false);
+  expect(lost).toEqual([]); // no notice to the other reader
+  const disk = storedLayout(useLayout.getState());
+  expect(disk.get('machines.departed')).toEqual(mark);
+  close();
+  windowOpened(disk);
+  enter('a');
+  useSetup.getState().applyIntents([kept]);
+  await hydrate();
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(0);
+});
+
 it('cannot reveal another member’s parked layout when that chat is discarded in a different window', async () => {
   await leaveChat();
   enter('b');

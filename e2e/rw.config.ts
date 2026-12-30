@@ -2,6 +2,6 @@
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
-  testDir: '.', testMatch: ['rw.peer.ts','rw.peer-local.ts','rw.rpc.ts','rw.proof.ts','rw.pair.ts','rw.results.ts'], workers: 1, retries: 0, timeout: 240_000, reporter: 'line',
+  testDir: '.', testMatch: ['rw.peer.ts','rw.peer-local.ts','rw.rpc.ts','rw.proof.ts','rw.pair.ts','rw.fate.ts','rw.results.ts','rw.media.ts','rw.read.ts'], workers: 1, retries: 0, timeout: 240_000, reporter: 'line',
   use: { trace:'off', video:'off', screenshot:'off' },
 });

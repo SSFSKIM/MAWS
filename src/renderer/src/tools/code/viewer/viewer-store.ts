@@ -245,6 +245,7 @@ export interface ViewState {
 export interface ViewerStore {
   entries: Map<string, ViewerEntry>;
   withheldEdits: boolean; // the quit guard needs to know, but not the paths
+  holdsEdit(chat: AppSessionId, file: string): boolean; // keep that tab on a machine removal, even while the space is hidden
   wrap: boolean; // the Wrap toggle, one for every code view
   // P3-L (M6b fix wave 2): `artifact` reads the file by the artifact alone, the session (null for none) kept for what
   // the view offers beside the read
@@ -1383,6 +1384,7 @@ export function createViewerStore(client: MawsBridge) {
     return {
       entries: new Map(),
       withheldEdits: false,
+      holdsEdit: (chat, file) => [...parked].some(([id, saved]) => saved.chats.includes(chat) && keyOfDocument(id) === file),
       wrap: false,
 
       mount(key, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {

@@ -22,14 +22,22 @@ import {
 import { drain, readLimited } from './drain';
 import { CLIENT_HEADER, hubConfig, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PEER_REF_HEADER, PROJECT_HEADER, REF_HEADER, type Env } from './env';
 import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } from './identity/access';
+import type { AttemptCaller } from './objects/attempts';
+import type { DepartedCaller } from './objects/departures';
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
 import { RELAY_SOCKET_URL, relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
 import { isStoreFile, isStoreMember, isStoreRoute, setFileHeaders, storeRoute } from './store-routes';
 import {
+  ATTEMPT_END_PATH,
+  ATTEMPT_PATH,
+  ATTEMPTS_PATH,
   CERT_RETIREMENTS_PATH,
   ENROLLMENT_KEY_PATH,
+  HUB_FEATURES,
   LISTINGS_PATH,
+  MACHINE_ATTEMPT_PATH,
+  MACHINE_DEPARTURE_PATH,
   MACHINE_CERT_PATH,
   MACHINE_CERT_RETIREMENTS_PATH,
   MACHINE_ENDPOINT_PATH,
@@ -45,6 +53,7 @@ import {
   PUSH_KEY_PATH,
   PUSH_SUBSCRIPTIONS_PATH,
   REDEEM_PATH,
+  type AttemptEnd,
   type MachineSelf,
   type PushSubscriptions,
 } from './protocol/identity';
@@ -201,6 +210,15 @@ async function route(request: Request, env: Env): Promise<Response> {
     // The hosted store's routes, while its switch is on: one Registry call, which resolves the caller itself.
     if (isStoreRoute(env, url.pathname)) return await storeRoute(request, url, env, registry, identity);
     principal = await registry.resolve(identity);
+    if (!principal && identity.kind !== 'human') {
+      // An attempt's credential (RW11 H3) is no machine's: it is asked for by name, and has its few routes alone.
+      const caller = await orOlder<AttemptCaller | null>(async () => await registry.attemptOf(identity), 'attemptOf', async () => null);
+      if (caller) return await attempt(request, url, registry, caller);
+      // Nor is one a state dropped: it reads the chain up to there, and says that it has it.
+      const left = await orOlder<DepartedCaller | null>(async () => await registry.departedOf(identity), 'departedOf', async () => null);
+      if (left && request.method === 'GET' && url.pathname === MACHINE_ORG_STATE_PATH) return answer(await registry.departedOrgState(left, url.searchParams.get('since')));
+      if (left && request.method === 'DELETE' && url.pathname === MACHINE_DEPARTURE_PATH) return answer(await registry.departed(left));
+    }
     if (!principal) return json(403, { error: identity.kind === 'human' ? 'not-a-member' : 'not-enrolled' });
   } catch (error) {
     if (error instanceof AccessError) return json(error.reason === 'missing' ? 401 : 403, { error: error.reason });
@@ -245,7 +263,7 @@ async function member(request: Request, url: URL, env: Env, registry: DurableObj
   const { pathname } = url;
   const { method } = request;
   const you = principal.member;
-  if (pathname === '/api/me' && method === 'GET') return json(200, { org: principal.org, member: you });
+  if (pathname === '/api/me' && method === 'GET') return json(200, { org: principal.org, member: you, features: HUB_FEATURES });
   if (pathname === '/api/enrollments' && method === 'POST') return answer(await registry.createEnrollment(you, await body(request)), 201);
   if (pathname === '/api/machines' && method === 'GET') return json(200, { machines: await registry.machines() });
   if (pathname === '/api/projects' && method === 'GET') return json(200, { projects: await registry.projects() });
@@ -273,6 +291,11 @@ async function member(request: Request, url: URL, env: Env, registry: DurableObj
   if (pathname === ORG_STATE_PATH && method === 'GET') return answer(await registry.orgState(url.searchParams.get('since')));
   if (pathname === ORG_STATE_PATH && method === 'POST') return answer(await registry.submitState(you, await body(request, STATE_LIMIT)), 201);
   if (pathname === ORG_TRANSITIONS_PATH && method === 'POST') return answer(await registry.submitTransition(you, await body(request)), 201);
+  if (pathname === ATTEMPTS_PATH && method === 'GET') return answer(await registry.enrollmentsUnderWay(you));
+  const attempted = ATTEMPT_PATH.exec(pathname);
+  if (attempted && method === 'GET') return answer(await registry.enrollmentAttempt(you, attempted[1]));
+  const ending = ATTEMPT_END_PATH.exec(pathname);
+  if (ending && method === 'POST') return answer(await registry.endEnrollment(you, ending[1]));
   const enrollmentKey = ENROLLMENT_KEY_PATH.exec(pathname);
   if (enrollmentKey && method === 'GET') return answer(await registry.enrollmentKey(you, enrollmentKey[1]));
   if (pathname === CERT_RETIREMENTS_PATH && method === 'POST') return kept(await registry.memberRetiresCert(you, await body(request)));
@@ -330,6 +353,19 @@ async function member(request: Request, url: URL, env: Env, registry: DurableObj
   return json(404, { error: 'not-found' });
 }
 
+/** A machine whose attempt no state lists yet (RW11 H3): it posts its key, reads the org state, asks how it stands and
+ * gives up. Everything else waits for the listing. */
+async function attempt(request: Request, url: URL, registry: DurableObjectStub<Registry>, caller: AttemptCaller): Promise<Response> {
+  const { pathname } = url;
+  const { method } = request;
+  if (pathname === MACHINE_KEY_PATH && method === 'POST') return kept(await registry.keepAttemptKey(caller, await body(request)));
+  if (pathname === MACHINE_ORG_STATE_PATH && method === 'GET') return answer(await registry.attemptOrgState(caller, url.searchParams.get('since')));
+  const own = MACHINE_ATTEMPT_PATH.exec(pathname);
+  if (own && method === 'GET') return answer(await registry.attemptStanding(caller, own[1]));
+  if (own && method === 'DELETE') return answer(await registry.leaveAttempt(caller, own[1], url.searchParams.has('heard')));
+  return json(403, { error: 'not-listed', message: 'the org state does not list this enrollment’s key yet' });
+}
+
 async function machine(request: Request, url: URL, env: Env, registry: DurableObjectStub<Registry>, principal: Extract<Principal, { kind: 'machine' }>): Promise<Response> {
   // The machine's own enrollment: its record as resolved (resolving confirmed a pending one), or its own revocation,
   // bound to the enrollment resolved, not to the name.
@@ -338,6 +374,10 @@ async function machine(request: Request, url: URL, env: Env, registry: DurableOb
     if (request.method === 'GET') return json(200, { org: org.id, machine: self.name, state: self.state, confirmed: self.confirmed } satisfies MachineSelf);
     if (request.method === 'DELETE') return answer(await registry.leave(self));
   }
+  const asked = MACHINE_ATTEMPT_PATH.exec(url.pathname);
+  if (asked && request.method === 'GET') return answer(await registry.attemptStanding({ machine: principal.machine }, asked[1]));
+  // Its own attempt, listed meanwhile: there is nothing left to give up.
+  if (asked && request.method === 'DELETE') return asked[1] === principal.machine.enrollment ? json(200, { state: 'listed' } satisfies AttemptEnd) : json(404, { error: 'unknown-enrollment' });
   // The org state, as members read it: RL1's `state {version}` notice sends an endpoint here.
   if (url.pathname === MACHINE_ORG_STATE_PATH && request.method === 'GET') return answer(await registry.orgState(url.searchParams.get('since')));
   // Hub v2's enrollment (O11 M4): the machine's own key, or a delegated machine's certificate, and a certificate's

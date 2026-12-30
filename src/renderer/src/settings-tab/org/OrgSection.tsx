@@ -22,6 +22,7 @@ import { ipc } from '../../ipc/client';
 import { QuietSpinner } from '../../ui/spinner';
 import { ORG } from '../copy';
 import { Setting, TEXT_ACTION } from '../parts';
+import { LocalEnrollment } from './LocalEnrollment';
 import { MachinesGroup } from './MachinesGroup';
 import { OrgDetails, OrgGroup } from './OrgGroup';
 import { PeopleGroup } from './PeopleGroup';
@@ -39,6 +40,15 @@ function placed(status: OrgStatus): ReadonlySet<Attempt> {
 }
 
 export function OrgSection() {
+  return (
+    <>
+      <Membership />
+      <LocalEnrollment />
+    </>
+  );
+}
+
+function Membership() {
   const [status, setStatus] = useState<OrgStatus | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [view, setView] = useState<OrgView | null>(null);

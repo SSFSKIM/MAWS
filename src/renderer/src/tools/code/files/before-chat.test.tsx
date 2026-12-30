@@ -35,6 +35,7 @@ import { useMachines } from '../../../stores/machines';
 import { FILES_COPY } from '../copy';
 import { openFile } from '../open-file';
 import { sideFilesViewer } from '../editor/register';
+import { layoutDepartures } from '../../../shell/removed-machine';
 import { connectSideFiles, fileKey, heldFiles } from './tabs';
 import { existingViewState, readOnlyWords, useViewer, viewState } from '../viewer/viewer-store';
 import { PlaceLine } from '../../../sessions/PlaceLine';
@@ -467,6 +468,13 @@ describe('unsaved edits in a New chat while the hub and session list disagree', 
     act(() => useLayout.getState().goTo(A));
     await waitFor(() => expect(editor()?.state.doc.toString()).toBe('mine\nstudio\n'));
     expect(paths()).toEqual(['/r/there.txt']);
+  });
+
+  it('does not drop a parked unsaved file when a machine is removed during a reader change', () => {
+    act(() => layoutDepartures.tell(new Map([[OTHER_MACHINE, { is: 'removed', name: 'studio' }]]), { version: 7, hash: 'h', certified: {} }));
+    reader('a');
+    expect(heldFiles(useLayout.getState()).map((file) => file.key)).toEqual([key]);
+    expect(useViewer.getState().entries.get(key)?.dirty).toBe(true);
   });
 
   it('drops the parked edit if the chat is discarded elsewhere', () => {

@@ -18,6 +18,8 @@ it('the sources under src/engine-host/fs import no write-capable module but the 
 // The two scans above answer [] as well when the scanner reads nothing. These hold it to seeing a write.
 it("fails on open(…, 'w' | 'a') and on an open whose flags it cannot read", () => {
   const apis = (source: string) => findWriteApis(source).map((v) => v.api);
+  expect(apis(`import { open } from 'node:fs/promises';\nawait open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);`)).toEqual([]);
+  expect(apis(`import { open } from 'node:fs/promises';\nawait open(path, constants.O_NOFOLLOW | constants.O_TRUNC);`)).toEqual(['open(…, constants.O_NOFOLLOW | constants.O_TRUNC)']);
   expect(apis(`import { open } from 'node:fs/promises';\nawait open(join(dir, name), 'w');`)).toEqual(["open(…, 'w')"]);
   expect(apis(`import { openSync } from 'node:fs';\nopenSync(path, flags);`)).toEqual(['open(…, flags)']);
   expect(apis(`import * as fs from 'node:fs/promises';\nawait fs.open(path, 'r+');`)).toEqual(["open(…, 'r+')"]);

@@ -12,6 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
+import { takesMedia } from './media';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
@@ -266,6 +267,8 @@ export const OFFERS: Offers = {
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
     // Admitted like search; the endpoint judges view on the conversation before reading anything and again at send.
+    'history.result': { ...eachSession, executor: 'endpoint' },
+    'history.find': { ...eachSession, executor: 'endpoint' },
     'history.window': { ...eachSession, executor: 'endpoint' },
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
@@ -416,6 +419,8 @@ export const OFFERS: Offers = {
     'sminos.btw': laneA('act', 'converse'),
     'sminos.tell': laneA('act', 'converse'),
     'sminos.media': laneA('act', 'converse'),
+    'endpoint.mediaPart': { kind: 'act', executor: 'endpoint', target: 'session', grade: 'converse', accepts: takesMedia(false) },
+    'sminos.mediaCommit': { ...laneA('act', 'converse'), accepts: takesMedia(true) },
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
     'sminos.dismiss': laneA('act', 'approve'),
@@ -497,6 +502,10 @@ export const OFFERS: Offers = {
     'library.spaces': { kind: 'call', executor: 'machine', target: 'machine', grade: 'list' },
     // O5's tools on a session (`view`); their changes ride the session's `checkout` feed (plane-feeds.ts).
     'session.capabilities': laneBMachine('call'),
+    // RW10 G7: what became of the messages the session sent, its owner's alone (`manage`, which no share gives). A read, so
+    // it comes as a call and a machine that takes nothing from others answers it: admitted at `view`, and answered only to
+    // who owns the session, as the `checkout` feed tells its changes to them alone (calls.ts, plane-feeds.ts).
+    'session.fates': { ...laneBMachine('call'), grade: 'view' },
     // P5 O7 M5b: the read open's rows, both on the `artifact` rule: an artifact page's request (`view`, the artifact from
     // the open's URL), and its document channel, `view` by effect, an `edit` open taking `manage` (by-effect.ts).
     'artifacts.fetch': { kind: 'stream', stream: 'http', executor: 'endpoint', target: 'artifact', grade: 'view', accepts: isHttpOpen },
@@ -611,8 +620,8 @@ export const OFFERS: Offers = {
   // P5 O7 M5a: the machine's `artifacts` feed (artifacts-feed.ts). P5 O17 M9a: a session's `browser.inventory`. P5 O8 M7b:
   // a project's `channel` (channel-feed.ts). The question sheet's C6.1: the machine's `sheet` (sheet-feed.ts), served only
   // on a channel where both sides listed `rl2.sheet`.
-  // RW9 F1: a folder's, for a member owner (folder-feed.ts)
-  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder', 'machine'],
+  // RW9 F1: a folder's, for a member owner (folder-feed.ts). RW10 G3: the machine's `summaries` (summary-feed.ts)
+  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder', 'machine', 'summaries'],
 };
 
 /**

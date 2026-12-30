@@ -16,6 +16,8 @@ export const grades = {
   'session.stop': 'manage',
   'session.pendingRequest': 'view',
   'session.pendingItems': 'view', // P5 O10 M8: the broker's items, as `session.pendingRequest` reads one
+  'session.fates': 'manage', // RW10 G7: the owner's alone, which no share gives: who may read a conversation is told nothing of what its recipients do
+  'session.fates.follow': 'manage',
   'session.capabilities': 'view', // P5 O5 M5: what the session's agent can do on its machine (OX9)
   'session.catalog': 'view',
   // the composer
@@ -161,6 +163,7 @@ export const grades = {
   'session.visible': 'internal', // P5 O3-D: the mirror's snapshot
   'session.engineStatuses': 'internal', // P5 O3-D M5b fix round 6: the mirror's snapshot of a scenario's statuses
   'session.point': 'internal', // RW6: the endpoint's read, which it states to a session's readers itself
+  'session.summaries': 'internal', // RW10 G3: the endpoint's read for its `summaries` feed, which cuts it to each reader
   'session.prestart': 'internal', // ticket 851, M2: the spine's, through its engine-host link
   'session.prestart.withdraw': 'internal',
   'session.prestart.release': 'internal',

@@ -24,7 +24,8 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
-import { PLACES_CAPABILITY } from '../graph/history-place';
+import { RESULTS_CAPABILITY } from './schema/history';
+import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-place';
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
@@ -114,14 +115,13 @@ export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
 /** RW10 G9: read and conditionally write a member's terminal draft; relay a dismissal where sminos offers it too. */
 export const TERMINAL_TOOLS_CAPABILITY = 'rl2.terminal-tools';
-export const TERMINAL_UPLOAD_GAP = 'Attachments to a session on another machine wait for uploads across machines';
 /**
  * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
  * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
  * reaches an engine process MAWS runs, or changes the session itself, is never one, and stays refused.
  */
 export const TERMINAL_RECORD_COMMANDS = [
-  'session.get', 'session.observedFacts', 'session.capabilities',
+  'session.get', 'session.observedFacts', 'session.capabilities', 'session.fates',
   'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart', 'files.writeOutsidePart',
   'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
   'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
@@ -163,6 +163,8 @@ export const folderNeeds = (name: string): string => {
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
 export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
+/** And once it tells a session's owner what became of the messages the session sent (RW10 G7; ../sessions/fates.ts). */
+export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 
@@ -193,6 +195,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
+  'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
   // reads and the one act, so no ACT_WORDS row
@@ -203,6 +206,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'history.result': RESULTS_CAPABILITY,
+  'history.find': PLACES_FIND_CAPABILITY,
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
   'files.writePart': SAVE_PARTS_CAPABILITY,

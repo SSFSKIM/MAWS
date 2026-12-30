@@ -6,6 +6,7 @@ import { toolUseOf, type AgentId, type AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { ipc } from '../ipc/client';
 import { useTranscriptStore } from '../stores/transcript';
+import { fateLookupOf } from '../transcript/model/fates';
 import type { SubagentRef, TurnId } from '../transcript/model/rows';
 import { replaySource, type ReplaySource } from '../transcript/source/replay';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -49,6 +50,7 @@ export class HarnessSession {
           this.batches += 1;
         }),
     };
+    if (fixture.fates !== undefined) useTranscriptStore.getState().setFates(this.key, fateLookupOf(fixture.fates));
     this.attached = useTranscriptStore.getState().attach(this.key, this.source);
     if (fixture.streamFrom !== null && !paged) this.player.seek(fixture.streamFrom);
   }

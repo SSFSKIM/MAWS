@@ -13,12 +13,13 @@ import { endpointStatus, NO_LINKS, type EndpointStatus } from './status';
 
 /**
  * The state files that hold, or are the start of, an enrollment (state/store.ts's names): the machine key, the grant
- * ledger, the enrollment and the org state; a delegation, a pending provisioning and a retirement (O14). Any of them, a
+ * ledger, the enrollment and the org state; a delegation, a pending provisioning and a retirement (O14); an attempt to
+ * enroll (RW11 H3), which waits to be listed with nothing else beside it. Any of them, a
  * symlink or a file, is the module's to judge at its start (to serve, to finish a provisioning, to move aside a key
  * without its ledger, or to refuse). What an unenrolled endpoint keeps besides (its policy, its own actions' ledger, a
  * `stale-<time>/`) asks nothing of a running module.
  */
-export const ENROLLMENT_FILES = ['machine-key.json', 'grants.json', 'enrollment.json', 'org.json', 'delegation.json', 'provisioning.json', 'retirement.json'] as const;
+export const ENROLLMENT_FILES = ['machine-key.json', 'grants.json', 'enrollment.json', 'org.json', 'delegation.json', 'provisioning.json', 'retirement.json', 'attempt.json'] as const;
 
 /** Whether `stateDir` holds any of ENROLLMENT_FILES: a few `lstat`s, nothing read. */
 export function enrollmentOnDisk(stateDir: string): boolean {
@@ -34,6 +35,7 @@ export const UNENROLLED_STATUS: EndpointStatus = endpointStatus(null, null, NO_L
  * endpoint hears), nothing refused.
  */
 const UNLOADED: Record<string, (ref: MachineRef, json: boolean) => string> = {
+  'local-enrollment': () => JSON.stringify({ state: 'empty' }),
   status: (_ref, json) => statusAnswer(UNENROLLED_STATUS, json),
   keys: (ref, json) => keysAnswer({ ref, enrollment: null, pending: null, delegation: null, key: null, refusing: null }, json),
   policy: (_ref, json) => policyAnswer({ ...DEFAULT_POLICY, source: 'default' }, json),

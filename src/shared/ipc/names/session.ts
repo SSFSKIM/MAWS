@@ -38,6 +38,7 @@ export const commands = [
   'session.pendingItems', // P5 O10 M8: the broker's items as a read (a `view` read, as `session.pendingRequest` is)
   'session.open', // RW5: a launch's every event, the older ones light, told in its stream's order (`session.opened`)
   'session.capabilities', // P5 O5 M5: the session's agent capabilities on its machine
+  'session.fates', 'session.fates.follow', // RW10 G7: what became of the messages the session sent to other machines, its owner's alone
   'session.spawn', // P5 O7 M4: a lane B session started here at another machine's request
   'session.operations', // P5 O7 M8: the outcomes the engine host keeps by opId
   'session.steer.sendNow', // UX wave U4a: a message that waits at the next step, sent now through the engine's own request
@@ -50,7 +51,7 @@ export const commands = [
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
 // RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
-export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
   'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',
@@ -59,5 +60,6 @@ export const events = [
   'session.visibleChanged', // P5 O3-D
   'session.opened', // RW5
   'session.capabilitiesChanged', // P5 O5 M5
+  'session.fatesChanged', // RW10 G7
   'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
 ] as const;

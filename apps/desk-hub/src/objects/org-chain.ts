@@ -63,8 +63,17 @@ const notMember = () => refused(403, 'not-a-member', 'the org state no longer li
 /** What an accepted state changed beyond the chain: its version, and the members it dropped. */
 export type Accepted = { version: number; removed: MemberId[] };
 
+/**
+ * What else of the Registry an accepted state decides, in its own transaction (RW11 H3): `admits` before it is stored, a
+ * refusal storing nothing; `stored` once the projections are the new head's.
+ */
+export type ChainGate = { admits(before: OrgState | undefined, next: OrgState): Refused | null; stored(before: OrgState | undefined, next: OrgState): void };
+
 export class OrgChain {
-  constructor(private readonly storage: DurableObjectStorage) {
+  constructor(
+    private readonly storage: DurableObjectStorage,
+    private readonly gate?: ChainGate,
+  ) {
     storage.sql.exec(SCHEMA);
   }
 
@@ -100,20 +109,28 @@ export class OrgChain {
     return this.sql.exec<{ body: string }>('SELECT body FROM org_transitions ORDER BY from_version, accepted, body').toArray().map((r) => JSON.parse(r.body) as Signed<RootTransition>);
   }
 
-  /** The head, the transitions and the certificates; with `since`, the chain after that version too, paged. */
-  view(since?: number): OrgStateView {
-    const base: OrgStateView = { head: this.head(), transitions: this.transitions(), certificates: NO_CERTIFICATES };
+  /**
+   * The head, the transitions and the certificates; with `since`, the chain after that version too, paged. With `upTo`, all of
+   * it as it was at that version, which it ends at: what a machine a state dropped may read (departures.ts).
+   */
+  view(since?: number, upTo = Number.MAX_SAFE_INTEGER): OrgStateView {
+    const top = this.sql.exec<{ body: string }>('SELECT body FROM org_states WHERE version <= ? ORDER BY version DESC LIMIT 1', upTo).toArray()[0];
+    const base: OrgStateView = {
+      head: top === undefined ? null : (JSON.parse(top.body) as SignedOrgState),
+      transitions: this.transitions().filter((t) => t.body.fromVersion < upTo),
+      certificates: NO_CERTIFICATES,
+    };
     if (since === undefined) return base;
     const chain: SignedOrgState[] = [];
     let bytes = 0;
     let last = since;
-    for (const row of this.sql.exec<{ version: number; body: string }>('SELECT version, body FROM org_states WHERE version > ? ORDER BY version', since)) {
+    for (const row of this.sql.exec<{ version: number; body: string }>('SELECT version, body FROM org_states WHERE version > ? AND version <= ? ORDER BY version', since, upTo)) {
       if (chain.length > 0 && bytes + row.body.length > CHAIN_PAGE_BYTES) break;
       chain.push(JSON.parse(row.body) as SignedOrgState);
       bytes += row.body.length;
       last = row.version;
     }
-    const more = this.sql.exec('SELECT 1 FROM org_states WHERE version > ? LIMIT 1', last).toArray().length > 0;
+    const more = this.sql.exec('SELECT 1 FROM org_states WHERE version > ? AND version <= ? LIMIT 1', last, upTo).toArray().length > 0;
     return { ...base, chain, more };
   }
 
@@ -191,6 +208,8 @@ export class OrgChain {
       if (before?.legacyRetired !== undefined && s.state.legacyRetired === undefined && this.keyPurged()) {
         return refused(409, 'key-purged', "the org key's wrapped copies are purged: a successor keeps legacyRetired");
       }
+      const kept = this.gate?.admits(before, s.state) ?? null;
+      if (kept !== null) return kept;
       const now = iso(Date.now());
       this.sql.exec('INSERT INTO org_states (version, body, accepted) VALUES (?, ?, ?)', s.state.version, canonicalize(s), now);
       const removed = this.projectMembers(s.state, now);
@@ -198,6 +217,7 @@ export class OrgChain {
       if (before) this.dropEndedSubscriptions(before, s.state);
       this.sql.exec('DELETE FROM state_machines');
       for (const m of s.state.machines) this.sql.exec('INSERT INTO state_machines (ref, name, pub, owners) VALUES (?, ?, ?, ?)', m.ref, m.name, m.pub, JSON.stringify(m.owners));
+      this.gate?.stored(before, s.state);
       return { ok: true as const, value: { version: s.state.version, removed } };
     });
   }

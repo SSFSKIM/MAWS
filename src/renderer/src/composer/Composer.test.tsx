@@ -77,6 +77,8 @@ import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
 import { resetStops } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { applyRemoteTerminal, resetTerminalRecords } from '../lane-a/terminal-records';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // the UX wave, U9 (S-01): a terminal session's Stop; UX wave U4a
+import { resetUploadFollows } from '../lane-a/uploads';
+import { resetLaneAWatches } from '../lane-a/watches';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // the UX wave, U9; UX wave U4a
 import { DockedCardFrame } from './docked/DockedCardFrame';
 import { dockCard, resetDockedCards } from './docked/registry';
@@ -1879,6 +1881,159 @@ describe('typing in a released session (board 951)', () => {
     mount([{ index: 0, id: A }]);
     await type('a new chat');
     expect(invoked('session.acquire')).toEqual([]);
+  });
+});
+
+describe('attachments to a remote terminal', () => {
+  const R = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+  const report = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities }]);
+  beforeEach(() => {
+    resetRemoteLaneBStore();
+    report(['rl2.terminal-media']);
+    useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', link: { state: 'up', refusal: null, carrier: 'relay', member: 'm', clientClass: 'native-mac', rights: [], reason: null } }));
+    window.maws!.pathForFile = () => '/Users/me/notes.txt';
+  });
+  afterEach(() => {
+    resetUploadFollows();
+    resetLaneAWatches();
+    resetLaneAStore();
+    forgetSubmissions();
+  });
+  const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
+
+  it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
+    mount([{ index: 0, id: R }]);
+    await type('look');
+    drop(new File(['hi'], 'notes.txt', { type: 'text/plain' }));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(invoked('layout.pickFiles')).toHaveLength(1));
+    expect(editorOf().editor.getText().trim()).toBe('look');
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/images.*PDFs/));
+  });
+
+  it('explains why an older host cannot take a photo and refuses a drop there too', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    await userEvent.setup().click(plusOf());
+    const photos = await screen.findByRole('menuitem', { name: 'Photos…' });
+    expect(photos.getAttribute('aria-disabled')).toBe('true');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+  });
+
+  it('a closed upload control accepts queued text, but never discards a queued drawing', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    const text = { files: [], text: 'read this' };
+    const drawing = { files: [new File(['drawing'], 'drawing.png', { type: 'image/png' })], text: 'Drawing A' };
+    act(() => {
+      queueComposerAttachment(R, text);
+      queueComposerAttachment(R, drawing);
+    });
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    await act(async () => {});
+    expect(useComposerStore.getState().attachmentQueue.get(R)).toEqual([drawing]);
+    expect(editorOf().editor.getText().trim()).toBe('read this');
+  });
+
+  it('blocks a partial send until both a dropped batch and an open picker finish reading', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    const first = new File(['%PDF-'], 'first.pdf', { type: 'application/pdf' });
+    const second = new File(['%PDF-'], 'second.pdf', { type: 'application/pdf' });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(second, 'arrayBuffer').mockImplementation(async () => { await gate; return first.arrayBuffer(); });
+    fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [first, second] } });
+    const strip = () => within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent;
+    await waitFor(() => expect(strip()).toContain('first.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/finish loading/i));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    finish();
+    await waitFor(() => expect(strip()).toContain('second.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(strip()).toContain('picked.pdf'));
+    expect(editorOf().editor.getText().trim()).toBe('read');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toMatchObject([{ files: [{ name: 'first.pdf' }, { name: 'second.pdf' }, { name: 'picked.pdf' }] }]));
+    await act(() => fake.reply('laneA.media', { state: 'refused', code: 'busy', message: 'busy' }));
+  });
+
+  async function attachAndSend() {
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('one.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toEqual([{ appSessionId: 'eng-r', shown: 'launch-1', files: [{ name: 'one.pdf', mediaType: 'application/pdf', data: 'JVBERi0=' }] }]));
+    expect(fake.machines('laneA.media')).toEqual([OTHER_MACHINE]);
+    expect([...invoked('session.acquire'), ...invoked('files.upload'), ...invoked('laneA.send')]).toEqual([]);
+  }
+
+  it('takes the picker’s selection when the prior send settles while the picker is open', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    await attachAndSend();
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /Images and PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(1));
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('picked.pdf'));
+  });
+
+  it('sends no words after an unconfirmed remote upload and keeps both on its line', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'unknown', why: 'gone' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/check the transcript/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'unknown', doc: { doc: { attrs: { attachments: [{ name: 'one.pdf' }] } } } }]);
+    expect(invoked('laneA.send')).toEqual([]);
+  });
+
+  it('a confirmed upload after a long cut leaves the caption for a new press', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1', interrupted: true } }));
+    expect(invoked('laneA.send')).toEqual([]);
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/connection was interrupted/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, text: 'read', doc: { doc: { attrs: { attachments: [] } } } }]);
+    expect(invoked('intent.send')).toMatchObject([{ name: 'laneA.media', remaining: { text: 'read', doc: { doc: { attrs: { attachments: [] } } } } }]);
+  });
+
+  it('once the upload went, Send again retries only the refused words', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'read', shown: 'launch-1' }]));
+    await act(() => fake.reply('laneA.send', { state: 'refused', key: null, code: 'busy', reason: 'busy' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/images or PDFs went/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, doc: { doc: { attrs: { attachments: [] } } } }]);
+    await act(async () => lineButton('Send again').click());
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(2));
+    expect(invoked('laneA.send')[1]).toMatchObject({ text: 'read', shown: 'launch-1' });
+    expect(invoked('laneA.media')).toHaveLength(1);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: { writer: 'maws/m', seq: 1 }, uuid: 'row-1' }));
   });
 });
 

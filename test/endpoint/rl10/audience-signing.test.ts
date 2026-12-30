@@ -9,7 +9,7 @@
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateSigningKey, hubWriter, signEvent, streamWriter, verifyEvent, type Certificates, type SignedOrgState } from 'org-protocol';
+import { generateSigningKey, hubWriter, keyId, signEvent, streamWriter, verifyEvent, type Certificates, type SignedOrgState } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InboundIndex } from '../../../src/endpoint/rl10/inbound-index';
 import { LegacyKey } from '../../../src/endpoint/rl10/legacy';
@@ -71,9 +71,10 @@ async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; ask
   const toHub: Frame[] = [];
   const toSminos: Frame[] = [];
   const flags = { hubStreams: options.hubStreams ?? true, streamsDown: options.streamsDown ?? true, hubMoves: true };
+  let inForce = { key: host, keyId: 'k' };
   const relay = new LogRelay({
     org: () => ({ head: head.state, certificates: NO_CERTS, ref: REF, name: 'host' }),
-    key: () => ({ key: host, keyId: 'k' }),
+    key: () => inForce,
     members,
     ledger,
     index: new InboundIndex(() => state.subdirectory('inbound'), Date.now),
@@ -107,6 +108,28 @@ async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; ask
   const sent = (writer: string, seq: number) => toHub.flatMap((f) => (f.t === 'events' ? (f.events as Array<Record<string, unknown>>) : [])).filter((e) => e.writer === writer && e.seq === seq);
   const refused = (writer: string, seq: number) => toSminos.filter((f) => f.t === 'refused' && (f.refusal as { writer?: string; seq?: number }).writer === writer && (f.refusal as { seq?: number }).seq === seq).map((f) => f.refusal as { reason: string; message?: string });
   const upload = (events: Array<Record<string, unknown>>) => relay.events({ t: 'events', project: P, events });
+  /** The machine's key replaced, the old one counting until `notAfter` (RW11 H3). */
+  const replaceKey = async (notAfter: string) => {
+    const next = await generateSigningKey();
+    head = await successor(head, [a1], async (s) => {
+      s.machines.find((m) => m.ref === REF)!.pub = next.pub;
+      s.retired.push({ keyId: await keyId(host.pub), pub: host.pub, notAfter, holder: { machine: REF } });
+    });
+    inForce = { key: next, keyId: await keyId(next.pub) };
+    return inForce.keyId;
+  };
+  /** The other machine's key replaced, the old one's time over before anything it signed here; and an event of its signed again. */
+  const nextMini = await generateSigningKey();
+  const replaceMini = async () =>
+    void (head = await successor(head, [a1], async (s) => {
+      s.machines.find((m) => m.ref === MINI)!.pub = nextMini.pub;
+      s.retired.push({ keyId: await keyId(mini.pub), pub: mini.pub, notAfter: new Date(Date.UTC(2026, 10, 5, 11)).toISOString(), holder: { machine: MINI } });
+    }));
+  const miniAgain = async (event: Record<string, unknown>) => {
+    const body = { ...event };
+    delete body.sig;
+    return (await signEvent({ org: ORG, project: P }, body as never, nextMini.privateKey, nextMini.pub)) as unknown as Record<string, unknown>;
+  };
   const verifies = async (e: Record<string, unknown>) => (await verifyEvent({ org: ORG, project: P }, head.state, e as never, NO_CERTS, new Date())).ok;
   /** A snapshot signed by `mini`, plain or in its audience's stream. */
   const miniEvent = async (fields: Record<string, unknown>, writer: string, seq: number) => {
@@ -120,7 +143,7 @@ async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; ask
     const signed = await signEvent({ org: ORG, project: P }, draft, b1.channel.privateKey, b1.channel.pub);
     return { ...signed, writer: streamWriter(hubWriter(B), audience), seq, ts: created } as Record<string, unknown>;
   };
-  return { A, B, C, head, relay, members, cache, ledger, toHub, toSminos, flags, record, sent, refused, upload, verifies, miniEvent, deviceWords };
+  return { A, B, C, head, relay, members, cache, ledger, toHub, toSminos, flags, record, sent, refused, upload, verifies, replaceKey, replaceMini, miniAgain, reread: () => new SignatureLedger(() => state.subdirectory('signatures')), miniEvent, deviceWords };
 }
 
 const say = (writer: string, seq: number, to: string[], text = 'hi', extra: Record<string, unknown> = {}) => ({ ts: ts(), writer, seq, kind: 'say', from: 'x', to: to.map((session) => ({ session, alias: session.slice(0, 4) })), text, ...extra });
@@ -193,6 +216,49 @@ describe('signing an audience stream', () => {
     // sminos's own claim of an audience or policyRev is never what is signed.
     await t.upload([{ ...e, audience: [t.C], policyRev: 9 }]);
     expect(JSON.stringify(t.sent(writer, 1)[2])).toBe(first);
+  });
+
+  it('signs again only what the key before wrote after its own time, everything else about it kept (RW11 H3)', async () => {
+    const t = await scene();
+    const writer = streamWriter(`host/${S}`, sorted([t.A, t.B]));
+    const [inTime, late] = [say(writer, 1, []), say(writer, 2, [])];
+    // Both signed as they were written, away from the hub: the machine didn't know that its key was replaced.
+    await t.upload([inTime, late]);
+    const [first, second] = [t.sent(writer, 1)[0], t.sent(writer, 2)[0]];
+    const kid = await t.replaceKey(inTime.ts);
+    expect(await t.verifies(first)).toBe(true);
+    expect(await t.verifies(second)).toBe(false); // lost to every reader, as it stands
+    await t.upload([inTime, late]);
+    expect(JSON.stringify(t.sent(writer, 1)[1])).toBe(JSON.stringify(first));
+    const again = t.sent(writer, 2)[1];
+    expect(await t.verifies(again)).toBe(true);
+    expect((again.sig as { kid: string }).kid).toBe(kid);
+    expect({ ...again, sig: null }).toEqual({ ...second, sig: null });
+    // Once, and for good: the next resend, and a ledger read anew, give the same bytes.
+    await t.upload([late]);
+    expect(JSON.stringify(t.sent(writer, 2)[2])).toBe(JSON.stringify(again));
+    expect(t.reread().get(P, writer, 2)?.sig).toEqual(again.sig);
+    expect(t.reread().get(P, writer, 1)?.sig).toEqual(first.sig);
+  });
+
+  // The other end of it: a machine that took the event under the old key, while it held the head before the replacement, and
+  // meets it again under the new one. No replay and no second event: the same position, which sminos holds already.
+  it('meets an event signed again as the one it holds, in either order (RW11 H3)', async () => {
+    for (const newFirst of [false, true]) {
+      const t = await scene();
+      const text = { kind: 'say', from: 'mini', to: [{ session: L, alias: 'open' }], text: 'one' };
+      const old = await t.miniEvent(text, `mini/${Q}`, 1);
+      const again = await t.miniAgain(old);
+      expect(again.sig).not.toEqual(old.sig);
+      const down = () => t.toSminos.filter((f) => f.t === 'events').flatMap((f) => (f.events as Array<{ event: { writer: string; seq: number; text: string } }>).map((w) => `${w.event.writer}:${w.event.seq} ${w.event.text}`));
+      if (!newFirst) await t.relay.fromHub({ t: 'events', project: P, events: [old] });
+      await t.replaceMini();
+      await t.relay.fromHub({ t: 'events', project: P, events: [again] });
+      await t.relay.fromHub({ t: 'events', project: P, events: [old] }); // late, under a key whose time is over: refused, and nothing is lost by it
+      await t.relay.fromHub({ t: 'events', project: P, events: [again] });
+      expect(new Set(down())).toEqual(new Set([`mini/${Q}:1 one`]));
+      expect(t.toHub.filter((f) => f.t === 'rejected' && JSON.stringify(f).includes('seen-nonce'))).toEqual([]);
+    }
   });
 
   it('gives a snapshot its record’s policyRev, and a notice none but its own', async () => {

@@ -21,6 +21,9 @@ import { A as HOST_A, panelOf, resetPanelStores } from '../../../test-support/pa
 import { type ipcSource, useTranscriptStore, type SubagentRef, type TranscriptSource } from '../../../transcript';
 import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951
 import { builder } from '../../../transcript/model/test-events';
+import { RESULTS_CAPABILITY } from '@shared/ipc/schema/history';
+import { setHistoryHost } from '../../../transcript/far/ask';
+import { TestHost } from '../../../transcript/far/test-host';
 import { setAgentWorkClient } from '../client';
 import { fakeAgentWorkClient, type FakeAgentWorkClient } from '../fake-work-client';
 import { agentTranscriptActions, registerAgentTools } from '../index';
@@ -437,6 +440,42 @@ function installBridge(parent: SessionEvent[]): void {
 describe('drill-in', () => {
   afterEach(() => {
     for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
+  });
+
+  it('opens an Earlier sidecar with no live status as history of the conversation that listed it', async () => {
+    const host = new TestHost();
+    onTestFinished(setHistoryHost(host));
+    useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'here', local: true, state: 'up', since: T, generation: 1, capabilities: [RESULTS_CAPABILITY] }]);
+    onTestFinished(() => useMachines.getState().applyRoster([]));
+    const sidecars = sidecarsOf('pass3/nested-agents-sidecars');
+    const child = sidecars[0]!.agentId;
+    await mount({ status: null, sidecars });
+    const conversation = useSessions.getState().records.get(A)!.engineSessionId!;
+    const b = builder();
+    b.turn('u1');
+    b.text('m', 0, 'In the earlier conversation');
+    b.end(['u1']);
+    host.keep(conversation, []).agents.set(child, b.events.map(e => ({ ...e, agentId: child, sessionId: conversation })));
+    act(() => useSessions.setState({ records: new Map([[A, record(A, { engineSessionId: 'another' as typeof conversation })]]) }));
+    ipcSourceSpy.mockClear();
+    fireEvent.click(within(section('disk')!).getByRole('button', { name: 'Earlier 2' }));
+    openRow(child);
+    expect(ipcSourceSpy).not.toHaveBeenCalled();
+    const held = await screen.findByText('In the earlier conversation');
+    expect(host.asked[0]?.ask).toEqual({ of: { conversation }, agent: child, from: { end: true } });
+
+    // A link has no capabilities while down. Don't replace the scroller or start a new reading at the end.
+    const peer = { ref: TEST_MACHINE, name: 'here', local: true, since: T, generation: 2 };
+    act(() => useMachines.getState().applyRoster([{ ...peer, state: 'down' }]));
+    expect(held.isConnected).toBe(true);
+    act(() => useMachines.getState().applyRoster([{ ...peer, state: 'up', capabilities: [RESULTS_CAPABILITY] }]));
+    expect(held.isConnected).toBe(true);
+    expect(host.asked).toHaveLength(1);
+    expect(ipcSourceSpy).not.toHaveBeenCalled();
+
+    await act(async () => useMachines.getState().applyRoster([{ ...peer, state: 'up', capabilities: [] }]));
+    expect(held.isConnected).toBe(false);
+    expect(ipcSourceSpy).toHaveBeenCalledWith(A, child);
   });
 
   // Landing 2 confirming review (board 951): the transcript store lets an evicted key's agent lookup go, so the drill-in

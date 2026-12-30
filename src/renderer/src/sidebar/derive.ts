@@ -6,16 +6,17 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import { dateFormats, formatAgo } from '@shared/app/date-format';
-import { issuedAt, lastActivity, type ListDigest, type SeenActivity } from '../sessions/activity';
+import { lastActivity, listedActivity, type ListDigest, type SeenActivity } from '../sessions/activity';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { displayTitle, listedTitle } from '../sessions/title'; // E3; P5 O7 M6: listedTitle
 import { projectLabels } from './project-labels';
 import type { MachineRef } from '@shared/machine/ref';
-import { isCheckout, machineOfRow, machineOrder, machineProject, orgIndex, primaryCheckout, registryOnly, rowOfListed, rowOfRecord, type OrgProject, type RowKey } from '../stores/org-projects'; // P5 O6 M5; P5 O7 M2: rowOfListedRecord
+import { isCheckout, machineOfRow, machineOrder, machineProject, orgIndex, primaryCheckout, registryOnly, rowOfListed, rowOfRecord, type OrgIndex, type OrgProject, type RowKey } from '../stores/org-projects'; // P5 O6 M5; P5 O7 M2: rowOfListedRecord
 import type { OrgProjects, RegistryProject } from '../stores/registry'; // the project registry
 import { machineOf } from '@shared/machine/address';
 import type { ListedSession } from '../stores/sessions'; // P5 O8 M2
+import type { Told, ToldSessions } from '../sessions/told'; // RW10 G3
 import { SIDE_COPY } from '../side/copy'; // E3
 import { isWorking } from '../sessions/listed-state'; // P5 O7 M10
 
@@ -37,14 +38,25 @@ export function sessionMatcher(query: string, projects: ReadonlyMap<ProjectId, P
     [recordBranch(record), workingBranch(record)].some((branch) => branchLabel(branch)?.toLowerCase().includes(q) ?? false); // P2-D; UX wave U8c-2 (fix wave 1): the branch the record shows (the Resume picker's) and the working folder's
 }
 
-// P5 O8 M2: a listed row's title (`sessions/title.ts`); the search matches a listed row by its title alone.
+// P5 O8 M2: a listed row's title (`sessions/title.ts`). The search matches a listed row by its title, and (RW10 G3) by its
+// project's name and the branch its machine told, as a record's. Its folder isn't told here, so nothing is found by that.
 export { listedTitle };
-export function listedMatcher(query: string): (listed: ListedSession) => boolean {
+export interface ListedFacts { projectName(listed: ListedSession): string | null; branch(listed: ListedSession): string | null }
+export function listedMatcher(query: string, facts?: ListedFacts): (listed: ListedSession) => boolean {
   const q = query.trim().toLowerCase();
-  return q === '' ? () => true : (listed) => listedTitle(listed).toLowerCase().includes(q);
+  if (q === '') return () => true;
+  return (listed) => [listedTitle(listed), facts?.projectName(listed), branchLabel(facts?.branch(listed) ?? null)].some((text) => text?.toLowerCase().includes(q) ?? false);
 }
-// A listed row's last activity (`sessions/activity.ts`, beside a record's).
-export { issuedAt };
+/** What a listed session is found by beside its title, from the stores as they are. */
+export function listedFacts(state: { told: ToldSessions }, index: OrgIndex): ListedFacts {
+  return {
+    projectName(listed) {
+      const key = rowOfListed(index, listed);
+      return key === null ? null : (index.orgs.get(key)?.name ?? null);
+    },
+    branch: ({ appId }) => state.told.get(appId)?.parts.branch ?? null,
+  };
+}
 
 // ---- the project list --------------------------------------------------------------------------------------------------
 
@@ -85,8 +97,8 @@ export interface ProjectEntry {
 // without sessions by when its checkout was added; ties by its checkout's order, then the name.
 //
 // P5 O8 M2 ("Drawing", membership): another machine's listed session the member owns joins the row `rowOfListed` files it
-// under, unless a record holds its address (the yield rule: the record's row is drawn); its issue counts as
-// activity. P5 O7 M2: a record at a listed address is filed where its listing is,
+// under, unless a record holds its address (the yield rule: the record's row is drawn); it counts as activity by what its
+// machine told of it (RW10 G3), else by its issue. P5 O7 M2: a record at a listed address is filed where its listing is,
 // so the row stands still: another machine's (a lane B session main read over its link) always, this Mac's while its
 // project is not known here (`rowOfRecord`).
 //
@@ -123,7 +135,7 @@ export function projectList({ records, digests, projects, local, machineName, al
       entry.others++;
       continue;
     }
-    entry.activity = Math.max(entry.activity, issuedAt(session));
+    entry.activity = Math.max(entry.activity, seen?.get(session.appId) ?? listedActivity(session, undefined));
     entry.listed.push(session);
   }
   const listedKeys = [...index.orgs.keys()].filter((key) => index.listed.has(key) || alsoListed?.has(key));
@@ -184,11 +196,11 @@ export function projectList({ records, digests, projects, local, machineName, al
 
 // The list while searching: the org projects whose name matches, and every row holding a session that matches (`holds`,
 // where a session can stand under another project than its own).
-export function filterProjectList<E extends ProjectEntry>(entries: E[], query: string, projects: ReadonlyMap<ProjectId, ProjectRecord>, holds?: (entry: E) => boolean): E[] {
+export function filterProjectList<E extends ProjectEntry>(entries: E[], query: string, projects: ReadonlyMap<ProjectId, ProjectRecord>, holds?: (entry: E) => boolean, facts?: ListedFacts): E[] {
   const q = query.trim().toLowerCase();
   if (q === '') return entries;
   const matches = sessionMatcher(query, projects);
-  const matchesListed = listedMatcher(query);
+  const matchesListed = listedMatcher(query, facts);
   return entries.filter((e) => (e.machine === null && e.name.toLowerCase().includes(q)) || (holds?.(e) ?? (e.sessions.some(matches) || e.listed.some(matchesListed))));
 }
 
@@ -228,10 +240,16 @@ export function lineageCaption(record: SessionRecord, nested: boolean, parentTit
 export const formatAge = (ms: number): string => dateFormats().age(ms);
 
 // A working session is "now"; otherwise the age of its last activity (P5 O7 M10: `seen` included, a remote record's;
-// `listed`, its listing, which says whether it works).
-export function sessionAge(record: SessionRecord, digest: SessionDigest | null | undefined, now: number, seen?: number, listed?: ListedSession): string {
-  if (isWorking(digest, listed)) return formatAge(0);
+// `listed`, its listing, which says whether it works). RW10 G3: `away`, its machine is out of reach, and nobody knows that it
+// works now: its last activity then.
+export function sessionAge(record: SessionRecord, digest: SessionDigest | null | undefined, now: number, seen?: number, listed?: ListedSession, away = false): string {
+  if (!away && isWorking(digest, listed)) return formatAge(0);
   return formatAge(now - lastActivity(record, digest, seen));
+}
+/** RW10 G3: the same of a session known from its listing, and from what its machine told of it. */
+export function listedAge(listed: ListedSession, digest: SessionDigest | undefined, told: Told | undefined, now: number, away: boolean): string {
+  const works = digest === undefined || digest.phase === 'foreign' ? listed.state === 'busy' : isWorking(digest);
+  return formatAge(!away && works ? 0 : Math.max(0, now - listedActivity(listed, told)));
 }
 
 // A waiting request shows how long its item has waited (the request preview, C7's card).
