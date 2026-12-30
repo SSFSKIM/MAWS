@@ -450,6 +450,7 @@ describe('after a quit', () => {
   });
 
   it('does not offer Send again with a short copy while the New chat is still recovering', async () => {
+    useLayout.getState().goTo(CHAT); // the session's box opens first; a window showing New chat has first claim to recovery
     putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
     fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
     hasRecord();
@@ -457,6 +458,7 @@ describe('after a quit', () => {
     const read = loadRemoteDraft(fake.client, CHAT, () => null);
     await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
     expect(await read).toBeNull();
+    expect(main.taken).toBe(false);
     expect(intentOf(left.message)?.text).toBeNull(); // no actionable copy, until the window that won the start restores it
     await pass(SHOWN_FIRST_MS + 10);
     expect(intentOf(left.message)?.doc).toMatchObject({ from: 'box', doc: { attrs: { attachments: [pdf] } } });
