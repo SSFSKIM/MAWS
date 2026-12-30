@@ -24,7 +24,7 @@ import { basename } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { decodeProvisioningCodeV2, isIsoMillis, keyId, stateHash, type ProvisioningCodeV2, type SignedOrgState } from 'org-protocol';
 import { keysAnswer, policyAnswer, statusAnswer } from './answers';
-import { EnrollError, enrollAttended, promoteIfListed } from './enroll';
+import { EnrollError, enrollAttended, localEnrollment, promoteIfListed } from './enroll';
 import { attestHistory, checkHistory, historyNames, type Attested, type Checked } from './history';
 import { defaultMachineName, provisionInto } from './provision';
 import type { Endpoint } from './endpoint';
@@ -46,6 +46,13 @@ export async function runCli(endpoint: Endpoint, command: string, args: readonly
   if (endpoint.parts === null) return { code: EXIT.notRunning, out: 'the endpoint has not started' };
   try {
     switch (command) {
+      case 'local-enrollment': {
+        const ctx = endpoint.enrollContext();
+        const flags = args[0] === 'prompt' ? parse(normalizeWait(args.slice(1)), { name: { type: 'string' }, replace: { type: 'boolean' }, wait: { type: 'string' } }).values : null;
+        if (args[0] === 'watch' && ctx.state.attempt === null && ctx.state.enrollment?.state === 'hub-confirmed') await endpoint.syncAfter();
+        const result = await localEnrollment(ctx, args[0] === 'watch' ? [] : args, secret, flags === null ? undefined : { name: flags.name, replace: flags.replace === true });
+        return { code: EXIT.done, out: JSON.stringify(result) };
+      }
       case 'enroll':
         return await enroll(endpoint, args, secret);
       case 'provision':

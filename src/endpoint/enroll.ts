@@ -7,6 +7,7 @@
 // is listed (attempt.ts, RW11 H3). Delegated: a VM
 // redeems a provisioning token and certifies its own key with its delegation's key (provision.ts, O14 M1), live once
 // `verifyMachineCert` accepts the certificate against the state. The code and `k` are never written anywhere.
+import type { LocalEnrollment, LocalRefusal } from '@shared/machine/local-enrollment';
 import {
   base64urlDecode,
   enrollmentMac,
@@ -54,9 +55,63 @@ export type EnrollmentState = { state: 'hub-confirmed' | 'org-listed'; name: str
 
 /** A refusal the command line reports as it stands (exit 1). */
 export class EnrollError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly reason: LocalRefusal = 'denied') {
     super(message);
     this.name = 'EnrollError';
+  }
+}
+
+function redemptionReason(error: string): LocalRefusal {
+  switch (error) {
+    case 'expired': return 'expired';
+    case 'confirmed':
+    case 'token-used': return 'used';
+    case 'unknown-token': return 'unknown';
+    case 'name-taken': return 'taken';
+    case 'name-retired': return 'retired';
+    case 'ref-taken': return 'copied';
+    case 'attempt-open': return 'open';
+    case 'not-active': return 'inactive';
+    case 'busy':
+    case 'mint-failed': return 'busy';
+    default: return 'denied';
+  }
+}
+
+/** The comparison on this machine, never its credentials or the enrollment code. Prefer the key waiting
+ * beside the one in force. An older hub's unlisted enrollment isn't an attempt we can safely end. */
+function standing(ctx: EnrollContext): LocalEnrollment {
+  const { state } = ctx;
+  if (state.refusing !== null) return { state: 'refused', reason: 'storage' };
+  const a = state.attempt;
+  if (a !== null) return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: true };
+  const e = state.enrolled ? state.enrollment : null;
+  if (e === null || state.machineKey === null) return { state: 'empty' };
+  const identity = { name: e.name, ref: e.ref, keyId: state.machineKey.keyId };
+  return e.state === 'org-listed' ? { state: 'approved', ...identity } : { state: 'waiting', ...identity, canEnd: false };
+}
+
+/** A window starts only on an empty machine. A stale window must not replace a key or give up another
+ * attempt, so compare under the same lock as the write. The terminal keeps enroll's explicit flags. */
+export async function localEnrollment(ctx: EnrollContext, args: readonly string[], secret: string | undefined, prompt?: { name?: string; replace: boolean }): Promise<LocalEnrollment> {
+  if (args.length === 0 && prompt === undefined) return standing(ctx);
+  try {
+    return await ctx.lifecycle(async (): Promise<LocalEnrollment> => {
+      if (args[0] === 'end') {
+        if (ctx.state.attempt === null || ctx.state.attempt.machineKey.keyId !== args[1]) return { state: 'refused', reason: 'changed' };
+        await ctx.attempt.giveUp();
+        if (ctx.state.attempt !== null) return { state: 'refused', reason: 'unconfirmed' };
+      } else {
+        if (prompt === undefined && args[0] !== 'start') return { state: 'refused', reason: 'invalid' };
+        if (!secret?.trim()) return { state: 'refused', reason: 'invalid' };
+        if (!prompt && ctx.state.attempt !== null) return { state: 'refused', reason: 'changed' };
+        if (!prompt && ctx.state.enrolled) return { state: 'refused', reason: 'already' };
+        await enrollWithHub(ctx, { code: secret, ...(prompt ?? { replace: false }) });
+      }
+      return standing(ctx);
+    });
+  } catch (error) {
+    return { state: 'refused', reason: error instanceof EnrollError ? error.reason : (error as NodeJS.ErrnoException).code === 'ENOSPC' ? 'writing' : 'unreachable' };
   }
 }
 
@@ -89,7 +144,7 @@ async function awaitAttempt(ctx: EnrollContext, attempt: EnrollmentState & { id:
   for (;;) {
     await ctx.attempt.look();
     if (state.enrolled && state.enrollment?.enrollment === id) return { result: current(state) };
-    if (state.attempt?.id !== id) throw new EnrollError(`the enrollment as ${waiting.name} ended before it was approved: nothing of it is left here, and its code is used up`);
+    if (state.attempt?.id !== id) throw new EnrollError(`the enrollment as ${waiting.name} ended before it was approved: nothing of it is left here, and its code is used up`, 'ended');
     const refused = ctx.attempt.refused;
     if (deps.now() >= deadline) return { result: waiting, ...(refused === undefined ? {} : { refused }) };
     await deps.sleep(Math.min(LISTING_POLL_MS, Math.max(0, deadline - deps.now())));
@@ -114,13 +169,13 @@ export async function settleAttempt(ctx: EnrollContext, hub: string): Promise<vo
   const before = ctx.state.attempt;
   if (before === null) return;
   const word = await ctx.attempt.giveUp();
-  if (word === 'taken') throw new EnrollError(`the enrollment begun before was approved meanwhile: this machine is ${before.name} in ${before.org} now, and the new code was not used`);
+  if (word === 'taken') throw new EnrollError(`the enrollment begun before was approved meanwhile: this machine is ${before.name} in ${before.org} now, and the new code was not used`, 'approved');
   if (ctx.state.attempt === null) return;
   // Half written: its file is the only whole copy of who this machine is now, and goes when the rest is on disk.
-  if (ctx.state.attempt.taken !== undefined) throw new EnrollError(`${before.name} is changing over to its new key in ${before.org}, and this machine couldn't write that down yet (is its disk full?): the new code was not used; try again`);
+  if (ctx.state.attempt.taken !== undefined) throw new EnrollError(`${before.name} is changing over to its new key in ${before.org}, and this machine couldn't write that down yet (is its disk full?): the new code was not used; try again`, 'writing');
   // Its hub is not the new code's and says nothing: whatever it does with the attempt, nothing here follows it any more.
   if (before.hub !== hub) return ctx.attempt.drop();
-  throw new EnrollError(`the hub could not be asked about the enrollment begun before, as ${before.name}: try again`);
+  throw new EnrollError(`the hub could not be asked about the enrollment begun before, as ${before.name}: try again`, 'earlier');
 }
 
 /**
@@ -133,21 +188,21 @@ async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: s
   const digest = createHash('sha256').update(input.code.trim()).digest('hex');
   if (state.attempt?.code === digest) return postAttempt(ctx); // the same code again: the attempt it began goes on
   const held = state.enrolled ? state.enrollment : null;
-  if (held !== null && !input.replace && inForce(ctx)) throw new EnrollError(`already enrolled as ${held.name} in ${held.org}: \`enroll --replace\` re-enrolls with a new key`);
+  if (held !== null && !input.replace && inForce(ctx)) throw new EnrollError(`already enrolled as ${held.name} in ${held.org}: \`enroll --replace\` re-enrolls with a new key`, 'already');
   let code: ReturnType<typeof decodeEnrollmentCodeV2>;
   try {
     code = decodeEnrollmentCodeV2(input.code.trim());
   } catch (error) {
-    throw new EnrollError(`not an enrollment code: ${(error as Error).message.replace(/^enrollment code: /, '')}`);
+    throw new EnrollError(`not an enrollment code: ${(error as Error).message.replace(/^enrollment code: /, '')}`, 'invalid');
   }
   const name = input.name ?? code.machine ?? (input.replace ? held?.name : undefined);
-  if (name === undefined) throw new EnrollError('the code names no machine: give its name with --name');
+  if (name === undefined) throw new EnrollError('the code names no machine: give its name with --name', 'unnamed');
 
   await settleAttempt(ctx, code.hub);
   const key = await generateSigningKey(true);
   const pins = { roots: code.roots, recoveryPub: code.recoveryPub };
   const redeemed = await redeem(deps, code.hub, code.token, name, ctx.ref);
-  if (redeemed.enrollment === undefined) throw new EnrollError('the hub answered no enrollment id: it is older than the v2 enrollment');
+  if (redeemed.enrollment === undefined) throw new EnrollError('the hub answered no enrollment id: it is older than the v2 enrollment', 'older');
   refuseOtherOrg(state, redeemed.org, pins);
   const credentials = { clientId: redeemed.client_id, clientSecret: redeemed.client_secret };
   const mac = await enrollmentMac(base64urlDecode(code.k), { name: redeemed.machine, machinePub: key.pub, ref: ctx.ref, tokenId: redeemed.enrollment });
@@ -176,7 +231,7 @@ async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: s
     return postAttempt(ctx);
   }
   const posted = await admittedRequest(deps, code.hub, MACHINE_KEY_PATH, credentials, { pub: key.pub, ref: ctx.ref, mac });
-  if (posted.status !== 200 && posted.status !== 201) throw new EnrollError(`the hub refused the machine's key: ${posted.status} ${await refusalOf(posted)}`);
+  if (posted.status !== 200 && posted.status !== 201) throw new EnrollError(`the hub refused the machine's key: ${posted.status} ${await refusalOf(posted)}`, 'key');
   await posted.body?.cancel();
 
   await writeEnrollment(ctx, key, input.replace && held !== null, {
@@ -200,7 +255,7 @@ async function postAttempt(ctx: EnrollContext): Promise<EnrollmentState & { id: 
   try {
     await ctx.attempt.post();
   } catch (error) {
-    throw error instanceof KeyRefused ? new EnrollError(error.message) : error;
+    throw error instanceof KeyRefused ? new EnrollError(error.message, 'key') : error;
   }
   ctx.log(`endpoint: the hub holds the key of an attempt to enroll as ${a.name} in ${a.org}: it waits to be approved${ctx.state.enrolled ? ', and the machine goes on under the key it has' : ''}`);
   return { id: a.id, state: 'hub-confirmed', name: a.name, org: a.org, ref: a.ref };
@@ -286,7 +341,7 @@ export async function redeem(deps: HubDeps, hub: string, token: string, name: st
     if (response.status === 200) return (await response.json()) as Redeemed;
     const error = await refusalOf(response);
     const transient = (response.status === 409 && error === 'busy') || (response.status === 502 && error === 'mint-failed');
-    if (!transient || deps.now() + delay - started > REDEEM_BUDGET_MS) throw new EnrollError(`the hub refused the enrollment: ${response.status} ${error}`);
+    if (!transient || deps.now() + delay - started > REDEEM_BUDGET_MS) throw new EnrollError(`the hub refused the enrollment: ${response.status} ${error}`, redemptionReason(error));
     await deps.sleep(delay);
     delay *= 2;
   }
@@ -303,7 +358,7 @@ export function refuseOtherOrg(state: EndpointState, org: string, pins: Pins): v
   const held = state.org;
   if (held === null || !samePins(held.pinned, pins)) return;
   const heldOrg = held.head?.state.org ?? held.org;
-  if (org !== heldOrg) throw new EnrollError(`the hub answered the org ${org}, but this machine holds the state of ${heldOrg} under the code's pins`);
+  if (org !== heldOrg) throw new EnrollError(`the hub answered the org ${org}, but this machine holds the state of ${heldOrg} under the code's pins`, 'mismatch');
 }
 
 const samePins = (a: Pins, b: Pins) => a.recoveryPub === b.recoveryPub && a.roots.length === b.roots.length && a.roots.every((r) => b.roots.includes(r));
@@ -356,12 +411,12 @@ function holdsOrg(state: EndpointState, org: string, pins: Pins): boolean {
 }
 
 export function refuseIfRefused(state: EndpointState): void {
-  if (state.refusing !== null) throw new EnrollError(`the endpoint's state directory is refused (${state.refusing}); its log names the path`);
+  if (state.refusing !== null) throw new EnrollError(`the endpoint's state directory is refused (${state.refusing}); its log names the path`, 'storage');
 }
 
 /** A wait for the listing outlived its enrollment: an unenroll ran meanwhile, and stands. */
 export function refuseIfUnenrolled(state: EndpointState): void {
-  if (!state.enrolled) throw new EnrollError('unenrolled: the endpoint was unenrolled while this waited for its listing');
+  if (!state.enrolled) throw new EnrollError('unenrolled: the endpoint was unenrolled while this waited for its listing', 'ended');
 }
 
 export function current(state: EndpointState): EnrollmentState {

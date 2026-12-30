@@ -132,6 +132,7 @@
   "org.grants.regrant",
   "org.grants.set",
   "org.grants.view",
+  "org.localEnrollment",
   "org.owners.add",
   "org.pair.approve",
   "org.pair.cancel",

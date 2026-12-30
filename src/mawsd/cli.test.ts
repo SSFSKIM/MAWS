@@ -249,14 +249,35 @@ describe('mawsd enroll, keys and endpoint, through an endpoint module', () => {
     }
   });
 
+  it.each(['approved', 'ended', 'other'])('at the prompt compare the posted key, then report %s without sending the code again', async (end) => {
+    const endpoint = new FakeEndpoint();
+    const machine = { name: 'studio', ref: 'studio-ref', keyId: 'candidate-id' };
+    endpoint.answer = { code: 0, out: JSON.stringify({ state: 'waiting', ...machine, canEnd: true }) };
+    await scene.start({ endpoint });
+    const ran = await cli(['enroll'], {
+      stdin: { isTTY: true, read: async () => 'wrong', prompt: async () => 'prompt-secret' },
+      sleep: async () => {
+        endpoint.answer = { code: 0, out: JSON.stringify(end === 'ended' ? { state: 'empty' } : { state: 'approved', ...machine, keyId: end === 'other' ? 'other' : machine.keyId }) };
+      },
+    });
+    expect(ran.out).toMatch(/compare.*mac/i);
+    for (const value of Object.values(machine)) expect(ran.out).toContain(value);
+    expect(ran.out).toMatch(/Ctrl-C.*keep/i);
+    expect(ran.code).toBe(end === 'approved' ? 0 : 1);
+    expect(ran.out + ran.err).toMatch(end === 'approved' ? /approved/i : /ended|changed/i);
+    expect(endpoint.calls.map((c) => c[2])).toEqual(['prompt-secret', undefined]);
+    expect(ran.out + ran.err + scene.logs.join('')).not.toContain('prompt-secret');
+  });
+
   it('enroll at a terminal reads its code from a hidden prompt', async () => {
     const endpoint = new FakeEndpoint();
     await scene.start({ endpoint });
+    endpoint.answer = { code: 0, out: JSON.stringify({ state: 'approved', name: 'studio', ref: 'ref', keyId: 'key' }) };
     const prompt = vi.fn(async () => 'CODE-SECRET-3');
     const { code } = await cli(['enroll', '--wait', '5'], { stdin: { isTTY: true, read: async () => 'wrong', prompt } });
     expect(code).toBe(0);
     expect(prompt).toHaveBeenCalledOnce();
-    expect(endpoint.calls).toEqual([['enroll', ['--wait', '5'], 'CODE-SECRET-3']]);
+    expect(endpoint.calls).toEqual([['local-enrollment', ['prompt', '--wait', '5'], 'CODE-SECRET-3']]);
   });
 
   it('enroll refuses an argument that is not one of its flags, never echoing it, and sends nothing', async () => {

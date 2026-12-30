@@ -40,6 +40,31 @@ import { ORG } from '../copy';
 import { INPUT, TEXT_ACTION } from '../parts';
 import { failed, inWords, memberName, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
 
+declare const __MAWS_SOURCE__: { sha: string; committedAt: string } | null;
+
+export function linuxInstall(build: typeof __MAWS_SOURCE__) {
+  const path = build === null ? 'master' : build.sha;
+  const pin = build === null ? '' : ` -s -- ${build.sha} ${build.committedAt.slice(0, 10)}`;
+  return `curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${path}/scripts/install-mawsd.sh | sh${pin}`;
+}
+
+function InstallLine() {
+  const [copied, setCopied] = useState(false);
+  const line = linuxInstall(typeof __MAWS_SOURCE__ === 'undefined' ? null : __MAWS_SOURCE__);
+  return (
+    <>
+      <p className="m-0 text-fg-muted">{ORG.enrollMac}</p>
+      <p className="m-0 text-fg-muted">{ORG.enrollLinux}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{line}</span>
+        <button type="button" className={TEXT_ACTION} aria-label={copied ? ORG.copiedLinux : ORG.copyLinux} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => setCopied(false))}>
+          {copied ? ORG.copied : ORG.copyLinux}
+        </button>
+      </div>
+    </>
+  );
+}
+
 type Refused = Extract<EnrollStartResult, { ok: false }>;
 type Code = { value: string; expires: string };
 // A start refusal whose detail main words as the line already does (U11a board 540, §B); any other's detail follows the line.
@@ -360,15 +385,17 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
               {code !== null ? (
                 <>
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
+                    <span className="max-h-28 min-w-0 flex-1 overflow-y-auto rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
                     <button type="button" className={TEXT_ACTION} onClick={() => copy(code.value)}>
                       {copied ? ORG.copied : ORG.copy}
                     </button>
                   </div>
                   <p className="m-0 text-fg-muted">{ORG.enrollCodeNote}</p>
-                  <p className="m-0 text-fg-muted">
-                    {ORG.enrollRun} <span className="font-mono text-fg">{replace === null ? ORG.enrollCommand : ORG.enrollReplaceCommand}</span> {replace === null ? ORG.enrollPaste : ORG.enrollReplacePaste}
-                  </p>
+                  {replace === null ? <InstallLine /> : (
+                    <p className="m-0 text-fg-muted">
+                      {ORG.enrollRun} <span className="font-mono text-fg">{ORG.enrollReplaceCommand}</span> {ORG.enrollReplacePaste}
+                    </p>
+                  )}
                 </>
               ) : (
                 seen.at === 'running' && seen.token === null && <p className="m-0 text-fg-muted">{ORG.enrollCodeGone}</p>

@@ -218,6 +218,37 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     if (running() !== null) cancel();
   });
 
+  it('the machine shows only the comparison, follows the same key after restart and can end only the one shown', async () => {
+    const h = await host();
+    const name = named();
+    const ask = async (args: string[] = [], code?: string) => {
+      const response = await h.endpoint.cli('local-enrollment', args, code);
+      expect(response.code).toBe(0);
+      return JSON.parse(response.out);
+    };
+    expect(await ask()).toEqual({ state: 'empty' });
+    expect(await ask(['start'], 'bad-secret')).toEqual({ state: 'refused', reason: 'invalid' });
+    const code = await start({ name });
+    const waiting = await ask(['start'], code);
+    const { ref, keyId } = await candidate();
+    expect(waiting).toEqual({ state: 'waiting', name, ref, keyId, canEnd: true });
+    await h.restart();
+    expect(await ask()).toEqual(waiting);
+    expect(await ask(['end', 'wrong-key'])).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask()).toEqual(waiting);
+    expect(await ask(['end', keyId])).toEqual({ state: 'empty' });
+    expect(logs.join('')).not.toContain(code);
+    expect(cancel()).toMatchObject({ ok: true });
+    const again = await ask(['start'], await start({ name }));
+    expect(again.keyId).not.toBe(keyId);
+    expect((await approve()).ok).toBe(true);
+    await inForce(h, name);
+    expect(await ask()).toEqual({ state: 'approved', name, ref, keyId: again.keyId });
+    expect(await ask(['end', again.keyId])).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'already' });
+  });
+
   // Acceptance 1
   describe.each<[string, (h: Host, code: string) => Promise<unknown>]>([
     ['before its code is used', async () => {}],

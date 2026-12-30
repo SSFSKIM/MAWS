@@ -6,7 +6,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock } from '@shared/app/date-format';
 import type { EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
-import { observed, started as startedRun, type EnrollRun } from './EnrollSheet';
+import { linuxInstall, observed, started as startedRun, type EnrollRun } from './EnrollSheet';
 import { MINI, ROOT, emit, found, group, openNewEnrollment, renderSection, resetHarness, sent, signing, foot, choose, menuItems } from './test-support';
 
 vi.hoisted(() => {
@@ -43,6 +43,13 @@ const makeCode = (sheet: HTMLElement, name: string) => {
 };
 
 describe('Settings › Org: the enrollment sheet (M4b)', () => {
+  it('pins the script and the pack to this app’s full commit, using the UTC day of the build', () => {
+    const sha = 'a'.repeat(40);
+    const line = linuxInstall({ sha, committedAt: '2026-12-30T00:01:02.000Z' });
+    expect(line).toContain('/' + sha + '/scripts/install-mawsd.sh');
+    expect(line).toContain('sh -s -- ' + sha + ' 2026-12-30');
+  });
+
   it('a name, the code once with Copy and what the machine runs, the wait, then the name, ref and key id to compare; Approve names that candidate', async () => {
     const copied = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied }, configurable: true });
@@ -58,8 +65,11 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     const code = await within(sheet).findByText(CODE);
     expect(code.className).toContain('font-mono');
     expect(screen.getAllByText(CODE)).toHaveLength(1);
-    expect(within(sheet).getByText('mawsd enroll').className).toContain('font-mono');
-    expect(within(sheet).getByText(/paste the code at its prompt, which hides it\. Never pass the code as an argument\. Add --replace while the machine is still enrolled\./)).toBeTruthy();
+    expect(within(sheet).getByText(/Settings.*Org.*Enroll this Mac/)).toBeTruthy();
+    const line = within(sheet).getByText(/^curl -fsSL .*\| sh/).textContent;
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy Linux command' }));
+    await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(line));
+    expect(line).not.toContain(CODE);
     expect(within(sheet).getByText('Shown once, here only.')).toBeTruthy();
     expect(within(sheet).getByText(`The code works until ${formatClock(Date.parse(EXPIRES))}.`)).toBeTruthy();
     expect(within(sheet).getByText('Waiting for gpu-box to post its key…')).toBeTruthy();

@@ -106,6 +106,7 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
   const unwritten: ProvisioningSecretWrite = { ok: false, reason: 'io', detail };
   const answers: { [N in FixtureCommand]: MainHandler<N> } = {
     'org.status': () => status,
+    'org.localEnrollment': () => ({ state: 'empty' }),
     'org.view': () => view,
     'org.register': () => attempt,
     'org.signIn': () => attempt,

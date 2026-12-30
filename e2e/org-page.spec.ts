@@ -20,6 +20,7 @@ import { memberNames } from '../src/shared/org/member-name';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { actionsNotWhole, type ActionEntry } from './support/actions-whole';
 import { launchMaws, REPO_ROOT } from './support/launch';
+import { startLocalOrg } from './support/local-org';
 import { settingsDialog } from './support/shell';
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now; a plain build's main lacks the seam.
@@ -254,6 +255,83 @@ function overflowing(root: Element): string[] {
 const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row' };
 
 test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnpm e2e:settings)");
+
+test.describe('Enroll this Mac', () => {
+  // A trace would retain a fill argument. Only the empty field and public comparison may be pictured.
+  test.use({ trace: 'off', video: 'off' });
+  test('a Mac with no membership compares its own key, ends one attempt and follows approval of the next', async ({}, info) => {
+    test.setTimeout(150_000);
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'maws-receive-')));
+    try {
+      const hub = await startLocalOrg(scratch);
+      try {
+        const maws = await launchMaws();
+        try {
+          const { app, page } = maws;
+          const picture = async (name: string) => {
+            for (const theme of ['light', 'dark'] as const) {
+              await page.evaluate((theme) => window.maws.invoke('settings.set', { theme }), theme);
+              await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+              await page.screenshot({ path: info.outputPath(`entry-${name}-${theme}.png`), animations: 'disabled' });
+            }
+          };
+          await menu(app, 'settings.open');
+          const panel = settingsDialog(page);
+          await panel.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
+          const open = panel.getByRole('button', { name: ORG.here.open, exact: true });
+          const sheet = page.getByRole('dialog', { name: ORG.here.title, exact: true });
+          const close = sheet.getByRole('button', { name: ORG.close, exact: true });
+          const enter = async (value: string) => {
+            await sheet.getByLabel(ORG.here.code).fill(value);
+            await sheet.getByRole('button', { name: ORG.here.next }).click();
+          };
+          await expect(open).toBeVisible();
+          await picture('org');
+          await open.click();
+          await expect(sheet).toBeVisible();
+          await picture('empty');
+          await enter('invalid');
+          await expect(sheet.getByRole('alert')).toBeVisible();
+          await picture('refused');
+          for (const outcome of ['ended', 'approved']) {
+            const attempt = await hub.attempt('studio');
+            await enter(attempt.code);
+            const identity = await attempt.compare();
+            for (const value of Object.values(identity)) await expect(sheet.getByText(value, { exact: true })).toBeVisible();
+            await close.click();
+            const show = panel.getByRole('button', { name: ORG.here.show, exact: true });
+            await expect(show).toBeVisible();
+            if (outcome === 'ended') await picture('resume');
+            await show.click();
+            await expect(sheet.getByText(identity.keyId)).toBeVisible();
+            if (outcome === 'ended') {
+              await picture('compare');
+              await sheet.getByRole('button', { name: ORG.here.end }).click();
+              await expect(sheet.getByText(ORG.here.ended)).toBeVisible({ timeout: 30_000 });
+              expect(await attempt.end()).toBe('ended');
+              await picture('ended');
+              await close.click();
+              await open.click();
+            } else {
+              await attempt.approve();
+              await expect(sheet.getByText(ORG.here.approved('studio'))).toBeVisible({ timeout: 30_000 });
+              await picture('approved');
+              await close.click();
+              await expect(open).toHaveCount(0);
+              await expect(show).toHaveCount(0);
+            }
+          }
+        } finally {
+          await maws.cleanup();
+        }
+      } finally {
+        await hub.stop();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
 
 test('org page: over a seeded org nothing in the section or its sheets scrolls sideways, and every action is drawn whole', async () => {
   test.setTimeout(120_000);
