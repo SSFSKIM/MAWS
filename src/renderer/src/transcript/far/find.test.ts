@@ -10,6 +10,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../../test-support/shell-stores';
 import '../view/rows/Row';
 import { builder } from '../model/test-events';
+import { messageOf } from '../model/said';
 import { onFindArrival, type FindArrival, type FindDirection } from '../view/find-beyond';
 import { setHistoryHost } from './ask';
 import { findOnward } from './find';
@@ -273,7 +274,7 @@ describe('what the engine or an agent said', () => {
   };
   const match = (events: SessionEvent[], message: string) => {
     host.keep(C, events, APP);
-    const at = events.findIndex((event) => 'messageUuid' in event && event.messageUuid === message);
+    const at = events.findIndex((event) => messageOf(event) === message);
     host.firstFinds.push({ is: 'searched', conversation: C, branch: 'b1', match: null, share: 1, next: 'end' as HistoryEdge, done: true }, {
       is: 'searched', conversation: C, branch: 'b1', share: 0.5, next: String(at) as HistoryEdge, done: false,
       match: { conversation: C, message: message as MessageUuid, words: 'sextant', start: 4, end: 11, edge: String(at) as HistoryEdge },
@@ -284,6 +285,7 @@ describe('what the engine or an agent said', () => {
     ['a notice that came between two turns', 'loose', (b) => notice(b, 1, 'the sextant is set'), 'n1', 'notice:run-1'],
     ['a subagent’s words, beside what carried them', 'open', agents, 'carrier', 'relayed:carrier#1'],
     ['a subagent’s words between two turns', 'loose', agents, 'carrier', 'relayed:carrier#1'],
+    ['a subagent’s words that name the row they came from', 'open', (b) => b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as AgentId, toAgentId: null, text: 'the sextant is set', task: 'Survey', toolName: 'SendUserMessage', ...({ sourceUuid: 'row' } as object) }, { id: 'relay' }), 'row', 'relayed:relay'],
     ['another session’s message', 'open', peers, 'peer', /^agentmsg:s-/],
   ] as [string, 'open' | 'loose', (b: ReturnType<typeof builder>) => void, string, string | RegExp][])('is found: %s', async (_, kind, what, message, row) => {
     match(said(kind, what), message);

@@ -84,8 +84,7 @@ function landInPresent({ tab, place, supposed, cell, turnId, view }: WayTo): boo
   const entry = store.entries[tab];
   if (entry?.phase !== 'live' || !store.attached(tab)) return false; // rows kept from an earlier mount are no sign of what is there now
   if (place.conversation !== undefined && supposed !== true) {
-    const turn = entry.state.index.messages.get(place.message);
-    const event = turn === undefined ? undefined : entry.state.turns.get(turn)?.events.find((each) => 'messageUuid' in each && each.messageUuid === place.message);
+    const event = eventsOf(entry.state, place.message)[0]?.event;
     if ((event?.sessionId ?? null) !== place.conversation && conversationIn(tab) !== place.conversation) return false;
   }
   if (place.block !== undefined && lacksBlock(entry.state, place.message, place.block)) return false;

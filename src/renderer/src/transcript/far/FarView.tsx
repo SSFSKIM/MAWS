@@ -15,6 +15,7 @@ import { QuietSpinner } from '../../ui/spinner';
 import { VOLATILE } from '../../lane-a/view/keep-place';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
+import { messageOf } from '../model/said';
 import { NO_ACTIONS, type TranscriptActions } from '../view/context';
 import { FindBeyondProvider } from '../view/find-beyond';
 import { useRegisteredActions } from '../view/registry';
@@ -26,7 +27,6 @@ import { FAR, noPlaceWords } from './copy';
 import { conversationIn, goToAgent, nameOfMachine } from './go';
 import { handOver, rowsInView, seamAt } from './seam';
 import { closeFarAgent, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
-import { messageOf } from './stretch';
 import type { BeingRead, FarWindow } from './window';
 
 const NEAR_PX = 800; // of the window's end: what comes after is asked for, so that a reader seldom meets it
