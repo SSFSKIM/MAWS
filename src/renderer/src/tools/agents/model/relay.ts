@@ -10,7 +10,7 @@ import { isLight } from '@shared/graph/light-event'; // RW5
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
 import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
-import { parseMessageAgent, sendingTool, STEP_OF } from '../../../transcript/model/sminos';
+import { parseMessageAgent, sendingTool, STEP_OF, type RecordedRef } from '../../../transcript/model/sminos';
 import { RELAY_CONTINUE, RELAY_OPENINGS } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
 export type RelayState =
@@ -140,13 +140,13 @@ export type PeerRelayState =
   // unsure (RW5): its words came cut, so whether they are the owner's can't be told
   | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { said: RelayOutcome; at: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
-  | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
+  | { kind: 'sent'; sentAt: string; reworded?: true; refs?: RecordedRef[] } // the SendMessage's result said it went (reworded: in the session's own words)
   // RW10 G7: MessageAgent's words prove less than that: the step it is known to have reached, with what they say of it
   | (Extract<RelayOutcome, { kind: 'recorded' }> & { sentAt: string; reworded?: true })
   | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it
 
-/** What a send's own result says became of it. `recorded`: neither given to the recipient nor known not to be. */
-export type RelayOutcome = { kind: 'sent' } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null } | { kind: 'failed'; message: string };
+/** What a send's own result says became of it. `recorded`: neither given to the recipient nor known not to be. `refs`: where it stands in the logs, by which a later step of it is found. */
+export type RelayOutcome = { kind: 'sent'; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; refs?: RecordedRef[] } | { kind: 'failed'; message: string };
 /** Where a relay rests once its send was answered. */
 export function settledRelay(outcome: RelayOutcome, sentAt: string, reworded: boolean): PeerRelayState {
   return outcome.kind === 'failed' ? { kind: 'failed', message: outcome.message } : { ...outcome, sentAt, ...(reworded && { reworded: true as const }) };
@@ -199,10 +199,12 @@ export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, {
     const outcome = sendMessageOutcome(result);
     return outcome.ok ? { kind: 'sent' } : { kind: 'failed', message: outcome.message };
   }
-  const sent = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError })?.to[0];
-  if (sent === undefined) return { kind: 'recorded', step: 'unknown', machine: null, why: null };
-  if (sent.delivery === 'sent') return { kind: 'sent' };
+  const read = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError });
+  const sent = read?.to[0];
+  if (read === null || sent === undefined) return { kind: 'recorded', step: 'unknown', machine: null, why: null };
+  const refs = read.refs.length > 0 && { refs: read.refs };
+  if (sent.delivery === 'sent') return { kind: 'sent', ...refs };
   if (sent.delivery === 'failed') return { kind: 'failed', message: sent.why ?? 'not delivered' };
-  return { kind: 'recorded', step: STEP_OF[sent.delivery], machine: sent.machine, why: sent.why };
+  return { kind: 'recorded', step: STEP_OF[sent.delivery], machine: sent.machine, why: sent.why, ...refs };
 }
 // E7 end

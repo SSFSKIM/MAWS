@@ -79,6 +79,8 @@ function sayingOf(party: MessageParty): { text: string; why: string | null } | n
   const { text, why } = fateWords({ step: STEP_OF[party.delivery] }, machine);
   return { text, why: party.why ?? why };
 }
+/** Why, alone: beside words of the row's own. */
+export const whyOf = (party: MessageParty): string | null => sayingOf(party)?.why ?? null;
 /** The words beside its name where the message lists everyone it went to; one that failed says why alone, beside its mark. */
 export function partyWords(party: MessageParty): string | null {
   const saying = sayingOf(party);

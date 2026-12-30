@@ -1575,11 +1575,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const sessionFates = createSessionFates({
     home: sheetHome,
     async engineOf(appSessionId) {
-      const read = await front.dispatch('session.get', { appSessionId });
+      const read = await front.dispatch('session.get', { appSessionId: appSessionId as AppSessionId });
       if (!read.ok) throw new HostCommandError(read.error);
       return (read.value as CommandOutput<'session.get'>)?.engineSessionId ?? null;
     },
-    emit: (appSessionId) => void front.bus.emit('session.fatesChanged', { appSessionId }),
+    emit: (appSessionId) => void front.bus.emit('session.fatesChanged', { appSessionId: appSessionId as AppSessionId }),
     log,
   });
   // The attached app's cua directory, as its machine.client said it (none while no app is attached): the sockets listen

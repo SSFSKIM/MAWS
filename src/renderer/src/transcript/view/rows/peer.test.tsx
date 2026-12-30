@@ -12,6 +12,8 @@ import { digest, record, status } from '../../../../../../test/support/builders'
 import { fakeClient } from '../../../../../../test/support/fake-client';
 import { at } from '../../../../../../test/support/machine';
 import { useSessions } from '../../../stores/sessions';
+import { useTranscriptStore } from '../../../stores/transcript';
+import { fateLookupOf } from '../../model/fates';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
@@ -29,10 +31,10 @@ const derived = (build: (b: ReturnType<typeof builder>) => void) => {
   build(b);
   return rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events)));
 };
-const inbound = (text = 'hello from B') =>
+const inbound = (text = 'hello from B', from = B) =>
   derived((b) => {
     b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-    b.emit('peer.message', { messageUuid: uuid('p1'), from: B, fromSession: null, fromName: 'repo-b', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
+    b.emit('peer.message', { messageUuid: uuid('p1'), from, fromSession: null, fromName: 'repo-b', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
   }).find((row): row is Message => row.kind === 'agent_message')!;
 
 // A peerReplies source the test moves by hand, keyed by address.
@@ -127,6 +129,38 @@ describe('a message from another session', () => {
     expect(box.disabled).toBe(true);
     expect(screen.getByText('Held by terminal · 42')).toBeTruthy();
     delete (window as { maws?: unknown }).maws;
+  });
+
+  // RW10 G7: the same later steps as the row of the session's own send says
+  it('says what is known of the reply since, forward and back; one that did not arrive after all is failed, its text put back once', () => {
+    live();
+    const { setFates, attach, drop } = useTranscriptStore.getState();
+    void attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) });
+    const known = (...messages: [n: number, step: string, why?: string][]) =>
+      act(() => setFates(A, fateLookupOf(messages.map(([n, step, why]) => ({ id: `m:${n}`, project: 'atlas', ref: `0c0f3f0e:${n}`, at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: '7a000001-0000-4000-8000-0000000000a7', alias: 'repo-b', machine: 'mini', step, ...(why !== undefined && { why }) }] })))));
+    const { source, put } = replies();
+    renderRow(inbound('hello', '@repo-b'), { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const line = () => screen.getByRole('status').textContent;
+    known([11, 'left']);
+    put('@repo-b', { text: 'on it', state: { kind: 'recorded', step: 'kept', machine: 'mini', why: null, refs: [{ ref: '0c0f3f0e:12', project: 'atlas' }] } });
+    expect(line()).toBe('Written here, on its way to mini');
+    known([12, 'there']);
+    expect(line()).toBe('Waiting on mini');
+    known([12, 'held', 'cwd']);
+    expect(line()).toBe('Held on mini: the session’s folder is gone');
+    known([12, 'entered']);
+    expect(line()).toBe('Sent');
+    known([12, 'left']);
+    expect(line()).toBe('On its way to mini');
+    known([12, 'undelivered', 'read-only']);
+    expect(line()).toBe('Reply failed: mini takes nothing from other machines');
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box.value).toBe('on it');
+    fireEvent.change(box, { target: { value: '' } });
+    known([12, 'undelivered', 'read-only'], [13, 'left']); // another message's step
+    expect(box.value).toBe('');
+    drop(A);
   });
 
   it('walks the ask on the line: asked (and closed meanwhile), replying, replied; a failure puts the text back and an edit clears it', () => {

@@ -115,7 +115,7 @@ describe('what became of a reply', () => {
 
   it.each([
     ['planner: sent', { kind: 'sent' }],
-    ['recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)', { kind: 'recorded', step: 'kept', machine: 'mini', why: null }],
+    ['recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)', { kind: 'recorded', step: 'kept', machine: 'mini', why: null, refs: [{ ref: '77d0e1b2:12', project: 'acme' }] }],
     ['planner: written here, on its way to mini; not known yet whether it arrives', { kind: 'recorded', step: 'kept', machine: 'mini', why: null }],
     ['planner: awaiting-admission', { kind: 'recorded', step: 'there', machine: null }],
     ['planner: recorded and held on mini: the session is stopped and is not woken: its directory is gone; it is pushed when a process of it runs again', { kind: 'recorded', step: 'held', machine: 'mini', why: 'the session’s folder is gone' }],

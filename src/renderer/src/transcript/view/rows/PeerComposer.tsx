@@ -9,23 +9,42 @@
 // ready process Send starts it first (`acquireSession(id, 'peer')`, the line reading Starting…) and then asks it by
 // the same steer; a refused start says why on the line and keeps the text; a terminal or job holding it, or an
 // archive, closes the box with the reason. Opening the box starts nothing.
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useKeyChord } from '../../../keymap/useKeyChord';
 import { RELAY_LONG_WAIT_MS } from '../../../relay-wait'; // after this long asked, the long-wait clause (the drill-in relay's too)
 import { acquireSession, refusalWords, STARTING_SESSION } from '../../../sessions/acquire';
 import { availabilityRefusal, useAvailability } from '../../../sessions/availability';
 import { displayTitle } from '../../../sessions/title';
+import { sameValue } from '../../../stores/same';
 import { useSessions } from '../../../stores/sessions';
+import { useTranscriptStore } from '../../../stores/transcript';
 import { peerMessageCopy } from '../../model/copy';
-import { sendingTool } from '../../model/sminos';
+import { fatesFor, type FateLookup } from '../../model/fates'; // RW10 G7
+import { fateWords } from '@shared/sessions/fate';
+import { parseAddress, sendingTool } from '../../model/sminos';
 import { duration } from '../../model/time';
 import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
-import { useActions, useKeptState, type PeerAddress, type PeerReply } from '../context';
+import { useActions, useKeptState, useTranscriptContext, type PeerAddress, type PeerReply } from '../context';
 import { TickingStatus, useTicker } from './parts';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore);
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
+
+/** RW10 G7: the reply as what is known of it since leaves it, by the same listing as the row of its send: further than its call said, or not there after all. */
+export function replySince(reply: PeerReply | undefined, address: string, fates: FateLookup | undefined): PeerReply | undefined {
+  const state = reply?.state;
+  if (reply === undefined || state === undefined || (state.kind !== 'sent' && state.kind !== 'recorded') || state.refs === undefined || fates === undefined) return reply;
+  const [known] = fatesFor([parseAddress(address)], state.refs, fates);
+  if (known == null) return reply;
+  const { fate, machine } = known;
+  const reworded = state.reworded === true && { reworded: true as const };
+  if (fate.step === 'entered' || fate.step === 'answered') return { ...reply, state: { kind: 'sent', ...reworded } };
+  const { text, why } = fateWords(fate, machine);
+  if (fate.step === 'undelivered') return { ...reply, state: { kind: 'failed', message: why ?? text } };
+  return { ...reply, state: { kind: 'recorded', step: fate.step, machine, why, ...reworded } };
+}
 
 // The line over the box, or null when nothing was asked of this address yet: its copy with the time it has waited as
 // the argument, and that time while it ticks (an ask not yet forwarded), else null. The word cut (T79): the line is the
@@ -62,7 +81,10 @@ export function peerReplyLine(reply: PeerReply | undefined, { mode, address }: P
 export function PeerComposer({ appSessionId, target, label, keptAs }: { appSessionId: AppSessionId | null; target: PeerAddress; label: string; keptAs: string }) {
   const actions = useActions();
   const { peerReplies } = actions;
-  const reply = useSyncExternalStore(peerReplies.subscribe, () => (appSessionId === null ? undefined : peerReplies.get(appSessionId, target.address)));
+  const asked = useSyncExternalStore(peerReplies.subscribe, () => (appSessionId === null ? undefined : peerReplies.get(appSessionId, target.address)));
+  const { storeKey } = useTranscriptContext();
+  const fates = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.fates);
+  const reply = useMemo(() => replySince(asked, target.address, fates), [asked, target.address, fates]);
   const ready = useWhileShown(sessionsStore, (s) => appSessionId !== null && s.engine.get(appSessionId)?.process === 'ready');
   // P2-A start: a session with a record and no ready process is started by Send; the holder or the archive closes the box
   const availability = useAvailability(appSessionId ?? ('' as AppSessionId));
@@ -82,7 +104,7 @@ export function PeerComposer({ appSessionId, target, label, keptAs }: { appSessi
   // reply that changed, so the box never shows a frame without it. A failed ask's text stays in the relay store until
   // the next edit, so a box mounting (its row virtualised or folded away and back) takes it as a change (E11 W-D).
   const [shown, setShown] = useState<PeerReply | undefined | null>(null); // null: none shown yet, this mount
-  if (reply !== shown) {
+  if (!sameValue(reply, shown)) {
     setShown(reply);
     if (reply?.state.kind === 'failed' && draft.trim() === '') setDraft(reply.text);
   }

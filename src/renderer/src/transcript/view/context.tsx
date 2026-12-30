@@ -4,6 +4,7 @@
 // scrolling out of the virtualised list and back.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
+import type { RecordedRef } from '../model/sminos';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
@@ -147,7 +148,7 @@ export interface PeerAddress {
 }
 export interface PeerReply {
   text: string;
-  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; reworded?: true } | { kind: 'failed'; message: string };
+  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; reworded?: true; refs?: RecordedRef[] } | { kind: 'failed'; message: string };
 }
 export interface PeerReplies {
   subscribe(listener: () => void): () => void;
