@@ -8,10 +8,10 @@ A person can ask one question of each of their machines, "can I work there", and
 
 ## What the code does today
 
-- `mawsd` knows the state of its two hosts without waking either (`hosts.snapshot`, `parked`, `refusal`). `daemon.status` wakes the engine host all the same, and carries counts of sessions, clients and pages to every member who may only list the machine. The shipped app never asks another machine for it.
-- `mawsd` knows whether sminos is connected (the RL10 link), and drops the version sminos sends in its hello.
-- Nothing knows Claude Code's sign-in on another machine. A chat that fails for it ends its turn with the engine's own words, "Not logged in · Please run /login".
-- The app has about 120 places that word a machine's condition ([the list](#todays-surfaces)). One silent machine is told in one session at one moment as "doesn't answer", "is offline", "isn't reachable" and "unavailable while offline". New chat's menu leaves the machine out without a word. No place tells a stopped engine host from a stopped terminal service.
+- `mawsd` knows the state of its two hosts without waking either (`hosts.snapshot`, `parked`, `refusal`). `daemon.status` wakes the engine host all the same, and carries process ids, counts of sessions, clients and pages to every member who may only list the machine. No shipped app asks another machine for it: main asks its own `mawsd` alone (`src/main/hosts/daemon.ts`), an update over SSH reads the version over SSH, and a machine's build comes with the link's own hello. Its callers over a link are tests and one deploy script.
+- `mawsd` knows whether sminos is connected (the RL10 link) and what it can do, and drops the version sminos sends in its hello.
+- Nothing knows Claude Code's sign-in on another machine. A chat that fails for it carries the engine's own mark (`error: "authentication_failed"` on the event), which only who sees that chat may learn from.
+- The app has about 120 places that word a machine's condition ([the list](#todays-surfaces)). One silent machine is told in one session at one moment as "doesn't answer", "is offline", "isn't reachable" and "unavailable while offline". New chat's menu leaves the machine out without a word. No place tells a stopped engine host from a stopped terminal service. What an org too old to act on, or a machine set read-only, refuses is told as "busy; try again".
 
 What finding out costs, measured with Claude Code 2.1.358 on this Mac and the current one on a pool machine (Linux), with an empty home:
 
@@ -31,40 +31,51 @@ What finding out costs, measured with Claude Code 2.1.358 on this Mac and the cu
 
 **[binding — the page, H2's last step, H5 and RW10's words read it]** One statement, `MachineSays`, in a shared module that the host writes and the app reads:
 
-- `may`: what this reader may do there: `chat`, `terminal`, `folder`, `manage`. Always there.
-- `platform`, `parts` and `needs`: only for a reader who holds one of the machine's own rights (`spawn`, `shell`, `machine-admin`) or owns it.
-- `parts`: `maws`, `chats` (the engine host), `terminals` (the terminal service), `claude`, `sminos`. Each says `is` (`ok`, `restarting`, `down`, `missing`, `signed-out`, `unknown`), `at` (when that was found), and where known `version`, `built`, and `why`, one of a fixed set of words the app turns into a sentence. A resting engine host is `ok`: it wakes when it is needed.
+- `may`: what this reader may do there now: `chat`, `terminal`, `folder`, `manage`. Always there. It is what an act would find, not what was granted: a folder is for the member owners alone, so an administrator of a machine that belongs to the org has none. `closed` says why nothing may be done at the moment by one who otherwise could: `read-only` (the machine is set so) or `org-old` (its copy of the org's state is past the age it acts on).
+- `facts`: only for a reader who holds one of the machine's own rights (`spawn`, `shell`, `machine-admin`) or owns it. `platform`, `parts` and `needs`.
+- `parts`: `maws`, `chats` (the engine host), `terminals` (the terminal service), `claude`, `sminos`. Each says `is` (`ok`, `restarting`, `down`, `missing`, `signed-out`, `unknown`), and where known `version`, `built`, and `why`, one of a fixed set of words the app turns into a sentence. A resting engine host is `ok`: it wakes when it is needed. `looked`, where the fact is one only a look finds, is when that look was; a fact without it is live, as true as the link it came over. sminos has both: its connection and what it `can` are live, `installed` and `running` are a look's.
 - `needs`: for each activity (`chat`, `session` for the control of a session in a terminal, `terminal`, `folder`, `page`) the parts it needs. The host says it, since a later MAWS may have other parts; an app that meets a part or a word it doesn't know treats it as not known and never as well or broken.
+- `mark`: when it was cut, on one clock of that start of `mawsd`, the same for the feed and the check, so that the newer of two is known. It counts nothing.
 
-No statement ever holds a count, a session's name or id, a path, an account, an address, a process id or an error's own text. So the reader who manages the machine and doesn't see a private session in it learns nothing of that session here, whatever its state; H5's "what stops" is a question of its own and not part of this.
+No statement ever holds a count of anything, a session's name or id, a path, an account, an address, a process id or an error's own text. **Nothing in it comes from a session, whoever's it is**: no reader learns from it that something ran, by a state, by a time or by when it came. So the reader who manages the machine and doesn't see a private session in it learns nothing of that session here, whatever its state; H5's "what stops" is a question of its own and not part of this.
 
 **[binding]** *Two depths.*
 
-- *With the link.* A feed of the endpoint, `machine`, offered under the capability `rl2.machine-says`: the statement once when it is subscribed, and again whole when it changes. It holds what `mawsd` knows already: its own version, its hosts' states, sminos's connection and version, and what the last check found. It changes only for something a person would act on: a host that rests or wakes, a restart shorter than ten seconds and a sminos that reconnects within thirty seconds are told to nobody. When the reader's rights change, the statement is cut again.
-- *When a person looks or presses.* A call of the endpoint, `machine.check`: `mawsd` looks for Claude Code the way the engine host does, reads its version, asks its sign-in, looks whether sminos is installed and running, and answers with the whole statement in the same exchange. It never starts the engine host, the terminal service or an engine. One check runs at a time and later callers join it; within five seconds of one that ended its result is given again. Each step has a bound, and one that isn't answered in time is `unknown`. A reader who may only list the machine is answered from what may be told and starts nothing.
+- *With the link.* A feed of the endpoint, `machine`, offered under the capability `rl2.machine-says`: the statement once when it is subscribed, and again whole when it changes. It holds what `mawsd` knows already: its own version, its hosts' states, sminos's connection, version and abilities, and what the last look found. A host that rests or wakes, a restart shorter than ten seconds and an sminos that comes back within thirty as it was are told to nobody; one that comes back able to do less is told at once.
+- *When a person looks or presses.* A call of the endpoint, `machine.check`: `mawsd` looks for Claude Code the way the engine host does, reads its version, asks its sign-in, looks whether sminos is installed and running, and answers with the whole statement in the same exchange. It never starts the engine host, the terminal service or an engine. Each step has a bound, and one that isn't answered in time is `unknown`. One look runs at a time; who asks while one runs is answered by the next, which starts after they asked, so that a press after a repair never gets what was true before it.
 
-*Why a command's name of the endpoint and no wire command:* the statement is cut by who asks, which only the endpoint knows, and no other caller needs it. An older host answers `not-offered`, and the capability says so before it is asked.
+**[binding — the check runs the machine's own `claude`, which may write its settings file and reach Anthropic]** A look starts only for a reader who may start a chat there at that moment (`may.chat`): that is the right the engine host asks for the same probe today. Everyone else who calls is answered at once with their own cut and starts nothing. The check goes on one channel and is never sent again by itself on the next.
 
-*Sign-in between checks.* A turn that ends with the engine's demand for `/login` makes `claude` `signed-out` at that time, for every reader who sees parts. It is a fact about Claude Code and names no chat. A turn of the same session that then ends well, or a check, takes it back. An ordinary turn changes nothing and no time is told of it, so that chats somebody can't see aren't told by a moving clock. Where the machine's own setting sends its chats through the gateway, no sign-in is needed there: `why: 'gateway'`, and `is: ok`.
+**[binding]** *The cut is made as an answer goes, not as it was asked.* What a look found is shared; each reader's statement is made from it after their rights were read again, and nothing made under older rights leaves: when rights, owners, the policy or the org's state move, a feed is held, what is queued is dropped, and the new cut goes in its place, also when the parts didn't change. Where only parts moved that this reader isn't told, nothing goes.
 
-**[binding]** *`daemon.status` over a link* is offered only to who may manage the machine, and what leaves the machine carries no count at all: sessions, clients, session hosts, renders, requests, browsers. An older app asks it of nobody; the tests are its only remote callers.
+*Why an endpoint's name and no wire command:* the statement is cut by who asks, which only the endpoint knows, and no other caller needs it. An older host answers `not-offered`, and the capability says so before it is asked.
+
+*Claude Code's settings folder.* A machine may hold more than one sign-in, by folder. The look uses the one MAWS there uses and says whether that is the standard one or another the machine names, never its path; the page says it when nobody is signed in. It runs as the machine's user with the login shell's environment, as a chat does, on Linux without a display. Where the machine sends its chats through the gateway, by MAWS's setting or its own, no sign-in is asked: `ok`, `why: 'gateway'`.
+
+*Sign-in between looks* is told in the app alone, from a chat this person sees: the engine's own mark on a refused request in a session of theirs that goes to Anthropic directly makes this app say "Claude Code on M isn't signed in" until a look or a later answer in such a chat says otherwise. Words in a reply are never read for it. It is held for the run of the app and tells nobody else.
+
+**[binding]** *`daemon.status` leaves the link.* The endpoint offers it no more; X12 is what a machine says from afar. Cutting its counts would leave process ids, "parked" against "ready" and load times, each of which tells that somebody works there. An app of today that asked would hear `not-offered`, as from a machine that never had it; none does.
 
 ### The four readers
 
 | Reader | Gets |
 |---|---|
-| May only list the machine | `may`, all false. Nothing of parts, versions, platform or that they were withheld |
-| May start chats or terminals there | `may` as it is; all parts |
-| May manage it, doesn't see a private session in it | the same. A test holds two hosts beside each other, one with such a session in every state, and compares the bytes |
-| Owner | the same, all true |
+| May only list the machine | `may`, all false. Nothing of parts, versions, platform or that they were withheld. No look |
+| May start chats or terminals there | `may` as it is; all facts. A look only with the right to chats |
+| May manage it, doesn't see a private session in it | the same. A test holds two hosts beside each other, one with such a session in every state, and compares every frame of the feed |
+| Owner | the same, all true, but for folders on a machine of the org's |
 
 ### What is kept here
 
-Main holds the last statement of each machine, when it was heard, whether the link it came over still stands, and whether the last check was answered. It hands them to the window with the machine's state (`MachineState`), so that every surface reads one thing.
+Main holds the last statement of each machine, when it was heard, whether the feed it came on still stands, and whether the last check was answered. It hands them to the window with the machine's state (`MachineState`), so that every surface reads one thing.
 
-**[binding]** Only `platform`, `parts` and `needs` are kept over a restart, never `may`: what a person may do is the machine's to say each time. The file, `machine-said.json` (0600), holds them under the binding of the sealed store (`src/main/keep/binding.ts`: person, ref, the machine's keys). A statement bound to other keys or another person is never shown and is deleted; while the binding can't be read yet, it is neither shown nor deleted. When a machine is dropped or its key changes the statement goes; H3's list of what a departure clears gets this store from whichever of us lands second.
+*Live* means a feed that opened with a snapshot on the channel that is current now. A link that shows "up" through a short loss doesn't make an old statement live. A statement is taken only if its `mark` is newer than the one held from the same start of `mawsd`, or comes from the current channel after a new start; and only under the enrollment its channel was opened with: one that arrives after the machine's key changed is dropped, not kept under the new key.
 
-A statement that is held and not live is always worded with its time. Nothing in it is changed by silence.
+**[binding]** Only `facts` are kept over a restart, never `may`: what a person may do is the machine's to say each time. The file, `machine-said.json` (0600), holds them under the binding of the sealed store (`src/main/keep/binding.ts`: person, ref, the machine's keys). A statement bound to other keys or another person is never shown and is deleted; while the binding can't be read yet, it is neither shown nor deleted.
+
+**[binding]** A loss of the right to know takes what was known: an answer without `facts`, a machine that says this Mac was removed, and a machine that left the org each clear the facts from memory, window and disk before anything else is drawn. H3's list of what a departure clears gets this store from whichever of us lands second.
+
+A statement that is held and not live is always worded with its time. Nothing in it is changed by silence. The time a machine was last heard from is one function, G1's (`lastWord`, moved beside the phase), so that the attention list and the machine's row can't name two; the phase is `phaseOf` for both.
 
 ### One place for the words
 
@@ -84,25 +95,33 @@ No surface makes a sentence about a machine's condition beside it. The words for
 | This Mac is offline | route | This Mac is offline | once, under the heading of the machines | – |
 | This device was removed there | permission | This Mac is no longer allowed on M | not allowed | Open Org settings |
 | No right to anything there | permission | You can’t start work on M | – (it is so by design, not a fault) | – ; names who can give it |
-| The two can't read each other | service | MAWS on M and on this Mac are too far apart in version | needs an update | Update MAWS…, where offered today |
-| `mawsd` takes no acts until it restarts | service | M answers, but takes nothing from here until MAWS there is restarted | needs a restart | – ; what to do |
-| Chats' part stopped, or held by another build | service | The part of MAWS that runs chats on M has stopped | chats have stopped | Check again; what to do |
-| Terminals' part stopped | service | The part of MAWS that runs terminals on M has stopped | terminals have stopped | the same |
+| Set read-only | permission | M is set read-only, so nothing can be started or changed there from here | read-only | – ; where it is set |
+| Its copy of the org's state is too old | permission | M hasn’t had the org’s state for a month, so it takes nothing from here | org state too old | Open Org settings |
+| Its answer can't be read | service | today's sentence: an answer this MAWS can’t read; one of the two may need an update | can’t be read | – |
+| Chats' part stopped | service | The part of MAWS that runs chats on M has stopped | chats have stopped | Check again; what to do |
+| Chats' place is held by another build | service | Another version of MAWS on M still runs chats, and this one waits for it | waits for another MAWS | the same |
+| Chats' part can't be reached | service | The part of MAWS that runs chats on M doesn’t answer it | chats don’t answer | the same |
+| Chats' part can't write down what is asked | service | … takes nothing from here until it is restarted | chats need a restart | the same |
+| The same four for terminals, where they apply | service | … that runs terminals … | terminals … | the same |
 | A part restarting past ten seconds | service | … is restarting | restarting | – |
 | Claude Code not found | service | Claude Code isn’t installed on M | no Claude Code | Check again; the line to run |
 | Claude Code signed out | service | Claude Code on M isn’t signed in | needs a sign-in | the same |
 | sminos missing | bridge | sminos isn’t installed on M | no sminos | the same |
 | sminos stopped | bridge | sminos isn’t running on M | sminos isn’t running | the same |
-| sminos runs, no connection | bridge | sminos on M isn’t connected to MAWS there | sminos isn’t connected | the same |
-| sminos too old for what is asked | bridge | sminos on M is too old for … | older sminos | the same |
-| An act its MAWS doesn't know | service | … needs a newer MAWS than the one on M | older MAWS | Update MAWS…, where offered today |
+| sminos has no connection | bridge | sminos on M isn’t connected to MAWS there | sminos isn’t connected | the same |
+| sminos can't do what was asked | bridge | … needs a newer sminos than the one on M | – (told where it is asked) | what to do |
+| An act its MAWS doesn't know | service | … needs a newer MAWS than the one on M | older MAWS, only while folders, chats or terminals can't be had for it | Update MAWS…, where offered today |
 | Up, and the last check wasn't answered | view | What is below is from T; M answers, but not the last check | – | Check again |
 
-"Claude Code signed out" doesn't close New chat there: a stored login is all that is known, and the start itself says the truth. What closes a machine in New chat's menu is a route, a permission, a stopped part that chats need, or a missing Claude Code. Its reason and "See why" stay.
+Each sentence rests on what its own part said. "Update MAWS" is said only where the machine's own list of abilities lacks one that MAWS gives; where sminos gives it, sminos is named. A closed list of the endpoint's own acts (rights, the org's state, ports) blocks none of the five activities and is told where such an act is refused, not here.
+
+*A look grows old.* A fact with `looked` is said as of then once a minute has passed, and never closes anything: a missing Claude Code or a sign-in may have been mended by hand a moment later. A good one doesn't certify either; the heading of a page rests on the check the page just made. Opening New chat's menu while a machine in it has a bad one asks that machine again.
+
+What closes a machine in New chat's menu is live: the route, a permission, a stopped part that chats need. Claude Code missing or signed out is told in its row, with "See why", and the machine can still be chosen; the start itself says the truth.
 
 *Reconnecting* stays as RW4 made it: quiet for its grace, then "Reconnecting to M…", and a fault only when it counts as silent.
 
-*Presses.* A press is a name the module gives, and one table in the window says what it does. H2 and H5 add theirs there (sign in, start sminos, restart, update); a name with nothing behind it draws no button. Until then the page says in words what to do on the machine, with the line to run and a copy of it. The lines are those the programs print themselves: `claude auth login`, `mawsd restart`, sminos's own load line for each system.
+*Presses.* A press is a name the module gives, and one table in the window says what it does. H2 and H5 add theirs there (sign in, start sminos, restart, update); a name with nothing behind it draws no button. Until then the page says in words what to do on the machine, with the line to run and a copy of it. The lines are those the programs know: `claude auth login`, `mawsd restart --engine-host` for chats (plain `mawsd restart` keeps both hosts as they are), sminos's own load line for each system.
 
 *What stays local:* the words of one session (its bridge, its own access, "Catching up"), of one act's end ("Not sent: …"), of a folder or file, and of what no machine can do yet. Where such a sentence gives a machine's condition as its reason, it takes the same term.
 
@@ -134,7 +153,7 @@ From the survey of `c5cd9af1ed`. "Takes" means: the surface calls the one place 
 As drawn (01 to 06, 09). Its address is a destination, `{kind: 'machine', ref}`, so it has a way back and is there after a restart; an older build reads it as no page. From top to bottom: the heading, one or two lines (the reason, the kind of machine, how old this is, with Check again), the presses, Folders, Running now, What works, Versions, Administration.
 
 - **[binding]** It draws at once from what is held here and says how old that is, then asks once: `machine.check` is the page's only exchange of its own. With no link standing the same press asks the link to try now. It asks again when the person presses, or comes back to the page after a minute away, and never by a clock.
-- Folders, sessions and terminals come from the stores that have them. "Open" is F2's `openFolder`, New chat today's own way with the machine chosen. A silent machine's sessions stand under "Running at T", grey, with the word that it isn't known whether they still run.
+- Folders, sessions and terminals come from the stores that have them, and only for a reader with facts: `session.projects.list` answers any member with every folder's name, which is the host's fault to mend and not the page's to show. "Open" is F2's `openFolder`, New chat today's own way with the machine chosen. A silent machine's sessions stand under "Running at T", grey, with the word that it isn't known whether they still run.
 - What works names all five activities: those that work, those that don't, those not known. Versions name each part; what no host told is "not known", and with an older MAWS once: "The rest needs a newer MAWS there".
 - Administration opens in place and holds what Settings' row has (owners, who may use it, key, re-enroll, drop). It is read only once opened.
 - Nothing is highlighted when nothing is wrong. One filled button at most.
@@ -142,18 +161,18 @@ As drawn (01 to 06, 09). Its address is a destination, `{kind: 'machine', ref}`,
 
 ### The sidebar
 
-**[binding — q14]** In Projects, under the projects: "2 machines" with +, then a row for each: the sign, the name, and at the right a word only when a fault of the table has one. Never a time, a dot, a count or "OK"; no colour but the text's; reconnecting isn't told. With no other machine the part isn't there. A fault of this Mac (offline, its sign-in) is said once, under that heading, and not on each row. A press opens the page. Its menu is as drawn (13).
+**[binding — q14]** In Projects, under the projects: "2 machines" with +, then a row for each: the sign, the name, and at the right a word only when a fault of the table has one. Never a time, a dot, a count or "OK"; no colour but the text's; reconnecting isn't told. With no other machine the part isn't there; while the org's machines aren't read yet it isn't there either, and nothing says that there are none. A fault of this Mac (offline, its sign-in) is said once, under that heading, and not on each row. A press opens the page. Its menu is as drawn (13).
 
 ## Acceptance
 
 Beside the parent's points 2, 3 and 6 and H1's own section.
 
-1. *Rights.* On a real endpoint, with a real `mawsd` behind it: the feed and the check read by each of the four readers; a right given and taken while the feed stands; a private session in each state with the manager's bytes unchanged. `daemon.status` refused to a lister and without counts for a manager.
-2. *Nothing starts.* The engine host, parked, has the same pid (none) and no start in the log after: the feed subscribed for ten minutes, twenty checks, the page opened and closed. The same for the terminal service. Processes that a check starts are counted: at most three, all ended.
+1. *Rights.* On a real endpoint, with a real `mawsd` behind it: the feed and the check read by each of the four readers, and by one with chats alone, with terminals alone, by an administrator of an org's machine, under read-only and under an org state past its age; who among them starts a look, also while an owner's runs. A right taken while a frame is queued and while a check is out: nothing with facts leaves after it, and the app with the network cut and restarted shows none. A private session in each state, its failures and recoveries among them: the manager's frames byte for byte those of a host without it, also after subscribing again. `daemon.status` answers `not-offered`.
+2. *Nothing starts.* On a host whose engine host rests: the feed subscribed for ten minutes, twenty checks, the page opened and closed; no engine host and no terminal service started in the log. The channel's own admission of a cold host wakes the engine host today for its ledger's name; that is measured by itself, on the build before and this one, and isn't X12's. The processes one look starts are counted, with Claude Code from its installer, on the PATH alone, and hanging: at most the login shell once, `--version`, `auth status` and the service manager's; none left after.
 3. *At rest.* Bytes and frames of the feed over ten minutes with nothing changing: none after the first statement. `mawsd`'s wakes and processor time beside the build before it.
 4. *Each fault made on a hosted Mac or Linux host* (a killed engine host past its three tries, a killed terminal service likewise, Claude Code moved away, signed out, sminos absent, installed and stopped, disconnected, an older; an older MAWS; a cut link; a removed device), and read on the page, in New chat's menu, in a session, in a folder and in the sidebar: the words of the table, all five the same.
 5. *Each fact taken away* from a statement, one at a time: the page says "not known" for it and claims nothing else.
-6. *Held.* A restart of the app with the machine silent: the page draws the last answer with its time. With another key for the machine, another person, or the file damaged: nothing of it.
+6. *Held.* A restart of the app with the machine silent: the page draws the last answer with its time. With another key for the machine, another person, or the file damaged: nothing of it. A loss inside the grace, a feed that ends alone, a restarted `mawsd`, a binding that is read late, a key that changes while an answer is out: no older statement stands as live, and none is kept under the wrong key. Claude Code installed or signed out by hand after a look: nothing is closed for it, and the next look tells it.
 7. *The page.* One exchange to open, counted; the first drawing without waiting for it. Times on both routes.
 8. *Pictures* beside the drawings, light and dark, a wide and a narrow window.
 
@@ -161,7 +180,7 @@ Beside the parent's points 2, 3 and 6 and H1's own section.
 
 ## Two pull requests
 
-1. **X12 and the words.** The statement, the feed and the check, `daemon.status`'s cut, what main holds and keeps, and the one place of words with its tests. Nothing a person sees changes. H2 and H5 build on it.
+1. **X12 and the words.** The statement, the feed and the check, the end of `daemon.status` over a link, what main holds and keeps, and the one place of words with its tests. Nothing a person sees changes. H2 and H5 build on it.
 2. **The page, the sidebar and the surfaces** of the table above.
 
 ## Not here
@@ -170,8 +189,8 @@ Presses that install, update, restart or sign in (H5, H2). Adding (H2). What a d
 
 ## Risks
 
-- **Claude Code changes its words or its status output.** The words are matched in one place against the engine's own fixture; the output is read tolerantly, and what can't be read is "not known", never "signed out".
-- **A binding that waits.** At the app's start the org isn't read for a moment; the page then has no held answer and says so until it has.
+- **Claude Code changes its status output.** It is read tolerantly, and what can't be read is "not known", never "signed out".
+- **A binding that waits.** At the app's start the org isn't read for a moment; the page then says that it isn't known yet, and never that there is nothing.
 - **A hundred sentences change.** Tests assert many of them. The table is the list; a surface that isn't in it keeps its words.
 
 ## Progress
