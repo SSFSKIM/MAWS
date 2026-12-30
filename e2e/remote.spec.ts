@@ -3917,7 +3917,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         const after = (await status())!;
         expect(after.launchId).not.toBe(before.launchId);
         for (const way of ways) way.restore();
-        for (const [name, answer] of await pressed) expect(answer, `${name}\n${said()}`).toMatchObject({ ok: false, error: { message: expect.stringContaining(`the session on ${B_NAME} has started again since`), issues: { refusal: 'context' } } });
+        for (const [name, answer] of await pressed) expect(answer, `${name}\n${said()}`).toMatchObject({ ok: false, error: { message: expect.stringMatching(new RegExp(`: the session on ${B_NAME} has (started again since|ended since, or started again)$`)), issues: { refusal: 'context' } } });
         await isUp();
         expect(await status(), 'and nothing of the later launch moved').toMatchObject({ launchId: after.launchId, model: after.model, queue: { length: 0, paused: false } } as Record<string, unknown>);
         await sendOnB('And I go on here.');
