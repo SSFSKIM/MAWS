@@ -11,7 +11,7 @@ import { launchMaws, type MawsLaunch } from './support/launch';
 import { chatText, composerOf, keepMainLines, main, mainSaid, quoting } from './support/remote-page';
 import { cleanupAll, linkOf, trust } from './support/remote-latency-page';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
-import { openSurface } from './support/shell';
+import { openSurface, unfoldSessionCard } from './support/shell';
 import { openFolds, showProjectList, sidebarOf } from './support/sidebar';
 import { SideJournal } from './support/side-replay';
 
@@ -27,7 +27,7 @@ for (const carrier of ['direct', 'relay'] as const) {
     const cwd = join(root, 'checkout');
     for (const dir of [aUserData, cwd]) mkdirSync(dir);
     const journal = new SideJournal(SESSION, cwd, [], 0, {
-      model: 'claude-fable-5-2', // fast in MAWS's own list, which A shows where the replay has none to give
+      model: 'claude-opus-5-5[1m]',
       mcp_servers: [{ name: TELL_MOD, status: 'connected', source: 'plugin' }],
       capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1', 'interrupt_send_now_v1', 'msg_lifecycle_v1', CHECKED_CALL_CAPABILITY],
       fast_mode_state: 'off', fast_mode_disabled_reason: null,
@@ -36,6 +36,7 @@ for (const carrier of ['direct', 'relay'] as const) {
     journal.agent(AGENT, 'Read the notes');
     journal.reply(first, 'An agent is reading the notes.');
     journal.completed(first);
+    journal.models(8);
     journal.read({ subtype: 'apply_flag_settings', settings: { fastMode: true } }, {});
     journal.read({ subtype: 'reload_skills' }, { skills: [{ name: 'tidy' }, { name: 'verify' }] });
     journal.refused({ subtype: 'mcp_call', tool: TELL_TOOL, arguments: { agent: AGENT, text: tellText(TOLD) }, check_permissions: true }, TELL_DELIVERED);
@@ -82,6 +83,8 @@ for (const carrier of ['direct', 'relay'] as const) {
         await quoting(expect(fast).toBeEnabled({ timeout: 30_000 }), said);
         await expect(fast).not.toHaveAttribute('aria-disabled', 'true');
         await picture('fast');
+        // what is left of the lists recorded for whoever asks, so that the replay stands at the press
+        while ((await b.request<{ models?: unknown[] }>('session.listModels', { appSessionId: app }).catch(() => ({ models: [] as unknown[] }))).models?.length) await page.waitForTimeout(50);
         await fast.click();
         const confirm = page.getByRole('group', { name: 'Fast mode' }).getByRole('button', { name: /^Turn on/ }); // its cost, said first
         if (await confirm.isVisible({ timeout: 2_000 }).catch(() => false)) await confirm.click();
@@ -90,10 +93,10 @@ for (const carrier of ['direct', 'relay'] as const) {
         await page.keyboard.press('Escape');
       });
       await test.step('Reload skills', async () => {
-        await openSurface(page, 'Summary');
-        const panel = page.locator('[data-region="panel"]');
-        await panel.getByRole('button', { name: 'Reload skills' }).click({ timeout: 30_000 });
-        await quoting(expect(panel.getByText('Reloaded · 2 skills')).toBeVisible({ timeout: 30_000 }), said);
+        const card = await unfoldSessionCard(page, 'Environment');
+        await card.getByRole('button', { name: 'Reload skills' }).click({ timeout: 30_000 });
+        await expectWritten(b, app, 'reload_skills', {}, said);
+        await quoting(expect(card.getByRole('status').filter({ hasText: 'Reloaded' })).toBeVisible({ timeout: 30_000 }), said);
         await picture('reload-skills');
       });
       await test.step('a word to its agent, which no turn of the chat carries', async () => {
@@ -131,7 +134,9 @@ for (const carrier of ['direct', 'relay'] as const) {
         await main(page).getByRole('button', { name: /^Model / }).click();
         const fast = page.getByRole('switch', { name: 'Fast mode' });
         await quoting(expect(fast).toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 }), said);
-        await expect(page.getByText('Can’t change Fast on B yet. Update MAWS on B and try again.').first()).toBeVisible();
+        await expect(fast).toHaveAccessibleDescription('Can’t change Fast on B yet. Update MAWS on B and try again.');
+        await fast.hover();
+        await expect(page.getByRole('tooltip')).toBeVisible();
         await picture('older');
       });
     } catch (error) {
