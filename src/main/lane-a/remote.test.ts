@@ -477,15 +477,30 @@ describe('an answer to a session no window watches', () => {
     }
   });
 
-  it('is judged there while the session is only being opened, and by its own view once that has come', async () => {
+  it('can still be answered by its card when the watch opened ahead of the pending set', async () => {
     const { link, lane, ctx, answer, shown, request } = await lab();
     await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
     expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
     const [{ sink }] = link.open();
     sink.subbed('snapshot', { epoch: 'e', seq: 1 });
     sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
-    expect(await answer(ALLOW, shown), 'its view lists no such request').toMatchObject({ outcome: 'not_pending' });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(link.acts.at(-1)?.request).toMatchObject({ context: { launch: 'L1' }, args: { appearance: 'raise-1' } });
+    lane.stop();
+  });
+
+  it('answers the card despite an older settlement under the same request id', async () => {
+    const { link, lane, ctx, answer, shown, raised } = await lab();
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+    const [{ sink }] = link.open();
+    const at = (seq: number) => ({ epoch: 'e', seq });
+    sink.subbed('snapshot', at(1));
+    sink.snapshot(at(1), snapshot);
+    sink.event(at(2), { ...snapshot, kind: 'raised', body: { ...raised, appearance: 'earlier' } });
+    sink.event(at(3), { ...snapshot, kind: 'settled', body: { request: 'rq-1', winner: 'terminal', outcome: 'deny', by: 'terminal' } });
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    expect(link.acts.at(-1)?.request.args).toMatchObject({ appearance: 'raise-1' });
     lane.stop();
   });
 

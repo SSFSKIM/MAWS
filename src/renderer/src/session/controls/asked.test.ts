@@ -10,7 +10,8 @@ import { addressOf } from '@shared/machine/address';
 import { remoteRow, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
-import { RACE, terminalOnlyNow } from '../../lane-a/race';
+import { RACE, raceOf, terminalOnlyNow } from '../../lane-a/race';
+import { connectRemoteLaneA } from '../../lane-a/remote-connect';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { useAttention } from '../../stores/attention';
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
@@ -109,12 +110,31 @@ describe('a request of a session no window has open', () => {
     expect(c.fake.invoked('laneA.answer')).toEqual([]);
   });
 
-  it('goes by the session’s own state once that is there, and not before', async () => {
+  it('still sends against the card when the watch opened before the request came', async () => {
     const c = await card(raised());
     applyLaneAState(S, laneAState(S, { bridge: 'starting', reason: 'reading', ops: [], controls: {}, link: LINK, acts: [] }));
     expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: true });
-    applyLaneAState(S, laneAState(S, { pending: [], link: LINK, acts: [] }));
-    expect(await c.answer(ALLOW), 'its state lists it no more').toEqual({ ok: true, value: { outcome: 'not_pending' } });
-    expect(c.fake.invoked('laneA.answer')).toEqual([]);
+    applyLaneAState(S, laneAState(S, { launch: 'L1', pending: [], link: LINK, acts: [] }));
+    expect(await c.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(c.fake.invoked('laneA.answer')).toEqual([{ appSessionId: S, request: 'rq-1', answer: ALLOW, presented: await presentedOf(c.event, c.asked) }]);
+  });
+
+  it('does not settle a leading card with an older appearance under the same id', async () => {
+    const c = await card(raised());
+    const earlier = { request: 'rq-1', session: 'eng-r', winner: 'terminal', outcome: 'deny', by: 'terminal', appearance: 'earlier', launch: 'L1' };
+    const state = laneAState(S, { engineSessionId: 'eng-r', launch: 'L1', pending: [], settled: [earlier], link: LINK, acts: [] });
+    const off = connectRemoteLaneA();
+    try {
+      useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [c.item], greyed: false });
+      applyLaneAState(S, state);
+      expect.soft(useAttention.getState().bySession.get(S)).toContainEqual(c.item);
+      expect.soft(raceOf(state, null, 'rq-1', Date.now(), c.asked).settled).toBeNull();
+      expect(await c.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    } finally { off(); }
+  });
+
+  it('does not tell the card someone answered on a missing request without a settlement', async () => {
+    const c = await card(raised(), 'L1', { outcome: 'not_pending', settled: null, message: 'it is no longer pending' });
+    expect(await c.answer(ALLOW)).toMatchObject({ ok: false });
   });
 });

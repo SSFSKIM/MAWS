@@ -320,7 +320,8 @@ export function answered(appSessionId: AppSessionId, request: string, out: LaneA
   if (out.outcome === 'not_pending') {
     // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
     const settled = out.settled;
-    if (!isAnother() && (settled !== null || out.terminalOnly === true)) {
+    if (settled === null && out.terminalOnly !== true) return failed(out.message, { refusal: 'not-pending' });
+    if (!isAnother()) {
       noteLaneASettlement(appSessionId, request, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }), ...(of !== undefined && { of: { launch: of.launch, appearance: of.appearance } }) });
     }
     return { ok: true, value: { outcome: 'not_pending' } };
@@ -561,7 +562,10 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (presentedEventId == null) return failed(UNBOUND_ANSWER, { refusal: 'not-presented' });
       const { launch, pending } = stateNow();
       const raised = pending.find((p) => p.request === item.request.requestId);
-      if (raised === undefined) return { ok: true, value: { outcome: 'not_pending' } }; // settled or withdrawn since it was drawn
+      if (raised === undefined) {
+        if (stateNow().settled.some((s) => s.request === item.request.requestId)) return { ok: true, value: { outcome: 'not_pending' } };
+        return failed(REQUEST_CHANGED_WORDS(remote?.machine), { refusal: 'request-changed' });
+      }
       if (laneARequestId(raised) !== presentedEventId) return failed(REQUEST_CHANGED_WORDS(remote?.machine), { refusal: 'request-changed' });
       const presented = await presentedAnswerOf(raised, launch);
       const result = await client.invoke('laneA.answer', { appSessionId, request: raised.request, answer, presented });

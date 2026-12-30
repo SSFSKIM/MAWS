@@ -846,7 +846,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const { fold } = own;
     const raised = fold.raised(request);
     if (raised === null) {
-      const settled = fold.settledOf(request);
+      const settled = fold.settledOf(request, presented);
+      // A card can precede the same raise on this watch. Keep the channel and the exact request it showed.
+      if (settled === null && presented !== undefined && deps.request !== undefined && presented.launch === live.launch) {
+        return unwatched(live.s.link, live.s.id, request, given, client, presented, deps.request, () => held() ? null : { outcome: 'refused', code: 'offline', message: silentWords(live.s.link.name) });
+      }
       return { outcome: 'not_pending', settled, message: settled === null ? 'it is no longer pending' : `already answered: ${settled.outcome} by ${settled.by}` };
     }
     const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(live.s.link.name) };
@@ -871,7 +875,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const { rpc } = args;
     const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
     if (outcome.state === 'done') taken(live.s, request, { launch: live.launch, appearance: raised.appearance });
-    return outcomeOf(outcome, live.s.link.name, rpc, fold.settledOf(request));
+    return outcomeOf(outcome, live.s.link.name, rpc, fold.settledOf(request, presented));
   }
 
   /** The machine took an answer to that raise of the request: said to every window, where the session's view still has it. */

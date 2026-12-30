@@ -49,6 +49,21 @@ describe('a lane A `full` subscription', () => {
     expect(evs(a, 's1').map((e) => [e.epoch, e.seq])).toEqual([1, 2, 3, 4].map((n) => [up.sub, n]));
   });
 
+  it('adds a pending set delayed past the watch snapshot once, in order and for this session only', async () => {
+    const f = await startEndpoint(org, started);
+    const s = await sminos(f);
+    const a = await openRemote(f, org.a1, org.A);
+    const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' });
+    await serve(s);
+    await ask;
+    await snapshot(a, 's1');
+    for (let i = 0; i < 2; i++) s.send({ t: 'pending', project: PROJECT, raised: [RAISED, { ...RAISED, request: 'other', session: 'la-other' }] });
+    s.send(plane('settled', { request: 'toolu_1', winner: 'terminal', outcome: 'allow', by: 'terminal' }));
+    await until(() => kinds(a, 's1').includes('settled'), 'the settlement');
+    expect(kinds(a, 's1')).toEqual(['raised', 'settled']);
+    expect(evs(a, 's1')[0]).toMatchObject({ seq: 1, body: { body: RAISED } });
+  });
+
   it('replays from its ring when the device resumes inside it, after a forced drop: nothing lost, nothing twice', async () => {
     const f = await startEndpoint(org, started);
     const s = await sminos(f);
