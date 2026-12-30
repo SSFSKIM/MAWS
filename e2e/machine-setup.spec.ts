@@ -251,7 +251,9 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await open(page);
       await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
       const list = sheet(`Make ${NAME} like this Mac`);
-      await expect(list).toContainText(`3 things go to ${NAME}. What only ${NAME} has stays as it is.`, { timeout: 60_000 });
+      await expect(list).toContainText(`4 things go to ${NAME}. What only ${NAME} has stays as it is.`, { timeout: 60_000 });
+      await list.getByRole('checkbox', { name: 'linear' }).uncheck(); // a connector has its own scene
+      await expect(list).toContainText(`3 things go to ${NAME}.`);
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Plugin from github.com/cartographers/plugins');
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Runs code there: hooks and a server');
       await expect(list.getByRole('listitem').filter({ hasText: 'code-review' })).toContainText('1.2.0 to the newest in its marketplace, 1.4.0 or later');
