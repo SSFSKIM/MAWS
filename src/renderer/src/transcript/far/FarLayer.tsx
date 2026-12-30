@@ -14,7 +14,7 @@ const BUTTON = 'shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm 
 const GRACE_MS = 300; // an ordinary ask is over by then, and says nothing
 
 /** What the way to a place says, where the person is: that it is on its way, or what became of it. */
-function PlaceBar({ tab, going, said }: { tab: AppSessionId } & Pick<FarTab, 'going' | 'said'>) {
+export function PlaceBar({ tab, going, said }: { tab: string } & Pick<FarTab, 'going' | 'said'>) {
   const [late, setLate] = useState(false);
   const on = going !== null;
   useEffect(() => {
@@ -55,7 +55,7 @@ export function WithFar({ tab, children }: { tab: AppSessionId; children: ReactN
   return (
     <div className="relative h-full">
       <div ref={present} tabIndex={-1} data-present="" inert={covered} className={`h-full outline-none ${covered ? 'invisible' : ''}`}><FindBeyondProvider value={beyond}>{children}</FindBeyondProvider></div>
-      {far !== undefined && far.open !== null && <FarView tab={tab} />}
+      {far !== undefined && far.open !== null && <FarView tab={tab} session={tab} />}
       {far !== undefined && <PlaceBar tab={tab} going={far.going} said={far.said} />}
     </div>
   );

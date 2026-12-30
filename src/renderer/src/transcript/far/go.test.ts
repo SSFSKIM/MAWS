@@ -177,6 +177,12 @@ describe('a session that started over since', () => {
     expect(drawn()).toEqual(['bu1', 'bu2']);
     expect(farOf(APP).said).toBeNull();
   });
+  it('is offered likewise where that conversation has ended, over the present, which there is to go back to', async () => {
+    host.keep(BEFORE, talk(1, 9, 'b')).ended = { at: null, title: 'Old work' };
+    expect(await go('bm2-u0', { conversation: BEFORE })).toBe('said');
+    farOf(APP).said!.open!();
+    expect(drawn()).toEqual(['bu1', 'bu2']);
+  });
   it('is said without Open where it can’t', async () => {
     expect(await go('bm2-u0', { conversation: 'elsewhere' })).toBe('said');
     expect(farOf(APP).said).toMatchObject({ why: 'moved-on', open: null });

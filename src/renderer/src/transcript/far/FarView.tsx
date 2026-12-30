@@ -55,7 +55,7 @@ function messageRead(window: FarWindow, list: TranscriptListHandle | null): Mess
  * Reads the window on as the reader comes near its end, and hands them to the present where it can take its place.
  * `apart`: the window holds the last thing written and can't be shown to go on in the present.
  */
-function useOnwards(tab: AppSessionId, window: FarWindow, root: React.RefObject<HTMLElement | null>, list: React.RefObject<TranscriptListHandle | null>, handsOver: boolean): boolean {
+function useOnwards(tab: string, window: FarWindow, root: React.RefObject<HTMLElement | null>, list: React.RefObject<TranscriptListHandle | null>, handsOver: boolean): boolean {
   const { end, loadingNewer } = useStore(window.state);
   const rows = useTranscriptStore((state) => state.entries[window.key]?.rows);
   const [apart, setApart] = useState(false);
@@ -183,7 +183,7 @@ function BackToNow({ tab }: { tab: AppSessionId }) {
   );
 }
 
-function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpen; agent: boolean }) {
+function FarWindowView({ tab, session, shown, agent }: { tab: string; session: AppSessionId | null; shown: FarOpen; agent: boolean }) {
   const { window, landing } = shown;
   const { key } = window;
   const root = useRef<HTMLElement>(null);
@@ -192,12 +192,12 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   const phase = useTranscriptStore((store) => store.entries[key]?.phase);
   const registered = useRegisteredActions();
   const beyond = useMemo(() => beyondOf(tab, window), [tab, window]);
-  const ownerLane = useViewLane(tab);
-  const promptAuthor = usePromptAuthor(tab);
-  const now = useSessions(() => conversationIn(tab));
+  const ownerLane = useViewLane(session);
+  const promptAuthor = usePromptAuthor(session);
+  const now = useSessions(() => (session === null ? null : conversationIn(session)));
   const machine = nameOfMachine(window.machine);
   const ended = state.session.is === 'ended';
-  const presents = !ended && window.held.conversation === now && window.machine === machineFor(tab); // the present is of the same conversation, on the same machine
+  const presents = session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine
   const apart = useOnwards(tab, window, root, list, presents && !agent);
 
   useLayoutEffect(() => window.readBy(() => messageRead(window, list.current)), [window]);
@@ -228,22 +228,23 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   // session is in this conversation, and is its name otherwise; an agent's transcript opens over this window
   const actions = useMemo<TranscriptActions>(() => ({
     ...NO_ACTIONS,
-    openExternal: (url, _, options) => registered.openExternal(url, tab, options),
+    openExternal: (url, _, options) => registered.openExternal(url, session, options),
     openSubagent: (ref) => void goToAgent(tab, window, ref),
     ...(presents && {
-      openFile: (path, line, _, options) => registered.openFile(path, line, tab, options),
-      loadSpill: (spill) => registered.loadSpill(spill, tab),
+      openFile: (path, line, _, options) => registered.openFile(path, line, session, options),
+      loadSpill: (spill) => registered.loadSpill(spill, session),
     }),
-  }), [registered, tab, window, presents]);
+  }), [registered, tab, session, window, presents]);
 
   const back = useCallback(() => leaveFar(tab), [tab]);
-  const other = now !== null && window.held.conversation !== now;
-  const heading = agent ? FAR.headingAgent(shown.title) : ended && state.session.is === 'ended' ? FAR.headingEnded(state.session.title) : other ? FAR.headingOther : FAR.heading;
-  const where = ended && state.session.is === 'ended' ? FAR.ended(state.session.at === null ? null : formatDate(Date.parse(state.session.at)), machine) : window.machine !== machineFor(tab) ? FAR.on(machine) : null;
+  const other = session !== null && now !== null && window.held.conversation !== now;
+  const over = state.session.is === 'ended' && !other ? state.session : null; // of a session's earlier conversation, that it isn't this one says more
+  const heading = agent ? FAR.headingAgent(shown.title) : other ? FAR.headingOther : over !== null || session === null ? FAR.headingEnded(over?.title ?? null) : FAR.heading;
+  const where = over !== null ? FAR.ended(over.at === null ? null : formatDate(Date.parse(over.at)), machine) : session === null || window.machine !== machineFor(session) ? FAR.on(machine) : null;
   const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
   const foot = (
     <div className="far-foot thread-column">
-      {!agent && !ended && state.end && (other || apart) ? (
+      {!agent && state.end && (other || (apart && !ended)) ? (
         <div className="transcript-boundary" data-far-foot="">
           <span className="transcript-boundary-rule" aria-hidden="true" />
           <button type="button" className="far-goes-on" onClick={back}>{other ? FAR.startedOver : FAR.goesOn}</button>
@@ -280,12 +281,13 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
           history={{ foot }}
         />
       </FindBeyondProvider>
-      {!ended && <BackToNow tab={tab} />}
+      {session !== null && <BackToNow tab={session} />}
     </section>
   );
 }
 
-export function FarView({ tab }: { tab: AppSessionId }) {
+/** `session`: whose present is under it; null in a tab of the conversation's own, which has nothing to go back to. */
+export function FarView({ tab, session }: { tab: string; session: AppSessionId | null }) {
   const { open, agent } = useFar((state) => state.tabs[tab] ?? NO_FAR);
   // What brings the person to something in the present brings the present back: a message they sent, a jump to one of its rows
   useEffect(() => {
@@ -303,5 +305,5 @@ export function FarView({ tab }: { tab: AppSessionId }) {
     });
   }, [tab]);
   const shown = agent ?? open;
-  return shown === null ? null : <FarWindowView key={shown.window.key} tab={tab} shown={shown} agent={agent !== null} />;
+  return shown === null ? null : <FarWindowView key={shown.window.key} tab={tab} session={session} shown={shown} agent={agent !== null} />;
 }

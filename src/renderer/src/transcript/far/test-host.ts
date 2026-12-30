@@ -37,7 +37,7 @@ export class TestHost implements HistoryHost {
   delayMs = 0;
   private readonly waiting = new Set<() => void>();
 
-  constructor(readonly turns = 2) {}
+  constructor(public turns = 2) {}
 
   keep(conversation: string, events: SessionEvent[], appSessionId: string | null = null): Kept {
     const kept: Kept = { events: events.map((event) => ({ ...event, sessionId: conversation as SessionId, seq: null })), branch: 1, appSessionId, ended: null, gone: new Map(), agents: new Map() };

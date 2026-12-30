@@ -12,6 +12,7 @@ export const FAR = {
   headingOther: 'From this session’s earlier conversation',
   headingAgent: (name: string | null) => (name === null ? 'Subagent, as it was' : `Subagent · ${name}`),
   headingEnded: (title: string | null) => title ?? 'Conversation',
+  tab: 'Conversation', // to be read, in a tab of its own
   on: (machine: string) => `on ${inside(machine)}`,
   ended: (when: string | null, machine: string) => (when === null ? `Ended · on ${inside(machine)}` : `Ended ${when} · on ${inside(machine)}`),
   back: 'Back to now',
@@ -27,6 +28,7 @@ export const FAR = {
   cancel: 'Cancel',
   open: 'Open',
   dismiss: 'Dismiss',
+  close: 'Close',
 } as const;
 
 export function noPlaceWords(why: NoPlace, machine: string): string {

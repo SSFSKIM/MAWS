@@ -2,7 +2,7 @@
 // is gone to by its place; nothing between is loaded. A match the present draws is gone to there, any other as the tab's
 // far window, and one whose words the rows don't show (a thought's, a word cut by a shortened line) is passed over in the
 // same press. Nothing runs on the machine between two asks: a search ends by not asking on.
-import type { HistoryFindFrom, HistorySearch } from '@shared/graph/history-place';
+import type { HistorySearch } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
 import { machineFor } from '../../ipc/machine';
@@ -18,6 +18,7 @@ import { FarWindow } from './window';
 
 const READING_MS = 150;
 const STALE_TIMES = 3; // a transcript that is read otherwise each time it is asked is not being searched
+type HistoryFindFrom = HistoryFindInput['from'];
 type Match = NonNullable<HistorySearch['match']>;
 type Around = { message: MessageUuid; block?: number };
 
@@ -43,9 +44,10 @@ function firstDrawn({ state }: TranscriptEntry): Around | null {
 }
 
 /** `source`: the far window it is searched on from; null for the tab's present. */
-export async function findOnward(tab: AppSessionId, source: FarWindow | null, words: string, direction: FindDirection, told: (share: number) => void, ended: AbortSignal): Promise<FoundBeyond> {
-  const machine = source?.machine ?? machineFor(tab);
-  const conversation: SessionId | null = source?.held.conversation ?? conversationIn(tab);
+export async function findOnward(tab: string, source: FarWindow | null, words: string, direction: FindDirection, told: (share: number) => void, ended: AbortSignal): Promise<FoundBeyond> {
+  const session = tab as AppSessionId; // what is read of it, only a session's tab has
+  const machine = source?.machine ?? machineFor(session);
+  const conversation: SessionId | null = source?.held.conversation ?? conversationIn(session);
   if (conversation === null || historyHost().finds(machine) === false) return 'unserved';
   const agent = source?.agentId;
   const key = source?.key ?? tab;
@@ -92,7 +94,7 @@ export async function findOnward(tab: AppSessionId, source: FarWindow | null, wo
     const sought: Sought = match;
     const fromAfter = direction === 'earlier';
     const present = entryOf(tab);
-    if (source !== null && agent === undefined && present?.phase === 'live' && useTranscriptStore.getState().attached(tab) && conversationIn(tab) === conversation && machineFor(tab) === machine && turnDrawing(present, match.message) !== null) {
+    if (source !== null && agent === undefined && present?.phase === 'live' && useTranscriptStore.getState().attached(tab) && conversationIn(session) === conversation && machineFor(session) === machine && turnDrawing(present, match.message) !== null) {
       const at = shownAt(tab, present, sought, words, fromAfter);
       return at === null ? 'passed' : arrive(tab, at, () => leaveFar(tab));
     }

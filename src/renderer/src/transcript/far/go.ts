@@ -41,7 +41,7 @@ export type Arrival = 'present' | 'window' | 'said' | 'stopped';
 const READING_MS = 500;
 const PRESENT_READ_MS = 1_500; // how long a present still being read may take to turn out to have the message
 const PRESENT_THERE_MS = 10_000; // and to be there at all, where it is what has to be walked back
-const going = new Map<AppSessionId, { stop: () => void }>();
+const going = new Map<string, { stop: () => void }>(); // by tab
 
 export const nameOfMachine = (machine: string): string => machineName(useMachines.getState().machines, machine as MachineRef, ipc.localMachine);
 
@@ -60,12 +60,13 @@ export function goToCall(tab: AppSessionId, link: { messageUuid: MessageUuid | n
   void goToPlace({ tab, machine: isAddress(tab) ? machineOf(tab) : ipc.localMachine, place: { message, ...(conversation !== null && { conversation }) }, cell, turnId });
 }
 
-/** Another machine that lists the conversation's session. */
-function listedElsewhere(conversation: SessionId, than: string): string | null {
+/** The sessions the lists show in a conversation, each with its machine. */
+export function listedIn(conversation: SessionId): { session: AppSessionId; machine: string }[] {
   const { records, listed } = useSessions.getState();
   const sessions = [...[...records.values()].filter((record) => record.engineSessionId === conversation).map((record) => record.appId), ...[...listed.keys()].filter((address) => (bareOf(address) as string) === conversation)];
-  return sessions.map((address) => (isAddress(address) ? machineOf(address) : ipc.localMachine)).find((machine) => machine !== than) ?? null;
+  return sessions.map((session) => ({ session, machine: isAddress(session) ? machineOf(session) : ipc.localMachine }));
 }
+const listedElsewhere = (conversation: SessionId, than: string): string | null => listedIn(conversation).find(({ machine }) => machine !== than)?.machine ?? null;
 
 /** To the place in the present, where that is this conversation for certain and draws the message. */
 function landInPresent({ tab, place, supposed, cell, turnId, view }: WayTo): boolean {
@@ -104,7 +105,7 @@ function presentRead(tab: AppSessionId, ms: number, ended: AbortSignal): Promise
 }
 
 /** The machine's answer, through its first reading of the transcript and a link that is down, each told of; null once called off. */
-async function answerOf(tab: AppSessionId, machine: string, ask: HistoryAsk, ended: AbortSignal): Promise<Exclude<HistoryHeard, { is: 'reading' | 'away' }> | null> {
+async function answerOf(tab: string, machine: string, ask: HistoryAsk, ended: AbortSignal): Promise<Exclude<HistoryHeard, { is: 'reading' | 'away' }> | null> {
   for (;;) {
     const heard = await historyHost().ask(machine, ask);
     if (ended.aborted) return null;
@@ -123,7 +124,7 @@ async function answerOf(tab: AppSessionId, machine: string, ask: HistoryAsk, end
   }
 }
 
-export function stopGoing(tab: AppSessionId): void {
+export function stopGoing(tab: string): void {
   going.get(tab)?.stop();
 }
 
@@ -213,7 +214,7 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
       const { message, block, words } = place;
       openFar(tab, new FarWindow(machine, answer), { message, ...(block !== undefined && { block }), ...(words !== undefined && { words }), ...(cell !== undefined && { cell }), ...(turnId !== undefined && { turnId }), ...(view !== undefined && { view }) });
     };
-    if (movedOn() && conversationIn(tab) !== answer.conversation && answer.session.is === 'there') return say('moved-on', machine, open);
+    if (movedOn() && conversationIn(tab) !== answer.conversation) return say('moved-on', machine, open);
     open();
     return finish('window');
   };
@@ -235,8 +236,28 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
   return say(movedOn() ? 'moved-on' : 'unavailable', way.machine);
 }
 
+/** To a place in the tab opened to read its conversation in (./open.ts): there is no present to look in, nor to read back. */
+export async function readPlace(tab: string, { machine, place }: { machine: string; place: Place }): Promise<Arrival> {
+  stopGoing(tab);
+  const ended = new AbortController();
+  going.set(tab, { stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
+  setFar(tab, { said: null, going: { is: 'finding', share: null } });
+  const { conversation, ...around } = place;
+  const heard = historyHost().serves(machine) === false ? ({ is: 'older' } as const) : await answerOf(tab, machine, { of: { conversation }, from: { around } }, ended.signal);
+  if (heard === null) return 'stopped';
+  going.delete(tab);
+  setFar(tab, { going: null });
+  if (heard.is === 'window') {
+    openFar(tab, new FarWindow(machine, heard), around);
+    return 'window';
+  }
+  // that a machine can't read a transcript is no more to be told apart, of a conversation nobody is in, than that there is none
+  setFar(tab, { said: { why: heard.is === 'gone' ? heard.why : heard.is === 'older' ? 'older' : 'unavailable', machine, open: null } });
+  return 'said';
+}
+
 /** What an agent of a far window's conversation did, as history over that window: its own right to be read is judged for it. */
-export async function goToAgent(tab: AppSessionId, from: FarWindow, agent: { agentId: AgentId | null; name: string }): Promise<Arrival> {
+export async function goToAgent(tab: string, from: FarWindow, agent: { agentId: AgentId | null; name: string }): Promise<Arrival> {
   stopGoing(tab);
   const ended = new AbortController();
   going.set(tab, { stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
