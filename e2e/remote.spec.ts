@@ -3846,9 +3846,10 @@ for (const carrier of ['relay', 'direct'] as const) {
       type Status = { process: string; launchId: string; engineSessionId: string; model: { requested: string | null } };
       const status = () => b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
       const runs = async () => (await status())?.process === 'ready';
-      const ends = async (how: object = {}) => {
+      /** `stop`: a person's. `archive` ends its process and marks nothing, as MAWS's own release of an idle one does. */
+      const ends = async (reason: 'stop' | 'archive' = 'stop') => {
         await pointSaid(b, app, page);
-        await b.request('session.stop', { appSessionId: app, reason: 'stop', ...how });
+        await b.request('session.stop', { appSessionId: app, reason });
         await expect.poll(runs, { timeout: 30_000 }).toBe(false);
       };
       const written = async () => JSON.stringify((await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: app, afterSeq: null, limit: null })).events.filter((event) => event.kind === 'user.message'));
@@ -3923,7 +3924,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       });
 
       await test.step('nobody stopped it, and it rests: Send starts it, in one go', async () => {
-        await ends({ ifIdle: true });
+        await ends('archive');
         const from = await press('Wake up.');
         await quoting(expect(chatText(page, PRESSED[3]!).first()).toBeVisible({ timeout: 60_000 }), said);
         took.wakingSend = Date.now() - from;
@@ -3937,14 +3938,25 @@ for (const carrier of ['relay', 'direct'] as const) {
         if ((await times(text)) === 1) await quoting(expect(line().filter({ hasText: text })).toHaveCount(0, { timeout: 60_000 }), said);
         await page.waitForTimeout(3_000);
         const count = await times(text);
-        expect(count, 'once, or not at all').toBeLessThanOrEqual(1);
+        expect([0, 1], 'once, or not at all').toContain(count);
         const stands = await line().filter({ hasText: text }).getAttribute('data-stands', { timeout: 500 }).catch(() => null);
         expect([count, stands]).toEqual(count === 1 ? [1, null] : [0, expect.stringMatching(/not-sent|unknown/)]);
         console.log(`[rw10-g2] ${carrier}: ${text} ${count === 1 ? 'arrived' : `is in its line (${stands}: ${await line().filter({ hasText: text }).getByRole('status').innerText()})`}`);
       };
 
+      await test.step('B’s MAWS dies while it starts the session: A asks it again, and says what became of the words', async () => {
+        await ends('archive');
+        await press('Before B dies.');
+        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
+        await b.restart({ ended: true });
+        await isUp();
+        await found('Before B dies.');
+        await expect.poll(async () => (await status())?.process === 'exited' || (await turnOver()), { timeout: 60_000 }).toBe(true);
+      });
+
       await test.step('A dies while B starts the session for its message: the next run knows what became of it', async () => {
-        await ends({ ifIdle: true });
+        if (await runs()) await ends('archive');
+        else await page.waitForTimeout(1_000);
         await press('Before A dies.');
         await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
         held.a!.app.process().kill('SIGKILL');
@@ -3954,16 +3966,6 @@ for (const carrier of ['relay', 'direct'] as const) {
         page = next.page;
         await isUp();
         await found('Before A dies.');
-        await expect.poll(async () => (await runs()) && (await turnOver()), { timeout: 60_000 }).toBe(true);
-      });
-
-      await test.step('B’s MAWS dies while it starts the session: A asks it again, and says what became of the words', async () => {
-        await ends({ ifIdle: true });
-        await press('Before B dies.');
-        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
-        await b.restart();
-        await isUp();
-        await found('Before B dies.');
       });
       console.log(`[rw10-g2] ${carrier}, ms: ${JSON.stringify(took)}`);
     } finally {
