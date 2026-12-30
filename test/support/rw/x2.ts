@@ -99,6 +99,7 @@ export function control(child: ChildProcessWithoutNullStreams, graceMs=25_000) {
       requireEvidence(!line.done, 'missing X2 reply');
       const reply: unknown = JSON.parse(line.value);
       const data = z.looseObject({id:z.literal(id),ok:z.literal(true)}).safeParse(reply);
+      if (!data.success) console.log('producer',op,(reply as {error?:string}).error);
       requireEvidence(data.success, 'invalid X2 reply');
       return data.data;
     } catch {
