@@ -1600,6 +1600,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(line),
   });
   machines.followUpkeep((machine) => upkeep.of(machine));
+  machines.departures.add(upkeep.departures); // RW11 H3
   registerUpkeepHandlers({ register: registerMainHandler, runs: upkeep });
   shutdown.add('ssh add', () => {
     sshAdd.dispose();

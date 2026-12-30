@@ -321,3 +321,67 @@ describe('whose it is', () => {
     expect(under(next, mine)).toBe('unknown');
   });
 });
+
+// RW11 H3: ../machines/departures.ts tells it.
+describe('a machine that was removed, or enrolled again', () => {
+  const mark = { version: 4, hash: 'h', certified: {} };
+  const removed = new Map([[M as string, { is: 'removed' as const, name: 'mini' }]]);
+  const begun = (app: App, under: string, asked = UPDATE) => {
+    const record = app.kept.begin(M, under, asked);
+    record.step('let-go');
+    record.end('unknown');
+  };
+
+  it('what was asked of it goes, here and on the disk, with the mark in the same write; what is asked of it since is left', () => {
+    const app = new App();
+    begun(app, 'me.keys');
+    expect(app.kept.departures.mark()).toBeNull();
+    app.bound = { is: 'unread' }; // nobody can say yet whose it would be
+    void app.kept.departures.tell(removed, mark);
+    expect(JSON.parse(file())).toEqual({ version: 1, departures: mark, asked: [] });
+    app.bound = { is: 'bound', binding: 'me.keys' };
+    expect(app.stands).toBeUndefined();
+
+    app.bound = { is: 'bound', binding: 'me.keys-2' };
+    begun(app, 'me.keys-2');
+    begun(app, 'you.keys', RESTART);
+    void app.kept.departures.tell(removed, { ...mark, version: 5 });
+    expect(JSON.parse(file()).asked).toMatchObject([{ under: 'me.keys-2' }]);
+    expect(app.stands).toBe('unknown');
+    const next = again(app);
+    expect(next.kept.departures.mark()).toEqual({ ...mark, version: 5 });
+    next.bound = { is: 'bound', binding: 'me.keys-2' };
+    expect(next.stands).toBe('unknown');
+  });
+
+  it('one of another machine is left, and later writes keep the mark', () => {
+    const app = new App();
+    begun(app, 'me.keys');
+    void app.kept.departures.tell(new Map([['OtherMachineRef0000000', { is: 'removed' as const, name: 'studio' }]]), mark);
+    expect(app.stands).toBe('unknown');
+    app.kept.dismiss(M);
+    expect(JSON.parse(file())).toEqual({ version: 1, departures: mark, asked: [] });
+  });
+
+  it('one that is under way says nothing more once it ends', () => {
+    const app = new App();
+    const record = app.kept.begin(M, 'me.keys', UPDATE);
+    record.step('let-go');
+    app.bound = { is: 'none' };
+    void app.kept.departures.tell(removed, mark);
+    record.end('in');
+    app.bound = { is: 'bound', binding: 'me.keys' };
+    expect([app.stands, JSON.parse(file()).asked]).toEqual([undefined, []]);
+  });
+
+  it('is told again where the disk refuses it', () => {
+    const app = new App();
+    begun(app, 'me.keys');
+    app.bound = { is: 'none' };
+    rmSync(join(dir, UPKEEP_FILE));
+    mkdirSync(join(dir, UPKEEP_FILE, 'in-the-way'), { recursive: true });
+    expect(() => void app.kept.departures.tell(removed, mark)).toThrow();
+    app.bound = { is: 'bound', binding: 'me.keys' };
+    expect([app.kept.departures.mark(), app.stands]).toEqual([null, 'unknown']);
+  });
+});

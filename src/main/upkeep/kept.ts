@@ -12,14 +12,18 @@
 // - Of another person, or under other keys, nothing is shown and nothing settled. What never began there is put away then;
 //   what may still be going on waits for its own binding.
 // - A start and a restart are told by the start that a `mawsd` names, never by its build.
+// - What was asked of a machine that was removed or enrolled again while this app was away goes too (../machines/departures.ts,
+//   RW11 H3): only what was asked of it as it stands now is left.
 import * as fs from 'node:fs';
 import * as z from 'zod';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { UPDATE_LASTS_MS } from '@shared/daemon/confirmed';
 import { sameCommit } from '@shared/machine/build';
+import type { DepartureMark } from '@shared/machine/departures';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { BuildSchema, UPKEEP_ACTS, type Build, type Upkeep } from '@shared/machine/update';
 import type { Bound } from '../keep/binding';
+import { readMark, type DepartureStore } from '../machines/departures';
 
 export const UPKEEP_FILE = 'machine-upkeep.json';
 /** Beyond the installer's ten minutes: the last piece's way there, its unpacking, and the service's start. */
@@ -66,6 +70,7 @@ export interface KeptUpkeep {
   dismiss(machine: MachineRef): void;
   /** What the machines say, or who is here, is another. */
   look(): void;
+  readonly departures: DepartureStore;
   stop(): void;
 }
 
@@ -98,12 +103,14 @@ function settledBy(rec: Rec, heard: Heard, now: number): Rec['settled'] {
 
 export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
   const { log, now } = deps;
-  const recs = new Map<string, Rec>();
+  let recs = new Map<string, Rec>();
+  let mark: DepartureMark | null = null; // RW11 H3: how far of the org's machines this was told, in the same file
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
 
   try {
-    const data = z.object({ version: z.literal(1), asked: z.array(z.unknown()) }).parse(JSON.parse(fs.readFileSync(deps.file, 'utf8')));
+    const data = z.object({ version: z.literal(1), asked: z.array(z.unknown()), departures: z.unknown().optional() }).parse(JSON.parse(fs.readFileSync(deps.file, 'utf8')));
+    mark = readMark(data.departures);
     for (const one of data.asked) {
       const read = RecSchema.safeParse(one);
       if (!read.success) continue;
@@ -117,7 +124,7 @@ export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
   function write(): void {
     const open = [...recs.values()].flatMap((rec) => (rec.before !== undefined && !letGo(rec) ? [rec.before, rec] : [rec]));
     const asked = open.filter(({ settled }) => settled === null).map((rec) => RecSchema.strip().parse(rec));
-    atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, asked })}\n`);
+    atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, ...(mark !== null && { departures: mark }), asked })}\n`);
   }
   function keep(): void {
     try {
@@ -175,6 +182,23 @@ export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
     tell();
   }
 
+  const departures: DepartureStore = {
+    name: 'what was asked of the machines over SSH',
+    mark: () => mark,
+    tell(gone, next) {
+      const before = { recs, mark };
+      recs = new Map([...recs].filter(([key, { ref }]) => !gone.has(ref) || key === here(ref)));
+      mark = next;
+      try {
+        write();
+      } catch (error) {
+        ({ recs, mark } = before);
+        throw error;
+      }
+      look();
+    },
+  };
+
   return {
     of,
     begin(machine, under, asked) {
@@ -226,6 +250,7 @@ export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
       look();
     },
     look,
+    departures,
     stop() {
       stopped = true;
       if (timer !== null) clearTimeout(timer);

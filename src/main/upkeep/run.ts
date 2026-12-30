@@ -23,6 +23,7 @@ import { MACHINE_SAYS_CAPABILITY } from '@shared/machine/says';
 import { UPKEEP_REFUSALS, type Begun, type Build, type Finding, type RunEnd, type UpdateAsked, type UpdateFacts, type Upkeep, type UpkeepRefusal, type UpkeepRun, type UpkeepStatus } from '@shared/machine/update';
 import { DEFAULT_LABEL } from '../../mawsd/units/unit';
 import type { Bound } from '../keep/binding';
+import type { DepartureStore } from '../machines/departures';
 import type { RemoteLink } from '../machines/remote/link';
 import type { OrgSession } from '../org/session';
 import type { SshAsk, SshSession, SshTarget } from '../ssh';
@@ -83,6 +84,8 @@ export interface UpkeepRuns {
   answer(input: { run: number; prompt: number; answer: string | null }): void;
   cancel(run: number): boolean;
   dismiss(machine: MachineRef): void;
+  /** The record's (./kept.ts). */
+  readonly departures: DepartureStore;
   /** Every run ends, and its SSH with it. */
   close(): Promise<void>;
 }
@@ -401,6 +404,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   return {
     status,
     of: (machine) => kept.of(machine),
+    departures: kept.departures,
     async ask(machine, chats) {
       questions.delete(machine);
       if (going(machine) || taking.has(machine)) return { answered: false, why: 'busy' };
