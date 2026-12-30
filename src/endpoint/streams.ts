@@ -241,18 +241,21 @@ class PtyStream extends Stream {
         if (m.offset > record.next) return this.end('malformed'); // a gap: bytes the device never sent here
         if (end <= record.next) return; // a resend of what was written
         const { text, carry } = utf8Cut(record.carry, bytes.subarray(record.next - m.offset));
+        // the device may have let go of what it sent meanwhile, on a stream opened since: the record never goes back
+        const moved = () => {
+          if (end > record.next) [record.next, record.carry] = [end, carry];
+        };
         if (text !== '') {
           const written = await this.host('pty-host', 'pty.write', { ptyId: this.ptyId, data: text }).catch((error: unknown) => {
-            [record.next, record.carry] = [end, carry];
+            moved();
             throw error;
           });
           if (!written.ok) {
-            if (OUTCOME_UNKNOWN.has(written.error.code)) [record.next, record.carry] = [end, carry];
+            if (OUTCOME_UNKNOWN.has(written.error.code)) moved();
             throw new Error(written.error.code);
           }
         }
-        record.next = end;
-        record.carry = carry;
+        moved();
       })
       .catch((error: unknown) => {
         landed = false;
@@ -809,7 +812,7 @@ export class Streams {
       this.#inputs.set(key, record);
     } else {
       // A reopen in the same epoch: what the endpoint wrote stands; bytes the device says it won't send again are skipped.
-      record.next = Math.max(record.next, inputFrom);
+      if (inputFrom > record.next) [record.next, record.carry] = [inputFrom, new Uint8Array(0)]; // and half a character before them
     }
     record.forget?.();
     record.forget = null;

@@ -26,6 +26,10 @@
 //   refunds) is held here and sent again from its first offset on the next stream, which also names the end of what was
 //   already sent (`inputSent`): a machine that lost its record of the epoch (its endpoint restarted) drops the resend
 //   below it rather than write it twice, at most once.
+// - Input waits for a machine that doesn't answer for 5 s (`keysKeptMs`), from its last answer or the first key it left
+//   unanswered. Then all of it the machine hasn't taken is let go (a part of a command alone would be worse than none),
+//   what was sent among it neither sent again nor known to have arrived, and `pty.write` is refused `KEYS_NOT_TAKEN`
+//   until the machine answers. Closed `behind` is this app's own delay, and its input waits as long as that takes.
 // - Resize is a stream control. The latest geometry is sent again on every stream (one in flight may die with its
 //   channel; the pty takes a size it has as nothing).
 // - A pty's exit closes its stream `exit` after its output: the stream is opened once more from its end to read the exit
@@ -42,6 +46,7 @@ import type { HostState } from '@shared/ipc/schema/common';
 import { PtyHeldSchema, PtyInfoSchema, PtyOpAttachSchema, type PtyCheckpoint, type PtyExit, type PtyId } from '@shared/ipc/schema/pty';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActHandle, ActOutcome, RemoteLink, RemoteStream, StreamOpened } from '../machines/remote/link';
+import { KEYS_KEPT_MS, KEYS_NOT_TAKEN } from '@shared/machine/keys-away';
 import { refusalError } from '../machines/remote/dispatch';
 import { ownerOf, type Retry } from '../machines/remote/owner';
 import { outcomeAsResult, pendingResult } from './remote-outcomes';
@@ -51,8 +56,10 @@ export interface RemotePtyTiming {
   streamRetryMs: readonly [number, number];
   /** The most input held for the machine (sent and not yet taken, or waiting for a stream) before a write is refused. */
   inputHeldMax: number;
+  /** How long input waits for a machine that doesn't answer. */
+  keysKeptMs: number;
 }
-export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: 4 * 1024 * 1024 };
+export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: 4 * 1024 * 1024, keysKeptMs: KEYS_KEPT_MS };
 
 /** The pty acts §L offers, each under the pty host's ledger. */
 export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor', 'pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore']);
@@ -109,6 +116,11 @@ type Pty = {
   heldBytes: number;
   /** The end of the input handed to a stream in this epoch: an endpoint that lost its record drops what lies below it. */
   inputSent: number;
+  /** Since when the machine has left input untaken while a stream was open: its oldest, or its last taking of some; null with none held. */
+  heldSince: number | null;
+  /** Since when no stream is open, or the machine left input untaken before that; null while one is, or none is asked for (`behind`). */
+  awaySince: number | null;
+  letGo: ReturnType<typeof setTimeout> | null;
   /** The latest geometry the renderer asked for: sent on every stream, since one in flight may die with its channel. */
   geometry: { cols: number; rows: number } | null;
   attach: Attach | null;
@@ -157,6 +169,12 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
         last = state;
         revisions.set(link.machine, (revisions.get(link.machine) ?? 1) + 1);
         deps.emit(link.machine, 'pty.hostState', hostState(link));
+        if (state !== 'ready') return;
+        for (const pty of ptys.values()) {
+          if (pty.link !== link || pty.awaySince === null) continue;
+          answers(pty); // it answers again: keys typed until its stream is open wait for that, from now
+          away(pty, deps.now());
+        }
       }),
     );
   }
@@ -169,7 +187,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     const again = ownerOf(link).retry({ backoffMs: deps.timing.streamRetryMs });
     let pty = ptys.get(key);
     if (pty === undefined) {
-      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, geometry: null, attach: null, again, exitSaid: false };
+      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, heldSince: null, awaySince: null, letGo: null, geometry: null, attach: null, again, exitSaid: false };
       ptys.set(key, pty);
     }
     pty.again.stop();
@@ -183,6 +201,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     const serial = ++pty.serial;
     pty.live = false;
     pty.openedAt = pty.next;
+    away(pty, deps.now());
     const mine = () => serial === pty.serial;
     // Input is sent in order and refunded only once sent, so the first unrefunded offset never passes the end of what
     // was sent. An open that broke it would be malformed to the machine, which ends the whole channel: were it ever
@@ -203,11 +222,46 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     );
   }
 
+  /** No stream is open from `since` on: what the machine hasn't taken waits its time from then, and is let go. */
+  function away(pty: Pty, since: number): void {
+    if (pty.awaySince !== null) return;
+    pty.awaySince = since;
+    pty.letGo = setTimeout(() => {
+      pty.letGo = null;
+      if (pty.heldBytes === 0 || pty.phase === 'ended') return;
+      log(pty, `${pty.heldBytes} bytes of input let go: the machine hasn’t answered for ${deps.timing.keysKeptMs} ms`);
+      dropHeld(pty);
+      if (pty.stream !== null) reopen(pty); // the one under way names the offsets of what was let go
+    }, Math.max(0, since + deps.timing.keysKeptMs - deps.now()));
+    pty.letGo.unref?.();
+  }
+
+  function answers(pty: Pty): void {
+    pty.awaySince = null;
+    if (pty.letGo !== null) clearTimeout(pty.letGo);
+    pty.letGo = null;
+  }
+
+  /** The held input is dropped: what was never sent gives its offsets back (the machine wrote nothing past `inputSent`), so the next stream opens with `inputFrom` = `inputSent`. */
+  function dropHeld(pty: Pty): void {
+    pty.held = [];
+    pty.heldBytes = 0;
+    pty.heldSince = null;
+    pty.inputNext = pty.inputSent;
+  }
+
+  /** Whether the machine has left what was asked of it unanswered for too long to take more input for it. */
+  const silent = (pty: Pty): boolean => {
+    const since = pty.awaySince ?? (pty.live ? pty.heldSince : null);
+    return since !== null && deps.now() - since >= deps.timing.keysKeptMs;
+  };
+
   /** Opened again: from the attach's start while one waits for its ring, else from what was said. */
   const reopen = (pty: Pty) => open(pty, pty.attach?.from ?? pty.next);
 
   function onOpened(pty: Pty, opened: StreamOpened): void {
     pty.live = true;
+    answers(pty);
     const ring = opened.pty ?? null;
     pty.credited = ring?.ringStart ?? pty.next;
     if (pty.phase === 'exiting') {
@@ -219,6 +273,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     if (pty.heldBytes > 0) {
       pty.stream!.send(concat(pty.held));
       pty.inputSent = pty.inputNext;
+      pty.heldSince = deps.now();
     }
     if (pty.geometry !== null) pty.stream!.control({ resize: pty.geometry }); // idempotent: the pty takes the size it has
     finishAttach(pty);
@@ -271,6 +326,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   function taken(pty: Pty, bytes: number): void {
     let left = Math.min(bytes, pty.heldBytes);
     pty.heldBytes -= left;
+    pty.heldSince = pty.heldBytes > 0 ? deps.now() : null;
     while (left > 0) {
       const head = pty.held[0];
       if (head.byteLength <= left) {
@@ -287,6 +343,8 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.stream = null;
     pty.live = false;
     if (pty.phase === 'ended') return;
+    if (reason === 'behind') answers(pty);
+    else away(pty, reason === 'carrier' ? Math.min(deps.now(), pty.heldSince ?? Infinity) : deps.now());
     const usable = !stopped && deps.remote(pty.machine) === pty.link && pty.link.ended() === null;
     switch (reason) {
       case 'carrier':
@@ -348,11 +406,8 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.stream?.close();
     pty.stream = null;
     pty.live = false;
-    // The held input is dropped: what was never sent gives its offsets back (the machine wrote nothing past `inputSent`),
-    // so a terminal bound again goes on in the same epoch from there, `inputFrom` = `inputSent`.
-    pty.held = [];
-    pty.heldBytes = 0;
-    pty.inputNext = pty.inputSent;
+    answers(pty);
+    dropHeld(pty); // a terminal bound again goes on in the same epoch from there
     if (reason !== null) log(pty, `ended (${reason})`);
     sayExit(pty, null);
     const attach = pty.attach;
@@ -438,7 +493,9 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
         if (pty === null) return notAttached(name, link);
         const bytes = new Uint8Array(Buffer.from(String(fields.data), 'utf8'));
         if (bytes.byteLength === 0) return ok(undefined);
+        if (silent(pty)) return failure('host_unavailable', `pty.write: ${link.name} doesn’t answer`, KEYS_NOT_TAKEN);
         if (pty.heldBytes + bytes.byteLength > deps.timing.inputHeldMax) return failure('host_unavailable', `pty.write: too much input is waiting for ${link.name}`);
+        if (pty.heldBytes === 0) pty.heldSince = deps.now();
         pty.held.push(bytes);
         pty.heldBytes += bytes.byteLength;
         pty.inputNext += bytes.byteLength;

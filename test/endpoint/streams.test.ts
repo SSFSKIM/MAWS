@@ -297,6 +297,23 @@ describe('the pty stream', () => {
     await until(() => ofStream(a2, third.id).some((m) => m.t === 'streamCredit'), 'the input credit refunded');
   });
 
+  it('skips input the device let go of, half a character it had begun with it', async () => {
+    const f = await start();
+    const ptyId = f.pty.spawn('app-1');
+    const a = await openRemote(f, org.a1, org.A);
+    const { action } = await run(f, a, 'pty.attach', { ptyId });
+    const epoch = id16();
+    const first = await openPty(a, action.opId, ptyId, { epoch });
+    await a.channel.send({ t: 'streamData', id: first.id, offset: 0, data: b64(Buffer.from('aé').subarray(0, 2)) });
+    await until(() => f.pty.writes.length === 1, 'the first write');
+    drop(a); // the rest of `aé` was sent, and never came
+    const a2 = await openRemote(f, org.a1, org.A);
+    const second = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 3, inputSent: 3 });
+    await a2.channel.send({ t: 'streamData', id: second.id, offset: 3, data: b64('w') });
+    await until(() => f.pty.writes.length === 2, 'what is typed next');
+    expect(f.pty.writes.map((w) => w.data)).toEqual(['a', 'w']);
+  });
+
   it('resizes through `pty.resize`, closes `malformed` on another control, and closes `exit` after what it holds when the pty exits', async () => {
     const f = await start();
     const ptyId = f.pty.spawn('app-1');
