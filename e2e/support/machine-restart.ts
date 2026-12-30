@@ -29,9 +29,10 @@ export const FOLDER = 'atlas';
 /** Whether what B says is kept from A for now. */
 interface Ear { deaf: boolean }
 async function eared(target: string, ear: Ear): Promise<LoopbackPipe> {
-  const port = Number(new URL(target).port);
+  // The installed machine listens on the namespace's tailnet address, not its loopback.
+  const { hostname, port } = new URL(target);
   const server = createServer((from) => {
-    const to = connect(port, '127.0.0.1');
+    const to = connect(Number(port), hostname);
     from.on('data', (chunk) => void to.write(chunk));
     to.on('data', (chunk) => void (ear.deaf || from.write(chunk)));
     for (const [a, b] of [[from, to], [to, from]] as const) {
