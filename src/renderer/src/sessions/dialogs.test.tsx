@@ -246,6 +246,8 @@ describe('dialogs', () => {
       { appSessionId: BARE_IDLE1, target: { kind: 'newWorktree', name: 'accept-fork', branch: { kind: 'new', name: 'worktree-accept-fork', base: 'HEAD' } }, message: null, rewindTo: null },
     ]));
     expect(await within(dialog).findByText('worktree path exists')).toBeTruthy();
+    await userEvent.type(name, '-edited');
+    expect(within(dialog).queryByText('worktree path exists')).toBeNull();
   });
 
   it('delete names what moves and needs its acknowledgement before Enter acts; a partial delete is said with its next step', async () => {

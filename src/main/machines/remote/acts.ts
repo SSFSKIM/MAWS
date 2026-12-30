@@ -61,7 +61,7 @@ import { BYTES_CAPABILITY } from './bytes';
 import { LEDGER_NAMES_CAPABILITY, peerTakesExecutor } from './capabilities';
 import { REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY } from '@shared/ipc/schema/session';
 import { TERMINAL_MEDIA_CAPABILITY } from '@shared/ipc/schema/lane-a';
-import { FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW9 F6
+import { FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, WORKTREE_FORK_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW9 F6
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { PRESSED_WAKES_CAPABILITY } from '@shared/sessions/waking';
 import type { RemoteTiming } from './timing';
@@ -206,7 +206,7 @@ const random = (bytes: number) => base64urlEncode(crypto.getRandomValues(new Uin
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
-const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY]);
+const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY, WORKTREE_FORK_CAPABILITY]);
 /** RW6: every Stop and every answer, which go again only when a person makes them again; and a message that waited, whose record says when it goes again. */
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],

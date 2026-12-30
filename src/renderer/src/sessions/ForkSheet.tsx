@@ -10,7 +10,7 @@ import { defaultBranchName, validateWorktreeName } from '@shared/sessions/worktr
 import { ipc } from '../ipc/client';
 import { useElsewhereMachine } from '../lane-b/remote-session';
 import { useForkUnavailable } from '../lane-b/remote-unavailable';
-import { closeDialog } from './dialogs';
+import { closeDialog, useDialogs } from './dialogs';
 import { forkSession, useRecord } from './record-ops';
 import { Sheet, SheetForm } from './Sheet';
 import { CHOICE, FIELD, PRIMARY } from './ui';
@@ -29,7 +29,7 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
   const [existing, setExisting] = useState('');
   const [base, setBase] = useState('HEAD');
   const [branches, setBranches] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ target: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const listId = useId();
   const directory = record?.directory ?? null;
@@ -53,19 +53,23 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
   const branch: BranchChoice = mode === 'new' ? { kind: 'new', name: newBranch.trim(), base: base.trim() || 'HEAD' } : { kind: 'existing', name: existing };
   const valid = nameProblem === null && branch.name.length > 0;
 
+  const target = JSON.stringify([name, branch]);
+  const error = unavailable ?? (refusal?.target === target ? refusal.message : readError);
+
   const submit = async () => {
+    const sheet = useDialogs.getState().open;
     setBusy(true);
-    setError(null);
+    setRefusal(null);
     const answer = await forkSession(appSessionId, { kind: 'newWorktree', name, branch });
     setBusy(false);
-    if (answer.ok) closeDialog();
-    else setError(answer.error);
+    if (!answer.ok) setRefusal({ target, message: answer.error });
+    else if (useDialogs.getState().open === sheet) closeDialog();
   };
 
   return (
     <Sheet title="Fork to a new worktree">
       <SheetForm canSubmit={valid && !busy && unavailable === null} onSubmit={() => void submit()} submitLabel={busy ? 'Forking…' : 'Fork'} submitClass={PRIMARY}>
-        <p className="m-0 text-ui-sm text-fg-muted">from {displayTitle(record)}{machine !== null && ` on ${machine}`}</p>
+        <p className="m-0 text-ui-sm text-fg-muted">{machine === null ? `from ${displayTitle(record)}` : `On ${machine} · ${displayTitle(record)}`}</p>
         <label className="flex flex-col gap-1 text-ui-sm text-fg-muted">
           Worktree
           <input
@@ -116,7 +120,7 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
             </select>
           )}
         </fieldset>
-        {(unavailable ?? error ?? readError) && <p className="m-0 text-ui-sm text-danger">{unavailable ?? error ?? readError}</p>}
+        {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
       </SheetForm>
     </Sheet>
   );
