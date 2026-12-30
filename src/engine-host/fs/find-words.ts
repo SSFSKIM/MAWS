@@ -83,7 +83,7 @@ export function findWords(event: SessionEvent, sent: boolean): SearchText | null
       const part = parts[0]!;
       return { text: part.words ?? scopes?.get(part.scope) ?? text, markdown: part.words === null, block };
     }
-    return { text: parts.map(part => part.words ?? scopes?.get(part.scope) ?? '').join(BREAK), markdown: true, block };
+    return { text: parts.map(part => part.words ?? scopes?.get(part.scope) ?? '').join(BREAK), markdown: parts.some(part => part.words === null), block };
   };
   if (event.kind === 'assistant.block.complete') {
     const { block, blockIndex } = event;
@@ -103,8 +103,16 @@ export function findWords(event: SessionEvent, sent: boolean): SearchText | null
   if (event.kind !== 'user.message' || event.bash || event.origin === 'peer') return null;
   const arrivals = carriedOf(event.arrival);
   if (arrivals.some(a => a.class === 'consent')) return null;
-  const notice = arrivals.flatMap(a => a.class === 'task' || a.class === 'answer' ? [a.summary] : a.class === 'schedule' && a.prompt ? [a.prompt] : []);
-  if (notice.length) return select({ kind: 'notice', id, sentence: notice.join(BREAK), detail: null }, '');
+  const notices = arrivals.flatMap(a => {
+    switch (a.class) {
+      case 'task': return [a.summary, ...(a.detail === null ? [] : [a.detail])];
+      case 'answer': return [a.summary];
+      case 'schedule': return [a.prompt ?? 'Scheduled'];
+      case 'wake': return ['Woken to read a message'];
+      case 'consent': return [];
+    }
+  });
+  if (notices.length) return select({ kind: 'notice', id, sentence: notices[0]!, detail: notices.length > 1 ? notices.slice(1).join(BREAK) : null }, '');
   const raw = pieceText(event) ?? '';
   if (raw.length > SLICE) return select({ kind: 'user', id, text: raw, attachments: [], placeholders: [] }, raw);
   const local = localCommandOutput(event.content);

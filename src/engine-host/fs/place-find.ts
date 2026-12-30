@@ -19,7 +19,7 @@ const LIMIT = 8 * 1024 * 1024 - 2 * 4096; // reserve both of the reading's tail 
 
 // A row can be larger than a whole ask. Only its reading owns this unfinished
 // range; never trust even one word until the row's B-8 check has passed.
-type PartialRow = { uuid: MessageUuid; bytes: Buffer; read: number };
+type PartialRow = { uuid: MessageUuid; bytes: Buffer; read: number; active: boolean };
 const staged = new WeakMap<HistoryBranch, PartialRow>();
 // A row larger than the cache still has to make progress on the next ask. Only
 // the unfinished row, never a cache of prior rows. Let it go on crossing it.
@@ -58,18 +58,26 @@ class Ask {
     }
     const epoch = follower.epoch;
     let stage = staged.get(this.list);
+    // A second device can ask while this one yields. Only one writer advances
+    // the checked range; the other gets progress instead of a second read.
+    if (stage?.active) return PAUSE;
     if (stage?.uuid !== uuid) {
-      stage = { uuid, bytes: Buffer.allocUnsafe(row.length), read: 0 };
+      stage = { uuid, bytes: Buffer.allocUnsafe(row.length), read: 0, active: false };
       staged.set(this.list, stage);
     }
-    while (stage.read < row.length) {
-      const length = Math.min(STEP, row.length - stage.read);
-      if (!await this.ready(length)) return PAUSE;
-      const start = stage.read;
-      const bytes = await this.file.read(row.offset + start, length);
-      if (bytes.length !== length || follower.epoch !== epoch) return null;
-      bytes.copy(stage.bytes, start);
-      stage.read = start + length;
+    stage.active = true;
+    try {
+      while (stage.read < row.length) {
+        const length = Math.min(STEP, row.length - stage.read);
+        if (!await this.ready(length)) return PAUSE;
+        const start = stage.read;
+        const bytes = await this.file.read(row.offset + start, length);
+        if (bytes.length !== length || follower.epoch !== epoch) return null;
+        bytes.copy(stage.bytes, start);
+        stage.read = start + length;
+      }
+    } finally {
+      stage.active = false;
     }
     staged.delete(this.list);
     const record = lineFingerprint(stage.bytes) === row.fingerprint ? parseLine(stage.bytes) : null;
@@ -150,6 +158,10 @@ export async function placeFind(
   const earlier = ask.direction === 'earlier';
   const step = earlier ? -1 : 1;
   const budget = new Ask(source, list, reader, deadline);
+  const progress = () => {
+    const row = staged.get(list);
+    return { is: 'reading' as const, share: row ? row.read / row.bytes.length : 0 };
+  };
   const result = (g: Gap, match: HistorySearch['match'] = null, fraction = 0): HistorySearch => {
     const held = unfinished.get(list);
     if (held) {
@@ -179,7 +191,7 @@ export async function placeFind(
       last = i;
       if (block !== undefined && fields.kind === 'assistant.block.complete' && fields.messageUuid === message) {
         const event = await budget.read(p);
-        if (event === PAUSE) return { is: 'reading', share: 0 };
+        if (event === PAUSE) return progress();
         if (!event) return stale;
         if (event.kind === 'assistant.block.complete' && event.blockIndex === block) {
           selected = i;
@@ -190,6 +202,8 @@ export async function placeFind(
     cursor = gap(earlier ? selected ?? first : (selected ?? last) + 1);
   }
 
+  const initial = cursor;
+  const paused = () => cursor === initial && staged.has(list) ? progress() : result(cursor);
   if (!searchable(ask.words)) return result(gap(earlier ? 0 : n));
   const query = fold(ask.words).folded;
   const alignReverse = earlier && (query + query).indexOf(query, 1) < query.length;
@@ -208,14 +222,14 @@ export async function placeFind(
       continue;
     }
     const event = await budget.read(p);
-    if (event === PAUSE) return result(cursor);
+    if (event === PAUSE) return paused();
     if (!event) return stale;
     let sent = false;
     if (event.kind === 'assistant.block.complete' && event.block.type === 'tool_use' && isMessageTool(event.block.name)) {
       const q = list.results.get(String(event.block.id));
       if (q !== undefined) {
         const outcome = await budget.read(q);
-        if (outcome === PAUSE) return result(cursor);
+        if (outcome === PAUSE) return paused();
         if (!outcome) return stale;
         sent = outcome.kind === 'tool.result' && !outcome.isError;
       }

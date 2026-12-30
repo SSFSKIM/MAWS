@@ -59,7 +59,7 @@ function setup(...rows: unknown[]) {
     }
     throw Error('did not finish');
   };
-  return { file, window, ask, search, all, stop: () => places.stop() };
+  return { file, window, ask, search, all, places, source, stop: () => places.stop() };
 }
 
 describe('history.find', () => {
@@ -93,6 +93,17 @@ describe('history.find', () => {
     expect(await all('few days')).toEqual([['a', undefined, 2]]);
     expect(await all('days')).toEqual([['d', 0, 4], ['b', 0, 5], ['a', undefined, 6]]);
     expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it('searches the collapsed notice and its opened detail, not the delivery envelope', async () => {
+    const prompt = '<task-notification><task-id>hidden</task-id><status>completed</status><summary>Archive built</summary><result>seven bundles</result></task-notification>';
+    const { all, stop } = setup(user('u', null), {
+      type: 'attachment', uuid: 'n', parentUuid: 'u', attachment: { type: 'queued_command', commandMode: 'task-notification', source_uuid: 'source', prompt },
+    });
+    expect(await all('Archive')).toHaveLength(1);
+    expect(await all('bundles')).toHaveLength(1);
+    expect(await all('hidden')).toHaveLength(0);
     stop();
   });
 
@@ -151,6 +162,23 @@ describe('history.find', () => {
     const last = await search('aaa');
     expect(last.match?.start).toBe(19995);
     expect((await search('aaa', next(last))).match?.start).toBe(19992);
+    stop();
+  });
+
+  it('yields progress even when two devices ask for the same cold row, with no reads after the deadline', async () => {
+    const { file, places, source, window, stop } = setup(user('big', null, 'text'.repeat(100000) + 'needle'));
+    await window(end, 8192);
+    source.options.cache.dropFollow(1);
+    file.ranges.length = 0;
+    const input: HistoryFindInput = { of, words: 'needle', from: end, direction: 'earlier' };
+    const expired = await places.find(input, source, performance.now() - 1);
+    expect(expired).toMatchObject({ is: 'searched', done: false, match: null });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(file.ranges).toHaveLength(0);
+    const [a, b] = await Promise.all([places.find(input, source), places.find(input, source)]);
+    expect([a, b].filter(answer => answer.is === 'searched' && answer.match)).not.toHaveLength(0);
+    expect([a, b].every(answer => answer.is === 'searched' || answer.is === 'reading')).toBe(true);
+    expect(file.ranges.reduce((sum, r) => sum + r.length, 0)).toBeLessThanOrEqual(file.size);
     stop();
   });
 
