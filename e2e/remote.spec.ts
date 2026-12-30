@@ -3969,7 +3969,8 @@ for (const away of [false, true]) {
         await expect.poll(async () => (await machineOf(page, b.ref)) ?? null, { timeout: 60_000, message: said() }).toBeNull();
         await expect.poll(async () => (await rowsOf(page)).filter((row) => row.machine === b.ref), { timeout: 60_000 }).toEqual([]);
         await expect.poll(() => tabsOn(aUserData, b.ref), { timeout: 60_000, message: said() }).toEqual(away ? [] : [`file ${file}`, 'session']);
-        await expect.poll(() => mainSaid(page), { timeout: 10_000 }).toMatch(/the messages sent: .+ was removed/);
+        // an app that hears it as it starts has said so before its lines are kept here
+        if (!away) await expect.poll(() => mainSaid(page), { timeout: 10_000 }).toMatch(/the messages sent: .+ was removed/);
       });
 
       if (!away) {
