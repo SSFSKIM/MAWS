@@ -96,6 +96,7 @@ export async function replyToPeer(appSessionId: AppSessionId, target: PeerAddres
 export const peerReplies: PeerReplies = {
   subscribe: (listener) => useRelays.subscribe(listener),
   get: (appSessionId, address) => useRelays.getState().peers.get(peerRelayKey(appSessionId, address)),
+  recall: (appSessionId, target, turns) => useRelays.getState().recall(appSessionId, { kind: 'peer', ...target }, turns), // RW10 G7
   dismiss: (appSessionId, address) => useRelays.getState().dismiss(peerRelayKey(appSessionId, address)),
 };
 // E7 end

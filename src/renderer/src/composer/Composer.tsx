@@ -56,6 +56,7 @@ import { noticeOf } from './docked/swap';
 import { attachmentsOf, emptyDoc, type ComposerDoc } from './editor/doc';
 import { boxOf, sentDraftOf, sessionDrafts, type DraftPort, type EditorHandle, type Submitted } from './editor/controller';
 import { isEmptyDoc } from './editor/drafts'; // P5 O7 M2; ticket 851, M3: isEmptyDoc
+import { useRemoteLaneA } from '../lane-a/remote-session';
 import { isRemoteLaneB, useIsRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
@@ -107,9 +108,11 @@ import { locationPath, useSetupIntent, type SetupIntentHook } from './setup-inte
 import { useMachineMawsTools } from '../settings-tab/maws-tools-default'; // board ticket 421
 import { awaitedMessage, isBusy, PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, submitState } from './submit/submit-state';
 import { SubmitControl } from './submit/SubmitControl';
+import { useTerminalRecords } from '../lane-a/terminal-records';
 import { ViewSwitch } from '../owner/view/Switch'; // UX wave U2b
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const terminalStore = readable(useTerminalRecords);
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // P5 O7 M4: a New chat tab back on this Mac with files dropped for another machine, which have no path here.
@@ -271,7 +274,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // 2026-12-22: a chat in no project has no folder yet either, so a mention of a file keeps its whole path
   // 2026-12-23: once the session's checkout is gone, the folder its next message runs in, where its files are found and
   // saved; the foot goes on naming the checkout that is gone, with nothing of this one's git
-  const here = record ? workingFolder(record) : null;
+  // A remote terminal’s index record supplies its folder, never its lifecycle.
+  const terminal = useWhileShown(terminalStore, (s) => s.sessions.get(appSessionId)?.record ?? null);
+  const folder = record ?? terminal;
+  const here = folder ? workingFolder(folder) : null;
   const known = useGone(setup ? null : record);
   const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : (known?.runsIn ?? here?.cwd ?? status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);
@@ -332,6 +338,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // P5 O7 M4: a lane B session on another machine takes its files as uploads to that machine (remote-uploads.ts), and so
   // does a New chat tab whose machine menu chose another machine (sessions/remote-spawn.ts), where Send spawns it
   const remoteB = useIsRemoteLaneB(appSessionId);
+  const remoteA = useRemoteLaneA(appSessionId);
+  const terminalMedia = !setup && remoteA ? controls?.capability('media') : undefined;
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
   const start = useChatStart(appSessionId);
@@ -339,7 +347,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
   const placed = usePlaceState(appSessionId);
   const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : null;
-  const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
+  const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteA || remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
   const holder = record?.holder ?? null;
@@ -766,7 +774,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         // C10 seam: only a chip opened on the live frame asks for the engine's lists (the intent's frame shows none of them),
         // so the launch never reads what an unstarted chip opened, racing C10's first message
         onOpen={(what) => !unstarted && setOpened((o) => (o[what] ? o : { ...o, [what]: true }))}
-        bindings={bindings}
+        bindings={terminalMedia === undefined ? bindings : { ...bindings, terminalMedia }}
         cwd={cwd}
         dirty={gone === null && (repo?.status?.dirty ?? false)}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
@@ -795,6 +803,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               onSuggestionTaken={() => setSuggestion(null)}
               placeholder={placeholder}
               uploadsTo={uploadsTo}
+              terminalMedia={terminalMedia}
               searchesFiles={spawnAt === null}
               marksPress={!unstarted && !local /* what becomes of it is a round trip away */}
               tellsMods

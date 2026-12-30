@@ -39,15 +39,17 @@ export function openLinkInApp(appSessionId: AppSessionId, url: string, options?:
   // is on the machine it is set to, whatever its id says.
   const machine = options?.machine ?? (isAddress(appSessionId) ? placeOf(appSessionId).machine : null);
   if (machine === ipc.localMachine && options?.external !== true && isLocalWebLink(url)) {
-    openBrowserUrl(appSessionId, url, chatMachine(appSessionId).machine === undefined ? undefined : machine);
+    openBrowserUrl(appSessionId, url, chatMachine(appSessionId).machine === undefined && machine === placeOf(appSessionId).machine ? undefined : machine);
     return true;
   }
   if (machine !== null && machine !== ipc.localMachine) return openForwardedLink(appSessionId, url, machine);
   return false;
 }
 
-/** A mounted transcript's web-link opener (App.tsx registers it as `openExternal`): a pull request's tab, the decision above, else the host's default, which asks main told the session's machine. */
-export function openWebLink(url: string, appSessionId?: AppSessionId | null, options?: { external?: boolean }): void {
-  if (options?.external !== true && appSessionId != null && openPullUrl(appSessionId, url)) return;
-  if (appSessionId == null || !openLinkInApp(appSessionId, url, options)) DEFAULT_ACTIONS.openExternal(url, appSessionId);
+/** A mounted transcript's web-link opener (App.tsx registers it as `openExternal`): a pull request's tab, the decision above, else the host's default, which asks main told the session's machine; or `machine`, where the link is of history that another machine, or no session, holds (RW10 P5). */
+export function openWebLink(url: string, appSessionId?: AppSessionId | null, { external, machine }: { external?: boolean; machine?: string } = {}): void {
+  if (external !== true && appSessionId != null && openPullUrl(appSessionId, url)) return;
+  const of = machine as MachineRef | undefined;
+  const taken = appSessionId == null ? of !== undefined && of !== ipc.localMachine && openForwardedLink(null, url, of) : openLinkInApp(appSessionId, url, { external, machine: of });
+  if (!taken) DEFAULT_ACTIONS.openExternal(url, appSessionId, { machine });
 }

@@ -19,13 +19,7 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-// `{t}` of the copy table: under a minute `45s`, under an hour `2m 14s`, else `1h 02m`.
-export function duration(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
-  return `${Math.floor(seconds / 3600)}h ${String(Math.floor((seconds % 3600) / 60)).padStart(2, '0')}m`;
-}
+export { duration } from '@shared/transcript/copy';
 
 export type SeparatorSubject = 'human' | 'engine' | 'peer' | 'loose';
 
@@ -49,7 +43,7 @@ function dayNumber(ms: number, timeZone: string | undefined): number {
   return Math.floor(Date.UTC(value('year'), value('month') - 1, value('day')) / DAY);
 }
 
-export function separatorLabel(at: string): string {
+function placed(at: string): { day: string; time: string } {
   const timeZone = config?.timeZone ?? undefined;
   const instant = Date.parse(at);
   const now = config ? Date.parse(config.now) : Date.now();
@@ -59,6 +53,11 @@ export function separatorLabel(at: string): string {
   if (daysAgo === 0 || daysAgo === 1) day = dateFormats().day(daysAgo); // Today, Yesterday
   else if (daysAgo > 1 && daysAgo <= 6) day = dateTimeFormat({ weekday: 'long', timeZone }).format(instant);
   else day = dateTimeFormat({ year: 'numeric', month: 'short', day: 'numeric', timeZone }).format(instant);
+  return { day, time };
+}
+
+export function separatorLabel(at: string): string {
+  const { day, time } = placed(at);
   return `${day} ${time}`;
 }
 
@@ -68,6 +67,12 @@ export function whenWords(at: string): string {
   const { day } = dateFormats();
   if (label.startsWith(`${day(0)} `)) return label.slice(day(0).length + 1);
   return label.startsWith(day(1)) ? label[0]!.toLowerCase() + label.slice(1) : label;
+}
+/** Since when something stands, in running words: "14:02" today, else the day alone, "yesterday", "Monday". */
+export function sinceWords(at: string): string {
+  const { day, time } = placed(at);
+  const words = dateFormats();
+  return day === words.day(0) ? time : day === words.day(1) ? day[0]!.toLowerCase() + day.slice(1) : day;
 }
 /** Whether it was today, by the same reading. */
 export const wasToday = (at: string): boolean => separatorLabel(at).startsWith(`${dateFormats().day(0)} `);

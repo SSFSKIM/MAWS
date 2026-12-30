@@ -10,9 +10,10 @@ import type { HistoryFrom, HistoryStretch, Place, PlaceGone } from '@shared/grap
 import type { AgentId } from '@shared/graph/ids';
 import { asLeftOut, asNotFinished } from '../model/cut';
 import { farKeyOf } from '../model/keys';
+import { messageOf } from '../model/said';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import { historyHost } from './ask';
-import { join, joinPast, messageOf, stretchOf, type Side, type Stretch } from './stretch';
+import { join, joinPast, stretchOf, type Side, type Stretch } from './stretch';
 
 export interface FarState {
   session: HistoryStretch['session'];

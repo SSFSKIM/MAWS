@@ -1,14 +1,16 @@
 // A short lease on one reading per transcript. Borrow a current follow if there is one;
 // otherwise make a quiet, unregistered index. Never subscribe, hold a stream or pin a window.
 // A reload reconciles the live stream, not the file's order: start cold in that case.
-import type { HistoryAnswer } from '@shared/graph/history-place';
+import type { HistoryFindAnswer, HistoryAnswer } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { ClientRef } from '@shared/ipc/client';
 import type { StorePaths } from './paths';
 import { ResultBodies, resultPage } from './result';
-import type { HistoryWindowInput, ResultRead, ResultAnswer } from '@shared/ipc/schema/history';
+import type { HistoryFindInput, HistoryWindowInput, ResultRead, ResultAnswer } from '@shared/ipc/schema/history';
 import { lineFingerprint, type FileReader, type FileStat } from './chain-follower';
 import { QuietFollow, type Follow, type FollowOptions } from './follow';
 import { HistoryBranch } from './history-branch';
+import { placeFind } from './place-find';
 import { placeWindow } from './place-window';
 import { sameFile, sameStat } from './prefix-digest';
 
@@ -28,6 +30,7 @@ type Lease = {
   tail?: { end: number; hash: number };
   used: number;
   timer?: NodeJS.Timeout;
+  waiting: Set<() => void>;
 };
 
 const reading = (share = 0) => ({ is: 'reading', share } as const);
@@ -60,24 +63,60 @@ export class Places {
     if (this.leases.get(key) !== lease) return;
     this.leases.delete(key);
     if (lease.branch) this.bodies.drop(lease.branch.mark);
+    for (const wake of lease.waiting) wake();
     clearTimeout(lease.timer);
     if (lease.owned) lease.follow.stop();
   }
 
-  private start(file: Transcript, stat: FileStat, from: HistoryWindowInput['from']): Lease {
+  private start(file: Transcript, stat: FileStat, from: HistoryWindowInput['from'] | HistoryFindInput['from']): Lease {
     const { live } = file;
     const now = live?.forPlaces?.follower.foldedFile;
     const borrow = live && live.rest === 'awake' && now && sameStat(now, stat);
     const placesOnly = 'around' in from ? { message: from.around.message } : {};
     const follow = borrow ? live : new QuietFollow({ ...file.options, index: true, placesOnly, reader: file.open(), emit: () => true });
-    return { follow, owned: !borrow, used: 0 };
+    const lease: Lease = { follow, owned: !borrow, used: 0, waiting: new Set() };
+    const ready = () => { for (const wake of lease.waiting) wake(); };
+    void follow.started.then(ready, ready);
+    return lease;
   }
 
-  window(ask: HistoryWindowInput, file: Transcript): Promise<HistoryAnswer>;
-  window(ask: HistoryWindowInput, file: Transcript, result: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<ResultAnswer>;
-  async window(ask: HistoryWindowInput, file: Transcript, resultOf?: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<HistoryAnswer | ResultAnswer> {
-    // One physical child file may serve two readings across a continuation. Each follow stamps
-    // its events with the conversation it was opened for.
+  // The client backs off after “reading”. Give a quick cold read a chance
+  // to answer this ask; a stalled one must not retain any departed waiters.
+  private async wait(lease: Lease, client?: ClientRef): Promise<boolean> {
+    let wake!: () => void;
+    const promise = new Promise<void>(resolve => { wake = resolve; });
+    let gone = false;
+    lease.waiting.add(wake);
+    const timer = setTimeout(wake, 250);
+    const off = client?.onGone(() => { gone = true; wake(); });
+    await promise;
+    off?.();
+    clearTimeout(timer);
+    lease.waiting.delete(wake);
+    return !gone;
+  }
+
+  window(ask: HistoryWindowInput, file: Transcript, client?: ClientRef): Promise<HistoryAnswer> {
+    return this.read(ask, file, client, async (source, branch, reader) => {
+      const result = await placeWindow(source, branch, ask, file.conversation, file.appSessionId, reader);
+      return Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
+    });
+  }
+
+  find(ask: HistoryFindInput, file: Transcript, deadline = performance.now() + 150, client?: ClientRef): Promise<HistoryFindAnswer> {
+    return this.read(ask, file, client, (source, branch, reader, waited) => placeFind(source, branch, ask, file.conversation, reader, deadline + waited));
+  }
+
+  result(ask: HistoryWindowInput, file: Transcript, read: ResultRead, paths: StorePaths, transcript: string, client?: ClientRef): Promise<ResultAnswer> {
+    return this.read(ask, file, client, (source, branch) => resultPage(source, branch, read, paths, transcript, this.bodies));
+  }
+
+  private async read<T extends HistoryAnswer | HistoryFindAnswer | ResultAnswer>(
+    ask: HistoryWindowInput | HistoryFindInput, file: Transcript, client: ClientRef | undefined,
+    run: (source: NonNullable<Follow['forPlaces']>, branch: HistoryBranch, reader: FileReader, waited: number) => Promise<T>,
+  ): Promise<T | Exclude<HistoryAnswer, { is: 'window' }>> {
+    // One physical child can serve two readings across a move. Its events are stamped
+    // with the conversation the reader was admitted to, so its lease must be as well.
     const key = JSON.stringify([file.conversation, file.path]);
     const reader = file.open();
     const stat = await reader.stat();
@@ -100,6 +139,12 @@ export class Places {
       return 'branch' in ask.from ? stale : reading();
     };
     try {
+      let waited = 0;
+      if (follow.state === 'backfilling') {
+        const began = performance.now();
+        if (!await this.wait(lease, client) || this.stopped || this.leases.get(key) !== lease) return stale;
+        waited = performance.now() - began; // waiting is not Find's scanning budget
+      }
       if (follow.state === 'error') {
         this.drop(key, lease);
         return unavailable;
@@ -129,13 +174,13 @@ export class Places {
         lease.branch = new HistoryBranch(source);
       }
       const branch = lease.branch;
-      const result = resultOf ? await resultPage(source, branch, resultOf.read, resultOf.paths, resultOf.transcript, this.bodies)
-        : await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
+      if ('branch' in ask.from && ask.from.branch !== branch.mark) return stale;
+      const result = await run(source, branch, reader, waited);
       const after = await reader.stat();
       if (this.stopped || this.leases.get(key) !== lease) return stale;
       if (!after) return cleaned;
       if (!grows(stat, after) || !follow.forPlaces || lease.branch !== branch || !branch.extend()) return restart();
-      return resultOf || Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
+      return result;
     } finally {
       lease.used--;
       if (!lease.used && this.leases.get(key) === lease) lease.timer = setTimeout(() => this.drop(key, lease), this.releaseMs).unref();

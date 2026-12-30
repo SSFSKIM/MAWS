@@ -52,6 +52,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('the discovery wake', () => {
+  it('waits for the index on a cold terminal draft read, sharing discovery with the folder', async () => {
+    let answered = false;
+    const draft = before('session.terminalDraft.get', false, Date.now()).then(() => void (answered = true));
+    const folder = before('session.terminalRecord', false, Date.now());
+    await vi.advanceTimersByTimeAsync(100);
+    expect([wakes, answered]).toEqual([1, false]);
+    pass();
+    await Promise.all([draft, folder]);
+    expect([wakes, answered]).toEqual([1, true]);
+  });
+
   it('wakes once for concurrent reads, answers them at the pass, asks the park, and a fresh read wakes nothing', async () => {
     let answered = 0;
     const reads = [before('session.list', false, Date.now()), before('session.projects.list', false, Date.now())].map((read) => read.then(() => void (answered += 1)));
@@ -61,8 +72,8 @@ describe('the discovery wake', () => {
     await Promise.all(reads);
     expect([answered, parks, listeners.size]).toEqual([2, 1, 0]);
     parked = true; // it parked
-    await before('session.list', false, Date.now());
-    expect(wakes, 'within DISCOVERY_FRESH_MS').toBe(1);
+    for (const read of ['session.list', 'session.search', 'session.get', 'session.search', 'library.list']) await before(read, false, Date.now());
+    expect(wakes, 'the palette’s narrowing, read and recheck within DISCOVERY_FRESH_MS').toBe(1);
     await vi.advanceTimersByTimeAsync(DISCOVERY_FRESH_MS);
     void before('session.list', false, Date.now());
     expect(wakes).toBe(2);

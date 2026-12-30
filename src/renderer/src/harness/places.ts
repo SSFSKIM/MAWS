@@ -3,17 +3,24 @@
 // (paged.ts) and hears what is written in it from then on. The way to a place, the window and the seam are the product's.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
+import { pieceText, withPieceText, type Place } from '@shared/graph/history-place';
 import type { ApiMessageId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { registerPanelTool } from '../panel/host';
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { setHistoryHost } from '../transcript/far/ask';
+import { readTool } from '../transcript/far/ReadTool';
 import { TestHost } from '../transcript/far/test-host';
 import type { PlaceState } from './api';
 import type { HarnessSession } from './player';
 
 const CONVERSATION = 'synth-session' as SessionId; // the synthetic fixtures' own
+const EARLIER = 'synth-earlier' as SessionId; // the one its session was in before
+const THERE = addressOf('HarnessOtherMachine000' as MachineRef, 'synth-there' as AppSessionId); // where that is once it `moved`
 const TURNS = 6; // an answer's
 
 export class HarnessPlaces {
@@ -27,13 +34,23 @@ export class HarnessPlaces {
     this.tab = session.key as AppSessionId;
     const kept = this.host.keep(CONVERSATION, session.events.filter((event) => event.parentToolUseId === null), this.tab);
     for (const event of session.events) if (event.parentToolUseId !== null && event.agentId !== null) kept.agents.set(event.agentId, [...(kept.agents.get(event.agentId) ?? []), event]);
+    this.host.keep(EARLIER, [...kept.events]).ended = { at: '2026-12-03T14:20:00.000Z', title: 'Gauge readings moved to the new store' };
     this.dispose = setHistoryHost(this.host);
+    registerPanelTool(readTool);
     // of a session, only what the way to a place reads
     useSessions.setState((state) => ({ records: new Map(state.records).set(this.tab, { appId: this.tab, engineSessionId: CONVERSATION, directory: '/work/synthetic', additionalDirectories: [], worktree: null, title: { text: 'Synthetic', source: 'user' } } as never) }));
     useLayout.getState().openSession(this.tab);
+    useLayout.setState({ hydrated: true }); // a tool's tab waits for that
   }
 
-  change({ answers = [], up, ended, wrote, waits, picture }: PlaceState): void {
+  earlier(message: MessageUuid, block: number): Place {
+    return { conversation: EARLIER, message, block };
+  }
+  nobodys(message: MessageUuid): Place {
+    return { conversation: 'synth-nobody' as SessionId, message };
+  }
+
+  change({ answers = [], up, ended, wrote, waits, planted = [], finds, served, moved, picture }: PlaceState): void {
     if (picture !== undefined) this.host.first.push(async () => {
       const { machine, ask } = this.host.asked.at(-1)!;
       const answer = await this.host.ask(machine, ask);
@@ -52,11 +69,34 @@ export class HarnessPlaces {
       this.host.append(CONVERSATION, events);
       if (wrote.heard) this.session.hearing.tell(events);
     }
+    if (served !== undefined) this.host.served = served;
+    if (moved === true) this.host.first.push({ is: 'unavailable' });
+    if (moved !== undefined) {
+      useSessions.setState((state) => {
+        const records = new Map(state.records);
+        if (moved) records.set(THERE, { ...records.get(this.tab)!, appId: THERE, engineSessionId: EARLIER });
+        else records.delete(THERE);
+        return { records };
+      });
+    }
+    if (finds?.step !== undefined) this.host.findStep = finds.step;
+    if (finds?.delayMs !== undefined) this.host.findDelayMs = finds.delayMs;
+    if (finds?.served !== undefined) this.host.found = finds.served;
+    for (const plant of planted) for (const { events } of this.host.conversations.values()) this.plant(events, plant);
     if (waits !== undefined) {
       const at = new Date().toISOString();
       const item = { id: 'harness-waits', appSessionId: this.tab, sessionId: CONVERSATION, kind: 'question', request: { requestId: 'harness-waits', toolUseId: null, taskId: null, agentId: null }, summary: 'Which way?', createdAt: at, state: 'pending', stateChangedAt: at, expiresAt: null } as never as AttentionItem;
       useAttention.getState().applyChanged({ appSessionId: this.tab, items: waits ? [item] : [] }, ipc.localMachine);
     }
+  }
+
+  private plant(events: SessionEvent[], { turn, words, thought = false }: NonNullable<PlaceState['planted']>[number]): void {
+    const starts = events.flatMap((event, i) => (event.kind === 'turn.started' ? [i] : []));
+    const at = events.findIndex((event, i) => i > starts[turn - 1]! && event.kind === 'assistant.block.complete' && event.block.type === 'text');
+    const said = events[at];
+    if (said?.kind !== 'assistant.block.complete') throw new Error(`turn ${turn} has no text`);
+    if (!thought) events[at] = withPieceText(said, `${pieceText(said)} ${words}`);
+    else events.splice(at, 0, { ...said, id: `${said.id}-thought` as EventId, messageUuid: `${said.messageUuid}-thought` as MessageUuid, apiMessageId: `${said.apiMessageId}-thought` as ApiMessageId, block: { type: 'thinking', thinking: words } });
   }
 
   private turn(words: string): SessionEvent[] {

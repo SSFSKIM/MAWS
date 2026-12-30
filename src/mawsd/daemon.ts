@@ -118,7 +118,7 @@ import { PrivatePathError } from '@shared/host/private-path';
 import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
-import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
 import { serveSocketClients, type SocketClients, type SupervisorIdentity } from '@shared/host/socket-server';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/client';
@@ -129,7 +129,7 @@ import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type S
 import { REGISTRY } from '@shared/ipc/registry'; // perf-under-load M12: host.interest read as the cross-build contract reads it
 import { codecOf } from '@shared/ipc/validate';
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
-import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
+import type { CommandInput, CommandOutput, CommandResult, EventPayload } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
 import { wireFingerprint } from '@shared/ipc/wire-fingerprint';
 import { machineEnrollment, machineName, machineProject } from '@shared/machine/identity';
@@ -144,7 +144,7 @@ import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models'; // P5 O7 M9
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
-import { everyPty } from '@shared/terminal/every-pty'; // RW9 F5
+import { everyPty, ptysCounted } from '@shared/terminal/every-pty'; // RW9 F5
 import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
@@ -182,6 +182,7 @@ import { trashPath } from './trash';
 import { createCuaSockets, type CuaSocketInspection, type CuaSockets } from './cua-socket'; // P5 O5 M5
 import type { CuaBrokerInspection } from './cua-broker'; // P5 O17 M8: a type alone, the chunk stays deferred
 import { browserCapability, createSessionCapabilities, headlessReason, type HeadlessFacts } from './session-capabilities'; // P5 O5 M5
+import { createSessionFates } from './session-fates'; // RW10 G7
 import { createBrowserWork } from './browser-work'; // P5 O17 M3
 import { createBrowserRoute } from './browser-route'; // P5 O17 M5
 import type { BrowserFeedService } from './browser-feed'; // P5 O17 M6: types alone, the feed is a deferred chunk
@@ -492,6 +493,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         onDemand: true,
         detached: {
           buildPolicy: 'replace',
+          counted: ptysCounted, // RW11 H5
           files: ptyHostFiles(paths.ptyHost),
           identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
           start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
@@ -1018,9 +1020,30 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     return hosts.forward('engine-host', { name: request.name, input: request.input, ...(request.client && { client: request.client }) });
   }
 
+  // This Mac's app comes over the local relay. A retained index entry is
+  // not a live session; check terminal holders and MAWS's process table.
+  // On an enrolled Mac, sminos also knows members at rest without a process.
+  async function localHistory(request: RelayRequest, input: Record<string, unknown>): Promise<HostResponse> {
+    const ask = { ...input };
+    delete ask.ended;
+    const conversation = isRecord(ask.of) && ask.of.conversation;
+    if (typeof conversation === 'string' && engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) {
+      const sessions = await hosts.forward('engine-host', { name: 'engine.sessions', input: undefined });
+      if (sessions.ok && Array.isArray(sessions.value) && sessions.value.every(row =>
+        row?.process === 'exited' || (typeof row?.engineSessionId === 'string' && row.engineSessionId && row.engineSessionId !== conversation))) {
+        const held = await hosts.forward('engine-host', { name: 'fs.holders', input: { sessionIds: [conversation], directories: null } });
+        if (held.ok && isRecord(held.value) && Array.isArray(held.value.holders) && !held.value.holders.length &&
+            (!endpoint?.enrollment() || await endpoint.historyEnded?.(conversation)) && engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) ask.ended = true;
+      }
+    }
+    return hosts.forward('engine-host', { name: request.name, input: ask, client: request.client });
+  }
+
   function interceptEngine(request: RelayRequest): Promise<HostResponse> | null {
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
+      case 'history.window':
+        return localHistory(request, input);
       case 'host.interest': {
         // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
         // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it
@@ -1577,6 +1600,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     emit: (appSessionId, capabilities) => void front.bus.emit('session.capabilitiesChanged', { appSessionId, capabilities }),
     tracking: (any) => ((tracked = any), syncCacheWatch()),
   });
+  // RW10 G7: what became of the messages a session sent to other machines
+  const sessionFates = createSessionFates({
+    home: sheetHome,
+    async engineOf(appSessionId) {
+      const read = await front.dispatch('session.get', { appSessionId: appSessionId as AppSessionId });
+      if (!read.ok) throw new HostCommandError(read.error);
+      return (read.value as CommandOutput<'session.get'>)?.engineSessionId ?? null;
+    },
+    emit: (appSessionId) => void front.bus.emit('session.fatesChanged', { appSessionId: appSessionId as AppSessionId }),
+    log,
+  });
   // The attached app's cua directory, as its machine.client said it (none while no app is attached): the sockets listen
   // or stop; and whatever a session's capabilities read may have changed with it
   const followTabEngine = () => {
@@ -1678,6 +1712,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // P5 O5 M5: a session asked about is followed from then on, so the asker hears its next flip (forgotten at its removal);
     // the answer is what the next flip compares against (the panel's scalpel-4#3: `ask` posts it first when it changed)
     capabilities: (appSessionId) => (askedAbout.add(appSessionId), sessionCapabilities.ask(appSessionId)),
+    fates: sessionFates, // RW10 G7
     browserChanged: followTabEngine, // P5 O5 M5
     // P5 O17 M3, M5: the route's selected engine connection and its period; the render seam's answers; the route's cache
     browser: {
@@ -1696,6 +1731,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   front.events((name, payload) => each(eventListeners, 'machine', { name, payload })); // the endpoint's owner `machine`
   // P5 O5 M5: a removed session's cua socket goes with it
   front.events((name, payload) => {
+    if (name === 'session.changed') {
+      const { record } = payload as EventPayload<'session.changed'>;
+      sessionFates.moved(record.appId, record.engineSessionId); // RW10 G7
+    }
     if (name === 'session.removed') sessionRemoved((payload as { appSessionId: AppSessionId }).appSessionId);
   });
   // P5 O16 M3c fix wave 2 (D63): the engine host's update under way, told to machine.sock's clients (engine-handover-event.ts)
@@ -1992,6 +2031,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       machineParts?.stop();
       heldWatch?.stop(); // MAWS #974
       undeliveredWatch?.stop();
+      sessionFates.stop(); // RW10 G7
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {

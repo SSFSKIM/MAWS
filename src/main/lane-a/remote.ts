@@ -60,12 +60,15 @@
 //   tells this side (the strip reads `submitted` as queued in the session). RW6: its code is `checking` while the link
 //   asks the machine about it. The lane is the session's, not a watch's: a session whose last watch ended stays held
 //   while a send or an act is still out, or a send settled that no window has seen, so a reopen finds the same lane.
-// - The gaps: `stopTask` and `media` are refused `unsupported` with their reasons (`stop` isn't offered remotely, P5
-//   Decision Log 51; uploads across machines are O7's).
+// - stopTask is not offered remotely (P5 Decision Log 51). A terminal upload uses one bridge operation after
+//   the endpoint has all of its checked parts, fenced to the launch the person saw.
 import { randomUUID } from 'node:crypto';
 import { inputSha256, type JsonValue } from 'desk-hub/protocol';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId } from '@shared/graph/ids';
+import { checkUpload, MEDIA_TOTAL } from '@shared/transfer/media';
+import { TERMINAL_MEDIA_CAPABILITY } from '@shared/ipc/schema/lane-a';
+import { sendParts } from '../machines/remote/send-parts';
 import { GRACE_MS } from '@shared/intent/words'; // RW6
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
@@ -73,9 +76,11 @@ import type { CommandName, CommandResult, EventName, EventPayload } from '@share
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
-import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
+import { answerIntent, suggestionSha256, type AnswerIntent } from '@shared/lane-a/answers';
 import { onThisChannel } from '../machines/remote/this-channel';
-import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
+import { isAsked, raisedOf, UNHEARD } from '@shared/lane-a/asked'; // RW10 G1
+import { TERMINAL_TOOLS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { relaysDismiss, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
@@ -89,6 +94,7 @@ import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } fr
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import type { StatedSessions } from '../sessions/stated';
 import type { KeptSessions } from '../sessions/kept';
+import type { RemoteAttention } from '../lane-b/remote-attention'; // RW10 G1
 import { KeptView } from './kept-view';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
@@ -126,6 +132,8 @@ export interface RemoteLaneADeps {
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
   stated?: Pick<StatedSessions, 'streamed'>; // RW6: what the machine states of a session, held in one place
+  /** RW10 G1: what a session no window watches asks, as its machine says it (../lane-b/remote-attention.ts); null for no such request. */
+  request?: RemoteAttention['terminalRequest'];
   kept?: KeptSessions; // RW5: what is kept of the sessions no window watches any more
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
@@ -168,7 +176,7 @@ type Watch = {
   ended: boolean;
 };
 type Delivery = LaneADelivery & { settled?: 'unseen' | 'seen' }; // over, and whether a window watched since
-type Send = { key: DeliveryKey; text: string; /** RW6: the person's message it is a go of, which is answered at its end alone. */ attempt?: Attempt; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
+type Send = { key: DeliveryKey; text: string; shown?: string; /** RW6: the person's message it is a go of, which is answered at its end alone. */ attempt?: Attempt; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
 type Session = {
   machine: MachineRef;
   link: RemoteLink;
@@ -181,11 +189,11 @@ type Session = {
   sending: boolean;
   waits: Promise<unknown>; // RW6: the last message to wait for the machine: the next waits behind it
   acts: Map<string, LaneAAct>; // controls' acts in flight, by opId (a send's is its delivery)
-  accepted: Set<string>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
+  accepted: Map<string, { launch: string; appearance?: string }>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
   last: string; // the last state sent
 };
 
-const OP_OF: Record<string, string> = { send: 'deliver', interrupt: 'interrupt', model: 'model', command: 'command', btw: 'btw', compact: 'compact', 'stop-agent': 'stop-agent', tell: 'tell' };
+const OP_OF: Record<string, string> = { send: 'deliver', media: 'media', interrupt: 'interrupt', model: 'model', command: 'command', btw: 'btw', compact: 'compact', 'stop-agent': 'stop-agent', tell: 'tell' };
 const record = (value: unknown): Fields | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : null);
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
 const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
@@ -200,10 +208,11 @@ const LIVE_LOOK_MS = 100;
 const REVOKED_WORDS = (machine: string) => `${machine} no longer lets you open this session`;
 const NOT_OPEN = 'the session isn’t open here: open it to drive it';
 export const STOP_TASK_GAP = 'a background shell on another machine is stopped there: stopping one from here isn’t offered';
-export const MEDIA_GAP = 'attachments to a session on another machine wait for uploads across machines';
+export const MEDIA_GAP = 'Open the terminal session again before attaching a file.';
 /** 2026-11-06: an endpoint that lists no `rl2.agent-scope` carries no subagent's own transcript. */
 export const AGENT_SCOPE_GAP = (machine: string) => `${machine} can’t show a subagent’s own transcript here yet; update MAWS on ${machine}`;
 const AGENT_READ = 'a read is the session’s: ask it on the session’s own view';
+const PAST_WINDOW: LaneAAnswerOutput = { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
 const DISMISS_GAP = (machine: string) => `dismiss it in the terminal on ${machine}`; // UX wave U1a §G (correction 5)
 export const ACCEPTED_IS_LOCAL = 'laneA.accepted and laneA.fate are the session machine’s own, never sent to another machine';
 
@@ -289,7 +298,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const sessions = machineOf(link);
     let s = sessions.get(id) ?? null;
     if (s === null && create) {
-      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Set(), last: '' };
+      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Map(), last: '' };
       sessions.set(id, s);
     }
     return s;
@@ -318,7 +327,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    const accepted = [...s.accepted].flatMap(([request, at]) => at.launch === w.fold.launch() && at.appearance === w.fold.raised(request)?.appearance ? [request] : []);
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted });
   }
 
   /**
@@ -350,7 +360,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     sayStated(s);
     const state = stateOf(s);
     // UC-1: an entry the state no longer names (settled, or the bridge no longer live) is gone for good
-    if (state !== null) s.accepted = new Set(state.accepted);
+    if (state !== null) for (const request of s.accepted.keys()) if (!state.accepted?.includes(request)) s.accepted.delete(request);
     const text = JSON.stringify(state);
     if (text === s.last) return;
     s.last = text;
@@ -392,10 +402,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const { target, requestDigest, attempt } = options;
     const pressedAt = attempt?.pressedAt ?? options.pressedAt;
     // RW6: a Stop and an answer wait for no connection, and are kept while their end isn't known
-    const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' ? 'laneA.answer' : null;
+    const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' || rpc === 'dismiss' ? 'laneA.answer' : null;
     if (name !== null && s.link.peerCapabilities() === null) return Promise.resolve({ state: 'refused', reason: 'offline' });
     const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? { request: target ?? '', appearance: options.appearance ?? null } : null, options.client ?? null);
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
+    const handle = s.link.act({ action: `sminos.${rpc}`, ...(rpc === 'dismiss' && { requires: TERMINAL_TOOLS_CAPABILITY }), session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
     attempt?.made(handle);
     if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, s.link.name));
     if (rpc === 'send') {
@@ -707,7 +717,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
-  async function send(s: Session | null, text: string, attempt?: Attempt): Promise<LaneASendOutput> {
+  async function send(s: Session | null, text: string, attempt?: Attempt, shown?: string): Promise<LaneASendOutput> {
     if (text.trimStart().startsWith('/')) return Promise.resolve({ key: null, state: 'refused', reason: 'a slash command goes as a command, not as words', code: 'bad-args' });
     const live = await liveWithin(s, 'send', attempt);
     if (!('s' in live)) {
@@ -719,7 +729,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const key: DeliveryKey = { writer, seq: ++sendSeq };
     session.deliveries.set(keyOf(key), { key, at: new Date(now()).toISOString(), state: 'queued' });
     return new Promise((resolve) => {
-      const entry: Send = { key, text, attempt, answer: resolve, timer: null };
+      const entry: Send = { key, text, attempt, shown, answer: resolve, timer: null };
       if (attempt === undefined) entry.timer = setTimeout(() => {
         entry.timer = null;
         if (entry.answer === null) return;
@@ -743,6 +753,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
           fate = { state: 'refused', reason: r.message, code: r.code };
+        } else if (head.shown !== undefined && head.shown !== live.launch) {
+          fate = { state: 'refused', reason: 'the terminal session changed', code: 'context' };
         } else {
           const { key } = head;
           const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
@@ -766,12 +778,19 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
   // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
-  function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
-    if (s === null) return answerOn(s, request, given, client, presented, () => true);
+  function answer(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+    const s = sessionOf(link, id, false);
+    const watched = s !== null && hasMain(s) && stateOf(s)?.bridge !== 'starting'; // RW10 G1: with nothing of it here yet, the card is the feed's
     const offline = (): LaneAAnswerOutput => {
-      const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, s.link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
+      const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code, message };
     };
+    if (!watched && presented !== undefined && deps.request !== undefined) {
+      const ask = deps.request;
+      if (link.peerCapabilities() === null) return Promise.resolve(offline()); // up, but between two channels: nothing to press on
+      return onThisChannel(link, (held) => unwatched(link, id, request, given, client, presented, ask, () => (held() ? null : offline())), offline);
+    }
+    if (s === null) return answerOn(s, request, given, client, presented, () => true);
     return onThisChannel(s.link, (held) => answerOn(s, request, given, client, presented, held), offline);
   }
   async function answerOn(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer | undefined, held: () => boolean): Promise<LaneAAnswerOutput> {
@@ -792,43 +811,95 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(live.s.link.name) };
     if (presented !== undefined && !(await sameRequestShown(presented, { launch: live.launch, input: raised.input, appearance: raised.appearance }))) return stale;
     if (typeof raised.deadline === 'string' && Date.parse(raised.deadline) - timing.deadlineSlackMs <= now()) {
-      return { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
+      return PAST_WINDOW;
     }
-    // U1a §G (correction 5): sminos's `decide` takes allow or deny, so a dismissal is not carried over the link,
-    // whatever the machine's bridge declares; refused here, before any act is built
-    const notCarried = DISMISS_GAP(live.s.link.name);
-    const read = answerIntent({ raised, answer: given, controls: { ...live.state.controls, 'decide.dismiss': { available: false, reason: notCarried } } });
+    const read = answerIntent({ raised, answer: given, controls: live.state.controls });
     if (!read.ok) return { outcome: 'refused', code: read.code, message: read.message };
-    if (read.intent.kind === 'dismiss') return { outcome: 'refused', code: 'unsupported', message: notCarried }; // none, with the control closed
+    if (read.intent.kind === 'dismiss') {
+      if (!relaysDismiss(live.state.controls, live.s.link.peerCapabilities(), raised.appearance)) return { outcome: 'refused', code: 'unsupported', message: DISMISS_GAP(live.s.link.name) };
+      if (presented?.appearance === undefined) return stale;
+    }
     let digest: { session: string; request: string; tool: string; input_sha256: string };
     try {
       digest = { session: live.s.id, request, tool: raised.tool, input_sha256: await inputSha256(raised.input as JsonValue) };
     } catch {
       return { outcome: 'refused', code: 'bad-args', message: 'the request’s input has no canonical form' };
     }
-    const { intent } = read;
-    const rpc = intent.kind === 'answers' ? 'answer' : 'decide';
+    const args = await argsOf(read.intent, digest, raised.appearance, presented);
+    if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
+    const { rpc } = args;
+    const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
+    if (outcome.state === 'done') taken(live.s, request, { launch: live.launch, appearance: raised.appearance });
+    return outcomeOf(outcome, live.s.link.name, rpc, fold.settledOf(request));
+  }
+
+  /** The machine took an answer to that raise of the request: said to every window, where the session's view still has it. */
+  function taken(s: Session, request: string, at: { launch: string; appearance?: string }): void {
+    // UC-1: an old acceptance must not displace a successor's while its settlement follows on the plane.
+    const current = primary(s)?.fold;
+    if (current?.launch() === at.launch && current.raised(request)?.appearance === at.appearance) s.accepted.set(request, at);
+    if (s.watches.size > 0) changed(s);
+  }
+
+  /**
+   * RW10 G1: the same for a session no window here watches yet, from a card that drew the request alone (`attention.request`,
+   * @shared/lane-a/asked). It is held against what the machine last said of that request, asked again only where nothing
+   * is held of it, so it costs one exchange; whether that still stands, the session's own controls and this device's
+   * rights are the machine's and its sminos's to say, as they are for any answer when it lands.
+   */
+  async function unwatched(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer, ask: NonNullable<RemoteLaneADeps['request']>, ended: () => LaneAAnswerOutput | null): Promise<LaneAAnswerOutput> {
+    const gone = (message = 'it is no longer pending'): LaneAAnswerOutput => ({ outcome: 'not_pending', settled: null, message });
+    const answer = await ask(link.machine, id, request, 'kept');
+    if (answer === null) return gone();
+    if (!answer.ok) return { outcome: 'refused', code: answer.error.code === 'host_unavailable' ? 'offline' : answer.error.code, message: answer.error.message };
+    const { event, asked } = answer.value;
+    if (event === null || asked === undefined) return gone();
+    const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(link.name) };
+    if (asked.launch === null || !isAsked(presented, asked)) return stale;
+    if (asked.deadline !== undefined && Date.parse(asked.deadline) - timing.deadlineSlackMs <= now()) return PAST_WINDOW;
+    const read = answerIntent({ raised: raisedOf(event, asked), answer: given, controls: UNHEARD });
+    if (!read.ok) return { outcome: 'refused', code: read.code, message: read.message };
+    if (read.intent.kind === 'dismiss') {
+      if (!relaysDismiss(UNHEARD, link.peerCapabilities(), asked.appearance)) return { outcome: 'refused', code: 'unsupported', message: DISMISS_GAP(link.name) };
+      if (presented.appearance === undefined) return stale;
+    }
+    const digest = { session: id, request, tool: asked.tool, input_sha256: asked.inputSha256 };
+    const args = await argsOf(read.intent, digest, asked.appearance, presented);
+    if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
+    const over = ended(); // asked in the step that makes the act
+    if (over !== null) return over;
+    const s = sessionOf(link, id, true)!;
+    const outcome = await act({ s, launch: asked.launch }, args.rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented.appearance ?? null });
+    if (outcome.state === 'done') taken(s, request, { launch: asked.launch, appearance: asked.appearance }); // it may have been opened since
+    return outcomeOf(outcome, link.name, args.rpc, null);
+  }
+
+  type Digest = { session: string; request: string; tool: string; input_sha256: string };
+  /** An answer's act as sminos takes it; `stale` where its suggestion is not the one the window showed. */
+  async function argsOf(intent: AnswerIntent, digest: Digest, appearance: string | undefined, presented: LaneAPresentedAnswer | undefined): Promise<{ rpc: 'answer' | 'decide' | 'dismiss'; args: Fields } | { outcome: 'stale' } | Extract<LaneAAnswerOutput, { outcome: 'refused' }>> {
+    const rpc = intent.kind === 'answers' ? 'answer' : intent.kind === 'dismiss' ? 'dismiss' : 'decide';
     let args: Fields;
     if (intent.kind === 'answers') args = { answers: intent.answers, digest };
+    else if (intent.kind === 'dismiss') args = { digest };
     else if (intent.kind === 'deny') args = { decision: 'deny', ...(intent.message !== undefined && { message: intent.message }), digest };
     else if (intent.kind === 'allow') args = { decision: 'allow', digest };
     else {
       const sha256 = await suggestionSha256(intent.suggestion);
       if (sha256 === null) return { outcome: 'refused', code: 'bad-args', message: 'the suggestion has no canonical form' };
-      if (presented !== undefined && presented.suggestionSha256 !== sha256) return stale;
+      if (presented !== undefined && presented.suggestionSha256 !== sha256) return { outcome: 'stale' };
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
-    if (raised.appearance !== undefined) args.appearance = raised.appearance;
-    const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
-    if (outcome.state === 'done') {
-      live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
-      changed(live.s);
-      return { outcome: 'delivered' };
-    }
+    if (appearance !== undefined) args.appearance = appearance;
+    return { rpc, args };
+  }
+
+  /** What became of an answer's act. */
+  function outcomeOf(outcome: ActOutcome, machine: string, rpc: string, settled: ReturnType<RemoteFold['settledOf']>): LaneAAnswerOutput {
+    if (outcome.state === 'done') return { outcome: 'delivered' };
     if (outcome.state === 'unknown') return { outcome: 'unknown', why: 'gone' };
-    const result = controlOf(outcome, live.s.link.name, rpc) as Extract<ControlResult, { state: 'refused' }>;
-    if (result.code === 'digest-mismatch') return stale;
-    if (result.code === 'not-pending') return { outcome: 'not_pending', settled: fold.settledOf(request), message: result.message };
+    const result = controlOf(outcome, machine, rpc) as Extract<ControlResult, { state: 'refused' }>;
+    if (result.code === 'digest-mismatch') return { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(machine) };
+    if (result.code === 'not-pending') return { outcome: 'not_pending', settled, message: result.message };
     return { outcome: 'refused', code: result.code, message: result.message };
   }
 
@@ -840,6 +911,41 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   }
 
   // ---- Dispatch ----------------------------------------------------------------------------------------------------------
+
+  async function media(s: Session | null, input: Fields, attempt?: Attempt): Promise<ControlResult> {
+    if (!input.shown) return refused('unsupported', MEDIA_GAP);
+    const live = liveFor(s, 'media');
+    if (!('s' in live)) return live;
+    const { launch, state, s: { link, id } } = live;
+    if (input.shown !== launch || (input.conversation !== undefined && input.conversation !== id)) return refused('context', MEDIA_GAP);
+    if (!state.controls.media?.available) return refused('unsupported', state.controls.media?.reason ?? MEDIA_GAP);
+    if (!peerLists(link, TERMINAL_MEDIA_CAPABILITY)) return refused('unsupported', `Update MAWS on ${link.name} to attach a file.`);
+    const checked = checkUpload(input.files as Parameters<typeof checkUpload>[0]);
+    if (!checked.ok) return refused('bad-args', checked.reason);
+    if (checked.files.reduce((sum, f) => sum + f.bytes.length, 0) > MEDIA_TOTAL) return refused('bad-args', 'Attach at most 36 MB at a time.');
+    const files = checked.files.map(({ name, ext, mediaType, bytes }, index) => ({
+      name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) ? name : `attachment-${index + 1}.${ext}`,
+      mediaType, bytes: bytes.length,
+    }));
+    const body = Buffer.concat(checked.files.map((f) => f.bytes));
+    const outcome = await sendParts(link, TERMINAL_MEDIA_CAPABILITY, body, now, (part, last) => {
+      // Only the final act can put anything in the session. Its opId, not a prefix's, belongs to the press.
+      const hooks = last ? attempt?.hooks('laneA.media') : undefined;
+      const handle = link.act({
+        action: last ? 'sminos.mediaCommit' : 'endpoint.mediaPart', session: id, context: { lane: 'A', session: id, launch },
+        args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true, sendBy: now() + GRACE_MS,
+        ...hooks,
+        open: () => {
+          const current = liveFor(s, 'media');
+          return (attempt?.open() ?? true) && 's' in current && current.launch === launch && current.state.controls.media?.available === true;
+        },
+      });
+      if (last) attempt?.made(handle);
+      return handle;
+    });
+    if (outcome.state === 'done' && outcome.interrupted) return { state: 'done', result: { ...record(outcome.result), interrupted: true } };
+    return controlOf(outcome, link.name, 'media');
+  }
 
   async function run(link: RemoteLink, name: LaneACommand, input: Fields, ctx: MainContext): Promise<unknown> {
     if (name === 'laneA.list') return { states: [...machineOf(link).values()].map(stateOf).filter((x): x is LaneAState => x !== null) };
@@ -874,11 +980,11 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.read':
         return read(s, String(input.watch), input.kind as ReadKind, record(input.args) ?? undefined);
       case 'laneA.send':
-        return send(s, String(input.text), ctx.attempt);
+        return send(s, String(input.text), ctx.attempt, input.shown as string | undefined);
       case 'laneA.interrupt':
         return interrupt(s, input.presented as LaneAPresentedStop | undefined, ctx.client);
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
+        return answer(link, id, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':
@@ -894,7 +1000,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.stopTask':
         return refused('unsupported', STOP_TASK_GAP);
       case 'laneA.media':
-        return refused('unsupported', MEDIA_GAP);
+        return media(s, input, ctx.attempt);
     }
   }
 

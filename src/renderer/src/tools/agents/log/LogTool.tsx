@@ -140,7 +140,7 @@ export class LogHandle {
 
 // A snapshot of the result that was opened. No path, no later lookup by tool id (a replay or
 // another conversation may have reused it), and independent of whether the source still has the row.
-export function openInlineLog(appSessionId: AppSessionId, { detail, label }: Cell): void {
+export function openInlineLog(appSessionId: AppSessionId | null, { detail, label }: Cell): void {
   let inline: string;
   switch (detail.kind) {
     case 'shell': inline = [detail.stdout, detail.stderr].filter(Boolean).join('\n'); break;
@@ -159,7 +159,7 @@ export function openInlineLog(appSessionId: AppSessionId, { detail, label }: Cel
   panelHost.addTool<LogParams>(AGENT_TOOL_IDS.log, { appSessionId, params: { title: label, path: null, inline } });
 }
 
-export function openLog(appSessionId: AppSessionId, path: string | null, title: string, ref?: ResultRef, machine = machineFor(appSessionId)): string {
+export function openLog(appSessionId: AppSessionId | null, path: string | null, title: string, ref?: ResultRef, machine = machineFor(appSessionId)): string {
   const key = keyOf(appSessionId, machine, path, ref);
   const open = key === null ? undefined : openTabs.get(key);
   const tab = open === undefined ? undefined : instanceOf(open);

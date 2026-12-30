@@ -140,6 +140,7 @@ export function renderSection(status: OrgStatus, answers: Partial<Record<Command
     'org.change': () => ({ ok: true, version: 13 }) satisfies SignResult,
     'org.pair.cancel': () => undefined,
     'org.enroll.cancel': () => ({ ok: true }),
+    'org.enroll.effect': () => ({ effect: 'works' }),
     'org.grants.view': (input: { ref: string }) => grantsOf(input.ref),
     'org.provisioningSecret.get': () => null, // M4c: no destination set
     // board 934: Enroll a machine… opens Add machine…'s picker, and Update mawsd follows this Mac's links

@@ -42,7 +42,7 @@ function fromChunk<P extends object>(chunk: Promise<ComponentType<P>>): Componen
 const view = import('./view/transcript-view');
 export const Transcript = fromChunk<TranscriptProps>(view.then((module) => module.Transcript));
 export const TranscriptSlot = fromChunk<TranscriptSlotProps>(view.then((module) => module.TranscriptSlot));
-export const FarView = fromChunk<{ tab: AppSessionId }>(view.then((module) => module.FarView)); // RW10
+export const FarView = fromChunk<{ tab: string; session: AppSessionId | null }>(view.then((module) => module.FarView)); // RW10
 export const Markdown = fromChunk<MarkdownProps>(import('./view/markdown/Markdown').then((module) => module.Markdown));
 // Settles once every chunk above has loaded (or failed): each component then draws in its first commit. A suite that
 // renders them waits on this, never on an import of a chunk's modules: the view's graph imports this module back (its

@@ -21,7 +21,7 @@ import type { SpineView } from '@shared/spine/view';
 import { foundGone, goneFolder, workingFolder, type GoneFolder } from '@shared/sessions/working-folder';
 import { mainCheckout } from '../git/main-checkout';
 
-export type AllowlistRecord = Pick<SessionRecord, 'directory' | 'additionalDirectories' | 'worktree'> & Partial<Pick<SessionRecord, 'launchFolder' | 'agentFolder'>>;
+export type AllowlistRecord = Pick<SessionRecord, 'directory' | 'additionalDirectories' | 'worktree'> & Partial<Pick<SessionRecord, 'launchFolder' | 'agentFolder' | 'engineSessionId'>>;
 
 // Whose directories `files.*` reads (E11's sitting: a New chat's Files pane answered "unknown app session" until the
 // session started): a session's record once it has one; before its first send, its setup intent's location, which is

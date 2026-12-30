@@ -5,21 +5,22 @@ import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import type { FileReader } from './chain-follower';
 import { jsonFloor } from './follow-index';
 import type { HistoryBranch, PlaceSource } from './history-branch';
 
-type Gap = { at: number; offset: number };
-const gap = (at: number, offset = 0): Gap => ({ at, offset });
+export type Gap = { at: number; offset: number };
+export const gap = (at: number, offset = 0): Gap => ({ at, offset });
 const bytes = (item: unknown) => Buffer.byteLength(JSON.stringify(item));
 
-function encode(branch: string, { at, offset }: Gap): HistoryEdge {
+export function encode(branch: string, { at, offset }: Gap): HistoryEdge {
   const b = Buffer.allocUnsafe(8);
   b.writeUInt32BE(at);
   b.writeUInt32BE(offset, 4);
   return (branch + '.' + b.toString('base64url')) as HistoryEdge;
 }
 
-function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
+export function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
   if (!edge.startsWith(branch + '.')) return null;
   const b = Buffer.from(edge.slice(branch.length + 1), 'base64url');
   if (b.length !== 8) return null;
@@ -83,8 +84,11 @@ function withoutPayload(event: SessionEvent): SessionEvent | null {
   }
 }
 
-export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null): Promise<HistoryAnswer> {
+export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null, reader: FileReader): Promise<HistoryAnswer> {
   const { from, maxBytes } = ask;
+  const session: HistoryStretch['session'] = ask.ended && 'conversation' in ask.of && ask.of.conversation === conversation
+    ? { is: 'ended', at: list.lastMessageAt, title: await list.title(reader) }
+    : { is: 'there', appSessionId };
   const { positions, mark, turns } = list;
   const n = positions.length;
   const stale = { is: 'stale' } as const;
@@ -106,13 +110,19 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       }
       if (!(await source.pages.readAt(wanted, memo))) return null;
     }
+    const event = memo.get(p);
+    // Enrich the window's own copy, never the shared page or live stream.
+    if ((event?.kind === 'subagent.message' || event?.kind === 'notice.posted') && !event.sourceUuid) {
+      const sourceUuid = list.messageAt(p);
+      if (sourceUuid) memo.set(p, { ...event, sourceUuid });
+    }
     return memo.get(p) ?? null;
   };
   const envelope = (start: Gap, end: Gap): HistoryStretch => ({
     is: 'window', conversation, branch: mark, events: [],
     before: start.at === 0 && !start.offset ? null : encode(mark, start),
     after: encode(mark, end), end: end.at === n,
-    session: { is: 'there', appSessionId },
+    session,
   });
   let at: number;
   let offset = 0;

@@ -20,18 +20,20 @@ import { jobRef } from '../../tools/agents/model/task-graph';
 import { openInlineLog, openLog } from '../../tools/agents/log/LogTool';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
+import { messageOf } from '../model/said';
 import { NO_ACTIONS, type TranscriptActions } from '../view/context';
+import { FindBeyondProvider } from '../view/find-beyond';
 import { useRegisteredActions } from '../view/registry';
 import { mountedList, transcriptScrollOf, type TranscriptScroll } from '../view/scroll-carry';
 import { Transcript, type TranscriptListHandle } from '../view/Transcript';
 import { LIVE_LINE_ALONE, useViewLane } from '../view/TranscriptSlot';
-import { historyHost } from './ask';
-import { ResultWindow } from './ResultButton';
+import { beyondOf } from './beyond';
 import { FAR, noPlaceWords } from './copy';
 import { conversationIn, goToAgent, nameOfMachine } from './go';
 import { handOver, rowsInView, seamAt } from './seam';
-import { closeFarAgent, letGo, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
-import { messageOf } from './stretch';
+import { closeFarAgent, discard, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
+import { historyHost } from './ask';
+import { ResultWindow } from './ResultButton';
 import { FarWindow, type BeingRead } from './window';
 
 const NEAR_PX = 800; // of the window's end: what comes after is asked for, so that a reader seldom meets it
@@ -62,7 +64,7 @@ function beingRead(window: FarWindow, list: TranscriptListHandle | null): BeingR
  * Reads the window on as the reader comes near its end, and hands them to the present where it can take its place.
  * `apart`: the window holds the last thing written and can't be shown to go on in the present.
  */
-function useOnwards(tab: AppSessionId, window: FarWindow, root: React.RefObject<HTMLElement | null> | null, list: React.RefObject<TranscriptListHandle | null>, handsOver: boolean): boolean {
+function useOnwards(tab: string, window: FarWindow, root: React.RefObject<HTMLElement | null> | null, list: React.RefObject<TranscriptListHandle | null>, handsOver: boolean): boolean {
   const { end, loadingNewer } = useStore(window.state);
   const rows = useTranscriptStore((state) => state.entries[window.key]?.rows);
   const [apart, setApart] = useState(false);
@@ -161,7 +163,7 @@ function useOnwards(tab: AppSessionId, window: FarWindow, root: React.RefObject<
       clearTimeout(timer);
     };
   }, [end, tab, window, list, root]);
-  return end && apart;
+  return handsOver && end && apart;
 }
 
 function Down() {
@@ -190,30 +192,30 @@ function BackToNow({ tab }: { tab: AppSessionId }) {
   );
 }
 
-function useHistoryActions(tab: AppSessionId, window: FarWindow, presents: boolean, inPanel = false) {
+function useHistoryActions(tab: string, session: AppSessionId | null, window: FarWindow, presents: boolean, inPanel = false) {
   const registered = useRegisteredActions();
   // P5: what is opened from here is this conversation's history. A file goes by the session's own id and folder where the
   // session is in this conversation, and is its name otherwise; an agent's transcript opens over this window
   return useMemo<TranscriptActions>(() => ({
     ...NO_ACTIONS,
-    openExternal: (url, _, options) => registered.openExternal(url, tab, options),
+    openExternal: (url, _, options) => registered.openExternal(url, session, { ...options, machine: window.machine }),
     ...(!inPanel && { openSubagent: (ref) => void goToAgent(tab, window, ref) }),
     ...(presents && {
-      openFile: (path, line, _, options) => registered.openFile(path, line, tab, options),
+      openFile: (path, line, _, options) => registered.openFile(path, line, session, options),
     }),
     loadSpill: (spill) => ipcLoadSpillOver(ipc, window.machine as MachineRef, window.held.branch)(spill),
     openFullLog: (cell) => {
       const { detail } = cell;
-      if (detail.kind === 'edit' && presents) return registered.openFile(detail.filePath, detail.hunks[0]?.newStart, tab);
+      if (detail.kind === 'edit' && presents) return registered.openFile(detail.filePath, detail.hunks[0]?.newStart, session);
       const spill = 'spill' in detail ? detail.spill : null;
-      if (!spill) return openInlineLog(tab, cell);
-      if (spill.ref) openLog(tab, spill.path, cell.label, { ...spill.ref, branch: window.held.branch }, window.machine as MachineRef);
+      if (!spill) return openInlineLog(session, cell);
+      if (spill.ref) openLog(session, spill.path, cell.label, { ...spill.ref, branch: window.held.branch }, window.machine as MachineRef);
     },
     outputAction: () => output => {
       const ref = jobRef({ ...output, branch: window.held.branch });
-      if (ref) openLog(tab, output.path, output.title, ref, window.machine as MachineRef);
+      if (ref) openLog(session, output.path, output.title, ref, window.machine as MachineRef);
     },
-  }), [registered, tab, window, presents, inPanel]);
+  }), [registered, tab, session, window, presents, inPanel]);
 }
 
 // A finished child or one known only from disk has no live subscription to carry its old rows. Start at
@@ -244,7 +246,7 @@ export function EndedAgent({ tab, machine, conversation, agent }: { tab: AppSess
     return () => {
       closed = true;
       stop?.();
-      if (source) letGo({ window: source, landing: null, title: null });
+      if (source) discard(source);
     };
   }, [agent, machine, conversation]);
   if (!shown) return <QuietSpinner label={FAR.loading} />;
@@ -254,7 +256,7 @@ export function EndedAgent({ tab, machine, conversation, agent }: { tab: AppSess
 
 function ChildHistory({ tab, window }: { tab: AppSessionId; window: FarWindow }) {
   const { list } = useHistoryReader(tab, window, null, null, false);
-  const actions = useHistoryActions(tab, window, false, true);
+  const actions = useHistoryActions(tab, tab, window, false, true);
   const state = useStore(window.state);
   const machine = nameOfMachine(window.machine);
   return (
@@ -268,7 +270,7 @@ function ChildHistory({ tab, window }: { tab: AppSessionId; window: FarWindow })
 
 // Both history readers anchor a renewed window to the visible row and page back towards the end. Only a
 // window over a tab has a root to focus and a present it can hand the reader to.
-function useHistoryReader(tab: AppSessionId, window: FarWindow, landing: FarOpen['landing'], root: React.RefObject<HTMLElement | null> | null, handsOver: boolean) {
+function useHistoryReader(tab: string, window: FarWindow, landing: FarOpen['landing'], root: React.RefObject<HTMLElement | null> | null, handsOver: boolean) {
   const { key } = window;
   const list = useRef<TranscriptListHandle>(null);
   const phase = useTranscriptStore((store) => store.entries[key]?.phase);
@@ -288,6 +290,10 @@ function useHistoryReader(tab: AppSessionId, window: FarWindow, landing: FarOpen
     const view = landing?.view ?? store.entries[tab]?.state.ui.view;
     if (view !== undefined) store.setView(key, view);
     if (transcriptScrollOf(key) !== null) return void root?.current?.focus({ preventScroll: true });
+    if (landing?.found !== undefined) {
+      store.jumpTo(key, landing.found.target, { align: 'center', ...(landing.found.turnId !== null && { turnId: landing.found.turnId }), focus: false });
+      return void root?.current?.focus({ preventScroll: true });
+    }
     if (landing !== null && store.landAt(key, landing, { near: true })) return;
     list.current?.scrollToIndex((store.entries[key]?.rows.length ?? 1) - 1, 'end');
     root?.current?.focus({ preventScroll: true });
@@ -296,28 +302,30 @@ function useHistoryReader(tab: AppSessionId, window: FarWindow, landing: FarOpen
   return { list, apart };
 }
 
-function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpen; agent: boolean }) {
+function FarWindowView({ tab, session, shown, agent }: { tab: string; session: AppSessionId | null; shown: FarOpen; agent: boolean }) {
   const { window, landing } = shown;
   const { key } = window;
   const root = useRef<HTMLElement>(null);
   const state = useStore(window.state);
-  const ownerLane = useViewLane(tab);
-  const promptAuthor = usePromptAuthor(tab);
-  const now = useSessions(() => conversationIn(tab));
+  const beyond = useMemo(() => beyondOf(tab, window), [tab, window]);
+  const ownerLane = useViewLane(session);
+  const promptAuthor = usePromptAuthor(session);
+  const now = useSessions(() => (session === null ? null : conversationIn(session)));
   const machine = nameOfMachine(window.machine);
   const ended = state.session.is === 'ended';
-  const presents = !ended && window.held.conversation === now && window.machine === machineFor(tab); // the present is of the same conversation, on the same machine
+  const presents = !ended && session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine, and lives
   const { list, apart } = useHistoryReader(tab, window, landing, root, presents && !agent);
-  const actions = useHistoryActions(tab, window, presents);
+  const actions = useHistoryActions(tab, session, window, presents);
 
   const back = useCallback(() => leaveFar(tab), [tab]);
-  const other = now !== null && window.held.conversation !== now;
-  const heading = agent ? FAR.headingAgent(shown.title) : ended && state.session.is === 'ended' ? FAR.headingEnded(state.session.title) : other ? FAR.headingOther : FAR.heading;
-  const where = ended && state.session.is === 'ended' ? FAR.ended(state.session.at === null ? null : formatDate(Date.parse(state.session.at)), machine) : window.machine !== machineFor(tab) ? FAR.on(machine) : null;
+  const other = session !== null && now !== null && window.held.conversation !== now;
+  const over = state.session.is === 'ended' && !other ? state.session : null; // of a session's earlier conversation, that it isn't this one says more
+  const heading = agent ? FAR.headingAgent(shown.title) : other ? FAR.headingOther : over !== null || session === null ? FAR.headingEnded(over?.title ?? null) : FAR.heading;
+  const where = over !== null ? FAR.ended(over.at === null ? null : formatDate(Date.parse(over.at)), machine) : session === null || window.machine !== machineFor(session) ? FAR.on(machine) : null;
   const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
   const foot = (
     <div className="far-foot thread-column">
-      {!agent && !ended && state.end && (other || apart) ? (
+      {!agent && state.end && (other || apart) ? (
         <div className="transcript-boundary" data-far-foot="">
           <span className="transcript-boundary-rule" aria-hidden="true" />
           <button type="button" className="far-goes-on" onClick={back}>{other ? FAR.startedOver : FAR.goesOn}</button>
@@ -336,30 +344,31 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
           <span role="status" data-far-note="">{trouble}</span>
         </div>
       </header>
-      <ResultWindow.Provider value={window}>
-      <Transcript
-        source={window}
-        place={key}
-        variant={window.agentId === undefined ? 'session' : 'child'}
-        actions={actions}
-        acts="none"
-        atRest
-        browserActivity={false}
-        className="flex-1"
-        handle={list}
-        ownerLane={ownerLane}
-        promptAuthor={promptAuthor}
-        summaries={LIVE_LINE_ALONE}
-        navigationKeys
-        history={{ foot }}
-      />
-      </ResultWindow.Provider>
-      <BackToNow tab={tab} />
+      <ResultWindow.Provider value={window}><FindBeyondProvider value={beyond}>
+        <Transcript
+          source={window}
+          place={key}
+          variant={window.agentId === undefined ? 'session' : 'child'}
+          actions={actions}
+          acts="none"
+          atRest
+          browserActivity={false}
+          className="flex-1"
+          handle={list}
+          ownerLane={ownerLane}
+          promptAuthor={promptAuthor}
+          summaries={LIVE_LINE_ALONE}
+          navigationKeys
+          history={{ foot }}
+        />
+      </FindBeyondProvider></ResultWindow.Provider>
+      {session !== null && <BackToNow tab={session} />}
     </section>
   );
 }
 
-export function FarView({ tab }: { tab: AppSessionId }) {
+/** `session`: whose present is under it; null in a tab of the conversation's own, which has nothing to go back to. */
+export function FarView({ tab, session }: { tab: string; session: AppSessionId | null }) {
   const { open, agent } = useFar((state) => state.tabs[tab] ?? NO_FAR);
   // What brings the person to something in the present brings the present back: a message they sent, a jump to one of its rows
   useEffect(() => {
@@ -377,5 +386,5 @@ export function FarView({ tab }: { tab: AppSessionId }) {
     });
   }, [tab]);
   const shown = agent ?? open;
-  return shown === null ? null : <FarWindowView key={shown.window.key} tab={tab} shown={shown} agent={agent !== null} />;
+  return shown === null ? null : <FarWindowView key={shown.window.key} tab={tab} session={session} shown={shown} agent={agent !== null} />;
 }

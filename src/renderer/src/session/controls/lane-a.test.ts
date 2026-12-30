@@ -14,6 +14,7 @@ import { at } from '../../../../../test/support/machine';
 import { EMPTY_CATALOG } from '../../stores/catalog';
 import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
+import { raceOf } from '../../lane-a/race';
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
@@ -126,6 +127,67 @@ describe('attachments', () => {
   const done = { state: 'done', result: { upload: 'up-1', root: '/work/here/.claude/desk-uploads/e', paths: [] } };
   const entered = { key: { writer: 'maws/m', seq: 1 }, state: 'entered', uuid: 'row-1' };
 
+  const capable = ['rl2.terminal-media'];
+
+  it('sends four files to the remote terminal as shown, not the launch that replaced it while starting the press', async () => {
+    const { fake, controls } = remotePort({}, { 'laneA.media': done }, capable);
+    const files = [image('iVBO'), pdf('JVBE'), image('iVBO'), pdf('JVBE')];
+    const press = {
+      id: 'one', conversation: 'eng-1', gone: () => false,
+      start: vi.fn(), left: vi.fn(),
+      send: vi.fn(async () => ({ ok: true, value: done })) as never,
+    };
+    applyLaneAState(APP, laneAState(APP, { launch: 'next' }));
+    expect(await controls.send(files as never, { origin: 'composer', press })).toEqual({ disposition: 'sent', started: false });
+    expect(press.send).toHaveBeenCalledWith('laneA.media', {
+      appSessionId: APP, shown: 'launch-1', conversation: 'eng-1',
+      files: [
+        { name: 'image-1.png', mediaType: 'image/png', data: 'iVBO' },
+        { name: 'document-2.pdf', mediaType: 'application/pdf', data: 'JVBE' },
+        { name: 'image-3.png', mediaType: 'image/png', data: 'iVBO' },
+        { name: 'document-4.pdf', mediaType: 'application/pdf', data: 'JVBE' },
+      ],
+    }, null);
+    expect(press.start).not.toHaveBeenCalled();
+    expect(fake.invoked('session.acquire')).toEqual([]);
+  });
+
+  it('needs both the host and the live terminal’s media support, before sending even the words', async () => {
+    for (const { controls, fake } of [
+      remotePort({}, {}, null),
+      remotePort(),
+      remotePort({ launch: null }, {}, capable),
+      remotePort({ ops: ['deliver'] }, {}, capable),
+      remotePort({ controls: { media: { available: false, reason: 'not available' } } }, {}, capable),
+      remotePort({ bridge: 'none' }, {}, capable),
+    ]) {
+      expect(controls.capability('media').available).toBe(false);
+      expect(await controls.send([image('iVBO'), { type: 'text', text: 'read' }] as never, { origin: 'composer' })).toMatchObject({ disposition: 'refused' });
+      expect([...fake.invoked('laneA.media'), ...fake.invoked('laneA.send')]).toEqual([]);
+    }
+    const { controls, fake } = remotePort({}, { 'laneA.media': done, 'laneA.send': entered }, capable);
+    for (const content of [[image('a', 'text/plain')], Array(5).fill(pdf('JVBE')), [image('a'), { type: 'text', text: ' /rename this' }]]) {
+      expect(await controls.send(content as never, { origin: 'composer' })).toMatchObject({ disposition: 'refused' });
+    }
+    expect([...fake.invoked('laneA.media'), ...fake.invoked('laneA.send'), ...fake.invoked('laneA.command')]).toEqual([]);
+  });
+
+  it('does not upload before refusing a caption longer than the remote terminal takes', async () => {
+    const { controls, fake } = remotePort({}, { 'laneA.media': done, 'laneA.send': entered }, capable);
+    const content = [pdf('JVBE'), { type: 'text', text: 'a'.repeat(65_537) }];
+    expect(await controls.send(content as never, { origin: 'composer' })).toMatchObject({ disposition: 'refused', reason: expect.stringMatching(/too long/i) });
+    expect([...fake.invoked('laneA.media'), ...fake.invoked('laneA.send')]).toEqual([]);
+  });
+
+  it('leaves only the words when a different launch takes over during a confirmed upload', async () => {
+    const { controls, fake } = remotePort({}, { 'laneA.send': entered }, capable);
+    const send = controls.send([pdf('JVBE'), { type: 'text', text: 'read' }] as never, { origin: 'composer' });
+    applyLaneAState(APP, laneAState(APP, { launch: 'new' }));
+    await fake.reply('laneA.media', done);
+    expect(await send).toMatchObject({ disposition: 'refused', reason: expect.stringMatching(/images or PDFs went/i) });
+    expect(fake.invoked('laneA.send')).toEqual([]);
+  });
+
   it('sends the files through laneA.media under the composer’s names, then the words, and follows the upload', async () => {
     const { fake, controls } = port({}, { 'laneA.media': done, 'laneA.send': entered });
     const content = [image('iVBO'), pdf('JVBE'), { type: 'text', text: 'what are these?' }];
@@ -162,6 +224,14 @@ describe('attachments', () => {
     const unknown = port({}, { 'laneA.media': { state: 'unknown', why: 'timeout', id: 'up-9' } });
     expect(await unknown.controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.unknownMedia, unsure: true });
     expect([...refused.fake.invoked('laneA.send'), ...unknown.fake.invoked('laneA.send')]).toEqual([]);
+  });
+
+  it('does not call an ambiguous transport failure a refusal or send the text', async () => {
+    const { controls, fake } = port();
+    const send = controls.send([pdf('JVBE'), { type: 'text', text: 'look' }] as never, { origin: 'composer' });
+    await fake.fail('laneA.media', 'lost the reply', 'host_unavailable', { unknown: 'expired' });
+    expect(await send).toMatchObject({ disposition: 'refused', unsure: true });
+    expect(fake.invoked('laneA.send')).toEqual([]);
   });
 
   it('says the files went when the words then are refused', async () => {
@@ -204,6 +274,21 @@ describe('the other controls', () => {
     applyLaneAState(APP, laneAState(APP, { pending: [{ ...drawn, input: { command: 'rm -rf build' }, appearance: 'raise-2' }] }));
     expect(await controls.answer(card, allow, laneARequestId(drawn))).toMatchObject({ ok: false, error: { message: 'Not answered: the request changed. Review the current request.' } });
     expect(fake.invoked('laneA.answer')).toHaveLength(1);
+  });
+
+  it.each([true, false])('a re-raised question remains actionable when told the old settlement (late: %s)', async (late) => {
+    const q: LaneARaised = { request: 'req', session: 'eng-1', tool: 'AskUserQuestion', input: {}, async: true, appearance: 'first' };
+    const { fake, controls } = port({ pending: [q] });
+    const card = item(APP, 'permission', T0, { request: { requestId: 'req' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const sent = controls.answer(card, { kind: 'permission', decision: 'deny' }, laneARequestId(q));
+    await vi.waitFor(() => expect(fake.pending('laneA.answer')).toBe(1));
+    const replace = () => applyLaneAState(APP, laneAState(APP, { pending: [{ ...q, appearance: 'second' }] }));
+    if (late) replace();
+    await fake.reply('laneA.answer', { outcome: 'not_pending', settled: { request: 'req', session: 'eng-1', winner: 'web', outcome: 'withdrawn', by: 'other' } });
+    await sent;
+    if (!late) replace();
+    const { states, told } = useLaneA.getState();
+    expect(raceOf(states.get(APP)!, told.get(APP)?.get('req') ?? null, 'req', 0)).toEqual({ asked: true, settled: null, terminalOnly: false });
   });
 
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {
@@ -380,7 +465,7 @@ describe('answers', () => {
     expect(can(raised(), { kind: 'elicitation', action: 'accept' })).toEqual({ available: false, reason: LANE_A_WORDS.elicitation });
   });
 
-  // U1a §G: the dismissal of an asynchronous question, by what the bridge declares, and never on another machine
+  // U1a §G: the dismissal of an asynchronous question, by what the bridge and its uplink declare
   it('opens an asynchronous question’s dismissal by the bridge’s decide.dismiss, and closes it otherwise with why', () => {
     const asked = raised({ tool: 'mcp__plugin_sminos_ask__ask', async: true });
     const dismiss: RequestAnswer = { kind: 'permission', decision: 'deny' };
@@ -391,6 +476,11 @@ describe('answers', () => {
     expect(laneAAnswerCapability(asked, { kind: 'question', answers: {} }, { ...controls, 'decide.dismiss': { available: true } })).toEqual({ available: false, reason: 'An async question needs an answer' });
     expect(laneAAnswerCapability(raised({ tool: 'AskUserQuestion' }), dismiss, controls)).toEqual({ available: true }); // a blocking question's deny
     const there = item(APP, 'async_input', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const both = { ...controls, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } };
+    const current = { pending: [{ ...asked, appearance: 'this-one' }], controls: both };
+    expect(remotePort(current, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss)).toEqual({ available: true });
+    expect(remotePort(current).controls.answerCapability(there, dismiss).available).toBe(false);
+    expect(remotePort({ ...current, pending: [asked] }, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss).available).toBe(false);
     for (const given of [controls, { ...controls, 'decide.dismiss': { available: true } }]) {
       const { controls: c } = remotePort({ pending: [asked], controls: given });
       expect(c.answerCapability(there, dismiss)).toEqual({ available: false, reason: 'Dismiss it in the terminal on mini' });
@@ -422,7 +512,7 @@ describe('a session on another machine', () => {
     expect(controls.capability('stop-task')).toEqual({ available: false, reason: LANE_A_WORDS.remoteStopTask });
     expect(controls.capability('take-over')).toEqual({ available: false, reason: LANE_A_WORDS.remoteTakeOver });
     expect(controls.capability('reopen')).toEqual({ available: false, reason: LANE_A_WORDS.remoteReopen }); // the remote gap before the local words
-    expect(controls.capability('media')).toEqual({ available: false, reason: LANE_A_WORDS.remoteMedia });
+    expect(controls.capability('media')).toEqual({ available: false, reason: expect.stringMatching(/update MAWS on mini/i) });
     for (const key of ['send', 'command', 'model', 'btw', 'compact', 'stop-agent', 'tell', 'mcp.enable', 'answer'] as const) expect(controls.capability(key), key).toEqual({ available: true });
     expect(controls.capability('mode')).toEqual({ available: false, reason: LANE_A_WORDS.mode });
   });

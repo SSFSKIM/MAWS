@@ -5,11 +5,13 @@ import type { CommandResult, CommandName } from '@shared/ipc/schema';
 import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { WaitedWhy } from '@shared/sessions/waited';
 import type { ControlResult, DeliveryKey, LaneADelivery, LaneASendOutput } from '@shared/ipc/schema/lane-a';
-import { noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
+import { UNKNOWN_MEDIA, noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
 
 export type Fate =
   /** The session has it. Its row, where the session named one. */
   | { is: 'landed'; messageUuid: string | null; queueId: string | null }
+  /** The terminal confirmed the files. A separate caption, if any, needs its own hand-over. */
+  | { is: 'media'; interrupted: boolean }
   /** A terminal has it. `key`: this Mac's, whose delivery is followed. */
   | { is: 'taken'; key?: DeliveryKey; hold?: LaneADelivery['hold'] }
   | { is: 'not-sent'; why: string; code: string | null }
@@ -60,8 +62,12 @@ export { fateOfDelivery };
 export function fateOf(name: IntentSend, result: CommandResult<CommandName>, machine: string | null): Fate {
   if (!result.ok) return fateOfError(result.error, machine);
   if (name === 'laneA.send') return fateOfDelivery(result.value as LaneASendOutput, machine);
-  if (name === 'laneA.command') {
+  if (name === 'laneA.command' || name === 'laneA.media') {
     const control = result.value as ControlResult;
+    if (name === 'laneA.media') {
+      if (control.state === 'done') return { is: 'media', interrupted: (control.result as { interrupted?: unknown } | null)?.interrupted === true };
+      if (control.state === 'unknown') return { is: 'unknown', why: UNKNOWN_MEDIA };
+    }
     if (control.state === 'done') return { is: 'landed', messageUuid: null, queueId: null };
     if (control.state === 'refused') return machine !== null && control.code === 'offline' ? { is: 'not-sent', why: noAnswerWords(machine), code: 'offline' } : { is: 'not-sent', why: notSentWords(control.message), code: control.code };
     return { is: 'unknown', why: unknownWords(machine) };

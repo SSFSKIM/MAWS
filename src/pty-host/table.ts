@@ -101,6 +101,7 @@ export interface PtyTable {
   handOver(input: CommandInput<'pty.handOver'>): CommandOutput<'pty.handOver'>; // RW9 F5
   endBefore(input: CommandInput<'pty.endBefore'>): Promise<void>; // RW9 F5
   all(): CommandOutput<'pty.all'>; // RW9 F5
+  starting(): number; // RW11 H5: opened and still entering its folder, so in no list yet
   write(input: CommandInput<'pty.write'>): void;
   resize(input: CommandInput<'pty.resize'>): void;
   kill(input: CommandInput<'pty.kill'>): Promise<void>;
@@ -368,6 +369,8 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       const every = [...entries.values()];
       return { ptys: every.map(heldOf), elsewhere: every.filter((entry) => entry.elsewhere).map((entry) => entry.info.ptyId) };
     },
+
+    starting: () => entering.size,
 
     write({ ptyId, data }) {
       live(ptyId).pty.write(data);

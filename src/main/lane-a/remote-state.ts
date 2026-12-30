@@ -116,7 +116,9 @@ export class RemoteFold {
       case 'presence':
         return this.#present(body);
       case 'raised':
-        if (typeof body.request === 'string') this.#pending.set(body.request, { ...body, session: typeof body.session === 'string' ? body.session : this.session } as unknown as LaneARaised);
+        if (typeof body.request !== 'string') return;
+        this.#settled.delete(body.request); // a later appearance may reuse the same id
+        this.#pending.set(body.request, { ...body, session: typeof body.session === 'string' ? body.session : this.session } as unknown as LaneARaised);
         return;
       case 'settled':
         if (typeof body.request !== 'string') return;

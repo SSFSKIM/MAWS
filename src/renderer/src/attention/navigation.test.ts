@@ -15,6 +15,7 @@ import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { surfaceTabs } from '../panel/surface-model';
 import { activeTab } from '../stores/layout-model';
+import { useMachines } from '../stores/machines';
 import { useNotices } from '../stores/notices';
 import { resetComposerStore } from '../stores/composer';
 import { hideSideChild, showSideChild } from '../side/store';
@@ -87,6 +88,44 @@ describe('⌘⇧J (attention.next)', () => {
 // item, the next row's oldest, opens the board at its task, with no tab opened or moved in any pane, behind a page too;
 // another machine's t7, which this machine's store may also hold, opens that machine's session as today and never the
 // local board
+describe('⌘⇧J with nothing to go to', () => {
+  const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up' as const, since: new Date().toISOString(), generation: 1, owner: true };
+  const texts = () => useNotices.getState().notices.map((notice) => notice.text);
+  beforeEach(() => {
+    useAttention.setState({ bySession: new Map(), version: useAttention.getState().version + 1 });
+    useMachines.setState({ roster: 'unread', machines: new Map(), named: new Map() });
+    useMachines.getState().applyRoster([mini]);
+  });
+  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), named: new Map() }));
+
+  it('says which machine hasn’t reported, once however often it is pressed, and nothing once all have', () => {
+    runAction('attention.next');
+    runAction('attention.next');
+    expect(texts()).toEqual(['Nothing needs you, but mini hasn’t reported.']);
+    useNotices.setState({ notices: [] });
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false, reported: true });
+    runAction('attention.next');
+    expect(texts()).toEqual([]);
+  });
+
+  it('says "nothing else" of the session in front, the only one that waits', () => {
+    fillStores(file);
+    const only = idOf('Fix sidebar drag');
+    useAttention.setState((s) => ({ bySession: new Map([[only, s.bySession.get(only)!]]), version: s.version + 1 }));
+    runAction('attention.next');
+    runAction('attention.next');
+    expect(active()).toBe(`session:${only}`);
+    expect(texts()).toEqual(['Nothing else needs you, but mini hasn’t reported.']);
+  });
+
+  it('goes where something waits, whoever hasn’t reported', () => {
+    fillStores(file);
+    runAction('attention.next');
+    expect(active()).toBe(`session:${idOf('Fix sidebar drag')}`);
+    expect(texts()).toEqual([]);
+  });
+});
+
 describe('a board item', () => {
   const task = (appSessionId: AppSessionId, id: string): AttentionItem => ({
     ...item(appSessionId, 'async_input', '2026-01-01T00:00:00.000Z', { request: { requestId: 't7' as RequestId, toolUseId: null, taskId: null, agentId: null }, summary: 'Log in to the cloud console' }),

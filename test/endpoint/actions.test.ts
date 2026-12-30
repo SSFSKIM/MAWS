@@ -5,6 +5,7 @@
 //   - lane A to sminos over the real RL10 socket, where a fake sminos plays the ledger's side;
 //   - the endpoint's own (`endpoint.grant`, `endpoint.state`) to its own ledger.
 // The org: A, an admin who owns the machine (device a1); B, a member (b1).
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -405,6 +406,34 @@ describe('lane B, through the engine host’s ledger', () => {
 // ---- Lane A: sminos's ledger over RL10 ------------------------------------------------------------------------------
 
 describe('lane A, through sminos’s ledger over RL10', () => {
+  it('keeps a media prefix when the channel closes while the final operation awaits admission', async () => {
+    const f = await start();
+    const s = await sminos(f);
+    const a = await open(f, a1, A);
+    const split = 2 * 1024 ** 2;
+    const bytes = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(split)]);
+    const common = { id: 'staged_attachment_1', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const files = [{ name: 'plan.pdf', mediaType: 'application/pdf', bytes: bytes.length }];
+    const args = (offset: number) => ({ session: 'la-1', files, part: { ...common, offset, data: bytes.subarray(offset, offset + split).toString('base64') } });
+    const first = a.device.action({ machine: f.ref, action: 'endpoint.mediaPart', session: 'la-1', context: { lane: 'A', session: 'la-1', launch: 'L1' }, args: args(0) });
+    expect(await run(a, first)).toMatchObject({ state: 'done', result: { status: 'more', offset: split } });
+    const last = laneA(f, a, 'mediaCommit', args(split));
+    await a.channel.send({ t: 'act', action: last });
+    await s.next(x => x.t === 'query' && x.opId === last.opId, 'admission of the media commit');
+    a.channel.close('done');
+    await until(() => f.endpoint.status().channels.direct === 0, 'the endpoint seeing the cut');
+    s.send({ t: 'queried', opId: last.opId, state: 'not-received' });
+    const back = await open(f, a1, A);
+    const retry = laneA(f, back, 'mediaCommit', args(split));
+    const ack = act(back, retry);
+    const admitted = await until(() => s.received.some(x => x.t === 'query' && x.opId === retry.opId) || back.inbox.find(x => x.t === 'ack' && x.opId === retry.opId), 'the retry to reach admission');
+    expect(admitted).toBe(true);
+    s.send({ t: 'queried', opId: retry.opId, state: 'not-received' });
+    expect(await ack).toBe('ok');
+    const rpc = (await s.next(x => x.t === 'rpc', 'the single media RPC')).rpc;
+    expect(rpc).toMatchObject({ rpc: 'media', opId: retry.opId, args: { attachments: [{ name: 'plan.pdf' }] } });
+  });
+
   it('keeps an op its sender’s after the sender’s channel closed: another’s copy under its opId or nonce is refused, and its late result reaches no one', async () => {
     const f = await start();
     const s = await sminos(f);

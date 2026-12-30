@@ -29,12 +29,14 @@ import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { sideInView, toolInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
+import { unreportedNow, unreportedWords } from '../sidebar/unreported';
 import { sideChildrenShown } from '../side/store';
 import { useCommentCard } from '../side/card/store'; // P2-E1
 import { askSheet } from '../tools/maws/ask/store';
 import { openAnchor, ownerAnchorOf } from './anchor'; // P2-C
 import { connectModNotices } from './mod-notice'; // the mod client repair's U4
 import { focusedSession } from '../composer/ComposerAppKeys';
+import { SIDEBAR } from '../sidebar/copy';
 import { nextNeedsYou } from './derive';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
@@ -62,6 +64,9 @@ function openNextNeedsYou(): void {
   const current = focusedSession();
   const next = nextNeedsYou(rows, current);
   if (next) openItem(next.appSessionId, next.oldest, null);
+  if (next && next.appSessionId !== current) return;
+  const silent = unreportedNow(); // with all of them heard, nothing else to go to is said by nothing happening
+  if (silent.length > 0) useNotices.getState().toast({ id: 'attention:unreported', level: 'info', text: silent[0]!.older === true ? unreportedWords(silent) : SIDEBAR.nothingBut(unreportedWords(silent), rows.length > 0), actions: [], dismissible: true });
 }
 
 function navigate({ appSessionId, attentionId }: EventPayload<'attention.navigate'>): void {

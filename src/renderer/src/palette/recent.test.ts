@@ -14,7 +14,7 @@ const S = (id: string) => at(id) as AppSessionId;
 const session = (id: string): Opened => ({ kind: 'session', appSessionId: S(id) });
 const artifact = (n: number, machine = TEST_MACHINE): Opened => ({ kind: 'artifact', artifactId: artifactId(n), machine });
 const records = (...ids: string[]) => new Map(ids.map((id) => [S(id), record(S(id))] as const));
-const ids = (rows: ReturnType<typeof recentRows>['rows']) => rows.map((row) => (row.kind === 'session' ? row.record.appId : `${row.machine}:${row.row.title}`));
+const ids = (rows: ReturnType<typeof recentRows>['rows']) => rows.map((row) => (row.kind === 'session' ? row.record.appId : row.kind === 'listed' ? row.listed.appId : `${row.machine}:${row.row.title}`));
 
 describe('Recent', () => {
   it('draws an artifact by the row its machine answered; one that no longer exists is not listed, nor one not yet answered, which is asked', () => {

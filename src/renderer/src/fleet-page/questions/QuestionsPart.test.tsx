@@ -7,16 +7,18 @@ import type { AttentionItem } from '@shared/graph/attention';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
 import { addressOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import type { SheetModel } from '@shared/sheet/model';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { digest, item, project, record } from '../../../../../test/support/builders';
-import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { digest, item, project, record, remoteRow } from '../../../../../test/support/builders';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../../app/slots';
 import { connectInboxWaiting } from '../../inbox/waiting';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { SessionSheet } from '../../sheet';
 import { CLASH, NOTICES, sheetOf } from '../../sheet/test-support/questions';
 import { connectAnswers, useAttention } from '../../stores/attention';
+import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { connectSheets, resetSheetStore } from '../../stores/sheet';
 import { preloadOf } from '../../test-support/preload-of';
@@ -36,6 +38,8 @@ const OF_NEXT: SheetModel = { ...sheetOf([{ ...NOTICES, askedAt: LATER }]), sess
 const option = (label: string) => ({ label, description: null, preview: null });
 const REQUEST = { kind: 'question.requested', id: 'e1', sessionId: 's1', at: T, seq: null, agentId: null, parentToolUseId: null, requestId: 'r1', toolUseId: 'toolu_1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] };
 
+const LOCAL: MachineState = { ref: TEST_MACHINE, name: 'MacBook', local: true, state: 'up', since: T, generation: 0 };
+
 let offs: (() => void)[];
 let puts: { session: string; lines: { id: string }[] }[];
 const onSheet = (id: AppSessionId, model: SheetModel) => sheetItemsOf(id, model).map((one) => ({ ...one, id: addressOf(TEST_MACHINE, one.id) }));
@@ -52,6 +56,8 @@ beforeEach(() => {
   resetSheetStore();
   useFleetLeft.setState(useFleetLeft.getInitialState(), true);
   useFleetLeft.setState({ part: 'questions' });
+  useMachines.setState({ machines: new Map(), named: new Map() });
+  useMachines.getState().applyRoster([LOCAL]);
   useSessions.setState({
     loaded: true,
     projects: new Map([[ORCHARD, project(ORCHARD, 0, { name: 'orchard', directory: '/code/orchard', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: 'sm-orchard' } })]]),
@@ -140,7 +146,45 @@ it('does not say that nothing asks before it was read what does', async () => {
   await opened();
   expect(document.body.textContent).toContain('Still reading');
   attention();
+  await settle();
   expect(document.body.textContent).toContain('No question waits');
+});
+
+it('does not say it either while a machine hasn’t reported: it names the machine, then what it asks', async () => {
+  const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up' as const, since: T, generation: 1, owner: true };
+  const REMOTE = addressOf(OTHER_MACHINE, 'far') as AppSessionId;
+  const text = () => document.body.textContent;
+  const says = (...items: AttentionItem[]) => act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: false, reported: true }));
+  act(() => useMachines.getState().applyRoster([LOCAL, mini]));
+  attention();
+  await opened();
+  await settle();
+  expect(text()).not.toContain('No question waits');
+  expect(text()).not.toContain('reported');
+  await waitFor(() => expect(text()).toContain('No questions here yet. mini hasn’t reported, so one may be waiting there.'), { timeout: 2_500 });
+  says();
+  expect(text()).not.toContain('reported');
+  await settle();
+  expect(text()).toContain('No question waits');
+  act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false }));
+  expect(text()).not.toContain('No question waits');
+  act(() => useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'far'), appId: REMOTE }]]) }));
+  says(...sheetItemsOf(REMOTE, OF_ASKS).map((one) => ({ ...one, id: addressOf(OTHER_MACHINE, one.id) })));
+  expect(text(), 'before the page has read what came with its word').not.toContain('No question waits');
+  await settle();
+  expect(lines()).toHaveLength(1);
+});
+
+it('names an older machine that can’t tell what its terminals ask', async () => {
+  const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up' as const, since: T, generation: 1, owner: true, capabilities: ['rl2.feeds'] };
+  const far = addressOf(OTHER_MACHINE, 'far') as AppSessionId;
+  act(() => useMachines.getState().applyRoster([LOCAL, mini]));
+  act(() => useSessions.setState({ listed: new Map([[far, { ...remoteRow(OTHER_MACHINE, 'far'), appId: far, lane: 'A', mine: true, state: 'busy' }]]) }));
+  attention();
+  await opened();
+  act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false, reported: true }));
+  await settle();
+  expect(document.body.textContent).toContain('No questions here yet. Update MAWS on mini to see what its terminals ask.');
 });
 
 describe('a question on no sheet', () => {

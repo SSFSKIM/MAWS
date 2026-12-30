@@ -9,6 +9,7 @@ import { AttentionItemSchema } from '../../graph/attention';
 import { AutoModeRefusalCodeSchema, PermissionModeSchema } from '../../graph/enums';
 import { SessionEventSchema } from '../../graph/events';
 import { OPENING_MAX_BYTES } from '../../graph/light-event'; // RW5
+import { PlaceSchema } from '../../graph/history-place';
 import { HistorySoughtSchema } from '../../graph/history-window';
 import { AgentIdSchema, AppSessionIdSchema, EventIdSchema, MessageUuidSchema, RequestIdSchema, TaskIdSchema } from '../../graph/ids';
 import { RequestAnswerSchema } from '../../engine/answers';
@@ -62,6 +63,7 @@ import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded 
 // P2-C start (2026-10-09)
 import { PromptHistoryEventSchema } from '../../graph/events';
 import { SessionCapabilitiesSchema } from './session-capabilities'; // P5 O5 M5
+import { MessageFatesSchema } from '../../sessions/fates'; // RW10 G7
 // P2-C end
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
@@ -437,6 +439,7 @@ export type SessionChangeCause = (typeof SESSION_CHANGE_CAUSES)[number];
 const appSession = z.strictObject({ appSessionId: AppSessionIdSchema });
 /** The most hits `session.search` answers (title matches first). */
 export const SESSION_SEARCH_LIMIT = 50;
+export const SEARCH_PLACES_CAPABILITY = 'rl2.search-places';
 /**
  * P5 O7 M6: the most sessions `session.search`'s `sessions` may name. The endpoint names the sessions a remote member
  * views, so the limit is spent on them rather than on sessions the answer's cut would drop.
@@ -445,7 +448,22 @@ export const SESSION_SEARCH_SESSIONS_MAX = 10_000;
 const c4Commands = {
   // RW10 X8 (docs/protocol/whose-session.md): `terminal`, asked of another machine: its terminal sessions too, each hit's
   // `appSessionId` the id its session is listed by and `lane: 'A'` on a terminal's. `sessionId` never leaves the machine, and `within` is never taken from another (src/endpoint/calls.ts).
-  'session.search': { input: z.strictObject({ query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(), within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional() }), output: z.strictObject({ hits: z.array(z.strictObject({ appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional() })), indexing: z.boolean(), incomplete: z.boolean() }), owner: 'machine' },
+  'session.search': {
+    input: z.strictObject({
+      query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(),
+      within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional(),
+      // G5: ask for a place with each text hit. For a pre-upgrade index, repeat the search with that hit's opaque key to locate it.
+      places: z.literal(true).optional(), locate: z.string().max(64).optional(),
+    }),
+    output: z.strictObject({
+      hits: z.array(z.strictObject({
+        appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional(),
+        place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
+      })),
+      indexing: z.boolean(), incomplete: z.boolean(),
+    }),
+    owner: 'machine',
+  },
   'session.list': {
     input: z.strictObject({ includeArchived: z.boolean().optional() }),
     output: z.strictObject({ sessions: z.array(SessionRecordSchema), revision: z.number().int() }),
@@ -499,6 +517,9 @@ const c4Commands = {
   },
   'session.drafts.get': { input: appSession, output: DraftSchema.nullable(), owner: 'machine' },
   'session.drafts.set': { input: z.strictObject({ appSessionId: AppSessionIdSchema, draft: DraftSchema.nullable(), replaces: z.string().nullable().optional() /* P5 O8 M6a: STALE_DRAFT_WORDS */ }), output: z.void(), owner: 'machine' },
+  // RW10 G9: name the engine session even on a cold open, before the client knows the record. A write always names its base.
+  'session.terminalDraft.get': { input: z.strictObject({ session: SessionIdSchema }), output: DraftSchema.nullable(), owner: 'machine' },
+  'session.terminalDraft.set': { input: z.strictObject({ session: SessionIdSchema, draft: DraftSchema.nullable(), replaces: z.string().nullable() }), output: z.strictObject({ cleared: z.string() }).optional(), owner: 'machine' },
   // Main allocates the ids and the `kind: 'replay'` record, then dispatches session.replay.launch; a failed launch
   // removes the record again and fails with the launch's error (a `timeout` also cancels the launch on the host).
   'session.replay.start': {
@@ -1005,6 +1026,18 @@ const o5Events = {
   'session.capabilitiesChanged': z.strictObject({ appSessionId: AppSessionIdSchema, capabilities: SessionCapabilitiesSchema }), // one session's, at each flip
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 
+// RW10 G7 (X11; docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md, "In MAWS"): what became of the messages
+// the session sent to sessions on other machines, as its own machine knows it, for the session's owner alone. Read for
+// the engine session the machine keeps under this id. Its changes are told while someone follows it: a page until it
+// lets go or ends (`on`; again changes nothing), another machine's app by its `checkout` feed.
+const fatesCommands = {
+  'session.fates': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: MessageFatesSchema, owner: 'machine' },
+  'session.fates.follow': { input: z.strictObject({ appSessionId: AppSessionIdSchema, on: z.boolean() }), output: z.void(), owner: 'machine' },
+} as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+const fatesEvents = {
+  'session.fatesChanged': z.strictObject({ appSessionId: AppSessionIdSchema }),
+} as const satisfies Record<`session.${string}`, z.ZodType>;
+
 // P5 O7 M4 start (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O; O10's "lane B spawn"): a lane
 // B session started on this machine at another's request, composed by the spine from what the renderer does for a New
 // chat (`session.create`, `.intent.patch`, `.start`) on the machine's own settings. Its input is exactly DX6's spawn fields,
@@ -1140,6 +1173,7 @@ export const commands = {
   ...o10Commands, // P5 O10 M8
   ...o3dCommands, // P5 O3-D
   ...o5Commands, // P5 O5 M5
+  ...fatesCommands, // RW10 G7
   ...o7Commands, // P5 O7 M4
   ...o7m8Commands, // P5 O7 M8
   ...u4aCommands, // UX wave U4a
@@ -1157,5 +1191,6 @@ export const events = {
   ...c10Events, // C10
   ...o3dEvents, // P5 O3-D
   ...o5Events, // P5 O5 M5
+  ...fatesEvents, // RW10 G7
   ...r2Events, // R2
 } as const satisfies Record<`session.${string}`, z.ZodType>;

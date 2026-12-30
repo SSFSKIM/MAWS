@@ -1,6 +1,6 @@
 // RW10 X9: the machine goes beside this ask (a path command), never in a place.
 import * as z from 'zod';
-import { HISTORY_WINDOW_MAX_ASK, HISTORY_WINDOW_MIN_ASK, HistoryAnswerSchema, HistoryFromSchema, HistoryOfSchema } from '../../graph/history-place';
+import { HISTORY_WINDOW_MAX_ASK, HISTORY_WINDOW_MIN_ASK, HistoryAnswerSchema, HistoryFindAnswerSchema, HistoryFindFromSchema, HistoryFromSchema, HistoryOfSchema } from '../../graph/history-place';
 import { AgentIdSchema, EventIdSchema, MessageUuidSchema, SessionIdSchema, TaskIdSchema, ToolUseIdSchema } from '../../graph/ids';
 import type { CommandSpec } from './common';
 
@@ -8,10 +8,20 @@ export const HistoryWindowInputSchema = z.strictObject({
   of: HistoryOfSchema,
   agent: AgentIdSchema.optional(),
   from: HistoryFromSchema,
-  results: z.literal(true).optional(), // X10: include the identity of an omitted payload only when asked
+  results: z.literal(true).optional(), // include the identity of omitted items only when asked
+  ended: z.literal(true).optional(), // endpoint to reader only: the device has no say in this
   maxBytes: z.number().int().min(HISTORY_WINDOW_MIN_ASK).max(HISTORY_WINDOW_MAX_ASK),
 });
 export type HistoryWindowInput = z.infer<typeof HistoryWindowInputSchema>;
+
+export const HistoryFindInputSchema = z.strictObject({
+  of: HistoryOfSchema,
+  agent: AgentIdSchema.optional(),
+  words: z.string().min(1).max(4096),
+  direction: z.enum(['earlier', 'later']),
+  from: HistoryFindFromSchema,
+});
+export type HistoryFindInput = z.infer<typeof HistoryFindInputSchema>;
 
 // X10: no path or fallback session. The host reads the event, not the client's account of its content.
 export const RESULTS_CAPABILITY = 'rl2.results';
@@ -48,6 +58,7 @@ export const ResultAnswerSchema = z.discriminatedUnion('is', [
 export type ResultAnswer = z.infer<typeof ResultAnswerSchema>;
 
 export const commands = {
+  'history.find': { input: HistoryFindInputSchema, output: HistoryFindAnswerSchema, owner: 'engine-host' },
   'history.result': { input: ResultReadSchema, output: ResultAnswerSchema, owner: 'engine-host' },
   'history.window': { input: HistoryWindowInputSchema, output: HistoryAnswerSchema, owner: 'engine-host' },
 } as const satisfies Record<string, CommandSpec<z.ZodType, z.ZodType>>;
