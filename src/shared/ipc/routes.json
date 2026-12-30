@@ -383,6 +383,7 @@
   "session.rewindFiles",
   "session.send",
   "session.send.waited",
+  "session.send.waking",
   "session.setCwd",
   "session.setEffort",
   "session.setKeep",

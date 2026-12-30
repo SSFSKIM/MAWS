@@ -369,7 +369,7 @@ describe('session.spawn on the spine', () => {
     expect(await bus.invoke('session.start', { appSessionId: spawnedId, message: null, options: {} })).toMatchObject({ ok: true, value: { status: 'starting' } });
     expect(await fallbackOf(spawnedId)).toBe('acceptEdits');
     // an acquisition another machine asks for, of a session of this machine's own
-    const acquired = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000c5', opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options: {} } });
+    const acquired = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000c5', opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options: {}, pressed: { conversation: owned } } });
     expect(acquired).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true } } });
     expect(await fallbackOf(localId)).toBe('acceptEdits');
     // a spawn asked in this machine's own window
@@ -396,7 +396,7 @@ describe('session.spawn on the spine', () => {
     writeFileSync(transcript, `${JSON.stringify({ type: 'user', sessionId: owned, uuid: 'u1', message: { role: 'user', content: 'hi' } })}\n`);
     const claim = { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' };
     const acquire = (n: number, options: Record<string, unknown>) =>
-      bus.main('machine.op', { opId: `9b8f3a52-0000-4000-8000-0000000000d${n}`, opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options } });
+      bus.main('machine.op', { opId: `9b8f3a52-0000-4000-8000-0000000000d${n}`, opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options, pressed: { conversation: owned } } });
     const [card, accepted] = await Promise.all([acquire(1, {}), acquire(2, { trust: 'accepted' })]); // the checkout is not trusted
     expect(card).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { status: 'needs_trust' } } } });
     expect(accepted).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { status: 'ready', launched: true } } } });

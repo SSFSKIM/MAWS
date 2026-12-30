@@ -583,13 +583,13 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     expect(sessionOf(l.a, 'app-r')).toMatchObject({ stream: 'idle', reason: null, controls: { send: { available: true } } });
     expect(ids(((await l.a.cmd('session.events', { appSessionId: 'app-r', afterSeq: null, limit: 100 })) as { events: SessionEvent[] }).events)).toEqual(ids(history));
 
-    // A send resumes it first (`session.acquire`, a `machine` act), then is sealed with the new launch's first status.
+    // A send resumes it under its own id (`session.send.waking`, RW10 G2), and goes to the new launch.
     expect(await l.a.cmd('session.send', { appSessionId: 'app-r', content: 'wake up' })).toEqual({ messageUuid: null, disposition: 'queued', queueId: 'q1' });
     expect(l.f.spine.acquired).toEqual(['app-r']);
     const resumed = l.host.session('app-r').launchId;
     expect(resumed).not.toBe(old.launchId);
     expect(l.host.runs).toEqual([{ appSessionId: 'app-r', content: 'wake up', launchId: resumed }]);
-    expect(sessionOf(l.a, 'app-r')?.stream).toBe('live');
+    await until(() => sessionOf(l.a, 'app-r')?.stream === 'live', 'the new launch’s stream');
     // The send's row streams on the new launch.
     await until(() => eventsOf(l.a, 'app-r').some((e) => e.id.startsWith(`app-r:${resumed}:1:`)), 'the new launch’s first row');
   });
