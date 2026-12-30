@@ -24,7 +24,7 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
     let scene: RemoteScene | undefined;
     let client: MawsLaunch | undefined;
     try {
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { prepare: trust(checkout) } });
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { env: { HOME: root }, prepare: trust(checkout) } });
       const ref = scene.b.ref;
       route.bindTarget(ref);
       client = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
@@ -36,8 +36,11 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
           if (!result.ok) throw new Error(`${command}: ${result.error?.message}`);
           return result.value as T;
         }
-        const { binding } = await ask<{ binding: string }>('folder.open', { path });
+        const opened = await ask<{ binding: string; status: string; reason?: string }>('folder.open', { path });
+        if (opened.status !== 'open') throw new Error('folder.open: ' + JSON.stringify(opened));
+        const { binding } = opened;
         const { ptyId } = await ask<{ ptyId: string }>('pty.spawnIn', { binding, chat: 'test-chat', label: 'typing', cols: 80, rows: 24 });
+        if (!ptyId) throw new Error('the typing terminal did not start');
         await ask('pty.attach', { ptyId });
         const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
         await wait(3000);
