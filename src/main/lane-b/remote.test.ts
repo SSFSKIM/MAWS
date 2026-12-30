@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { SessionEvent } from '@shared/graph/events';
 import { requestDigestOf } from '@shared/host/request-digest';
-import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, EventName, Shown } from '@shared/ipc/schema';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote';
 import { addressOf } from '@shared/machine/address';
@@ -24,6 +24,8 @@ import { startNotifier } from '../attention/notifier';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { READ_REFUSED } from '@shared/org/reader'; // board #525
+
+const WAKES = 'rl2.pressed-wakes'; // RW10 G2
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -61,12 +63,19 @@ function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
     ...(options.kept && { kept: createKeptSessions({ remote: (m) => links.get(m) ?? null }) }), // RW5
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
+    stated: { streamed: () => {}, fed: () => {}, atLast: (_machine: unknown, _session: unknown, given: (row: string | null) => boolean) => (given('last') ? { name: 'last', mark: 'm' } : null) } as never, // RW10 G2: the conversation stands at row `last`
     timing: { sendPendingMs: 60_000, ...options.timing },
     log: (line) => void logs.push(line),
   });
   const base: string[] = [];
   const route = routeLaneB(async (_m, name) => (base.push(name), { ok: true, value: 'base' }) as unknown as CommandResult<CommandName>, (m) => links.get(m) ?? null, adapter);
   const ctx: MainContext = { client: endableClientRef('page-1'), target: MINI };
+  const said = (input: unknown): Shown | null => {
+    const app = (input as { appSessionId?: string } | null)?.appSessionId;
+    if (app === undefined) return null;
+    const status = emitted.filter((e) => e.name === 'session.status' && e.payload.appSessionId === app).at(-1)?.payload.status as { process: string; launchId: string } | undefined;
+    return { launch: status !== undefined && status.process !== 'exited' ? status.launchId : null, conversation: adapter.records().find((r) => r.appSessionId === app)?.engineSessionId ?? null };
+  };
   return {
     link,
     adapter,
@@ -74,7 +83,8 @@ function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof
     logs,
     base,
     route,
-    cmd: (name: string, input: unknown, machine: MachineRef = MINI) => route(machine, name as CommandName, input, ctx),
+    /** As the window sends it: with what it showed of the session (RW10 G2), by default what main said last. */
+    cmd: (name: string, input: unknown, machine: MachineRef = MINI, on: Shown | null = name === 'session.send' || name === 'session.steer' ? null : said(input)) => route(machine, name as CommandName, input, { ...ctx, ...(on !== null && { shown: on }) }),
     // M4c fix wave 2: a command made from a tab (the envelope's session: a spawn's New chat tab)
     cmdFrom: (name: string, input: unknown, from: string, client: MainContext['client'] = ctx.client) => route(MINI, name as CommandName, input, { ...ctx, client, session: from as AppSessionId }),
     setTabs(...apps: string[]) {
@@ -156,10 +166,9 @@ describe('acts', () => {
     const speculative = { appSessionId: APP, reason: 'send', options: { requireEmptyMessage: true, speculative: true } };
     expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
     expect(l.link.acts).toEqual([]);
-    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'send' })).toMatchObject({ ok: true, value: { status: 'ready' } });
-    l.link.relink(['rl2.executor.machine', 'rl2.speculative-acquire']);
-    expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: true, value: { status: 'ready' } });
-    expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.acquire', args: speculative, requires: 'rl2.speculative-acquire' });
+    l.link.relink(['rl2.executor.machine', 'rl2.speculative-acquire', WAKES]);
+    expect(await l.cmd('session.acquire', speculative, MINI, { launch: null, conversation: `eng-${APP}` })).toMatchObject({ ok: true, value: { status: 'ready' } });
+    expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.acquire', args: { ...speculative, pressed: { conversation: `eng-${APP}` } }, requires: WAKES });
   });
 
   it('resumes a session with no status before its act: `session.acquire`, then the act sealed with the resumed launch’s first status', async () => {
@@ -2139,4 +2148,257 @@ it('routes a plain answer for a socket profile to the connection manager, but ne
   expect(await l.cmd('session.answer', plain, OTHER)).toEqual({ ok: true, value: 'base' });
   expect(await l.cmd('session.answer', { ...plain, presentedEventId: permission.id }, OTHER)).toMatchObject({ ok: false });
   expect(l.base).toEqual(['session.answer']);
+});
+
+// RW10 G2 (docs/doperpowers/specs/2026-12-30-rw10-pressed-acts-report.md): a press acts on what was shown. What it was made
+// on ended before the press, or a successor took its place: nothing is started and the successor isn't touched.
+describe('an act pressed on what has ended', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const LAUNCH: Array<[string, Record<string, unknown>]> = [
+    ['maws.ask.answer', { askId: 'ask-1', answers: [] }],
+    ['session.stopTask', { taskId: 't1' }],
+    ['side.question.clear', {}],
+    ['session.queue.edit', { queueId: 'q1', content: 'x' }], ['session.queue.promote', { queueId: 'q1' }], ['session.queue.setPaused', { paused: false }],
+    ['session.queue.hold', { queueId: 'q1', held: true }], ['session.queue.remove', { queueId: 'q1' }],
+    ['session.steer.cancel', { messageUuid: uuid }], ['session.steer.sendNow', { messageUuid: uuid }], ['maws.pane.answer', { requestId: 'r', result: { ok: true } }],
+    ['session.forget', {}], ['session.setKeep', { keep: true }], ['session.generateTitle', { description: 'x', persist: true }],
+  ];
+  const SETTING: Array<[string, Record<string, unknown>]> = [
+    ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
+    ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
+    ['session.reloadPlugins', {}],
+  ];
+  const EVERY = ['rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const rest = { launch: null, conversation: `eng-${APP}` };
+  const opened = async (...lists: string[]) => {
+    const l = lab();
+    const sub = await live(l);
+    l.link.relink([...EVERY, ...lists]);
+    l.link.onAct = (act) => act.settle({ state: 'done', result: act.request.action === 'session.acquire' ? { status: 'ready', appSessionId: APP, launched: true, joined: false } : null });
+    const now = l.link.open().find((s) => s.request.session?.id === APP) ?? sub;
+    return { ...l, sub: now };
+  };
+  const ends = (l: Awaited<ReturnType<typeof opened>>, launch = 'L1') => l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: { ...statusOf(APP, launch), process: 'exited' } });
+  const becomes = (l: Awaited<ReturnType<typeof opened>>, launch: string) => {
+    l.sub.sink.subbed('snapshot', { epoch: launch, seq: 0 });
+    l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: statusOf(APP, launch) });
+  };
+
+  it.each(LAUNCH)('%s starts nothing once the session ended, whether the window had heard so or not', async (name, args) => {
+    const l = await opened(WAKES);
+    ends(l);
+    for (const on of [{ launch: 'L1', conversation: `eng-${APP}` }, rest]) {
+      expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, on)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/: the session isn’t running on /), issues: { refusal: 'not-live' } } });
+    }
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it.each([...LAUNCH, ...SETTING])('%s pressed on a launch touches no successor of it', async (name, args) => {
+    const l = await opened(WAKES);
+    ends(l);
+    becomes(l, 'L2');
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: `eng-${APP}` })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/has started again since$/), issues: { refusal: 'context' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it.each(SETTING)('%s pressed on a session shown at rest names the conversation it wakes; one shown running wakes nothing', async (name, args) => {
+    const l = await opened(WAKES);
+    ends(l);
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: `eng-${APP}` })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    expect(l.link.acts).toEqual([]);
+    const pressing = l.cmd(name, { appSessionId: APP, ...args }, MINI, rest);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed: { conversation: `eng-${APP}` } }, executor: 'machine', sendBy: Date.now() + 5_000, requires: WAKES }]);
+    becomes(l, 'L2');
+    await pressing;
+    expect(l.link.acts[1].request).toMatchObject({ action: name, context: { launchId: 'L2', engineSessionId: `eng-${APP}` } });
+  });
+
+  it('a setting starts nothing on a machine that can’t check what it was pressed on, nor where that says why not', async () => {
+    const l = await opened();
+    ends(l);
+    expect(await l.cmd('session.setModel', { appSessionId: APP, model: 'opus' }, MINI, rest)).toMatchObject({ ok: false, error: { message: `Not changed: update MAWS on ${l.link.name} and try again` } });
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'read' }, MINI, rest)).toMatchObject({ ok: false, error: { message: `Not started: update MAWS on ${l.link.name} and try again` } });
+    expect(l.link.acts).toEqual([]);
+    l.link.relink([...EVERY, WAKES]);
+    l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: 'The session was not started (stopped).', issues: { refusal: 'stopped' } } });
+    expect(await l.cmd('session.setModel', { appSessionId: APP, model: 'opus' }, MINI, rest)).toMatchObject({ ok: false, error: { message: `Not changed: the session was stopped on ${l.link.name}`, issues: { refusal: 'stopped' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('a rewind, and the start an edit of a message asks for, wake the session only where the window showed the conversation’s end', async () => {
+    const l = await opened(WAKES);
+    ends(l);
+    const rewind = { appSessionId: APP, targetMessageUuid: uuid, lastSeenMessageUuid: uuid, files: false };
+    for (const [name, args] of [['session.rewind', rewind], ['session.acquire', { appSessionId: APP, reason: 'resubmit' }]] as const) {
+      for (const rows of [['before'], undefined]) expect(await l.cmd(name, args, MINI, { ...rest, rows })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/went on since$/), issues: { refusal: 'moved' } } });
+    }
+    expect(l.link.acts).toEqual([]);
+    const point = { name: 'last', mark: 'm' };
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'resubmit' }, MINI, { ...rest, rows: ['last'] })).toMatchObject({ ok: true });
+    const pressing = l.cmd('session.rewind', rewind, MINI, { ...rest, rows: ['last'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((a) => (a.request.args as { pressed?: unknown }).pressed)).toEqual([{ conversation: `eng-${APP}`, point }, { conversation: `eng-${APP}`, point }]);
+    becomes(l, 'L2');
+    await pressing;
+    expect(l.link.acts[2].request).toMatchObject({ action: 'session.rewind', context: { launchId: 'L2' } });
+  });
+
+  it('a dry run of the files’ rewind starts nothing', async () => {
+    const l = await opened(WAKES);
+    ends(l);
+    expect(await l.cmd('session.rewindFiles', { appSessionId: APP, userMessageUuid: uuid, dryRun: true }, MINI, rest)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('says that the launch is gone where the machine finds it so', async () => {
+    const l = await opened(WAKES);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'context' });
+    expect(await l.cmd('session.stopTask', { appSessionId: APP, taskId: 't1' })).toMatchObject({ ok: false, error: { message: `Not stopped: the session on ${l.link.name} has ended since, or started again` } });
+  });
+
+  // `/clear` gives the process another conversation
+  it.each([...LAUNCH, ...SETTING])('%s pressed on a conversation does nothing to the next one in the same process', async (name, args) => {
+    const l = await opened(WAKES);
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/: the conversation on .+ has moved on$/), issues: { refusal: 'moved' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  // Compact and a relay to an agent go by the send's wire, from their window and with no record of a message
+  it.each([['session.send', { content: '/compact' }], ['session.steer', { content: 'to the agent' }]] as const)('a control sent as %s belongs to the launch it was pressed on', async (name, args) => {
+    const l = await opened(WAKES);
+    ends(l);
+    const pressed = { launch: 'L1', conversation: `eng-${APP}` };
+    for (const on of [pressed, rest]) expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    becomes(l, 'L2');
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, pressed)).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts).toEqual([]);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'context' });
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L2', conversation: `eng-${APP}` })).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts.map((a) => a.request.action), 'refused at the claim: nothing is woken for it').toEqual([name]);
+  });
+
+  it('a start asked for a session shown running joins that launch and starts none', async () => {
+    const l = await opened(WAKES);
+    const on = { launch: 'L1', conversation: `eng-${APP}` };
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: true, value: { status: 'ready', launched: false, joined: true } });
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { issues: { refusal: 'moved' } } });
+    ends(l);
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    becomes(l, 'L2');
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('files go back only where the machine checks the point: an older one is asked for an update, the session running or not', async () => {
+    const l = await opened();
+    const files = { appSessionId: APP, userMessageUuid: uuid };
+    expect(await l.cmd('session.rewindFiles', files)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on /) } });
+    ends(l);
+    expect(await l.cmd('session.rewindFiles', files, MINI, rest)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on /) } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  describe('a Send', () => {
+    const waking = (l: Awaited<ReturnType<typeof opened>>) => l.link.acts.map((a) => a.request);
+    const sent = { state: 'done' as const, result: { messageUuid: uuid, disposition: 'sent', queueId: 'q1' } };
+
+    it('wakes the session and hands the words over as one operation', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      l.link.onAct = settleWith(sent);
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'go on' })).toEqual({ ok: true, value: sent.result });
+      expect(waking(l)).toEqual([{ action: 'session.send.waking', args: { appSessionId: APP, conversation: `eng-${APP}`, content: 'go on' }, executor: 'engine-host', sendBy: Date.now() + 5_000, pressedAt: Date.now(), requires: WAKES }]);
+      l.link.onAct = settleWith({ state: 'done', result: { messageUuid: uuid } });
+      expect(await l.cmd('session.steer', { appSessionId: APP, content: 'and this' })).toEqual({ ok: true, value: { messageUuid: uuid } });
+      expect(waking(l)[1]).toMatchObject({ action: 'session.send.waking', args: { steer: 'now' } });
+      await l.cmd('session.steer', { appSessionId: APP, content: 'when it can', priority: 'next' });
+      expect(waking(l)[2]).toMatchObject({ args: { steer: 'next' } });
+    });
+
+    it('held to a Peers rule wakes nothing of its own while a setting’s start is out', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      let answer!: (outcome: unknown) => void;
+      l.link.onAct = (act) => void (answer = (outcome) => act.settle(outcome as never));
+      const setting = l.cmd('session.setModel', { appSessionId: APP, model: 'opus' }, MINI, rest);
+      await vi.advanceTimersByTimeAsync(0);
+      const sending = l.cmd('session.steer', { appSessionId: APP, content: 'x', resume: 'never' });
+      await vi.advanceTimersByTimeAsync(0);
+      answer({ state: 'failed', error: { code: 'internal', message: 'no', issues: { refusal: 'stopped' } } });
+      expect(await setting).toMatchObject({ ok: false });
+      expect(await sending).toMatchObject({ ok: false });
+      expect(waking(l).map((r) => r.action)).toEqual(['session.acquire']);
+    });
+
+    it('that waited more than five seconds behind another starts nothing', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      let answer!: (outcome: typeof sent) => void;
+      l.link.onAct = (act) => void (answer = (outcome) => act.settle(outcome));
+      const first = l.cmd('session.send', { appSessionId: APP, content: 'one' });
+      const second = l.cmd('session.send', { appSessionId: APP, content: 'two' });
+      await vi.advanceTimersByTimeAsync(5_000);
+      answer(sent);
+      expect(await first).toMatchObject({ ok: true });
+      expect(await second).toMatchObject({ ok: false, error: { message: `Not sent: the session isn’t running on ${l.link.name}. Send it again to start it`, issues: { refusal: 'late' } } });
+      expect(waking(l)).toHaveLength(1);
+    });
+
+    it('to one a person stopped is refused with why, and goes when they say so', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      l.link.onAct = (act) => act.settle((act.request.args as { resume?: true }).resume ? sent : { state: 'done', result: { step: 'undelivered', why: 'stopped' } });
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'go on' })).toMatchObject({ ok: false, error: { message: `Not sent: the session was stopped on ${l.link.name}`, issues: { refusal: 'stopped' } } });
+      const attempt = { pressedAt: Date.now(), conversation: `eng-${APP}`, resume: true as const, open: () => true, hooks: () => ({ leaving: async () => {}, noted: () => {}, open: () => true }), made: () => {}, out: async () => true };
+      expect(await l.route(MINI, 'session.send', { appSessionId: APP, content: 'go on' } as never, { client: endableClientRef('page-1'), target: MINI, attempt })).toEqual({ ok: true, value: sent.result });
+      expect(waking(l)[1]!.args).toMatchObject({ resume: true });
+      expect(waking(l)).toHaveLength(2);
+    });
+
+    it('sealed for a launch that ended on the way goes to the conversation, once', async () => {
+      const l = await opened(WAKES);
+      l.link.onAct = (act) => act.settle(act.request.action === 'session.send' ? { state: 'refused', reason: 'context' } : sent);
+      expect(await l.cmd('session.send', { appSessionId: APP, content: 'go on' })).toEqual({ ok: true, value: sent.result });
+      expect(waking(l).map((r) => r.action)).toEqual(['session.send', 'session.send.waking']);
+    });
+
+    it('to an older machine starts it and then sends, as before; a Peers rule still holds', async () => {
+      const l = await opened();
+      ends(l);
+      expect(await l.cmd('session.steer', { appSessionId: APP, content: 'x', resume: 'never' })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-running' } } });
+      const sending = l.cmd('session.send', { appSessionId: APP, content: 'go on' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(waking(l)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send' }, executor: 'machine', sendBy: Date.now() + 5_000 }]);
+      l.link.onAct = settleWith(sent);
+      becomes(l, 'L2');
+      expect(await sending).toEqual({ ok: true, value: sent.result });
+    });
+  });
+
+  describe('an answer', () => {
+    const args = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: permission.id };
+    const delivered = { state: 'done' as const, result: { outcome: 'delivered' } };
+
+    it('goes in one exchange, held to the event its card showed', async () => {
+      const l = await opened(WAKES);
+      l.link.onAct = settleWith(delivered);
+      const calls = l.link.calls.length;
+      expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: delivered.result });
+      expect(l.link.calls).toHaveLength(calls);
+      expect(l.link.acts[0].request).not.toHaveProperty('requestDigest');
+      expect(l.link.acts[0].request).toMatchObject({ args: { presentedEventId: permission.id }, context: { launchId: 'L1' } });
+    });
+
+    it('is made again with the digest for a host older than its endpoint, the request unchanged', async () => {
+      const l = await opened(WAKES);
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
+      l.link.onAct = (act) => act.settle('requestDigest' in act.request ? delivered : { state: 'refused', reason: 'digest-mismatch' });
+      expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: delivered.result });
+      expect(l.link.acts).toHaveLength(2);
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: { ...permission, id: `${APP}:L1:9:0` } } }));
+      expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+      expect(l.link.acts).toHaveLength(3);
+    });
+  });
 });

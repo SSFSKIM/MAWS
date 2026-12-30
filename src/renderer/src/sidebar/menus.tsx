@@ -20,6 +20,7 @@ import { remoteSessionActions, runSessionAction, SESSION_ACTIONS, sessionActions
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { toast } from '../stores/notices';
 import { discardChat, newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { openDialog } from '../sessions/dialogs';
 import { idKey, machineKey } from '@shared/machine/org-key';
@@ -115,7 +116,11 @@ function SessionItems({ appSessionId, row }: { appSessionId: AppSessionId; row: 
   const record = useSessions((s) => s.records.get(appSessionId));
   const listing = useSessions((s) => s.listed.get(appSessionId)); // `mine`, and a listed row's lane
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
-  const kept = useSessions((s) => s.engine.get(appSessionId)?.kept); // P5 O2 M2: undefined while no status reports it
+  // P5 O2 M2: undefined while no status reports it; another machine's is its launch's, so it goes with it (RW10 G2)
+  const kept = useSessions((s) => {
+    const status = s.engine.get(appSessionId);
+    return status?.process === 'exited' && machineOf(appSessionId) !== ipc.localMachine ? undefined : status?.kept;
+  });
   const remoteReading = useReaderRowsOf(appSessionId) !== 'refused'; // P5 O8 M6a
   const draft = useSetup((s) => s.intents.has(appSessionId));
   const shareable = useCanShare(appSessionId); // P5 O8 M6b
@@ -236,7 +241,7 @@ function AddOwnerItem({ appSessionId }: { appSessionId: AppSessionId }) {
 function KeepItem({ appSessionId, kept }: { appSessionId: AppSessionId; kept: boolean }) {
   const toggle = async () => {
     const result = await ipc.invoke('session.setKeep', { appSessionId, keep: !kept });
-    if (!result.ok) console.error('[sidebar] session.setKeep failed', result.error);
+    if (!result.ok) toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
   };
   return (
     <Item onSelect={() => void toggle()}>

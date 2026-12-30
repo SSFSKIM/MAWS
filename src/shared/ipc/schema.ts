@@ -432,6 +432,16 @@ export interface MawsBridge {
 export interface InvokeTarget {
   machine: MachineRef;
   session?: AppSessionId;
+  shown?: Shown;
+}
+/**
+ * RW10 G2: what the window showed of the session a command names, as it was pressed: the launch that ran (null: at rest),
+ * its engine session, and for a rewind the last rows it was given (`intents/rows.ts`). Main's alone; it never crosses.
+ */
+export interface Shown {
+  launch: string | null;
+  conversation: string | null;
+  rows?: string[] | null;
 }
 export interface PreloadBridge {
   readonly localMachine: MachineRef;

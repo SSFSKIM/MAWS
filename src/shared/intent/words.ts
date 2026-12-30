@@ -68,22 +68,25 @@ export function lineWords(intent: Pick<Intent, 'stands' | 'asking' | 'machine' |
   }
 }
 
-export type LineButton = 'cancel' | 'again' | 'send' | 'wait' | 'edit' | 'dismiss';
+export type LineButton = 'cancel' | 'again' | 'resume' | 'send' | 'wait' | 'edit' | 'dismiss';
+/** RW10 G2: the code of one its machine kept back because a person stopped the session there; it starts it only for a press that says so. */
+export const STOPPED_THERE = 'stopped';
 /** What a person can do with it, in order. One whose words are lost can only be let go. `mayWait`: its words are text alone, which can be sent later as they are. */
-export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'>, mayWait: boolean): readonly LineButton[] {
+export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'> & Partial<Pick<Intent, 'code' | 'why' | 'machine'>>, mayWait: boolean): readonly LineButton[] {
   switch (intent.stands) {
     case 'ready':
       return ['cancel'];
     case 'taken':
       return ['dismiss'];
     case 'not-sent':
-      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : ['again', 'edit'];
+      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : [intent.code === STOPPED_THERE ? 'resume' : 'again', 'edit'];
     case 'unknown':
       return intent.text === null ? ['dismiss'] : ['again', 'dismiss'];
     case 'waits':
       return intent.text === null ? ['cancel'] : ['cancel', 'edit'];
     case 'asks':
-      return intent.text === null ? ['dismiss'] : ['send', 'edit'];
+      if (intent.text === null) return ['dismiss'];
+      return [intent.machine != null && intent.why === STOPPED_WORDS(intent.machine) ? 'resume' : 'send', 'edit'];
     default:
       return [];
   }

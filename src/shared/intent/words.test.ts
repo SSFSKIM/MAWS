@@ -1,6 +1,6 @@
 // RW6: what a message's line says and offers (./words.ts), where that is worked out rather than looked up.
 import { describe, expect, it } from 'vitest';
-import { lineButtons, waitsWords } from './words';
+import { BACK_WORDS, lineButtons, STOPPED_THERE, STOPPED_WORDS, waitsWords } from './words';
 
 describe('until when a message waits', () => {
   const said = (until: Date, now: Date) => waitsWords('mini', until.getTime(), now.getTime()).replace(/^Waits for mini until /, '');
@@ -26,6 +26,13 @@ describe('what a person can do', () => {
     expect(offers('not-sent', { waitable: true }, false)).toEqual(['again', 'edit']);
     expect(offers('not-sent')).toEqual(['again', 'edit']);
     expect(offers('unknown', { waitable: true }), 'it may have arrived').toEqual(['again', 'dismiss']);
+  });
+
+  // RW10 G2. The defect: a press that is refused for want of a choice offers only the same press again
+  it('is Resume & send where a person had stopped the session there, whether it waited or was just pressed', () => {
+    expect(offers('not-sent', { code: STOPPED_THERE })).toEqual(['resume', 'edit']);
+    expect(offers('asks', { machine: 'mini', why: STOPPED_WORDS('mini') })).toEqual(['resume', 'edit']);
+    expect(offers('asks', { machine: 'mini', why: BACK_WORDS('mini') })).toEqual(['send', 'edit']);
   });
 
   // the defect: words nobody can read are offered to send or to edit

@@ -24,6 +24,7 @@ import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { CONTROL_KEYS, MACHINE_RIGHTS, REMOTE_TOO_LARGE_WORDS, type ControlKey, type RemoteCapability, type RemoteLinkState, type RemoteView } from '@shared/ipc/schema/remote';
 import { READ_REFUSED } from '@shared/org/reader';
 import { codecOf } from '@shared/ipc/validate';
+import { isWakingWhy } from '@shared/sessions/waking';
 import { LINK_REGISTRY } from '../machines/link-surface';
 import { refusalError } from '../machines/remote/dispatch';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
@@ -87,13 +88,14 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       // refused where the services allocate it) keeps it, and reads as that refusal does, the mode it names included
       const issues = record(error?.issues) ?? {};
       // RW6: the machine's engine host gave no answer in time, so it may have run: not a failure
-      if (code === 'timeout' && (name === 'session.send' || name === 'session.steer' || name === 'session.interrupt')) return failure('timeout', unsureWords(name, machine, 'gone'), { unknown: 'timeout' });
+      if (code === 'timeout' && (name === 'session.send' || name === 'session.send.waking' || name === 'session.steer' || name === 'session.interrupt')) return failure('timeout', unsureWords(name, machine, 'gone'), { unknown: 'timeout' });
       const refusal = issues.refusal;
       // UX wave U6f (decision 4): the services' ledger kept no answer for this operation, so the adapter asks afresh;
       // the word survives the projection, whatever words the act has
       if (refusal === NOT_KEPT_REFUSAL) return failure('internal', said, { refusal: NOT_KEPT_REFUSAL });
       // RW1: a bound Stop the engine host refused before its write; the adapter words it (its words are the host's)
       if (refusal === STALE_STOP) return failure('internal', said, { refusal: STALE_STOP });
+      if (name === 'session.acquire' && isWakingWhy(refusal)) return failure('internal', said, { refusal }); // RW10 G2: worded by what was pressed (./remote.ts)
       if (ACT_WORDS[name] !== undefined && isRefusalReason(refusal)) {
         const mode = typeof issues.mode === 'string' ? { mode: issues.mode } : undefined;
         return failure(isIpcCode(code) ? code : 'internal', refusalWords(name, machine, refusal, mode), { refusal });

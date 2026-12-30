@@ -301,11 +301,11 @@ export async function startRemoteScene(opts: {
     type Listed = Parameters<RemoteScene['sminos']['list']>[0];
     const listedB = new Map<string, Listed>();
     const listedA: { project: string; session: LaneASession; plane: LaneAPlane }[] = [];
-    const listOnB = async (session: Listed) => {
+    const listOnB = async (session: Listed, ended = false) => {
       const cwd = session.cwd ?? '/';
       plane().project(session.project, [cwd]);
       type Live = { appSessionId: string; engineSessionId: string | null };
-      await expect
+      if (!ended) await expect
         .poll(async () => (await daemon.request<Live[]>('engine.sessions')).some((s) => s.appSessionId === session.app && s.engineSessionId === session.engine), {
           timeout: 30_000,
           message: `B's engine host runs ${session.app} as ${session.engine}\n${said()}`,
@@ -320,7 +320,7 @@ export async function startRemoteScene(opts: {
     const kept = (): Kept => JSON.parse(read(listingsPath) ?? '{}') as Kept;
     const restartDaemon = daemon.restart.bind(daemon);
     /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. `whole`: with what it holds in its restatement, as sminos does, so that nothing listed is withdrawn on the way. */
-    const follows = (whole?: 'whole') => {
+    const follows = (whole?: 'whole', ended = false) => {
       const before = read(rl10Path);
       const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
       const listedBefore = kept();
@@ -349,7 +349,7 @@ export async function startRemoteScene(opts: {
           plane().project(held.project, [held.session.cwd]);
           held.plane = plane().laneA(held.project, held.session);
         }
-        for (const session of listedB.values()) await listOnB(session);
+        for (const session of listedB.values()) await listOnB(session, ended);
         if (whole) return plane().restated?.();
         // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
         // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
@@ -365,7 +365,7 @@ export async function startRemoteScene(opts: {
       };
     };
     const restart: ProfileDaemon['restart'] = async (again) => {
-      const follow = follows();
+      const follow = follows(undefined, again?.ended); // RW10 G2
       fake?.close();
       await restartDaemon(again);
       await endpointUp();

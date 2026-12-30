@@ -525,6 +525,8 @@ export class FakeSpine {
 
   /** The services' ledger in the machine's state directory. */
   serve(services: FakeServices): void {
+    // RW10 G2: the wake of `session.send.waking`, which no ledger claims; a suite's own answer stands
+    services.wakePressed ??= async (id) => (this.#acquire({ appSessionId: id }), null);
     this.#ops = machineOps({
       ledger: OpLedger.open(services.machine.stateDir, 'spine-ops.jsonl'),
       invoke: async (name, input, context) => {

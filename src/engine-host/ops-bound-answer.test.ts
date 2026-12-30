@@ -7,6 +7,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -57,12 +58,12 @@ async function readySession() {
       .filter((e) => e.kind === 'permission.requested' && (e as { requestId: string }).requestId === requestId);
   const pendingNow = async (requestId: string) => ((await call('session.pendingRequest', { appSessionId: ID, requestId })) as { event: SessionEvent | null }).event;
   let n = 0;
-  /** `host.op` for an allow of `requestId` for the session, bound to `presentedEventId` (none: unbound), its digest drawn from `digestOf`. */
-  const answer = (requestId: string, digestOf: SessionEvent, presentedEventId?: string, scope: 'once' | 'session' = 'once') =>
+  /** `host.op` for an allow of `requestId` for the session, bound to `presentedEventId` (none: unbound), its digest drawn from `digestOf` (null: none sent, RW10 G2). */
+  const answer = (requestId: string, digestOf: SessionEvent | null, presentedEventId?: string, scope: 'once' | 'session' = 'once') =>
     call('host.op', {
       opId: `op-bound-answer-${String(++n).padStart(4, '0')}`, opCreated: iso(Date.now()), member: 'm-a', device: 'd-a', fingerprint: `fp-${n}`, name: 'session.answer', context,
       input: { appSessionId: ID, requestId, answer: { kind: 'permission', decision: 'allow', scope }, ...(presentedEventId === undefined ? {} : { presentedEventId }) },
-      requestDigest: requestDigestOf(ID, digestOf)!,
+      ...(digestOf !== null && { requestDigest: requestDigestOf(ID, digestOf)! }),
     });
   const written = (requestId: string) => transport.writes.filter((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === requestId) as unknown as { response: { response: { updatedInput?: unknown } } }[];
   const stop = async () => {
@@ -72,14 +73,17 @@ async function readySession() {
   return { transport, ipc, call, requested, pendingNow, answer, written, stop };
 }
 
-describe('a request-bound answer through the engine host’s broker and stream', () => {
+// RW10 G2: an answer that names its event needs no digest beside it, so each case holds for both.
+describe.each([['with its digest', true], ['by its event alone', false]])('a request-bound answer through the engine host’s broker and stream, %s', (_name, digest) => {
+  const by = (event: SessionEvent) => (digest ? event : null);
+
   it('runs on the request event whose frame the broker accepted', async () => {
     const s = await readySession();
     s.transport.push(permission('r-1', 'ls'));
     await expect.poll(() => s.requested('r-1').length).toBe(1);
     const [shown] = s.requested('r-1');
     expect((await s.pendingNow('r-1'))?.id).toBe(shown!.id);
-    expect(await s.answer('r-1', shown!, shown!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(await s.answer('r-1', by(shown!), shown!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
     expect(s.written('r-1')).toHaveLength(1);
     await s.stop();
   });
@@ -94,8 +98,8 @@ describe('a request-bound answer through the engine host’s broker and stream',
     const [first, second] = s.requested('r-1');
     expect((await s.pendingNow('r-1'))?.id).toBe(second!.id); // what a device would be shown
     expect(s.ipc.table.get(ID)!.status().pendingRequests).toBe(1); // one broker item, the first frame's
-    expect(await s.answer('r-1', second!, second!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    expect(await s.answer('r-1', first!, first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(await s.answer('r-1', by(second!), second!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(await s.answer('r-1', by(first!), first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
     expect(s.written('r-1')).toEqual([]);
     await s.stop();
   });
@@ -108,12 +112,27 @@ describe('a request-bound answer through the engine host’s broker and stream',
     await expect.poll(() => s.requested('r-1').length).toBe(2);
     const [first, again] = s.requested('r-1');
     expect((await s.pendingNow('r-1'))?.id).toBe(again!.id);
-    expect(await s.answer('r-1', first!, first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' }); // not the stream's
-    expect(await s.answer('r-1', again!, again!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(await s.answer('r-1', by(first!), first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' }); // not the stream's
+    expect(await s.answer('r-1', by(again!), again!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
     expect(s.written('r-1')).toHaveLength(1);
     await s.stop();
   });
 
+  it('is not written on the same question asked again under the id once the first was answered', async () => {
+    const s = await readySession();
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(1);
+    const [first] = s.requested('r-1');
+    expect(await s.answer('r-1', by(first!), first!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    s.transport.push(permission('r-1', 'ls'));
+    await sleep(50); // the broker may take the frame or not
+    expect(await s.answer('r-1', by(first!), first!.id)).toMatchObject({ state: 'refused', reason: 'digest-mismatch' });
+    expect(s.written('r-1')).toHaveLength(1);
+    await s.stop();
+  });
+});
+
+describe('an answer that names no event', () => {
   it('leaves the unbound answer of an older device as it was: checked by its digest alone, written on the broker’s item', async () => {
     const s = await readySession();
     s.transport.push(permission('r-1', 'ls'));

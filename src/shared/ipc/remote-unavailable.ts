@@ -23,6 +23,7 @@
 // one function words, for every act, why its control is disabled and why it ended without its effect (UC-7.5).
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
+import { PRESSED_WAKES_CAPABILITY } from '@shared/sessions/waking';
 import { gradeOf } from './grades';
 import { RESULTS_CAPABILITY } from './schema/history';
 import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-place';
@@ -183,6 +184,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'maws.pane.answer': SESSION_ACTS_CAPABILITY,
   'session.fork': SESSION_ACTS_CAPABILITY, // in place, the machine's owners' (M2)
   'artifacts.undelete': 'rl2.artifact-undelete', // UX wave U10b (M4, §C.3): the undo of an agent's delete, the owners'
+  'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
   // UX wave U5b-2 (M8): the branch read, the commit read and the working-tree read (GIT_READS_CAPABILITY,
@@ -240,6 +242,7 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.send': { act: 'send', done: 'sent' },
   'session.steer': { act: 'send', done: 'sent' },
   'session.send.waited': { act: 'send', done: 'sent' },
+  'session.send.waking': { act: 'send', done: 'sent' }, // RW10 G2
   'artifacts.undelete': { act: 'restore', done: 'restored' }, // UX wave U10b (M4)
   // U4b (docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces D; the owner's card 1, built at
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
@@ -366,7 +369,7 @@ export function refusalWords(command: CommandName, machine: string, refusal: str
  */
 export function unsureWords(command: CommandName, machine: string, standing: 'asking' | 'gone'): string {
   const asking = standing === 'asking';
-  if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
+  if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited' || command === 'session.send.waking') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
   if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
   return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }

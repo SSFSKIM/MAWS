@@ -88,6 +88,7 @@ import type { ConnectorLocalKey } from './connectors/local-key'; // P3-HD
 import { CHECKPOINT_ROWS, isRequested, type Checkpoint } from './session-stream'; // P5 O16 M3c fix wave 1; P5 O15 M2b (§L): the checkpoints
 import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 851, M2
 import type { Promotion } from './transport'; // ticket 851, M2
+import type { ConversationPoint } from '@shared/sessions/conversation'; // RW10 G2
 import { ConversationKeeper } from './conversation-point'; // RW6
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
@@ -648,6 +649,18 @@ export class EngineSession {
     return this.opts.adopted && this.processState === 'starting' ? this.starting : null;
   }
 
+  /** RW10 G2: whether the engine named this task since it was launched. */
+  hasTask(taskId: string): boolean {
+    return this.tracker.tasksSeen.has(taskId);
+  }
+
+  /** RW10 G2: whether the conversation still stands, at rest, where a press on another machine saw it. */
+  async standsAt(point: ConversationPoint): Promise<boolean> {
+    await this.point?.catchUp();
+    this.noteConversation();
+    return this.point?.stands(point) === true;
+  }
+
   // One line straight to the engine. Until it names the row we hold the queue, but never put the words in it:
   // a later launch must have nothing it could submit in our place.
   async sendWaited(input: Waited & { by?: number }): Promise<WaitedOutcome> {
@@ -979,9 +992,10 @@ export class EngineSession {
   // already running keeps its end_session.
   // E10: `idle`, the supervisor's idle-row release, is a release like the budget's (MAWS's own reason, `stop` on the
   // wire, never replacing a recorded reason, replaced by an explicit one) with no budget detail.
-  stop(reason?: 'stop' | 'archive' | 'quit' | 'idle', opts?: { graceMs?: number }): Promise<StopResult>;
+  // RW10 G2: `yields`, for another process that writes the session: no person stopped it.
+  stop(reason?: 'stop' | 'archive' | 'quit' | 'idle', opts?: { graceMs?: number; yields?: boolean }): Promise<StopResult>;
   stop(reason: 'budget', opts: { graceMs?: number; release: BudgetRelease }): Promise<StopResult>;
-  stop(reason: 'stop' | 'archive' | 'quit' | 'budget' | 'idle' = 'stop', opts: { graceMs?: number; release?: BudgetRelease } = {}): Promise<StopResult> {
+  stop(reason: 'stop' | 'archive' | 'quit' | 'budget' | 'idle' = 'stop', opts: { graceMs?: number; release?: BudgetRelease; yields?: boolean } = {}): Promise<StopResult> {
     if (this.processState === 'exited') return this.exited.then(() => this.stopResult()); // its store writes settled too
     // P5 O16 M3b fix wave 1: a deliberate stop (a user's, an archive, a stop-all or quit) of a row frozen for the handover
     // takes it back from the handover and runs the ladder, so its engine ends as asked; a release (idle, budget) waits
@@ -1009,7 +1023,7 @@ export class EngineSession {
       }
     } else if (this.stopReason === null || this.stopReason === 'budget' || this.stopReason === 'idle') {
       this.stopReason = reason;
-      if (reason === 'stop') this.point?.stopped('stopped');
+      if (reason === 'stop' && opts.yields !== true) this.point?.stopped('stopped');
       this.release = null;
     }
     if (!this.transport) {

@@ -823,7 +823,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if ((ifIdle === true && !canYield(session.status())) || (unlessWorking === true && !table.onlyWaits(session))) return { exited: false, code: null, signal: null, skipped: true as const };
     if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands
     readings.delete(appSessionId as AppSessionId); // board 951, Landing 3's xhigh review: a stop loses its still-reading cursors
-    const result = await session.stop(reason);
+    const result = await session.stop(reason, { yields: ifIdle === true });
     if (reason === 'archive') {
       const id = appSessionId as AppSessionId;
       // the journal directory only; the state file with the queue and the grant snapshot survives an archive so an
@@ -1001,11 +1001,16 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       await controls.applyFlagSettings(client, { settings });
     }),
   );
-  handle('session.stopTask', async ({ appSessionId, taskId }) => bounded(async () => void (await controls.stopTask(ready(appSessionId).client, { task_id: taskId }))));
+  // RW10 G2: a Stop made on a task of an earlier launch, which an older app starts the session again for, asks nothing of this one
+  handle('session.stopTask', async ({ appSessionId, taskId }) => bounded(async () => {
+    const { client } = ready(appSessionId);
+    if (!sessionOf(appSessionId).hasTask(taskId)) throw new HostCommandError({ code: 'internal', message: 'That task had already ended.', issues: { refusal: 'not-live' } });
+    await controls.stopTask(client, { task_id: taskId });
+  }));
   handle('session.rewind', async ({ appSessionId, targetMessageUuid, lastSeenMessageUuid, files }) =>
     bounded(() => rewind(sessionOf(appSessionId), { targetMessageUuid: targetMessageUuid as never, lastSeenMessageUuid: lastSeenMessageUuid as never, files })),
   );
-  handle('session.rewindFiles', async ({ appSessionId, userMessageUuid, dryRun }) => bounded(() => rewindFiles(sessionOf(appSessionId), { userMessageUuid: userMessageUuid as never, dryRun })));
+  handle('session.rewindFiles', async ({ appSessionId, userMessageUuid, dryRun, point }) => bounded(() => rewindFiles(sessionOf(appSessionId), { userMessageUuid: userMessageUuid as never, dryRun, ...(point && { point }) })));
   handle('session.setCwd', async ({ appSessionId, path, trust }) =>
     bounded(async () => {
       const { session, client } = ready(appSessionId);
@@ -1495,7 +1500,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();
-      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId, turnId: status.turn?.id ?? null }; // RW1: a bound Stop's turn
+      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId, turnId: status.turn?.id ?? null /* RW1: a bound Stop's turn */, process: status.process };
     },
     pending: (id, requestId) => streams.get(id as AppSessionId)?.pendingRequest(requestId as RequestId) ?? null,
     bound: (id, requestId, eventId) => table.get(id as AppSessionId)?.answersBound(requestId as RequestId, eventId) ?? false, // RL2's request-bound answer

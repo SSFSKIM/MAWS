@@ -303,6 +303,7 @@
 "commands.session.search.output":[".hits[].appSessionId AppSessionId"],
 "commands.session.send.input":[".appSessionId AppSessionId"],
 "commands.session.send.waited.input":[".appSessionId AppSessionId"],
+"commands.session.send.waking.input":[".appSessionId AppSessionId"],
 "commands.session.setCwd.input":[".appSessionId AppSessionId"],
 "commands.session.setEffort.input":[".appSessionId AppSessionId"],
 "commands.session.setKeep.input":[".appSessionId AppSessionId"],

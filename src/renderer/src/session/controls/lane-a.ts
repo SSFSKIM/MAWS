@@ -46,7 +46,7 @@ import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
 import { AGENT_SCOPE_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, type ControlResult, type LaneAAct, type LaneAAnswerOutput, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
-import { NO_TURN, presentedAnswerOf, relaysDismiss, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
+import { NO_TURN, presentedAnswerOf, relaysDismiss, REQUEST_CHANGED_WORDS, STOPS_ANY, TURN_CONTROL } from '@shared/lane-a/presented';
 import { answersClosed, endedWords, isStopped } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
@@ -395,7 +395,9 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     const op = OP_OF[key];
     if (op !== undefined) {
       if (!state.ops.includes(op)) return closed(`Not in this session’s sminos${state.sminos ? ` (${state.sminos})` : ''}`);
-      return key === 'interrupt' && !state.turn.running ? closed(LANE_A_WORDS.idle) : AVAILABLE;
+      if (key !== 'interrupt') return AVAILABLE;
+      if (!state.turn.running) return closed(LANE_A_WORDS.idle);
+      return remote !== undefined && state.controls[TURN_CONTROL]?.available !== true ? closed(sentence(STOPS_ANY(remote.machine))) : AVAILABLE; // RW10 G2
     }
     if (!CONTROLLED.has(key)) return closed(LANE_A_WORDS.widget);
     const given = state.controls[key];

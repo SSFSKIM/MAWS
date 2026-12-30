@@ -151,6 +151,7 @@ export const ENDPOINT_CAPABILITIES = [
   // the session is, and of an app session where its conversation stands. A device takes all of it as not stated by a
   // machine that doesn't list it.
   'rl2.stated', // STATED_CAPABILITY
+  'rl2.pressed-wakes', // RW10 G2: session.send.waking, and session.acquire's `pressed`
   'rl2.waited-sends', // RW6: endpoint.stated, session.stated's waits and session.send.waited
   // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): a lane B
   // `sub` may ask for its launch `light`, one opening in the stream's first state instead of a replay, and

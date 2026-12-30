@@ -260,6 +260,7 @@ export interface SpineRoot {
   // which the endpoint's seam hands lane A's host messages (`EndpointServices.channel`); absent in a run refused the spine.
   channel?: ChannelRecorder;
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
+  wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   // the project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §H): what the machine's
   // endpoint reads of the index (its declared rows and stored statements), which mawsd hands on while the spine is loaded;
   // asked only by mawsd's wiring (src/mawsd/projects-seam.ts), so building a root reads nothing of it
@@ -765,6 +766,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       ownerChannel: ownerChannel.launches, // P2-C
       ...(sheetLaunches ? { sheet: sheetLaunches } : {}), // the question sheet's C5: a launch's sheet facts
       acquisitions: sessions.model, // P2-A (X16): the digest's availability follows each acquisition
+      released: (appSessionId) => sessions.model.digest(appSessionId)?.released !== undefined, // RW10 G2
       systemRoot: data.systemRoot, // P5 O7 M9: the machine route's managed settings (the tests' seam)
       ...(deps.aboveCeiling === undefined ? {} : { aboveCeiling: deps.aboveCeiling }), // the UX wave (U9, M2)
       // ticket 851, M3 (D9, R4-7); its review (Decision Log 13): the engine host's connection is its welcome while ready
@@ -1156,7 +1158,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const root = allSettling(settling);
   return {
     view: spineView.view,
-    ...(sessionService && { wakeWaited: sessionService.wakeWaited }),
+    ...(sessionService && { wakeWaited: sessionService.wakeWaited, wakePressed: sessionService.wakePressed }),
     settled: () => root.settled(),
     busy: () => root.busy(),
     stop: () => stopParts('spine', parts),

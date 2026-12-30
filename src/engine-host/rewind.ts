@@ -55,7 +55,9 @@ export async function rewind(
 // `rewind_files` alone: a dry run answers "can Undo" and lists what would change; a restore restores. The two answers
 // have different shapes and each converts explicitly; `enabled` turns on the engine's exact refusal string alone, so a
 // restore's absent counts never read as checkpointing being off.
-export async function rewindFiles(session: EngineSession, args: { userMessageUuid: MessageUuid; dryRun: boolean }): Promise<RewindFilesOutcome> {
+export async function rewindFiles(session: EngineSession, args: { userMessageUuid: MessageUuid; dryRun: boolean; point?: { name: string; mark: string } }): Promise<RewindFilesOutcome> {
+  if (args.point !== undefined && !(await session.standsAt(args.point)))
+    return { ok: false, enabled: true, message: 'The conversation went on since. Look again before restoring files.', dryRun: args.dryRun, changedFiles: null, insertions: null, deletions: null, skippedLinks: null };
   const response = await rewindFilesControl(clientOf(session), { user_message_id: args.userMessageUuid, dry_run: args.dryRun });
   return {
     ok: response.canRewind, enabled: response.error !== FILE_REWIND_DISABLED, message: response.error ?? null, dryRun: args.dryRun,

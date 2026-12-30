@@ -3,7 +3,7 @@
 // endpoint keeps the whole outcome for the sender's `query`), so the words are made here from the code; the renderer may
 // re-word by `code` (M3's `words.ts`). Also the link itself as a remote session's state shows it, with the reason, when
 // there is one, that no control acts from this device ("Capabilities": a link down or refused disables every control).
-import { refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, LaneADelivery, LaneALink } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
@@ -24,6 +24,8 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
       return 'it needed a confirmation that didn’t verify; nothing ran';
     case 'context':
       return 'the session restarted since it was shown; nothing ran';
+    case 'gone':
+      return `the session has ended or moved on ${machine}; nothing ran`;
     case 'unavailable':
       return `${machine} can’t reach this session’s bridge now; nothing ran`;
     case 'grade':
@@ -58,7 +60,7 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
  * A control's refusal in words: an interrupt's as UC-7.5 says a Stop's on either lane (the UX wave, U9, Interfaces §3:
  * "Not stopped: <reason>"), every other control's as above.
  */
-const controlWords = (code: string, machine: string, rpc?: string): string => (rpc === 'interrupt' ? actRefusalWords('session.interrupt', machine, code) : refusalWords(code, machine, rpc));
+const controlWords = (code: string, machine: string, rpc?: string): string => (rpc === 'interrupt' ? (code === 'gone' || code === 'unavailable' ? failureWords('session.interrupt', refusalWords(code, machine)) : actRefusalWords('session.interrupt', machine, code)) : refusalWords(code, machine, rpc));
 
 /** An act's outcome as the port's `ControlResult`. */
 export function controlOf(outcome: ActOutcome, machine: string, rpc?: string): ControlResult {

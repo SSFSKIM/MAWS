@@ -23,7 +23,9 @@
 import { CommandResultEnvelopeSchema, ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
-import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest } from '@shared/ipc/schema';
+import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest, Shown } from '@shared/ipc/schema';
+import type { AppSessionId } from '@shared/graph/ids';
+import { PRESSED_ON_ACTS } from '@shared/sessions/waking'; // RW10 G2
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import { count, probing, sessionTag } from '@shared/perf/counters'; // perf-under-load M0, M3
 import { spelled } from '@shared/graph/light-event'; // RW5
@@ -59,6 +61,16 @@ export function guardLaunches(guard: LaunchGuard): () => void {
   };
 }
 
+// RW10 G2: what the window showed of the session an act on another machine names, as it is pressed (`sessions/pressed-on.ts`)
+type PressedOnOf = (name: CommandName, appSessionId: AppSessionId) => Shown;
+let pressedOnOf: PressedOnOf | null = null;
+export function showPressedOn(of: PressedOnOf): () => void {
+  pressedOnOf = of;
+  return () => {
+    if (pressedOnOf === of) pressedOnOf = null;
+  };
+}
+
 const addressing = addressingOf(REGISTRY);
 
 // The refusal of an input the client will not send: logged once, answered `invalid_input`.
@@ -77,6 +89,8 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     async invoke(name, asked, ...[opts]) {
       if (name === 'intent.send') return (await sendRecorded(asked as CommandInput<'intent.send'>)) as CommandResult<typeof name>;
       let input = asked;
+      const on = PRESSED_ON_ACTS.has(name) ? (asked as { appSessionId?: unknown }).appSessionId : undefined;
+      const shown = typeof on === 'string' && isAddress(on) && machineOf(on) !== bridge().localMachine ? pressedOnOf?.(name, on as AppSessionId) : undefined; // before anything is waited for
       const guarded = launchGuard?.(name, input, client) ?? null; // Peers M3: a launching command for a thread Peers showed
       if (guarded instanceof Promise) {
         const refusal = await guarded;
@@ -110,7 +124,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
         return refused(`${name}: it is made from tab ${from}, which is not a tab of this Mac or names a session as well`) as CommandResult<typeof name>;
       }
       const made = session ?? from;
-      const target = made === undefined ? machine : { machine, session: bareOf(made) };
+      const target = made === undefined && shown === undefined ? machine : { machine, ...(made !== undefined && { session: bareOf(made) }), ...(shown !== undefined && { shown }) };
       return answered(name, asked, await bridge().invoke(name, lowered.value as never, target), machine, local);
     },
     on(name, listener) {

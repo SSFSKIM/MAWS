@@ -178,7 +178,8 @@ async function lab(options: { relay?: boolean; upGraceMs?: number; capabilities?
     adapter,
   );
   const client = endableClientRef('page-1');
-  const ctx = (c: ReturnType<typeof endableClientRef>): MainContext => ({ client: c, target: machine });
+  // as a window sends it: with the launch it showed, and a Stop's turn (RW10 G2)
+  const ctx = (c: ReturnType<typeof endableClientRef>, state?: LaneAState | null): MainContext => ({ client: c, target: machine, ...(state && { shown: { launch: state.launch, conversation: state.engineSessionId } }) });
   return {
     f,
     plane,
@@ -194,7 +195,10 @@ async function lab(options: { relay?: boolean; upGraceMs?: number; capabilities?
     client,
     route: (name, input) => route(machine, name as CommandName, input, ctx(client)),
     async cmd(name, input, c = client) {
-      const result = await route(machine, name, input, ctx(c));
+      const app = (input as { appSessionId?: string } | undefined)?.appSessionId;
+      const state = [...emitted].reverse().find((e) => e.name === 'laneA.changed' && e.payload.appSessionId === app)?.payload.state as LaneAState | null | undefined;
+      const sent = name === 'laneA.interrupt' && state ? { ...(input as object), presented: { launch: state.launch, turn: state.turn.id ?? null } } : input;
+      const result = await route(machine, name, sent, ctx(c, state));
       if (!result.ok) throw new Error(`${name}: ${result.error.code} ${result.error.message}`);
       return result.value;
     },
@@ -212,6 +216,8 @@ async function deliver(f: Fixture, states: SignedOrgState[]): Promise<void> {
 
 const planeOf = (l: Lab, watch: string) => l.emitted.filter((e) => e.name === 'laneA.plane' && e.payload.watch === watch).map((e) => e.payload);
 const messagesOf = (l: Lab, watch: string) => planeOf(l, watch).flatMap((p) => (p.messages as Array<Record<string, unknown>> | undefined) ?? []);
+/** A turn of the session runs, under an sminos whose Stop compares it. */
+const runsTurn = (l: Lab, session = 'la-1') => void l.plane.presence.set(session, { ...l.plane.presenceOf(session), record: { status: 'busy' }, turn: 't1', capabilities: { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'interrupt.turn': { available: true } } } });
 const stateNow = (l: Lab, session = 'la-1') => [...l.emitted].reverse().find((e) => e.name === 'laneA.changed' && e.payload.appSessionId === session)?.payload.state as LaneAState | null | undefined;
 
 async function watched(l: Lab, session = 'la-1'): Promise<string> {
@@ -254,10 +260,11 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
 
   it('drives each control as an act reaching sminos with its lane A context and DX6 args; a model change carries only what changed; the gaps are refused with their reasons', async () => {
     const l = await lab();
+    runsTurn(l);
     await watched(l);
     const context = { lane: 'A', session: 'la-1', launch: 'L1' };
     const cases: Array<[CommandName, Record<string, unknown>, string, Record<string, unknown>]> = [
-      ['laneA.interrupt', {}, 'interrupt', { session: 'la-1' }],
+      ['laneA.interrupt', {}, 'interrupt', { session: 'la-1', turn: 't1' }],
       ['laneA.command', { name: 'rename', args: 'o9' }, 'command', { session: 'la-1', name: 'rename', args: 'o9' }],
       ['laneA.command', { name: 'compact', args: '' }, 'command', { session: 'la-1', name: 'compact' }],
       ['laneA.btw', { prompt: 'what changed?' }, 'btw', { session: 'la-1', prompt: 'what changed?' }],
@@ -280,6 +287,39 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(await l.cmd('laneA.media', { appSessionId: 'la-1', files: [{ name: 'a.png', mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toEqual({ state: 'refused', code: 'unsupported', message: MEDIA_GAP });
     // A session nobody watches here has no launch to fence an act with.
     expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-b' })).toMatchObject({ state: 'refused', code: 'no-bridge' });
+  });
+
+  // RW10 G2: the machine knows what this device has not heard yet: the terminal's session ran again, or `/background` took it
+  // to its background host, whose successor is another session (MAWS issue 943)
+  it.each([
+    ['started again', [laneAMember({ launch: 'L2' })]],
+    ['moved to its background host', [laneAMember({ gone: true }), laneAMember({ session: 'la-2', launch: 'L2', origin: { kind: 'background_job' } })]],
+  ])('an act made on a launch that %s before it arrived reaches nothing, and says so', async (_what, members) => {
+    const l = await lab();
+    runsTurn(l);
+    await watched(l);
+    l.plane.raise(permission);
+    await until(() => stateNow(l)?.pending.length === 1, 'the request');
+    const pressed = stateNow(l)!;
+    l.stated.fed(l.machine, 'la-1', 'A', { appSessionId: 'la-1', standing: { yours: true, mark: 'm-1' } }); // as the session's own feed says it
+    for (const m of members) l.f.sminos!.send({ t: 'member', ...m });
+    await until(() => l.f.endpoint.rl10.members.get(members.at(-1)!.session as string)?.launch === 'L2' && l.f.endpoint.rl10.members.get('la-1')?.launch !== 'L1', 'the successor');
+    const rpcs = l.plane.rpcs.length;
+    const acts: Array<[CommandName, Record<string, unknown>]> = [
+      ['laneA.interrupt', { presented: { launch: pressed.launch, turn: 't1' } }],
+      ['laneA.command', { name: 'rename', args: 'x' }], ['laneA.btw', { prompt: 'why?' }], ['laneA.compact', {}], ['laneA.model', { model: 'haiku' }],
+      ['laneA.stopAgent', { agentId: 'a1' }], ['laneA.tell', { agentId: 'a1', text: 'x' }],
+      ['laneA.answer', { request: 'toolu_p1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } }],
+    ];
+    const sending = l.cmd('laneA.send', { appSessionId: 'la-1', text: 'hello' });
+    const said = await Promise.all(acts.map(async ([name, input]) => [name, (await l.cmd(name, { appSessionId: 'la-1', ...input })) as { state?: string; outcome?: string; message: string }] as const));
+    for (const [name, result] of said) {
+      expect(result.state ?? result.outcome, name).toBe('refused');
+      // the last where this device had heard by then that the session is gone, and closed it
+      expect(result.message, name).toMatch(/has started again since|had already ended|restarted since|has ended or moved|isn’t open here/);
+    }
+    expect(await sending).toMatchObject({ state: 'refused', reason: expect.stringMatching(/restarted since|has ended or moved|isn’t open here/) });
+    expect(l.plane.rpcs.slice(rpcs)).toEqual([]);
   });
 
   it('does not send the caption of an upload to a replacement launch', async () => {
@@ -529,6 +569,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
 
   it('shows a control’s act in flight with its progress, and clears it at its outcome before the command answers', async () => {
     const l = await lab();
+    runsTurn(l);
     await watched(l);
     expect(stateNow(l)!.acts).toEqual([]);
     l.plane.hold('stop-agent');
@@ -547,6 +588,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
   // endpoint, and nothing of it stays pending.
   it('refuses a control and a send on a session its member only views, worded from `grade`; neither stays pending', async () => {
     const l = await lab();
+    runsTurn(l, 'la-v');
     await watched(l, 'la-v');
     expect(stateNow(l, 'la-v')).toMatchObject({ bridge: 'live', launch: 'LV' });
     const words = { state: 'refused', code: 'grade', message: 'you can’t do that on this session' };
@@ -580,6 +622,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
 
   it('resolves an act whose answers were lost to its outcome, with one effect', async () => {
     const l = await lab();
+    runsTurn(l);
     await watched(l);
     l.carriers.at(-1)!.tap.mute = true; // nothing the endpoint says reaches the link: no ack, no done
     const interrupting = l.cmd('laneA.interrupt', { appSessionId: 'la-1' });

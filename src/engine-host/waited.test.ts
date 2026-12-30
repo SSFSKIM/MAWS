@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OpLedger } from '@shared/host/op-ledger';
 import { NotWritten } from './transport';
-import { rewind } from './rewind';
+import { rewind, rewindFiles } from './rewind';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { PointFileSchema } from '@shared/sessions/point';
 import { scriptedSession } from './conformance/session-harness';
@@ -71,6 +71,15 @@ it.each([
   expect(kept().left).toBe(expected);
 });
 
+// RW10 G2: a Send from another Mac asks before it starts what a person stopped, so nothing else may read as that
+it('a stop that gives way to another writer is no person’s', async () => {
+  const { session, transport } = await launch();
+  const stopped = session.stop('stop', { yields: true });
+  transport.exit(0);
+  await stopped;
+  expect(kept().left).toBe('rest');
+});
+
 it('Stop, even followed by an empty Resume, invalidates the mark but keeps the name until another row', async () => {
   const { session, transport } = await launch();
   const name = session.status().conversation!.name;
@@ -84,6 +93,27 @@ it('Stop, even followed by an empty Resume, invalidates the mark but keeps the n
   appendFileSync(transcript, '{"type":"user","uuid":"new"}\n');
   await vi.waitFor(() => expect(next.session.status().conversation).toEqual({ name, mark: 'new' }), { timeout: 10000 });
   await next.session.detach('exit');
+});
+
+// RW10 G2: also what MAWS from before it left on a session it had put away by itself, so such a one asks once
+it('words sent after a stop take its mark away: the next Send asks nothing', async () => {
+  const first = await launch();
+  const stopped = first.session.stop('stop');
+  first.transport.exit(0);
+  await stopped;
+  expect(kept().left).toBe('stopped');
+  const { session, transport } = await launch(null);
+  await session.send('go on');
+  await vi.waitFor(() => expect(transport.writes.some((f) => f.type === 'user')).toBe(true), { timeout: 10000 });
+  const { uuid } = transport.writes.find((f) => f.type === 'user')!;
+  transport.push({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'lc-1', session_id: sessionId });
+  appendFileSync(transcript, `{"type":"user","uuid":"${uuid}"}\n{"type":"assistant","uuid":"answer"}\n`);
+  transport.push({ type: 'result', subtype: 'success', session_id: sessionId, is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', result: 'done', origin: { kind: 'human' }, user_message_uuids: [uuid] });
+  await vi.waitFor(() => expect(session.status().conversation?.mark).toBe('answer'), { timeout: 10000 });
+  const released = session.stop('stop', { yields: true });
+  transport.exit(0);
+  await released;
+  expect(kept().left).toBe('rest');
 });
 
 const message = (run: Awaited<ReturnType<typeof launch>>) => ({
@@ -211,6 +241,22 @@ it('a person stopping an empty wake before its handshake still cuts the previous
   transport.exit(0);
   await Promise.all([stopped, starting]);
   expect(kept()).toMatchObject({ left: 'stopped', read: { cut: true } });
+});
+
+// RW10 G2
+it('files go back only while the conversation stands where the press saw it', async () => {
+  const run = await launch();
+  const point = run.session.status().conversation! as { name: string; mark: string };
+  const undo = (dryRun: boolean) => rewindFiles(run.session, { userMessageUuid: 'first' as MessageUuid, dryRun, point });
+  const restored = undo(false);
+  await vi.waitFor(() => expect(run.transport.requestsOf('rewind_files')).toHaveLength(1));
+  run.transport.answer('rewind_files', { canRewind: true });
+  expect(await restored).toMatchObject({ ok: true });
+  appendFileSync(transcript, '{"type":"user","uuid":"later"}\n');
+  expect(await undo(false)).toMatchObject({ ok: false, message: 'The conversation went on since. Look again before restoring files.' });
+  expect(run.transport.requestsOf('rewind_files')).toHaveLength(1);
+  run.transport.exit(0);
+  await run.session.exited;
 });
 
 it('a written rewind holds the point open until its answer, even when the writer is idle', async () => {
