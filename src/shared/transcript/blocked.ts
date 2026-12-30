@@ -21,7 +21,6 @@ export function classifierReason(resultText: string): string | null {
   return reason.length > REASON_MAX ? `${reason.slice(0, REASON_MAX).replace(/\s\S*$/, '')}…` : reason;
 }
 
-import { blockedKey } from '@shared/engine/blocked-call';
 export { shellToolOf, blockedCallOf, blockedKey } from '@shared/engine/blocked-call';
 export type { BlockedCall } from './rows';
 
