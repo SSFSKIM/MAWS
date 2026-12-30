@@ -37,7 +37,7 @@ import { checkoutKey, machineFor, pathTarget } from '../../../ipc/machine';
 import { placeOf } from '../../../ipc/place';
 import { usePlaceMark } from '../../../panel/folder-checkout';
 import { unstartedFolder } from '../../../panel/unstarted-folder';
-import { useGit } from '../../../stores/git';
+import { onHandedOver, useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
 import { useSessions } from '../../../stores/sessions';
@@ -298,6 +298,7 @@ export function createReviewStore(
 }
 
 export const useReview = createReviewStore(ipc, { git: useGit, machines: useMachines, sessions: useSessions });
+onHandedOver((machine, from, to) => useReview.getState().handOver(machine, from, to));
 // perf-under-load M7, group C fix (board 951): the store as a surface reads it while shown (`useWhileShown`); a hidden
 // Review hears nothing of a scope another surface keeps current, and reads it once when shown again
 export const reviewRead = readable(useReview);

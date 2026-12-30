@@ -81,6 +81,12 @@ export function onWatchedAgain(tell: (machine: MachineRef, directory: string) =>
   return () => void watchedAgain.delete(tell);
 }
 
+const handedOver = new Set<(machine: MachineRef, from: string, to: string) => void>();
+/** RW9 F6: told of each hand-over (`handOver`), for a store that keeps more of a checkout than this one. */
+export function onHandedOver(tell: (machine: MachineRef, from: string, to: string) => void): void {
+  handedOver.add(tell);
+}
+
 const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
 export const GIT_DIFF_DELAY_MS = 250; // trailing debounce of the diffs git.changed schedules
 
@@ -349,6 +355,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
       },
 
       handOver(machine, from, to) {
+        for (const tell of handedOver) tell(machine, from, to);
         const now = checkoutKey(machine, to);
         const entry = get().entries.get(checkoutKey(machine, from));
         if (!entry?.status || get().entries.has(now)) return;

@@ -19,7 +19,6 @@ import { useFiles } from '../tools/code/files/store';
 import { inOneChange } from '../tools/code/files/tabs';
 import { useTreeState } from '../tools/code/files/tree-state';
 import { useBranchReads } from '../tools/code/review/branch-read';
-import { useReview } from '../tools/code/review/review-store';
 import { dropTarget } from './spawn-target';
 
 export function moveToSession(from: AppSessionId, to: AppSessionId, client: MawsBridge = ipc): void {
@@ -47,8 +46,7 @@ function handOverGit(from: AppSessionId, to: AppSessionId): void {
   const [was, now] = [folderCheckout(place.folder), workingFolder(record).path];
   if (now !== place.folder.path) return;
   const root = useGit.getState().entries.get(checkoutKey(place.machine, was))?.root;
-  useGit.getState().handOver(place.machine, was, now);
+  useGit.getState().handOver(place.machine, was, now); // and what Review read
   if (root != null) useBranchReads.getState().handOver(place.machine, was, root);
-  useReview.getState().handOver(place.machine, was, now);
   panelHost.handOver({ chat: from, session: to, was, now });
 }
