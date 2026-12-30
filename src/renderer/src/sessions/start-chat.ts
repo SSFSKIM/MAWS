@@ -48,7 +48,7 @@ import { useTranscriptStore } from '../stores/transcript';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { moveToSession } from './move-to-session';
 import { holdsSend, placeStateOf } from './place-state';
-import { lowers, SPAWN_WORDS } from './remote-spawn';
+import { lowered as loweredTo, lowers, SPAWN_WORDS } from './remote-spawn';
 import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here';
 import { samePlace, useRemoteSpawn, type SpawnTarget } from './spawn-target';
@@ -89,12 +89,17 @@ interface Pressed { message: string; doc: ComposerDoc; version: string; lower?: 
 const pressed = new Map<AppSessionId, Pressed>();
 /** The messages of the starts this window is moving into their chats. */
 const moving = new Set<string>();
+/** The mode each start of this window was asked for in, by message. */
+const modes = new Map<string, string>();
+/** Of a start this window made; another's, or the last run's, isn't known here. */
+export const modeOfStart = (message: string): string | undefined => modes.get(message);
 /** Those that were asked again in the stricter mode, by message. */
 const lowered = new Set<string>();
 /** Tests: a window that has just loaded. */
 export function resetStarts(): void {
   pressed.clear();
   moving.clear();
+  modes.clear();
   lowered.clear();
   useStarts.setState({ starts: new Map() });
   useUnsent.setState({ unsent: new Map() });
@@ -131,7 +136,8 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   if (writingIntent(from)) await intentWritesSettled(from);
   const stored = useSetup.getState().intents.get(from);
   const intent = stored ?? drawn;
-  const mode = instead ?? stored?.permissionMode ?? request.mode;
+  const mode = loweredTo(instead, stored?.permissionMode ?? request.mode);
+  modes.set(message, mode);
   if (instead !== undefined) lowered.add(message);
   else if (lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void startChat(request, client, 'default') });
   let word: string | undefined;
@@ -365,7 +371,8 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
       }
       if (before.get(tab) === start || start.stands !== 'not-started') continue;
       const mine = pressed.get(tab);
-      if (start.why?.from === 'link' && start.why.reason === 'ceiling' && mine?.message === start.message && mine.lower !== undefined) {
+      // not by itself once the press was cut off: the person may have left it by then
+      if (!start.cut && start.why?.from === 'link' && start.why.reason === 'ceiling' && mine?.message === start.message && mine.lower !== undefined) {
         mine.lower();
         continue;
       }

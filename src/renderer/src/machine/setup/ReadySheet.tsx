@@ -24,7 +24,7 @@ import { openMachine } from '../open';
 import { checkMachine } from '../presses';
 import { READY } from './copy';
 import { canTypeOn } from './may';
-import { beginRun, endRun, resumeRun, useSetupRuns, type SetupRun } from './run';
+import { beginRun, closeSetup, endRun, openSetup, useSetupRuns, type SetupRun } from './run';
 import { Line, SetupTerminal } from './SetupTerminal';
 
 /** How often a machine that doesn't answer yet is tried: often while its own looks are, then rarely, and only while this is open. */
@@ -93,22 +93,33 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
   const ready = found === null || !there ? null : readyOf(found.entry, found.condition, now, { added });
   const may = found !== null && there && canTypeOn(found.entry);
   const looks = ready !== null && may;
-  const lines = Object.fromEntries((ready?.steps ?? []).flatMap((step) => (step.press === null ? [] : [[step.press.name, step.press.line]]))) as Partial<Record<Press, string>>;
-  const look = () => void checkMachine(machine);
+  const elsewhere = useSetupRuns((s) => s.elsewhere.has(machine));
+  const [able, setAble] = useState(false);
+  if (looks && !able) setAble(true);
   const begun = useRef(false);
   useEffect(() => {
+    if (!able) return;
+    const open = () => void openSetup(machine, () => void checkMachine(machine));
+    open();
+    const again = () => useSetupRuns.getState().elsewhere.has(machine) && open(); // the other window may be done with it
+    window.addEventListener('focus', again);
+    return () => {
+      window.removeEventListener('focus', again);
+      begun.current = false;
+      void closeSetup(machine, { keep: true });
+    };
+  }, [able, machine]);
+  useEffect(() => {
     if (!looks || begun.current) return;
-    const line = press === undefined ? undefined : lines[press];
+    const line = press === undefined ? undefined : ready.steps.find((step) => step.press?.name === press)?.press?.line;
     if (press !== undefined && line === undefined && found?.entry.said?.check === 'asking') return; // the look may still say that it is missing
     begun.current = true;
-    void resumeRun(machine, lines, look).then(() => {
-      if (line !== undefined && line !== '' && !useSetupRuns.getState().runs.has(machine)) void beginRun(machine, press!, line, look);
-    });
+    if (line !== undefined && line !== '') void beginRun(machine, press!, line, { unless: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is known what there is to do
   }, [looks, found?.entry.said?.check]);
 
   // what its line was for is there, by it or by somebody else: the terminal has done its work
-  const mended = run !== undefined && ready !== null && run.at !== 'running' && !ready.steps.some((step) => step.press?.name === run.press) && found?.entry.said?.check !== 'asking';
+  const mended = run !== undefined && run.closing === null && ready !== null && run.at !== 'running' && !ready.steps.some((step) => step.press?.name === run.press) && found?.entry.said?.check !== 'asking';
   // and the keyboard goes on to what is next, not to the sheet itself
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -116,7 +127,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
   }, [mended, machine]);
 
   const leave = () => {
-    void endRun(machine);
+    void closeSetup(machine);
     onClose();
   };
   const close = () => (run?.at === 'running' ? setAsks(true) : leave());
@@ -131,6 +142,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
   };
   const startable = found !== null && ready !== null && ready.chat !== 'no' && ready.note === null && closedNow(found.condition, 'chat') === null;
   const well = ready?.chat === 'yes';
+  const row = run === undefined ? undefined : ready?.steps.find((step) => step.id === STEP_OF[run.press]);
 
   return (
     <Sheet
@@ -141,33 +153,46 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
       onEscapeKeyDown={(event) => (event.target as HTMLElement | null)?.closest?.('[data-setup-terminal]') && event.preventDefault()}
       data-machine-ready={!there ? 'waiting' : (ready?.chat ?? 'unknown')}
     >
-      <div ref={body} className="flex flex-col gap-3 text-ui-sm leading-normal">
-        {lead !== undefined && <p className="m-0 text-fg">{lead}</p>}
-        <Head well={there} words={ready?.head ?? (added ? READY.added : '') + READY.waiting(name)} how={how} />
-        {!there && <Waiting machine={machine} name={name} added={added} waited={now - opened} />}
-        {!there && run !== undefined && (
-          <div>
-            {run.at === 'running' && <p className="m-0 text-fg-muted">{READY.runsOn}</p>}
-            <SetupTerminal machine={machine} name={name} />
-          </div>
-        )}
-        {ready?.note != null && <p className="m-0 text-warning" data-ready-note="">{ready.note}</p>}
-        {ready !== null && ready.steps.length > 0 && (
-          <Steps
-            steps={ready.steps}
-            grouped={!well}
-            row={(step) => (
+      {/* as high as a short window has room for, with its foot in reach: 18% of it is above, the title and the sheet's own edges take 5.5rem */}
+      <div ref={body} className="flex max-h-[calc(82vh-5.5rem)] flex-col gap-3 text-ui-sm leading-normal">
+        <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1">
+          {lead !== undefined && <p className="m-0 text-fg">{lead}</p>}
+          <Head well={there} words={ready?.head ?? (added ? READY.added : '') + READY.waiting(name)} how={how} />
+          {!there && <Waiting machine={machine} name={name} added={added} waited={now - opened} />}
+          {!there && run !== undefined && (
+            <div>
+              {run.at === 'running' && <p className="m-0 text-fg-muted">{READY.runsOn}</p>}
+              <SetupTerminal machine={machine} name={name} />
+            </div>
+          )}
+          {elsewhere && ready !== null && <p className="m-0 text-fg-muted">{READY.elsewhere(name)}</p>}
+          {ready?.note != null && <p className="m-0 text-warning" data-ready-note="">{ready.note}</p>}
+          {ready !== null && ready.steps.length > 0 && (
+            <Steps
+              steps={ready.steps}
+              grouped={!well}
+              row={(step) => (
+                <Row
+                  key={step.id} step={step} next={!well} machine={machine} name={name} run={run} may={may} elsewhere={elsewhere}
+                  checking={found!.entry.said?.check === 'asking'}
+                  connecting={step.id === 'sessions' && connecting}
+                  begin={() => void beginRun(machine, step.press!.name, step.press!.line)}
+                  stop={() => void endRun(machine)}
+                />
+              )}
+            />
+          )}
+          {/* no row is about it any more, and it runs */}
+          {ready !== null && run?.at === 'running' && row === undefined && (
+            <ol className="m-0 list-none border-y border-border p-0">
               <Row
-                key={step.id} step={step} next={!well} machine={machine} name={name} run={run} may={may}
-                checking={found!.entry.said?.check === 'asking'}
-                connecting={step.id === 'sessions' && connecting}
-                begin={() => void beginRun(machine, step.press!.name, step.press!.line, look)}
-                stop={() => void endRun(machine)}
+                step={{ id: STEP_OF[run.press], state: 'unknown', title: READY.title(run.press), words: '', press: null }}
+                next={false} machine={machine} name={name} run={run} may={may} elsewhere={false} checking={false} connecting={false} begin={() => {}} stop={() => void endRun(machine)}
               />
-            )}
-          />
-        )}
-        {ready?.works != null && run === undefined && <p className="m-0 text-fg-muted">{ready.works}</p>}
+            </ol>
+          )}
+          {ready?.works != null && run === undefined && <p className="m-0 text-fg-muted">{ready.works}</p>}
+        </div>
         {asks && run?.at === 'running' ? (
           <div role="alert" className="flex flex-wrap items-center justify-end gap-2">
             <span className="min-w-0 flex-1 text-fg">{READY.stillRuns(name)}</span>
@@ -240,14 +265,18 @@ function Steps({ steps, grouped, row }: { steps: readonly ReadyStep[]; grouped: 
   );
 }
 
-function Row({ step, next, machine, name, run, may, checking, connecting, begin, stop }: {
-  step: ReadyStep; next: boolean; machine: MachineRef; name: string; run: SetupRun | undefined; may: boolean; checking: boolean; connecting: boolean; begin(): void; stop(): void;
+/** The row a line is about, whatever is said of it by now. */
+const STEP_OF = { 'install-claude': 'claude', 'sign-in-claude': 'sign-in', 'install-sminos': 'sessions', 'start-sminos': 'sessions' } as Readonly<Record<Press, ReadyStep['id']>>;
+
+function Row({ step, next, machine, name, run, may, elsewhere, checking, connecting, begin, stop }: {
+  step: ReadyStep; next: boolean; machine: MachineRef; name: string; run: SetupRun | undefined; may: boolean; elsewhere: boolean; checking: boolean; connecting: boolean; begin(): void; stop(): void;
 }) {
   const { press } = step;
-  const mine = run !== undefined && run.press === press?.name;
+  const mine = run !== undefined && STEP_OF[run.press] === step.id;
   const words =
-    connecting ? READY.connecting
+    connecting && run?.at !== 'running' ? READY.connecting
     : !mine ? (step.state === 'unknown' && checking ? READY.checking : step.words)
+    : run.closing === 'refused' ? READY.notEnded(name)
     : run.at === 'starting' ? READY.opening
     : run.at === 'running' ? READY.running(name)
     : run.at === 'ended' ? (checking ? READY.checking : READY.ended(run.press))
@@ -263,11 +292,11 @@ function Row({ step, next, machine, name, run, may, checking, connecting, begin,
           <p className="m-0 text-ui text-fg">{step.title}</p>
           <p role={mine ? 'status' : undefined} className="m-0 text-fg-muted">{words}</p>
         </div>
-        {mine && run.at === 'ended' && !checking && press !== null ? (
+        {mine && run.at === 'ended' && !checking && press !== null && run.closing === null ? (
           <button type="button" className={SECONDARY} onClick={begin}>{READY.tryAgain}</button>
         ) : mine ? (
-          <button type="button" className={SECONDARY} onClick={stop}>{busy ? READY.stop : READY.close}</button>
-        ) : press !== null && !connecting && (may || step.state === 'later') ? (
+          <button type="button" className={SECONDARY} disabled={run.closing === 'going'} onClick={stop}>{busy ? READY.stop : READY.close}</button>
+        ) : press !== null && !connecting && !elsewhere && (may || step.state === 'later') ? (
           <button type="button" data-ready-next={next && step.state === 'do' ? '' : undefined} className={SECONDARY} disabled={step.state === 'later' || busy} onClick={begin}>{press.label}</button>
         ) : null}
       </div>

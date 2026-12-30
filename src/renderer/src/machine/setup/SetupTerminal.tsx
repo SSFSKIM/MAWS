@@ -4,6 +4,7 @@ import { useStore } from 'zustand';
 import type { MachineRef } from '@shared/machine/ref';
 import { useTerminals } from '../../stores/terminals';
 import { terminals } from '../../terminal/registry';
+import { KeysAway } from '../../tools/terminal/KeysAway';
 import { TEXT_ACTION } from '../../settings-tab/parts';
 import { READY } from './copy';
 import { useSetupRuns } from './run';
@@ -13,6 +14,7 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
   const id = run?.terminal;
   const info = useTerminals((s) => (id === undefined ? undefined : s.terminals.find((terminal) => terminal.id === id)));
   const surface = useRef<HTMLDivElement>(null);
+  const [lift, setLift] = useState(0);
   useEffect(() => {
     if (id === undefined) return;
     terminals.mount(id, surface.current!, { focus: true });
@@ -23,7 +25,8 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
   return (
     <div className="mt-2 flex flex-col gap-1.5" data-setup-terminal={run.at}>
       <div className={`relative h-44 overflow-hidden rounded-sm border border-border bg-[var(--term-bg)] ${never ? 'hidden' : ''}`}>
-        <div ref={surface} className="absolute inset-0 isolate overflow-hidden p-1.5" />
+        <div ref={surface} style={lift > 0 ? { transform: `translateY(-${lift}px)` } : undefined} className="absolute inset-0 isolate overflow-hidden p-1.5" />
+        {info?.status === 'running' && (info.keysAway !== null || info.inputRefusal !== null) && <KeysAway info={info} name={name} lift={setLift} see={false} />}
       </div>
       {never && (
         <p role="alert" className="m-0 text-warning">

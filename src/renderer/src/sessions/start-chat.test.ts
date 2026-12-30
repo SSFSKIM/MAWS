@@ -29,7 +29,7 @@ import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
 import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
-import { connectStarts, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
+import { connectStarts, modeOfStart, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
 const CHAT = addressOf(OTHER_MACHINE, 'app-9' as AppSessionId);
@@ -153,6 +153,24 @@ describe('the press', () => {
     main.say(ceiling); // even that one is too loose there: said, and not asked for ever
     await pass();
     expect(startOf(TAB)).toMatchObject(ceiling);
+  });
+
+  it('goes no second time by itself once its press was cut off, and never in a looser mode than the chat is in by then', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    void press({ mode: 'auto', own: 'auto' });
+    await pass();
+    main.say({ cut: true });
+    main.say(ceiling);
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+    expect(fake.invoked('intent.startChat')).toHaveLength(1);
+    expect(modeOfStart(startOf(TAB)!.message)).toBe('auto');
+    void press({ mode: 'auto', own: 'auto', keep: async () => ({ ok: true }) });
+    await pass();
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, permissionMode: 'plan' }));
+    main.say(ceiling);
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('plan');
   });
 
   it('names the folder by its real path, whatever link it was chosen through', async () => {

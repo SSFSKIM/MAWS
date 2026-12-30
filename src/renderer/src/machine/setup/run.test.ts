@@ -9,14 +9,14 @@ import { FakeRenderer } from '../../terminal/renderer.fake';
 import { terminals } from '../../terminal/registry';
 import { fail, installFakeMain, ok } from '../../test-support/code';
 import { STUDIO } from '../../test-support/code-disk';
-import { beginRun, endRun, resumeRun, useSetupRuns } from './run';
+import { beginRun, closeSetup, endRun, openSetup, useSetupRuns } from './run';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
 
 const LINE = 'PATH="$HOME/.local/bin:$PATH" claude auth login';
 type Pty = { ptyId: string; label: string; chat: string; alive: boolean; process: string; idle: boolean };
-const there = { ptys: [] as Pty[], written: [] as string[], folder: 'open' as 'open' | 'refused', made: 0 };
+const there = { ptys: [] as Pty[], written: [] as string[], folder: 'open' as 'open' | 'refused', made: 0, keeps: false };
 let main: ReturnType<typeof installFakeMain> | undefined; // the first: the page's one registry listens to it from then on
 const whole = ({ ptyId, label, chat, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId: null, chat, pid: 1, cwd: '/home/j', alive, process, idle, shell: '/bin/bash', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
 function answer(name: string, input: Record<string, unknown>): unknown {
@@ -32,6 +32,7 @@ function answer(name: string, input: Record<string, unknown>): unknown {
     void [_process, _idle];
     return ok({ info: { ...info, appSessionId: chat }, checkpoint: null, replay: new TextEncoder().encode('$ '), replayFrom: 0, nextOffset: 2 });
   }
+  if (name === 'pty.kill' && there.keeps) return fail('not yours', 'internal', { refusal: 'grade' });
   if (name === 'pty.kill') for (const pty of there.ptys) if (pty.ptyId === input.ptyId) pty.alive = false;
   if (name === 'pty.write') there.written.push(String(input.data));
   if (name === 'pty.hostState') return ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 });
@@ -46,28 +47,37 @@ const prints = (text: string) => {
 const run = () => useSetupRuns.getState().runs.get(OTHER_MACHINE);
 const shown = () => terminals.mount(run()!.terminal, document.body.appendChild(document.createElement('div')));
 const past = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+/** The person at the keyboard. */
+const types = (text: string) => (terminals.get(run()!.terminal)!.renderer as FakeRenderer).type(text);
 const front = (idle: boolean, process = 'bash') => Object.assign(there.ptys.at(-1)!, { idle, process });
 
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   offset = 0;
-  Object.assign(there, { ptys: [], written: [], folder: 'open' });
+  Object.assign(there, { ptys: [], written: [], folder: 'open', keeps: false });
   const fake = installFakeMain((name, input, machine) => ((machine ?? TEST_MACHINE) === OTHER_MACHINE || name.startsWith('pty.') ? answer(name, input ?? {}) : fail(`${name} asked of this Mac`)) as never);
   main ??= fake;
   if (main !== fake) window.maws = main.bridge;
   useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY], state: 'up' } as never)]);
 });
 afterEach(async () => {
-  await endRun(OTHER_MACHINE);
+  there.keeps = false;
+  await openSetup(OTHER_MACHINE, vi.fn());
+  await closeSetup(OTHER_MACHINE);
   vi.useRealTimers();
   document.body.replaceChildren();
 });
 
-/** A terminal whose shell has come to its prompt, with the line typed. */
-async function typed(ended = vi.fn()) {
-  await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE, ended);
+async function begun(ended = vi.fn()) {
+  void openSetup(OTHER_MACHINE, ended);
+  await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE);
   shown();
+  return ended;
+}
+/** A terminal whose shell has come to its prompt, with the line typed. */
+async function typed() {
+  const ended = await begun();
   await past(10);
   prints('j@mini:~$ ');
   await past(1_000);
@@ -76,8 +86,7 @@ async function typed(ended = vi.fn()) {
 
 describe('the line', () => {
   it('is typed once the shell stands at its prompt, whole, and is never sent', async () => {
-    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE, vi.fn());
-    shown();
+    await begun();
     await past(500);
     expect(there.written, 'nothing before the prompt').toEqual([]);
     prints('j@mini:~$ ');
@@ -90,8 +99,7 @@ describe('the line', () => {
   });
 
   it('waits for what the shell runs as it starts', async () => {
-    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE, vi.fn());
-    shown();
+    await begun();
     await past(10);
     front(false, 'nvm');
     prints('loading…');
@@ -104,8 +112,7 @@ describe('the line', () => {
   });
 
   it('is left to the person where no prompt comes', async () => {
-    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE, vi.fn());
-    shown();
+    await begun();
     await past(10);
     front(false, 'vim');
     prints('~');
@@ -113,14 +120,29 @@ describe('the line', () => {
     expect(there.written).toEqual([]);
     expect(run()!.at).toBe('untyped');
   });
+
+  it('is left to them too where they type first, were it while its shell is asked what runs', async () => {
+    await begun();
+    await past(10);
+    prints('$ ');
+    await past(100);
+    types('l');
+    await past(5_000);
+    expect(there.written).toEqual(['l']);
+    expect(run()!.at).toBe('untyped');
+  });
 });
 
 describe('what was sent', () => {
   it('is followed to its end, and told once', async () => {
     const ended = await typed();
-    prints(LINE); // the echo of what was typed is no line sent
+    prints(`${LINE}\r\n> `); // the echo of what was typed is no line sent, however the shell draws it
+    types('\x1b[200~more\rlines\x1b[201~'); // nor is a paste it only shows
     await past(5_000);
     expect(run()!.at).toBe('typed');
+    types('\r');
+    await past(1);
+    expect(run()!.at, 'their Return is').toBe('running');
     front(false, 'claude');
     prints('\r\nOpening browser to sign in…\r\n');
     await past(5_000);
@@ -137,10 +159,13 @@ describe('what was sent', () => {
 
   it('is noticed where it ends at once, and where it says nothing at its end', async () => {
     const ended = await typed();
+    types('\r');
+    await past(1_500);
+    expect(ended, 'the machine has said nothing to it yet').not.toHaveBeenCalled();
     prints('\r\nj@mini:~$ '); // over before anyone looked
     await past(1_000);
     expect(ended).toHaveBeenCalledTimes(1);
-    front(false, 'sleep');
+    front(false, 'sleep'); // begun by a key of the shell's own
     prints('sleep 9\r\n');
     await past(1_000);
     expect(run()!.at).toBe('running');
@@ -160,7 +185,7 @@ describe('an app started again', () => {
     localStorage.setItem('maws.machine-setup.word', 'setup-of-this-profile');
     const [runs, idles] = [left('sign-in-claude', false), left('install-sminos', true)];
     const ended = vi.fn();
-    await resumeRun(OTHER_MACHINE, { 'sign-in-claude': LINE }, ended);
+    await openSetup(OTHER_MACHINE, ended);
     await past(500);
     expect(run()).toMatchObject({ press: 'sign-in-claude', at: 'running' });
     expect([runs.alive, idles.alive]).toEqual([true, false]);
@@ -172,15 +197,79 @@ describe('an app started again', () => {
 
   it('asks nothing of a machine it never opened one on', async () => {
     const before = main!.calls.length;
-    await resumeRun(OTHER_MACHINE, { 'sign-in-claude': LINE }, vi.fn());
+    await openSetup(OTHER_MACHINE, vi.fn());
     expect(main!.calls.slice(before)).toEqual([]);
   });
 });
 
-it('ends with its terminal, whatever runs in it', async () => {
-  await typed();
-  front(false, 'claude');
-  await endRun(OTHER_MACHINE);
-  expect(there.ptys.at(-1)!.alive).toBe(false);
-  expect(run()).toBeUndefined();
+describe('its end', () => {
+  it('takes with it whatever runs there', async () => {
+    await typed();
+    front(false, 'claude');
+    await endRun(OTHER_MACHINE);
+    expect(there.ptys.at(-1)!.alive).toBe(false);
+    expect(run()).toBeUndefined();
+  });
+
+  it('refused, leaves the terminal in sight, and puts none in its place', async () => {
+    await typed();
+    there.keeps = true;
+    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE);
+    expect(run()).toMatchObject({ at: 'typed', closing: 'refused' });
+    expect(there.ptys).toHaveLength(1);
+    there.keeps = false;
+    await endRun(OTHER_MACHINE);
+    expect(run()).toBeUndefined();
+  });
+
+  it('calls off what hasn’t begun, and two presses at once leave one terminal', async () => {
+    void openSetup(OTHER_MACHINE, vi.fn());
+    void beginRun(OTHER_MACHINE, 'install-claude', 'a');
+    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE);
+    expect(run()!.press).toBe('sign-in-claude');
+    void beginRun(OTHER_MACHINE, 'install-claude', 'a');
+    await closeSetup(OTHER_MACHINE);
+    expect(run()).toBeUndefined();
+    expect(terminals.list()).toEqual([]);
+  });
+
+  it('is not what putting the sheet away means for what runs', async () => {
+    await typed();
+    types('\r');
+    await past(1);
+    await closeSetup(OTHER_MACHINE, { keep: true });
+    expect(run()!.at).toBe('running');
+    await openSetup(OTHER_MACHINE, vi.fn());
+    expect(run()!.at).toBe('running');
+  });
+});
+
+it('is one window’s at a time: another neither types there nor ends what this one typed', async () => {
+  const held = new Set<string>();
+  const locks = {
+    async request(name: string, _options: object, act: (lock: object | null) => unknown) {
+      if (held.has(name)) return void (await act(null));
+      held.add(name);
+      await act({});
+      held.delete(name);
+    },
+  };
+  Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+  const [mine] = [`maws.machine-setup ${OTHER_MACHINE}`];
+  try {
+    localStorage.setItem('maws.machine-setup.word', 'setup-of-this-profile');
+    there.ptys.push({ ptyId: 'theirs', label: 'sign-in-claude', chat: 'setup-of-this-profile', alive: true, process: 'bash', idle: true });
+    held.add(mine);
+    await openSetup(OTHER_MACHINE, vi.fn());
+    await beginRun(OTHER_MACHINE, 'sign-in-claude', LINE);
+    expect(useSetupRuns.getState().elsewhere.has(OTHER_MACHINE)).toBe(true);
+    expect([run(), there.ptys[0]!.alive, there.ptys.length]).toEqual([undefined, true, 1]);
+    held.delete(mine); // the other window is done
+    await openSetup(OTHER_MACHINE, vi.fn());
+    expect([useSetupRuns.getState().elsewhere.size, held.has(mine), there.ptys[0]!.alive]).toEqual([0, true, false]);
+    await closeSetup(OTHER_MACHINE);
+    expect(held.has(mine)).toBe(false);
+  } finally {
+    delete (navigator as { locks?: unknown }).locks;
+  }
 });

@@ -73,7 +73,7 @@ import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
 import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
-import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
 import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
 import { holdsWords, startOf, useChatStart } from '../stores/starts';
@@ -451,6 +451,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // ⇧Tab in the editor cycles the permission mode (C5's composer-scoped `composer.cycleMode`); UX wave U6b-5a: and the
   // change is said in the live region (`useModeAnnouncement`)
   const mode = bindings.mode;
+  const modeNow = useRef('default');
+  useLayoutEffect(() => void (modeNow.current = mode.value ?? 'default'));
   const announcement = useModeAnnouncement(mode);
   useKeyChord('composer.cycleMode', announcement.cycle, { within: boxRef });
 
@@ -461,8 +463,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // UX wave U4a: `when` is ⌘Enter's keep-for-after, which a message to a started session carries (an unstarted one, `!`
   // and `#` do as Enter does)
-  // RW11 H2: the person's press where another machine starts no chat in the mode they picked
-  const stricter = () => void setup?.patch({ permissionMode: 'default' }).then((result) => result.ok && handle.current?.submit());
+  // RW11 H2: the person's press where another machine starts no chat in the mode they picked; as it is, where they have
+  // picked a stricter one since
+  const stricter = (refused: string) => {
+    const to = stricterMode(refused, modeNow.current);
+    if (to === null) handle.current?.submit();
+    else void setup?.patch({ permissionMode: to }).then((result) => result.ok && handle.current?.submit());
+  };
   const onSubmit = async (s: Serialized, when?: 'after'): Promise<Submitted> => {
     const retry = () => handle.current?.submit(when);
     if (setup) {
@@ -533,7 +540,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             // P5 O7 M9: the machine refused an untrusted checkout: its trust card, then this Send again, which reads the
             // tab's target as the card left it (the accepted trust)
             warn(spawned.words, () => openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: retry } }), undefined, SPAWN_WORDS.reviewTrust);
-          } else if (spawned.ceiling !== undefined) warn(spawned.words, stricter, undefined, SPAWN_WORDS.stricter);
+          } else if (spawned.ceiling !== undefined) {
+            const { ceiling } = spawned;
+            const to = stricterMode(ceiling, modeNow.current);
+            warn(spawned.words, () => stricter(ceiling), undefined, to === null ? 'Retry' : SPAWN_WORDS.startIn(to));
+          }
           else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
@@ -726,7 +737,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {spawning}
         </p>
       )}
-      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} stricter={stricter} /> : <UnsentLine appSessionId={appSessionId} />}
+      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} mode={bindings.mode.value ?? 'default'} stricter={stricter} /> : <UnsentLine appSessionId={appSessionId} />}
       {/* board 525: why the member's words don't go to another member's session, and whom to ask */}
       {readerClosed !== null && (
         <p role="status" aria-label="Your access" className="m-0 text-ui-sm text-fg-muted">

@@ -115,7 +115,7 @@ export const SPAWN_WORDS = {
   cancelled: 'Not started: the confirmation was cancelled',
   grade: (machine: string) => `You can’t start sessions on ${machine}; ask its owner for the right to`,
   ceiling: (machine: string) => `${machine} doesn’t start sessions in this permission mode; choose a stricter mode`,
-  stricter: `Start in ${PERMISSION_MODE_LABELS.default}`,
+  startIn: (mode: StricterMode) => `Start in ${PERMISSION_MODE_LABELS[mode]}`,
   lowered: (machine: string) => `${machine} starts chats from this Mac in ${PERMISSION_MODE_LABELS.default}`,
   notOffered: (machine: string) => `${machine} doesn’t take new sessions from this Mac yet; update MAWS on ${machine}`,
   malformed: (machine: string) => `${machine} couldn’t read the request; update MAWS on ${machine}`,
@@ -171,6 +171,16 @@ export interface SpawnRequest {
  */
 export const lowers = (mode: string, own: string | undefined): boolean => mode === own && mode !== 'default' && mode !== 'plan';
 
+/** The machine's own order (src/endpoint/policy.ts). */
+const LOOSER = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
+const looseness = (mode: string): number => (LOOSER.includes(mode) ? LOOSER.indexOf(mode) : LOOSER.length);
+export type StricterMode = 'default' | 'plan';
+/** The mode to offer where a machine refused `refused` for its looseness and the chat is in `now`: null, where that is stricter already, or nothing is. */
+export const stricterMode = (refused: string, now: string): StricterMode | null =>
+  looseness(now) < looseness(refused) || refused === 'plan' ? null : refused === 'default' ? 'plan' : 'default';
+/** The mode of a start asked for again in `instead`: never a looser one than the chat is in by now. */
+export const lowered = (instead: 'default' | undefined, now: string): string => (instead === undefined || looseness(now) < looseness(instead) ? now : instead);
+
 const setSpawning = (tab: AppSessionId, words: string | null) =>
   useRemoteSpawn.setState((s) => {
     const spawning = new Map(s.spawning);
@@ -184,17 +194,18 @@ const setSpawning = (tab: AppSessionId, words: string | null) =>
 // person checks the machine first, and only a deliberate Send starts again)
 // `startNew`: the person may choose to start a new session anew (an unknown asked again, still unknown)
 // `trust` (P5 O7 M9): the machine refused an untrusted checkout, and its trust card is offered (RemoteSetupSheet.tsx)
-export type SpawnOutcome = { started: true; note?: string } | { started: false; words: string; again: 'check' | 'retry' | null; startNew?: true; trust?: true; ceiling?: string /* the mode it was refused for */ };
+export type SpawnOutcome = { started: true; note?: string } | { started: false; words: string; again: 'check' | 'retry' | null; startNew?: true; trust?: true; ceiling?: string /* the mode it was refused for */; checked?: true /* it was a check on an earlier start */ };
 
 /** Starts the session on the target's machine and moves the tab there. */
 export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge = ipc): Promise<SpawnOutcome> {
   const outcome = await spawnOnce(request, client);
-  if (outcome.started || outcome.ceiling === undefined || !lowers(outcome.ceiling, request.own)) return outcome;
+  // one that checked on an earlier start tells of that one: its refusal is the person's to answer
+  if (outcome.started || outcome.ceiling === undefined || outcome.checked === true || !lowers(outcome.ceiling, request.own)) return outcome;
   const again = await spawnOnce({ ...request, fresh: false }, client, 'default'); // refused, so nothing was started
   return again.started ? { started: true, note: again.note ?? SPAWN_WORDS.lowered(request.target.name) } : again;
 }
 
-async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: string): Promise<SpawnOutcome> {
+async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: 'default'): Promise<SpawnOutcome> {
   const { from, target, s, doc } = request;
   // board ticket 854: the request's intent and mode were drawn before the press; the spawn waits for the tab's intent
   // writes made before it and reads the intent they left (the mode the request names stands for an intent that chose
@@ -202,7 +213,7 @@ async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: st
   if (writingIntent(from)) await intentWritesSettled(from);
   const settled = useSetup.getState().intents.get(from);
   const intent = settled ?? request.intent;
-  const mode = instead ?? settled?.permissionMode ?? request.mode;
+  const mode = lowered(instead, settled?.permissionMode ?? request.mode);
   const { checkout } = target;
   if (checkout === null) return { started: false, words: SPAWN_WORDS.noPlace(target.name), again: null }; // 2026-11-06
   const home = checkout === HOME_CHECKOUT;
@@ -246,7 +257,7 @@ async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: st
     // still unknown, the person may choose to start a new session.
     if (unknown && wasUnknown) return { started: false, words: SPAWN_WORDS.stillUnknown(target.name), again: 'check', startNew: true };
     if (unknown) return { started: false, words: SPAWN_WORDS.unknown(target.name), again: 'check' };
-    if (!result.ok) return { started: false, words: spawnErrorWords(result.error, target.name, home), again: 'retry', ...((result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'ceiling' && { ceiling: input.permission_mode }) };
+    if (!result.ok) return { started: false, words: spawnErrorWords(result.error, target.name, home), again: 'retry', ...((result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'ceiling' && { ceiling: input.permission_mode, ...(again !== null && { checked: true as const }) }) };
     if (result.value.status === 'refused' && result.value.reason === 'untrusted') return { started: false, words: home ? SPAWN_WORDS.untrustedHome(target.name) : SPAWN_WORDS.untrusted(target.name), again: null, trust: true }; // P5 O7 M9
     if (result.value.status !== 'ok') return { started: false, words: refusedWords(result.value.reason, target.name, home), again: 'retry' };
     spawned = result.value.appSessionId;

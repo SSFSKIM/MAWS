@@ -60,7 +60,7 @@ const program = (path: string, text: string) => {
   chmodSync(path, 0o755);
 };
 
-interface Stage { scene: RemoteScene; page: Page; home: string; bin: string; again(): Promise<Page>; stop(): Promise<void> }
+interface Stage { scene: RemoteScene; page: Page; high(px: number): Promise<void>; home: string; bin: string; again(): Promise<Page>; stop(): Promise<void> }
 async function stage(direct: boolean): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-ready-')));
   const home = realpathSync(mkdtempSync('/tmp/mrh-'));
@@ -102,7 +102,7 @@ async function stage(direct: boolean): Promise<Stage> {
       await showView(a.page, 'Projects');
       return a.page;
     };
-    const s: Stage = { scene, page: await launch(), home, bin: join(home, '.local', 'bin', 'claude'), again: async () => (await a.cleanup(), (s.page = await launch())), stop };
+    const s: Stage = { scene, page: await launch(), home, bin: join(home, '.local', 'bin', 'claude'), high: (px) => a.app.evaluate(({ BrowserWindow }, px) => BrowserWindow.getAllWindows()[0]!.setContentSize(1200, px), px), again: async () => (await a.cleanup(), (s.page = await launch())), stop };
     undo.push(() => a.cleanup());
     return s;
   } catch (error) {
@@ -124,6 +124,12 @@ const seen = (page: Page): Promise<string> =>
 const shows = (page: Page, text: string | RegExp, timeout = 30_000) => {
   const poll = expect.poll(() => seen(page), { timeout });
   return typeof text === 'string' ? poll.toContain(text) : poll.toMatch(text);
+};
+/** The setup's own terminals that run on the machine, as it says, under the word they are held by. */
+const setups = async (page: Page, scene: RemoteScene): Promise<number> => {
+  const { ref } = scene.b;
+  const result = await page.evaluate((machine) => window.maws.invoke('pty.listBefore', { chat: localStorage.getItem('maws.machine-setup.word')! } as never, { machine } as never), ref);
+  return value<'pty.listBefore'>(result as never).ptys.filter((pty) => pty.alive).length;
 };
 const at = (page: Page, state: string, timeout = 30_000) => expect(terminal(page)).toHaveAttribute('data-setup-terminal', state, { timeout });
 const picture = async (page: Page, name: string) => {
@@ -156,6 +162,14 @@ for (const direct of [false, true]) {
         await expect(step(page, 'claude')).toContainText('Press Return in the terminal to run it.');
         await expect(step(page, 'sign-in').getByRole('button', { name: 'Sign in…' })).toBeDisabled();
         await picture(page, '1-install-typed');
+        expect(await setups(page, scene), 'one terminal there is the setup’s').toBe(1);
+        expect(await page.evaluate(async () => (await navigator.locks.query()).held?.filter(({ name }) => name?.startsWith('maws.machine-setup')).length), 'and this window has it alone').toBe(1);
+        await s.high(600); // the lowest a window goes
+        await expect(sheet(page).getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
+        await terminal(page).scrollIntoViewIfNeeded();
+        await picture(page, '1b-short-window');
+        await s.high(900);
+        await terminal(page).locator('textarea').focus();
       });
 
       await test.step('Return runs it, and the step is done when it has ended', async () => {
@@ -181,7 +195,7 @@ for (const direct of [false, true]) {
         await picture(page, '4-sign-in');
         await page.keyboard.type('not-a-code');
         await page.keyboard.press('Enter');
-        await shows(page, /[Ii]nvalid code/);
+        await shows(page, /[Ii]nvalid code|doesn't look like the full code/);
       });
 
       await test.step('a cut link leaves it there', async () => {
@@ -259,8 +273,7 @@ for (const direct of [false, true]) {
         figure(`from its page to the first answer, the steps of this test between included: ${Date.now() - began} ms`);
         await picture(page, '10-first-chat');
       });
-      const left = (await scene.b.request<{ ptys: { alive: boolean }[] }>('pty.list').catch(() => ({ ptys: [] }))).ptys.filter((pty) => pty.alive);
-      expect(left, 'no terminal of the setup is left there').toEqual([]);
+      expect(await setups(page, scene), 'no terminal of the setup is left there').toBe(0);
     } catch (error) {
       console.log(`[machine-ready] ${String(error)}\nthe sheet: ${await soon(sheet(page).innerText({ timeout: 2_000 }))}\nits terminal: ${await soon(seen(page))}\nits page: ${await soon(shown(page).innerText({ timeout: 2_000 }))}\n${await soon(entry(page, scene).then((e) => JSON.stringify(e)))}`); // before the cleanup, which can take its time
       console.log(`[machine-ready] the tab: ${await soon(page.locator('[data-region="main"]').innerText({ timeout: 2_000 }))}`);

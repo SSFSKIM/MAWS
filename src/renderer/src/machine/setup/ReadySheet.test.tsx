@@ -12,12 +12,13 @@ import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
 import { useMachines } from '../../stores/machines';
 import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
+import { terminals } from '../../terminal/registry';
 import { installFakeMain, ok } from '../../test-support/code';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { PRESSES } from '../presses';
 import { READY } from './copy';
 import { ReadySheet, tryEvery } from './ReadySheet';
-import { endRun, useSetupRuns } from './run';
+import { closeSetup, openSetup, useSetupRuns } from './run';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
@@ -60,6 +61,11 @@ const answer = (name: string, input: Record<string, unknown>) => {
   if (name === 'pty.hostState') return ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 });
   return ok();
 };
+/** The person's Return in the terminal. */
+const enter = async () => {
+  act(() => (terminals.get(useSetupRuns.getState().runs.get(OTHER_MACHINE)!.terminal)!.renderer as FakeRenderer).type('\r'));
+  await past(1);
+};
 const checks = () => main!.callsOf('machines.check').length;
 const past = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 let before = 0;
@@ -78,7 +84,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
-  await endRun(OTHER_MACHINE);
+  await openSetup(OTHER_MACHINE, vi.fn());
+  await closeSetup(OTHER_MACHINE);
   vi.useRealTimers();
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set(), left: new Map() });
 });
@@ -180,6 +187,7 @@ describe('what is missing on it', () => {
     await past(50);
     prints('$ ');
     await past(1_000);
+    await enter();
     prints('\r\n$ ');
     await past(1_000);
     expect(row('sign-in').getByRole('status').textContent).toBe('It ended without a sign-in.');
@@ -190,6 +198,7 @@ describe('what is missing on it', () => {
     expect(row('sign-in').getByText(READY.opening)).toBeTruthy();
     prints('$ ');
     await past(1_000);
+    await enter();
     prints('\r\n$ ');
     await past(1_000);
     expect(document.querySelector('[data-setup-terminal="ended"]')).not.toBeNull();
@@ -229,6 +238,50 @@ it('keeps what runs there in sight while the link to it is cut, and says that it
   roster(mini(BARE));
   expect(row('claude').getByText(READY.running('mini-linux'))).toBeTruthy();
   pty.idle = true;
+});
+
+it('shows what runs there, and stops it, also once no row asks for it', async () => {
+  roster(mini(BARE));
+  sheet();
+  await past(10);
+  fireEvent.click(row('claude').getByRole('button', { name: 'Install…' }));
+  await past(50);
+  prints('$ ');
+  await past(1_000);
+  pty.idle = false;
+  await enter();
+  prints('\r\n');
+  roster(mini());
+  expect(row('claude').getByText(READY.running('mini-linux')), 'its row has it while there is one').toBeTruthy();
+  roster(mini({}, { said: undefined, capabilities: PEERS.slice(1) }));
+  expect(row('claude').getByText(READY.title('install-claude'))).toBeTruthy();
+  fireEvent.click(row('claude').getByRole('button', { name: READY.stop }));
+  await past(10);
+  expect([document.querySelector('[data-setup-terminal]'), pty.alive]).toEqual([null, false]);
+});
+
+it('says in the terminal that its machine takes no keys now', async () => {
+  roster(mini(BARE));
+  sheet({ press: 'install-claude' });
+  await past(50);
+  prints('$ ');
+  await past(1_000);
+  act(() => main!.emit('pty.keys', { ptyId: pty.id, taken: false, letGo: true } as never, OTHER_MACHINE));
+  expect(document.querySelector('[data-setup-terminal] [data-keys-away]')!.textContent).toContain('Keys typed now aren’t sent. The last ones may not have arrived.');
+});
+
+it('leaves it to the window that has it', async () => {
+  Object.defineProperty(navigator, 'locks', { value: { request: async (_name: string, _how: object, take: (lock: null) => void) => take(null) }, configurable: true });
+  roster(mini(BARE));
+  sheet({ press: 'install-claude' });
+  await past(50);
+  expect(screen.getByText(READY.elsewhere('mini-linux'))).toBeTruthy();
+  expect([row('claude').queryByRole('button'), pty.alive]).toEqual([null, false]);
+  delete (navigator as { locks?: unknown }).locks; // it is done there
+  fireEvent.focus(window);
+  await past(10);
+  expect(screen.queryByText(READY.elsewhere('mini-linux'))).toBeNull();
+  expect(row('claude').getByRole('button', { name: 'Install…' })).toBeTruthy();
 });
 
 describe('its end', () => {

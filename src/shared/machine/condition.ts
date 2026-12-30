@@ -87,15 +87,18 @@ const LINES = {
   // the installer puts it in ~/.local/bin, which a Mac's shell hasn't on its PATH
   signIn: 'PATH="$HOME/.local/bin:$PATH" claude auth login',
   // each starts one that isn't loaded, and restarts one that runs without a connection. launchd waits a minute with one
-  // that is ended right after its start, so the Mac's does one or the other
+  // that is ended right after its start, so the Mac's does one or the other. One whose service was never made, or is broken,
+  // fails both, and sminos's own setup makes it
   sminos: {
     darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon',
     linux: 'systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service',
   },
 } as const;
+/** sminos's own setup, by where Claude Code keeps its plugins there. */
+const sminosSets = (settings: PartSays['settings']): string => `${settings === 'other' ? '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}' : '~/.claude'}/plugins/marketplaces/doperpowers/sminos/bin/sminos${settings === 'other' ? '"' : ''} setup`;
 // `add` leaves a marketplace that is there as it was, so it is updated: its `setup` does the rest (sminos/README.md, "Install")
-const sminosSetup = (home: string): string =>
-  `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${home}/plugins/marketplaces/doperpowers/sminos/bin/sminos setup`;
+const sminosSetup = (settings: PartSays['settings']): string =>
+  `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${sminosSets(settings)}`;
 
 const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'why' | 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
 
@@ -174,11 +177,11 @@ function claudeFault({ is, settings }: PartSays, machine: string, blocks: readon
 function sminosFault({ is, why }: PartSays, machine: string, blocks: readonly Activity[], platform: 'darwin' | 'linux' | undefined, settings: PartSays['settings']): Fault | null {
   if (is === 'missing') {
     return fault('sminos-missing', 'bridge', blocks, `sminos isn’t installed on ${machine}`, 'no sminos', {
-      presses: ['install-sminos', 'check'], there: { words: `To install it, run this on ${machine}. It names what it changes and asks first:`, line: sminosSetup(settings === 'other' ? '${CLAUDE_CONFIG_DIR:-$HOME/.claude}' : '~/.claude') },
+      presses: ['install-sminos', 'check'], there: { words: `To install it, run this on ${machine}. It names what it changes and asks first:`, line: sminosSetup(settings) },
     });
   }
   if (is !== 'down') return null;
-  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: LINES.sminos[platform] };
+  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: `${LINES.sminos[platform]} || ${sminosSets(settings)}` };
   if (why === 'not-running') return fault('sminos-stopped', 'bridge', blocks, `sminos isn’t running on ${machine}`, 'sminos isn’t running', { presses: ['start-sminos', 'check'], there });
   return fault('sminos-apart', 'bridge', blocks, `sminos on ${machine} isn’t connected to MAWS there`, 'sminos isn’t connected', { presses: ['start-sminos', 'check'], there });
 }
