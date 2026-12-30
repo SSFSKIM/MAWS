@@ -77,7 +77,8 @@ What stays and what goes, here and there:
 
 | | Re-enrolled (same ref, new key) | Removed |
 |---|---|---|
-| Kept conversations, waiting words, unsaved edits | go, with a word where words of the person's go | go |
+| Kept conversations, waiting messages | go, with a word where a message of the person's goes | go, likewise |
+| Unsaved edits and drafts | stay as text, never saved or sent by themselves; a save is checked as after any reopening | stay as text until the person discards them, or as they end today |
 | X12's last answer, remembered questions | go | go |
 | Tabs, the folder's row | stay as places; a folder must be opened again (X7) | go |
 | A page's storage | goes (F5) | goes |
