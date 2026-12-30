@@ -464,7 +464,8 @@ describe('every record a member is sent carries their own reading', () => {
   // whose schema newly carries reader fields (`unread`, `lastSeen`) must be cut to its caller's reading, as these are,
   // before it is added here. `ownerChannel.changed` is the owner channel's own, which no feed carries.
   it('the schemas: only the record’s answers and `session.changed` carry reader fields', () => {
-    const reading = (schema: z.ZodType) => /"(unread|lastSeen)"/.test(JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' })));
+    // Property names, not literal values: history.window's { is: 'unread' } is not a reader field.
+    const reading = (schema: z.ZodType) => /"(unread|lastSeen)":/.test(JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' })));
     const offered = (Object.keys(REGISTRY.commands) as Array<keyof typeof REGISTRY.commands>).filter((name) => Object.hasOwn(OFFERS.commands, name));
     expect(offered.filter((name) => reading(REGISTRY.commands[name].output)).sort()).toEqual(['session.get', 'session.list', 'session.reader.update', 'session.rename', 'session.terminalRecord', 'session.update']);
     const events = Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>;
