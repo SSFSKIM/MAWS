@@ -135,6 +135,26 @@ describe('the press', () => {
     expect(fake.invoked('folder.open')).toEqual([]);
   });
 
+  it('in a mode nobody picked, refused by the machine’s own, goes once more in the stricter one; a picked one stays refused', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, permissionMode: 'auto' }));
+    void press({ mode: 'auto', own: 'default' });
+    await pass();
+    main.say(ceiling);
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+    void press({ mode: 'auto', own: 'auto' });
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('auto');
+    main.say(ceiling);
+    expect(startOf(TAB), 'the box never opens between the two').toMatchObject({ stands: 'going' });
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('default');
+    main.say(ceiling); // even that one is too loose there: said, and not asked for ever
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+  });
+
   it('names the folder by its real path, whatever link it was chosen through', async () => {
     void press({ target: { ...target, checkout: '/srv/link', folder: { ...target.folder!, path: '/srv/site' } } });
     await pass();

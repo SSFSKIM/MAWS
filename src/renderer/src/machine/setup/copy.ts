@@ -1,3 +1,5 @@
+import type { Press } from '@shared/machine/condition';
+
 // The words of the last step of adding a machine, and of the terminal its setup is done in. What is there and what is
 // missing is @shared/machine/ready's to say, in @shared/machine/condition's words.
 export const READY = {
@@ -7,6 +9,8 @@ export const READY = {
   waiting: (machine: string) => `Waiting for ${machine} to answer…`,
   // said once the wait has lasted: nothing of it is lost by closing
   goesOn: (machine: string) => `It goes on by itself, also with this closed: ${machine} is in the sidebar, and can be chosen for a chat once it answers.`,
+  // the link was cut while something they started there runs
+  runsOn: 'What you started there goes on meanwhile.',
   before: 'Before you can chat there',
   sessions: 'If you start sessions in a terminal there',
   howItWent: 'How it went',
@@ -25,7 +29,11 @@ export const READY = {
   pressReturn: 'Press Return in the terminal to run it.',
   running: (machine: string) => `Running on ${machine}`,
   paste: 'The terminal wasn’t ready for the line, so it wasn’t typed. Paste it yourself:',
-  ended: (fault: string) => `That ended. ${fault}.`,
+  ended: (press: Press): string =>
+    press === 'install-claude' ? 'It ended without Claude Code.'
+    : press === 'sign-in-claude' ? 'It ended without a sign-in.'
+    : press === 'install-sminos' ? 'It ended without sminos.'
+    : 'It ended, and sminos isn’t connected yet.',
   // under it
   terminal: (machine: string) => `A terminal on ${machine}. MAWS looks again when the command ends.`,
   signIn: (machine: string) => `A terminal on ${machine}. ⌘-click the link it gives, sign in, and paste the code back here.`,

@@ -18,6 +18,8 @@ import { showView, sidebarOf } from './support/sidebar';
 
 test.skip(process.env.MAWS_MACHINE_READY_E2E !== '1', 'runs under pnpm e2e:machine-ready (MAWS_MACHINE_READY_E2E=1)');
 
+test.use({ actionTimeout: 30_000 });
+
 const LIVE = process.env.MAWS_MACHINE_READY_LIVE === '1';
 const NAME = 'studio';
 const ENGINE = 'b0c0d0e0-0000-4000-8000-0000000007a1';
@@ -84,10 +86,10 @@ async function stage(direct: boolean): Promise<Stage> {
       scratch: join(root, 'scene'), aUserData, directPipe: true,
       b: {
         root: '/tmp', name: NAME,
-        env: { HOME: home, ZDOTDIR: home, DISABLE_AUTOUPDATER: '1', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(root, 'first-chat') },
+        // the engine a test's machine runs is named, not found: here where an installer puts it
+        env: { HOME: home, ZDOTDIR: home, MAWS_E2E_ENGINE_BIN: join(home, '.local', 'bin', 'claude'), DISABLE_AUTOUPDATER: '1', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(root, 'first-chat') },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [folder]: { hasTrustDialogAccepted: true } } }));
-          writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
         },
       },
     });
@@ -128,9 +130,11 @@ const picture = async (page: Page, name: string) => {
   for (const theme of ['light', 'dark'] as const) {
     value(await invoke(page, 'settings.set', { theme }));
     await page.waitForTimeout(250);
-    await test.info().attach(`${name}-${theme}`, { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`${name}-${theme}.png`) });
   }
 };
+/** For a failure to quote: a page that answers nothing holds up no report. */
+const soon = (text: Promise<string>): Promise<string> => Promise.race([text, new Promise<string>((done) => setTimeout(done, 5_000, 'no answer from the page'))]).catch((error: unknown) => String(error));
 const figure = (description: string) => test.info().annotations.push({ type: 'figure', description });
 
 for (const direct of [false, true]) {
@@ -139,7 +143,7 @@ for (const direct of [false, true]) {
     const s = await stage(direct);
     const { scene } = s;
     let page = s.page;
-    const way = direct ? scene.aDirect! : scene.aHub;
+    const ways = direct ? [scene.aDirect!, scene.aHub] : [scene.aHub];
     try {
       const began = Date.now();
       await test.step('its page’s press opens the sheet with the line typed, and nothing has run', async () => {
@@ -162,6 +166,7 @@ for (const direct of [false, true]) {
         await expect(step(page, 'claude')).toHaveAttribute('data-state', 'done', { timeout: 240_000 });
         figure(`install, from Return to its step done: ${Date.now() - from} ms`);
         await expect(terminal(page), 'its terminal has gone').toHaveCount(0);
+        await expect(step(page, 'sign-in').getByRole('button', { name: 'Sign in…' }), 'the keyboard is at the next step').toBeFocused();
         await expect(step(page, 'claude')).toContainText(/\d+\.\d+\.\d+/);
         await picture(page, '3-installed');
       });
@@ -180,11 +185,13 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a cut link leaves it there', async () => {
-        way.cut();
-        await expect(terminal(page).getByRole('status')).toBeVisible({ timeout: 90_000 });
+        for (const way of ways) way.cut();
+        await expect(sheet(page)).toHaveAttribute('data-machine-ready', 'waiting', { timeout: 90_000 });
+        await expect(sheet(page)).toContainText('What you started there goes on meanwhile.');
+        await shows(page, code);
         await picture(page, '5-link-cut');
-        way.restore();
-        await expect(terminal(page).getByRole('status')).toHaveCount(0, { timeout: 90_000 });
+        for (const way of ways) way.restore();
+        await expect(step(page, 'sign-in')).toBeVisible({ timeout: 90_000 });
         await shows(page, code);
         await at(page, 'running');
       });
@@ -206,15 +213,14 @@ for (const direct of [false, true]) {
         await terminal(page).locator('textarea').focus();
         await page.keyboard.press('Control+c');
         await at(page, 'ended');
-        await expect(step(page, 'sign-in')).toContainText('That ended.');
+        await expect(step(page, 'sign-in')).toContainText('It ended without a sign-in.');
         await expect(step(page, 'sign-in')).toHaveAttribute('data-state', 'do');
         await picture(page, '7-broken-off');
       });
 
       await test.step('signed in, a chat works there', async () => {
         if (LIVE) program(s.bin, CLAUDE); // past here a real account would be needed
-        await step(page, 'sign-in').getByRole('button', { name: 'Close' }).click();
-        await step(page, 'sign-in').getByRole('button', { name: 'Sign in…' }).click();
+        await step(page, 'sign-in').getByRole('button', { name: 'Try again' }).click();
         await at(page, 'typed');
         await page.keyboard.press('Enter');
         await shows(page, code);
@@ -249,13 +255,16 @@ for (const direct of [false, true]) {
         await page.keyboard.press('Enter');
         await expect.poll(async () => (await scene.b.request<{ engineSessionId: string | null }[]>('engine.sessions')).some((each) => each.engineSessionId === ENGINE), { timeout: 120_000, message: `${NAME} runs the chat\n${scene.b.log().slice(-3000)}` }).toBe(true);
         await expect(main.locator('[data-transcript-scroller]').getByText(REPLY).first()).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByText(`${NAME} starts chats from this Mac in Manual`), 'its own mode is stricter than a New chat’s').toBeVisible();
         figure(`from its page to the first answer, the steps of this test between included: ${Date.now() - began} ms`);
         await picture(page, '10-first-chat');
       });
       const left = (await scene.b.request<{ ptys: { alive: boolean }[] }>('pty.list').catch(() => ({ ptys: [] }))).ptys.filter((pty) => pty.alive);
       expect(left, 'no terminal of the setup is left there').toEqual([]);
     } catch (error) {
-      await test.info().attach('failed-terminal.txt', { body: await seen(page).catch(() => ''), contentType: 'text/plain' });
+      console.log(`[machine-ready] ${String(error)}\nthe sheet: ${await soon(sheet(page).innerText({ timeout: 2_000 }))}\nits terminal: ${await soon(seen(page))}\nits page: ${await soon(shown(page).innerText({ timeout: 2_000 }))}\n${await soon(entry(page, scene).then((e) => JSON.stringify(e)))}`); // before the cleanup, which can take its time
+      console.log(`[machine-ready] the tab: ${await soon(page.locator('[data-region="main"]').innerText({ timeout: 2_000 }))}`);
+      await soon(page.screenshot({ path: test.info().outputPath('failed.png') }).then(() => ''));
       throw error;
     } finally {
       for (const { description } of test.info().annotations) console.log(`[machine-ready] ${direct ? 'direct' : 'relay'}: ${description}`);

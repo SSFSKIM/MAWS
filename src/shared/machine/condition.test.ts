@@ -216,10 +216,10 @@ describe('the line that mends a part there', () => {
   it('sets up sminos: the marketplace as it is now, the plugin, and its own setup, in the settings folder a session there uses', () => {
     const of = (home: string) => `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${home}/plugins/marketplaces/doperpowers/sminos/bin/sminos setup`;
     expect(line({ sminos: { is: 'missing', looked } })).toBe(of('~/.claude'));
-    expect(line({ claude: { is: 'ok', looked, settings: 'other' }, sminos: { is: 'missing', looked } })).toBe(of('$CLAUDE_CONFIG_DIR'));
+    expect(line({ claude: { is: 'ok', looked, settings: 'other' }, sminos: { is: 'missing', looked } })).toBe(of('${CLAUDE_CONFIG_DIR:-$HOME/.claude}'));
   });
   it('starts sminos whether its service is loaded or not', () => {
-    expect(line({ sminos: { is: 'down', why: 'not-running', looked } }, 'darwin')).toBe('launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null; launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon');
+    expect(line({ sminos: { is: 'down', why: 'not-running', looked } }, 'darwin')).toBe('launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon');
     expect(line({ sminos: { is: 'down', why: 'not-connected', looked } })).toBe('systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service');
   });
   it('holds no line break: nothing typed runs by itself', () => {

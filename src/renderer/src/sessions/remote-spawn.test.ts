@@ -98,6 +98,23 @@ describe('a spawn on another machine', () => {
     expect(none.fake.invoked('session.spawn')).toEqual([]);
   });
 
+  it('a mode nobody picked, refused by the machine’s own, is asked once more in the stricter one, and that is said; a picked one is refused', async () => {
+    const start = async (own: string) => {
+      const fake = fakeClient({ 'session.intent.discard': { leftover: null } });
+      const doc = docOf([paragraph(textNode('fix the build'))]);
+      const run = spawnOnMachine({ from: LOCAL_TAB, target, s: serializeDraft(doc, { sessionId: null, cwd: '' }), doc, intent: { model: null, effort: null, location: null }, mode: 'auto', own }, fake.client);
+      await fake.fail('session.spawn', 'refused', 'permission_denied', { refusal: 'ceiling' });
+      return { fake, run };
+    };
+    const picked = await start('default');
+    await expect(picked.run).resolves.toEqual({ started: false, words: SPAWN_WORDS.ceiling('mini'), again: 'retry', ceiling: 'auto' });
+    expect(picked.fake.invoked('session.spawn')).toHaveLength(1);
+    const mine = await start('auto');
+    await mine.fake.reply('session.spawn', ok);
+    await expect(mine.run).resolves.toEqual({ started: true, note: SPAWN_WORDS.lowered('mini') });
+    expect((mine.fake.invoked('session.spawn') as { permission_mode: string }[]).map((input) => input.permission_mode)).toEqual(['auto', 'default']);
+  });
+
   it('names the worktree a Worktree box asked for', async () => {
     const { fake, run } = spawnOf(undefined, { intent: { model: null, effort: null, location: { kind: 'newWorktree', repoRoot: '/work/app', name: 'app-1a2b', branch: { kind: 'new', name: 'worktree-app-1a2b', base: 'HEAD' } } } });
     await run;

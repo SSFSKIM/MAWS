@@ -456,6 +456,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // UX wave U4a: `when` is ⌘Enter's keep-for-after, which a message to a started session carries (an unstarted one, `!`
   // and `#` do as Enter does)
+  // RW11 H2: the person's press where another machine starts no chat in the mode they picked
+  const stricter = () => void setup?.patch({ permissionMode: 'default' }).then((result) => result.ok && handle.current?.submit());
   const onSubmit = async (s: Serialized, when?: 'after'): Promise<Submitted> => {
     const retry = () => handle.current?.submit(when);
     if (setup) {
@@ -484,7 +486,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
             const last = startOf(appSessionId)?.stands;
             if (last === 'going' || last === 'started' || (last === 'unknown' && !fresh)) return false;
-            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', keep: (draft) => setup.patch({ draft }) }, client);
+            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', keep: (draft) => setup.patch({ draft }) }, client);
             return false; // the words stay where they are until the chat has them
           }
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
@@ -507,7 +509,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               return false;
             }
           }
-          const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', fresh }, client);
+          const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', fresh }, client);
           if (spawned.started && spawned.note !== undefined) toast({ level: 'info', text: spawned.note, actions: [], dismissible: true });
           if (spawned.started) return true;
           // a start the machine took but hasn't confirmed: the try checks on it (the same op), it never starts another;
@@ -526,7 +528,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             // P5 O7 M9: the machine refused an untrusted checkout: its trust card, then this Send again, which reads the
             // tab's target as the card left it (the accepted trust)
             warn(spawned.words, () => openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: retry } }), undefined, SPAWN_WORDS.reviewTrust);
-          } else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
+          } else if (spawned.ceiling !== undefined) warn(spawned.words, stricter, undefined, SPAWN_WORDS.stricter);
+          else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
           setStarting(appSessionId, holdsWords(startOf(appSessionId)));
@@ -718,7 +721,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {spawning}
         </p>
       )}
-      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} /> : <UnsentLine appSessionId={appSessionId} />}
+      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} stricter={stricter} /> : <UnsentLine appSessionId={appSessionId} />}
       {/* board 525: why the member's words don't go to another member's session, and whom to ask */}
       {readerClosed !== null && (
         <p role="status" aria-label="Your access" className="m-0 text-ui-sm text-fg-muted">

@@ -23,7 +23,7 @@ export const START_WORDS = {
 
 interface Said { words: string; act?: { label: string; run(): void } }
 
-function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () => void): Said | null {
+function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () => void, stricter: () => void): Said | null {
   const { name, stands, why } = start;
   if (stands === 'going') return { words: start.cut ? START_WORDS.away(name) : start.asking ? SPAWN_WORDS.checking(name) : SPAWN_WORDS.starting(name) };
   if (stands === 'started') return { words: SPAWN_WORDS.starting(name) }; // its tab is about to be the chat's
@@ -45,15 +45,15 @@ function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () =
     from === 'machine' ? refusedWords(reason, name, home)
     : reason === 'offline' || reason === 'not-sent' ? START_WORDS.unreached(name)
     : spawnErrorWords({ code: 'internal', message: why.words ?? SPAWN_WORDS.refused(name, reason), issues: { refusal: reason } }, name, home);
-  return { words, act: { label: START_WORDS.again, run: retry } };
+  return { words, act: from === 'link' && reason === 'ceiling' ? { label: SPAWN_WORDS.stricter, run: stricter } : { label: START_WORDS.again, run: retry } };
 }
 
 const button = 'shrink-0 rounded-sm px-1 font-medium text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
-/** `retry`: the box's Send; `anew`: the same, though the last start's end isn't known. */
-export function StartLine({ appSessionId, retry, anew }: { appSessionId: AppSessionId; retry(): void; anew(): void }) {
+/** `retry`: the box's Send; `anew`: the same, though the last start's end isn't known; `stricter`: in the mode its machine takes. */
+export function StartLine({ appSessionId, retry, anew, stricter }: { appSessionId: AppSessionId; retry(): void; anew(): void; stricter(): void }) {
   const start = useChatStart(appSessionId);
-  const line = start === null ? null : said(appSessionId, start, retry, anew);
+  const line = start === null ? null : said(appSessionId, start, retry, anew, stricter);
   if (line === null) return null;
   return (
     <div role="status" aria-label="Starting" className="m-0 flex items-start gap-2 text-ui-sm text-fg-muted">

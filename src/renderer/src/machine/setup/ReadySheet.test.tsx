@@ -182,7 +182,16 @@ describe('what is missing on it', () => {
     await past(1_000);
     prints('\r\n$ ');
     await past(1_000);
-    expect(row('sign-in').getByRole('status').textContent).toMatch(/^That ended\. /);
+    expect(row('sign-in').getByRole('status').textContent).toBe('It ended without a sign-in.');
+    const first = pty.id;
+    fireEvent.click(row('sign-in').getByRole('button', { name: 'Try again' }));
+    await past(50);
+    expect(pty.id).not.toBe(first);
+    expect(row('sign-in').getByText(READY.opening)).toBeTruthy();
+    prints('$ ');
+    await past(1_000);
+    prints('\r\n$ ');
+    await past(1_000);
     expect(document.querySelector('[data-setup-terminal="ended"]')).not.toBeNull();
   });
 
@@ -201,6 +210,25 @@ describe('what is missing on it', () => {
     expect(row('claude').queryByRole('button', { name: 'Install…' })).toBeNull();
     expect(row('claude').getByText('curl -fsSL https://claude.ai/install.sh | bash')).toBeTruthy();
   });
+});
+
+it('keeps what runs there in sight while the link to it is cut, and says that it goes on', async () => {
+  roster(mini(BARE));
+  sheet();
+  await past(10);
+  fireEvent.click(row('claude').getByRole('button', { name: 'Install…' }));
+  await past(50);
+  prints('$ ');
+  await past(1_000);
+  pty.idle = false;
+  prints('\r\n');
+  await past(500);
+  roster(mini(BARE, { state: 'down' }));
+  expect(screen.getByText(READY.runsOn)).toBeTruthy();
+  expect(document.querySelectorAll('[data-setup-terminal="running"]')).toHaveLength(1);
+  roster(mini(BARE));
+  expect(row('claude').getByText(READY.running('mini-linux'))).toBeTruthy();
+  pty.idle = true;
 });
 
 describe('its end', () => {

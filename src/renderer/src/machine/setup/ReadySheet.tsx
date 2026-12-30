@@ -109,8 +109,10 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
 
   // what its line was for is there, by it or by somebody else: the terminal has done its work
   const mended = run !== undefined && ready !== null && run.at !== 'running' && !ready.steps.some((step) => step.press?.name === run.press) && found?.entry.said?.check !== 'asking';
+  // and the keyboard goes on to what is next, not to the sheet itself
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (mended) void endRun(machine);
+    if (mended) void endRun(machine).then(() => requestAnimationFrame(() => body.current?.querySelector<HTMLElement>('[data-ready-next]')?.focus()));
   }, [mended, machine]);
 
   const leave = () => {
@@ -127,7 +129,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     }
     close();
   };
-  const startable = found !== null && there && closedNow(found.condition, 'chat') === null && ready?.note === null;
+  const startable = found !== null && ready !== null && ready.chat !== 'no' && ready.note === null && closedNow(found.condition, 'chat') === null;
   const well = ready?.chat === 'yes';
 
   return (
@@ -139,10 +141,16 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
       onEscapeKeyDown={(event) => (event.target as HTMLElement | null)?.closest?.('[data-setup-terminal]') && event.preventDefault()}
       data-machine-ready={!there ? 'waiting' : (ready?.chat ?? 'unknown')}
     >
-      <div className="flex flex-col gap-3 text-ui-sm leading-normal">
+      <div ref={body} className="flex flex-col gap-3 text-ui-sm leading-normal">
         {lead !== undefined && <p className="m-0 text-fg">{lead}</p>}
         <Head well={there} words={ready?.head ?? (added ? READY.added : '') + READY.waiting(name)} how={how} />
         {!there && <Waiting machine={machine} name={name} added={added} waited={now - opened} />}
+        {!there && run !== undefined && (
+          <div>
+            {run.at === 'running' && <p className="m-0 text-fg-muted">{READY.runsOn}</p>}
+            <SetupTerminal machine={machine} name={name} />
+          </div>
+        )}
         {ready?.note != null && <p className="m-0 text-warning" data-ready-note="">{ready.note}</p>}
         {ready !== null && ready.steps.length > 0 && (
           <Steps
@@ -150,7 +158,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
             grouped={!well}
             row={(step) => (
               <Row
-                key={step.id} step={step} machine={machine} name={name} run={run} may={may}
+                key={step.id} step={step} next={!well} machine={machine} name={name} run={run} may={may}
                 checking={found!.entry.said?.check === 'asking'}
                 connecting={step.id === 'sessions' && connecting}
                 begin={() => void beginRun(machine, step.press!.name, step.press!.line, look)}
@@ -175,7 +183,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
             )}
             <button type="button" className={`${SECONDARY} ${found === null ? 'ml-auto' : ''}`} onClick={close}>{READY.done}</button>
             {startable && (
-              <button type="button" className={well ? PRIMARY : SECONDARY} onClick={() => void take()}>{chat === null ? READY.newChat : READY.useInChat}</button>
+              <button type="button" data-ready-next={well ? '' : undefined} className={well ? PRIMARY : SECONDARY} onClick={() => void take()}>{chat === null ? READY.newChat : READY.useInChat}</button>
             )}
           </div>
         )}
@@ -208,7 +216,7 @@ function Waiting({ machine, name, added, waited }: { machine: MachineRef; name: 
   const found = useCondition(machine);
   const fault = found?.condition.first;
   // a machine that has not answered since it was added isn't silent: it hasn't been heard from yet
-  const why = fault != null && fault.name !== 'silent' ? fault.words : fault != null && !added ? (linkFault(found!.condition.phase, name)?.words ?? null) : null;
+  const why = fault == null || fault.kind === 'service' || fault.kind === 'bridge' ? null : fault.name !== 'silent' ? fault.words : added ? null : (linkFault(found!.condition.phase, name)?.words ?? null);
   if (why === null && waited < LONG_MS) return null;
   return (
     <div className="flex flex-col gap-1">
@@ -232,8 +240,8 @@ function Steps({ steps, grouped, row }: { steps: readonly ReadyStep[]; grouped: 
   );
 }
 
-function Row({ step, machine, name, run, may, checking, connecting, begin, stop }: {
-  step: ReadyStep; machine: MachineRef; name: string; run: SetupRun | undefined; may: boolean; checking: boolean; connecting: boolean; begin(): void; stop(): void;
+function Row({ step, next, machine, name, run, may, checking, connecting, begin, stop }: {
+  step: ReadyStep; next: boolean; machine: MachineRef; name: string; run: SetupRun | undefined; may: boolean; checking: boolean; connecting: boolean; begin(): void; stop(): void;
 }) {
   const { press } = step;
   const mine = run !== undefined && run.press === press?.name;
@@ -242,7 +250,7 @@ function Row({ step, machine, name, run, may, checking, connecting, begin, stop 
     : !mine ? (step.state === 'unknown' && checking ? READY.checking : step.words)
     : run.at === 'starting' ? READY.opening
     : run.at === 'running' ? READY.running(name)
-    : run.at === 'ended' ? (checking ? READY.checking : READY.ended(step.words.replace(/\.$/, '')))
+    : run.at === 'ended' ? (checking ? READY.checking : READY.ended(run.press))
     : run.at === 'typed' ? READY.pressReturn
     : step.words;
   const mark = connecting || (mine && (run.at === 'running' || (run.at === 'ended' && checking))) || (step.state === 'unknown' && checking) ? 'running' : step.state === 'done' ? 'done' : 'waiting';
@@ -255,10 +263,12 @@ function Row({ step, machine, name, run, may, checking, connecting, begin, stop 
           <p className="m-0 text-ui text-fg">{step.title}</p>
           <p role={mine ? 'status' : undefined} className="m-0 text-fg-muted">{words}</p>
         </div>
-        {mine ? (
+        {mine && run.at === 'ended' && !checking && press !== null ? (
+          <button type="button" className={SECONDARY} onClick={begin}>{READY.tryAgain}</button>
+        ) : mine ? (
           <button type="button" className={SECONDARY} onClick={stop}>{busy ? READY.stop : READY.close}</button>
         ) : press !== null && !connecting && (may || step.state === 'later') ? (
-          <button type="button" className={SECONDARY} disabled={step.state === 'later' || busy} onClick={begin}>{press.label}</button>
+          <button type="button" data-ready-next={next && step.state === 'do' ? '' : undefined} className={SECONDARY} disabled={step.state === 'later' || busy} onClick={begin}>{press.label}</button>
         ) : null}
       </div>
       {mine && <div className="pl-5"><SetupTerminal machine={machine} name={name} /></div>}

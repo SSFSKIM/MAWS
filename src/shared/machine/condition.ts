@@ -86,9 +86,10 @@ const LINES = {
   claude: 'curl -fsSL https://claude.ai/install.sh | bash',
   // the installer puts it in ~/.local/bin, which a Mac's shell hasn't on its PATH
   signIn: 'PATH="$HOME/.local/bin:$PATH" claude auth login',
-  // each starts one that isn't loaded, and restarts one that runs without a connection
+  // each starts one that isn't loaded, and restarts one that runs without a connection. launchd waits a minute with one
+  // that is ended right after its start, so the Mac's does one or the other
   sminos: {
-    darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null; launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon',
+    darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon',
     linux: 'systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service',
   },
 } as const;
@@ -173,7 +174,7 @@ function claudeFault({ is, settings }: PartSays, machine: string, blocks: readon
 function sminosFault({ is, why }: PartSays, machine: string, blocks: readonly Activity[], platform: 'darwin' | 'linux' | undefined, settings: PartSays['settings']): Fault | null {
   if (is === 'missing') {
     return fault('sminos-missing', 'bridge', blocks, `sminos isn’t installed on ${machine}`, 'no sminos', {
-      presses: ['install-sminos', 'check'], there: { words: `To install it, run this on ${machine}. It names what it changes and asks first:`, line: sminosSetup(settings === 'other' ? '$CLAUDE_CONFIG_DIR' : '~/.claude') },
+      presses: ['install-sminos', 'check'], there: { words: `To install it, run this on ${machine}. It names what it changes and asks first:`, line: sminosSetup(settings === 'other' ? '${CLAUDE_CONFIG_DIR:-$HOME/.claude}' : '~/.claude') },
     });
   }
   if (is !== 'down') return null;

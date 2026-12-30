@@ -4,7 +4,6 @@ import { useStore } from 'zustand';
 import type { MachineRef } from '@shared/machine/ref';
 import { useTerminals } from '../../stores/terminals';
 import { terminals } from '../../terminal/registry';
-import { useLinkWords } from '../../app/machine-mark';
 import { TEXT_ACTION } from '../../settings-tab/parts';
 import { READY } from './copy';
 import { useSetupRuns } from './run';
@@ -13,7 +12,6 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
   const run = useStore(useSetupRuns, (s) => s.runs.get(machine));
   const id = run?.terminal;
   const info = useTerminals((s) => (id === undefined ? undefined : s.terminals.find((terminal) => terminal.id === id)));
-  const away = useLinkWords(machine, name);
   const surface = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (id === undefined) return;
@@ -26,7 +24,6 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
     <div className="mt-2 flex flex-col gap-1.5" data-setup-terminal={run.at}>
       <div className={`relative h-44 overflow-hidden rounded-sm border border-border bg-[var(--term-bg)] ${never ? 'hidden' : ''}`}>
         <div ref={surface} className="absolute inset-0 isolate overflow-hidden p-1.5" />
-        {away !== null && <p role="status" className="absolute inset-x-0 bottom-0 m-0 border-t border-border bg-bg-raised px-2 py-1 text-fg-muted">{away}</p>}
       </div>
       {never && (
         <p role="alert" className="m-0 text-warning">

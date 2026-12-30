@@ -41,12 +41,14 @@ import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
 import { useMachines } from '../stores/machines';
+import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { applyStart, followStarts, forgetStart, holdsWords, letGo, startOf, useStarts } from '../stores/starts';
 import { useTranscriptStore } from '../stores/transcript';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { moveToSession } from './move-to-session';
 import { holdsSend, placeStateOf } from './place-state';
+import { lowers, SPAWN_WORDS } from './remote-spawn';
 import { conversationOf, runsWhere } from './runs-where';
 import { markSpawnedHere } from './spawned-here';
 import { samePlace, useRemoteSpawn, type SpawnTarget } from './spawn-target';
@@ -82,15 +84,18 @@ export function dropUnsent(session: AppSessionId): void {
 }
 
 /** `version`: the New chat's stored draft that is these words. */
-interface Pressed { message: string; doc: ComposerDoc; version: string }
+interface Pressed { message: string; doc: ComposerDoc; version: string; lower?: () => void /* the press again in the stricter mode, where its machine refuses this one */ }
 /** By New chat, what this window's press was of: its words are here whole, files and all, until they are in the chat. */
 const pressed = new Map<AppSessionId, Pressed>();
 /** The messages of the starts this window is moving into their chats. */
 const moving = new Set<string>();
+/** Those that were asked again in the stricter mode, by message. */
+const lowered = new Set<string>();
 /** Tests: a window that has just loaded. */
 export function resetStarts(): void {
   pressed.clear();
   moving.clear();
+  lowered.clear();
   useStarts.setState({ starts: new Map() });
   useUnsent.setState({ unsent: new Map() });
 }
@@ -103,12 +108,14 @@ export interface ChatStartRequest {
   doc: ComposerDoc;
   intent: { model: string | null; effort: string | null; location: Location | null }; // as drawn; the stored one, once its writes settle, wins
   mode: string; // as drawn, likewise
+  own?: string; // the person's default mode (./remote-spawn.ts, `lowers`)
   /** The New chat's stored draft: these words are in it before the start leaves. */
   keep(draft: Draft | null): Promise<{ ok: boolean }>;
 }
 
 /** Starts the chat; what becomes of it is the start's to say (../stores/starts.ts), from this step on. */
-export async function startChat({ from, target, doc, intent: drawn, mode, keep }: ChatStartRequest, client: MawsBridge = ipc): Promise<void> {
+export async function startChat(request: ChatStartRequest, client: MawsBridge = ipc, instead?: 'default'): Promise<void> {
+  const { from, target, doc, intent: drawn, keep } = request;
   const { machine, name, checkout, folder } = target;
   if (checkout === null) return;
   const message = crypto.randomUUID();
@@ -124,6 +131,9 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   if (writingIntent(from)) await intentWritesSettled(from);
   const stored = useSetup.getState().intents.get(from);
   const intent = stored ?? drawn;
+  const mode = instead ?? stored?.permissionMode ?? request.mode;
+  if (instead !== undefined) lowered.add(message);
+  else if (lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void startChat(request, client, 'default') });
   let word: string | undefined;
   if (folder !== undefined) {
     const asked = await client.invoke('folder.entry', { binding: folder.binding }, { machine }).catch(() => null);
@@ -135,7 +145,7 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   if (was && !useSetup.getState().intents.has(from)) return void (pressed.delete(from), forgetStart(from)); // discarded in another window meanwhile
   const spawn: SessionSpawnInput = {
     checkout: folder?.path ?? checkout, // the real path, which its machine compares; the other may be a link's
-    permission_mode: (stored?.permissionMode ?? mode) as SessionSpawnInput['permission_mode'],
+    permission_mode: mode,
     ...(intent.model !== null && { model: intent.model }),
     ...(intent.effort !== null && { effort: intent.effort }),
     // the Worktree box is the local project's: it goes with that project's checkout there alone
@@ -349,10 +359,16 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
       if (start.stands === 'started' && !moving.has(start.message)) {
         moving.add(start.message);
         void moveIn(start, client)
+          .then(() => void (lowered.delete(start.message) && toast({ level: 'info', text: SPAWN_WORDS.lowered(start.name), actions: [], dismissible: true })))
           .catch((error: unknown) => console.error('[sessions] a chat that started could not be brought in', error))
           .finally(() => moving.delete(start.message));
       }
       if (before.get(tab) === start || start.stands !== 'not-started') continue;
+      const mine = pressed.get(tab);
+      if (start.why?.from === 'link' && start.why.reason === 'ceiling' && mine?.message === start.message && mine.lower !== undefined) {
+        mine.lower();
+        continue;
+      }
       pressed.delete(tab);
       sayPlace(start, client);
     }
