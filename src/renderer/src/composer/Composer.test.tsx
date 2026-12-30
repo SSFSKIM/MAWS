@@ -41,7 +41,7 @@ import { folderStandingOf, forgetFolders, placeOf, sayFolder } from '../ipc/plac
 import { openChosenFolder } from '../sessions/chosen-folder'; // RW9
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
 import type { ChatStart } from '@shared/ipc/schema/intent'; // RW9 F6
-import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { FOLDERS_CAPABILITY, FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { setChatReader } from '../sessions/chat-member';
 import { connectStarts, resetStarts } from '../sessions/start-chat';
 import { applyStart } from '../stores/starts';
@@ -1152,6 +1152,22 @@ describe('a New chat tab started on another machine', () => {
   const said = () => useNotices.getState().notices.map((n) => n.text);
   const notStarting = () => waitFor(() => expect(within(composerOf(0)).queryByRole('status', { name: 'Starting' })).toBeNull());
 
+  it('also waits for the open on an older machine that can check a folder but not bind a start', async () => {
+    stubIntent({}, {}, chosen);
+    useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, machine]) => [ref, { ...machine, capabilities: [FOLDERS_CAPABILITY] }])) }));
+    act(() => useRemoteSpawn.getState().choose(A, { ...target, folder: undefined }));
+    act(() => void openChosenFolder(A, {}, fake.client));
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('session.spawn')).toEqual([]);
+    await answerFolder(standing());
+    await answerProjects([project(P, 0, { name: 'site', directory: '/srv/site' })]);
+    await answerFolder({ status: 'refused', reason: 'replaced' });
+    await notStarting();
+    expect([invoked('session.spawn'), editorOf().editor.getText()]).toEqual([[], 'build it']);
+  });
+
   it('sends nothing once the opened folder is another, though it is a project there, and keeps the text', async () => {
     stubIntent({}, {}, chosen);
     act(() => useRemoteSpawn.getState().choose(A, target));
@@ -1311,6 +1327,22 @@ describe('a New chat tab started on another machine', () => {
       await key(editorOf(), { key: 'Enter' });
       if (fake.pending('session.spawn')) await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' }));
       expect([invoked('session.spawn'), invoked('intent.startChat'), editorOf().editor.getText()]).toEqual([[], [], 'look around']);
+    });
+
+    it('checks the old attempt after an upgrade but binds an explicit fresh start', async () => {
+      unconfirmed.set(A, { target, input: { checkout: '/srv/site', permission_mode: 'default', brief: 'first' }, attempt: 0, open: true, unknown: true });
+      await type('build it');
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
+      await act(() => fake.fail('session.spawn', 'Unconfirmed', 'internal', { refusal: 'unknown' }));
+      const notice = useNotices.getState().notices.at(-1)!;
+      const again = notice.kind === 'toast' ? notice.actions.find((a) => a.label === SPAWN_WORDS.startNew('mini')) : undefined;
+      await act(async () => again!.run());
+      expect(fake.pending('folder.entry')).toBe(1);
+      await act(() => fake.reply('folder.entry', { status: 'stands', word: 'w.w' }));
+      await waitFor(() => expect(invoked('intent.startChat')).toMatchObject([{ spawn: { folder: 'w.w' } }]));
+      expect(unconfirmed.get(A)?.open).not.toBe(true);
+      await act(() => fake.reply('intent.startChat', { joined: false }));
     });
 
     it('a reconnect to an older peer does not lose an outstanding start either', async () => {

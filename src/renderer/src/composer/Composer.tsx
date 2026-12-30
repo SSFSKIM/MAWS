@@ -28,7 +28,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
-import type { Draft } from '@shared/ipc/schema/session';
+import { HOME_CHECKOUT, type Draft } from '@shared/ipc/schema/session';
 import { ipc } from '../ipc/client';
 import { useCommand } from '../ipc/query';
 import { useKeyChord } from '../keymap/useKeyChord';
@@ -70,15 +70,16 @@ import { draftState, serializeDraft, type Serialized } from './editor/serialize'
 import { plainWaitedText } from '@shared/sessions/waited'; // RW6
 import { acquireBeforeMode, precheck, submitMessage, submitSerialized, warn, type Dispatch } from './editor/submit'; // P2-0: X22 for human prompts; P2-A: acquireBeforeMode
 import { fileMentionsOf, ON_THIS_MAC } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1)
+import { opensFolders } from '../ipc/place';
 import { checkToStart } from '../sessions/chosen-folder'; // RW9 F1
 import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
 import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
-import { startIsOut } from '../sessions/spawn-target';
-import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { checksLegacyStart, startIsOut } from '../sessions/spawn-target';
+import { firstSendPending, sendFirstOnce, setSpawning, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { submitRemoteMode } from './modes/remote';
 import { sameChatReader } from '../sessions/chat-member';
-import { fitsFirstMessage, startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
+import { fitsFirstMessage, openedForStart, startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
 import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
 import { holdsWords, startOf, useChatStart } from '../stores/starts';
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
@@ -489,7 +490,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       // P5 O7 M4: another machine chosen: one `session.spawn` there, the tab moving to its session once it answers. P5 O7
       // M9: read at submit, not from the render: the trust card's Send again runs as its choice lands, before a render.
       // 2026-11-06: there, Send waits for a place on that machine, whatever this Mac's intent holds
-      const at = spawnTargetOf(appSessionId, projectKey);
+      let at = spawnTargetOf(appSessionId, projectKey);
       const fresh = startAnew.current; // the person's "Start a new session"
       startAnew.current = false;
       // Enter submits independently of the button. A cut gives the person the box back, not another start.
@@ -517,9 +518,19 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           }
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
-          if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
+          if (startsInFolders(at.machine) && !checksLegacyStart(appSessionId, at, fresh)) {
             await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', keep: (draft) => setup.patch({ draft }) }, client);
             return false; // the words stay where they are until the chat has them
+          }
+          if (at.folder === undefined && at.checkout !== HOME_CHECKOUT && opensFolders(at.machine) && (fresh || !startIsOut(appSessionId, at))) {
+            setSpawning(appSessionId, SPAWN_WORDS.starting(at.name));
+            const opened = await openedForStart(appSessionId, at).finally(() => setSpawning(appSessionId, null));
+            if (!current()) return false;
+            if (typeof opened === 'string') {
+              warn(opened);
+              return false;
+            }
+            at = opened;
           }
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
           // project of that machine is added as one first, the person told, and this Send comes again
@@ -561,8 +572,9 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           } else if (spawned.trust) {
             // P5 O7 M9: the machine refused an untrusted checkout: its trust card, then this Send again, which reads the
             // tab's target as the card left it (the accepted trust)
+            const target = at;
             warn(spawned.words, () => {
-              if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: tryAgain } });
+              if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target, then: tryAgain } });
             }, undefined, SPAWN_WORDS.reviewTrust);
           } else if (spawned.ceiling !== undefined) {
             const { ceiling } = spawned;

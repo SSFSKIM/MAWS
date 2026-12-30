@@ -32,7 +32,7 @@ import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attac
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
 import { clearLineDraft } from './line-draft'; // RW6
-import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, leaveWritten, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
+import { createDraftWriter, docOfDraft, draftOf, draftRevision, hasWords, isEmptyDoc, leaveWritten, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { awaitStored, boxTook, forgetReaders, forgetWords, holdsWordsHere, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
@@ -404,7 +404,7 @@ export class EditorController {
   private sentDraft(): SentDraft | null {
     const { appSessionId } = this.inputs;
     if (!this.takenIn || !(this.drafts.clearsOnSend?.() ?? true) || draftStandsApart(appSessionId)) return null;
-    const version = this.storedAs?.version ?? new Date().toISOString();
+    const version = this.storedAs?.version ?? draftRevision();
     const doc = this.editor!.getJSON();
     const whole = this.storedAs?.whole ?? attachmentsOf(docOfDraft(draftOf(doc, version)) ?? doc).length === attachmentsOf(doc).length;
     if (!whole) holdsInPart(version);
@@ -1237,7 +1237,7 @@ export class EditorController {
     // what the box holds is still saved at its pause or its unmount (the branch panel's fix wave)
     const revision = this.revision;
     const doc = editor.getJSON();
-    const taken = await this.saveDraft(draftOf(doc, new Date().toISOString(), { whole: this.drafts.whole?.(doc) ?? false }));
+    const taken = await this.saveDraft(draftOf(doc, draftRevision(), { whole: this.drafts.whole?.(doc) ?? false }));
     if (taken && this.revision === revision) this.writer.cancel();
     return taken ? 'taken' : 'unsaved';
   }
