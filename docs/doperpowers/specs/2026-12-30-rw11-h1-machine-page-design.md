@@ -196,9 +196,18 @@ Presses that install, update, restart or sign in (H5, H2). Adding (H2). What a d
 
 ## Progress
 
-- [ ] X12 and the words
-- [ ] The page, the sidebar and the surfaces
+- [x] X12 and the words (#1404, `ef81bbe28e`), and a channel that wakes no resting host (#1409)
+- [x] The page, the sidebar and the surfaces
 
 ## Outcomes & Retrospective
 
-Pending.
+**What there is.** A machine's page answers "can I work there" from what the machine said of itself, and every other surface takes the same words. Opening it costs one exchange of about 3 KB; it is drawn in 27 to 45 ms from what is held. With the page open for a minute no more crossed the link than with it closed. The engine host of a machine that rests stays at rest, with X12 and since #1409 with the channel's own admission too.
+
+**What the played scene found** that no unit test had, with the real app and a real `mawsd` on both routes:
+- A `mawsd` that began anew has looked at nothing, so an open page fell back to "not known yet" and stayed there. The page asks such a one once.
+- The endpoint's handshake named an id of its files where the app reads `<version>+<commit>`: another Mac could tell neither the version of an older MAWS nor whether it ran the same one, and Update MAWS was never offered. It names both now. Of one built before this, the page says "An older MAWS than this Mac's".
+- "None of its folders are projects" was a claim about the machine where this Mac only had not been told. The page now says what is known here, and only once the lists were read.
+
+**What the reviews found.** The first of the page: sessions, terminals and versions could be drawn from older lists for a person the machine tells nothing; one rule (`mayKnowOf`) decides for all of them now. Most of the rest were claims stronger than their evidence: an old look as if it were of now, a permission rebuilt from facts alone. The rule that came out of it, for whoever adds a sentence: ask when it was said and by whom before asking what it says.
+
+**What stays as it is.** Of a machine gone silent the page says what worked when it was last heard, and doesn't say that its last look at Claude Code was older than that. New chat's own list of projects still wakes a resting host, by design. A file of ledger names stays after leaving an org.
