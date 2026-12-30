@@ -45,20 +45,22 @@ const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>
 };
 const sentence = (words: string): string => (/[.!?…]$/.test(words) ? words : `${words}.`);
 
-function silence(machine: string, now: number, { heard, hub }: { heard: number | null; hub: LinkWhy['hub'] }): string[] {
+/** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac; `reached`: a look over SSH got to it, so it is on. */
+interface Given { heard: number | null; hub: LinkWhy['hub']; reached?: boolean }
+
+function silence(machine: string, now: number, { heard, hub, reached = false }: Given): string[] {
   return [
     heard === null ? 'When it was last heard from isn’t known here.' : `Last heard from at ${atTime(heard, now)}${now - heard < 60_000 ? '' : `, ${formatAgo(now - heard)}`}.`,
     `This Mac is online and keeps trying${hub === 'connected' ? ', and the hub answers' : ''}.`,
-    `Nobody can tell from here whether ${machine} is off, asleep or off its network.`,
+    ...(reached ? [] : [`Nobody can tell from here whether ${machine} is off, asleep or off its network.`]),
   ];
 }
 
-/** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac. */
-export function headOf(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+export function headOf(entry: MachineState, condition: Condition, now: number, given: Given): Head {
   const { words, more } = standing(entry, condition, now, given);
   return { words, more: [...more, ...askedWords(entry, condition, now)] };
 }
-function standing(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+function standing(entry: MachineState, condition: Condition, now: number, given: Given): Head {
   const { name: machine, said } = entry;
   const { phase, linking, does, first, older, underWay } = condition;
   if (underWay !== null && (first === null || first.name === 'under-way' || phase === 'up')) {

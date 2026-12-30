@@ -239,11 +239,11 @@ function refusal(why: UpkeepRefusal, act: Act, machine: string, host: string, va
 export interface Told { title: string | null; words: string; there: There }
 /** How a run ended that did nothing there; null: it goes on, a look found something, or the machine has the word. */
 export function endWords({ act, host, end }: UpkeepRun, machine: string, to: Build | null): Told | null {
-  if (end === null || end.is === 'found' || end.is === 'in' || end.is === 'unknown') return null;
-  if (end.is === 'current') {
+  if (end?.is === 'current') {
     const name = buildNames(null, to).to;
     return { title: null, words: act === 'update' ? `${machine} runs ${name === null ? 'this Mac’s MAWS' : `MAWS ${name}`} already, so nothing was done there.` : `MAWS ran on ${machine} by then, so nothing was done there.`, there: null };
   }
+  if (end?.is !== 'refused') return null;
   const { words, there = null } = refusal(end.why, act, machine, host, end.values);
   return { title: titleOf(end, act, machine), words, there };
 }
@@ -284,10 +284,13 @@ function untoldWords(why: Extract<Found, { is: 'untold' }>['why'], machine: stri
   }
 }
 
+/** Whether the look got to the machine, or to its door: then it is on, and on a network. */
+export const reachedIt = ({ found }: Finding): boolean => (found.is === 'ssh-silent' ? found.why === 'refused-port' : found.is !== 'another');
+
 /** What a look found, whose press stands beside it. `platform`: what the machine said it is. */
 export function foundWords({ found, at, build, press, barred }: Finding, machine: string, host: string, now: number, platform?: 'darwin' | 'linux'): { words: string; there: There; asOf: string } {
   const asOf = `Looked at ${atTime(Date.parse(at), now)}.`;
-  const say = ({ words, there = null }: Said) => ({ words, there, asOf });
+  const say = ({ words, there }: Said) => ({ words, there: there ?? null, asOf });
   switch (found.is) {
     case 'ssh-silent':
       return say({

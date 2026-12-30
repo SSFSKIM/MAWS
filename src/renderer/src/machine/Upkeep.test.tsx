@@ -184,6 +184,7 @@ describe('a run', () => {
     status([offer()], [run({ end: { is: 'refused', why: 'no-room', step: 'checking', values: { n: '212' }, technical: 'df: 3 bytes free' } })]);
     expect(box()).toContain('MAWS on studio wasn’t updated, and nothing was changed there.');
     expect(box()).toContain('it needs 212 MB free');
+    expect(screen.getAllByRole('button', { name: 'Update MAWS…' }).map((b) => b.closest('[data-machine-upkeep]') !== null), 'to try again, where it is said').toEqual([true]);
     expect(box()).not.toContain('3 bytes free');
     await press('Technical details');
     expect(box()).toContain('df: 3 bytes free');
@@ -214,6 +215,7 @@ describe('a silent machine that is linked over SSH', () => {
     expect(screen.queryByRole('button', { name: 'Look over SSH…' })).toBeNull();
     status([LOOKS]);
     expect(filled()).toEqual(['Try now']);
+    expect(within(document.querySelector<HTMLElement>('[data-machine-acts]')!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Try now', 'Look over SSH…']);
     expect(document.querySelector('[data-machine-look]')!.textContent).toContain('Looking changes nothing there.');
     await press('Look over SSH…');
     expect(fake.invoked('ssh.upkeep.look')).toEqual([{ machine: OTHER_MACHINE }]);
@@ -262,8 +264,12 @@ describe('a silent machine that is linked over SSH', () => {
 
   it('that runs, or couldn’t be told: no press; and once it answers nothing of the look is left', () => {
     page(studio(DOWN));
+    const said = () => document.querySelector('[data-machine-said]')!.textContent;
+    status([LOOKS], [found({ found: { is: 'ssh-silent', why: 'unreachable' } })]);
+    expect(said()).toContain('Nobody can tell from here whether');
     status([LOOKS], [found({})]);
     expect(box()).toBe('MAWS runs on studio. What is in the way is between the two.Looked at 10:44 AM.Dismiss');
+    expect(said(), 'it is known better now').not.toContain('Nobody can tell');
     status([LOOKS], [found({ found: { is: 'untold', why: 'no-key', values: {} } })]);
     expect(within(document.querySelector<HTMLElement>('[data-machine-upkeep]')!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss']);
     roster(studio());

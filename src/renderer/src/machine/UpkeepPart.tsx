@@ -17,7 +17,7 @@ import { PRIMARY, QUIET, SECONDARY } from '../sessions/ui';
 import { runOf, useUpkeep } from '../stores/upkeep';
 import { MACHINE } from './copy';
 import { ToDoThere } from './ToDoThere';
-import { begin, failed } from './update';
+import { begin, failed, openUpdate, updateOffered } from './update';
 
 /** The finding a page shows now: a machine that answers again has nothing left to find out. */
 export const useFinding = ({ ref }: MachineState, { phase }: Condition): Finding | null =>
@@ -26,10 +26,18 @@ export const useFinding = ({ ref }: MachineState, { phase }: Condition): Finding
     return end?.is === 'found' && phase !== 'up' ? end.finding : null;
   });
 
+/** Whether the update that was refused can be asked for again, which then stands with why it was. */
+export const useAgain = ({ ref }: MachineState, { first }: Condition): boolean =>
+  useUpkeep((s) => {
+    const run = runOf(s, ref);
+    return run?.act === 'update' && run.end?.is === 'refused' && first?.name !== 'older' && updateOffered(s, ref);
+  });
+
 export function UpkeepPart({ entry, condition, now }: { entry: MachineState; condition: Condition; now: number }) {
   const { ref: machine, name, upkeep } = entry;
   const run = useUpkeep((s) => runOf(s, machine));
   const finding = useFinding(entry, condition);
+  const again = useAgain(entry, condition);
   const to = upkeep?.to ?? null;
   const going = run !== null && run.end === null;
   const end = run === null || (run.act === 'look' && condition.phase === 'up') ? null : endWords(run, name, to);
@@ -64,7 +72,7 @@ export function UpkeepPart({ entry, condition, now }: { entry: MachineState; con
           {(end?.there ?? found?.there) != null && <ToDoThere {...(end?.there ?? found!.there)!} />}
           {run?.end?.is === 'refused' && end !== null && run.end.technical !== '' && <Technical text={run.end.technical} />}
           {over && (
-            <FindingActs key={finding?.at} entry={entry} finding={finding}>
+            <FindingActs key={finding?.at} entry={entry} finding={finding} again={again}>
               <button type="button" className={QUIET} onClick={dismiss}>{MACHINE.dismiss}</button>
             </FindingActs>
           )}
@@ -106,14 +114,19 @@ function Run({ run, entry: { name, upkeep } }: { run: UpkeepRun; entry: MachineS
   );
 }
 
-/** The one press that can help with what was found, what came of it, and what else stands in the row. */
-function FindingActs({ entry: { ref: machine, name }, finding, children }: { entry: MachineState; finding: Finding | null; children: ReactNode }) {
+/** The one press that can help with what was found, or that asks anew for what was refused; what came of it, and what else stands in the row. */
+function FindingActs({ entry: { ref: machine, name }, finding, again, children }: { entry: MachineState; finding: Finding | null; again: boolean; children: ReactNode }) {
   const [going, setGoing] = useState(false);
   const [told, setTold] = useState<string | null>(null);
   const press = finding?.press ?? null;
   const go = async () => {
-    if (press === null || going) return;
+    if (going) return;
     setTold(null);
+    if (press === null) {
+      setGoing(true);
+      setTold(await openUpdate(machine, name));
+      return setGoing(false);
+    }
     if (press.act !== 'start') return openDialog({ kind: 'upkeep', machine, name, shows: false, ask: press.act === 'update' ? { ...press, found: finding!.found.is } : press });
     setGoing(true);
     const not = await begin(machine, name, 'start', press.question);
@@ -121,8 +134,9 @@ function FindingActs({ entry: { ref: machine, name }, finding, children }: { ent
     setTold(not?.words ?? null);
   };
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className={`mt-3 flex flex-wrap items-center gap-2 ${press === null && !again ? '-ml-2.5' : ''}`}>
       {press !== null && <button type="button" className={PRIMARY} aria-disabled={going || undefined} onClick={() => void go()}>{going ? MACHINE.asking : PRESS_LABELS[press.act]}</button>}
+      {press === null && again && <button type="button" className={SECONDARY} aria-disabled={going || undefined} onClick={() => void go()}>{going ? MACHINE.asking : PRESS_LABELS.update}</button>}
       {children}
       <span role="status" className="text-ui-sm text-fg-muted">{told}</span>
     </div>

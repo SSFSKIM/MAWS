@@ -11,7 +11,7 @@ import { checkedAt, checkedWords, headOf, versionsOf, worksOf, type Tone } from 
 import { isRestart } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
 import { olderWords } from '@shared/machine/restart-words';
-import { LOOK, wayWords } from '@shared/machine/update-words';
+import { LOOK, reachedIt, wayWords } from '@shared/machine/update-words';
 import { useShown } from '../app/shown';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
@@ -35,7 +35,7 @@ import { ASKING, RESTART_LABELS, useRestart } from './Restart';
 import { RunningNow } from './RunningNow';
 import { ToDoThere } from './ToDoThere';
 import { isPressed, ownLine } from './update';
-import { UpkeepPart, useFinding } from './UpkeepPart';
+import { UpkeepPart, useAgain, useFinding } from './UpkeepPart';
 
 /** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
 export const LOOK_AGAIN_MS = 60_000;
@@ -131,7 +131,9 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
   const here = useMachines((s) => s.machines.get(ipc.localMachine)?.build);
   const said = entry.said?.heard;
   const heard = Math.max(lastWord(entry, null, seen) ?? 0, said === undefined ? 0 : Date.parse(said.at));
-  const head = headOf(entry, condition, now, { heard: heard === 0 ? null : heard, hub });
+  const finding = useFinding(entry, condition);
+  const head = headOf(entry, condition, now, { heard: heard === 0 ? null : heard, hub, reached: finding !== null && reachedIt(finding) });
+  const again = useAgain(entry, condition);
   const up = condition.phase === 'up';
   const works = worksOf(entry, condition, now);
   const versions = versionsOf(entry, condition, here, now);
@@ -166,7 +168,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
             <p className="m-0 flex flex-wrap items-baseline gap-x-2 px-2 pt-[3px] pb-[5px] text-ui-sm">
               {versions.rest.map(({ words, tone }, at) => <span key={words} className={INK[tone]}>{at > 0 && <span aria-hidden className="mr-2 text-fg-muted">·</span>}{words}</span>)}
             </p>
-            {first?.name !== 'older' && <NewerThere entry={entry} />}
+            {first?.name !== 'older' && !again && <NewerThere entry={entry} />}
           </Part>
         )}
         {entry.owner !== undefined && <MachineAdministration machine={ref} name={name} />}
@@ -242,11 +244,11 @@ function LookPress({ machine, name }: { machine: MachineRef; name: string }) {
     void press.run(machine, name).then(setTold).finally(() => setGoing(false));
   };
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1" data-machine-look="">
+    <span className="contents" data-machine-look="">
       <button type="button" className={SECONDARY} aria-disabled={going || undefined} aria-describedby={note} onClick={go}>{going ? press.going : press.label}</button>
       <span id={note} className="text-ui-sm text-fg-muted">{LOOK.note}</span>
       <span role="status" className="text-ui-sm text-fg-muted">{told}</span>
-    </div>
+    </span>
   );
 }
 
@@ -286,7 +288,7 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
     <>
       {there !== null && <ToDoThere {...there} />}
       {first !== null && first.kind === 'service' && first.name !== 'under-way' && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
-      {(label !== undefined || chat || folder) && (
+      {(label !== undefined || chat || folder || looks) && (
         <div className="mt-4 flex flex-wrap items-center gap-2" data-machine-acts="">
           {label !== undefined && (
             <button type="button" className={shown === 'check' || helps ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
@@ -295,10 +297,10 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
           )}
           {chat && <button type="button" className={SECONDARY} onClick={() => void newChatOn(ref)}>{MACHINE.newChat}</button>}
           {folder && <button type="button" className={SECONDARY} onClick={() => void chooseFolderOn(ref)}>{MACHINE.openFolder}</button>}
+          {looks && <LookPress machine={ref} name={name} />}
           <span role="status" className="ml-1 text-ui-sm text-fg-muted">{isRestart(shown) ? restart.told?.words : stands ? told.words : null}</span>
         </div>
       )}
-      {looks && <LookPress machine={ref} name={name} />}
       {restart.dialog}
     </>
   );
