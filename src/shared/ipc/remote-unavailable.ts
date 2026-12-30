@@ -122,7 +122,7 @@ export const TERMINAL_UPLOAD_GAP = 'Attachments to a session on another machine 
  */
 export const TERMINAL_RECORD_COMMANDS = [
   'session.get', 'session.observedFacts', 'session.capabilities',
-  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write',
+  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart', 'files.writeOutsidePart',
   'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
   'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
   'git.status', 'git.branches', 'git.diff', 'git.log', 'git.watch', 'git.unwatch', 'git.lsFiles',
@@ -150,6 +150,7 @@ export const TERMINAL_REQUESTS_CAPABILITY = 'rl2.terminal-requests';
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */
 export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
+export const SAVE_PARTS_CAPABILITY = 'rl2.save-parts';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
 export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
@@ -199,6 +200,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
+  'files.writePart': SAVE_PARTS_CAPABILITY,
+  'files.writeOutsidePart': SAVE_PARTS_CAPABILITY,
+  'folder.writePart': SAVE_PARTS_CAPABILITY,
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)
   'pty.spawnIn': FOLDER_TERMINALS_CAPABILITY,
