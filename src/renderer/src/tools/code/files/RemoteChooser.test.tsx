@@ -103,13 +103,13 @@ describe('the chooser’s sheet', () => {
     expect(chooses).toHaveLength(0);
   });
 
-  it('C5: the link dropping while a folder is shown asks that folder again, and the list’s place says the machine is not reachable, the path standing', async () => {
+  it('C5: the link dropping while a folder is shown asks that folder again, and the list’s place says the machine doesn’t answer, the path standing', async () => {
     open();
     await lists[0].answer(listed(`${HOME}/garden-club`, [entry(`${HOME}/garden-club/a.txt`)]));
     act(() => rosterSays(R, { state: 'down', generation: 1, since: new Date(Date.now() - 120_000).toISOString(), capabilities: undefined }));
     expect(lists[1].input).toEqual({ appSessionId: R, path: `${HOME}/garden-club` });
     await lists[1].answer({ ok: false, error: { code: 'host_unavailable', message: 'files.listOutside: machine studio is not reachable' } });
-    expect(list()!.textContent).toContain('studio is not reachable.');
+    expect(list()!.textContent).toContain('studio doesn’t answer.');
     expect(field().value).toBe('~/garden-club');
   });
 });

@@ -6,6 +6,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { useAwayReason } from '../../../app/machine-mark';
 import { usePlace } from '../../../ipc/place';
 import { ipc } from '../../../ipc/client';
 import { useHeldRecord } from '../../../lane-a/terminal-records';
@@ -17,6 +18,7 @@ export interface NoticePlace {
   machine: string | null;
   mine: boolean | null;
   terminal: boolean; // another machine's session a terminal runs, by its listing, whose machine gave no record of it
+  away?: string; // why the machine is away (condition.ts's `awayReason`); undefined while it isn't known to be
 }
 
 const elsewhere = (appSessionId: AppSessionId | null): appSessionId is AppSessionId =>
@@ -30,5 +32,7 @@ export function useNoticePlace(appSessionId: AppSessionId | null, artifactMachin
   const mine = useSessions((s) => (appSessionId === null ? null : (s.listed.get(appSessionId)?.mine ?? null)));
   const held = useHeldRecord(appSessionId) !== null;
   const terminal = useSessions((s) => appSessionId !== null && s.listed.get(appSessionId)?.lane === 'A') && !held;
-  return { machine, mine, terminal };
+  const ref = place.at !== 'session' ? place.machine : elsewhere(appSessionId) ? machineOf(appSessionId) : (artifactMachine ?? ipc.localMachine);
+  const away = useAwayReason(ref, machine ?? '');
+  return { machine, mine, terminal, ...(machine !== null && away !== undefined ? { away } : {}) };
 }
