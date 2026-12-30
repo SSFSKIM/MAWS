@@ -77,12 +77,13 @@ const install = (session: ReturnType<typeof machine>, over: Partial<InstallDeps>
 
 describe('installMawsd under a scripted session', () => {
   it('refuses a home without room for the archive and twice its unpacked size, before it copies anything', async () => {
-    const session = machine();
+    const session = scriptedSession(() => ({ code: 0, stdout: 'free=300000\n' })); // what is free once what others left is gone
     const tight = { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes - 1 };
     await expect(install(session, {}, tight)).rejects.toMatchObject({ reason: 'no-room', values: { n: '350' } });
-    expect(session.ran).toEqual([]);
-    await install(session, {}, { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes });
-    await install(session, {}, { ...FACTS, freeBytes: null }); // unknown: tried
+    expect(session.ran).toHaveLength(1);
+    expect(session.ran[0]!.command).not.toContain('tar ');
+    await install(machine(), {}, { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes });
+    await install(machine(), {}, { ...FACTS, freeBytes: null }); // unknown: tried
   });
 
   it('fails `copy` when the directory or the unpack fails, before anything was installed', async () => {
@@ -264,7 +265,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const { root, home, profile, wrapper, upload } = scratchHome();
     const archive = standIn(root, wrapper);
     const dir = join(upload, 'e'.repeat(32));
-    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE, profile, '1'] }));
+    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE, profile, '1', '-'] }));
     const ran = spawnSync(shell, ['-c', command], { input: readFileSync(archive), encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } });
     expect(ran.stderr).toBe('maws-upload-unpacked\n');
     expect(ran.status).toBe(0);
@@ -280,7 +281,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const archive = readFileSync(standIn(root, join(root, 'w')));
     for (let attempt = 0; attempt < 5; attempt++) {
       const dir = join(upload, String(attempt).repeat(32));
-      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE, join(root, 'profile'), '1'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE, join(root, 'profile'), '1', '-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
       child.stdin.on('error', () => undefined);
       child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, the stream held open
       const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
@@ -319,6 +320,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
       writeFileSync(join(root, 'src', RELEASE, 'ballast'), randomBytes(300_000)); // longer than what is held back
       const archive = standIn(root, wrapper, [`printf '%s\n' "$@" > '${join(root, 'args')}'`]);
       const bytes = readFileSync(archive).length;
+      expect(bytes).toBeGreaterThan(3 * 64 * 1024);
       const send = (session: SshSession, lettingGo: () => Promise<void>) =>
         sendAndInstall(session, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes } }, () => undefined, { confirmed: CONFIRMED, lettingGo });
       const barred = here(home);
@@ -332,7 +334,33 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
 
       const sent = await send(here(home), async () => undefined);
       expect(sent).toMatchObject({ code: 0, answer: { ok: true, release: { release: RELEASE } } });
-      expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(-4)).toEqual(['--if-newer', '--update', JSON.stringify(CONFIRMED), '']);
+      expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(8, 11)).toEqual(['--if-newer', '--update', JSON.stringify(CONFIRMED)]);
+    });
+
+    it('says when that machine began to wait for it, by its own running, so that an unpacking counts too', async () => {
+      const { root, home, profile, wrapper } = scratchHome();
+      mkdirSync(join(root, 'src', RELEASE), { recursive: true });
+      writeFileSync(join(root, 'src', RELEASE, 'ballast'), randomBytes(300_000));
+      const archive = standIn(root, wrapper, [`printf '%s\n' "$@" > '${join(root, 'args')}'`]);
+      const session = withProcesses(root, here(home), [], '1000.25 1.0');
+      const at = (uptime: string) => writeFileSync(join(session.proc, 'uptime'), `${uptime} 1.0\n`);
+      const lettingGo = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_500)); // all the rest is there, and the machine waits
+        at('1777.99');
+      };
+      async function* slowly(stdin: AsyncIterable<Uint8Array>) {
+        let first = true;
+        for await (const piece of stdin) {
+          yield piece;
+          if (first) await new Promise((resolve) => setTimeout(resolve, 500));
+          if (first) at('1300.50'); // the copy took that long
+          first = false;
+        }
+      }
+      const slow: SshSession = { ...session, run: (command, options) => session.run(command, { ...options, stdin: slowly(options!.stdin as AsyncIterable<Uint8Array>) }) };
+      await sendAndInstall(slow, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, { confirmed: CONFIRMED, lettingGo });
+      const args = readFileSync(join(root, 'args'), 'utf8').split('\n');
+      expect(args.slice(args.indexOf('--update'), -1)).toEqual(['--update', JSON.stringify(CONFIRMED), '--since', '1300']);
     });
 
     it('a small archive is held back whole', async () => {
@@ -344,15 +372,70 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     });
   });
 
-  it('clears what an upload killed days ago left, which nobody else would', async () => {
+  /** The machine's processes, as its /proc has them: each by its command line. */
+  function withProcesses(root: string, session: ReturnType<typeof localSession>, lines: readonly string[], uptime = '5000.25 9000.00') {
+    const proc = join(root, 'proc');
+    rmSync(proc, { recursive: true, force: true });
+    for (const [at, line] of [['self', 'sh'] as const, ...lines.map((line, n) => [String(100 + n), line] as const)]) {
+      mkdirSync(join(proc, at), { recursive: true });
+      writeFileSync(join(proc, at, 'cmdline'), line.replaceAll(' ', '\0'));
+    }
+    writeFileSync(join(proc, 'uptime'), `${uptime}\n`);
+    const run: SshSession['run'] = (command, options) => session.run('args' in command ? { ...command, args: command.args.map((arg) => arg.replaceAll('/proc/', `${proc}/`)) } : command, options);
+    return { ...session, proc, run };
+  }
+
+  it('clears what an ended upload left, however young, and none that somebody is at, however old', async () => {
     const { root, home, profile, wrapper, upload } = scratchHome();
-    const [old, young] = [join(upload, '1'.repeat(32)), join(upload, '2'.repeat(32))];
-    for (const dir of [old, young]) mkdirSync(join(dir, 'x'), { recursive: true });
+    const [ended, going, theirs] = [join(upload, '1'.repeat(32)), join(upload, '2'.repeat(32)), join(upload, 'notes')];
+    for (const dir of [ended, going, theirs]) mkdirSync(join(dir, 'x'), { recursive: true });
     const days = new Date(Date.now() - 2 * 86_400_000);
-    utimesSync(old, days, days);
+    utimesSync(going, days, days);
     const archive = standIn(root, wrapper);
-    await installMawsd(localSession({ HOME: home, PATH: '/usr/bin:/bin' }), { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, clock());
-    expect(readdirSync(upload)).toEqual(['2'.repeat(32)]);
+    const session = withProcesses(root, localSession({ HOME: home, PATH: '/usr/bin:/bin' }), ['init', `/bin/sh -c x sh ${upload} ${going} ${RELEASE}`]);
+    await installMawsd(session, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, clock());
+    expect(readdirSync(upload)).toEqual(['2'.repeat(32), 'notes']);
+    await installMawsd(localSession({ HOME: home, PATH: '/usr/bin:/bin' }), { ...FACTS, home, profile, os: 'Linux' }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, clock());
+    if (!existsSync('/proc/self/cmdline')) expect(readdirSync(upload)).toEqual(['2'.repeat(32), 'notes']); // who is at it can't be told: it stays
+  });
+
+  describe('where too little is free', () => {
+    const NEEDS = PACK.bytes + 2 * PACK.unpackedBytes;
+    async function short(free: string, make: (at: { mawsd: string; upload: string }) => void = () => undefined, taken = false) {
+      const { root, home, profile, wrapper, upload } = scratchHome();
+      const mawsd = dirname(upload);
+      mkdirSync(join(mawsd, 'releases'), { recursive: true });
+      make({ mawsd, upload });
+      const bin = join(root, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'df'), `#!/bin/sh\n${free}\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nx 1 1 %s 1%% /\\n' "$free"\n`.replaceAll('$M', mawsd), { mode: 0o755 });
+      writeFileSync(join(bin, 'flock'), `#!/bin/sh\n${taken ? 'exit 1' : 'exit 0'}\n`, { mode: 0o755 });
+      const archive = standIn(root, wrapper);
+      const session = withProcesses(root, localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin` }), []);
+      const ran = await sendAndInstall(session, { ...FACTS, home, profile, freeBytes: NEEDS - 1 }, { archive, pack: PACK }, () => undefined).then(({ answer }) => (answer?.ok === true ? 'installed' : 'refused'), (error: { reason: string }) => error.reason);
+      return { ran, releases: readdirSync(join(mawsd, 'releases')) };
+    }
+    const kib = (bytes: number) => Math.ceil(bytes / 1024);
+    it('what an ended install left is cleared first, and it goes on with the room that gives', async () => {
+      const free = `free=${kib(NEEDS)}; [ ! -e '$M/releases/.x.7.staged' ] && [ ! -e '$M/upload/${'1'.repeat(32)}' ] || free=1000`;
+      const left = ({ mawsd, upload }: { mawsd: string; upload: string }) => {
+        mkdirSync(join(mawsd, 'releases', '.x.7.staged', 'a'), { recursive: true });
+        mkdirSync(join(upload, '1'.repeat(32), 'a'), { recursive: true });
+      };
+      expect(await short(free, left)).toEqual({ ran: 'installed', releases: [] });
+    });
+    it('a copy another install is at now stays, and it is refused', async () => {
+      expect(await short('free=1000', ({ mawsd }) => mkdirSync(join(mawsd, 'releases', '.x.7.staged'), { recursive: true }), true)).toEqual({ ran: 'no-room', releases: ['.x.7.staged'] });
+    });
+    it('the release that lies there already needs no second room', async () => {
+      const lies = ({ mawsd }: { mawsd: string }) => {
+        mkdirSync(join(mawsd, 'releases', RELEASE), { recursive: true });
+        writeFileSync(join(mawsd, 'releases', RELEASE, 'package.json'), '{}');
+      };
+      const free = `free=${kib(NEEDS - PACK.unpackedBytes)}`;
+      expect(await short(free)).toMatchObject({ ran: 'no-room' });
+      expect(await short(free, lies)).toMatchObject({ ran: 'installed' });
+    });
   });
 
   // a tar says it in its own words and its machine's language, and GNU's not at all where a write came out short
@@ -371,6 +454,6 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const session = machine();
     const facts = { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes + 9 };
     await expect(sendAndInstall(session, facts, { archive: archiveFile(), pack: PACK }, () => undefined, { room: 10 })).rejects.toMatchObject({ reason: 'no-room' });
-    expect(session.ran).toEqual([]);
+    expect(session.ran.filter(({ command }) => command.includes('tar '))).toEqual([]);
   });
 });

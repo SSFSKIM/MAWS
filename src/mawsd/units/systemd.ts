@@ -13,7 +13,10 @@ import { dirname, join } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { configHome } from '@shared/daemon/profile';
 import { memoryPoolFlags } from '@shared/host/launch-flags';
-import { DEFAULT_LABEL, LingerError, must, readIfPresent, restoreFile, UnitError, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
+import { DEFAULT_LABEL, LingerError, must, readIfPresent, restoreFile, UnderWayError, UnitError, writeWhole, type Unit, type UnitDeps, type UnitSpec } from './unit';
+
+// How long a restart is waited for: systemd gives one that hangs 90 s to stop, kills it, and gives the next as long to start.
+const RESTARTS_MS = 200_000;
 
 export function systemdUnitName(label: string): string {
   return label === DEFAULT_LABEL ? 'mawsd.service' : `${label}.service`;
@@ -53,6 +56,14 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
   const ctl = (...args: string[]) => deps.run('systemctl', ['--user', ...args]);
   const enabled = () => ctl('is-enabled', name).stdout.trim() === 'enabled';
   const active = () => ctl('is-active', name).stdout.trim() === 'active';
+  // The client's end is not the job's: one that gave up, or was ended, leaves the manager at it
+  const moves = (...args: string[]) => {
+    const ran = deps.run('systemctl', ['--user', ...args], { timeoutMs: RESTARTS_MS });
+    if (ran.status === 0) return;
+    const said = `systemctl --user ${args.join(' ')} failed (${ran.status ?? 'signal'}): ${(ran.stderr || ran.stdout).trim()}`;
+    if (/^[1-9]\d*$/.test(ctl('show', name, '-p', 'Job', '--value').stdout.trim())) throw new UnderWayError(`${said}; ${name} is still being restarted`);
+    if (ran.status !== null || !active()) throw new UnitError(said);
+  };
   const reachable = () => {
     const shown = ctl('show-environment');
     if (shown.status !== 0) throw new UnitError(`systemctl --user has no user manager here, so no unit is installed: ${(shown.stderr || shown.stdout).trim()}`, 2);
@@ -86,10 +97,10 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
         // failure leaves no new daemon running (board ticket 934: the install's rollback of `current` then holds whole)
         linger();
         if (changed) must(deps.run, 'systemctl', ['--user', 'daemon-reload']);
-        if (!wasEnabled || !wasActive) must(deps.run, 'systemctl', ['--user', 'enable', '--now', name]);
-        if (changed && wasActive) must(deps.run, 'systemctl', ['--user', 'restart', name]);
+        if (!wasEnabled || !wasActive) moves('enable', '--now', name);
+        if (changed && wasActive) moves('restart', name);
       } catch (error) {
-        if (changed) {
+        if (changed && !(error instanceof UnderWayError)) {
           // so a retry sees the change and completes it; the manager reloads the file as it was, best effort
           restoreFile(file, before);
           deps.run('systemctl', ['--user', 'daemon-reload']);
@@ -114,7 +125,7 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
       return present || wasEnabled || wasActive;
     },
     restart() {
-      must(deps.run, 'systemctl', ['--user', 'restart', name]);
+      moves('restart', name);
     },
     running: () => active(),
     start() {

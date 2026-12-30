@@ -173,10 +173,34 @@ describe('broken off, and completed by the next', () => {
   it('from the release that lies there itself, with nothing copied', async () => {
     pack(NEW);
     await flipped();
-    free = 0;
     const program = packProgram(join(root(), 'current'));
     await expect(installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program, ifNewer: true, unprivileged: true, confirmed: confirmed() }, deps())).resolves.toMatchObject({ change: 'updated' });
     expect(runs).toBe(name(NEW));
+  });
+  it.each<[string, () => void, string]>([
+    ['the room went', () => void (free = 0), 'no-room'],
+    ['its key is another', () => identity(REF, 'another'), 'changed'],
+    ['another build was started', () => start(name(THIRD)), 'changed'],
+    ['its unit is another profile’s', () => void (managers.unitLines = 'user_manager=yes\nunit_load=loaded\nunit_environment=MAWS_USER_DATA=/srv/other\n'), 'other-profile'],
+  ])('goes through the last look too: %s after the first', async (_, meanwhile, reason) => {
+    pack(NEW);
+    pack(THIRD);
+    await flipped();
+    let asked = 0;
+    const run: InstallDeps['run'] = (command, args, options) => {
+      if (command === 'sh' && (asked += 1) === 1) meanwhile(); // the unit is read between the two looks
+      return deps().run(command, args, options);
+    };
+    await expect(update({}, NEW, { run })).rejects.toEqual(refused(reason));
+    expect(managers.changes()).toEqual([]);
+    expect(current()).toBe(name(NEW));
+  });
+  it('that somebody else started meanwhile is up to date', async () => {
+    pack(NEW);
+    await flipped();
+    const run: InstallDeps['run'] = (command, args, options) => (command === 'sh' && start(name(NEW)), deps().run(command, args, options));
+    await expect(update({}, NEW, { run })).resolves.toMatchObject({ change: 'unchanged' });
+    expect(managers.changes()).toEqual([]);
   });
   it('its own unit file written and not yet read by the manager: read again, then judged as ever', async () => {
     const line = 'unit_unreadable=NeedDaemonReload yes (its files changed since they were loaded)';
@@ -197,6 +221,20 @@ describe('broken off, and completed by the next', () => {
 });
 
 describe('it ends or it never will', () => {
+  it('and it began when the machine began to wait for the last piece, whatever the unpacking took', async () => {
+    let up = 5_000;
+    const spent = (s: number, over: Partial<InstallDeps> = {}) =>
+      installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program: pack(NEW), ifNewer: true, unprivileged: true, confirmed: confirmed(), since: up - s }, deps({ uptime: () => up, ...over }));
+    await expect(spent(UPDATE_LASTS_MS / 1_000 + 1)).rejects.toEqual(refused('late'));
+    untouched();
+    const waits: FileLock = async () => ((clock += 200_000), () => {});
+    await expect(spent(UPDATE_LASTS_MS / 1_000 - 100, { lock: waits })).rejects.toEqual(refused('late'));
+    untouched();
+    up = 100; // the machine was started anew: what it waited then is nothing to go by
+    await expect(spent(-50)).rejects.toEqual(refused('late'));
+    up = 5_000;
+    await expect(spent(100)).resolves.toMatchObject({ change: 'updated' });
+  });
   it('nothing is flipped once ten minutes have passed since it began, the wait for the lock and the copy included', async () => {
     const waits: FileLock = async () => ((clock += UPDATE_LASTS_MS + 1), () => {});
     await expect(update({}, NEW, { lock: waits })).rejects.toEqual(refused('late'));
@@ -206,6 +244,34 @@ describe('it ends or it never will', () => {
     untouched();
     const justInTime = () => ((clock += UPDATE_LASTS_MS / 2 - 1_000), free); // asked for two directories
     await expect(update({}, NEW, { free: justInTime })).resolves.toMatchObject({ change: 'updated' });
+  });
+});
+
+describe('a restart that takes the service manager long', () => {
+  const RESTART = `systemctl --user restart ${UNIT}`;
+  it('is waited for as long as it may stop one that hangs, and start the next', async () => {
+    await update();
+    expect(managers.bounds.get(RESTART)).toBeGreaterThanOrEqual(180_000);
+    start(null);
+    await update({ ran: name(NEW) }, THIRD);
+    expect(managers.bounds.get(`systemctl --user enable --now ${UNIT}`)).toBeGreaterThanOrEqual(180_000);
+  });
+  it('and is under way still: nothing is put back beneath it, and that is what it says', async () => {
+    managers.script(RESTART, { status: null });
+    managers.jobs.set(UNIT, 77);
+    await expect(update()).rejects.toMatchObject({ name: 'UnderWayError' });
+    expect(current()).toBe(name(NEW));
+    expect(managers.changes()).toEqual([RESTART]);
+  });
+  it('and ended as the wait for it did: it is done', async () => {
+    managers.script(RESTART, { status: null });
+    await expect(update()).resolves.toMatchObject({ change: 'updated' });
+    expect(current()).toBe(name(NEW));
+  });
+  it('that the manager refused is put back, as ever', async () => {
+    managers.script(RESTART, { status: 1, stderr: 'Job for mawsd.service failed' });
+    await expect(update()).rejects.toMatchObject({ name: 'UnitError' });
+    expect(current()).toBe(name(OLD));
   });
 });
 
@@ -242,8 +308,18 @@ describe('the command', () => {
   it('answers what it did, what it didn’t and why, as values', async () => {
     expect(await cli(['--update', JSON.stringify(confirmed({ key: 'other' }))])).toMatchObject({ code: 1, said: { ok: false, reason: 'changed', what: 'key' } });
     expect(await cli(['--update', JSON.stringify(confirmed({ ran: name(THIRD) }))])).toMatchObject({ code: 1, said: { ok: false, reason: 'changed', what: 'build', there: name(OLD) } });
-    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'replaced', unit: { change: 'updated' } } });
+    managers.script(`systemctl --user restart ${UNIT}`, { status: null });
+    managers.jobs.set(UNIT, 77);
+    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 1, said: { ok: false, reason: 'under-way' } });
+    managers.jobs.clear();
+    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'updated' } } });
     expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'unchanged' } } });
+  });
+  it('takes since when the machine waits, in seconds of its own running', async () => {
+    const up = Number(existsSync('/proc/uptime') ? readFileSync('/proc/uptime', 'utf8').split(' ')[0] : 0);
+    expect(await cli(['--update', JSON.stringify(confirmed()), '--since', 'soon'])).toMatchObject({ code: 1, said: null });
+    if (up > 2 * (UPDATE_LASTS_MS / 1_000)) expect(await cli(['--update', JSON.stringify(confirmed()), '--since', String(up - 700)])).toMatchObject({ code: 1, said: { reason: 'late' } });
+    untouched();
   });
   it('takes nothing that isn’t what was confirmed, nor a build that isn’t the one it brings', async () => {
     expect(await cli(['--update', '{"ref":"x"}'])).toMatchObject({ code: 1, said: null });

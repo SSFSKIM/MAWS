@@ -85,6 +85,15 @@ export class LingerError extends UnitError {
   }
 }
 
+// RW11 H5: the manager is still at what it was asked for: whoever waited for it gave up, and it goes on by itself. Nothing is
+// to be put back beneath it.
+export class UnderWayError extends UnitError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnderWayError';
+  }
+}
+
 // Runs a command that must succeed, or throws naming it and what it said.
 export function must(run: CommandRunner, command: string, args: readonly string[]): CommandResult {
   const result = run(command, args);

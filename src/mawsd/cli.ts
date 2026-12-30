@@ -45,7 +45,7 @@ import { downloadTo, installRenderRuntime, renderRuntimeStatus, uninstallRenderR
 import type { FileLock } from './file-lock';
 import { readElectronPin, readRenderRuntime, zipName } from './render-runtime';
 import { USAGE as RUN_USAGE } from './run-args';
-import { DEFAULT_LABEL, LingerError, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
+import { DEFAULT_LABEL, LingerError, UnderWayError, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
 
 export const EXIT = { done: 0, failed: 1, unavailable: 2, notRunning: 3, notListed: 4 } as const;
 const WAIT_DEFAULT_S = 300; // a bare `--wait`'s seconds, and `provision`'s wait when it is given none (the module's)
@@ -75,7 +75,7 @@ export const USAGE = `usage: mawsd <command> [--profile <dir>] [--label <label>]
                                    the provisioning code is read from stdin or a prompt (P5 O14)
   endpoint revoke|grant <file|->   a signed org state or grant, from a file or on stdin
   endpoint sync [--json]           the org state read from the hub now, a listed enrollment promoted (P5 O7 M10)
-  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>] [--json] [--unprivileged] [--if-newer] [--update <confirmed>]
+  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>] [--json] [--unprivileged] [--if-newer] [--update <confirmed> [--since <seconds>]]
                                    on Linux the default profile's unit installs the pack it runs from (pnpm mawsd:pack);
                                    --if-newer only over no release or an older one, --unprivileged never with sudo;
                                    --update is the app's, for an update confirmed on another Mac
@@ -693,7 +693,7 @@ async function sheet(context: Context, args: readonly string[]): Promise<number>
 // codes; `--if-newer` and `--unprivileged` are installDaemon's (install.ts).
 async function install(context: Context, args: readonly string[]): Promise<number> {
   const { deps, profileDir } = context;
-  const given = options(args, ['--delegation-id', '--runtime', '--entry', '--update'], ['--json', '--unprivileged', '--if-newer']);
+  const given = options(args, ['--delegation-id', '--runtime', '--entry', '--update', '--since'], ['--json', '--unprivileged', '--if-newer']);
   const path = (flag: string, fallback: string) => {
     const value = given.get(flag);
     if (value === undefined) return fallback;
@@ -707,12 +707,14 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   const delegation = given.get('--delegation-id');
   const json = given.has('--json');
   const confirmed = confirmedOf(given.get('--update'));
+  const since = given.get('--since');
+  if (since !== undefined && !/^\d{1,12}$/.test(String(since))) throw new Usage('--since takes seconds, as /proc/uptime counts them');
   let result: InstallResult;
   try {
     const label = requiredLabel(context); // a profile with no unit label is refused as a UnitError, in JSON under --json
     // P5 O2 M8: the default profile's Linux unit runs the release directory's `current`, with that release's own runtime
     if (deps.platform === 'linux' && label === DEFAULT_LABEL && given.has('--runtime')) throw new Usage(`${label}'s unit runs its release's own runtime; --runtime is for another --label`);
-    result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged'), ...(confirmed !== undefined && { confirmed }) }, installDeps(deps));
+    result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged'), ...(confirmed !== undefined && { confirmed, ...(since !== undefined && { since: Number(since) }) }) }, installDeps(deps));
   } catch (error) {
     if (!json || error instanceof Usage) throw error; // a usage error stays the text it is, with the usage
     deps.out(`${JSON.stringify(installRefusal(error))}\n`);
@@ -754,6 +756,7 @@ function installAnswer(result: InstallResult) {
 function installRefusal(error: unknown) {
   const detail = error instanceof Error ? error.message : String(error);
   if (error instanceof InstallRefusal) return { ok: false, reason: error.reason, detail, ...(error.what !== undefined && { what: error.what, there: error.there ?? null }) };
+  if (error instanceof UnderWayError) return { ok: false, reason: 'under-way', detail };
   if (error instanceof LingerError) return { ok: false, reason: 'linger', detail, user: error.user };
   if (error instanceof UnitError && error.code === EXIT.unavailable) return { ok: false, reason: 'no-user-manager', detail };
   return { ok: false, reason: 'failed', detail };

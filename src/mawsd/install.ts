@@ -45,7 +45,7 @@ import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, release
 import { lastLook, reloadOwn, runningRelease, type LookDeps } from './update';
 import { launchdUnit } from './units/launchd';
 import { systemdUnit } from './units/systemd';
-import { DEFAULT_LABEL, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
+import { DEFAULT_LABEL, UnderWayError, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
@@ -54,6 +54,7 @@ export interface InstallDeps extends UnitDeps {
   // RW11 H5: what an update looks at, unless a test says it
   now?: LookDeps['now'];
   exeOf?: LookDeps['exeOf'];
+  uptime?: LookDeps['uptime'];
   free?(dir: string): number;
 }
 
@@ -132,6 +133,7 @@ export interface InstallOptions {
   ifNewer?: boolean; // board ticket 934: install the pack only over no release or an older one (A27)
   unprivileged?: boolean; // board ticket 934: never sudo, lingering included
   confirmed?: Confirmed; // RW11 H5: an update asked for on another Mac, with what was confirmed there (update.ts); with `ifNewer`
+  since?: number; // and when this machine began to wait for the last piece of the release: seconds of its own running
 }
 
 // Residue 21: the canonical unit never runs code from a working checkout. Under the default profile's label, a Mac's
@@ -168,8 +170,8 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
   const pack: Pack | null = deps.platform === 'linux' && label === DEFAULT_LABEL ? packOf(options.program.entry) : null;
   if (options.confirmed !== undefined && (pack === null || releaseIdentity(pack.root)?.sha !== options.confirmed.asked)) throw new UnitError(`--update: ${pack?.release ?? options.program.entry} is not the build that was asked for`);
   if (pack === null) return activate(options, deps, unit, null);
-  // its ten minutes begin here, before the wait for the lock
-  const look = options.confirmed === undefined ? null : lastLook(options.confirmed, options.profileDir, unit, deps);
+  // its ten minutes began with the wait for the last piece, else here, before the wait for the lock
+  const look = options.confirmed === undefined ? null : lastLook(options.confirmed, options.profileDir, unit, deps, options.since);
 
   mkdirSync(releasesRoot(deps.home), { recursive: true });
   // board ticket 934: --if-newer is the app's install over SSH, whose remote command lives on when its channel closes
@@ -218,7 +220,8 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const ignoredDelegationId = delegationId !== undefined && ref !== null && !ref.startsWith(`${delegationId}_`) ? delegationId : null;
   // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run it (below)
   const kept = decision === 'same' && installed?.state === 'identified' ? installed.release : null;
-  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home, look === null ? {} : { flipping: () => flipping(deps, profileDir, look), uncopied: (error) => uncopied(deps, profileDir, error) });
+  if (look !== null && kept !== null && flipping(deps, profileDir, look) === 'runs') return upToDate(options, deps, unit);
+  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home, look === null ? {} : { flipping: () => void flipping(deps, profileDir, look), uncopied: (error) => uncopied(deps, profileDir, error) });
 
   const wrapper = wrapperPath(profileDir);
   const mawsWrapper = wrapperPath(profileDir, 'maws');
@@ -249,7 +252,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     // command line runs `current` through the wrapper, so it stays. With a unit file, an unreachable manager may be a
     // passing one whose lingering daemon still runs the previous release: put it back, so the retry restarts the unit.
     const noManagerEver = error instanceof UnitError && error.code === 2 && !unitWasInstalled;
-    if (flip?.flipped && !noManagerEver) restoreCurrent(deps.home, flip.previous);
+    if (flip?.flipped && !noManagerEver && !(error instanceof UnderWayError)) restoreCurrent(deps.home, flip.previous);
     throw error;
   }
   const release = flip === null ? null : { ...flip, pruned: pruneReleases(deps.home) };
@@ -279,12 +282,13 @@ function uncopied(deps: InstallDeps, profileDir: string, error: unknown): void {
   if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: the copy failed (${(error as Error).message}) with ${room} bytes left; the installed release runs on`);
 }
 
-// RW11 H5: the release lies there whole, and the next thing is the flip.
-function flipping(deps: InstallDeps, profileDir: string, look: NonNullable<ReturnType<typeof lastLook>>): void {
+// RW11 H5: the release lies there whole, and the next thing is the flip, or the restart that an ended one still owes.
+function flipping(deps: InstallDeps, profileDir: string, look: ReturnType<typeof lastLook>): ReturnType<typeof look> {
   established(deps, profileDir);
   const room = roomFor(deps, profileDir);
-  look();
-  if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: ${room} bytes are left beside the release, and ${UPDATE_ROOM_BYTES} are needed; nothing was changed`);
+  const stands = look();
+  if (stands !== 'runs' && room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: ${room} bytes are left beside the release, and ${UPDATE_ROOM_BYTES} are needed; nothing was changed`);
+  return stands;
 }
 
 // The build asked for runs: somebody else's update was first, and nothing is restarted for this one.

@@ -5,7 +5,7 @@
 //
 // Which build runs is told by the release whose runtime the service's main process has open. `current` may name another
 // one: an update killed between the flip and the restart leaves the older one running, and the next completes it.
-import { readlinkSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { UPDATE_LASTS_MS, type Confirmed } from '@shared/daemon/confirmed';
@@ -21,7 +21,17 @@ export type Stands = 'runs' | 'lies' | 'differs';
 export interface LookDeps extends Pick<UnitDeps, 'run' | 'home'> {
   now?(): number;
   exeOf?(pid: number): string | null;
+  uptime?(): number | null;
 }
+
+/** Seconds this machine has run, asleep too, whatever its clock is set to. */
+const procUptime = (): number | null => {
+  try {
+    return Number.parseFloat(readFileSync('/proc/uptime', 'utf8'));
+  } catch {
+    return null;
+  }
+};
 
 const procExe = (pid: number): string | null => {
   try {
@@ -44,8 +54,13 @@ export function runningRelease(unit: Pick<Unit, 'name'>, { run, home, exeOf = pr
 
 const changed = (what: 'ref' | 'key' | 'build', why: string, there: string | null = null) => new InstallRefusal('changed', `--update: ${why}; nothing was changed`, { what, there });
 
-/** A look at the machine against what was confirmed, as often as it is asked: the first call begins the ten minutes. */
-export function lastLook(confirmed: Confirmed, profileDir: string, unit: Unit, deps: LookDeps): () => Stands {
+/**
+ * A look at the machine against what was confirmed, as often as it is asked. Its ten minutes began at `since`, by the
+ * machine's own running, else now.
+ */
+export function lastLook(confirmed: Confirmed, profileDir: string, unit: Unit, deps: LookDeps, since?: number): () => Stands {
+  const up = since === undefined ? 0 : (deps.uptime ?? procUptime)();
+  const spent = since === undefined ? 0 : up === null || up < since ? Infinity : (up - since) * 1_000;
   const now = deps.now ?? Date.now;
   const [began, ticked] = [now(), performance.now()]; // the clock may be set, and the ticks stand still while a machine sleeps
   return () => {
@@ -65,7 +80,7 @@ export function lastLook(confirmed: Confirmed, profileDir: string, unit: Unit, d
     const lies = installed.state === 'identified' && installed.identity.sha === confirmed.asked;
     const current = currentRelease(deps.home);
     if (runs === null && !lies && current !== confirmed.ran) throw changed('build', `the current release is ${current ?? 'none'}`, current);
-    if (Math.max(now() - began, performance.now() - ticked) > UPDATE_LASTS_MS) throw new InstallRefusal('late', '--update: it began too long ago; nothing was changed');
+    if (spent + Math.max(now() - began, performance.now() - ticked) > UPDATE_LASTS_MS) throw new InstallRefusal('late', '--update: it began too long ago; nothing was changed');
     return lies ? 'lies' : 'differs';
   };
 }
