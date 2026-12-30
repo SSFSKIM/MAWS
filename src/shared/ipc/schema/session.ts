@@ -1000,7 +1000,9 @@ const p5o2Commands = {
 // `mawsd`'s services front, and the visible set for main's mirror of the spine's view. Main-only (`internal`): main and a
 // second local client send them over `machine.sock`, never a window.
 // A position in a session's stream (RL3's): the launch, and the last delivered event's `seq` and `idx` in it.
-export const StreamCursorSchema = z.strictObject({ launchId: z.string().min(1), build: z.string().min(1).optional(), seq: z.number().int(), idx: z.number().int() });
+// A build names an opening's places. Null: an older host opened it without a build;
+// absent: a plain follow with no window opening to replace, as on a pre-G13 front.
+export const StreamCursorSchema = z.strictObject({ launchId: z.string().min(1), build: z.string().min(1).nullable().optional(), seq: z.number().int(), idx: z.number().int() });
 export type StreamCursor = z.infer<typeof StreamCursorSchema>;
 const o3dCommands = {
   // The client's whole set, replacing its last, each from its cursor (null: from the snapshot); `live: true` also streams

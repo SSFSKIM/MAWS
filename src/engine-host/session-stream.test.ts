@@ -179,6 +179,22 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     expect(today.flatMap((page) => page.events)).toEqual(events);
   });
 
+  it('a selective page cannot advance a later content read past a skipped large event', async () => {
+    const options = { appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null };
+    const writer = new JournalWriter(dir, 'L', { maxBytes: JOURNAL_MAX_BYTES });
+    const normalizer = new Normalizer(options);
+    const events = [8000, 300_000, 1].flatMap((n) => normalizer.push(writer.row('meta', { event: 'notice', level: 'info', text: 'x'.repeat(n) })));
+    await writer.close();
+    const stream = new SessionStream({ ...options, journalPath: writer.path, emit: recorder().emit, ringSize: 1 });
+    stream.events(events);
+    const page = await stream.earlier({ seq: 3, idx: 0 }, FIRST_ANSWER_BYTES);
+    expect(page!.events[0]).toEqual(events[0]);
+    expect(page!.light.map((cut) => cut.at)).toEqual([1]);
+    const large = await stream.content(1, 2, 500_000);
+    expect(large.events.map((e) => e.id)).toEqual([events[1]!.id]);
+    stream.dispose();
+  });
+
   it('a limit never splits one row\'s events and marks the answer incomplete; lastSeq is the cursor for the next page', async () => {
     const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
     const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit });

@@ -1423,15 +1423,15 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
   }
 
+  function lossOf(session: RemoteSession | undefined, fields: Fields) {
+    return session?.lossOf(basisOf(String(fields.appSessionId), { launchId: String(fields.launchId), build: typeof fields.build === 'string' ? fields.build : null }));
+  }
+
   /**
    * RW5: whole events of the launch a window opened, a page the channel carries at a time (what alone passes one is left
    * out, as `session.events` leaves it). A machine that has the launch no more, or whose engine host can't give its
    * content, is answered null, on which the window opens the session again, and what is held here of the launch goes.
    */
-  function lossOf(session: RemoteSession | undefined, fields: Fields) {
-    return session?.lossOf(basisOf(String(fields.appSessionId), { launchId: String(fields.launchId), build: typeof fields.build === 'string' ? fields.build : null }));
-  }
-
   async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
     const app = String(fields.appSessionId);
     const lost = lossOf(laneNow(link, app)?.session, fields);

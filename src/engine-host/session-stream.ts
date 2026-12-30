@@ -119,7 +119,7 @@ interface JournalCursor {
   offset: number; // bytes into that file
   expected: number; // the next row's seq
   carried: SessionEvent[]; // the events of the row read past the last full page
-  through: number; // the last page's lastSeq
+  through: number; // no later read starting before this row can resume here
 }
 
 // RW5: what a content read takes of the events after its cursor: those up to a row, that an opening has a place for. It
@@ -554,12 +554,15 @@ export class SessionStream {
     let omitted: EventsSnapshot['omitted'] | null = null;
     // A row's place on this page: taken; or the page is full and the row opens the next one (carried); or, alone past the
     // byte bound, left out and the page ends after it (P5 O7 M4).
-    const admit = (row: SessionEvent[]): boolean => {
-      if (limit !== null && events.length >= limit) return (cursor.carried = row), false;
+    const admit = (whole: SessionEvent[]): boolean => {
+      // The next page can ask for other ids, even within this row.
+      const row = whole.filter(wanted);
+      if (row.length === 0) return true;
+      if (limit !== null && events.length >= limit) return (cursor.carried = whole), false;
       if (bound !== null) {
         const size = rowBytes(row);
         if (bytes + size > bound) {
-          if (events.length > 0) return (cursor.carried = row), false;
+          if (events.length > 0) return (cursor.carried = whole), false;
           omitted = { events: row.length, bytes: size - row.length, seq: row[0]!.seq };
           return false;
         }
@@ -569,7 +572,7 @@ export class SessionStream {
       return true;
     };
     const ahead = cursor.carried.length > 0 && past(cursor.carried[0]!.seq); // RW5
-    const carried = ahead ? [] : cursor.carried.filter(wanted);
+    const carried = ahead ? [] : cursor.carried;
     if (!ahead) cursor.carried = [];
     let complete = true;
     try {
@@ -586,7 +589,7 @@ export class SessionStream {
             rows += 1;
             if (row.seq !== cursor.expected) return { answer: null, rows }; // a gap: part of the launch is gone
             cursor.expected += 1;
-            const out = cursor.normalizer.push(row).filter(wanted);
+            const out = cursor.normalizer.push(row);
             if (row.seq % this.checkpointRows === 0 && !this.checkpoints.has(row.seq)) this.checkpoint({ through: row.seq, file: basename(files[cursor.file]!), index: cursor.file, offset: cursor.offset, state: serialize(cursor.normalizer.state) }); // P5 O15 M2b (§L)
             if (out.length === 0) continue;
             if (!admit(out)) {
@@ -607,7 +610,9 @@ export class SessionStream {
     }
     const left = omitted as EventsSnapshot['omitted'] | null;
     const lastSeq = left?.seq ?? events.at(-1)?.seq ?? afterSeq ?? 0;
-    cursor.through = lastSeq;
+    // A selective content read may have scanned beyond its last returned event.
+    // Reusing that offset for a different selection would skip those rows forever.
+    cursor.through = range === null ? lastSeq : (cursor.carried[0]?.seq ?? cursor.expected) - 1;
     this[range === null ? 'cursor' : 'contentCursor'] = cursor;
     return { answer: { events, lastSeq, complete, ...(left && { omitted: left }) }, rows }; // `lastSeq` is the cursor for the next call
   }

@@ -295,7 +295,7 @@ class Stream implements StreamHandle {
     public first: boolean,
     build: string | null,
   ) {
-    this.basis = cursor !== null && (light || build !== null) ? basisOf(app, { launchId: cursor.epoch, build }) : null;
+    this.basis = cursor !== null && (light || first) ? basisOf(app, { launchId: cursor.epoch, build }) : null;
   }
 
   /** Adopt the same facts whether an opening came at subscription, on request or during catch-up. */
@@ -569,7 +569,7 @@ export class SessionStreams {
   /** Whether the stream opens its launch light now. */
   #lit(stream: Stream): boolean {
     // The local front starts from now, but after a window asked for a first answer its cursor is build-scoped too.
-    return (stream.light || (stream.basis !== null && this.#first(stream))) && this.#options.opens?.() === true;
+    return (stream.light || this.#first(stream)) && this.#options.opens?.() === true;
   }
 
   #first(stream: Stream): boolean {

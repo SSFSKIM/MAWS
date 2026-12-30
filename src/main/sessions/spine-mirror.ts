@@ -42,6 +42,7 @@ import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { eventPosition } from '@shared/host/stream-catchup';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, ProjectRecord, SessionDigest } from '@shared/ipc/schema';
+import type { StreamCursor } from '@shared/ipc/schema/session';
 import { basisOf, type OpeningBasis } from '@shared/graph/opening-basis';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { AcquireOutcome } from '@shared/sessions/setup';
@@ -92,7 +93,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
   const triage = new Map<string, TriageEntry>();
   let mode: 'index' | 'scenario' = 'index';
   const statuses = new Map<AppSessionId, EngineSessionStatus>();
-  const cursors = new Map<AppSessionId, { basis: OpeningBasis; seq: number; idx: number }>();
+  const cursors = new Map<AppSessionId, { seq: number; idx: number } & ({ basis: OpeningBasis } | { launchId: string })>();
 
   const listeners: { [E in keyof SpineViewEvents]: Set<SpineViewEvents[E]> } = {
     availability: new Set(), record: new Set(), projects: new Set(), digest: new Set(), attention: new Set(), engine: new Set(), intent: new Set(), visible: new Set(),
@@ -306,11 +307,12 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       if (!answer.ok) log(`[spine-mirror] machine.client: ${answer.error.code} ${answer.error.message}`);
     });
     const gen = generation;
-    const sessions = [...statuses].filter(([, status]) => status.process !== 'exited').map(([appSessionId]) => {
+    const sessions = [...statuses].filter(([, status]) => status.process !== 'exited').map(([appSessionId]): { appSessionId: AppSessionId; cursor: StreamCursor | null } => {
       const at = cursors.get(appSessionId);
       if (!at) return { appSessionId, cursor: null };
+      if (!('basis' in at)) return { appSessionId, cursor: at };
       const { basis: { launchId, build }, seq, idx } = at;
-      return { appSessionId, cursor: { launchId, seq, idx, ...(build !== null && { build }) } };
+      return { appSessionId, cursor: { launchId, seq, idx, build } };
     });
     const asked = new Map(statuses); // the statuses this follow answers for: one heard since is newer than its answer
     void hosts.dispatch('machine', 'session.follow', { sessions, live: true }).then(async (answer) => {
@@ -349,16 +351,17 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       // A cursor still at its status's row (`idx` -1: no event of the launch received yet) takes the launch's first event
       // received, wherever it is: a stream replaying the launch from its start sends rows below that status's
       // `lastEventSeq`, and the cursor goes by what was received.
-      if (cursor && cursor.basis.launchId === at.launch && cursor.idx >= 0 && (at.seq < cursor.seq || (at.seq === cursor.seq && at.idx <= cursor.idx))) continue;
-      const basis = cursor?.basis.launchId === at.launch ? cursor.basis : basisOf(appSessionId, { launchId: at.launch });
-      cursors.set(appSessionId, { basis, seq: at.seq, idx: at.idx });
+      const owner = cursor && 'basis' in cursor ? cursor.basis : cursor;
+      if (cursor && owner?.launchId === at.launch && cursor.idx >= 0 && (at.seq < cursor.seq || (at.seq === cursor.seq && at.idx <= cursor.idx))) continue;
+      const here = cursor && 'basis' in cursor && cursor.basis.launchId === at.launch ? { basis: cursor.basis } : { launchId: at.launch };
+      cursors.set(appSessionId, { ...here, seq: at.seq, idx: at.idx });
     }
   };
 
   // A status heard, or (in launch mode scenario) read: a launch new to the mirror opens its cursor at its last journaled row
   function takeStatus(id: AppSessionId, status: EngineSessionStatus): void {
     const cursor = cursors.get(id);
-    if (cursor?.basis.launchId !== status.launchId) cursors.set(id, { basis: basisOf(id, status), seq: status.lastEventSeq, idx: -1 });
+    if (!cursor || ('basis' in cursor ? cursor.basis : cursor).launchId !== status.launchId) cursors.set(id, { launchId: status.launchId, seq: status.lastEventSeq, idx: -1 });
     statuses.set(id, status);
     fire('engine', id, status);
   }
@@ -460,7 +463,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
     hosts.onEvent('session.opened', ({ appSessionId, opening }) => {
       const id = appSessionId as AppSessionId;
       if (opening === null) cursors.delete(id);
-      else if (opening.build !== undefined) cursors.set(id, { basis: basisOf(id, opening), seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
+      else cursors.set(id, { basis: basisOf(id, opening), seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
     }),
     hosts.onStreaming('machine', () => {
       generation += 1;

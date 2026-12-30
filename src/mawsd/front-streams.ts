@@ -166,7 +166,7 @@ class ClientFollower implements Follower {
     for (const app of live) if (!this.#streams.has(app)) this.#open(app, null, true, from);
   }
 
-  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now', build?: string): void {
+  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now', build?: string | null): void {
     const stream = new ClientStream(app, auto, this.post, this.options.log);
     this.#streams.set(app, stream);
     stream.handle = this.core.openStream({ app, cursor, view: 'full', from, ...(build !== undefined && { first: true, build }) }, stream);

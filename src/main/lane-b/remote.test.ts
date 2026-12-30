@@ -745,8 +745,6 @@ describe('session.events', () => {
     expect(l.of('remote.historyTooLarge')).toEqual([{ appSessionId: APP, window: 'older' }]);
   });
 
-  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
-  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
   it.each(['session.earlier', 'session.content'] as const)('%s: a late negative answer belongs only to the telling that asked', async (name) => {
     const l = lab();
     l.link.peers.push('rl2.light-opening', 'rl2.first-answer');
@@ -833,6 +831,8 @@ describe('session.events', () => {
     expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
   });
 
+  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
+  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);
