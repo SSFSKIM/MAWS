@@ -232,7 +232,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   test.setTimeout(600_000);
   const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
   const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-  const s = await stage(false, undefined, (here, there) => {
+  const s = await stage(false, 'rl2.machine-customize-connectors' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
     here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
@@ -251,9 +251,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await open(page);
       await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
       const list = sheet(`Make ${NAME} like this Mac`);
-      await expect(list).toContainText(`4 things go to ${NAME}. What only ${NAME} has stays as it is.`, { timeout: 60_000 });
-      await list.getByRole('checkbox', { name: 'linear' }).uncheck(); // a connector has its own scene
-      await expect(list).toContainText(`3 things go to ${NAME}.`);
+      await expect(list).toContainText(`3 things go to ${NAME}. What only ${NAME} has stays as it is.`, { timeout: 60_000 });
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Plugin from github.com/cartographers/plugins');
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Runs code there: hooks and a server');
       await expect(list.getByRole('listitem').filter({ hasText: 'code-review' })).toContainText('1.2.0 to the newest in its marketplace, 1.4.0 or later');
