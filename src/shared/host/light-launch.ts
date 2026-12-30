@@ -400,10 +400,12 @@ export class LightLaunch {
     const events: OpeningEvent[] = [];
     let lightThrough: number | null = null;
     for (const [i, p] of [...witnesses, ...part].entries()) {
-      const json = (i >= witnesses.length ? newest.get(p.id) : undefined) ?? small(p, limit);
+      const recent = i >= witnesses.length ? newest.get(p.id) : undefined;
+      const json = recent ?? small(p, limit);
       if (!json) continue;
       const event = JSON.parse(json) as OpeningEvent;
-      if (isLight(event) && !isUndrawn(event)) lightThrough = event.seq;
+      // A large head in the newest part is drawn now, not awaiting a content read.
+      if (recent === undefined && isLight(event) && !isUndrawn(event)) lightThrough = event.seq;
       events.push(event);
     }
     return { events, lightThrough, bytes: Buffer.byteLength(JSON.stringify(marksApart(events))) };
