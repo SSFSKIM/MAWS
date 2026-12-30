@@ -1,15 +1,23 @@
 // RW4: a session's pane once access to it was taken away: why, and nothing of it. RW11 H3: where its machine is none of the
 // person's any more, with what they wrote here and never sent, to read and to copy; nothing sends it.
+import { useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineLeft } from '../lane-b/access';
 import { useWordsLeftHere } from '../lane-b/left-words';
 import { LinkMiddleWords } from '../lane-b/link-status';
+import { SECONDARY } from '../sessions/ui';
 
 export const NOT_SENT_HERE = 'You wrote this and didn’t send it';
 
 export function GonePane({ appSessionId, words }: { appSessionId: AppSessionId; words: string }) {
   const left = useMachineLeft(appSessionId);
   const wrote = useWordsLeftHere(left ? appSessionId : null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = () =>
+    void navigator.clipboard.writeText(wrote ?? '').then(
+      () => setCopied(wrote),
+      (error: unknown) => console.error('[session] the unsent words were not copied', error),
+    );
   if (wrote === null) return <LinkMiddleWords phase="removed" words={words} />;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
@@ -17,7 +25,12 @@ export function GonePane({ appSessionId, words }: { appSessionId: AppSessionId; 
         <LinkMiddleWords phase="removed" words={words} />
       </div>
       <section aria-label={NOT_SENT_HERE} className="thread-column flex flex-col gap-1 p-6 text-ui">
-        <p className="m-0 text-ui-sm text-fg-muted">{NOT_SENT_HERE}</p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="m-0 text-ui-sm text-fg-muted">{NOT_SENT_HERE}</p>
+          <button type="button" className={SECONDARY} onClick={copy}>
+            {copied === wrote ? 'Copied' : 'Copy'}
+          </button>
+        </div>
         <p data-left-words="" className="m-0 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{wrote}</p>
       </section>
     </div>

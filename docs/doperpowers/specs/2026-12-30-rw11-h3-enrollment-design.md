@@ -123,6 +123,8 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 
 I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer joins this list, from whichever of H1 and H3 lands second: with `machines.departures.add` in main, or `followDepartures` in a window.
 
+Four rows came out of the building otherwise than first approved, and were approved so on 30 December: the SSH link, New chat's place, the sidebar removals owed and the sent-words records.
+
 | Store | Re-enrolled | Removed |
 |---|---|---|
 | kept conversations, waiting words | go (the sealed store, as today), with a word where a waiting message of the person's goes | the same |
@@ -138,7 +140,7 @@ I chose clearing over binding: eight stores hold a ref, most in shapes of their 
 
 Words a person typed are theirs, not the old enrollment's. Unsaved edits and drafts are never sent or saved by themselves; a save or a send to the machine's new enrollment is checked as after any reopening (X7), and they end as they do today.
 
-The review of a removal says what goes, on every Mac, before it is signed, and what becomes of the others' rights: a machine of this build says that it ends them (`rl2.removal`), of one that can't be asked the review says "unless it runs an older MAWS".
+The review of a removal ("Drop…" in the machine's row, and "drop" wherever the app names that press) says what happens to people first, before what is signed: what goes on every Mac, what stays there as text, and what becomes of the others' rights. A machine of this build says that it ends them (`rl2.removal`); of one that can't be reached the review says so, and what an older one does.
 
 ## Mixed versions
 

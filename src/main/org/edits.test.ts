@@ -364,12 +364,12 @@ describe('the machine composers (M4b)', () => {
     expect(entryOf(retired.draft, refs.mini)).toBeUndefined();
     expect(retired.draft.retired).toEqual([{ keyId: await keyId(pub), pub, notAfter: retired.draft.issued, holder: { machine: refs.mini } }]);
     expect(retired.draft.machineNames).toEqual(head.state.machineNames);
-    expect(retire.lines[1]).toBe(`Retire its key ${await keyId(pub)}`);
+    expect(retire.lines[4]).toBe(`Retire its key ${await keyId(pub)}`);
     // RW11 H3: what goes with it, on every Mac and on the machine, before it is signed
-    expect(retire.lines.slice(3, 5)).toEqual([expect.stringContaining('messages waiting for it are not sent'), expect.stringContaining('stays on their Mac, as text')]);
-    const rights = async (endsRights?: boolean) => (await composeChange(head.state, { kind: 'machine.drop', ref: refs.mini, revoke: false }, HERE(), undefined, { endsRights })).lines[5];
+    expect(retire.lines.slice(0, 2)).toEqual([expect.stringContaining('messages waiting for it are not sent'), expect.stringContaining('stays on their Mac, as text')]);
+    const rights = async (endsRights?: boolean) => (await composeChange(head.state, { kind: 'machine.drop', ref: refs.mini, revoke: false }, HERE(), undefined, { endsRights })).lines[2];
     expect([await rights(), await rights(true), await rights(false)]).toEqual([
-      'Other people lose their rights on it, and don’t get them back if it is added again, unless it runs an older MAWS',
+      expect.stringMatching(/^Other people lose .+\. MAWS can’t reach it to check its version\./),
       'Other people lose their rights on it, and don’t get them back if it is added again',
       expect.stringContaining('Update MAWS there first'),
     ]);
@@ -379,7 +379,7 @@ describe('the machine composers (M4b)', () => {
     expect([revoked.problems, revoked.verdict]).toEqual([[], 'ok']);
     expect(revoked.draft.revoked).toEqual([{ keyId: await keyId(pub), holder: { machine: refs.mini } }]);
     expect(revoked.draft.retired).toEqual([]);
-    expect(revoke.lines[1]).toContain('may be compromised');
+    expect(revoke.lines[4]).toContain('may be compromised');
   });
 
   it("machine.drop: refused for this Mac's own machine and for a certified one", async () => {
