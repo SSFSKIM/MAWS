@@ -35,6 +35,7 @@ export function askedWords(entry: MachineState, { parts, first }: Condition, now
         return `${part === 'chats' ? 'Chats' : 'Terminals'} were restarted at ${at}, as you asked, and that didn’t last.`;
     }
     if (waits(entry, part)) return `${did}. It happens at the next moment when none of MAWS’s tools is at work there. Chats that run there go on.`;
+    if (is === 'restarting' && !silent) return `${did}.`;
     if (!TOO_LONG(asked, now)) return silent && underWay(entry, now) ? [`${did}.`, `${machine} can’t be reached meanwhile.`] : `${did}.`;
     return stands === 'sent' ? `${did}. ${machine} hasn’t said yet whether it did.` : silent ? `${did}.` : `${did}, and that hasn’t helped.`;
   });

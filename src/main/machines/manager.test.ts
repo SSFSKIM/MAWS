@@ -315,7 +315,7 @@ describe('RL2 machines (P5 O7 M1)', () => {
 
   it('says what was asked of an RL2 machine from here, and again when that moves', () => {
     const remote = fakeRemote([{ ref: D, name: 'mini' }]);
-    let pressed: MachineState['pressed'];
+    let pressed: MachineState['pressed'] = undefined;
     const m = manager([], undefined, remote, undefined, { pressed: (machine) => (machine === D ? pressed : undefined) });
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('pressed');
     pressed = [{ press: 'restart-chats', at: new Date().toISOString(), stands: 'taken' }];

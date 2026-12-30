@@ -41,6 +41,10 @@ describe('what the page says of a restart that was asked for', () => {
     });
   });
 
+  it('at it after a long wait: no more than when it was asked', () => {
+    expect(head(machine({ is: 'restarting' }, press('taken', 45)))).toMatchObject({ words: 'The part of MAWS that runs chats on studio is restarting', more: [expect.any(String), 'You asked to restart chats at 10:00 AM.'] });
+  });
+
   it.each<[Pressed['stands'], number, PartSays, string]>([
     ['forgotten', 2, RECORD, 'The restart of chats you asked for at 10:43 AM was forgotten: MAWS on studio started anew before it could happen.'],
     ['lost', 2, STOPPED, 'studio can’t say whether the restart of chats you asked for at 10:43 AM happened.'],
