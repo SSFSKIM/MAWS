@@ -3946,6 +3946,7 @@ for (const direct of [false, true]) {
         const attempt = await scene.org.replace(B_NAME, enter);
         const next = (await keyOnB()).attempt!.keyId;
         const [from, seen, at] = [losses(), await drops(), Date.now()];
+        const follow = scene.sminos.follows();
         await attempt.list();
         await expect.poll(async () => (await keyOnB()).keyId, { timeout: 60_000, message: `B changes over\n${said()}` }).toBe(next);
         await expect.poll(losses, { timeout: 60_000, message: `A's link ends with the old key\n${said()}` }).toBeGreaterThan(from);
@@ -3954,6 +3955,7 @@ for (const direct of [false, true]) {
         await page.waitForTimeout(5_000);
         expect(losses() - from, 'once').toBe(1);
         expect((await drops()) - seen, 'and at most once in what the window shows').toBeLessThanOrEqual(1);
+        await follow(); // sminos, on the socket B opened under its new key
         expect(await typed('rekeyed'), 'the same shell').toBe(shell);
         await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first()).toBeVisible({ timeout: 60_000 }), said);
         expect(await turnOver(), 'the turn runs').toBe(false);

@@ -85,6 +85,8 @@ export interface RemoteScene {
     /** 2026-11-06: a terminal session of B's listed through sminos (the project's presence, `cwd` its checkout, then its
      * lane A `member` frame), its session plane served by sminos (fake-sminos.ts). */
     laneA(project: string, session: LaneASession): LaneAPlane;
+    /** RW11 H3: B is about to take another key, which closes sminos's socket and opens another: called after it, sminos has followed. */
+    follows(): () => Promise<void>;
     /** What B's endpoint wrote to sminos, for a failure to quote. */
     said(): string;
   };
@@ -301,48 +303,56 @@ export async function startRemoteScene(opts: {
     const listingsPath = join(dirname(rl10Path), 'listings.json');
     const kept = (): Kept => (existsSync(listingsPath) ? (JSON.parse(readFileSync(listingsPath, 'utf8')) as Kept) : {});
     const restartDaemon = daemon.restart.bind(daemon);
-    const restart: ProfileDaemon['restart'] = async (again) => {
+    /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. */
+    const follows = () => {
       const before = readFileSync(rl10Path, 'utf8');
       const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
       const listedBefore = kept();
+      return async () => {
+        await expect.poll(() => existsSync(rl10Path) && readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
+        if (producer) {
+          await producer.reconnected(launch());
+          // A byte-identical report need not be re-signed. Check authority here;
+          // the restart journey additionally requires a new post-restart marker on RL2.
+          await expect.poll(() => {
+            const now = kept();
+            for (const id of producer.listed) {
+              const item = now[id];
+              if (!item) return 'missing row';
+              if (item.record.body.fields.project !== producer.project) return 'incorrect project';
+              if (!item.record.body.fields.owners.includes(org.admin.member)) return 'incorrect owner';
+              if (item.revision < (listedBefore[id]?.revision ?? -1)) return 'revision regressed';
+            }
+            return 'listed';
+          }, {timeout: ENDPOINT_WITHIN_MS, message:'endpoint restatement with owner'}).toBe('listed');
+          return;
+        }
+        fake?.close();
+        fake = await attachFake();
+        for (const held of listedA) {
+          plane().project(held.project, [held.session.cwd]);
+          held.plane = plane().laneA(held.project, held.session);
+        }
+        for (const session of listedB.values()) await listOnB(session);
+        // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
+        // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
+        const unlisted = () => {
+          const now = kept();
+          return restated.filter((id) => {
+            const was = listedBefore[id];
+            const is = now[id];
+            return was === undefined || is === undefined || is.revision <= was.revision || is.record.body.fields.project === null || JSON.stringify(is.record.body.fields.owners) !== JSON.stringify(was.record.body.fields.owners);
+          });
+        };
+        await expect.poll(unlisted, { timeout: ENDPOINT_WITHIN_MS, message: `B lists every session sminos restated, with its owners\n${said()}` }).toEqual([]);
+      };
+    };
+    const restart: ProfileDaemon['restart'] = async (again) => {
+      const follow = follows();
       fake?.close();
       await restartDaemon(again);
       await endpointUp();
-      await expect.poll(() => readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
-      if (producer) {
-        await producer.reconnected(launch());
-        // A byte-identical report need not be re-signed. Check authority here;
-        // the restart journey additionally requires a new post-restart marker on RL2.
-        await expect.poll(() => {
-          const now = kept();
-          for (const id of producer.listed) {
-            const item = now[id];
-            if (!item) return 'missing row';
-            if (item.record.body.fields.project !== producer.project) return 'incorrect project';
-            if (!item.record.body.fields.owners.includes(org.admin.member)) return 'incorrect owner';
-            if (item.revision < (listedBefore[id]?.revision ?? -1)) return 'revision regressed';
-          }
-          return 'listed';
-        }, {timeout: ENDPOINT_WITHIN_MS, message:'endpoint restatement with owner'}).toBe('listed');
-        return;
-      }
-      fake = await attachFake();
-      for (const held of listedA) {
-        plane().project(held.project, [held.session.cwd]);
-        held.plane = plane().laneA(held.project, held.session);
-      }
-      for (const session of listedB.values()) await listOnB(session);
-      // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
-      // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
-      const unlisted = () => {
-        const now = kept();
-        return restated.filter((id) => {
-          const was = listedBefore[id];
-          const is = now[id];
-          return was === undefined || is === undefined || is.revision <= was.revision || is.record.body.fields.project === null || JSON.stringify(is.record.body.fields.owners) !== JSON.stringify(was.record.body.fields.owners);
-        });
-      };
-      await expect.poll(unlisted, { timeout: ENDPOINT_WITHIN_MS, message: `B lists every session sminos restated, with its owners\n${said()}` }).toEqual([]);
+      await follow();
     };
     return {
       org, producer, silent,
@@ -370,6 +380,7 @@ export async function startRemoteScene(opts: {
             presence: (record) => held.plane.presence(record),
           };
         },
+        follows,
         said: () => producer ? 'X2' : plane().said(),
       },
       devOrgDir,
