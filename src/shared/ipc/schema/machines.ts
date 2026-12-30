@@ -4,7 +4,9 @@
 // profile serves is `connecting` from launch until its link first answers, then `up` or `down`. `generation` counts a
 // machine's welcomes (+1 each), so the renderer can tell a restarted machine, whose counters start afresh (M4).
 import * as z from 'zod';
+import { PressedSchema, RESTART_PRESSES, RestartAnswerSchema, StopsAnswerSchema } from '../../machine/press';
 import { MachineRefSchema } from '../../machine/ref';
+import { StopsInputSchema } from '../../machine/restart';
 import { FactsSchema, MaySchema } from '../../machine/says';
 import { UpkeepSchema } from '../../machine/update';
 import type { CommandSpec } from './common';
@@ -40,18 +42,21 @@ export const MachineStateSchema = z.strictObject({
   owner: z.boolean().optional(),
   // Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 6):
   // the build text this RL2 machine's endpoint named in its handshake (`<version>+<commit>`), while its link is up, which
-  // §10's Update mawsd compares with this app's. Main-to-renderer only.
+  // §10's Update mawsd compares with this app's. RW11 H1: on the local machine this app's own. Main-to-renderer only.
   build: z.string().optional(),
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): what another machine said of itself, for
   // ../../machine/condition, which makes every sentence of it. `heard`: its last statement and when, in this Mac's time;
   // `live`: the feed it came on stands on the channel there is now. `may` is of this run alone, `facts` are kept over a
-  // restart. `check`: what became of the last look. `signIn`: what a chat this person sees met there since that look.
+  // restart. `older`: terminals run on there in the service of an older build, by the last answer that said it. `check`: what became of the last look. `signIn`: what a chat this person sees met there since that look.
   // Main-to-renderer only.
   said: z.strictObject({
-    heard: z.strictObject({ at: z.string(), live: z.boolean(), may: MaySchema.optional(), facts: FactsSchema.optional() }).optional(),
+    heard: z.strictObject({ at: z.string(), live: z.boolean(), may: MaySchema.optional(), facts: FactsSchema.optional(), older: z.literal(true).optional() }).optional(),
     check: z.enum(['asking', 'failed']).optional(),
     signIn: z.strictObject({ is: z.enum(['refused', 'answered']), at: z.string() }).optional(),
   }).optional(),
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): the restarts asked for from here whose end
+  // isn't known, or is worth a word. Main-to-renderer only.
+  pressed: z.array(PressedSchema).optional(),
   // RW11 H5: what became of an update, a start or a restart this app asked for over SSH (../../machine/update). Main-to-renderer only.
   upkeep: UpkeepSchema.optional(),
   // This machine's home (main's, which its daemon shares), which `~` in a link the window opens names; absent for every
@@ -62,13 +67,20 @@ export const MachineStateSchema = z.strictObject({
 export type MachineState = z.infer<typeof MachineStateSchema>;
 /** What the window has of a machine's own word (`said`). */
 export type MachineSaid = NonNullable<MachineState['said']>;
-export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema) }); // the whole list, the local machine first
+// the whole list, the local machine first; RW10 G1: `reading`, at a start: the org's machines are not among it yet
+export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema), reading: z.literal(true).optional() });
 
 export const commands = {
   'machines.list': { input: z.void(), output: MachinesSchema, owner: 'main' },
   // RW11 H1: a person looks at the machine or presses Check again: one look there where its link stands, else the link is
-  // asked to try now and the look follows if it comes up soon. What it found comes as `machines.changed`.
-  'machines.check': { input: z.strictObject({ machine: MachineRefSchema }), output: z.strictObject({ answered: z.boolean() }), owner: 'main' },
+  // asked to try now and the look follows if it comes up soon. `chats`: RW11 H5, those not started yet that hold terminals there. What it found comes as `machines.changed`.
+  'machines.check': { input: z.strictObject({ machine: MachineRefSchema, chats: StopsInputSchema.shape.chats }), output: z.strictObject({ answered: z.boolean() }), owner: 'main' },
+  // RW11 H5: what a restart of a part there would stop, asked of the machine now; and the restart that question was about.
+  // It goes at once or not at all, and only while the person and the machine are those the question was asked under.
+  'machines.stops': { input: z.strictObject({ machine: MachineRefSchema, press: z.enum(RESTART_PRESSES), chats: StopsInputSchema.shape.chats }), output: StopsAnswerSchema, owner: 'main' },
+  'machines.restart': { input: z.strictObject({ machine: MachineRefSchema, question: z.string() }), output: RestartAnswerSchema, owner: 'main' },
+  // RW11 H5: the machine's page is open on a restart that waits there: main asks whether it still does, once a minute at most.
+  'machines.waiting': { input: z.strictObject({ machine: MachineRefSchema }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`machines.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

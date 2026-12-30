@@ -659,8 +659,8 @@ describe('a sign-out while a press is on its way', () => {
 describe('asleep, hub down, old (section 5)', () => {
   it('a Mac whose link dropped: offline since then, on the list and the card; acts work', async () => {
     await opened(both(), { machines: roster({ state: 'down', since: ago(2 * 60 * MIN) }), at: { task: 't7', machine: MINI } });
-    expect(headLines()).toEqual(['mini is offline · its tasks as of 2h ago']);
-    expect(card()!.querySelector('[data-task-behind]')!.textContent).toBe('mini is offline · as of 2h ago');
+    expect(headLines()).toEqual(['mini doesn’t answer · its tasks as of 2h ago']);
+    expect(card()!.querySelector('[data-task-behind]')!.textContent).toBe('mini doesn’t answer · as of 2h ago');
     expect(press('Done').disabled).toBe(false);
     await counted('3', 'its tasks count while it is asleep');
   });
@@ -690,12 +690,12 @@ describe('asleep, hub down, old (section 5)', () => {
 
   it('a Mac that went offline while its tasks could not be read: offline, its tasks as of before that', async () => {
     await opened(both({ unread: { since: ago(3 * 60 * MIN) } }), { machines: roster({ state: 'down', since: ago(2 * 60 * MIN) }) });
-    expect(headLines()).toEqual(['mini is offline · its tasks as of 3h ago']);
+    expect(headLines()).toEqual(['mini doesn’t answer · its tasks as of 3h ago']);
   });
 
   it('a Mac no link of this run has reached is offline since it last called the hub', async () => {
     await opened(heldOf([mini({}, { heard: ago(3 * 24 * 60 * MIN) })], { [MINI]: [readOf(APPROVE)] }), { machines: roster({ state: 'down', since: ago(1_000), generation: 0 }) });
-    expect(headLines()).toEqual(['mini is offline · its tasks as of 3d ago']);
+    expect(headLines()).toEqual(['mini doesn’t answer · its tasks as of 3d ago']);
   });
 
   it('the hub down: one line, other Macs’ acts drawn and disabled with why, the note kept, this Mac’s as ever', async () => {

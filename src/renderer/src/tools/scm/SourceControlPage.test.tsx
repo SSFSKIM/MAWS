@@ -226,7 +226,7 @@ describe('a failed read, told apart (S9; frames’ S9, S14)', () => {
     servesRemote();
     main.state.answers['git.branchCommits'] = failed('host_unavailable', 'the link dropped');
     mount(REMOTE);
-    await waitFor(() => expect(sentence()).toBe('Unavailable while berth-mini is offline'));
+    await waitFor(() => expect(sentence()).toBe('Unavailable while berth-mini doesn’t answer'));
     expect(branchAsks()).toBe(1);
     fireEvent.click(refresh()!);
     await waitFor(() => expect(branchAsks()).toBe(2));

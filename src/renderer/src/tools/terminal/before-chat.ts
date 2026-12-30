@@ -3,7 +3,8 @@
 // ../../sessions/place-state.ts), and but for the two that are the terminal's own, its words are the folder's.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Place } from '../../ipc/place';
-import { SESSION_STANDING } from '../../panel/session-standing';
+import { useLinkPhase } from '../../app/machine-mark';
+import { awayFrom, SESSION_STANDING } from '../../panel/session-standing';
 import { openChosenFolder } from '../../sessions/chosen-folder';
 import { BEFORE_CHAT, folderNotice } from '../../sessions/folder-words';
 import { chooseAnother } from '../../sessions/open-folder';
@@ -17,17 +18,18 @@ import { TERMINAL } from './copy';
 export function useNoTerminal(chat: AppSessionId | null, place: Place): StandingState | null {
   const state = usePlaceState(chat ?? ('' as AppSessionId));
   const starts = useMachines(() => startsTerminals(place.machine));
-  const up = useMachines((s) => s.machines.get(place.machine)?.state === 'up');
+  const phase = useLinkPhase(place.machine);
+  const up = phase === 'up';
   if (chat === null || state === null || place.at === 'session') return null;
   const { name } = state;
   if (state.is === 'left') return { kind: 'nothing', title: state.words };
-  if (state.is === 'away') return { kind: 'away', machine: name, words: state.words, since: state.since, returns: SESSION_STANDING.returns(TERMINAL.standing.subject) };
+  if (state.is === 'away') return awayFrom({ name, phase: 'offline', words: state.words, since: state.since }, SESSION_STANDING.returns(TERMINAL.standing.subject));
   if (starts === null) return { kind: 'reading', what: TERMINAL.opening };
   if (starts === false) return { kind: 'not-offered', title: BEFORE_TERMINAL.older(name), why: BEFORE_TERMINAL.olderWhy };
   const again = (how: { open?: true } = {}) => void openChosenFolder(chat, how);
   if (state.is === 'here') return null;
   // a start waits for the folder that is being opened; it may be another than the one the chat holds
-  if (state.is === 'waiting') return { kind: 'reading', what: up ? folderNotice('opening', name).title : BEFORE_CHAT.connecting(name), retry: up ? again : null };
+  if (state.is === 'waiting') return { kind: 'reading', what: up ? folderNotice('opening', name).title : BEFORE_CHAT.connecting(name, phase), retry: up ? again : null };
   if (state.what === 'home' || state.what === 'out-of-reach') return null; // a shell may start in a home
   if (state.what === 'choose') return { kind: 'nothing', title: folderNotice('choose', name).title, detail: BEFORE_TERMINAL.choose(name) };
   const { title, detail, again: open, choose } = folderNotice(state.what, name);

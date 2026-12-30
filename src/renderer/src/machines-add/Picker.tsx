@@ -19,7 +19,10 @@ import type { SshHosts } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
 import { closeDialog, openDialog, type AddMachineChat } from '../sessions/dialogs';
 import type { MachineRef } from '@shared/machine/ref';
-import { readMachines, tabProject, upOverRl2, type MachineChoice } from '../sessions/remote-setup';
+import { closedNow, NOT_LINKED } from '@shared/machine/condition';
+import { closedFor, useCondition } from '../machine/condition';
+import { readMachines, tabProject } from '../sessions/remote-setup';
+import type { SpawnTarget } from '../sessions/spawn-target';
 import { chooseSpawnTarget } from '../sessions/remote-spawn';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
@@ -47,10 +50,10 @@ const OPTION = 'flex min-h-7 min-w-0 cursor-default items-center gap-2 rounded-s
  * The menu's choices for the chat's project, read as the picker opens and again as the roster changes; null with no chat,
  * and null while a read of the roster now is pending, so a choice read before a machine went down is never offered.
  */
-function useChoices(chat: AddMachineChat | null): MachineChoice[] | null {
+function useChoices(chat: AddMachineChat | null): SpawnTarget[] | null {
   const registry = useSessions((s) => (chat === null ? null : (s.unstarted.get(chat.appSessionId)?.registry ?? null)));
   const roster = useMachines((s) => s.machines);
-  const [read, setRead] = useState<{ of: typeof roster; choices: MachineChoice[] } | null>(null);
+  const [read, setRead] = useState<{ of: typeof roster; choices: SpawnTarget[] } | null>(null);
   useEffect(() => {
     if (chat === null) return;
     let live = true;
@@ -122,10 +125,10 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     field.current?.focus({ preventScroll: true });
   };
   const choose = (machine: NonNullable<Host['machine']>) => {
-    const choice = choices?.find((c) => c.kind === 'ready' && c.target.machine === machine.ref);
+    const choice = choices?.find((c) => c.machine === machine.ref);
     // asked again as it is pressed: the machine may have gone down since the choices were read
-    if (chat === null || choice?.kind !== 'ready' || !upOverRl2(useMachines.getState().machines.get(machine.ref as MachineRef))) return;
-    chooseSpawnTarget(chat.appSessionId, chat.projectKey, choice.target);
+    if (chat === null || choice === undefined || closedFor(choice.machine, 'chat') !== null) return;
+    chooseSpawnTarget(chat.appSessionId, chat.projectKey, choice);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     closeDialog();
   };
@@ -272,7 +275,7 @@ function HostRow({
 }: {
   host: Host;
   chat: AddMachineChat | null;
-  choices: MachineChoice[] | null;
+  choices: SpawnTarget[] | null;
   failed: string | null;
   onPick(): void;
   onChoose(machine: NonNullable<Host['machine']>): void;
@@ -282,13 +285,14 @@ function HostRow({
   const reasonId = useId();
   const detail = hostDetail(host);
   const machine = host.machine;
-  const up = useMachines((s) => machine !== null && upOverRl2(s.machines.get(machine.ref as MachineRef)));
+  const found = useCondition((machine?.ref ?? '') as MachineRef);
   // main's live word on Update mawsd (§10's rule is main's): it goes as the machine disconnects, not at the next open
   const update = useSshAdd((s) => machine !== null && linkOf(s, machine.ref)?.update === true);
-  const choice = machine === null ? undefined : choices?.find((c) => (c.kind === 'ready' ? c.target.machine : c.machine) === machine.ref);
-  const ready = machine !== null && chat !== null && up && choice?.kind === 'ready';
-  const notConnected = machine !== null && !up; // the coordinator's ruling: "Enrolled as {name} · Not connected"
-  const reason = notConnected ? null : choice?.kind === 'closed' ? choice.words : null;
+  const fault = found === null ? null : closedNow(found.condition, 'chat');
+  const ready = machine !== null && chat !== null && found !== null && fault === null && choices?.some((c) => c.machine === machine.ref) === true;
+  // the coordinator's ruling: "Enrolled as {name} · Not connected", in the condition's own short words where the app knows the machine
+  const beside = machine === null ? null : found === null ? NOT_LINKED : (fault?.short ?? null);
+  const reason = fault !== null && fault.short === null ? fault.words : null;
   const closed = machine !== null && !ready;
   const label = (
     <span className="flex min-w-0 flex-1 flex-col">
@@ -300,10 +304,10 @@ function HostRow({
         {machine !== null && (
           <span className="ml-auto shrink-0 text-fg-muted">
             {ADD.enrolledAs(machine.name)}
-            {notConnected && (
+            {beside !== null && (
               <>
                 {' · '}
-                <span id={reasonId}>{ADD.notConnected}</span>
+                <span id={reasonId}>{beside}</span>
               </>
             )}
           </span>
@@ -323,7 +327,7 @@ function HostRow({
           role="option"
           aria-selected={false}
           aria-disabled={closed || undefined}
-          aria-describedby={reason === null && !notConnected ? undefined : reasonId}
+          aria-describedby={reason === null && beside === null ? undefined : reasonId}
           tabIndex={-1}
           onClick={() => (machine === null ? onPick() : ready ? onChoose(machine) : undefined)}
           className={`${OPTION} flex-1`}

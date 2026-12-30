@@ -71,14 +71,14 @@ describe('Open externally', () => {
     vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: false, error: { code: 'host_unavailable', message: 'remote.openCopy: machine mini is not reachable' } } as never);
     render(<OpenExternally appSessionId={REMOTE} path="/r/doc.pdf" />);
     fireEvent.click(screen.getByRole('button', { name: 'Open externally' }));
-    expect((await screen.findByRole('alert')).textContent).toBe(`${OTHER_MACHINE} is not reachable.`); // no roster yet: the ref
+    expect((await screen.findByRole('alert')).textContent).toBe(`${OTHER_MACHINE} doesn’t answer.`); // no roster yet: the ref
     act(() =>
       useMachines.getState().applyRoster([
         { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-10-31T10:00:00Z', generation: 0 },
         { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00Z', generation: 0 },
       ]),
     );
-    expect(screen.getByRole('alert').textContent).toBe('mini is not reachable.');
+    expect(screen.getByRole('alert').textContent).toBe('mini doesn’t answer.');
   });
 
   it('asks without named for a session on another machine that MAWS does not run there', () => {
@@ -107,8 +107,8 @@ describe('Open externally on another machine, a protected folder opened there (U
     return invoke;
   };
 
-  it('sends open on the copy of a path under a folder the person opened on that machine this run', () => {
-    overRl2(T);
+  it.each(['A', 'B'] as const)('lane %s sends open on the copy of a path under a folder the person opened on that machine this run', (lane) => {
+    overRl2(T, {}, lane);
     openedThere(OTHER_MACHINE).add(DOCS);
     expect(opensWith(`${DOCS}/minutes.pdf`)).toHaveBeenCalledExactlyOnceWith('remote.openCopy', { machine: OTHER_MACHINE, source: { appSessionId: T, path: `${DOCS}/minutes.pdf` }, open: true });
   });

@@ -109,7 +109,7 @@ export function Bar({ host, appSessionId, area, bounds }: { host: CardHost; appS
         onPointerDownCapture={focusCompactCard}
         onFocusCapture={focusCompactCard}
       >
-        {line.words !== null && <LinkStatusLine phase={line.phase} words={line.words} />}
+        {line.words !== null && <LinkStatusLine phase={line.phase} words={line.words} see={line.see} />}
         <ComposerBarContext.Provider value>
           <SessionPane key={appSessionId} appSessionId={appSessionId} paneIndex={paneIndex} compact />
         </ComposerBarContext.Provider>

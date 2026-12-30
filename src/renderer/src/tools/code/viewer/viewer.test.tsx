@@ -1202,7 +1202,6 @@ describe('a file outside the folders on another machine (U6f)', () => {
   const THERE = 'app-there';
   const T = addressOf(OTHER_MACHINE, THERE as AppSessionId);
   const P = addressOf('ThirdMachineRef0000000' as typeof OTHER_MACHINE, 'app-profile' as AppSessionId); // another profile of this Mac: no RL2 roster entry, its sessions take the manager's path
-  const TERMINAL = addressOf(OTHER_MACHINE, 'app-terminal' as AppSessionId);
   const OUT = '/elsewhere/notes.txt';
   const REAL = '/elsewhere/real/notes.txt';
   const PRIVATE = '/elsewhere/Documents';
@@ -1256,7 +1255,8 @@ describe('a file outside the folders on another machine (U6f)', () => {
   const asksOpen = (only: (input: Record<string, unknown>) => boolean = () => true) => (name: string, input: Record<string, unknown>) =>
     name === 'files.read' && input.open !== true && (input.path as string).startsWith(`${PRIVATE}/`) && only(input) ? refused('Not opened: the file is in a folder macOS protects on studio', 'protected') : null;
 
-  it('every read carries named; an entry with a pin saves by one files.writeOutside, never files.write; its path says where Save writes on studio, with no label', async () => {
+  it.each(['A', 'B'] as const)('lane %s: every read carries named; an entry with a pin saves by one files.writeOutside, never files.write; its path says where Save writes on studio, with no label', async (lane) => {
+    overRl2(T, {}, lane);
     const main = disk({ [OUT]: 'one\n' }, { names: [OUT] });
     main.reals[OUT] = REAL;
     show();
@@ -1279,7 +1279,6 @@ describe('a file outside the folders on another machine (U6f)', () => {
   // Decision 11's two kinds (Decision Log 25: the property the renderer guard's old entry held, in a test of its own)
   it.each([
     ['a session of another profile of this Mac', P, () => {}],
-    ['a terminal session on another machine', TERMINAL, () => overRl2(TERMINAL, {}, 'A')],
   ] as const)('%s is read without named, agent or open and never answered outside; its save is files.write', async (_, session, arrange) => {
     arrange();
     const main = disk({ '/r/a.ts': 'theirs\n', [OUT]: 'outside\n' }, { names: [OUT] });
@@ -1938,7 +1937,7 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
       recordArtifactMachine(ARTIFACT, OTHER_MACHINE, TEST_MACHINE);
       artifactView(`artifact:${ARTIFACT}:3`, OTHER_MACHINE);
       await waitFor(() => expect(noticeCause()).toBe('unreachable'));
-      expect(noticeLines()[0]).toBe('studio is not reachable.');
+      expect(noticeLines()[0]).toBe('studio doesn’t answer.');
       expect(retry()).not.toBeNull();
       // the control: the same artifact of this Mac
       cleanup();

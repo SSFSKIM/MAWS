@@ -45,6 +45,7 @@ export const UNENROLLED_STATUS: EndpointStatus = endpointStatus(null, null, NO_L
  * endpoint hears), nothing refused.
  */
 const UNLOADED: Record<string, (ref: MachineRef, json: boolean) => string> = {
+  'local-enrollment': () => JSON.stringify({ state: 'empty' }),
   status: (_ref, json) => statusAnswer(UNENROLLED_STATUS, json),
   keys: (ref, json) => keysAnswer({ ref, enrollment: null, pending: null, delegation: null, key: null, refusing: null }, json),
   policy: (_ref, json) => policyAnswer({ ...DEFAULT_POLICY, source: 'default' }, json),

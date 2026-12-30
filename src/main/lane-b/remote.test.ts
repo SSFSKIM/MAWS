@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
-import { record, status } from '../../../test/support/builders';
+import { digest, record, status } from '../../../test/support/builders';
 import { deliver, FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
@@ -483,7 +483,7 @@ describe('a Stop bound to what the window showed', () => {
     it('ends with the link it was pressed on, and stops nothing on the next one', async () => {
       const l = await pressed();
       l.link.lose();
-      expect(await l.stopping).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+      expect(await l.stopping).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini doesn’t answer', issues: { refusal: 'offline' } } });
       l.link.relink();
       l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
       await vi.advanceTimersByTimeAsync(5_000);
@@ -513,8 +513,8 @@ describe('a Stop bound to what the window showed', () => {
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     l.link.lose();
-    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini doesn’t answer', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini doesn’t answer', issues: { refusal: 'offline' } } });
     expect(l.link.acts).toEqual([]);
   });
 
@@ -631,6 +631,31 @@ describe('sends', () => {
     expect(await l.adapter.outcome('never-named')).toMatchObject({ ok: false, error: { issues: { unknown: 'lost' } } });
   });
 
+  it.each([5000, 5001].flatMap(away => ['before', 'after'].map(cut => ({ away, cut }))))('after $away ms away, cut $cut the answer, only a cut of at most five seconds lets the save go on', async ({ away, cut }) => {
+    const l = lab();
+    l.link.peers = [...l.link.peers, 'rl2.paced', 'rl2.save-parts'];
+    const saving = l.cmd('files.write', { appSessionId: APP, path: '/site/a', content: 'x'.repeat(5 * 1024 ** 2), expectedHash: 'a'.repeat(64) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts[0].request.action).toBe('files.writePart');
+    const answer = () => l.link.acts[0].settle({ state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } });
+    if (cut === 'after') answer(); // a close in the same turn, before the reader resumes
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(away);
+    expect(l.link.acts).toHaveLength(1);
+    l.link.relink();
+    if (cut === 'before') answer();
+    await vi.advanceTimersByTimeAsync(0);
+    if (away > 5000) {
+      expect(l.link.acts).toHaveLength(1);
+      expect(await saving).toMatchObject({ ok: false, error: { message: expect.stringMatching(/not saved/i) } });
+    } else {
+      expect(l.link.acts).toHaveLength(2);
+      expect(l.link.acts[1].request.args).toMatchObject({ part: { offset: 2 * 1024 ** 2 } });
+      l.link.acts[1].settle({ state: 'refused', reason: 'grade' });
+      expect(await saving).toMatchObject({ ok: false });
+    }
+  });
+
   // RW9 F3: a second save would find the first one's text on the disk and call it someone else's
   it('answers a save still out at the pending bound as asked about, makes no second one, and gives its end by its name', async () => {
     const l = lab();
@@ -665,7 +690,7 @@ describe('sends', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts[1].request).toMatchObject({ action: 'session.send', sendBy: made + 1000 });
     await vi.advanceTimersByTimeAsync(100);
-    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini doesn’t answer', issues: { refusal: 'offline' } } });
     expect(l.link.acts[1].settled).toEqual({ state: 'refused', reason: 'offline' });
 
     // A resume whose first status comes only at the bound: the send is not made at all.
@@ -838,6 +863,22 @@ describe('session.events', () => {
     await vi.advanceTimersByTimeAsync(0); // its record read refused: board #525's reader's grade, said at once
     expect(await l.cmd('session.events', { appSessionId: 'app-theirs', afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
     expect(l.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(2);
+  });
+
+  it('drops only the session whose access went during a digest snapshot, even if already granted again', async () => {
+    const l = lab();
+    const sub = await live(l);
+    const other = digest('app-2');
+    const route = routeLaneB((_machine, name, input) => dispatchOverLink(l.link, name, input), () => l.link, l.adapter);
+    let answer!: (result: CallResult) => void;
+    l.link.answers.set('session.digests', () => new Promise((resolve) => (answer = resolve)));
+    const reading = route(MINI, 'session.digests', undefined, { client: endableClientRef('page-1'), target: MINI });
+    sub.sink.ended('grade');
+    l.link.set('down');
+    l.link.set('up');
+    await live(l);
+    answer({ ok: true, output: { digests: [digest(APP, { lastAssistantLine: 'private' }), other] } });
+    expect(await reading).toEqual({ ok: true, value: { digests: [other] } });
   });
 
   // RW4: access taken away while the link stays up
@@ -1652,7 +1693,7 @@ describe('the session acts (`rl2.session-acts`)', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     expect(answered).toBe(false);
     l.link.acts[0].settle({ state: 'refused', reason: 'offline' });
-    expect(await archiving).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not archived: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await archiving).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not archived: mini doesn’t answer', issues: { refusal: 'offline' } } });
   });
 });
 

@@ -121,6 +121,7 @@ import type { FileLinks, LinkWhy } from './links';
 import { fileMime, isTextMime } from './mime';
 import { NAMED_PATH_MAX, NAMED_WAIT_MS, type AgentOf, type Naming } from './named';
 import { checkoutOf } from './checkout'; // RW9 F3
+import { SaveParts } from './save-parts';
 import { createInPlace, type Ending } from './in-place'; // RW9 F3
 import { listOutsideFolder, refused as refusedListing, walkOutside } from './outside-list';
 import { sameIdentity, WatchTable, type Holder, type Identity, type Installation } from './watch';
@@ -240,6 +241,7 @@ const SAVES: ReadonlySet<Mark> = new Set(['chosen', 'linked', 'sent', 'named']);
 // roots leave out the machine's home and anything above it. U6f: where U6e took `remote`, `read`, `writeOutside` and
 // `grant` take the caller, absent this machine's own client.
 export interface FilesService {
+  readonly saves: SaveParts;
   // RW9 F1: the same boundary over a checked folder (`RootFolder`), for a caller on another machine alone. `readIn`
   // answers the version of the file its bytes are of; a listing asks nothing of Git
   listIn(folder: RootFolder, path?: string): Promise<FilesListOutput>;
@@ -255,8 +257,8 @@ export interface FilesService {
   // P5 O7 M5a: `linkFree`, the path must be its own real path (no link anywhere on it) or the read is refused, so a caller
   // that resolved a path inside a directory it owns reads that file and nothing a link leads to (`library.read`'s export).
   readResolved(input: FilesReadResolvedInput, options?: { linkFree?: boolean }): Promise<FilesReadOutput>;
-  write(input: FilesWriteInput, remote?: boolean, op?: string /* RW9 F3 */): Promise<FilesWriteOutput>; // E5
-  writeOutside(input: FilesWriteOutsideInput, caller?: FilesCaller, signal?: AbortSignal): Promise<FilesWriteOutput>; // U6e; U6f: another machine's under a claim alone
+  write(input: FilesWriteInput, remote?: boolean, op?: string /* RW9 F3 */, standing?: () => boolean): Promise<FilesWriteOutput>; // E5
+  writeOutside(input: FilesWriteOutsideInput, caller?: FilesCaller, signal?: AbortSignal, standing?: () => boolean): Promise<FilesWriteOutput>; // U6e; U6f: another machine's under a claim alone
   grant(appSessionId: AppSessionId, path: string, caller?: FilesCaller): Promise<FilesGrantOutput>; // U6e; U6f: another machine's under a claim alone
   listOutside(input: FilesListOutsideInput, caller: FilesCaller): Promise<FilesListOutsideOutput>; // U6f: another machine's under a claim alone
   chooseOutside(input: FilesChooseOutsideInput, caller: FilesCaller): Promise<FilesChooseOutsideOutput>; // U6f: another machine's under a claim alone
@@ -325,6 +327,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   const at = async (point: BoundaryPoint, path: string) => {
     await hooks?.at?.(point, path);
   };
+  const saves = new SaveParts();
   const place = createInPlace({ dir: journal, log, at, ended: saveEnded });
   const watches = new WatchTable({ emit, emitFolder, beforeBatch: (real) => at('before-batch', real) });
   // Per confirmed file identity (`dev:ino`), the tail of its writes' chain: two writes of one file (two tabs, two
@@ -744,24 +747,24 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // inside the file's critical section, the compare against the bytes read through the descriptor and the write in
   // place through it (./in-place.ts).
   // RW9 F3: `checkout`, the word its read gave of where the file is, compared once the file is open.
-  async function write({ appSessionId, ...input }: FilesWriteInput, remote = false, op?: string): Promise<FilesWriteOutput> {
-    return writeOf(appSessionId, input, callerOf(remote), op);
+  async function write({ appSessionId, ...input }: FilesWriteInput, remote = false, op?: string, standing?: () => boolean): Promise<FilesWriteOutput> {
+    return writeOf(appSessionId, input, callerOf(remote), op, standing);
   }
 
-  async function writeOf(of: FilesOf, { path, content, expectedHash, checkout }: Omit<FilesWriteInput, 'appSessionId'>, caller: FilesCaller, op?: string): Promise<FilesWriteOutput> {
+  async function writeOf(of: FilesOf, { path, content, expectedHash, checkout }: Omit<FilesWriteInput, 'appSessionId'>, caller: FilesCaller, op?: string, standing?: () => boolean): Promise<FilesWriteOutput> {
     const bytes = sized(content);
-    return save(of, await openConfirmed(of, path, 'write', ROOTS_ONLY, caller), path, bytes, expectedHash, { ...(checkout !== undefined && { checkout }), ...(op !== undefined && { op }) });
+    return save(of, await openConfirmed(of, path, 'write', ROOTS_ONLY, caller), path, bytes, expectedHash, { standing, ...(checkout !== undefined && { checkout }), ...(op !== undefined && { op }) });
   }
 
   // U6e (§B): the save of a file the outside rule admits for a save (or of a root's file), the real path it was shown
   // compared with the one confirmed at the open (write rule, line 3). U6f: another machine's caller only under a claim,
   // each of whose endings is a line of the log
-  async function writeOutside({ appSessionId, path, content, expectedHash, real, open }: FilesWriteOutsideInput, caller: FilesCaller = THIS_MACHINE, signal?: AbortSignal): Promise<FilesWriteOutput> {
+  async function writeOutside({ appSessionId, path, content, expectedHash, real, open }: FilesWriteOutsideInput, caller: FilesCaller = THIS_MACHINE, signal?: AbortSignal, standing?: () => boolean): Promise<FilesWriteOutput> {
     if (caller.remote && caller.claim === null) throw new Refusal();
     const saved = async (): Promise<{ answer: FilesWriteOutput; real: string; bytes: number }> => {
       const bytes = sized(content);
       const confirmed = await openConfirmed(appSessionId, path, 'write', OUTSIDE_SAVE, caller, { signal, open: open === true });
-      return { answer: await save(appSessionId, confirmed, path, bytes, expectedHash, { real, signal, ...(caller.remote && caller.claim !== null && { op: caller.claim.opId }) }), real: confirmed.real, bytes: bytes.length };
+      return { answer: await save(appSessionId, confirmed, path, bytes, expectedHash, { real, signal, standing, ...(caller.remote && caller.claim !== null && { op: caller.claim.opId }) }), real: confirmed.real, bytes: bytes.length };
     };
     const claim = claimOf(caller);
     if (claim === null) return (await saved()).answer;
@@ -796,10 +799,10 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   // rule line 5), what the caller was shown of the place compared when given (`real`, `checkout`), then the file's
   // section. `op`: the operation it runs under, by which its end is asked about. `signal`: the outside save's client end, which refuses the save before the section and again inside it,
   // before anything is written (S4).
-  async function save(of: FilesOf, { handle, stat, real, roots }: Confirmed, path: string, bytes: Buffer, expectedHash: string, shown: { real?: string; checkout?: string; signal?: AbortSignal; op?: string }): Promise<FilesWriteOutput> {
+  async function save(of: FilesOf, { handle, stat, real, roots }: Confirmed, path: string, bytes: Buffer, expectedHash: string, shown: { real?: string; checkout?: string; signal?: AbortSignal; op?: string; standing?: () => boolean }): Promise<FilesWriteOutput> {
     const tooLarge = () => new Error(`too large to edit: ${path}`);
     const ended = () => {
-      if (shown.signal?.aborted === true) throw new Refusal();
+      if (shown.signal?.aborted === true || shown.standing?.() === false) throw new Refusal();
     };
     const conflict = (found: Buffer): FilesWriteOutput => ({ status: 'conflict', hash: sha256(found) });
     const content = async (opened: FileHandle, size: number): Promise<Buffer> => {
@@ -818,7 +821,14 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
         if (sha256(current) !== expectedHash) return conflict(current);
         if (shown.checkout !== undefined && (await checkoutOf(real, roots)) !== shown.checkout) throw new Error(FILES_MOVED);
         if (current.equals(bytes)) return { status: 'ok', hash: sha256(bytes) };
-        const here = () => confirmIn(of, path, roots, stat).then((now) => now === real, () => false);
+        // The first confirmation immediately precedes the synchronous write. After it the journal must
+        // account for the write even if another conversation has since taken over.
+        let begun = false;
+        const here = () => confirmIn(of, path, roots, stat).then((now) => {
+          if (!begun) ended();
+          begun = true;
+          return now === real;
+        }, () => false);
         const saved = await place.write({ handle, stat, real }, current, bytes, here, shown.op);
         if (saved.status === 'ok') return { status: 'ok', hash: sha256(bytes) };
         if (saved.status === 'changed') return conflict(await content(handle, Number((await handle.stat()).size)));
@@ -1253,6 +1263,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     list,
     read,
     readResolved, // P3-L (M6b fix wave 2)
+    saves,
     write,
     writeOutside, // U6e
     grant, // U6e
@@ -1278,6 +1289,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     },
     watching: () => watches.watching(),
     dispose: () => {
+      saves.dispose();
       place.dispose();
       watches.dispose();
     },

@@ -25,7 +25,7 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
-import type { LaneACatalog, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneAAsked, LaneACatalog, LaneAState } from '@shared/ipc/schema/lane-a';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { bareModel } from '@shared/sessions/model-label';
@@ -77,7 +77,13 @@ export interface RequestSettlement {
   outcome: string | null;
   by: string | null;
   terminalOnly?: true;
+  of?: RaiseOf; // RW10 G1: the raise it was told of, for a session no state came of, which would forget it at the next
 }
+export type RaiseOf = Pick<LaneAAsked, 'launch' | 'appearance'>;
+
+/** What was told of the request, unless it was of another raise of it than the one there is `now` (null: not known). */
+export const toldOf = (told: RequestSettlement | null | undefined, now: RaiseOf | null): RequestSettlement | null =>
+  told == null || (told.of !== undefined && now !== null && (told.of.launch !== now.launch || told.of.appearance !== now.appearance)) ? null : told;
 
 // The bridge's `usage` (DX5, `desk-hub/protocol`'s `Usage`): the context's fill, absent until a response reported it.
 export interface LaneAUsage {
@@ -167,12 +173,29 @@ export function applyLaneAState(appSessionId: AppSessionId, state: LaneAState | 
   useLaneA.setState((s) => {
     const states = new Map(s.states);
     const catalogs = state === null ? new Map(s.catalogs) : s.catalogs;
-    const told = state === null && s.told.has(appSessionId) ? new Map(s.told) : s.told;
+    let told = s.told;
+    const prior = s.told.get(appSessionId);
     if (state === null) {
       states.delete(appSessionId);
       (catalogs as Map<AppSessionId, LaneACatalog>).delete(appSessionId);
-      (told as Map<AppSessionId, ReadonlyMap<string, RequestSettlement>>).delete(appSessionId);
     } else states.set(appSessionId, state);
+    if (prior !== undefined) {
+      // A settlement heard by this window belongs to that appearance, not the next question under its id.
+      const before = s.states.get(appSessionId);
+      const remaining = new Map(prior);
+      if (state === null || before?.launch !== state.launch) remaining.clear();
+      else for (const q of state.pending) {
+        if (!remaining.has(q.request)) continue;
+        const old = before?.pending.find((p) => p.request === q.request);
+        if (!old || old.appearance !== q.appearance) remaining.delete(q.request);
+      }
+      if (remaining.size !== prior.size) {
+        const next = new Map(s.told);
+        if (remaining.size) next.set(appSessionId, remaining);
+        else next.delete(appSessionId);
+        told = next;
+      }
+    }
     return { states, catalogs, told };
   });
   if (state !== null) readCatalog(appSessionId, state);

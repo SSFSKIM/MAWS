@@ -12,7 +12,7 @@
 //   double click chooses it.
 // - The path field shows the folder shown (the home as `~`), scrolled to its end while it does not hold the keyboard.
 // - C5: the link dropping while a folder is shown asks that folder again, so the list's place says what the machine
-//   answers (or that it is not reachable) rather than standing as if nothing had happened.
+//   answers (or that it doesn't) rather than standing as if nothing had happened.
 // - Fix wave (review finding 2): the ownership going while the sheet is open withdraws the offer: its sentence stands in
 //   the list's place, and the sheet sends nothing more.
 // - The word cut (N30, N32): a folder being read is the quiet spinner, nothing for its first half second; no line under

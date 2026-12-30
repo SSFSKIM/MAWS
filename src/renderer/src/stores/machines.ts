@@ -20,11 +20,12 @@ export type Roster = 'unread' | 'answered' | 'failed';
 
 export interface MachinesStore {
   roster: Roster;
+  whole: boolean; // RW10 G1: an answered roster names the org's machines too; at a start main can answer before it has read them
   machines: Map<MachineRef, MachineState>;
   loaded: ReadonlySet<MachineRef>; // the machines whose first snapshot of this run is in
   named: ReadonlyMap<MachineRef, number>; // when a roster of this run first named each it names
   left: ReadonlyMap<MachineRef, string>; // RW4: those the roster named in this run and no longer does, by their last name
-  applyRoster(machines: MachineState[]): void;
+  applyRoster(machines: MachineState[], reading?: true): void;
   rosterFailed(): void; // a failed `machines.list`; an answer already had stands
   setLoaded(machine: MachineRef): void;
 }
@@ -32,15 +33,16 @@ export interface MachinesStore {
 export function createMachinesStore() {
   return create<MachinesStore>()((set, get) => ({
     roster: 'unread',
+    whole: false,
     machines: new Map(),
     loaded: new Set(),
     named: new Map(),
     left: new Map(),
-    applyRoster(machines) {
+    applyRoster(machines, reading) {
       const next = new Map(machines.map((m) => [m.ref, m]));
       const known: [MachineRef, string][] = [...get().left, ...[...get().machines.values()].map((m): [MachineRef, string] => [m.ref, m.name])];
       const named = new Map([...next.keys()].map((ref) => [ref, get().named.get(ref) ?? Date.now()]));
-      set({ roster: 'answered', machines: next, named, left: new Map(known.filter(([ref]) => !next.has(ref))) });
+      set({ roster: 'answered', whole: reading !== true, machines: next, named, left: new Map(known.filter(([ref]) => !next.has(ref))) });
     },
     rosterFailed() {
       if (get().roster === 'unread') set({ roster: 'failed' });
@@ -53,6 +55,9 @@ export function createMachinesStore() {
 
 export const useMachines = createMachinesStore();
 nameMachines((machine) => useMachines.getState().machines.get(machine)?.name ?? null);
+
+/** One of the person's other machines, as a menu lists them: not this Mac, nor another profile's own socket. */
+export const isListed = ({ local, carrier }: MachineState): boolean => !local && carrier !== 'socket';
 
 // Offline: a machine the roster lists whose link is not up. A machine the roster does not name is not said to be.
 export function selectOffline(state: Pick<MachinesStore, 'machines'>, machine: MachineRef): boolean {

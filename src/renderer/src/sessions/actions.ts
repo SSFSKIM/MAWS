@@ -95,7 +95,7 @@ export async function removeProjects(keys: readonly RowKey[]): Promise<boolean> 
     body: [
       sessions > 0 && `${single !== null ? 'Its' : 'Their'} ${counted(sessions, 'session')} ${sessions === 1 ? 'leaves' : 'leave'} the lists too.`,
       `Nothing on disk is deleted, and you can add ${single !== null ? 'the' : 'a'} project again.`,
-      offline.length > 0 && `${single !== null ? 'Its folder' : 'A folder'} on ${offline.join(' and ')} stays listed while that machine is offline.`,
+      offline.length > 0 && `${single !== null ? 'Its folder' : 'A folder'} on ${offline.join(' and ')} stays listed until that machine answers.`,
     ].filter(Boolean).join(' '),
     confirmLabel: 'Remove',
     destructive: false,

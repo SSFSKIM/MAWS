@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import { MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL, MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts, type MachineSays } from '@shared/machine/says';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import { record as sessionRecord } from '../../../test/support/builders';
 import type { Bound } from '../keep/binding';
 import type { CallResult } from './remote/link';
-import { createMachinesSaid, MACHINE_SAID_FILE } from './said';
+import { createMachinesSaid, MACHINE_SAID_FILE, TRY_MS } from './said';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
 const PEERS = ['rl2.feeds', MACHINE_SAYS_CAPABILITY];
@@ -266,6 +267,21 @@ describe('a right that was lost', () => {
   });
 });
 
+describe('a machine that says nothing of itself', () => {
+  it('leaves behind that this person has no right there, until its channel gives one', async () => {
+    const l = lab({ peers: ['rl2.feeds'] });
+    const caps = (...grades: Array<'spawn' | 'shell'>) => l.s.link!.setCaps({ ...l.s.link!.caps()!, machine: { grades } });
+    expect(l.heard()).toBeUndefined();
+    caps();
+    l.s.link!.lose();
+    expect(l.heard()).toMatchObject({ live: false, may: { chat: false, terminal: false, folder: false, manage: false } });
+    expect(l.kept()).toBeNull();
+    l.s.link!.relink();
+    caps('spawn');
+    expect(l.heard()).toBeUndefined();
+  });
+});
+
 describe('a person asks', () => {
   const answers = (l: Lab, answer: () => CallResult | Promise<CallResult>) => l.s.link!.answers.set(MACHINE_CHECK_CALL, answer);
 
@@ -300,13 +316,15 @@ describe('a person asks', () => {
     const l = lab();
     answers(l, () => ({ ok: true, output: { says: l.says() } }));
     l.s.link!.lose();
-    expect(await l.said.check(MINI)).toBe(false);
+    const trying = l.said.check(MINI);
     expect([l.s.probed, l.s.link!.calls.length]).toEqual([1, 0]);
     l.s.link!.relink();
-    await vi.advanceTimersByTimeAsync(0);
+    expect(await trying, 'the try’s end is the look’s').toBe(true);
     expect(l.s.link!.calls).toHaveLength(1);
     l.s.link!.lose();
-    await l.said.check(MINI);
+    const again = l.said.check(MINI);
+    await vi.advanceTimersByTimeAsync(TRY_MS);
+    expect(await again).toBe(false);
     vi.advanceTimersByTime(3_600_000);
     l.s.link!.relink();
     expect(l.s.link!.calls, 'an hour later nobody waits for it').toHaveLength(1);
@@ -314,8 +332,99 @@ describe('a person asks', () => {
 
   it('a machine that says nothing of itself is only asked whether it is there', async () => {
     const l = lab({ peers: ['rl2.feeds'] });
-    expect(await l.said.check(MINI)).toBe(false);
+    expect(await l.said.check(MINI)).toBe(true);
     expect([l.s.probed, l.s.link!.calls.length, l.said.of(MINI)]).toEqual([1, 0, undefined]);
+    l.s.link!.lose();
+    const trying = l.said.check(MINI);
+    l.s.link!.relink();
+    expect(await trying, 'it answers, and is asked nothing it doesn’t know').toBe(true);
+    expect([l.s.link!.calls.length, l.said.of(MINI)]).toEqual([0, undefined]);
+  });
+});
+
+describe('terminals that run on in an older service', () => {
+  const T1 = { kind: 'terminal', ptyId: 'p1', chat: 'mine', cwd: '/' };
+  const answer = (more: Record<string, unknown> = {}) => ({ ok: true, output: { can: 'yes', start: 'w', stops: [T1], goesOn: [], known: { stops: true, goesOn: true }, ...more } }) as CallResult;
+  const NONE = answer({ can: 'nothing', start: undefined, stops: [] });
+  const RESTARTS = [...PEERS, MACHINE_RESTART_CAPABILITY];
+  const look = async (l: Lab, says: unknown, chats?: string[]) => {
+    l.s.link!.answers.set(MACHINE_CHECK_CALL, () => ({ ok: true, output: { says: l.says() } }));
+    l.s.link!.answers.set(MACHINE_STOPS_CALL, (typeof says === 'function' ? says : () => says) as never);
+    await l.said.check(MINI, chats);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const stops = (l: Lab) => l.s.link!.calls.filter(({ name }) => name === MACHINE_STOPS_CALL).map(({ input }) => input);
+  const older = (l: Lab) => [l.heard()?.older, l.said.word(MINI)!.older];
+
+  it('are asked of the machine as a restart would end them, with a look and for the chats that hold some here; told through the statements between, and never written down', async () => {
+    const l = lab({ peers: RESTARTS });
+    l.tell(l.says());
+    expect(older(l)).toEqual([undefined, null]);
+    await look(l, answer(), ['mine']);
+    l.tell(l.says());
+    expect(stops(l)).toEqual([{ of: 'terminals', chats: ['mine'] }]);
+    expect(older(l)).toEqual([true, { is: true, asked: T0 }]);
+    expect(readFileSync(l.file, 'utf8')).not.toContain('"older"');
+    vi.setSystemTime(T0 + 1_000);
+    await look(l, NONE);
+    expect(older(l)).toEqual([undefined, { is: false, asked: T0 + 1_000 }]);
+  });
+
+  it('the first look asks once the machine has said what this person may do there', async () => {
+    const l = lab({ peers: RESTARTS });
+    await look(l, answer());
+    l.tell(l.says());
+    expect([stops(l).length, l.heard()!.older]).toEqual([1, true]);
+  });
+
+  it.each<[string, unknown]>([
+    ['no answer', { ok: false, error: { code: 'closed' } }],
+    ['a refusal', { ok: false, error: { code: 'grade' } }],
+    ['a list that can’t be told', answer({ stops: [], known: { stops: false, goesOn: true } })],
+    ['nothing, where it may lack some', answer({ can: 'nothing', start: undefined, stops: [], known: { stops: false, goesOn: true } })],
+    ['what nobody can read', { ok: true, output: { can: 'later' } }],
+  ])('%s is neither that there are some nor that there are none', async (_, says) => {
+    const l = lab({ peers: RESTARTS });
+    l.tell(l.says());
+    await look(l, says);
+    expect(older(l)).toEqual([undefined, null]);
+    await look(l, answer());
+    await look(l, says);
+    expect(older(l)).toEqual([true, { is: true, asked: T0 }]);
+  });
+
+  it('are asked of no machine that takes no restart, and for nobody who may not manage it or has no terminals there', async () => {
+    const l = lab();
+    l.tell(l.says());
+    await look(l, answer());
+    expect(stops(l)).toEqual([]);
+    for (const no of ['manage', 'terminal'] as const) {
+      const one = lab({ peers: RESTARTS });
+      one.tell(one.says({ may: { ...MAY, [no]: false } }));
+      one.s.link!.answers.set(MACHINE_CHECK_CALL, () => ({ ok: true, output: { says: one.says({ may: { ...MAY, [no]: false } }) } }));
+      await one.said.check(MINI);
+      expect(stops(one)).toEqual([]);
+    }
+  });
+
+  it.each(['manage', 'terminal'] as const)('are told while the machine answers alone, and to nobody whose right to %s went; nor by an answer to a question of before that', async (no) => {
+    const l = lab({ peers: RESTARTS });
+    l.tell(l.says());
+    await look(l, answer());
+    l.s.link!.lose();
+    expect(l.heard()).toMatchObject({ live: false });
+    expect(l.heard()!.older).toBeUndefined();
+    l.s.link!.relink();
+    l.tell(l.says());
+    expect(l.heard()!.older).toBe(true);
+    const moves = () => {
+      l.tell(l.says({ may: { ...MAY, [no]: false } }));
+      l.tell(l.says());
+    };
+    moves();
+    expect(l.heard()!.older, 'the right given again brings back no look of before').toBeUndefined();
+    await look(l, () => (moves(), answer()));
+    expect(older(l)).toEqual([undefined, null]);
   });
 });
 

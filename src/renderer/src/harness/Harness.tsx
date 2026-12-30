@@ -381,7 +381,7 @@ function MetricsOverlay() {
   if (!metrics) return null;
   const recent = metrics.frameIntervals.slice(-120);
   return (
-    <div className="pointer-events-none absolute right-4 top-14 rounded-md border border-border bg-bg-overlay px-3 py-2 font-mono text-ui-sm text-fg-muted">
+    <div data-harness-metrics="" className="pointer-events-none absolute right-4 top-14 rounded-md border border-border bg-bg-overlay px-3 py-2 font-mono text-ui-sm text-fg-muted">
       <div>frames p95 {percentile(recent, 95).toFixed(1)} ms · max {Math.max(0, ...recent).toFixed(1)} ms</div>
       <div>rows {metrics.rows} · dom {metrics.domRows} · batches {metrics.batches}</div>
       <div>derive {metrics.deriveMs.toFixed(1)} ms · batch {metrics.lastBatchMs.toFixed(2)} ms</div>

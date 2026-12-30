@@ -10,8 +10,8 @@
 // drawn refused, with the reason.
 //
 // A project's: its new chat, Resume…, Mark all read, its People toggle where the row offers it (`data-people`), Channel
-// for one the hub knows, Add location… and Rename… for a registry project, then `PROJECT_ACTIONS`. A machine's own row
-// offers its archived sessions and its People toggle, and a project seen only through its sessions its Channel.
+// for one the hub knows, Add location… and Rename… for a registry project, then `PROJECT_ACTIONS`. A machine's row
+// offers its page, a New chat and a folder there (RW11 H1), its archived sessions and its People toggle, and a project seen only through its sessions its Channel.
 import { ContextMenu } from 'radix-ui';
 import type { ReactNode } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -41,6 +41,11 @@ import { KEEP_RUNNING, READING, SIDEBAR } from './copy'; // P5 O2 M2
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { goneFolder, workingFolder } from '@shared/sessions/working-folder'; // RW9 F2
 import { foldersOf, OpenFolderItems } from './open-folder-items';
+import { closedNow } from '@shared/machine/condition'; // RW11 H1
+import { chooseFolderOn, newChatOn } from '../machine/acts'; // RW11 H1
+import { useCondition } from '../machine/condition'; // RW11 H1
+import { openMachine } from '../machine/open'; // RW11 H1
+import { useWhyNotOpen } from '../sessions/open-folder'; // RW11 H1
 import { setRemoteReading } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { useReaderRowsOf } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { useSessionActionUnavailable } from '../lane-b/remote-unavailable'; // the UX wave, U9
@@ -95,9 +100,8 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
       <ContextMenu.Content onCloseAutoFocus={closed} className="z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
         {target?.kind === 'machine' && (
           <>
-            <Item onSelect={() => openDialog({ kind: 'archived', projectId: null, machine: target.machine })}>
-              Archived sessions…
-            </Item>
+            <MachineItems machine={target.machine} />
+            <Item onSelect={() => openDialog({ kind: 'archived', projectId: null, machine: target.machine })}>{SIDEBAR.archived}</Item>
             {target.people && <PeopleItem rowKey={machineKey(target.machine)} />}
           </>
         )}
@@ -106,6 +110,23 @@ export function SidebarMenuContent({ target }: { target: MenuTarget | null }) {
         {target?.kind === 'registry' && <RegistryItems id={target.id} people={target.people} />}
       </ContextMenu.Content>
     </ContextMenu.Portal>
+  );
+}
+
+// RW11 H1: what a machine of the person's offers from its row, each refused with what is in its way. Not this Mac's.
+function MachineItems({ machine }: { machine: MachineRef }) {
+  const found = useCondition(machine);
+  const why = useWhyNotOpen({ machine, path: '' });
+  if (found === null) return null;
+  const { name } = found.entry;
+  const closed = closedNow(found.condition, 'chat')?.words ?? null;
+  return (
+    <>
+      <Item onSelect={() => openMachine(machine)}>{SIDEBAR.machinePage(name)}</Item>
+      {closed === null ? <Item onSelect={() => void newChatOn(machine)}>{SIDEBAR.chatOn(name)}</Item> : <RefusedMenuItem kit={ContextMenu} label={SIDEBAR.chatOn(name)} reason={closed} className={ITEM} />}
+      {why === null ? <Item onSelect={() => void chooseFolderOn(machine)}>{SIDEBAR.folderOn(name)}</Item> : <RefusedMenuItem kit={ContextMenu} label={SIDEBAR.folderOn(name)} reason={why} className={ITEM} />}
+      <Rule />
+    </>
   );
 }
 

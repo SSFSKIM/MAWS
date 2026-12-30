@@ -15,14 +15,17 @@ import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
-import { isRemoteLaneB } from '../../lane-b/remote-session';
+import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
+import { isOverRl2 } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
+import type { Capability } from '../../session/controls/types';
+import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import type { PressedBox } from '../../intents/press'; // RW6
 import { draftGone, holdsInPart, recordOfDraft } from '../../stores/intents'; // RW6
 import { useTranscriptStore } from '../../transcript';
 import { overlayHolding } from '../frame/close-focus';
-import { popupTakesKeys } from '../mentions/popup';
+import { popupTakesKeys, refreshPopupFolders } from '../mentions/popup';
 import { slashWidget } from '../mentions/widgets';
 import { openWidgetDialog } from '../WidgetDialog'; // W3 (C6)
 import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attachments';
@@ -78,7 +81,7 @@ export interface EditorHandle {
   serialize(): Serialized;
   clear(): void;
   removeAttachment(id: string): void;
-  attachPicked(files: PickedFile[]): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
+  attachPicked(files: PickedFile[] | Promise<PickedFile[]>): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
   // P3-G (§D4.3): as a drop of the files at the caret, once the stored draft is restored (Mark-up's Add to chat, the
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
@@ -152,9 +155,8 @@ export interface ControllerInputs {
   onTakeBack?(): boolean;
   // UX wave U4a M3 (decision 13, step 5): a restored draft that is a take-back's stage is handed over, not loaded
   onStage?(draft: Draft): void;
-  // P5 O7 M4: the machine a lane B session on another machine runs on (by name), whose files go up to it at the send
-  // (remote-uploads.ts); null or absent: this Mac's, where a file is mentioned by its path
-  uploadsTo?: string | null;
+  uploadsTo?: string | null; // a remote destination never takes a local file by path
+  terminalMedia?: Capability; // a terminal there takes only image and PDF blocks, never lane B's generic uploads
   // P5 O7 M4 (fix wave 1): whether the @-menu offers this Mac's files (false: the chat is to start on another machine,
   // where none of them can be read)
   searchesFiles?: boolean;
@@ -165,6 +167,14 @@ export interface ControllerInputs {
 // The component's state the controller sets.
 // P5 O7 M4: what a file becomes for this composer: classifyFile's here, remote-uploads.ts's for another machine
 type DropAction = FileAction | { kind: 'upload' };
+
+// Only the local classifier's byte attachments, with the same type and size limits. A local path
+// doesn't identify anything there; nor does a terminal understand a generic upload.
+function terminalFile(file: Pick<File, 'name' | 'type' | 'size'>): FileAction {
+  return file.type.startsWith('image/') || file.type === 'application/pdf'
+    ? classifyFile(file, '')
+    : { kind: 'refused', reason: LANE_A_WORDS.otherContent };
+}
 export interface ControllerView {
   setMode(mode: Serialized['mode']): void;
   setBusy(busy: boolean): void;
@@ -214,7 +224,7 @@ export function ipcDrafts(client: MawsBridge, appSessionId: AppSessionId): Draft
 
 /** The session's stored draft, on whichever machine keeps it, for a caller with no box. */
 export const sessionDrafts = (client: MawsBridge, appSessionId: AppSessionId): DraftPort =>
-  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isRemoteLaneB(appSessionId), client);
+  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isOverRl2(appSessionId), client);
 
 // Nothing holds the keyboard: the page's body has it (or no element does).
 const focusIsOnThePage = () => document.activeElement === null || document.activeElement === document.body;
@@ -332,6 +342,7 @@ export class EditorController {
   private unread = false; // UX wave U6b-5a: this mount could not read the store
   private readonly leaving = new Set<() => void>(); // UX wave U6b-5a: the waits on a restore that an unmount ends
   private attachmentEpoch = 0;
+  private readingBatches = 0;
   private nav: HistoryNav = { index: null, draft: null };
   private recalls: Recall[] = [];
   private listed: HistoryEntry[] = [];
@@ -543,6 +554,7 @@ export class EditorController {
     const hadTranscript = this.inputs.hasTranscript;
     const commandsChanged = this.inputs.catalog !== inputs.catalog || this.inputs.widgets !== inputs.widgets;
     this.inputs = inputs;
+    if (this.editor && !this.editor.isDestroyed) refreshPopupFolders(this.editor, inputs);
     // the word cut (C2): the empty box's words follow the transcript appearing (an existing session's history arriving
     // after the editor mounted) or going, which nothing else redraws
     if (hadTranscript !== inputs.hasTranscript && this.editor && !this.editor.isDestroyed) this.editor.view.dispatch(this.editor.state.tr.setMeta('placeholder', true));
@@ -763,6 +775,7 @@ export class EditorController {
   // ---- behaviour ------------------------------------------------------------------------------------------------
 
   async submit(when?: 'after'): Promise<void> {
+    if (this.readingBatches > 0) return warn('Wait for the files to finish loading, then send again.');
     // M4c fix wave 2: a local drop's conversion to its upload under way: the submission waits for it
     const converting = this.converting;
     if (converting !== null) {
@@ -1317,7 +1330,7 @@ export class EditorController {
       if (!this.taking(epoch, signal)) return false;
       const refusal = imageRefusal(name, out.bytes);
       // P5 O7 M4 (fix wave 1): to another machine, an image past the inline bound goes up as the file it is
-      if (refusal && this.inputs.uploadsTo) {
+      if (refusal && this.inputs.uploadsTo && !this.inputs.terminalMedia) {
         const upload = await this.uploadOf(name, blob, mediaType);
         if (!this.taking(epoch, signal)) return false;
         this.addAttachment(upload);
@@ -1334,19 +1347,46 @@ export class EditorController {
     return { id: atomId('attachment'), kind: 'file', name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, bytes: blob.size, data: await fileBase64(blob), persisted: true };
   }
 
+  // Until the editor has the remote terminal's controls, never turn a file on this machine into a path there.
+  private refusesLocalFiles(): boolean {
+    if (this.inputs.terminalMedia || !isRemoteLaneA(this.inputs.appSessionId)) return false;
+    warn(LANE_A_WORDS.checkingMedia(remoteMachineName(this.inputs.appSessionId)));
+    return true;
+  }
+
+  // A terminal takes one batch before its caption. Sending a prefix would also invalidate the outstanding reads.
+  private async readBatch<T>(read: () => Promise<T>): Promise<T> {
+    if (!this.inputs.terminalMedia) return read();
+    this.readingBatches += 1;
+    try {
+      return await read();
+    } finally {
+      this.readingBatches -= 1;
+    }
+  }
+
   // `at`: the document position a drop landed on (FileHandler answers 0 when it could not tell, never a place a chip
   // can go, so the caret stays where it is then); mentions and read-in text go there, attachments to the strip. Whether
   // every file was taken: false when the editor was busy or unmounted, or became so before the last one landed, or when
   // `signal` aborted first (P3-G).
-  async addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
+  addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
+    return this.readBatch(() => this.readFiles(files, at, signal));
+  }
+
+  private async readFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
     const epoch = this.attachmentEpoch;
     const taking = () => this.taking(epoch, signal);
-    if (!taking()) return false;
+    if (!taking() || (files.length > 0 && this.refusesLocalFiles())) return false;
     if (at !== undefined && at > 0 && this.editor) this.editor.commands.setTextSelection(at);
     const machine = this.inputs.uploadsTo ?? null; // P5 O7 M4
+    const { terminalMedia } = this.inputs;
+    if (files.length > 0 && terminalMedia && !terminalMedia.available) {
+      warn(terminalMedia.reason);
+      return false;
+    }
     for (const file of files) {
       if (!taking()) return false;
-      const action: DropAction = machine === null ? classifyFile(file, this.client.pathForFile(file)) : classifyRemoteFile(file, machine);
+      const action: DropAction = terminalMedia ? terminalFile(file) : machine === null ? classifyFile(file, this.client.pathForFile(file)) : classifyRemoteFile(file, machine);
       if (action.kind === 'image') {
         if (!(await this.attachImage(file.name, file, file.type, epoch, signal))) return false;
       } else if (action.kind === 'pdf') {
@@ -1498,11 +1538,24 @@ export class EditorController {
         this.setDoc(emptyDoc(), { silently: false, caret: null });
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
-      attachPicked: async (files) => {
-        if (this.busy || !this.live) return;
+      attachPicked: (files) => this.readBatch(async () => {
+        // The native picker may already be open while a previous submission is settling. Hold this
+        // batch through its selection, at the same editor epoch, and judge availability on return.
         const epoch = this.attachmentEpoch;
-        for (const file of files) {
-          if (!this.live || this.busy || this.attachmentEpoch !== epoch) return;
+        const picked = Array.isArray(files) ? files : await files;
+        if (this.busy) await submissions.get(this.inputs.appSessionId)?.done;
+        if (!this.taking(epoch) || picked.length === 0 || this.refusesLocalFiles()) return;
+        const { terminalMedia } = this.inputs;
+        if (terminalMedia && !terminalMedia.available) return warn(terminalMedia.reason);
+        for (const file of picked) {
+          if (!this.taking(epoch)) return;
+          if (terminalMedia) {
+            const action = terminalFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes });
+            if (action.kind === 'refused' || file.data === null) {
+              warn(action.kind === 'refused' ? action.reason : LANE_A_WORDS.otherContent);
+              continue;
+            }
+          }
           if (file.data === null) {
             // P5 O7 M4: a path names nothing on another machine, and the + menu read no bytes of this file
             const machine = this.inputs.uploadsTo ?? null;
@@ -1518,7 +1571,7 @@ export class EditorController {
             await this.attachImage(file.name, new Blob([bytes], { type: file.mediaType ?? '' }), file.mediaType ?? '', epoch);
           }
         }
-      },
+      }),
       attachFiles: (files, options) => this.attachFromOutside(files, options?.signal), // P3-G
       addReference: (label, text) => {
         // Only the live, ordinary draft the user can see. No pending edit that could arrive after a send.

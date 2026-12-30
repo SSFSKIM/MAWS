@@ -27,7 +27,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { disabledWords, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { phaseOf, phaseWords, usePhaseClock } from '../app/machine-mark';
+import { awayReasonNow, linkWordsNow, phaseOf, usePhaseClock } from '../app/machine-mark';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { useIsOverRl2 } from '../lane-b/remote-session';
 import { useMachines } from '../stores/machines';
@@ -297,6 +297,6 @@ function askOf(machine: MachineRef, local: MachineRef, rl2: boolean, machines: R
   const needs = REMOTE_NEEDS['session.list'];
   if (phase === 'up' && needs !== undefined && capabilities?.includes(needs) === true) return 'ask';
   const name = machineName(machines, machine, local);
-  const line = disabledWords('session.list', { machine: name, phase, capabilities, owner: entry?.owner ?? null }, 'list archived sessions') ?? phaseWords(phase, name);
+  const line = disabledWords('session.list', { machine: name, phase, capabilities, owner: entry?.owner ?? null, away: awayReasonNow(machine, name) }, 'list archived sessions') ?? linkWordsNow(machine, name);
   return line === null ? null : { line };
 }

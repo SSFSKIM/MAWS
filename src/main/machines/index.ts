@@ -25,6 +25,7 @@ import { configuredMachines } from './config';
 import { KNOWN_MACHINES_FILE } from './known-machines';
 import { createLocalLink } from './local-link';
 import { createConnectionManager, type ConnectionManagerDeps } from './manager';
+import { createMachinePresses, MACHINE_PRESSES_FILE, type MachinePresses } from './presses';
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
@@ -38,12 +39,13 @@ export interface MachinesDeps {
   packaged: boolean;
   env: NodeJS.ProcessEnv;
   build: string; // this app's build, said in a link's hello
+  loaded: Promise<void>; // RW10 G1: the org session's files are read, so it says who is signed in
   session: OrgSession; // the org session the RL2 links read: signed out until O8's sign-in, or MAWS_DEV_ORG's in development
   linkDeps?: Partial<RemoteLinkDeps>; // P5 O7 M2: what every RL2 link takes in place of its defaults (the dev session's directMap as `dialDirect`)
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
   wake: WakeSource; // P5 O15 M2b: main's wake notices and unlocks
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
-  register<N extends 'machines.list' | 'machines.check'>(name: N, handler: MainHandler<N>): void;
+  register<N extends 'machines.list' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting'>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
@@ -54,7 +56,7 @@ export interface Machines {
   linked(machine: MachineRef): boolean; // a profile this app reaches by its socket, up or not (ConnectionManager.linked)
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void; // the roster changed: links were created or closed
   onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void; // RW9 F5: whose each machine of the roster is (remote/source.ts)
-  /** RW11 H1: what the machines say of themselves is followed from here on, for whom and under which keys as given (./said.ts). */
+  /** RW11 H1: what the machines say of themselves is followed from here on, and what is asked of them (H5, ./presses.ts), for whom and under which keys as given (./said.ts). */
   followSaid(whose: Pick<MachineSaidDeps, 'bound' | 'boundAt' | 'onBound'>): void;
   /** RW11 H5: the start its mawsd named last, and whether that is its word of now (./said.ts). */
   start(machine: MachineRef): { start: string; live: boolean } | null;
@@ -71,9 +73,11 @@ export function startMachines(deps: MachinesDeps): Machines {
   const log = (line: string) => console.log(`[machines] ${line}`);
   const remote = createRemoteSource({ session: deps.session, local, userData, log, linkDeps: { budgets: deps.budgets, reach: deps.reach, ...deps.linkDeps } });
   let said: MachinesSaid | null = null;
+  let presses: MachinePresses | null = null;
   let upkeep: ConnectionManagerDeps['upkeep'];
   const manager = createConnectionManager({
     said: (machine) => said?.of(machine),
+    pressed: (machine) => presses?.of(machine),
     upkeep: (machine) => upkeep?.(machine),
     local,
     localName,
@@ -85,6 +89,7 @@ export function startMachines(deps: MachinesDeps): Machines {
     remote,
     ...(deps.localCapabilities !== undefined && { localCapabilities: deps.localCapabilities }),
     localHome: machineHome(), // the home this machine's daemon expands `~` with: the same user's, read the same way
+    localBuild: build,
     log,
   });
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -96,11 +101,20 @@ export function startMachines(deps: MachinesDeps): Machines {
   const offUnlock = deps.wake.onUnlock(() => remote.probeAll('unlock'));
   const onFocus = () => remote.probeAll('focus');
   app.on('browser-window-focus', onFocus);
-  deps.register('machines.list', () => ({ machines: manager.list() }));
-  deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine as MachineRef)) ?? false }));
+  let reading = true;
+  const listed = () => ({ machines: manager.list(), ...(reading && { reading: true as const }) });
+  void deps.loaded.then(() => remote.settled()).then(() => {
+    reading = false;
+    emit('machines.changed', listed());
+  });
+  deps.register('machines.list', listed);
+  deps.register('machines.check', async ({ machine, chats }) => ({ answered: (await said?.check(machine as MachineRef, chats)) ?? false }));
+  deps.register('machines.stops', async ({ machine, press, chats }) => (await presses?.stops(machine as MachineRef, press, chats)) ?? { answered: false, why: 'offline' });
+  deps.register('machines.restart', async ({ machine, question }) => (await presses?.restart(machine as MachineRef, question)) ?? { is: 'refused', why: 'offline' });
+  deps.register('machines.waiting', ({ machine }) => presses?.waiting(machine as MachineRef));
   // P5 O7 M7: the remote bench's handle on the links (MAWS_E2E=1, unpackaged), read through Playwright's app.evaluate
   const removeBenchSeam = installRemoteBenchSeam(env, packaged, { machines: () => remote.machines(), link: (ref) => remote.link(ref) });
-  manager.onChanged((machines) => void emit('machines.changed', { machines }));
+  manager.onChanged(() => void emit('machines.changed', listed()));
 
   return {
     dispatch: (machine, name, input, ctx) => manager.dispatch(machine, name, input, ctx),
@@ -112,16 +126,25 @@ export function startMachines(deps: MachinesDeps): Machines {
     },
     onEnrolled: (listener) => remote.onEnrolled(listener),
     followSaid({ bound, boundAt, onBound }) {
-      said ??= createMachinesSaid({
-        file: join(userData, MACHINE_SAID_FILE),
-        remote: (machine) => remote.link(machine),
-        onRemote(listener) {
-          const off = remote.onChanged(() => listener(remote.machines().map(({ ref }) => ref)));
-          listener(remote.machines().map(({ ref }) => ref));
-          return off;
-        },
-        bound, boundAt, onBound, changed: () => manager.moved(), now: Date.now, log,
-      });
+      if (said === null) {
+        const shared = {
+          remote: (machine: MachineRef) => remote.link(machine),
+          onRemote(listener: (machines: readonly MachineRef[]) => void) {
+            const off = remote.onChanged(() => listener(remote.machines().map(({ ref }) => ref)));
+            listener(remote.machines().map(({ ref }) => ref));
+            return off;
+          },
+          bound, boundAt, onBound, now: Date.now, log,
+        };
+        const follows = (said = createMachinesSaid({
+          ...shared, file: join(userData, MACHINE_SAID_FILE),
+          changed: () => {
+            presses?.heard(); // first: what ends a press and that it ended are told in one
+            manager.moved();
+          },
+        }));
+        presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
+      }
       manager.moved();
     },
     start: (machine) => said?.start(machine) ?? null,
@@ -136,6 +159,7 @@ export function startMachines(deps: MachinesDeps): Machines {
       offUnlock();
       app.off('browser-window-focus', onFocus);
       removeBenchSeam();
+      presses?.stop();
       said?.stop();
       manager.close();
       remote.close();

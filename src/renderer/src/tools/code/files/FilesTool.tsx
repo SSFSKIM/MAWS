@@ -49,7 +49,7 @@ import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
 import { available } from '../../../keymap/shell-navigation'; // UX wave U6b-5a
 import { addressOf } from '@shared/machine/address';
-import { SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../panel/session-standing';
+import { awayFrom, SESSION_STANDING, useRecordOwed, useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
@@ -585,7 +585,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     listRows.length > 0 || (roots?.status === 'error' && !unplaced && !away)
       ? null
       : away
-        ? { kind: 'away', machine: mark.name, since: mark.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) }
+        ? awayFrom(mark, SESSION_STANDING.returns(FILES_COPY.standing.subject))
         : unplaced
           ? settingUp
             ? { kind: 'nothing', title: FILES_COPY.noFolderYet, detail: FILES_COPY.noFolderYetDetail }

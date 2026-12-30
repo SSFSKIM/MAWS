@@ -13,9 +13,10 @@
 import { useState } from 'react';
 import type { ProjectId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
-import { MACHINE_OFFLINE, selectShownOffline, usePhaseClock } from '../app/machine-mark';
+import { phaseOf, phaseWords, selectShownOffline, usePhaseClock, whyOf } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { usePeople } from '../stores/people'; // P5 O8 M5
 import { Mark } from '../ui/Mark';
 import { ChevronDownIcon, FolderOpenIcon, FolderIcon, Icon, PlusIcon, SearchIcon } from '../app/IconButton';
@@ -59,11 +60,14 @@ export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false
   const { key, project, name } = entry;
   const people = usePeople((s) => (s.on.has(key) || entry.others > 0 ? s.on.has(key) : null)); // null: no toggle offered
   const now = usePhaseClock(); // the UX wave, U9 (O-39): greyed only in the offline and removed phases
-  const offline = useMachines((s) => {
+  const local = ipc.localMachine;
+  const away = useMachines((s) => {
     const folders = entry.org.checkouts.map((c) => c.machine);
     const machines = entry.machine !== null ? [entry.machine] : folders.length === 0 && project !== null ? [machineOf(project.id)] : folders; // one nobody added has no checkout
-    return machines.length > 0 && machines.every((m) => selectShownOffline(s, m, now));
+    if (machines.length === 0 || !machines.every((m) => selectShownOffline(s, m, now))) return null;
+    return [...new Set(machines.map((m) => phaseWords(phaseOf(s.machines.get(m), now), machineName(s.machines, m, local), whyOf(s, m, null))))].join(', ');
   });
+  const offline = away !== null;
   const view = useLocationView();
   const machinesLine = entry.registry !== null ? machinesWords(entry.machines, view) : null; // signed out, a row names no machine, as before
   const tree = useTree();
@@ -93,9 +97,10 @@ export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false
           <ChevronDownIcon className={`invisible absolute size-4 transition-transform group-hover/line:visible group-focus-visible/project:visible motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
         )}
       </span>
-      <span id={nameId} className={`min-w-0 flex-1 truncate text-ui font-medium ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
+      <span id={nameId} className={`min-w-0 truncate text-ui font-medium ${offline ? 'grow text-fg-faint' : project ? 'flex-1 text-fg' : 'flex-1 text-fg-muted'}`}>{name}</span>
+      {/* why it is away has the room the name leaves, and gives way with it */}
       {machinesLine !== null && (
-        <span data-row-machines title={machinesLine} className="max-w-[36%] truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden">
+        <span data-row-machines title={machinesLine} className={`${offline ? 'min-w-0' : 'max-w-[36%]'} truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden`}>
           {machinesLine}
         </span>
       )}
@@ -147,7 +152,7 @@ export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false
       aria-level={1}
       aria-expanded={open}
       aria-selected={false}
-      aria-label={offline ? `${name}, ${MACHINE_OFFLINE}` : name}
+      aria-label={away !== null ? `${name}, ${away}` : name}
       tabIndex={tabStop ? 0 : -1}
       data-tree-id={nodeId}
       data-kind="project"

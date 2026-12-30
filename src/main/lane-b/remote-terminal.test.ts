@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { endableClientRef } from '@shared/ipc/client';
-import { TERMINAL_RECORDS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { FATES_CAPABILITY, TERMINAL_RECORDS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { CommandName, EventName, EventPayload } from '@shared/ipc/schema';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { validateEventPayload } from '@shared/ipc/validate';
@@ -116,6 +116,18 @@ describe('a terminal session’s record from its machine', () => {
     expect(l.emitted.some((e) => e.name === 'session.changed')).toBe(false); // the window's own records keep their meaning
   });
 
+  it('reads what became of the session’s messages by its record there, and tells their change under the session’s own id (RW10 G7)', async () => {
+    const l = lab({ peers: [...SERVES, FATES_CAPABILITY] });
+    await held(l);
+    const answer = { session: E, messages: [] };
+    l.link.answers.set('session.fates', () => ({ ok: true, output: answer }));
+    expect(await l.cmd('session.fates', { appSessionId: E })).toEqual({ ok: true, value: answer });
+    expect(l.asked('session.fates')).toEqual([{ name: 'session.fates', input: { appSessionId: P } }]);
+    event(l, 'session.fatesChanged', { appSessionId: P });
+    event(l, 'session.fatesChanged', { appSessionId: 'app-other' });
+    expect(l.emitted.filter((e) => e.name === 'session.fatesChanged').map((e) => e.payload)).toEqual([{ appSessionId: E }]);
+  });
+
   it('asks nothing and opens nothing for a session no tab holds, and lets both go after the linger', async () => {
     const l = lab({ tabs: [] });
     await settled();
@@ -219,6 +231,25 @@ describe('the two names of the session', () => {
     expect(l.emitted.at(-1)).toMatchObject({ name: 'files.changed', payload: { appSessionId: E, path: `${REPO}/a.ts` } });
     event(l, 'fs.tasksChanged', { listId: E });
     expect(l.emitted.at(-1)).toEqual({ name: 'fs.tasksChanged', payload: { listId: E } });
+  });
+
+  it('uses the terminal’s address for drafts before its record arrives, and never sends them to an older host', async () => {
+    const modern = lab({ peers: [...SERVES, 'rl2.terminal-tools'] });
+    modern.link.answers.set('session.terminalDraft.get', () => ({ ok: true, output: null }));
+    modern.link.onAct = (act) => act.settle({ state: 'done', result: { cleared: 'stamped' } });
+    expect(await modern.cmd('session.drafts.get', { appSessionId: E })).toEqual({ ok: true, value: null });
+    expect(modern.asked('session.terminalDraft.get')).toEqual([{ name: 'session.terminalDraft.get', input: { session: E } }]);
+    await held(modern);
+    const input = { appSessionId: E, draft: null, replaces: 'v1' };
+    expect(await modern.cmd('session.drafts.set', input)).toEqual({ ok: true, value: undefined });
+    expect(await modern.cmd('session.terminalDraft.set', { session: E, draft: null, replaces: 'v1' })).toEqual({ ok: true, value: { cleared: 'stamped' } });
+    expect(modern.link.acts.at(-1)?.request).toMatchObject({ action: 'session.terminalDraft.set', args: { session: E, draft: null, replaces: 'v1' }, requires: 'rl2.terminal-tools' });
+    const old = lab();
+    await held(old);
+    expect(await old.cmd('session.drafts.get', { appSessionId: E })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(await old.cmd('session.drafts.set', input)).toMatchObject({ ok: false });
+    expect(old.link.acts).toEqual([]);
+    expect(old.link.calls.filter((call) => /draft/i.test(call.name))).toEqual([]);
   });
 
   it('stays the session’s own for what the record does not serve, and for its conversation', async () => {

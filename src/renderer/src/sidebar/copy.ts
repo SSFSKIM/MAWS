@@ -17,7 +17,9 @@ export const SIDEBAR = {
   projects: 'Projects',
   nothing: 'Nothing needs you right now.',
   hasNotReported: 'hasn’t reported', // after a machine's name, in `nothing`'s place or under the list
+  since: (when: string | null) => (when === null ? '' : ` since ${when}`), // after it, of one that has been silent for long
   haveNotReported: (machines: number) => `${machines} machines haven’t reported`,
+  updateToHear: (machines: readonly string[]) => `Update MAWS on ${new Intl.ListFormat('en', { type: 'conjunction' }).format(machines)} to see what ${machines.length === 1 ? 'its' : 'their'} terminals ask`,
   listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   draft: (title: string) => `${title}, not sent yet`, // its row's name
@@ -27,6 +29,14 @@ export const SIDEBAR = {
   unlisted: (count: number) => `${count} new`, // come up while the pointer holds the list still
   archived: 'Archived sessions…',
   nothingOpen: 'Nothing open here.',
+  machines: 'Machines',
+  machineCount: (count: number) => `${count} ${count === 1 ? 'machine' : 'machines'}`,
+  addMachine: 'Add machine…',
+  hubExpired: 'This Mac’s hub sign-in has expired.',
+  machinePage: (machine: string) => `Open ${machine}’s page`,
+  chatOn: (machine: string) => `New chat on ${machine}`,
+  folderOn: (machine: string) => `Open folder on ${machine}…`,
+  noProjectOn: (machine: string) => `No project on ${machine}`, // its sessions in no project of the person's
   projectCount: (shown: number, all: number) => (shown === all ? `${all} ${all === 1 ? 'project' : 'projects'}` : `${shown} of ${all} projects`),
 } as const;
 

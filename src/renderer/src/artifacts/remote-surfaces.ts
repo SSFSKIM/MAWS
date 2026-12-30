@@ -18,6 +18,7 @@ import { notOfferedPause, type LivePause } from '@artifacts/dashboard/editor/liv
 import type { CommandName, IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { MACHINE_RIGHTS } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
+import { linkWordsNow } from '../app/machine-mark';
 import { ipc, onCommandRefused } from '../ipc/client';
 import { useRemoteLaneB } from '../lane-b/remote-session';
 import { useMachines } from '../stores/machines';
@@ -40,8 +41,8 @@ export const REMOTE_SURFACE_WORDS = {
   noRight: (machine: string) => `You don’t have the right to do this on ${machine}`,
   connectOn: (service: 'Notion' | 'Drive', machine: string) => `Connect ${service} on ${machine}`,
   busyOn: (machine: string) => `Already in progress on ${machine}`,
+  unavailable: (machine: string) => `${machine} can’t do this right now`,
   cancelled: 'Not done: the confirmation was cancelled',
-  offline: (machine: string) => `${machine} is offline`,
 } as const;
 
 // ---- the machine's offer ----------------------------------------------------------------------------------------------
@@ -167,8 +168,8 @@ export function useRemoteMachineName(artifactId: string | null, on?: MachineRef)
   return useMachines((s) => (machine === null ? null : nameOf(machine, s.machines)));
 }
 
-/** A machine's refusal of a command made from here, in words: its own word named, else the error's message. */
-export function remoteRefusalWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string): string {
+/** A refusal of a command made from here on machine `on`, in words: its own word named, else the error's message. */
+export function remoteRefusalWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string, on: MachineRef): string {
   switch (refusalOf(error)) {
     case 'grade':
       return REMOTE_SURFACE_WORDS.noRight(machine);
@@ -177,5 +178,6 @@ export function remoteRefusalWords(error: Pick<IpcError, 'code' | 'message' | 'i
     case 'not-offered':
       return REMOTE_SURFACE_WORDS.notOffered(machine);
   }
-  return error.code === 'host_unavailable' ? REMOTE_SURFACE_WORDS.offline(machine) : error.message;
+  // the link is what is in the way only while it is down: a host there that doesn't answer is no silence of the machine
+  return error.code === 'host_unavailable' ? (linkWordsNow(on, machine) ?? REMOTE_SURFACE_WORDS.unavailable(machine)) : error.message;
 }

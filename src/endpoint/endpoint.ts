@@ -84,7 +84,7 @@ import { ENDPOINT_CAPABILITIES } from './capabilities';
 import { Channels, type RemoteChannel } from './channels';
 import { ChannelCursors } from './channel-cursors';
 import { DirectListener, type DirectListenerOptions } from './direct-listener';
-import { Actions } from './actions';
+import { Actions, closedLedgerOf, ledgerAnswered } from './actions';
 import { runCli } from './cli';
 import { EndpointActions, type EffectResult } from './endpoint-actions';
 import { Forwards } from './forwards';
@@ -98,6 +98,7 @@ import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LEDGER_NAMES, LedgerNames } from './ledger-names';
+import { FATES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
@@ -367,6 +368,10 @@ export class Endpoint implements EndpointModule {
   /** RW6: both sides listed `rl2.stated` on this channel. */
   statedListed(channel: RemoteChannel): boolean {
     return !this.#withheld.has('rl2.stated') && channel.capabilities.includes('rl2.stated');
+  }
+  /** RW10 G7: both sides listed `rl2.fates` on this channel. */
+  fatesListed(channel: RemoteChannel): boolean {
+    return !this.#withheld.has(FATES_CAPABILITY) && channel.capabilities.includes(FATES_CAPABILITY);
   }
   /** RW6: the machine's ledgers by name, as its devices are told them. */
   readonly ledgerNames: LedgerNames;
@@ -933,7 +938,7 @@ export class Endpoint implements EndpointModule {
         return this.#services.machine.stateDir;
       },
       engineLinked: () => this.#engineLinked,
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
       engineHostDoubted: () => this.#engineLinked && this.#engineHostLedger !== null && (this.#engineHostLedger.by === null || this.#engineHostLedger.by !== this.#engineHostNow()),
       retryMs: options.subscriptions?.recheckRetryMs?.[0],
       log,
@@ -991,7 +996,7 @@ export class Endpoint implements EndpointModule {
       rl10: this.rl10,
       dispatch,
       hold: (reason, standing?: boolean) => this.#services?.hold(reason, standing) ?? (() => {}),
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
       offers,
       leases: this.leases, // P5 O7 M5c
       ranks, // the question sheet's C6.1: a sheet act's standing check
@@ -1008,7 +1013,7 @@ export class Endpoint implements EndpointModule {
       own: this.own,
       rl10: this.rl10,
       dispatch,
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
       // P5 O8 M6b: a record act's lane B session, as the members join holds it
       placeSminos: (session) => {
         const app = this.rl10.members.get(session)?.lane === 'B' ? this.rl10.members.appSessionId(session) : null;
@@ -1134,6 +1139,8 @@ export class Endpoint implements EndpointModule {
         whole: this.rl10.connected && this.#restated && !this.rl10.members.restating,
       }),
       appOf: (session) => sheetBindings.of(session)?.appSessionId ?? null,
+      // as `placeRecord` finds it (targets.ts); one the index names that sminos hasn't named yet isn't any that is here
+      current: (app) => (sheetBindings.ready() ? sheetBindings.conversationOf?.(app) : null) ?? this.rl10.members.recordMember(app),
       indexed: () => sheetBindings.ready(),
       chatsClosed: () => this.#engineHostLedger,
     });
@@ -1152,7 +1159,6 @@ export class Endpoint implements EndpointModule {
       turnsAt: () => (this.#org?.ready ? this.#org.actionsUntil() : null),
       sminos: () => this.rl10.sminosHere(),
       chatsClosed: () => this.#engineHostLedger !== null,
-      olderTerminals: (member) => this.restarts.olderTerminals(member),
       now: this.deps.now,
       log,
     });
@@ -1176,6 +1182,7 @@ export class Endpoint implements EndpointModule {
       bindings: sheetBindings,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
+      fatesListed: (channel) => this.fatesListed(channel),
       stated: {
         waits,
         listed: (channel) => this.statedListed(channel),
@@ -1789,10 +1796,18 @@ export class Endpoint implements EndpointModule {
     });
   }
 
-  /** RW11 H5: what the engine host that is linked said of its ledger: why it is closed, with the process that said so, or null. */
-  #engineLedger(closed: string | null): void {
+  /**
+   * RW11 H5: what an engine host's answer says of its ledger: why it is closed, kept with the process that said so. That
+   * ends as the ledger itself answers in another process: a closed one doesn't open again in the one it closed in, and an
+   * act refused before the ledger was asked says nothing of it.
+   */
+  #engineLedger(answer: unknown): void {
     const was = this.#engineHostLedger;
-    this.#engineHostLedger = closed === null ? null : { closed, by: this.#engineHostNow() };
+    const closed = closedLedgerOf(answer);
+    const now = this.#engineHostNow();
+    if (closed !== null) this.#engineHostLedger = { closed, by: now };
+    else if (was === null || !ledgerAnswered(answer) || (was.by !== null && (now === null || now === was.by))) return;
+    else this.#engineHostLedger = null;
     if ((was !== null) !== (closed !== null)) this.says.moved(); // RW11 H1
   }
 

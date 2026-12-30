@@ -59,8 +59,8 @@ describe('Undo’s act', () => {
     });
     expect(runs).toHaveLength(1);
     expect(result.current.busy).toBe(true);
-    await act(async () => runs[0]!.resolve('Not restored: mini is offline'));
-    expect(result.current).toMatchObject({ busy: false, failure: 'Not restored: mini is offline' });
+    await act(async () => runs[0]!.resolve('Not restored: mini doesn’t answer'));
+    expect(result.current).toMatchObject({ busy: false, failure: 'Not restored: mini doesn’t answer' });
     act(() => result.current.press());
     expect(result.current).toMatchObject({ busy: true, failure: null });
     await act(async () => runs[1]!.resolve(null));

@@ -9,7 +9,7 @@
 //   one's answer lands (C1); after Cancel nothing lands and nothing is asked (C3).
 // - A listing that never answers says so at the pending bound, the one an act gets, with Try again (C2), and the bound ends
 //   the ask: its answer then lands nowhere (the branch review, Decision Log 33 (5)). One the link could not carry says
-//   the machine is not reachable (C5). Every refusal in UC-7's words stands as main worded it. A More… that failed is
+//   the machine doesn't answer, or why it is away (C5). Every refusal in UC-7's words stands as main worded it. A More… that failed is
 //   asked again by Try again, its page appended to the listing it continues, the selection standing.
 // - A private folder asks first (`asking`): the person's Open sends the listing or the choice again with `open: true` and
 //   adds the folder to what was opened there (`openedThere`), so every path under it carries `open` after, a tab's
@@ -62,6 +62,7 @@ export interface ChooserDeps {
   list(input: ListInput): Promise<CommandResult<'files.listOutside'>>;
   choose(input: ChooseInput): Promise<CommandResult<'files.chooseOutside'>>;
   machine(): string; // the machine's name, for the sentences
+  away?(): string | undefined; // why it is away, where that is known
   unoffered?(): string | null; // the sentence the two acts are not offered with now (the ownership row); null: offered
   startAt: string | null; // null: the home
 }
@@ -139,7 +140,7 @@ export function createRemoteChooser(appSessionId: AppSessionId, deps: ChooserDep
     resolve?.(path);
   };
   const words = (error: Failure): string =>
-    refusalOf(error) !== null ? error.message : error.code === 'host_unavailable' ? REMOTE_CHOOSER_COPY.unreachable(deps.machine()) : error.code === 'timeout' ? REMOTE_CHOOSER_COPY.noAnswer(deps.machine()) : error.message;
+    refusalOf(error) !== null ? error.message : error.code === 'host_unavailable' ? REMOTE_CHOOSER_COPY.unreachable(deps.machine(), deps.away?.()) : error.code === 'timeout' ? REMOTE_CHOOSER_COPY.noAnswer(deps.machine()) : error.message;
   const opens = (path: string | null, asked: boolean | undefined) => asked === true || (path !== null && opened.has(path));
   const asking = (folder: OutsideEntry, onOpen: () => void, onBack: () => void) => {
     newest += 1; // C1: what was still asked for the listing behind the question lands nowhere, its bound included

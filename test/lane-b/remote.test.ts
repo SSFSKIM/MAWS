@@ -612,6 +612,56 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
 
   // ---- P5 O7 M4 ------------------------------------------------------------------------------------------------------
 
+  it('does not finish a staged save after a handoff between the final rank check and the write', async () => {
+    const l = await lab();
+    const repo = await gitRepo();
+    l.place('app-r', 'eng-r', { directory: repo.root });
+    checkoutServices(l, repo);
+    const path = repo.path('notes.txt');
+    writeFileSync(path, 'old');
+    const write = l.f.spine.handlers.get('files.writePart')!;
+    let handed = false;
+    l.f.spine.handle('files.writePart', (input, context) => {
+      if ((input as { part: { offset: number } }).part.offset === 4 * MiB) {
+        handed = true;
+        l.f.spine.set('app-r', 'other', { ...l.f.spine.records.get('app-r')!, engineSessionId: 'other' });
+      }
+      return write(input, context);
+    });
+    const result = await l.a.cmd('files.write', { appSessionId: 'app-r', path, content: 'a'.repeat(5 * MiB), expectedHash: sha256('old') }).catch(() => null);
+    expect(handed).toBe(true);
+    expect(result).not.toMatchObject({ status: 'ok' });
+    expect(readFileSync(path, 'utf8') === 'old').toBe(true);
+  });
+
+  it('saves over 4 MiB across a cut, by offset, without changing the file before the last part', async () => {
+    const l = await lab();
+    const repo = await gitRepo();
+    l.place('app-r', 'eng-r', { directory: repo.root });
+    checkoutServices(l, repo);
+    const path = repo.path('notes.txt');
+    writeFileSync(path, 'old');
+    const write = l.f.spine.handlers.get('files.writePart')!;
+    const offsets: number[] = [];
+    l.f.spine.handle('files.writePart', async (input, context) => {
+      offsets.push((input as { part: { offset: number } }).part.offset);
+      expect(readFileSync(path, 'utf8')).toBe('old');
+      const answer = await write(input, context);
+      if (offsets.length === 1) {
+        const { carrier, tap } = l.a.carriers.at(-1)!;
+        tap.mute = true;
+        setTimeout(() => carrier.close('dropped'), 20);
+      }
+      return answer;
+    });
+    const content = 'a'.repeat(2 * MiB - 1) + '한글'.repeat(500_000);
+    const input = { appSessionId: 'app-r', path, content, expectedHash: sha256('old') };
+    expect(await l.a.cmd('files.write', input)).toEqual({ status: 'ok', hash: sha256(content) });
+    expect(offsets).toEqual([0, 2 * MiB, 4 * MiB]);
+    expect(readFileSync(path, 'utf8') === content).toBe(true);
+    expect(l.a.carriers.length).toBeGreaterThan(1);
+  });
+
   it('uploads a 5 MiB file in three parts, each its own act, across a forced drop, writing it once', async () => {
     const l = await lab();
     const repo = await gitRepo();
@@ -1226,6 +1276,34 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect(of(l.a, 'session.capabilitiesChanged', 'app-1')).toEqual([{ appSessionId: 'app-1', capabilities: { browser: { available: true } } }]);
   });
 
+  // RW10 G7
+  it('reads what became of a remote session’s messages and hears their changes on its checkout feed, and asks a machine that knows nothing of them nothing', async () => {
+    const l = await lab();
+    l.host.add('app-1');
+    l.place('app-1');
+    const fates = (step: string) => ({ session: 'eng-app-1', messages: [{ id: 'm:1', project: 'atlas', ref: 'ab12cd34:1', at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: 's-2', alias: 'planner', step }] }] });
+    let step = 'left';
+    const follows: boolean[] = [];
+    l.f.spine.handle('session.fates', () => fates(step));
+    l.f.spine.handle('session.fates.follow', (input: unknown) => void follows.push((input as { on: boolean }).on));
+    expect(await l.a.cmd('session.fates.follow', { appSessionId: 'app-1', on: true })).toBeUndefined();
+    expect(follows).toEqual([]); // the page's own following asks nothing there
+    expect(await l.a.cmd('session.fates', { appSessionId: 'app-1' })).toEqual(fates('left'));
+    await opened(l.a, 'app-1', 'launch-1');
+    await until(() => of(l.a, 'session.fatesChanged', 'app-1').length === 1, 'the word as the feed’s following begins');
+    expect(follows).toEqual([true]);
+    step = 'entered';
+    l.host.emitMachine('session.fatesChanged', { appSessionId: 'app-1' });
+    await until(() => of(l.a, 'session.fatesChanged', 'app-1').length === 2, 'the change on the checkout feed');
+    expect(await l.a.cmd('session.fates', { appSessionId: 'app-1' })).toEqual(fates('entered'));
+
+    endpointWithout('rl2.fates');
+    const older = await l.device('mac2');
+    const asked = l.host.calls.length;
+    expect(await older.route('session.fates', { appSessionId: 'app-1' })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.host.calls.slice(asked).filter((c) => c.name.startsWith('session.fates'))).toEqual([]);
+  });
+
   it('carries bytes both ways tagged: a version’s state read as a Uint8Array, a 64 KiB asset sealed, verified and written as sent', async () => {
     const l = await lab();
     l.host.artifact(ID, ['app-1']);
@@ -1435,7 +1513,7 @@ describe('pages and documents across machines (P5 O7 M5b)', { timeout: 30_000 },
     expect(r.provider.state).toMatchObject({ phase: 'off', unsaved: 1 });
     await until(() => l.a.link.state() === 'down', 'the link down');
     r.doc.get('root').insert(10, ' offline'); // typed while the machine can't hear it
-    expect(await l.a.route('artifacts.open', { artifactId: DOC_ID }, { client: r.client })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini is offline' } });
+    expect(await l.a.route('artifacts.open', { artifactId: DOC_ID }, { client: r.client })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini doesn’t answer' } });
 
     l.a.direct.dead = false;
     l.a.link.probe('network');

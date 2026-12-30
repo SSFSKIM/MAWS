@@ -80,7 +80,7 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
     set({ phase: 'checking' });
     const answer = await client.invoke('delivery.status', { target, artifactId }, on).catch(() => null);
     if (mine !== reading || closed) return;
-    if (answer && !answer.ok && elsewhere !== null) return set({ phase: 'failed', status: null, words: remoteRefusalWords(answer.error, elsewhere) });
+    if (answer && !answer.ok && elsewhere !== null) return set({ phase: 'failed', status: null, words: remoteRefusalWords(answer.error, elsewhere, deps.machine) });
     if (!answer?.ok) return set({ phase: 'failed', status: null, words: SEND_TO_COPY.checkFailed[target] });
     set({ phase: 'ready', status: answer.value });
   }
@@ -126,7 +126,7 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
     }
     const failure = answer?.ok && !answer.value.ok && answer.value.why ? { why: answer.value.why, maybeSent: answer.value.maybeSent, message: answer.value.message } : null;
     const base = sendFailure(failure?.why ?? 'failed', target);
-    const refusal = answer && !answer.ok && elsewhere !== null ? remoteRefusalWords(answer.error, elsewhere) : null; // P5 O7 M5c
+    const refusal = answer && !answer.ok && elsewhere !== null ? remoteRefusalWords(answer.error, elsewhere, deps.machine) : null; // P5 O7 M5c
     const words = refusal ?? `${base}${failure?.message ? `: ${failure.message}` : base.endsWith('.') ? '' : '.'}${failure?.maybeSent ? ` ${MAYBE_SENT(target)}` : ''}`;
     // P4-B5 review: the sheet closed while main would not call the send back: what became of it is said, not dropped
     if (closed) {

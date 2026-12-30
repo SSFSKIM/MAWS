@@ -2,7 +2,7 @@
 // answers `intent.*` with it unless a test answers them itself. A message goes on as the command it names, asked of the
 // same fake, so a test stages `session.send`'s answer as it stages any other; the record follows that answer.
 import type { Intent } from '../../src/shared/ipc/schema/intent';
-import { NO_LONGER_WORDS, notSentWords, unknownWords } from '../../src/shared/intent/words';
+import { UNKNOWN_MEDIA, wordsAfterFiles, NO_LONGER_WORDS, notSentWords, unknownWords } from '../../src/shared/intent/words';
 
 type Answer = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string; issues?: unknown } };
 export type FakeIntents = { answer(name: string, input: unknown, opts?: unknown): Promise<Answer> | undefined; intents: Map<string, Intent>; boxing: ReadonlyMap<string, Intent> /* those edited whose words main keeps until a box has them */; set(id: string, change: Partial<Intent>): void; add(intent: Partial<Intent> & Pick<Intent, 'id' | 'to'>): void };
@@ -53,7 +53,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
       emit('intent.changed', { intent: intents.get(intent.id), sameDoc: false });
     },
     answer(name, asked, opts) {
-      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; after?: boolean; draft?: string | null; text?: string; doc?: unknown; name: string; input: unknown; press: number; is?: string; as?: string; of?: string; why?: string; less?: true };
+      const input = (asked ?? {}) as { id: string; to: string; pressedAt: number; after?: boolean; draft?: string | null; text?: string; doc?: unknown; name: string; input: unknown; remaining?: { text: string; doc: unknown } | null; press: number; is?: string; as?: string; of?: string; why?: string; less?: true };
       const held = intents.get(input.id);
       switch (name) {
         case 'intent.begin': {
@@ -71,7 +71,12 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
           if (held?.press !== input.press || !['ready', 'out'].includes(held.stands)) return gone();
           set(input.id, { stands: 'out' });
           return invoke(input.name, input.input, opts).then((answer) => {
-            heard(input.id, answer);
+            const media = input.name === 'laneA.media' && answer.ok ? answer.value as { state: string; result?: { interrupted?: boolean } } : null;
+            if (media?.state === 'done' && input.remaining) {
+              const held = media.result?.interrupted ? { stands: 'not-sent' as const, why: notSentWords(wordsAfterFiles('the connection was interrupted')) } : {};
+              set(input.id, { ...input.remaining, less: true, ...held });
+            } else if (media?.state === 'unknown') set(input.id, { stands: 'unknown', why: UNKNOWN_MEDIA });
+            else heard(input.id, answer);
             return { ok: true, value: answer } as Answer;
           });
         case 'intent.cancel':

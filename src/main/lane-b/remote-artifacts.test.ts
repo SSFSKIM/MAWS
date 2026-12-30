@@ -153,7 +153,7 @@ describe('artifact writes', () => {
 });
 
 describe('session.capabilities', () => {
-  const offline = { artifact_screenshot: { available: false, reason: 'mini is offline' }, artifact_export: { available: false, reason: 'mini is offline' }, browser: { available: false, reason: 'mini is offline' } };
+  const offline = { artifact_screenshot: { available: false, reason: 'mini doesn’t answer' }, artifact_export: { available: false, reason: 'mini doesn’t answer' }, browser: { available: false, reason: 'mini doesn’t answer' } };
 
   it('is read from the machine, and substituted for one that predates it and while the link is down', async () => {
     const l = lab();

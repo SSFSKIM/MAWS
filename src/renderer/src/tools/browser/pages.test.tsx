@@ -46,7 +46,7 @@ describe('the pages', () => {
   const named = () => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'up' } as MachineState]]) });
   it.each([
     ['grade', BROWSER_COPY.forwarded.notAllowed('mini'), BROWSER_COPY.forwarded.tryAgain],
-    ['unreachable', BROWSER_COPY.forwarded.unreachable('mini'), BROWSER_COPY.forwarded.tryAgain],
+    ['unreachable', BROWSER_COPY.forwarded.unavailable('mini'), BROWSER_COPY.forwarded.tryAgain],
     ['unasked', BROWSER_COPY.forwarded.unasked, BROWSER_COPY.forwarded.open],
     [null, 'not confirmed yet', BROWSER_COPY.forwarded.tryAgain],
   ] as const)('a port of another machine not opened (%s): which, whose, why, and asking again', (why, words, button) => {
@@ -87,7 +87,7 @@ describe('the pages', () => {
     show({ url, machine: OTHER_MACHINE, loadError: { url, host: 'localhost', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
     expect(screen.getByRole('heading', { name: 'Port 5173 on mini could not be loaded' })).toBeTruthy();
     expect(screen.getByText(BROWSER_COPY.forwarded.silent)).toBeTruthy();
-    act(() => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'connecting' } as MachineState]]) }));
-    expect(screen.getByText(BROWSER_COPY.forwarded.unreachable('mini'))).toBeTruthy();
+    act(() => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'down', generation: 0, since: new Date().toISOString() } as MachineState]]) }));
+    expect(screen.getByText('mini doesn’t answer')).toBeTruthy();
   });
 });

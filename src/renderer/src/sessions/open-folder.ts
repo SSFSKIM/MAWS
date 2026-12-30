@@ -10,8 +10,9 @@ import { useSyncExternalStore } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { disabledWords } from '@shared/ipc/remote-unavailable';
 import type { Location, SetupIntent } from '@shared/sessions/intent';
+import { silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
-import { phaseOf, useLinkPhase } from '../app/machine-mark';
+import { awayReasonNow, linkWordsNow, phaseOf, useLinkPhase } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, folderStandingOf } from '../ipc/place';
 import { createSession, workOf } from '../keymap/actions-runtime';
@@ -114,8 +115,8 @@ export function whyNotOpen(machine: MachineRef, phase = phaseOf(useMachines.getS
   if (entry === undefined) return GONE_WORDS.left(left.get(machine) ?? 'That machine');
   const name = machineName(machines, machine, ipc.localMachine);
   if (phase === 'removed') return GONE_WORDS.device(name);
-  if (phase === 'connecting' || phase === 'reconnecting') return BEFORE_CHAT.connecting(name);
-  const words = disabledWords('folder.open', { machine: name, phase, capabilities: entry.capabilities ?? null, owner: entry.owner ?? null }, BEFORE_CHAT.openAct);
+  if (phase === 'connecting' || phase === 'reconnecting') return linkWordsNow(machine, name);
+  const words = disabledWords('folder.open', { machine: name, phase, capabilities: entry.capabilities ?? null, owner: entry.owner ?? null, away: awayReasonNow(machine, name) }, BEFORE_CHAT.openAct);
   if (words !== null) return words;
   return entry.owner === false ? BEFORE_CHAT.ownersOnly(name) : null;
 }
@@ -138,7 +139,7 @@ export async function chooseAnother(chat: AppSessionId): Promise<void> {
   const { machine, name } = target;
   const { first, home, newProject } = await readFolderPlaces(machine, name);
   if (elsewhereFor(chat)?.machine !== machine) return;
-  if (first === null) return void toast({ level: 'warning', text: newProject ?? BEFORE_CHAT.connecting(name), actions: [], dismissible: true });
+  if (first === null) return void toast({ level: 'warning', text: newProject ?? silentWords(name), actions: [], dismissible: true });
   openDialog({ kind: 'remoteSetup', request: { kind: 'folder', opens: true, tab: chat, machine, name, key: null, home, first, suggestions: [] } });
 }
 

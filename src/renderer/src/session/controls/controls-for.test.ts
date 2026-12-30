@@ -292,7 +292,7 @@ describe('a caller outside the pane', () => {
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 9): how many screenshots a message
 // to the session can carry, and the sentence the composer says when it can't carry more
 describe('screenshotRoom', () => {
-  it('is the bridge’s four files for a terminal session on this Mac, and none for one on another machine', () => {
+  it('allows the bridge’s four files here and only on another machine that takes attachments', () => {
     useSessions.setState({ records: new Map([[APP, record(APP, { holder: terminal })]]) });
     applyLaneAState(APP, laneAState(APP));
     expect(FILES_MAX).toBe(4);
@@ -301,6 +301,10 @@ describe('screenshotRoom', () => {
     const remote = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: remote }]]) });
     applyLaneAState(remote, laneAState(remote, { link: { state: 'up', refusal: null, carrier: 'direct', member: 'm', clientClass: 'native-mac', rights: [], reason: null }, acts: [] }));
-    expect(screenshotRoom(remote)).toEqual({ max: 0, reason: LANE_A_WORDS.remoteMedia });
+    const report = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 1, carrier: 'relay', capabilities }]);
+    report([]);
+    expect(screenshotRoom(remote)).toEqual({ max: 0, reason: expect.stringMatching(/update MAWS on Studio/i) });
+    report(['rl2.terminal-media']);
+    expect(screenshotRoom(remote)).toEqual({ max: 4, reason: LANE_A_WORDS.tooManyFiles });
   });
 });

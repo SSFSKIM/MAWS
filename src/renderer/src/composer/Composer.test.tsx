@@ -73,7 +73,10 @@ import { Composer, FILES_FOR_ANOTHER_MACHINE } from './Composer';
 import { ComposerAppKeys } from './ComposerAppKeys';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
 import { resetStops } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
+import { applyRemoteTerminal, resetTerminalRecords } from '../lane-a/terminal-records';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // the UX wave, U9 (S-01): a terminal session's Stop; UX wave U4a
+import { resetUploadFollows } from '../lane-a/uploads';
+import { resetLaneAWatches } from '../lane-a/watches';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // the UX wave, U9; UX wave U4a
 import { DockedCardFrame } from './docked/DockedCardFrame';
 import { dockCard, resetDockedCards } from './docked/registry';
@@ -1239,7 +1242,7 @@ describe('a New chat tab started on another machine', () => {
       says({ stands: 'not-started', why: { from: 'folder', reason: 'repository-replaced' } });
       expect(line()?.textContent).toContain('Not started. ');
       says({ stands: 'not-started', why: { from: 'link', reason: 'not-sent', words: 'Not sent: mini never received it' } });
-      expect(line()?.textContent).toBe('Not started: mini can’t be reachedTry again');
+      expect(line()?.textContent).toBe('Not started: mini doesn’t answerTry again');
       expect(editorOf().editor.isEditable).toBe(true);
       await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
@@ -1794,6 +1797,159 @@ describe('typing in a released session (board 951)', () => {
   });
 });
 
+describe('attachments to a remote terminal', () => {
+  const R = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+  const report = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities }]);
+  beforeEach(() => {
+    resetRemoteLaneBStore();
+    report(['rl2.terminal-media']);
+    useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', link: { state: 'up', refusal: null, carrier: 'relay', member: 'm', clientClass: 'native-mac', rights: [], reason: null } }));
+    window.maws!.pathForFile = () => '/Users/me/notes.txt';
+  });
+  afterEach(() => {
+    resetUploadFollows();
+    resetLaneAWatches();
+    resetLaneAStore();
+    forgetSubmissions();
+  });
+  const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
+
+  it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
+    mount([{ index: 0, id: R }]);
+    await type('look');
+    drop(new File(['hi'], 'notes.txt', { type: 'text/plain' }));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(invoked('layout.pickFiles')).toHaveLength(1));
+    expect(editorOf().editor.getText().trim()).toBe('look');
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/images.*PDFs/));
+  });
+
+  it('explains why an older host cannot take a photo and refuses a drop there too', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    await userEvent.setup().click(plusOf());
+    const photos = await screen.findByRole('menuitem', { name: 'Photos…' });
+    expect(photos.getAttribute('aria-disabled')).toBe('true');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+  });
+
+  it('a closed upload control accepts queued text, but never discards a queued drawing', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    const text = { files: [], text: 'read this' };
+    const drawing = { files: [new File(['drawing'], 'drawing.png', { type: 'image/png' })], text: 'Drawing A' };
+    act(() => {
+      queueComposerAttachment(R, text);
+      queueComposerAttachment(R, drawing);
+    });
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    await act(async () => {});
+    expect(useComposerStore.getState().attachmentQueue.get(R)).toEqual([drawing]);
+    expect(editorOf().editor.getText().trim()).toBe('read this');
+  });
+
+  it('blocks a partial send until both a dropped batch and an open picker finish reading', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    const first = new File(['%PDF-'], 'first.pdf', { type: 'application/pdf' });
+    const second = new File(['%PDF-'], 'second.pdf', { type: 'application/pdf' });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(second, 'arrayBuffer').mockImplementation(async () => { await gate; return first.arrayBuffer(); });
+    fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [first, second] } });
+    const strip = () => within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent;
+    await waitFor(() => expect(strip()).toContain('first.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/finish loading/i));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    finish();
+    await waitFor(() => expect(strip()).toContain('second.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(strip()).toContain('picked.pdf'));
+    expect(editorOf().editor.getText().trim()).toBe('read');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toMatchObject([{ files: [{ name: 'first.pdf' }, { name: 'second.pdf' }, { name: 'picked.pdf' }] }]));
+    await act(() => fake.reply('laneA.media', { state: 'refused', code: 'busy', message: 'busy' }));
+  });
+
+  async function attachAndSend() {
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('one.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toEqual([{ appSessionId: 'eng-r', shown: 'launch-1', files: [{ name: 'one.pdf', mediaType: 'application/pdf', data: 'JVBERi0=' }] }]));
+    expect(fake.machines('laneA.media')).toEqual([OTHER_MACHINE]);
+    expect([...invoked('session.acquire'), ...invoked('files.upload'), ...invoked('laneA.send')]).toEqual([]);
+  }
+
+  it('takes the picker’s selection when the prior send settles while the picker is open', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    await attachAndSend();
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /Images and PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(1));
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('picked.pdf'));
+  });
+
+  it('sends no words after an unconfirmed remote upload and keeps both on its line', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'unknown', why: 'gone' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/check the transcript/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'unknown', doc: { doc: { attrs: { attachments: [{ name: 'one.pdf' }] } } } }]);
+    expect(invoked('laneA.send')).toEqual([]);
+  });
+
+  it('a confirmed upload after a long cut leaves the caption for a new press', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1', interrupted: true } }));
+    expect(invoked('laneA.send')).toEqual([]);
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/connection was interrupted/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, text: 'read', doc: { doc: { attrs: { attachments: [] } } } }]);
+    expect(invoked('intent.send')).toMatchObject([{ name: 'laneA.media', remaining: { text: 'read', doc: { doc: { attrs: { attachments: [] } } } } }]);
+  });
+
+  it('once the upload went, Send again retries only the refused words', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'read', shown: 'launch-1' }]));
+    await act(() => fake.reply('laneA.send', { state: 'refused', key: null, code: 'busy', reason: 'busy' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/images or PDFs went/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, doc: { doc: { attrs: { attachments: [] } } } }]);
+    await act(async () => lineButton('Send again').click());
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(2));
+    expect(invoked('laneA.send')[1]).toMatchObject({ text: 'read', shown: 'launch-1' });
+    expect(invoked('laneA.media')).toHaveLength(1);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: { writer: 'maws/m', seq: 1 }, uuid: 'row-1' }));
+  });
+});
+
 describe('a lane B session on another machine', () => {
   const R = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
   let remote: FakeClient;
@@ -1897,7 +2053,7 @@ describe('a lane B session on another machine', () => {
     mount([{ index: 0, id: R }]);
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
     expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini is offline.');
+    expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini doesn’t answer.');
     await type('kept for later');
     await waitFor(() => expect(primary().textContent).toBe('Send'));
     expect(greyed(primary())).toBe(false);
@@ -1923,12 +2079,41 @@ describe('a lane B session on another machine', () => {
     expect(noticesOf(), 'a press never does nothing without a word').toEqual([['Catching up with mini…', []]]);
   });
 
+  it('drains text-only insertions into a remote terminal without a file upload', async () => {
+    useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
+    applyLaneAState(R, laneAState(R));
+    mount([{ index: 0, id: R }]);
+    await type('here');
+    act(() => queueComposerAttachment(R, { files: [], text: 'adopt this' }));
+    await waitFor(() => expect(editorOf().editor.getText()).toContain('adopt this'));
+    expect(noticesOf()).toEqual([]);
+    resetLaneAStore();
+  });
+
+  it('follows a remote terminal’s late folder for mentions and the branch without making it an app session', async () => {
+    useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
+    applyLaneAState(R, laneAState(R));
+    mount([{ index: 0, id: R }]);
+    await type('@notes');
+    expect(remote.invoked('git.lsFiles')).toEqual([]);
+    const folder = (branch: string) => act(() => applyRemoteTerminal({ appSessionId: R, standing: 'held', record: record(R, { agentFolder: { checkout: '/srv/site', cwd: '/srv/site/src', branch, linked: true } }) }));
+    folder('terminal-work');
+    await waitFor(() => expect(remote.invoked('git.lsFiles')).toContainEqual({ directory: '/srv/site/src', query: 'notes', limit: 30 }));
+    expect(composerOf(0).textContent).toContain('terminal-work');
+    folder('next-checkout');
+    await waitFor(() => expect(composerOf(0).textContent).toContain('next-checkout'));
+    expect(useSessions.getState().records.has(R)).toBe(false);
+    expect(remote.invoked('session.acquire')).toEqual([]);
+    resetTerminalRecords();
+    resetLaneAStore();
+  });
+
   // the defect: a terminal's Send stays closed by its own port, which can't act while the link is down
   it.each([['offline', OFFLINE], ['reconnecting', { since: new Date().toISOString(), generation: 1 }]])('takes one for a terminal session there too, its machine %s', async (_phase, roster) => {
     unreached();
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', ...roster }]);
     useSessions.setState((s) => ({ records: new Map([...s.records].filter(([id]) => id !== R)), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]), recordsVersion: s.recordsVersion + 1 }));
-    act(() => applyLaneAState(R, laneAState(R, { link: { state: 'down', refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: 'mini isn’t reachable' } })));
+    act(() => applyLaneAState(R, laneAState(R, { link: { state: 'down', refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: 'mini doesn’t answer' } })));
     mount([{ index: 0, id: R }]);
     await type('kept for later');
     await waitFor(() => expect(greyed(primary())).toBe(false));
@@ -1949,10 +2134,10 @@ describe('a lane B session on another machine', () => {
       queueComposerAttachment(R, { files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })], text: '' });
       await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
     } else await type('/deploy to staging');
-    await waitFor(() => expect(accessibleDescription(primary())).toContain('Send is unavailable while mini is offline.'));
+    await waitFor(() => expect(accessibleDescription(primary())).toContain('Send is unavailable while mini doesn’t answer.'));
     expect(greyed(primary())).toBe(true);
     await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(noticesOf()).toEqual([['Send is unavailable while mini is offline.', []]]));
+    await waitFor(() => expect(noticesOf()).toEqual([['Send is unavailable while mini doesn’t answer.', []]]));
     expect(remote.invoked('intent.begin')).toEqual([]);
     expect(editorOf().editor.getText().trim(), 'the draft stays').toBe(what === 'a file' ? 'look' : '/deploy to staging');
   });
@@ -1987,8 +2172,8 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
-    await act(() => remote.fail('files.upload', 'Not sent: mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini is offline', []]]));
+    await act(() => remote.fail('files.upload', 'Not sent: mini doesn’t answer', 'host_unavailable'));
+    await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini doesn’t answer', []]]));
     expect(remote.invoked('session.send')).toEqual([]);
     expect(editorOf().editor.getText().trim()).toBe('look');
     expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt');
@@ -2006,8 +2191,8 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
     await waitFor(() => expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull());
     await type('and next');
-    await act(() => remote.fail('files.upload', 'mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
+    await act(() => remote.fail('files.upload', 'mini doesn’t answer', 'host_unavailable'));
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
     expect([noticesOf(), remote.invoked('session.send')]).toEqual([[], []]);
     await act(async () => lineButton('Edit').click());
     await waitFor(() => expect(editorOf().editor.getText()).toMatch(/^look\s+and next$/));
@@ -2267,8 +2452,8 @@ describe('a lane B session on another machine', () => {
     const now = vi.spyOn(Date, 'now');
     try {
       await dropPdf();
-      await act(() => remote.fail('session.send', 'Not sent: mini is offline', 'host_unavailable'));
-      await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
+      await act(() => remote.fail('session.send', 'Not sent: mini doesn’t answer', 'host_unavailable'));
+      await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
       now.mockReturnValue(Date.now() + UPLOAD_KEPT_MS + 1);
       await act(async () => lineButton('Send again').click());
       await waitFor(() => expect(remote.pending('session.send')).toBe(1));
@@ -2839,8 +3024,8 @@ describe('a Stop that fails says so (S-01)', () => {
       mount([{ index: 0, id: R }]);
       await waitFor(() => expect(primary().textContent).toBe('Stop'));
       await act(async () => primary().click());
-      await act(() => stops.fail('session.interrupt', 'Not stopped: mini is offline', 'host_unavailable', { refusal: 'offline' }));
-      await waitFor(() => expect(notices()).toEqual(['Not stopped: mini is offline']));
+      await act(() => stops.fail('session.interrupt', 'Not stopped: mini doesn’t answer', 'host_unavailable', { refusal: 'offline' }));
+      await waitFor(() => expect(notices()).toEqual(['Not stopped: mini doesn’t answer']));
       await act(async () => primary().click());
       const checking = 'Checking whether mini got your Stop…';
       await act(() => stops.fail('session.interrupt', checking, 'timeout', { pending: 'act-1' }));
@@ -2876,7 +3061,7 @@ describe('a Stop that fails says so (S-01)', () => {
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-13T09:00:00.000Z', generation: 0 }]);
       focusOn(R);
       mount([{ index: 0, id: R }], <ComposerAppKeys />);
-      await waitFor(() => expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini is offline.'));
+      await waitFor(() => expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini doesn’t answer.'));
       act(() => editorOf().focus());
       await key(editorOf(), { key: 'Escape' });
       await key(editorOf(), { key: '.', code: 'Period', metaKey: true });

@@ -56,7 +56,7 @@ beforeEach(() => {
     const machine = (typeof target === 'object' && target !== null ? (target as { machine: MachineRef }).machine : target) ?? TEST_MACHINE;
     machines.push(machine);
     if (name === 'library.list') {
-      if (machine === OTHER_MACHINE && studioDown) return { ok: false, error: { code: 'host_unavailable', message: 'studio is offline' } };
+      if (machine === OTHER_MACHINE && studioDown) return { ok: false, error: { code: 'host_unavailable', message: 'studio doesn’t answer' } };
       const rows = machine === OTHER_MACHINE ? STUDIO : HERE;
       return ok({ rows, counts: countsOf(rows) });
     }
@@ -83,7 +83,7 @@ afterEach(() => {
 const menu = () => screen.queryByRole('button', { name: /^Library on / });
 
 describe('the library’s machine menu', () => {
-  it('offers this Mac and each RL2 machine that is up, and lists the one chosen: its rows, its Spaces, opened there', async () => {
+  it('offers this Mac and the person’s other machines, says what is wrong with one that can’t show its library, and lists the one chosen: its rows, its Spaces, opened there', async () => {
     const user = userEvent.setup();
     roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct' }, { ref: DOWN_MACHINE, name: 'mini', state: 'down', carrier: 'relay' });
     render(<Library />);
@@ -92,6 +92,7 @@ describe('the library’s machine menu', () => {
     await user.click(menu()!);
     const items = screen.getAllByRole('menuitemradio').map((item) => [item.textContent, item.getAttribute('aria-checked')]);
     expect(items).toEqual([['This Mac', 'true'], ['studio', 'false']]);
+    expect(screen.getByRole('menuitem', { name: 'mini' }).textContent).toMatch(/^miniDoesn’t answer\..*See why ›$/);
     await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
     await screen.findByRole('article', { name: 'Deck on the studio' });
     expect(screen.queryByRole('article', { name: 'Notes on this Mac' })).toBeNull();
@@ -147,7 +148,7 @@ describe('the library’s machine menu', () => {
     await screen.findByRole('article', { name: 'Notes on this Mac' });
     await user.click(menu()!);
     await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
-    await screen.findByText(/studio is offline/);
+    await screen.findByText(/studio doesn’t answer/);
     expect(menu()?.textContent).toContain('studio');
     expect(screen.queryByRole('article', { name: 'Notes on this Mac' })).toBeNull();
   });

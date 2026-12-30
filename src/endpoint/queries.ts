@@ -44,7 +44,7 @@
 // M4's fix round: a put sent again after `moved` (as `movedOpId`) is recovered under the act's own id, its outcome the
 // second send's where it ended, judged on the latest keeper the door named.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
-import { ARTIFACT_TARGET, closedLedgerOf, movedOf, movedOpId, outcomeOf, SHEET_TARGET, withoutMoved } from './actions';
+import { ARTIFACT_TARGET, movedOf, movedOpId, outcomeOf, SHEET_TARGET, withoutMoved } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
 import { writeOutcome } from './bytes';
 import type { RemoteChannel } from './channels';
@@ -66,8 +66,8 @@ export type QueriesContext = {
   own: Pick<EndpointActions, 'query' | 'ledgerName'>;
   rl10: Pick<Rl10, 'query' | 'tombstone'>;
   dispatch: EndpointServices['dispatch'];
-  /** As actions.ts's: what the engine host's last ledger answer said of its ledger. */
-  engineHostLedger?(closed: string | null): void;
+  /** As actions.ts's: each answer of the engine host's to a query, for what it says of its ledger. */
+  engineHostLedger?(answer: unknown): void;
   /** RW6: the name an executing side's ledger gave with an answer (ledger-names.ts). */
   ledgerNamed?(executor: QueryMessage['executor'], name: string | null): void;
   now(): number;
@@ -236,7 +236,7 @@ export class Queries {
   async #ledger(owner: 'engine-host' | 'machine' | 'pty-host', name: 'host.opQuery' | 'machine.opQuery' | 'pty.opQuery', opId: string, opCreated: string, asker: Who): Promise<Answer> {
     const dispatch = dispatchAs(this.ctx.dispatch, asker.client);
     const response = await dispatch(owner, name, { opId, opCreated, tombstoneIfAbsent: true });
-    if (response.ok && owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(response.value));
+    if (response.ok && owner === 'engine-host') this.ctx.engineHostLedger?.(response.value);
     if (!response.ok || !isObject(response.value) || !isText(response.value.state)) return { state: 'unavailable', binding: null };
     const value = response.value;
     if (!REVEALING.has(value.state as string)) return { state: value.state as string, ...(value.state === 'not-received' ? { ledger: ledgerName(value.ledgerName) } : {}), binding: null };
@@ -246,6 +246,10 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // A terminal draft's claim names the engine session directly. Never resolve it as a record of a successor.
+    if (owner === 'machine' && value.name === 'session.terminalDraft.set' && isText(value.target)) {
+      return { state: value.state as string, ...done, binding: { member: value.member, target: { lane: 'A', session: value.target }, name: value.name } };
+    }
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
     // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
     // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's

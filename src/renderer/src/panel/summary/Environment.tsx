@@ -27,7 +27,7 @@ import { useSessions } from '../../stores/sessions';
 import { Standing, type StandingState } from '../../ui/standing';
 import { Tip } from '../../ui/tip';
 import { CARDS_COPY, SUMMARY_COPY } from '../copy';
-import { useSessionStanding } from '../session-standing';
+import { awayFrom, useSessionStanding } from '../session-standing';
 import { changeWords } from './ChangeWords';
 import { FloatingCard, type CardFold } from './FloatingCard';
 import { Plugins } from './Plugins';
@@ -40,7 +40,7 @@ export function Environment({ appSessionId, record, folder, gone = null, fold }:
   const reviewSummary = useToolSummary('review');
   const status = gone === null ? (entry?.status ?? null) : null; // what git last said of a checkout that is gone says nothing now
   const machine = useMachineMark(appSessionId); // P5 O6 M5: where it runs, this Mac's as before, another's by name
-  const where = machine.local ? 'This Mac' : machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name;
+  const where = machine.local ? 'This Mac' : SUMMARY_COPY.machineAt(machine.name, machine.offline ? machine.short : null);
   const missing = useSessionStanding(appSessionId, record, CARDS_COPY.environment.words); // no folder, or its machine is away
   const standing = missing ?? (gone === null && status === null ? gitStanding(entry, machine) : null);
   const branch = gone !== null ? GONE.mark(gone) : status !== null ? (status.branch ?? SUMMARY_COPY.detached(status.head)) : entry?.error === NOT_A_REPOSITORY ? SUMMARY_COPY.notRepository : null;
@@ -128,7 +128,7 @@ const lastSegment = (path: string) => path.split('/').filter(Boolean).at(-1) ?? 
 // No status: git has not answered yet, its machine is away, the folder is in no repository, or the read failed.
 function gitStanding(entry: GitEntry | undefined, machine: MachineMark): StandingState {
   const words = CARDS_COPY.environment;
-  if (!machine.local && machine.offline) return { kind: 'away', machine: machine.name, since: machine.since, returns: words.returns };
+  if (!machine.local && machine.offline) return awayFrom(machine, words.returns);
   if (!entry?.error) return { kind: 'reading', what: words.reading, held: 2 };
   if (entry.error === NOT_A_REPOSITORY) return { kind: 'nothing', title: SUMMARY_COPY.notRepository };
   return { kind: 'failed', title: words.gitFailed, reason: entry.error, retry: null };

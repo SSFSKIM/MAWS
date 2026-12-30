@@ -4,7 +4,7 @@
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
 import { readerStateOf, type SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
-import type { ReaderPatch, SessionPatch } from '@shared/ipc/schema/session';
+import type { Draft, ReaderPatch, SessionPatch } from '@shared/ipc/schema/session';
 import type { ServicesBus } from '@shared/spine/bus';
 import { rowFiles, setupGuarded, thisGuard, type SetupGuard } from '../machine/setup';
 import { locate } from './projects';
@@ -16,16 +16,37 @@ const setupLocate = (directory: string | null) => locate(directory, () => null);
 
 // `setup` (P5 O7 M9): where a remote setup's registration is checked again (src/services/machine/setup.ts).
 export function registerIndexHandlers(index: Index, { register }: Pick<ServicesBus, 'register'>, setup: SetupGuard = thisGuard()): void {
-  register('session.search', ({ query, sessions, within }) => ({ hits: index.sessionSearch.search(query, undefined, sessions as AppSessionId[] | undefined, within), indexing: index.sessionSearch.indexing(), incomplete: index.sessionSearch.incomplete() }));
+  register('session.search', async ({ query, sessions, within, places, locate }) => {
+    const store = index.sessionSearch;
+    const rows = store.search(query, undefined, sessions as AppSessionId[] | undefined, within, places);
+    const chosen = locate === undefined ? undefined : rows.find((row) => row.locate === locate);
+    const hits = locate === undefined ? rows : chosen ? await store.locate(chosen, query) : [];
+    return { hits, indexing: store.indexing(within, sessions), incomplete: store.incomplete(within, sessions) };
+  });
   // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): `context.reader` (the endpoint's,
   // written by mawsd's services front alone) routes the reads and the drafts to that reader's state; none is 'owner'.
   register('session.list', ({ includeArchived }, { reader }) => ({ sessions: index.sessions.list({ includeArchived }, reader), revision: index.revision }));
   // An app session id with no row (an unstarted tab) is an answer, not an error.
   register('session.get', ({ appSessionId }, { reader }) => index.sessions.get(appSessionId as AppSessionId, reader));
   // `getByEngineId` also resolves a superseded id to the session that went on: that one's record is not this session's
-  register('session.terminalRecord', ({ session }, { reader }) => {
+  const terminalApp = (session: string) => {
     const record = index.sessions.getByEngineId(session as SessionId);
-    return record === null || record.engineSessionId !== session ? null : index.sessions.get(record.appId, reader);
+    return record?.engineSessionId === session ? record.appId : null;
+  };
+  register('session.terminalRecord', ({ session }, { reader }) => {
+    const app = terminalApp(session);
+    return app === null ? null : index.sessions.get(app, reader);
+  });
+  // Resolve in the same synchronous step as the draft operation. No record yet is an unread draft, not a blank base.
+  const draftApp = (session: string) => {
+    const app = terminalApp(session);
+    if (app === null) throw new Error('The terminal session has no current record');
+    return app;
+  };
+  register('session.terminalDraft.get', ({ session }, { reader }) => keptDraft(draftApp(session), reader));
+  register('session.terminalDraft.set', ({ session, draft, replaces }, { reader }) => {
+    const revision = saveDraft(draftApp(session), draft, reader, replaces);
+    return draft === null ? { cleared: revision } : undefined;
   });
   register('session.update', ({ appSessionId, patch }, { reader }) => {
     const app = appSessionId as AppSessionId;
@@ -83,14 +104,17 @@ export function registerIndexHandlers(index: Index, { register }: Pick<ServicesB
   // re-review, K1: and a cleared draft as one with no document, so the device saving there next names the clear's stamp.
   register('session.drafts.get', ({ appSessionId }, { reader, remote }) => {
     if (remote !== true && reader === undefined) return index.drafts.get(appSessionId as AppSessionId);
-    const kept = index.drafts.kept(appSessionId as AppSessionId, reader);
+    return keptDraft(appSessionId as AppSessionId, reader);
+  });
+  function keptDraft(app: AppSessionId, reader?: Reader) {
+    const kept = index.drafts.kept(app, reader);
     return kept === null ? null : draftForLink(kept);
-  });
+  }
   // M6a's re-review, K2: the attachments a save names as left on the machine by its device's read are kept
-  register('session.drafts.set', ({ appSessionId, draft, replaces }, { reader }) => {
-    const app = appSessionId as AppSessionId;
-    index.drafts.set(app, draft === null ? null : restoreWithheld(draft, index.drafts.get(app, reader)), reader, replaces);
-  });
+  register('session.drafts.set', ({ appSessionId, draft, replaces }, { reader }) => void saveDraft(appSessionId as AppSessionId, draft, reader, replaces));
+  function saveDraft(app: AppSessionId, draft: Draft | null, reader?: Reader, replaces?: string | null) {
+    return index.drafts.set(app, draft === null ? null : restoreWithheld(draft, index.drafts.get(app, reader)), reader, replaces);
+  }
 }
 
 // U9 (R9): exactly `{archived: false}`, by the patch's own keys (an `undefined` field counts as named).

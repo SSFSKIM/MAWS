@@ -71,6 +71,7 @@ function openChosenElsewhere(appSessionId: AppSessionId): Promise<void> {
   const chooser = createRemoteChooser(appSessionId, {
     ...chooserCalls(),
     machine: () => remoteStandingOf(appSessionId)?.machine ?? '',
+    away: () => remoteStandingOf(appSessionId)?.away,
     unoffered: () => ownersOnly(remoteStandingOf(appSessionId), 'files.chooseOutside'), // asked again before each request
     startAt: startOf(machineOf(appSessionId)),
   });

@@ -61,7 +61,7 @@ describe('the agent\'s browser capability', () => {
     expect(result.current).toEqual(NONE);
     other('down', 1); // the browser attaches over there meanwhile: its event is not heard here
     expect(fake.invoked('session.capabilities')).toHaveLength(2);
-    const OFFLINE = { available: false, reason: 'studio is offline' };
+    const OFFLINE = { available: false, reason: 'studio doesn’t answer' };
     await act(() => fake.reply('session.capabilities', { browser: OFFLINE }));
     expect(result.current).toEqual(OFFLINE);
     other('up', 2);

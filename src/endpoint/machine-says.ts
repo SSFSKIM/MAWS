@@ -30,14 +30,11 @@ export interface MachineSaysContext {
   sminos(): { version: string | null; can: readonly string[] } | null;
   /** The engine host said that it can't write down what is asked of it, and none has said since that it can. */
   chatsClosed(): boolean;
-  /** RW11 H5: whether the member is told of a terminal in an older service, asked as the answer goes; null: read it again (machine-restart.ts). */
-  olderTerminals?(member: string): Promise<() => boolean | null>;
   now(): number;
   log(line: string): void;
 }
 type Open = { sub: Subscription; seq: number; reads: number; said: string | null; stands: boolean };
-/** `terminals` beside the statement and not in it: it comes of sessions, of which the statement says nothing. */
-export type SaysResult = { ok: true; output: { says: MachineSays; terminals?: { older: true } } };
+export type SaysResult = { ok: true; output: { says: MachineSays } };
 type Step = () => SaysResult | Promise<Step>;
 
 const RIGHTS_NONE: MachineMay = { chat: false, terminal: false, folder: false, manage: false };
@@ -147,11 +144,8 @@ export class MachineSaysFeeds {
   }
 
   async #step(member: string): Promise<Step> {
-    const [{ says, stamp }, older] = await Promise.all([this.#cut(member), this.#ctx.olderTerminals?.(member) ?? (() => false)]);
-    return () => {
-      const terminals = same(stamp, this.#ctx.stamp()) ? older() : null;
-      return terminals === null ? this.#step(member) : { ok: true, output: { says, ...(terminals && { terminals: { older: true } }) } };
-    };
+    const { says, stamp } = await this.#cut(member);
+    return () => (same(stamp, this.#ctx.stamp()) ? { ok: true, output: { says } } : this.#step(member));
   }
 
   async #say(open: Open): Promise<void> {

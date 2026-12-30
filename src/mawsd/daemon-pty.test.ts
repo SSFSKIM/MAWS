@@ -215,11 +215,12 @@ describe('an older pty host, met after an update', () => {
     const renew = endpoint.s.renew!;
     expect(renew.stands('terminals')).toMatchObject({ otherBuild: true });
     expect(await renew.terminals()).toEqual([{ ptyId: expect.any(String), appSessionId: null, chat: 'chat-before', cwd: expect.any(String) }]);
-    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('changed');
+    const { id } = renew.stands('terminals') as { id: string };
+    await expect(renew.endTerminals(id, async () => () => false)).resolves.toBe('changed');
     expect(host.exits).not.toContain('now');
     let late: Promise<HostResponse> | null = null;
     await expect(
-      renew.endTerminals(async (held) => {
+      renew.endTerminals(id, async (held) => {
         late = endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 });
         expect([held.length, renew.renewing('terminals'), await renew.terminals()]).toEqual([1, true, null]);
         return () => true;
@@ -240,7 +241,8 @@ describe('an older pty host, met after an update', () => {
     const renew = endpoint.s.renew!;
     await until(() => renew.stands('terminals').is === 'refuses', WAIT_MS, 'the wait for it');
     expect(await renew.terminals()).toBeNull();
-    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('taken'); // nothing can be asked of it, so nothing is looked at
+    const { id } = renew.stands('terminals') as { id: string };
+    await expect(renew.endTerminals(id, async () => () => false)).resolves.toBe('taken'); // nothing can be asked of it, so nothing is looked at
     await until(() => host.exits.includes('now') && renew.stands('terminals').is !== 'refuses', WAIT_MS, 'the new one');
     expect(await endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 })).toMatchObject({ ok: true });
     expect(scene.processes.kills).toEqual([]);
@@ -345,8 +347,9 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     await until(() => written(ptyId) >= 4 * FLOOD, WAIT_MS, 'the rest under an app that took its place');
   });
 
-  it('the end of a terminal another machine started can be read after it, no app here; then the pty host parks', async () => {
+  it.each([['this build’s pty host', null], ['an older one, served for what lives in it', { buildId: 'older-build', counts: { liveSessions: 1, rows: 1 }, capabilities: ['socket.ptyFrames'] }]])('the end of a terminal another machine started can be read after it in %s, no app here; then the pty host parks', async (_, older) => {
     const endpoint = new SeamEndpoint();
+    if (older !== null) await bringUp(71_003, older);
     await scene.start({ endpoint, endReadMs: 1500 });
     const parked = () => scene.logs.some((line) => line.includes('the pty host exits now and parks'));
     const ends = { appSessionId: 'app-session-remote', label: 'ending', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', 'read line; exit 7'] };
@@ -357,6 +360,7 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     expect(parked()).toBe(false);
     expect(await endpoint.s.dispatch('pty-host', 'pty.list', undefined)).toMatchObject({ ok: true, value: { ptys: [{ ptyId, alive: false, exit: { exitCode: 7 } }] } });
     await until(parked, WAIT_MS, 'the park, once the time to read it is over');
+    expect(registers).toHaveLength(1); // the one that ran it, until then
   });
 
   it('after mawsd starts again it still knows which terminals another machine started: one flows on beside the app', async () => {

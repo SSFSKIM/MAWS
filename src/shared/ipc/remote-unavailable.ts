@@ -22,6 +22,7 @@
 // since then leaves the set and names the capability a machine's endpoint lists once it serves it (`REMOTE_NEEDS`), and
 // one function words, for every act, why its control is disabled and why it ended without its effect (UC-7.5).
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
+import { orgOldWords, readOnlyWords, silentWords } from '@shared/machine/condition';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
 import { PLACES_CAPABILITY } from '../graph/history-place';
@@ -112,14 +113,16 @@ export const SEND_NOW_CAPABILITY = 'rl2.send-now';
  * (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md).
  */
 export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
+/** RW10 G9: read and conditionally write a member's terminal draft; relay a dismissal where sminos offers it too. */
+export const TERMINAL_TOOLS_CAPABILITY = 'rl2.terminal-tools';
 /**
  * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
  * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
  * reaches an engine process MAWS runs, or changes the session itself, is never one, and stays refused.
  */
 export const TERMINAL_RECORD_COMMANDS = [
-  'session.get', 'session.observedFacts', 'session.capabilities',
-  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write',
+  'session.get', 'session.observedFacts', 'session.capabilities', 'session.fates',
+  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart', 'files.writeOutsidePart',
   'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
   'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
   'git.status', 'git.branches', 'git.diff', 'git.log', 'git.watch', 'git.unwatch', 'git.lsFiles',
@@ -137,10 +140,17 @@ export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(n
  * (docs/protocol/whose-session.md).
  */
 export const WHOSE_SESSION_CAPABILITY = 'rl2.whose-session';
+/**
+ * RW10 G1: the capability an endpoint lists once it serves `attention.request` for a terminal session's request, by the
+ * app session its feed groups it under. A device asks for terminal sessions' items (`rl2.whose-session`) only of one that
+ * lists this too, since it could show such an item and neither draw nor answer it.
+ */
+export const TERMINAL_REQUESTS_CAPABILITY = 'rl2.terminal-requests';
 /** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */
 export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
+export const SAVE_PARTS_CAPABILITY = 'rl2.save-parts';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
 export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
@@ -148,6 +158,8 @@ export const folderNeeds = (name: string): string => (name.startsWith('folder.gi
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
 export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
+/** And once it tells a session's owner what became of the messages the session sent (RW10 G7; ../sessions/fates.ts). */
+export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 
@@ -175,7 +187,10 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'git.changesSince': 'rl2.git-reads',
   // UX wave U6f (§C): the open, the chooser's listing, the pick and the save of a file outside a session's folders there
   ...(Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, OUTSIDE_FILES_CAPABILITY])) as Record<(typeof OUTSIDE_ACTS)[number], string>),
+  'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
+  'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
+  'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
   // reads and the one act, so no ACT_WORDS row
@@ -188,6 +203,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
+  'files.writePart': SAVE_PARTS_CAPABILITY,
+  'files.writeOutsidePart': SAVE_PARTS_CAPABILITY,
+  'folder.writePart': SAVE_PARTS_CAPABILITY,
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)
   'pty.spawnIn': FOLDER_TERMINALS_CAPABILITY,
@@ -241,6 +259,7 @@ export type RemoteStanding = {
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
   owner: boolean | null; // MachineState.owner; null while not known
+  away?: string; // RW11 H1: why the machine is away, for a sentence's reason (condition.ts's `awayReason`); without it, that it doesn't answer
   kept?: string; // RW5: why no Send, Stop or answer goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
 };
 
@@ -262,7 +281,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const { machine, phase, capabilities } = standing;
   const needs = REMOTE_NEEDS[command];
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
-  if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${machine} is offline.`;
+  if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
   if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
@@ -286,7 +305,7 @@ function refusedAt(command: CommandName): string | undefined {
 export function refusalReason(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
   switch (refusal) {
     case 'offline':
-      return `${machine} is offline`;
+      return silentWords(machine);
     case 'not-sent': // asked, the machine says it never came and has given it up
       return `${machine} never got it`;
     case 'not-offered':
@@ -305,14 +324,15 @@ export function refusalReason(command: CommandName, machine: string, refusal: st
     case 'step-up':
       return 'the confirmation was cancelled';
     case 'read-only':
-      return `${machine} is in read-only mode`;
+      return readOnlyWords(machine);
     case 'ceiling':
       return detail?.mode === undefined ? `${machine} refused it (ceiling)` : `${machine} doesn’t start sessions in ${detail.mode} from another machine`;
     case 'unavailable':
     case 'restart':
     case 'busy':
-    case 'state-too-old':
       return `${machine} is busy; try again in a moment`;
+    case 'state-too-old':
+      return orgOldWords(machine);
     // U4b (decision 14): the device's own word, never on the link, for an act the endpoint accepted and an earlier engine
     // host, still serving the session after an update, refused `unavailable` (it has no handler for the command)
     case 'host-older':

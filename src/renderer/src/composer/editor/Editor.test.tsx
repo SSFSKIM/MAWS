@@ -12,7 +12,9 @@ import type { MawsBridge, PreloadBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { addressOf } from '@shared/machine/address';
+import { overRl2, leaveRl2 } from '../../test-support/code-disk';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { connectKeys } from '../../keymap/dispatcher';
 import { EMPTY_CATALOG, resetCatalogStore, useCatalogStore } from '../../stores/catalog';
 import { prefillComposer, resetComposerStore, useComposerStore } from '../../stores/composer';
@@ -928,6 +930,20 @@ describe('a drop on a session on another machine', () => {
     return handle;
   };
   const notices = () => useNotices.getState().notices.map((n) => n.text);
+
+  it('never mentions a local drop or pick under a remote terminal’s same-spelled checkout', async () => {
+    const id = addressOf(OTHER_MACHINE, 'terminal' as AppSessionId);
+    overRl2(id, {}, 'A');
+    onTestFinished(leaveRl2);
+    useNotices.setState({ notices: [] });
+    const handle = createRef<EditorHandle>();
+    render(<Editor appSessionId={id} cwd="/Users/me" sessionId="s" drafts={drafts(null).port} client={remoteClient} handle={handle} onSubmit={async () => true} />);
+    await act(async () => {});
+    await act(async () => void (await handle.current!.attachFiles([new File(['local'], 'notes.txt')])));
+    await act(async () => handle.current!.attachPicked([{ path: '/Users/me/build.log', name: 'build.log', mediaType: null, bytes: 10, data: null }]));
+    expect(handle.current!.serialize().empty).toBe(true);
+    expect(notices().join(' ')).toMatch(/attachments/i); // that it can't be, or that it is asked
+  });
 
   it('refuses a file past the upload bound and a picked file answered by its path alone, saying why', async () => {
     const handle = await mountRemote();

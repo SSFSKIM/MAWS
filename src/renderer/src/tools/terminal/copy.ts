@@ -12,7 +12,6 @@ export const TERMINAL = {
   unreached: (machine: string) => `Can’t reach this terminal on ${machine}`,
   unreachedWhy: 'Its shell may still be running there. MAWS looks again when the machine is back.',
   // its machine takes no keys now (KeysAway.tsx); `words`: what the chat's own line says of the machine
-  silent: (machine: string) => `${machine} doesn’t answer`,
   keysAway: (words: string, unanswered: boolean) => `${words}${words.endsWith('…') ? '' : '.'} Keys typed now aren’t sent.${unanswered ? ' The last ones may not have arrived.' : ''}`,
   keysAwayLabel: 'keys not sent',
   pasteTooLarge: `Paste not sent. Paste less than ${REMOTE_INPUT_MAX / 2 ** 20} MiB at a time.`,

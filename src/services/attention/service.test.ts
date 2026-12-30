@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import { shownSha256 } from '@shared/lane-a/answers';
+import { laneAEntryOf, type LaneAEntry } from '@shared/lane-a/attention-entry';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
@@ -734,13 +736,7 @@ describe('the owner channel projects its items as a third list (P2-C)', () => {
 
 // P5 O9 M6: a local terminal session's requests, a fourth list from the spine's lane A driver (src/services/lane-a/attention.ts)
 describe('lane A items', () => {
-  const laneA = (request: string): { item: AttentionItem; request: SessionEvent } => ({
-    item: AttentionItemSchema.parse({
-      id: `lane-a:${SID}:${request}`, appSessionId: APP, sessionId: SID, kind: 'permission', request: { requestId: request, toolUseId: request, taskId: null, agentId: null },
-      summary: 'Bash: ls', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null,
-    }),
-    request: { id: `lane-a:${request}`, sessionId: SID, at: AT, seq: null, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: request, toolUseId: request, toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent,
-  });
+  const laneA = (request: string): LaneAEntry => laneAEntryOf(APP, { session: SID, mac: 'm', request, tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1' }, AT);
 
   it('merges them last, answers attention.request from their own views without asking the host, and leaves them past a host restart', async () => {
     const { service, fire, last, handlers, dispatch, hostState } = setup();
@@ -750,7 +746,9 @@ describe('lane A items', () => {
     const a = laneA('toolu_a');
     service.setLaneAItems(APP, [a]);
     expect(last()).toEqual([permission, a.item]);
-    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'toolu_a' })).toEqual({ event: a.request });
+    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'toolu_a' })).toEqual({ event: a.request, asked: { tool: 'Bash', launch: null, appearance: 'raise-1', inputSha256: await shownSha256({ command: 'ls' }) } });
+    service.setLaneAItems(APP, [{ ...a, launch: 'L1' }]);
+    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'toolu_a' })).toMatchObject({ asked: { launch: 'L1' } });
     expect(dispatch).not.toHaveBeenCalled();
     hostState('crashed'); // the engine host holds none of them
     expect(last()).toEqual([a.item]);

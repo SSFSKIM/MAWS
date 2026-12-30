@@ -10,7 +10,7 @@
 // for a machine that removed this device, that. Opening it answers nothing:
 // approval is an explicit click inside the card, and the slot offers it only for read-only tools. The project row's
 // card is `ProjectHoverCard.tsx`. P5 O8 M2: a listed row's card (`ListedHoverCard`) says what its listing does: the title,
-// the machine, the state and when it was issued, and no actions. P5 O8 M5 (Q2): a session you don't own alone, listed or a
+// the machine, the state and when it was issued, and (RW10 G1) the request it waits on, but no reply. P5 O8 M5 (Q2): a session you don't own alone, listed or a
 // record at a listed address, has its card list every owner. P5 O8 M6b: a session whose row has a reach mark says its
 // access, and how many it is shared with (or, another's private session, that it is shared with you).
 // The word cut (W69, W70, W71, W73, W75, W77): the second line is the age alone (the context share from 80 % up), the
@@ -36,7 +36,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatAgo } from '@shared/app/date-format';
 import { plainLine } from '@shared/owner/plain-line';
-import { removedWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
+import { greyWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
@@ -69,6 +69,7 @@ import { PlaceMark, usePlaceWord } from '../triage/PlaceMark';
 import { useGroupNames, useListing } from '../triage/use-places';
 import { SIDE_COPY } from '../side/copy'; // E3
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { questionOfItem } from '@shared/attention/sheet-item'; // RW10 G1
 import { headingOf } from '@shared/attention/headings'; // the Task Board's B3 M3
 import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
 import { useOtherBoard } from '../attention/other-board'; // the hosted store's H8
@@ -397,8 +398,12 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
 // P5 O8 M2: another machine's listed session. Controlled, so a click on its row with no opener for its lane shows it.
 // `closesOnActivate`: with an opener, whose Enter or Space opens the session; without one, the row's Enter opens its card.
 export function ListedHoverCard({ appId, title, open, onOpenChange, closesOnActivate = false, children }: { appId: AppSessionId; title: string; open: boolean; onOpenChange(open: boolean): void; closesOnActivate?: boolean; children: ReactNode }) {
-  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<ListedBody appId={appId} />} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
+  return <SidebarHoverCard label={title} open={open} onOpenChange={onOpenChange} content={<QueryClientProvider client={queryClient}><ListedBody appId={appId} /></QueryClientProvider>} closesOnActivate={closesOnActivate}>{children}</SidebarHoverCard>;
 }
+
+// RW10 G1: a request of the session's own is shown as a record's card shows it, answered there by the same rule; a sheet's
+// question (its sheet's to answer) and what isn't answered with a request stay words.
+const asksHere = (item: AttentionItem) => item.request.requestId !== null && questionOfItem(item.id) === null;
 
 function ListedBody({ appId }: { appId: AppSessionId }) {
   const listed = useSessions((s) => s.listed.get(appId));
@@ -434,6 +439,10 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
       ) : isBoardItem(waiting.oldest.id) ? (
         <div className="mt-1 border-t border-border pt-3">
           <TaskPreview item={waiting.oldest} />
+        </div>
+      ) : asksHere(waiting.oldest) ? (
+        <div className="mt-1 border-t border-border pt-3">
+          <Request item={waiting.oldest} />
         </div>
       ) : (
         <p data-testid="hover-wants" className="m-0 line-clamp-3 break-words">{requestWords(waiting.oldest)}</p>
@@ -497,10 +506,9 @@ function WhereLine({ listing, machine, now, children }: { listing: Listing | und
   );
 }
 
-// The line of a machine that cannot be reached: offline, when it was last seen; or that it removed this device.
+// The line of a machine that cannot be reached: why, and when it was last heard from.
 function machineLine(machine: MachineMark, now: number): string {
-  if (machine.refusal === 'removed') return removedWords(machine.name);
-  return [machine.name, machine.offline && 'offline', machine.offline && lastSeen(machine.since, now)].filter(Boolean).join(' · ');
+  return [greyWords(machine), machine.refusal !== 'removed' && lastSeen(machine.since, now)].filter(Boolean).join(' · ');
 }
 
 // The share of the context window from which the second line names it (W69): below, it is not worth a look.
