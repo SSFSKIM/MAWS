@@ -630,7 +630,11 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
           await composed.apply(draft);
         },
       });
-      if (result.ok) done(r, `listed at version ${result.version}`);
+      if (result.ok) {
+        // The poll may have seen it listed first, while the signed state still waited: it kept the attempt then (`forget`).
+        if (run !== r && r.attempt) background('forgetting the attempt', () => forget({ id: r.id, pub: c.pub }));
+        done(r, `listed at version ${result.version}`);
+      }
       else if (result.reason === 'enroll-ended') {
         // the hub ended it before it took the signed state: asked who did, or whether its day was over, and ended whatever it says
         await keyOf(r, ctx.client).catch(() => null);

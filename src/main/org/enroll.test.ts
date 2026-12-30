@@ -851,6 +851,24 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     await until(async () => (await h.own.all()).length === 0, 'its forgetting');
   });
 
+  it('listed as the poll sees it before the approval has its answer: forgotten all the same', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { shown } = await candidate(h, enroll);
+    const { sign, waits } = h.deps;
+    let signing = true;
+    h.deps.waits = async (pub) => signing || waits(pub);
+    h.deps.sign = async (edit) => {
+      const answer = await sign(edit);
+      await until(() => h.enrollment.status() === null, 'the poll’s end of it');
+      await pause(20); // its forgetting, held off by the state that waits
+      signing = false;
+      return answer;
+    };
+    expect(await h.enrollment.approve(shown, 'sheet')).toMatchObject({ ok: true });
+    await until(async () => (await h.own.all()).length === 0, 'its forgetting');
+  });
+
   // The race main asked to be proven: the day ends at the hub between the signature and its arrival (a slow connection).
   it('ended at the hub between the signature and its arrival: the hub decides, nothing is left waiting here, and the sheet says it ended', async () => {
     const h = await keeping();

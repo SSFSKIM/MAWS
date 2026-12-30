@@ -349,7 +349,7 @@ describe('beside an older app, and a hub that waits on a machine’s object', ()
     const accepting = post(state);
     await waitFor(async () => (await hub.revokeHeld('slow')) || undefined);
     await waitFor(async () => ((await hub.stateFault(id)).announced ?? 0) >= state.state.version || undefined);
-    expect(await hub.registryAlarm()).not.toBeNull();
+    await waitFor(async () => (await hub.registryAlarm()) ?? undefined); // none reads as set while one runs, as the announcement's may
     await hub.releaseRevoke('slow');
     expect((await accepting).status).toBe(201);
     head = state;
