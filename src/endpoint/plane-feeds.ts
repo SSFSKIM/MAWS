@@ -247,7 +247,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
     this.#folder.accessChanged();
-    this.#says?.accessMoved();
+    this.#says?.recordOrHeadMoved();
     this.standingsMoved();
   }
 

@@ -48,6 +48,7 @@ export class MachineSaysFeeds {
   #turn: ReturnType<typeof setTimeout> | null = null;
   #off: (() => void) | null = null;
   #at = 0;
+  #ground: readonly unknown[] | null = null;
 
   constructor(ctx: MachineSaysContext) {
     this.#ctx = ctx;
@@ -87,8 +88,14 @@ export class MachineSaysFeeds {
     for (const open of this.#open.values()) void this.#say(open);
   }
 
+  /** The same where it may be a session's record alone that changed: nothing is held or cut for one, or its time would show. */
+  recordOrHeadMoved(): void {
+    if (this.#ground === null || !same(this.#ctx.stamp(), this.#ground)) this.accessMoved();
+  }
+
   /** The head, a grant or the policy moved: nothing goes on a feed until it was cut again. */
   accessMoved(): void {
+    this.#ground = this.#ctx.stamp();
     for (const open of this.#open.values()) if (open.stands) open.sub.hold();
     this.moved();
     this.#age();
@@ -123,7 +130,7 @@ export class MachineSaysFeeds {
   async check(member: string): Promise<Step> {
     const parts = this.#ctx.parts();
     const before = await this.#cut(member);
-    if (before.says.may.chat && parts !== null) await parts.check();
+    if (before.says.may.chat && parts !== null) await parts.check(async () => (await this.#cut(member)).says.may.chat);
     return this.#step(member, await this.#cut(member));
   }
 
@@ -166,7 +173,7 @@ export class MachineSaysFeeds {
       const stamp = this.#ctx.stamp();
       const { rights, owner } = await this.#ctx.rights(member);
       if (!same(stamp, this.#ctx.stamp())) continue;
-      const mark = { start: this.#start, at: (this.#at = Math.max(this.#at + 1, this.#ctx.now())) };
+      const mark = { start: this.#start, at: (this.#at = Math.max(this.#at, this.#ctx.now())) }; // of its making alone: it counts nothing
       if (!owner && rights.length === 0) return { stamp, says: { mark, may: RIGHTS_NONE } };
       const closed = this.#ctx.closed();
       const has = (right: Right) => closed === null && rights.includes(right);

@@ -104,7 +104,7 @@ describe('who is told what', () => {
     const fed = await last(a, 2); // another of the person's windows hears it too
     expect(fed.facts).toEqual(said.facts);
     expect(fed.mark.start).toBe(said.mark.start);
-    expect(fed.mark.at).not.toBe(said.mark.at);
+    expect(fed.mark.at).toBeLessThanOrEqual(said.mark.at); // it was cut with the look, before the answer was
   });
 
   it.each([
@@ -262,4 +262,28 @@ it('the org’s state growing too old to act on is told when it does, by one tim
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('a session’s record that changed holds nothing and is cut for nobody; a head or a grant that moved is', async () => {
+  let ground: unknown = {};
+  let cuts = 0;
+  let holds = 0;
+  const says = new MachineSaysFeeds({
+    parts: () => null, rights: async () => ((cuts += 1), { rights: ['machine-admin'], owner: false }), stamp: () => [ground], sminos: () => ({ version: null, can: [] }), chatsClosed: () => false,
+    closed: () => null, turnsAt: () => null, now: () => 1_000, log: () => {},
+  });
+  const heard: MachineSays[] = [];
+  says.open({ channel: { member: 'm' }, ended: false, subbed: () => {}, hold: () => (holds += 1), unhold: () => {}, ev: (_at: unknown, body: MachineSays) => void heard.push(body) } as never);
+  await sleep(5);
+  says.accessMoved();
+  await sleep(5);
+  const before = [cuts, holds];
+  for (let i = 0; i < 50; i += 1) says.recordOrHeadMoved();
+  await sleep(5);
+  expect([cuts, holds]).toEqual(before);
+  ground = {};
+  says.recordOrHeadMoved();
+  await sleep(5);
+  expect([cuts, holds]).toEqual([before[0]! + 1, before[1]! + 1]);
+  expect(heard.map(({ mark }) => mark.at), 'its mark tells when, and never how often').toEqual([1_000]);
 });

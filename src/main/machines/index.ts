@@ -90,7 +90,7 @@ export function startMachines(deps: MachinesDeps): Machines {
   const onFocus = () => remote.probeAll('focus');
   app.on('browser-window-focus', onFocus);
   deps.register('machines.list', () => ({ machines: manager.list() }));
-  deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine)) ?? false }));
+  deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine as MachineRef)) ?? false }));
   // P5 O7 M7: the remote bench's handle on the links (MAWS_E2E=1, unpackaged), read through Playwright's app.evaluate
   const removeBenchSeam = installRemoteBenchSeam(env, packaged, { machines: () => remote.machines(), link: (ref) => remote.link(ref) });
   manager.onChanged((machines) => void emit('machines.changed', { machines }));

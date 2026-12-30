@@ -57,7 +57,7 @@ type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay;
 type Following = {
   link: RemoteLink; sub: Subscription | null; again: Retry; refusedOn: readonly string[] | null;
   channel: number; under: string | null | Promise<string | null>;
-  checks: number; failed: boolean; wanted: number;
+  checks: number; failed: boolean; wanted: number; barred: boolean;
   off(): void;
 };
 type Met = { under: string; refused: number; answered: number };
@@ -67,6 +67,10 @@ const iso = (at: number): string => new Date(at).toISOString();
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** `then` at once where the value is here, so that what comes in order is taken in order. */
 const once = <T, R>(value: T | Promise<T>, then: (value: T) => R | Promise<R>): R | Promise<R> => (value instanceof Promise ? value.then(then) : then(value));
+
+const NO_RIGHT: MachineMay = { chat: false, terminal: false, folder: false, manage: false };
+/** The channel's own word that this device's person has no right of the machine's there; an owner has all of them. */
+const noRight = (link: Pick<RemoteLink, 'caps' | 'peerCapabilities'>): boolean => link.peerCapabilities() !== null && link.caps()?.machine.grades.length === 0;
 
 /** The times of a look, which its machine's clock gave, by this Mac's. */
 function byThisClock(facts: MachineFacts, ahead: number): MachineFacts {
@@ -146,7 +150,10 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const check = follows === undefined ? undefined : follows.checks > 0 ? ('asking' as const) : follows.failed ? ('failed' as const) : undefined;
     const bound = deps.bound(machine);
     const one = held.get(machine);
-    const heard = bound.is !== 'bound' || one === undefined || one.under !== bound.binding ? undefined : { at: iso(one.at), live: one.live, ...(one.may !== undefined && { may: one.may }), ...(one.facts !== undefined && { facts: one.facts }) };
+    // the manager may tell of a removal, or of rights that went, before this has put away what goes with them
+    const none = follows !== undefined && noRight(follows.link);
+    const [may, facts] = none ? [one?.may && NO_RIGHT, undefined] : [one?.may, one?.facts];
+    const heard = follows?.link.ended() === 'removed' || bound.is !== 'bound' || one === undefined || one.under !== bound.binding || (may === undefined && facts === undefined) ? undefined : { at: iso(one.at), live: one.live && follows !== undefined && follows.link.peerCapabilities() !== null, ...(may !== undefined && { may }), ...(facts !== undefined && { facts }) };
     const sign = bound.is === 'bound' ? signIn(machine, bound.binding) : undefined;
     if (heard === undefined && check === undefined && sign === undefined) return undefined;
     return { ...(heard !== undefined && { heard }), ...(check !== undefined && { check }), ...(sign !== undefined && { signIn: sign }) } as MachineSaid;
@@ -171,24 +178,26 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   // ---- A statement ----
 
   /** Whether it was taken as this machine's word of now, whatever became of what it says. */
-  function take(machine: MachineRef, follows: Following, channel: number, value: unknown, feed: boolean): boolean | Promise<boolean> {
+  function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null): boolean | Promise<boolean> {
+    const { channel } = follows;
     const says = readSays(value);
     if (says === null) {
       log(`${follows.link.name}: what it says of itself doesn’t read; left out`);
       return false;
     }
     return once(follows.under, (under) => once(deps.boundAt(machine), (now) => {
-      if (stopped || followed.get(machine) !== follows || follows.channel !== channel) return false;
+      if (stopped || followed.get(machine) !== follows || follows.channel !== channel || (feed !== null && follows.sub !== feed)) return false; // what it came on is over
+      if (says.facts !== undefined && noRight(follows.link)) return false; // made before its rights went
       if (under === null || now !== under) return false; // of a machine or a person that is another by now
       const was = held.get(machine);
-      const later = was?.mark?.start !== says.mark.start || says.mark.at >= was.mark.at || was.under !== under;
+      const later = was?.mark?.start !== says.mark.start || says.mark.at > was.mark.at || (says.mark.at === was.mark.at && feed !== null) || was.under !== under;
       if (later) {
         const at = deps.now();
         const ahead = Math.round((says.mark.at - at) / 5_000) * 5_000; // its clock's error, not the way here
-        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed || (was?.live === true), ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }) };
+        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }) };
         held.set(machine, next);
         if (JSON.stringify(next.facts) !== JSON.stringify(was?.facts)) keep(); // before the window hears of it: what it may no longer know is gone
-      } else if (feed) was!.live = true;
+      } else if (feed !== null) was!.live = true;
       tell();
       return true;
     }));
@@ -196,12 +205,22 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   // ---- The feed ----
 
-  function unlive(machine: MachineRef, link: RemoteLink): void {
+  /** All rights there went: what is known of its parts goes with them. */
+  function withdrawn(machine: MachineRef): void {
     const one = held.get(machine);
-    if (one?.live !== true) return;
+    if (one === undefined) return;
+    const { facts } = one;
+    delete one.facts;
+    one.may = NO_RIGHT;
+    if (facts !== undefined) keep();
+  }
+  /** Whether what is kept has another time for it. */
+  function unlive(machine: MachineRef, link: RemoteLink): boolean {
+    const one = held.get(machine);
+    if (one?.live !== true) return false;
     one.live = false;
     one.at = Math.max(one.at, link.heardAt?.() ?? one.at);
-    if (one.facts !== undefined) keep();
+    return one.facts !== undefined;
   }
   function follow(machine: MachineRef, follows: Following): void {
     if (stopped || followed.get(machine) !== follows || follows.sub !== null || follows.again.waiting) return;
@@ -212,13 +231,13 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const sub: Subscription = link.subscribe({ feed: 'machine' }, {
       subbed: () => mine() && follows.again.reset(),
       snapshot: () => {},
-      event: (_at, body) => void (mine() && take(machine, follows, follows.channel, body, true)),
+      event: (_at, body) => void (mine() && take(machine, follows, body, sub)),
       paused: () => {},
       resumed: () => {},
       ended: (reason) => {
         if (!mine()) return;
         follows.sub = null;
-        unlive(machine, link);
+        if (unlive(machine, link)) keep();
         if (REOPENS.has(reason)) {
           const again = () => follow(machine, follows);
           if (reason === 'behind') follows.again.after(0, again);
@@ -230,8 +249,16 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     follows.sub = sub;
   }
 
+  function reopen(machine: MachineRef, follows: Following): void {
+    const { sub } = follows;
+    if (sub === null) return;
+    follows.sub = null;
+    sub.close();
+    follow(machine, follows);
+  }
+
   function attach(machine: MachineRef, link: RemoteLink): void {
-    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, off: () => offs.forEach((off) => off()) };
+    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, barred: noRight(link), off: () => offs.forEach((off) => off()) };
     const current = () => {
       follows.channel += 1;
       follows.under = deps.boundAt(machine);
@@ -244,7 +271,21 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
         if (event === 'current') return current();
         follows.channel += 1;
         follows.refusedOn = null;
-        unlive(machine, link);
+        const was = unlive(machine, link);
+        // a removal ends the channel first and says so next, and then there is nothing left to tell or to keep
+        queueMicrotask(() => {
+          if (stopped || followed.get(machine) !== follows) return;
+          if (was && held.has(machine)) keep();
+          tell();
+        });
+      }),
+      // the channel's own word on this person's rights comes before the feed's
+      link.onCaps(() => {
+        if (stopped || followed.get(machine) !== follows) return;
+        const none = noRight(link);
+        if (none) withdrawn(machine);
+        else if (follows.barred) reopen(machine, follows); // what was said without rights is said again with them
+        follows.barred = none;
         tell();
       }),
       link.onState(() => {
@@ -261,7 +302,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     follows.off();
     follows.again.stop();
     follows.sub?.close();
-    unlive(machine, follows.link);
+    if (unlive(machine, follows.link)) keep();
   }
 
   // ---- A person asks ----
@@ -272,7 +313,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     follows.checks += 1;
     tell();
     const answer = await follows.link.call(MACHINE_CHECK_CALL, null, { oneChannel: true, timeoutMs: CHECK_MS }).catch(() => null);
-    const taken = answer?.ok === true && isRecord(answer.output) && (await take(machine, follows, channel, answer.output.says, false));
+    const taken = answer?.ok === true && isRecord(answer.output) && channel === follows.channel && (await take(machine, follows, answer.output.says, null));
     follows.checks -= 1;
     follows.failed = !taken;
     tell();
@@ -307,7 +348,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       if (name === 'session.changed') {
         const { record } = payload as EventPayload<'session.changed'>;
         const { observed, routed, baseUrl } = record.gateway;
-        return void direct.set(`${machine} ${record.appSessionId}`, observed === undefined ? routed === false && baseUrl === null : observed.kind === 'login');
+        return void direct.set(`${machine} ${record.appId}`, observed === undefined ? routed === false && baseUrl === null : observed.kind === 'login');
       }
       if (name !== 'session.eventBatch') return;
       const { appSessionId, events } = payload as EventPayload<'session.eventBatch'>;

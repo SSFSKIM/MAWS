@@ -45,7 +45,7 @@ export interface Fault {
   asOf: string | null;
 }
 /** `why`: what is in the way, also where that is as it should be (a right this person doesn't have). */
-export interface Doing { is: 'yes' | 'no' | 'unknown'; why: Fault | null }
+export interface Doing { is: 'yes' | 'no' | 'unknown'; why: Fault | null; /** What a `yes` rests on was looked at then and not since; null: it is so now. */ asOf: string | null }
 export interface Condition {
   phase: LinkPhase;
   /** The words of a link on its way, which is no fault. */
@@ -75,8 +75,8 @@ const DOING: Record<Activity, { one: string; many: boolean }> = {
 const OFFERED: Partial<Record<Activity, readonly string[]>> = { terminal: ['rl2.executor.pty-host', 'rl2.streams'], folder: ['rl2.folders'], page: ['rl2.read-open'] };
 
 const LINES = {
-  chats: 'mawsd restart --engine-host',
-  terminals: 'mawsd restart',
+  chats: 'mawsd restart --engine-host', // hands over from one that runs, and does nothing for one that doesn't
+  maws: 'mawsd restart', // a new mawsd tries again what the last gave up on; its hosts that run stay
   claude: 'curl -fsSL https://claude.ai/install.sh | bash',
   signIn: 'claude auth login',
   sminos: { darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist', linux: 'systemctl --user enable --now sminos-daemon.service' },
@@ -107,13 +107,13 @@ export const linkingWords = (phase: LinkPhase, machine: string): string | null =
 
 type There = Fault['there'];
 const HOSTS = {
-  chats: { runs: 'runs chats', short: 'chats', press: 'restart-chats', line: LINES.chats },
-  terminals: { runs: 'runs terminals', short: 'terminals', press: 'restart-terminals', line: LINES.terminals },
+  chats: { runs: 'runs chats', short: 'chats', press: 'restart-chats', record: LINES.chats },
+  terminals: { runs: 'runs terminals', short: 'terminals', press: 'restart-terminals', record: LINES.maws },
 } as const;
 
 function hostFault(part: 'chats' | 'terminals', { is, why }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
   if (is === 'ok' || is === 'unknown') return null;
-  const { runs, short, press, line } = HOSTS[part];
+  const { runs, short, press, record } = HOSTS[part];
   const it = `The part of MAWS that ${runs} on ${machine}`;
   if (is === 'restarting') return fault(part, 'service', blocks, `${it} is restarting`, 'restarting');
   if (why === 'other-build') {
@@ -126,7 +126,11 @@ function hostFault(part: 'chats' | 'terminals', { is, why }: PartSays, machine: 
     : why === 'record' ? [`${it} takes nothing from here until it is restarted`, `${short} need a restart`]
     : why === 'no-answer' ? [`${it} doesn’t answer it`, `${short} don’t answer`]
     : [`${it} doesn’t work`, `${short} don’t work`];
-  return fault(part, 'service', blocks, words, row, { presses: [press, 'check'], there: { words: `To start it again, run this on ${machine}:`, line } });
+  const there: There =
+    why === 'record' ? { words: `To restart it, run this on ${machine}:`, line: record }
+    : why === 'stopped' ? { words: `To start it again, run this on ${machine}. What runs there goes on:`, line: LINES.maws }
+    : { words: `Restarting ${machine} mends it.`, line: null }; // something holds its place that only the machine can end
+  return fault(part, 'service', blocks, words, row, { presses: [press, 'check'], there });
 }
 
 function claudeFault({ is, settings }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
@@ -169,7 +173,7 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   const older = phase === 'up' && capabilities !== undefined && !capabilities.includes(MACHINE_SAYS_CAPABILITY);
   const base = { phase, linking: linkingWords(phase, machine), asOf, older };
   const route = linkFault(phase, machine, { ...given, incompatible: entry.incompatible === true });
-  if (route !== null) return { ...base, linking: null, does: Object.fromEntries(ACTIVITIES.map((each) => [each, { is: 'no', why: route }])) as Condition['does'], faults: [route], first: route };
+  if (route !== null) return { ...base, linking: null, does: Object.fromEntries(ACTIVITIES.map((each) => [each, { is: 'no', why: route, asOf: null }])) as Condition['does'], faults: [route], first: route };
 
   // ---- What this person may do there: the statement's word while it is live, else the rights the channel gave ----
   const faults: Fault[] = [];
@@ -185,6 +189,7 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
           : fault('org-old', 'permission', START, `${machine} hasn’t had the org’s state for a month, so it takes nothing from here`, 'org state too old', { presses: ['org-settings'] });
       faults.push(stop);
       for (const each of START) barred.set(each, stop);
+      if (allowed.folder === false) barred.set('folder', noRight('folder', machine)); // reading one is no change, and its owners' alone all the same
     } else if (!allowed.chat && !allowed.terminal && allowed.folder !== true) {
       const none = fault('no-right', 'permission', ['chat', 'terminal', 'folder'], `You can’t start work on ${machine}`, null);
       faults.push(none);
@@ -205,8 +210,9 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   // ---- Its parts ----
   const facts = heard?.facts;
   const parts = facts?.parts ?? {};
-  const needs = (each: Activity): readonly string[] => facts?.needs[each] ?? NEEDS[each];
-  const blocks = (part: Part): Activity[] => ACTIVITIES.filter((each) => !barred.has(each) && needs(each).includes(part));
+  // what it needs is the machine's to say; of one that said nothing, a chat met there tells by what this build's needs
+  const needs = (each: Activity): readonly string[] | null => (facts === undefined ? NEEDS[each] : (facts.needs[each] ?? null));
+  const blocks = (part: Part): Activity[] => ACTIVITIES.filter((each) => !barred.has(each) && needs(each)?.includes(part) === true);
   // a chat this person sees tells more than an older look: it was refused for the sign-in, or answered in spite of one
   const met = parts.claude?.why === 'gateway' ? undefined : said?.signIn;
   const claude: PartSays | undefined =
@@ -214,10 +220,11 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
     : met?.is === 'answered' && parts.claude !== undefined && parts.claude.is !== 'ok' ? { ...parts.claude, is: 'ok' }
     : parts.claude;
   const found = new Map<string, Fault>();
+  const since = (says: PartSays | undefined): string | null => (says?.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null);
   const tell = (part: Part, says: PartSays | undefined, of: (says: PartSays, blocks: readonly Activity[]) => Fault | null): void => {
     const seen = says === undefined ? null : of(says, blocks(part));
     if (seen === null || says === undefined || seen.blocks.length === 0) return;
-    const old = says.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null;
+    const old = since(says);
     const told = { ...seen, asOf: old ?? (met !== undefined && says === claude ? null : asOf) };
     found.set(part, told);
     faults.push(told);
@@ -234,11 +241,13 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   const does = Object.fromEntries(
     ACTIVITIES.map((each): [Activity, Doing] => {
       const bar = barred.get(each);
-      if (bar !== undefined) return [each, { is: 'no', why: bar }];
-      const inWay = needs(each).map((part) => found.get(part)).filter((it) => it !== undefined).sort((a, b) => weight(a) - weight(b))[0];
-      if (inWay !== undefined) return [each, { is: inWay.asOf === null ? 'no' : 'unknown', why: inWay }];
-      const well = live && needs(each).every((part) => (PARTS as readonly string[]).includes(part) && (part === 'claude' ? claude : parts[part as Part])?.is === 'ok');
-      return [each, { is: well ? 'yes' : 'unknown', why: null }];
+      if (bar !== undefined) return [each, { is: 'no', why: bar, asOf: null }];
+      const on = needs(each) ?? [];
+      const inWay = on.map((part) => found.get(part)).filter((it) => it !== undefined).sort((a, b) => weight(a) - weight(b))[0];
+      if (inWay !== undefined) return [each, { is: inWay.asOf === null ? 'no' : 'unknown', why: inWay, asOf: null }];
+      const saysOf = (part: string) => (part === 'claude' ? claude : (PARTS as readonly string[]).includes(part) ? parts[part as Part] : undefined);
+      const well = live && on.length > 0 && on.every((part) => saysOf(part)?.is === 'ok');
+      return [each, { is: well ? 'yes' : 'unknown', why: null, asOf: well ? (on.map((part) => since(saysOf(part))).filter((then) => then !== null).sort()[0] ?? null) : null }];
     }),
   ) as Condition['does'];
   faults.sort((a, b) => weight(a) - weight(b));

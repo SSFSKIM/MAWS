@@ -458,7 +458,7 @@ export class Rl10 {
 
   /** RW11 H1: the version its hello named, and what it can do; null while it isn't connected. */
   sminosHere(): { version: string | null; can: readonly string[] } | null {
-    return this.connected ? { version: this.#sminosVersion, can: this.#sminos.filter((can) => can.length <= 64) } : null;
+    return this.connected ? { version: this.#sminosVersion, can: this.#sminos.filter((can) => can.length <= 64).slice(0, 32) } : null;
   }
 
   /** P5 O8 M6b: what the welcomed sminos's hello advertised, null while none is connected and welcomed. */

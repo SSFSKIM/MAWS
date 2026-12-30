@@ -90,7 +90,7 @@ describe('what each part missing takes', () => {
     for (const part of PARTS) {
       const entry = machine({}, { facts: parts({ [part]: undefined }) });
       expect(of(entry).faults, part).toEqual([]);
-      for (const each of ACTIVITIES) expect([part, each, of(entry).does[each]]).toEqual([part, each, { is: NEEDS[each].includes(part) ? 'unknown' : 'yes', why: null }]);
+      for (const each of ACTIVITIES) expect([part, each, of(entry).does[each]]).toMatchObject([part, each, { is: NEEDS[each].includes(part) ? 'unknown' : 'yes', why: null }]);
     }
     const nothing = of(machine({}, null));
     expect(ACTIVITIES.map((each) => nothing.does[each].is)).toEqual(ACTIVITIES.map(() => 'unknown'));
@@ -102,6 +102,20 @@ describe('what each part missing takes', () => {
   it('a part a later MAWS needs is one this build can’t say is well', () => {
     const entry = machine({}, { facts: { ...WELL, needs: { ...NEEDS, chat: [...NEEDS.chat, 'sandbox'] } } });
     expect(is(entry)).toMatchObject({ chat: 'unknown', terminal: 'yes' });
+  });
+
+  it('an activity whose needs the machine didn’t say is not known', () => {
+    const { chat: _, ...needs } = NEEDS;
+    expect(is(machine({}, { facts: { ...WELL, needs } }))).toMatchObject({ chat: 'unknown', terminal: 'yes' });
+  });
+
+  it('a machine closed to changes lets its owner read a folder, and nobody else', () => {
+    for (const closed of ['read-only', 'org-old'] as const) {
+      const may = { chat: false, terminal: false, manage: false, closed };
+      expect(is(machine({}, { may: { ...may, folder: true } }))).toMatchObject({ chat: 'no', folder: 'yes' });
+      const other = of(machine({}, { may: { ...may, folder: false } }));
+      expect([closedNow(other, 'folder')!.words, other.first!.name]).toEqual(['Only the owners of studio can open its folders', closed]);
+    }
   });
 
   it('a right this person doesn’t have closes that activity, and is no fault of the machine', () => {
@@ -126,6 +140,11 @@ describe('what is not of now', () => {
     for (const each of ACTIVITIES) expect([closedNow(looked, each), closedNow(heard, each)]).toEqual([null, null]);
   });
 
+  it('what was found well a while ago is told with its time too', () => {
+    const entry = machine({}, { facts: parts({ claude: { is: 'ok', looked: ago(DAY) } }) });
+    expect(of(entry).does).toMatchObject({ chat: { is: 'yes', asOf: ago(DAY) }, terminal: { is: 'yes', asOf: null } });
+  });
+
   it('what is so now comes before what was', () => {
     const entry = machine({}, { facts: parts({ claude: { is: 'missing', looked: ago(DAY) }, terminals: { is: 'down', why: 'stopped' } }) });
     expect(of(entry).first!.name).toBe('terminals');
@@ -143,6 +162,16 @@ describe('what is not of now', () => {
     expect([claude.does.chat.is, closedNow(claude, 'chat')]).toEqual(['no', null]);
     const chats = of(machine({}, { facts: parts({ chats: { is: 'down', why: 'stopped' } }) }));
     expect(closedNow(chats, 'chat')!.name).toBe('chats');
+  });
+});
+
+describe('what to do there', () => {
+  it('gives a line only where it mends what is wrong', () => {
+    const line = (chats: PartSays) => of(machine({}, { facts: parts({ chats }) })).first!.there?.line;
+    expect(line({ is: 'down', why: 'record' })).toBe('mawsd restart --engine-host');
+    expect(line({ is: 'down', why: 'stopped' })).toBe('mawsd restart');
+    expect(line({ is: 'down', why: 'no-answer' })).toBeNull();
+    expect(line({ is: 'down', why: 'other-build' })).toBeNull();
   });
 });
 

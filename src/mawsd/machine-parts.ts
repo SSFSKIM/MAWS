@@ -21,7 +21,7 @@ import { locateCommand, type LocateDeps } from '../services/sheet/locate';
 
 /** A restart shorter than this is told to nobody. */
 export const RESTART_TOLD_MS = 10_000;
-const STEP_MS = 8_000;
+const STEP_MS = 8_000; // each of a look's steps; all of them together have twice that
 
 /** sminos as the disk and the service manager show it: whether it has a connection here is the endpoint's to say. */
 export interface SminosHere { installed: boolean | null; running: boolean | null; version: string | null; looked?: string }
@@ -29,20 +29,27 @@ export interface PartsNow { platform: 'darwin' | 'linux'; maws: { version: strin
 export interface MachineParts {
   now(): PartsNow;
   onChange(listener: () => void): () => void;
-  /** One look at a time; who asks while one runs is answered by the next, which starts after they asked. */
-  check(): Promise<PartsNow>;
+  /**
+   * One look at a time; who asks while one runs is answered by the next, which starts after they asked, if any of them
+   * `still` may have it started then.
+   */
+  check(still?: () => Promise<boolean>): Promise<PartsNow>;
   /** Whether sminos is here, by the disk alone: nothing is started for it, and whether it runs stays as it was known. */
   sminosHere(): Promise<void>;
 }
 
 type Host = 'engine-host' | 'pty-host';
 export interface Run { status: number | null; stdout: string }
-export type Runner = (path: string, args: readonly string[], env: Record<string, string | undefined>, timeoutMs: number) => Promise<Run>;
-const runProgram: Runner = (path, args, env, timeoutMs) =>
+/** Answers once the process is gone: `status` null is one that didn't end by itself, and what it printed is no answer. */
+export type Runner = (path: string, args: readonly string[], env: Record<string, string | undefined>, timeoutMs: number, signal: AbortSignal) => Promise<Run>;
+const runProgram: Runner = (path, args, env, timeoutMs, signal) =>
   new Promise((resolve) => {
-    const child = execFile(path, [...args], { env: env as NodeJS.ProcessEnv, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
+    const child = execFile(path, [...args], { env: env as NodeJS.ProcessEnv, timeout: timeoutMs, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
       const code = (error as { code?: unknown } | null)?.code;
-      resolve({ status: error === null ? 0 : typeof code === 'number' ? code : null, stdout });
+      const result: Run = { status: error === null ? 0 : typeof code === 'number' ? code : null, stdout };
+      const gone = child.pid === undefined || child.exitCode !== null || child.signalCode !== null;
+      if (gone) resolve(result);
+      else child.once('exit', () => resolve(result)); // called off: told before it ended
     });
     child.stdin?.end(); // nobody answers a question here
   });
@@ -62,6 +69,7 @@ export interface MachinePartsDeps {
   now?: () => number;
   locate?: Partial<Pick<LocateDeps, 'underTest' | 'systemRoot'>>;
   restartToldMs?: number;
+  stepMs?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -77,7 +85,10 @@ const SERVICE = { darwin: 'com.doperpowers.sminos-daemon', linux: 'sminos-daemon
 
 export function createMachineParts(deps: MachinePartsDeps): MachineParts & { moved(host: Host): void; stop(): void } {
   const now = deps.now ?? Date.now;
-  const run = deps.run ?? runProgram;
+  const runs = deps.run ?? runProgram;
+  const stepMs = deps.stepMs ?? STEP_MS;
+  /** Runs one of a look's programs, which starts none once the look is over. One that didn't end by itself said nothing. */
+  type Ask = (path: string, args: readonly string[], env: Record<string, string | undefined>) => Promise<Run>;
   const home = deps.home ?? homedir();
   const at = () => new Date(now()).toISOString();
   const listeners = new Set<() => void>();
@@ -104,8 +115,15 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
   const hosts: Record<Host, PartSays> = { 'engine-host': hostSays('engine-host'), 'pty-host': hostSays('pty-host') };
   const waiting: Partial<Record<Host, ReturnType<typeof setTimeout>>> = {};
   const same = (a: PartSays, b: PartSays) => a.is === b.is && a.why === b.why;
+  // One that wakes from its rest is no restart, however slowly it comes: that it was needed is nobody else's to know.
+  const rested: Record<Host, boolean> = { 'engine-host': deps.hosts.parked('engine-host'), 'pty-host': deps.hosts.parked('pty-host') };
+  const wakes: Partial<Record<Host, boolean>> = {};
   const hostMoved = (host: Host) => {
     const says = hostSays(host);
+    const rests = deps.hosts.parked(host);
+    wakes[host] = says.is === 'restarting' && ((rested[host] && !rests) || wakes[host] === true);
+    rested[host] = rests;
+    if (wakes[host]) return;
     const take = (next: PartSays) => {
       clearTimeout(waiting[host]);
       delete waiting[host];
@@ -129,7 +147,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
   // --- Claude Code --------------------------------------------------------------------------------------------------
   const unknown = (): PartSays => ({ is: 'unknown', looked: at() });
   let claude: PartSays = { is: 'unknown' }; // nobody looked yet
-  async function claudeSays(): Promise<PartSays> {
+  async function claudeSays(run: Ask): Promise<PartSays> {
     const settings = await jsonOf(join(deps.profileDir, SETTINGS_FILES.machine));
     const engine = isRecord(settings) && isRecord(settings.engine) ? settings.engine : {};
     const chosen = typeof engine.binaryPath === 'string' ? engine.binaryPath : null;
@@ -140,7 +158,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
     const shell = await deps.shell.read();
     // The native installer keeps each version under its own name, so most often nothing runs for it
     let version = /[/\\]versions[/\\](\d+\.\d+\.\d+[0-9A-Za-z.+-]*)$/.exec(path)?.[1];
-    if (version === undefined) version = /\d+\.\d+\.\d+[0-9A-Za-z.+-]*/.exec((await run(path, ['--version'], shell, STEP_MS)).stdout)?.[0];
+    if (version === undefined) version = /\d+\.\d+\.\d+[0-9A-Za-z.+-]*/.exec((await run(path, ['--version'], shell)).stdout)?.[0];
     if (version === undefined) return unknown(); // there, and it didn't say what it is: neither well nor missing
     const found = { version, settings: claudeConfigDir(shell, home) === join(home, '.claude') ? 'standard' : 'other' } as const;
     const route = await jsonOf(join(deps.profileDir, SETTINGS_FILES.route));
@@ -151,7 +169,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
       const base = await deps.baseUrl(shell).catch((): BaseUrlResolution => ({ kind: 'uncertain', why: 'unresolved' }));
       if (base.kind === 'resolved' && base.baseUrl !== null) return { is: 'ok', looked: at(), ...found, why: 'gateway' };
     }
-    const answered = await run(path, ['auth', 'status'], shell, STEP_MS); // exits 1 where nobody is signed in
+    const answered = await run(path, ['auth', 'status'], shell); // exits 1 where nobody is signed in
     const said = ((): unknown => {
       try {
         return JSON.parse(answered.stdout) as unknown;
@@ -165,7 +183,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
 
   // --- sminos -------------------------------------------------------------------------------------------------------
   let sminos: SminosHere = { installed: null, running: null, version: null };
-  async function sminosSays(ask = true): Promise<SminosHere> {
+  async function sminosSays(run: Ask | null): Promise<SminosHere> {
     const shell = await deps.shell.read();
     const configHome = claudeConfigDir(shell, home);
     const service = deps.platform === 'darwin' ? join(home, 'Library', 'LaunchAgents', `${SERVICE.darwin}.plist`) : join(shell.XDG_CONFIG_HOME || join(home, '.config'), 'systemd', 'user', SERVICE.linux);
@@ -177,9 +195,9 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
       const absent = path === null && 'reason' in found && found.reason === 'not-installed' && (await registryAbsentOrRead(configHome));
       return { installed: path !== null ? true : absent ? false : null, running: path !== null || absent ? false : null, version, looked: at() };
     }
-    if (!ask) return { installed: true, running: sminos.running, version, looked: at() };
+    if (run === null) return { installed: true, running: null, version, looked: at() }; // whether it runs was not asked
     const uid = process.getuid?.() ?? 0;
-    const asked = deps.platform === 'darwin' ? await run('/bin/launchctl', ['print', `gui/${uid}/${SERVICE.darwin}`], deps.env, STEP_MS) : await run('systemctl', ['--user', 'is-active', SERVICE.linux], deps.env, STEP_MS);
+    const asked = deps.platform === 'darwin' ? await run('/bin/launchctl', ['print', `gui/${uid}/${SERVICE.darwin}`], deps.env) : await run('systemctl', ['--user', 'is-active', SERVICE.linux], deps.env);
     const state = asked.stdout.trim();
     const running =
       asked.status === null ? null
@@ -191,37 +209,56 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
   }
 
   const nowSays = (): PartsNow => ({ platform: deps.platform, maws: { version: deps.build.version, built: deps.build.builtAt }, chats: hosts['engine-host'], terminals: hosts['pty-host'], claude, sminos });
-  const within = <T>(work: Promise<T>, late: () => T): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout>;
-    return Promise.race([work.catch((error: unknown) => (deps.log(`a look failed: ${error instanceof Error ? error.message : String(error)}`), late())), new Promise<T>((resolve) => void (timer = setTimeout(() => resolve(late()), STEP_MS * 2).unref()))]).finally(() => clearTimeout(timer));
-  };
-
   const look = async (): Promise<PartsNow> => {
-    [claude, sminos] = await Promise.all([within(claudeSays(), unknown), within(sminosSays(), (): SminosHere => ({ installed: null, running: null, version: null, looked: at() }))]);
+    const over = new AbortController();
+    const going = new Set<Promise<Run>>();
+    const ask: Ask = async (path, args, env) => {
+      if (over.signal.aborted) return { status: null, stdout: '' };
+      const run = runs(path, args, env, stepMs, over.signal);
+      going.add(run);
+      const ended = await run.finally(() => going.delete(run));
+      return ended.status === null ? { status: null, stdout: '' } : ended;
+    };
+    const late = new Promise<null>((resolve) => over.signal.addEventListener('abort', () => resolve(null)));
+    const timer = setTimeout(() => over.abort(), stepMs * 2);
+    timer.unref?.();
+    const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch((error: unknown) => (deps.log(`a look failed: ${error instanceof Error ? error.message : String(error)}`), null)), late]);
+    const [found, here] = await Promise.all([within(claudeSays(ask)), within(sminosSays(ask))]);
+    clearTimeout(timer);
+    over.abort(); // what still waits on a disk starts nothing any more, and the next look finds nothing of this one running
+    await Promise.allSettled([...going]);
+    claude = found ?? unknown();
+    sminos = here ?? { installed: null, running: null, version: null, looked: at() };
     tell();
     return nowSays();
   };
   let running: Promise<PartsNow> | null = null;
   let next: Promise<PartsNow> | null = null;
-  const start = (): Promise<PartsNow> => {
-    const made = look();
+  let asked: Array<() => Promise<boolean>> = [];
+  const start = (made: Promise<PartsNow>): Promise<PartsNow> => {
     running = made;
-    void made.finally(() => void (running === made && (running = null)));
+    void made.finally(() => void (running === made && (running = null))).catch(() => {});
     return made;
   };
+  /** For those who waited: what they may do is asked again, since it may have gone meanwhile. */
+  const forThose = async (those: ReadonlyArray<() => Promise<boolean>>): Promise<PartsNow> =>
+    (await Promise.all(those.map((still) => still().catch(() => false)))).includes(true) ? look() : nowSays();
 
   return {
     now: nowSays,
     onChange: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
-    check() {
-      if (running === null) return start();
-      return (next ??= running.then(() => {
+    check(still = async () => true) {
+      if (running === null && next === null) return start(look());
+      asked.push(still);
+      return (next ??= running!.then(() => {
+        const those = asked;
+        asked = [];
         next = null;
-        return start();
+        return start(forThose(those));
       }));
     },
     async sminosHere() {
-      sminos = await sminosSays(false);
+      sminos = await sminosSays(null);
     },
     /** A host rests, or wakes: no change of state says so. */
     moved: hostMoved,

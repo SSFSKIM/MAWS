@@ -1,5 +1,5 @@
 // What this machine's parts are (machine-parts.ts): what is told with nothing asked, what a look finds, and what starts for it.
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,9 +90,28 @@ describe('the two hosts, with nothing asked', () => {
     expect(runs).toEqual([]);
   });
 
+  it('one that wakes slowly from its rest is no restart, and one that never comes has stopped', () => {
+    vi.useFakeTimers();
+    const s = scene();
+    for (const host of ['engine-host', 'pty-host'] as const) {
+      s.parked[host] = false;
+      s.parts.moved(host);
+      s.go(host, 'starting');
+      vi.advanceTimersByTime(14_000);
+    }
+    s.go('engine-host', 'ready');
+    expect([s.told(), s.parts.now().chats.is]).toEqual([0, 'ok']);
+    s.go('pty-host', 'restarting');
+    vi.advanceTimersByTime(14_000);
+    expect(s.told()).toBe(0);
+    s.go('pty-host', 'crashed');
+    expect(s.parts.now().terminals).toEqual({ is: 'down', why: 'stopped' });
+  });
+
   it('tells a restart only once it lasts, and a host that stopped at once, by why', () => {
     vi.useFakeTimers();
     const s = scene();
+    s.go('engine-host', 'ready');
     s.go('engine-host', 'restarting');
     vi.advanceTimersByTime(9_000);
     s.go('engine-host', 'ready');
@@ -113,6 +132,7 @@ describe('the two hosts, with nothing asked', () => {
   it('one that restarts for long and then rests is well again', () => {
     vi.useFakeTimers();
     const s = scene();
+    s.go('engine-host', 'ready');
     s.go('engine-host', 'restarting');
     vi.advanceTimersByTime(10_000);
     s.parked['engine-host'] = true;
@@ -181,6 +201,36 @@ describe('a look', () => {
     expect((await second).claude.is).toBe('ok');
     expect((await third).claude.is).toBe('ok');
     expect(runs).toHaveLength(2);
+  });
+
+  it('one that waited starts none where nobody who waited still may', async () => {
+    installed();
+    const s = scene();
+    let end!: (run: Run) => void;
+    answers['auth status'] = new Promise((resolve) => (end = resolve));
+    const first = s.parts.check();
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    let may = true;
+    const waited = s.parts.check(async () => may);
+    may = false;
+    end({ status: 0, stdout: '{"loggedIn":true}' });
+    await first;
+    expect((await waited).claude.is).toBe('ok');
+    expect(runs).toHaveLength(1);
+    const [no, yes] = [s.parts.check(async () => false), s.parts.check(async () => true)];
+    await Promise.all([no, yes]);
+    expect(runs, 'the one that found nothing running asked its caller already').toHaveLength(3);
+  });
+
+  it('what didn’t end by itself said nothing, whatever it printed, and is gone before the next look', async () => {
+    const pids = join(dir, 'pids');
+    const chosen = file(join(dir, 'chosen/claude'), `#!/bin/sh\necho $$ >> ${pids}\nif [ "$1" = --version ]; then echo 2.1.300; else echo '{"loggedIn": false}'; exec /bin/sleep 60; fi\n`, 0o755);
+    file(join(dir, 'machine-settings.json'), JSON.stringify({ version: 1, engine: { binaryPath: chosen } }));
+    const s = scene({ run: undefined, stepMs: 700 });
+    expect((await s.parts.check()).claude).toMatchObject({ is: 'unknown', version: '2.1.300' });
+    const all = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
+    expect(all).toHaveLength(2);
+    for (const pid of all) expect(() => process.kill(pid, 0)).toThrow();
   });
 
   it('sminos: not known, absent, installed with no service, its service stopped and running', async () => {

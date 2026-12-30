@@ -4,9 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { validateEventPayload } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { MACHINE_CHECK_CALL, MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts, type MachineSays } from '@shared/machine/says';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
+import { record as sessionRecord } from '../../../test/support/builders';
 import type { Bound } from '../keep/binding';
 import type { CallResult } from './remote/link';
 import { createMachinesSaid, MACHINE_SAID_FILE } from './said';
@@ -33,10 +35,11 @@ function lab({ link = new FakeLink(), peers = PEERS }: { link?: FakeLink | null;
   const s = { link, bound: { is: 'bound', binding: 'me.keys-1' } as Bound, at: 'me.keys-1' as string | null | Promise<string | null>, changes: 0, probed: 0, logs: [] as string[] };
   const watch = (one: FakeLink) => void (one.probe = () => void (s.probed += 1));
   if (link !== null) watch(link);
+  const told: unknown[] = [];
   const said = createMachinesSaid({
     file, remote: () => s.link, onRemote: (listener) => (roster.add(listener), () => void roster.delete(listener)),
     bound: () => s.bound, boundAt: () => s.at, onBound: (listener) => (bounds.add(listener), () => void bounds.delete(listener)),
-    changed: () => void (s.changes += 1), now: () => Date.now(), log: (line) => void s.logs.push(line), feedRetryMs: [1000, 30_000],
+    changed: () => void ((s.changes += 1), told.push(said.of(MINI))), now: () => Date.now(), log: (line) => void s.logs.push(line), feedRetryMs: [1000, 30_000],
   });
   const lists = () => [...roster].forEach((listener) => listener(s.link === null ? [] : [MINI]));
   lists();
@@ -51,7 +54,7 @@ function lab({ link = new FakeLink(), peers = PEERS }: { link?: FakeLink | null;
     bounds.forEach((listener) => listener());
   };
   const kept = () => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { machines: Array<{ under: string; at: string; facts: MachineFacts }> }).machines : null);
-  return { s, said, lists, says, feed, tell, rebind, kept, file, heard: () => said.of(MINI)?.heard, watch };
+  return { s, said, told, lists, says, feed, tell, rebind, kept, file, heard: () => said.of(MINI)?.heard, watch };
 }
 type Lab = ReturnType<typeof lab>;
 /** The next start of the app: what one left is what the next reads. */
@@ -163,7 +166,7 @@ describe('whose it is', () => {
 
   it('a statement under keys that changed while it was out is dropped, and never kept under the new ones', async () => {
     const l = lab();
-    let answered = (_: CallResult) => {};
+    let answered: (answer: CallResult) => void = () => {};
     l.s.link!.answers.set(MACHINE_CHECK_CALL, () => new Promise<CallResult>((resolve) => (answered = resolve)));
     const checking = l.said.check(MINI);
     await vi.advanceTimersByTimeAsync(0);
@@ -177,7 +180,7 @@ describe('whose it is', () => {
 
   it('keys that are still being checked when a channel opens are waited for', async () => {
     const l = lab({ link: null });
-    let found = (_: string | null) => {};
+    let found: (binding: string | null) => void = () => {};
     l.s.at = new Promise((resolve) => (found = resolve));
     l.s.link = new FakeLink();
     l.s.link.peers = [...PEERS];
@@ -187,6 +190,17 @@ describe('whose it is', () => {
     found('me.keys-1');
     await vi.advanceTimersByTimeAsync(0);
     expect(l.heard()).toMatchObject({ live: true });
+  });
+
+  it('and a feed that ended meanwhile makes nothing live', async () => {
+    const l = lab();
+    let found: (binding: string | null) => void = () => {};
+    l.s.at = new Promise((resolve) => (found = resolve));
+    l.tell(l.says());
+    l.feed()!.sink.ended('unavailable');
+    found('me.keys-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.heard()?.live).not.toBe(true);
   });
 
   it('a damaged file is no answer, and the next one is kept', () => {
@@ -204,24 +218,40 @@ describe('a right that was lost', () => {
     const l = lab();
     l.tell(l.says());
     const none = { chat: false, terminal: false, folder: false, manage: false };
-    let keptThen: unknown = 'not told';
     const was = l.s.changes;
     l.tell({ mark: l.says().mark, may: none });
-    keptThen = l.kept();
     expect(l.s.changes).toBe(was + 1);
-    expect(keptThen).toEqual([]);
+    expect(l.kept()).toEqual([]);
     expect(l.said.of(MINI)).toEqual({ heard: { at: new Date(T0).toISOString(), live: true, may: none } });
     l.s.link!.set('down');
     expect(restarted(l).said.of(MINI), 'the network cut and the app started again').toBeUndefined();
   });
 
-  it('a machine that says this Mac was removed takes all of it', () => {
+  it('a machine that says this Mac was removed takes all of it, before anything tells of the loss', async () => {
     const l = lab();
     l.tell(l.says());
+    const before = l.told.length;
     l.s.link!.lose();
-    l.s.link!.end('removed');
-    expect(l.said.of(MINI)).toBeUndefined();
-    expect(l.kept()).toEqual([]);
+    l.s.link!.end('removed'); // what the manager tells of it, it asks for here
+    expect([l.said.of(MINI), l.kept()]).toEqual([undefined, []]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.told.slice(before).filter((each) => JSON.stringify(each ?? {}).includes('facts'))).toEqual([]);
+  });
+
+  it('the channel’s word that all rights went takes the facts before the feed says so, an answer made before it brings none back, and a right given again brings them', async () => {
+    const l = lab();
+    l.tell(l.says());
+    const caps = (...grades: Array<'spawn' | 'shell'>) => l.s.link!.setCaps({ ...l.s.link!.caps()!, machine: { grades } });
+    caps();
+    const none = { chat: false, terminal: false, folder: false, manage: false };
+    expect([l.heard()!.facts, l.heard()!.may, l.kept()]).toEqual([undefined, none, []]);
+    l.tell(l.says());
+    expect([l.heard()!.facts, l.kept()]).toEqual([undefined, []]);
+    const was = l.feed();
+    caps('spawn');
+    expect(l.feed(), 'the feed is opened anew, since what it said was said for nothing').not.toBe(was);
+    l.tell(l.says());
+    expect(l.heard()).toMatchObject({ live: true, facts: factsOf() });
   });
 });
 
@@ -279,7 +309,11 @@ describe('a person asks', () => {
 });
 
 describe('its sign-in, as the chats this person has open there met it', () => {
-  const record = (observed: 'login' | 'claudeusage') => ({ record: { appSessionId: 'app-1', gateway: { routed: observed === 'claudeusage', baseUrl: null, observed: { kind: observed, baseUrl: null } } } });
+  const record = (observed: 'login' | 'claudeusage') => {
+    const payload = { record: sessionRecord('app-1', { gateway: { routed: observed === 'claudeusage', baseUrl: null, autoModeServer: 'unknown', observed: { kind: observed, baseUrl: null } } }), cause: 'live', revision: 1 };
+    expect(validateEventPayload('session.changed', payload)).toMatchObject({ ok: true });
+    return payload;
+  };
   const block = (at: number, more: Record<string, unknown> = {}) => ({ kind: 'assistant.block.complete', at: new Date(at).toISOString(), parentToolUseId: null, aborted: false, block: { type: 'text', text: '' }, ...more });
   const REFUSED = { isApiErrorMessage: true, error: 'authentication_failed' };
   const chat = (l: Lab, ...events: unknown[]) => l.said.heard(MINI, 'session.eventBatch', { appSessionId: 'app-1', events } as never);
