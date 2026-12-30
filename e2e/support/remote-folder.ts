@@ -56,6 +56,10 @@ export interface SceneOptions {
   root: string;
   aUserData: string;
   env?: Record<string, string>;
+  appEnv?: Record<string, string>;
+  requireFirst?: string;
+  /** Enroll another test machine before the app reads its org. */
+  peer?: Parameters<typeof startRemoteScene>[0]['silent'];
   untrusted?: string;
   /** Told of each start of the app, before anything is asked of it. */
   onLaunch?: (launch: MawsLaunch) => void;
@@ -102,6 +106,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
     aUserData: opts.aUserData,
     ...(opts.secondUserData !== undefined && { secondUserData: opts.secondUserData }),
     directPipe: true,
+    ...(opts.peer && { silent: opts.peer }),
     ...(opts.route && { route: opts.route }),
     ...(opts.far && { elsewhere: await opts.far.elsewhere(files) }),
     b: {
@@ -120,7 +125,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
   const linkIs = (state: 'up' | 'not up') =>
     expect.poll(async () => { const link = await machineOf(page, b.ref); return state === 'up' ? `${link?.state} ${link?.carrier}` : link?.state === 'up' ? 'up' : 'not up'; }, { timeout: 90_000, intervals: [100], message: `A's link to B is ${state}\n${mainSaid(page)}` }).toBe(state === 'up' ? `up ${carrier}` : 'not up');
   const launch = async (which: 'first' | 'second' = 'first') => {
-    const a = await launchMaws({ userData: which === 'first' ? opts.aUserData : opts.secondUserData!, ...(opts.aRoot !== undefined && { root: opts.aRoot }), env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct', which), MAWS_MACHINE_NAME: which === 'first' ? 'A' : 'C', MAWS_E2E_STEP_UP: 'accept' } });
+    const a = await launchMaws({ userData: which === 'first' ? opts.aUserData : opts.secondUserData!, ...(opts.aRoot !== undefined && { root: opts.aRoot }), ...(opts.requireFirst && { requireFirst: opts.requireFirst }), env: { ...opts.appEnv, MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct', which), MAWS_MACHINE_NAME: which === 'first' ? 'A' : 'C', MAWS_E2E_STEP_UP: 'accept' } });
     keepMainLines(a);
     opts.onLaunch?.(a);
     turnTo(a);
