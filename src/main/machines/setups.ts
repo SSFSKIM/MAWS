@@ -109,16 +109,18 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
   if (line === undefined || line.listed.no !== null) return null;
   const { item, own, listed, make } = line;
   const values: Values = {};
+  const typed = new Set<string>();
   for (const { name, value } of given) {
     const is = listed.options.find((each) => each.name === name)?.is;
     const says = is === 'typed' ? value : is === 'either' ? (value ?? own[name]) : is === 'chosen' && value === undefined ? own[name] : undefined;
     if (says === undefined) return null;
     values[name] = says;
+    if (value !== undefined) typed.add(name);
   }
   const asksOf = (stays: (option: Option) => boolean) => listed.options.some((option) => option.is !== 'copied' && !Object.hasOwn(values, option.name) && !stays(option));
   const asks = asksOf(() => false);
   if (make !== undefined) {
-    const made = make(values);
+    const made = make(values, typed);
     // a value there was to stay, and doesn't where another address was typed
     return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks: asksOf(({ kept }) => kept === true && made.do === 'connector-put' && (made.keep?.length ?? 0) > 0) } : null;
   }
