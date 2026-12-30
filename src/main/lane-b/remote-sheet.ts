@@ -32,7 +32,9 @@
 //   feed no longer lists has nothing open there, and a word is what tells a settled question from one never heard of.
 //   Only a channel without the sheet, or the machine's leaving, lets the words go with everything else.
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
-import { refusalReason } from '@shared/ipc/remote-unavailable';
+import { sendParts } from '../machines/remote/send-parts';
+import { SHEET_PICTURE_BYTES } from '@shared/ipc/schema/sheet';
+import { refusalReason, SHEET_PICTURES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { codecOf } from '@shared/ipc/validate';
@@ -48,8 +50,8 @@ import { ownerOf, type Retry } from '../machines/remote/owner';
 import type { RemoteCheckoutTiming } from './remote-checkout';
 import { outcomeAsResult, pendingResult } from './remote-outcomes';
 
-/** The five names the endpoint offers for the sheet (C6.1's §P5); lane B's `handles` takes them. */
-export const SHEET_OVER_LINK: ReadonlySet<CommandName> = new Set<CommandName>(['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list']);
+/** The commands the sheet adapter handles over the link. */
+export const SHEET_OVER_LINK: ReadonlySet<CommandName> = new Set<CommandName>(['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.picture', 'sheet.put', 'sheet.upload', 'sheet.uploadPart', 'sheet.list']);
 
 export interface RemoteSheets {
   dispatch(link: RemoteLink, name: CommandName, input: unknown): Promise<CommandResult<CommandName>>;
@@ -132,7 +134,7 @@ export function bodyResultOf(machine: string, output: unknown): CommandResult<'s
 
 /** The put as one `machine` act (Z5): its session in its args alone, its lines as the window built them. */
 export function putActOf(input: CommandInput<'sheet.put'>, sendBy: number): ActRequest {
-  return { action: 'sheet.put', args: { session: input.session, lines: input.lines }, executor: 'machine', requires: 'rl2.sheet', sendBy };
+  return { action: 'sheet.put', ...(input.lines.some(line => line.images?.length) && { atOnce: true }), args: { session: input.session, lines: input.lines }, executor: 'machine', requires: 'rl2.sheet', sendBy };
 }
 
 type Feed = {
@@ -340,6 +342,18 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     return bodyResultOf(link.name, result.output) as CommandResult<CommandName>;
   }
 
+  async function upload(link: RemoteLink, { session, mediaType, data }: CommandInput<'sheet.upload'>): Promise<CommandResult<CommandName>> {
+    const refused = unsent(link, 'sheet.upload');
+    if (refused !== null) return refused;
+    if (data.length > Math.ceil(SHEET_PICTURE_BYTES / 3) * 4) return failure('invalid_input', 'The picture is larger than 5 MiB.');
+    const bytes = Buffer.from(data, 'base64');
+    if (!bytes.length || bytes.length > SHEET_PICTURE_BYTES || bytes.toString('base64') !== data) return failure('invalid_input', 'This picture can’t be sent.');
+    const outcome = await sendParts(link, SHEET_PICTURES_CAPABILITY, bytes, now, (part) =>
+      link.act({ action: 'sheet.uploadPart', args: { session, mediaType, part }, executor: 'machine', requires: SHEET_PICTURES_CAPABILITY, atOnce: true, sendBy: now() + deps.timing.sendPendingMs }));
+    if (outcome.interrupted || (outcome.state === 'refused' && outcome.reason === 'interrupted')) return failure('host_unavailable', `The link to ${link.name} dropped. Send again.`);
+    return outcomeAsResult('sheet.upload', link.name, outcome);
+  }
+
   async function put(link: RemoteLink, input: CommandInput<'sheet.put'>): Promise<CommandResult<CommandName>> {
     const answered = (value: SheetPutResult) => ({ ok: true, value }) as CommandResult<CommandName>;
     const peers = link.peerCapabilities();
@@ -367,10 +381,15 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
           const sessions = sheetOffered(link.peerCapabilities()) ? [...(held.get(link.machine)?.values() ?? [])].filter(({ session }) => !barred(link.machine, session)) : [];
           return { ok: true, value: { sessions, door: NEUTRAL_DOOR } } as CommandResult<CommandName>;
         }
+        case 'sheet.upload':
+          return upload(link, input as CommandInput<'sheet.upload'>);
         case 'sheet.put':
           return put(link, input as CommandInput<'sheet.put'>);
         case 'sheet.body':
           return unsent(link, name) ?? body(link, input);
+        case 'sheet.picture':
+          if (!link.peerCapabilities()?.includes(SHEET_PICTURES_CAPABILITY)) return failure('host_unavailable', refusalReason(name, link.name, 'not-offered'));
+          return unsent(link, name) ?? callOverLink(link, name, input, { oneChannel: true });
         case 'sheet.view':
         case 'sheet.lookup':
           return unsent(link, name) ?? callOverLink(link, name, input, { oneChannel: true });

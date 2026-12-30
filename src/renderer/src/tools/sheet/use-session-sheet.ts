@@ -21,7 +21,11 @@ import { useMachines } from '../../stores/machines';
 import { useHeldRecord } from '../../lane-a/terminal-records';
 import { readSheetAgain, selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { appSheetHost } from './host';
+import { appSheetHost, bytesOf } from './host';
+import { SHEET_PICTURES_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { pressUploadHash } from '@shared/sheet/store';
+import type { SheetHost, StoreSheetHost } from '../../sheet/host';
+import { useRemoteUnavailableAs } from '../../lane-b/remote-unavailable';
 import { useSheetKnown } from './known';
 import { needsHub, otherMacSheetHost, sendThroughHub } from './store-host';
 import { copiedOf, noteTried, storedOn, useCarried, useStoreSheet, type StoreMount } from './stored';
@@ -50,6 +54,15 @@ export function shownSheet(state: Pick<SheetsState, 'summaries' | 'remote' | 'lo
 
 const NO_MEMORY_UPDATE = () => {};
 
+const namedPictures = (lines: SheetLine[]) => new Set(lines.flatMap((line) => line.images ?? []));
+
+function withPreviews(host: Pick<SheetHost, 'body'>, pictures: SheetMemory['pictures']): SheetHost['body'] {
+  return (session, of) => {
+    const held = 'upload' in of ? pictures?.get(of.upload) : undefined;
+    return held ? Promise.resolve({ kind: 'image', ...held }) : host.body(session, of);
+  };
+}
+
 /**
  * `watch`: keep the model read (a drawing on screen); false reads nothing new and draws what the store holds. `chosen`:
  * the sheet key to draw where a caller named one (board 940: the record an item came from, of a continued session's
@@ -74,7 +87,8 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const where = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.name ?? machine))); // the machine's name in the roster
   useEffect(() => (session === null || !watch ? undefined : watchSheet(session)), [session, watch]);
   const held = useHeldRecord(appSessionId) !== null; // MAWS issue 1073: a relative path link resolves against its folder
-  const host = useMemo(() => appSheetHost(appSessionId, ipc, held), [appSessionId, held]);
+  const paged = useMachines(s => machine !== null && s.machines.get(machine)?.capabilities?.includes(SHEET_PICTURES_CAPABILITY) === true);
+  const host = useMemo(() => appSheetHost(appSessionId, ipc, held, paged), [appSessionId, held, paged]);
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
   const stored = useStoreSheet(appSessionId, session, model ?? null, live);
   const { carried, elsewhere } = useCarried(machine === null ? null : session, memory);
@@ -89,18 +103,46 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   useEffect(() => {
     if (ended !== '') for (const press of ended.split('\n')) void otherMacs.note(press, 'over').catch((error: unknown) => console.warn('[sheet] a press the link ended', error));
   }, [ended]);
+  const pictures = memory.pictures;
+  const unavailableUpload = useRemoteUnavailableAs('add a picture', appSessionId, 'sheet.uploadPart');
+  const hub = useMemo((): StoreSheetHost | null => {
+    if (!machine) return null;
+    const original = otherMacSheetHost(machine);
+    return {
+      ...original,
+      elsewhereName: where ?? machine,
+      body: withPreviews(original, pictures),
+      async press(of, lines, shown, tried) {
+        for (const path of namedPictures(lines)) {
+          const picture = pictures?.get(path);
+          if (!picture) continue;
+          const hash = await otherMacs.upload(machine, bytesOf(picture.data));
+          if (pressUploadHash(path) !== hash) throw new Error('The picture could not be uploaded.');
+        }
+        return original.press(of, lines, shown, tried);
+      },
+    };
+  }, [machine, pictures, where]);
   const linked = useMemo(() => {
-    if (machine === null) return host;
-    // H8: a picture pasted while the Mac was offline is at the hub alone, so the Send that names it goes that way
-    const send = (of: string, lines: SheetLine[]) => {
-      if (needsHub(lines)) return sendThroughHub(otherMacSheetHost(machine), of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine);
+    if (machine === null || !hub) return host;
+    const send: SheetHost['send'] = async (of, lines) => {
+      if (needsHub(lines, pictures)) return sendThroughHub(hub, of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine);
+      for (const path of namedPictures(lines)) {
+        const picture = pictures?.get(path);
+        if (!picture) continue;
+        const saved = await ipc.invoke('sheet.upload', { session: of, ...picture }, { machine });
+        if (!saved.ok) return { ok: false, why: 'failed', message: saved.error.message };
+        if (!saved.value.ok) return { ok: false, why: 'refused', message: saved.value.why };
+        if (saved.value.path !== path) return { ok: false, why: 'refused', message: 'The picture could not be confirmed.' };
+      }
       const noted = session === null ? null : noteTried(session, lines);
       return noted === null ? host.send(of, lines) : noted.then(() => host.send(of, lines));
     };
-    return { ...host, send };
-  }, [host, machine, session, where]);
+    return { ...host, send, elsewhereName: where ?? machine, body: withPreviews(host, pictures),
+      ...(unavailableUpload && { saveImage: async () => ({ ok: false as const, why: unavailableUpload }) }) };
+  }, [host, hub, machine, pictures, session, where, unavailableUpload]);
   if (session === null) return { shown: 'none' };
-  if (stored !== null) return { shown: 'sheet', session, host: stored.host, mount: { ...stored, memory, onMemory } };
+  if (stored !== null && hub !== null) return { shown: 'sheet', session, host: hub, mount: { ...stored, host: hub, memory, onMemory } };
   if (unreadable) return { shown: 'unreadable' };
   if (model === undefined) return { shown: 'reading', session };
   if (model === null) return { shown: 'none' };

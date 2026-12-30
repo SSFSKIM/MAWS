@@ -8,6 +8,7 @@ import { isSheetSession, readsVerdict, type SheetLine, type SheetModel, type She
 import { pressable, type SheetShown } from '@shared/sheet/store-host';
 import { hasAnswer, type QuestionDraft } from '@shared/sheet/words';
 import type { Pressed, PressStanding, StorePress } from '@shared/store-host/host';
+import type { DraftPicture } from './host';
 import { SHEET_WORDS } from './copy';
 import { targetsOf } from './press-words';
 
@@ -35,6 +36,7 @@ export interface SentAct {
 }
 
 export interface SheetMemory {
+  pictures?: ReadonlyMap<string, DraftPicture>;
   drafts: ReadonlyMap<string, QuestionDraft>;
   seen: ReadonlyMap<string, number>;
   marked: ReadonlySet<string>;
@@ -284,11 +286,11 @@ export function letGoLost(memory: SheetMemory, attempt: string, arrived: Readonl
  * that draft was typed against, and confirms nothing. A draft already sent is what the person sent, so the image waits
  * in a draft of its own, which an answer released by the door joins again. Eight at most.
  */
-export function attach(memory: SheetMemory, question: SheetQuestion, path: string): SheetMemory {
+export function attach(memory: SheetMemory, question: SheetQuestion, path: string, picture?: DraftPicture): SheetMemory {
   const now = memory.drafts.get(question.id);
   const base = now === undefined || inFlight(memory, question.id, now) ? { revision: now?.revision ?? question.revision, picks: [], text: '', images: [] } : now;
   if (base.images.length >= MAX_IMAGES || base.images.includes(path)) return memory;
-  return { ...memory, drafts: new Map(memory.drafts).set(question.id, { ...base, images: [...base.images, path] }) };
+  return { ...memory, ...(picture && { pictures: new Map(memory.pictures).set(path, picture) }), drafts: new Map(memory.drafts).set(question.id, { ...base, images: [...base.images, path] }) };
 }
 
 /** The person closed an act's note. */

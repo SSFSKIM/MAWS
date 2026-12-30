@@ -202,6 +202,28 @@ describe('the reads', () => {
   });
 });
 
+it('a pasted picture crosses in confirmed parts, or never starts on an older endpoint', async () => {
+  const bytes = Buffer.alloc(2 * 1024 ** 2 + 15);
+  const image = { session: S1, mediaType: 'image/png', data: bytes.toString('base64') };
+  const old = lab();
+  expect(await old.cmd('sheet.upload', image)).toMatchObject({ ok: false });
+  expect(old.link.acts).toHaveLength(0);
+  const l = lab([...SERVES, 'rl2.paced', 'rl2.sheet-pictures']);
+  const sending = l.cmd('sheet.upload', image);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(l.link.acts).toHaveLength(1);
+  const first = l.link.acts[0]!;
+  expect(first.request).toMatchObject({ action: 'sheet.uploadPart', requires: 'rl2.sheet-pictures', args: { session: S1, part: { bytes: bytes.length, offset: 0 } } });
+  first.settle({ state: 'done', result: { status: 'more', offset: bytes.length - 15 } });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(l.link.acts).toHaveLength(2);
+  const last = l.link.acts[1]!;
+  expect(last.request).toMatchObject({ args: { session: S1, part: { offset: bytes.length - 15, data: bytes.subarray(-15).toString('base64') } } });
+  const value = { ok: true, path: 'uploads/example.png' };
+  last.settle({ state: 'done', result: value });
+  expect(await sending).toEqual({ ok: true, value });
+});
+
 describe('the put (Z5)', () => {
   it('is one `machine` act, its session in its args alone and its lines as the window built them, answered at its outcome', async () => {
     const l = await opened();

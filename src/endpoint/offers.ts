@@ -93,7 +93,7 @@ const eachSession: OfferRow = { kind: 'call', executor: 'machine', target: 'each
  */
 const sheet = (kind: 'call' | 'act'): OfferRow => ({ kind, executor: 'machine', target: 'sheet' });
 /** The rows `rl2.sheet` lists (§P8): what an endpoint whose capability is withheld does not offer (`withoutSheet`). */
-export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'];
+export const SHEET_ROWS: readonly string[] = ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.picture', 'sheet.put', 'sheet.uploadPart', 'sheet.list'];
 /**
  * P5 O7 M5a: an artifact's read or write, by the `artifact` rule (targets.ts): the engine host's store, or the machine's
  * services (`artifacts.export`, the connectors' grants, the library's reads of a stored file).
@@ -614,7 +614,9 @@ export const OFFERS: Offers = {
     'sheet.view': sheet('call'),
     'sheet.lookup': sheet('call'),
     'sheet.body': sheet('call'),
+    'sheet.picture': sheet('call'),
     'sheet.put': sheet('act'),
+    'sheet.uploadPart': sheet('act'),
     'sheet.list': eachSession,
   },
   subscriptions: ['A', 'B'],

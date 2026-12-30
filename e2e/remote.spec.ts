@@ -47,7 +47,7 @@
 // B's spawned sessions and its M6 session run on journals of their own, the next fixtures on B's replay list.
 // No wall-clock bound beyond Playwright's own timeouts: the measured numbers are remote-latency.spec.ts's.
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -4788,7 +4788,7 @@ function sheetDoorOnB(dir: string): string {
   return cli;
 }
 
-type InboxLine = { kind: string; id?: string; key: string; by: string; picks?: string[]; text?: string; target?: string };
+type InboxLine = { images?: string[]; kind: string; id?: string; key: string; by: string; picks?: string[]; text?: string; target?: string };
 /** The lines B's door appended to a session's record (`<B's sminos home>/sheet/<engine session>/inbox.jsonl`). */
 function inboxOnB(b: RemoteScene['b'], engine: string): InboxLine[] {
   const file = join(b.sminosHome, 'sheet', engine, 'inbox.jsonl');
@@ -4817,7 +4817,7 @@ const SHEET_QUEUED = new RegExp(`^(${escaped(SHEET_WORDS.queued)}|${escaped(SHEE
  * the fixture checked on B (Z19: each session bound in B's index, `open` its questions B's `attention.list` holds); then A
  * launched over the relay, its link to B up and every session a row of A's.
  */
-async function sheetScene(opts: { root: string; aUserData: string; sessions: readonly SheetSession[]; open: readonly string[] }, held: Held) {
+async function sheetScene(opts: { root: string; aUserData: string; sessions: readonly SheetSession[]; open: readonly string[]; direct?: boolean }, held: Held) {
   const terminalCwd = join(opts.root, 'b-terminal');
   const runCwd = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
@@ -4843,7 +4843,14 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [runCwd]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
         for (const [engine, written] of rows) seedTranscript(claudeConfigDir, terminalCwd, engine, written); // B's index binds each terminal session
-        for (const s of opts.sessions) seedRecord(sminosHome, 'batch', 'before', s.engine); // three open questions, a subagent's among them
+        for (const s of opts.sessions) {
+          const image = readFileSync(join(REPO_ROOT, 'test/fixtures/task-board/files/console.png'));
+          const sha256 = createHash('sha256').update(image).digest('hex');
+          seedRecord(sminosHome, 'batch', 'before', s.engine, state => {
+            Object.assign(state.questions[2]!, { context: '![The example](example.png)', references: [{ kind: 'image', path: 'example.png', abs: '/example.png', bytes: image.length, size: image.length, mtimeMs: 1, mediaType: 'image/png', sha256 }] });
+            return state;
+          }, { [`refs/${sha256}`]: image });
+        } // three open questions, a subagent's among them
       },
     },
   }));
@@ -4871,7 +4878,7 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
   for (const s of runs) await scene.sminos.list({ engine: s.engine, app: apps.get(s.engine)!, owners: [scene.member], project: bProject, title: s.title, cwd: runCwd });
   for (const s of opts.sessions) await sheetOnB(b, s.engine, opts.open); // before anything of A's is asserted
 
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
   const said = () => `${mainSaid(page)}\nB's endpoint to sminos:\n${scene.sminos.said().split('\n').slice(-30).join('\n')}\nB's log:\n${b.log().slice(-3000)}`;
@@ -4883,13 +4890,13 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
   return { b, a, page, address, said };
 }
 
-test('the question sheet of a session on B (C6.2), a terminal’s and one MAWS runs: its row under Needs attention opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too', async () => {
+for (const direct of [false, true]) test((direct ? 'Direct: ' : 'Relay: ') + 'the question sheet of a session on B (C6.2), a terminal’s and one MAWS runs: its row under Needs attention opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sheet-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sheet-'));
   const held: Held = { scene: null, a: null };
   try {
     const sessions = [sheetSession('terminal', 'terminal sheet'), sheetSession('run', 'run sheet')];
-    const s = await sheetScene({ root, aUserData, sessions, open: ['q1', 'q2', 'q3'] }, held);
+    const s = await sheetScene({ root, aUserData, direct, sessions, open: ['q1', 'q2', 'q3'] }, held);
     const { page, b } = s;
     for (const one of sessions) {
       await test.step(one.title, async () => {
@@ -4912,9 +4919,29 @@ test('the question sheet of a session on B (C6.2), a terminal’s and one MAWS r
         await sheet.locator('[data-sheet-question="q1"]').getByRole('radio', { name: 'Passkeys', exact: true }).click();
         await sheet.locator('[data-sheet-question="q2"]').getByRole('radio', { name: 'Yes', exact: true }).click();
         await sheet.getByRole('textbox', { name: SHEET_WORDS.answerName('q3'), exact: true }).fill('Nothing here yet.');
+        await expect(sheet.locator('[data-sheet-question="q3"] [data-attached-file] img')).toBeVisible();
+        await sheet.getByRole('textbox', { name: SHEET_WORDS.answerName('q3'), exact: true }).evaluate((target, base64) => {
+          const data = new DataTransfer();
+          data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'proof.png', { type: 'image/png' }));
+          target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, PNG);
+        const preview = sheet.locator('[data-sheet-upload] img');
+        await sheet.locator('[data-sheet-scroll]').evaluate(el => el.scrollTop = el.scrollHeight);
+        await expect(preview).toBeVisible();
+        const sentImage = Buffer.from((await preview.getAttribute('src'))!.split(',')[1]!, 'base64');
+        if (one.kind === 'run') {
+          for (const theme of ['dark', 'light'] as const) {
+            await invoke(page, 'settings.set', { theme });
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+            await page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw10-g10', `sheet-${direct ? 'direct' : 'relay'}-${theme}.png`) });
+          }
+        }
         await sheet.getByRole('button', { name: SHEET_WORDS.send(3), exact: true }).click();
         await quoting(expect.poll(() => inboxOnB(b, one.engine).length, { timeout: 60_000, message: 'B’s inbox holds the Send' }).toBe(3), s.said);
         const lines = inboxOnB(b, one.engine);
+        const path = `uploads/store-${createHash('sha256').update(sentImage).digest('hex')}.png`;
+        expect(lines[2]!.images).toEqual([path]);
+        expect(readFileSync(join(b.sminosHome, 'sheet', one.engine, path)).equals(sentImage)).toBe(true);
         expect(lines.map((l) => [l.kind, l.id, l.by, l.picks ?? [], l.text ?? ''])).toEqual([
           ['answer', 'q1', 'maws', ['Passkeys'], ''],
           ['answer', 'q2', 'maws', ['Yes'], ''],

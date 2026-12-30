@@ -4,6 +4,7 @@
 // the model and an upload refused to a remote context, and the endpoint's read of a binding. The question sheet's C6.3
 // (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q2, M1): the phone's cut of a page, a body only of an
 // open question's reference, and a phone's put admitted line by line against a model its own read verified.
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +105,57 @@ async function wholeView(read: (input: unknown) => Promise<unknown>, session: st
 }
 const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 const parts = (items: readonly SheetViewItem[]) => items.map((item) => (item.part === 'stub' ? `stub:${item.of}:${item.id}` : item.part === 'open' ? `open:${item.question.id}` : item.part === 'pending' ? `pending:${item.outcome.id}` : item.part));
+
+describe('a pasted picture from a native device', () => {
+  const claim = { clientClass: 'native-mac' as const };
+  const session = TWO;
+  const judged = { keeper: session, keeperGen: 0 };
+  const split = 2 * 1024 * 1024;
+  const image = Buffer.concat([Buffer.from('iVBORw0KGgo=', 'base64'), Buffer.alloc(split)]);
+  const sha256 = createHash('sha256').update(image).digest('hex');
+  const path = `uploads/store-${sha256}.png`;
+  const input = (offset: number) => ({ session, mediaType: 'image/png', judged, part: { id: 'abcdefgh12345678', sha256, bytes: image.length, offset, data: image.subarray(offset, offset + split).toString('base64') } });
+  const lines = [{ ...answer('maws-photo-00001', 'maws'), images: [path] }];
+
+  it('reads a captured picture by hash and offset while its question remains open, never a video or a named path', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces', 'before', session, state => {
+      state.questions[0]!.references = [{ path: 'proof.png', abs: '/proof.png', sha256, kind: 'image', mediaType: 'image/png', bytes: image.length, size: image.length, mtimeMs: 1 }];
+      return state;
+    }, { [`refs/${sha256}`]: image });
+    const w = wire(t.service);
+    const page = { session, ref: sha256, offset: split };
+    expect(await w.remote('sheet.picture', page)).toMatchObject({ ok: true, offset: split, bytes: image.length, data: image.subarray(split).toString('base64'), ...judged });
+    rewriteState(t.home, session, state => ({ ...state, questions: [] }));
+    expect(await w.remote('sheet.picture', page)).toMatchObject({ ok: false });
+  });
+
+  it('cannot post a missing picture, even with the right to answer', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const w = wire(t.service);
+    expect(await w.remote('sheet.put', { session, lines }, claim)).toMatchObject({ ok: false });
+    expect(t.inbox(session)).toEqual([]);
+  });
+
+  it('publishes only whole bytes on the same record, for the same device and keeper', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const w = wire(t.service);
+    const file = join(t.home, 'sheet', session, path);
+    const upload = (at: number, patch = {}, op: Partial<HandlerOp> = claim) => w.remote('sheet.uploadPart', { ...input(at), ...patch }, op);
+    expect(validateCommandInput('sheet.uploadPart', input(0))).toMatchObject({ ok: true });
+    expect(await upload(0, {}, { clientClass: 'web-cards' })).toMatchObject({ ok: false });
+    expect(await upload(0)).toEqual({ status: 'more', offset: split });
+    expect(await upload(split, {}, { ...claim, device: 'device-2' })).toMatchObject({ ok: false });
+    expect(await upload(split, { judged: { ...judged, keeperGen: 1 } })).toMatchObject({ ok: false });
+    expect(existsSync(file)).toBe(false);
+    expect(await upload(split)).toEqual({ ok: true, path });
+    expect(readFileSync(file).equals(image)).toBe(true);
+    expect(await w.remote('sheet.put', { session, lines }, claim)).toMatchObject({ ok: true });
+    expect(t.inbox(session)).toMatchObject([{ images: [path] }]);
+  });
+});
 
 describe('a page of the view', () => {
   it('names one cut for one model, another for a queued line with the same seq, no items past the end, and no sheet as such', async () => {

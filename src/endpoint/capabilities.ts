@@ -102,6 +102,7 @@ export const ENDPOINT_CAPABILITIES = [
   // a channel whose device listed it too (`Endpoint.sheetListed`). A device sends a machine none of it unless its `h2`
   // listed it (`sheetOffered`): an older one has no row for the names and reads the feed's `sub` `malformed`.
   'rl2.sheet',
+  'rl2.sheet-pictures',
   // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q3, §Q4; V10): this endpoint
   // serves the phone's sheet: a `web-cards` device may call `sheet.body` for a reference of an open question, act
   // `sheet.put` with its `bound` and query it, each on a session its member owns; and a `cards` subscription carries the

@@ -189,7 +189,16 @@ function closedToPerson(machine: MachineRef, session: string): boolean {
   return names.some((name) => name != null && accessGone((isAddress(name) ? name : addressOf(machine, name)) as AppSessionId) !== null);
 }
 // RW4: a memory with what the person wrote and has not sent alone.
-const draftsOf = (memory: SheetMemory): SheetMemory => ({ ...EMPTY_MEMORY, drafts: memory.drafts });
+// Bytes follow the same drafts across the two roads. Discard them once neither a draft nor a held Send can need them.
+function trimPictures(memory: SheetMemory): SheetMemory {
+  if (!memory.pictures?.size) return memory;
+  const used = new Set([...memory.drafts.values()].flatMap((draft) => draft.images));
+  for (const act of memory.acts) for (const path of act.draft?.images ?? []) used.add(path);
+  for (const send of [memory.sending, memory.parked]) for (const line of send?.lines ?? []) for (const path of line.images ?? []) used.add(path);
+  const pictures = new Map([...memory.pictures].filter(([path]) => used.has(path)));
+  return pictures.size === memory.pictures.size ? memory : { ...memory, pictures };
+}
+const draftsOf = (memory: SheetMemory): SheetMemory => trimPictures({ ...EMPTY_MEMORY, drafts: memory.drafts, ...(memory.pictures && { pictures: memory.pictures }) });
 
 // A remote key's model, view and lookups gone, and every read of it in flight outdated; its memory too where `memory`.
 function dropKey(key: string, memory: boolean): void {
@@ -667,7 +676,7 @@ function summaryHeld(state: Pick<SheetsState, 'memories'>, summary: SheetSummary
 export function updateSheetMemory(session: string, update: (current: SheetMemory) => SheetMemory): void {
   const { memories } = useSheets.getState();
   const current = memories.get(session) ?? EMPTY_MEMORY;
-  const next = update(current);
+  const next = trimPictures(update(current));
   if (next === current) return;
   useSheets.setState({ memories: new Map(memories).set(session, next) });
 }
