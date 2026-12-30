@@ -96,7 +96,8 @@ async function send(stage: TwoMachines, s: Session, page: Page, text: string): P
 
 async function cut(stage: TwoMachines): Promise<void> {
   stage.route.cut();
-  await expect(main(stage.page).locator('[data-link-phase]:visible')).toHaveCount(1, within);
+  // The same strip can also be about a view that is still loading on a live link.
+  await expect(main(stage.page).locator('[data-link-words="line"]:visible')).toHaveAttribute('data-link-phase', /^(reconnecting|offline)$/, within);
 }
 
 // An engine input without a matching user row (e.g. an unintended steer), and even one with
@@ -128,11 +129,22 @@ async function queue(stage: TwoMachines, s: Session, text: string): Promise<stri
   }, { ...soon, message: 'A knows who may keep this conversation and has its latest rows' }).toBe(true);
   await cut(stage);
   stage.expects(s, text);
-  await replace(stage.page, text);
-  await stage.page.keyboard.press('Enter');
+  await message(stage.page).click();
+  await stage.page.keyboard.type(text);
+  await expect(message(stage.page)).toHaveText(text);
+  await message(stage.page).press('Enter');
   const line = main(stage.page).locator('[data-intent]:visible').filter({ hasText: text });
   const before = Date.now();
-  await line.getByRole('button', { name: 'Send when B is back' }).click();
+  try {
+    await line.getByRole('button', { name: 'Send when B is back' }).click({ timeout: 30_000 });
+  } catch (error) {
+    const { intents } = await invoke<{ intents: Intent[] }>(stage.page, 'intent.list', undefined);
+    const offered = intents.filter(r => r.to === s.address).map(({ stands, why, waitable }) => ({ stands, why, waitable }));
+    const log = join(stage.a.userData, 'logs/main.log');
+    const decisions = existsSync(log) ? readFileSync(log, 'utf8').match(/\[intents\] wait: [\w-]+/g)?.slice(-5) : [];
+    console.log('RW12 offer:', offered, await line.allInnerTexts(), decisions);
+    throw error;
+  }
   await expect(line.getByRole('status')).toHaveText(/^Waits for B until /, within);
   const id = (await line.getAttribute('data-intent'))!;
   // A missing point would turn this into a different test: it can only ask, never dispatch.
@@ -302,6 +314,7 @@ export async function waits(stage: TwoMachines): Promise<void> {
         else expect(await record()).toBeUndefined();
       }
       for (const check of checks) check();
+      console.log('RW12 withheld through relaunch:', order);
     });
   }
 }
