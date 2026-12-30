@@ -157,6 +157,23 @@ describe('a state that lists the machine no more', () => {
     }
   });
 
+  it('ends a grant given while the state that removes it was being read too', async () => {
+    const f = await startEndpoint(org, started);
+    const signed = await grant(f, org.B);
+    const { state } = parts(f);
+    const given = state.ledger!;
+    state.setLedger({ ...given, grants: {} });
+    const real = state.adoptOrg.bind(state);
+    state.adoptOrg = (...args) => {
+      const written = real(...args);
+      state.setLedger(given); // after the adoption began, before it is written
+      return written;
+    };
+    await adopt(f, [await successor(f.chain.at(-1)!, [org.a1], removes(f.ref))]);
+    expect(given.grants[org.B]).toMatchObject(signed);
+    expect(state.ledger!.grants).toEqual({});
+  });
+
   it('a recovery that says it was forged: the machine speaks again, without the others’ rights', async () => {
     const f = await startEndpoint(org, started);
     await grant(f, org.B);
