@@ -159,7 +159,7 @@ export interface DetachedTransportOptions {
   files?: HostFiles;
   start?: StartStrategy;
   buildPolicy?: BuildPolicy;
-  /** RW11 H5: what a host must list for its word that nothing lives in it to be taken; another build without it is served, and its client looks. */
+  /** RW11 H5: what a host must list for its word that nothing lives in it to be taken; another build without it is served, and its client looks. One that refuses can't say, so it is waited for. */
   countsBy?: string;
   relayed?: boolean;
   // P5 O2 M3 end
@@ -614,7 +614,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       const on = refusedOn(refuse);
       const holder = lockOf(files) ?? lock;
       const speaks = on === 'wire' ? `wire ${refuse.wire}` : `protocol ${refuse.protocol}`;
-      if (refuse.liveSessions === 0 || replaceRefused) {
+      if ((refuse.liveSessions === 0 && options.countsBy === undefined) || replaceRefused) {
         log(`supervisor ${holder ? `pid ${holder.pid} ` : ''}speaks ${speaks} with ${refuse.liveSessions === 0 ? 'nothing live' : `${refuse.liveSessions} sessions live, restarted as asked`}; replacing it`);
         return replace(socket, holder ? { pid: holder.pid, procStart: holder.procStart } : null);
       }

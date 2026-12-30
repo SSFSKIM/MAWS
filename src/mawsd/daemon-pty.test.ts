@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { createHostRuntime, type HostRegister } from '@shared/host/runtime';
+import { SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { HIGH_WATERMARK } from '../pty-host/flow';
 import { anchorOf } from '../services/index/anchor';
@@ -195,6 +196,15 @@ describe('an older pty host, met after an update', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(host.exits).toEqual(['idle']); // which a pty host doesn't heed
     expect(table().all().ptys).toMatchObject([{ alive: true }]);
+  });
+
+  it('is left alone where it refuses this build, though it says that nothing lives in it', async () => {
+    const host = await bringUp(71_002, { buildId: 'older-build', protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 0, rows: 0 } });
+    const daemon = await scene.start();
+    daemon.hosts.wake('pty-host');
+    await until(() => daemon.hosts.snapshot('pty-host').state === 'crashed', WAIT_MS, 'the wait for it');
+    expect(daemon.hosts.facts('pty-host')).toMatchObject({ reason: 'incompatible' });
+    expect(host.exits).not.toContain('now');
   });
 
   it('is asked to exit once it is found to hold none', async () => {
