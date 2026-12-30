@@ -5,7 +5,7 @@
 // session makes it (src/services/attention/service.ts), over the input as its bridge raised it: the view of a question
 // keeps only its questions.
 import type { SessionEvent } from '@shared/graph/events';
-import type { LaneAAsked, LaneAPresentedAnswer, LaneARaised } from '@shared/ipc/schema/lane-a';
+import type { LaneAAsked, LaneAPresentedAnswer, LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
 import { shownSha256 } from './answers';
 
 export async function askedOf(raised: LaneARaised, launch: string | null): Promise<LaneAAsked> {
@@ -20,11 +20,14 @@ export async function askedOf(raised: LaneARaised, launch: string | null): Promi
 }
 
 /** The bridge's record as far as an answer reads it: its kind, and the suggestions a scoped allow may take. */
-export function raisedOf(event: SessionEvent, asked: LaneAAsked): Pick<LaneARaised, 'tool' | 'input' | 'suggestions' | 'async' | 'deadline'> {
+export function raisedOf(event: SessionEvent, asked: LaneAAsked): Pick<LaneARaised, 'tool' | 'input' | 'suggestions' | 'async' | 'deadline' | 'appearance'> {
   const input = event.kind === 'permission.requested' || event.kind === 'plan.requested' ? (event.input as Record<string, unknown>) : {};
   const suggestions = event.kind === 'permission.requested' && event.suggestions.length > 0 ? (event.suggestions as Record<string, unknown>[]) : undefined;
-  return { tool: asked.tool, input, ...(suggestions !== undefined && { suggestions }), ...(asked.async === true && { async: true }), ...(asked.deadline !== undefined && { deadline: asked.deadline }) };
+  return { tool: asked.tool, input, ...(suggestions !== undefined && { suggestions }), ...(asked.async === true && { async: true }), ...(asked.deadline !== undefined && { deadline: asked.deadline }), ...(asked.appearance !== undefined && { appearance: asked.appearance }) };
 }
+
+/** The controls of a session nobody here has heard: open, since its machine's bridge refuses what it has not. */
+export const UNHEARD: LaneAState['controls'] = { 'decide.scope': { available: true }, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } };
 
 /** The request a card showed, as an answer to it names it. */
 export async function presentedOf(event: SessionEvent, asked: LaneAAsked): Promise<LaneAPresentedAnswer> {

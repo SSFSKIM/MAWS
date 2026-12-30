@@ -37,6 +37,8 @@ export interface SessionRecord {
 }
 
 export interface RecordSource {
+  /** The app session a lane B member was joined to, if known. */
+  appSessionId?(session: string): string | null;
   /** During a restatement the records left by the last link do not establish current ownership. */
   linked?(): boolean;
   /**

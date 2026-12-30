@@ -34,7 +34,7 @@ This is where the saved copy will attach. All of it is in memory.
 
 ## Measured
 
-Hosted Macs, 2026-12-28, in the same hour: this branch ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228037206)) and master as it was then ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228027928)). Milliseconds from the press, median / 90th percentile. "Quick" is 100 Mbit/s and 40 ms there and back; "slow" is 10 Mbit/s and 200 ms. The runners differ by up to 1.6 times from one another, and the direct and relay scenes run both machines on one; differences under some 50 ms are not differences.
+Hosted Macs, 2026-12-28, in the same hour: this branch ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228037206)) and master as it was then ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52228027928)). Milliseconds from the press, median / 90th percentile. "Quick" is 40 ms there and back with no limit on the rate (corrected 2026-12-30: this report first said 100 Mbit/s; both branches were measured alike); "slow" is 10 Mbit/s and 200 ms. The runners differ by up to 1.6 times from one another, and the direct and relay scenes run both machines on one; differences under some 50 ms are not differences.
 
 **After a short absence, past what the window keeps** (20 sessions of 0.3 MB opened in turn, twice):
 

@@ -125,7 +125,7 @@ export const ELSEWHERE_WORDS = {
 
 export function useElsewhereMachine(appSessionId: AppSessionId | null): string | null {
   const states = useRemoteLaneB((s) => s.states);
-  const remote = useSessions((s) => appSessionId !== null && remoteLaneBIn(s, states, appSessionId, ipc.localMachine));
+  const remote = useSessions((s) => appSessionId !== null && overRl2In(s, states, appSessionId, ipc.localMachine));
   const name = useMachines((s) => (appSessionId === null || !isAddress(appSessionId) ? null : machineName(s.machines, machineOf(appSessionId), ipc.localMachine)));
   return remote ? name : null;
 }

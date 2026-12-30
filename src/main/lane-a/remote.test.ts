@@ -372,6 +372,21 @@ describe('an answer to a session no window watches', () => {
     late.lane.stop();
   });
 
+  it('a question is dismissed where that machine carries it, and only the raise that was shown', async () => {
+    const DISMISS = { kind: 'permission', decision: 'deny' };
+    const question = { tool: 'AskUserQuestion', async: true, input: { questions: [{ question: 'Which?', header: 'H', options: [], multiSelect: false }] }, suggestions: undefined };
+    const old = await lab(question as never);
+    expect(await old.answer(DISMISS, old.shown)).toMatchObject({ outcome: 'refused', code: 'unsupported' });
+    expect(old.link.acts).toEqual([]);
+    old.lane.stop();
+    const { link, lane, answer, shown } = await lab(question as never);
+    link.peerCapabilities = () => ['rl2.terminal-tools'];
+    expect(await answer(DISMISS, { ...shown, appearance: undefined })).toEqual(CHANGED);
+    expect(await answer(DISMISS, shown)).toEqual({ outcome: 'delivered' });
+    expect(link.acts.map(({ request: { action, args } }) => ({ action, args }))).toMatchObject([{ action: 'sminos.dismiss', args: { session: S, appearance: 'raise-1' } }]);
+    lane.stop();
+  });
+
   it('is judged there while the session is only being opened, and by its own view once that has come', async () => {
     const { link, lane, ctx, answer, shown, request } = await lab();
     await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);

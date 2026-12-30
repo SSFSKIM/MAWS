@@ -158,6 +158,8 @@ export const LaneAPresentedAnswerSchema = z.strictObject({
   suggestionSha256: z.string().optional(),
 });
 export type LaneAPresentedAnswer = z.infer<typeof LaneAPresentedAnswerSchema>;
+const AcceptedAtSchema = z.strictObject({ launch: z.string().min(1), appearance: z.string().min(1) });
+export type AcceptedAt = z.infer<typeof AcceptedAtSchema>;
 
 /** RW10 G1: beside the view of a terminal session's request read on its own (@shared/lane-a/asked): what an answer to it is held against. */
 export const LaneAAskedSchema = z.strictObject({
@@ -284,7 +286,7 @@ export const commands = {
   // `request` (a `sminos.answer` or `sminos.decide` it handed down, whose result said `done`), so the lane A list hides
   // it before the bridge's settlement. `session`: the engine's session id, bare, as the act's digest names it; no app
   // session address, since the command crosses no link (a row of no offer: a caller on another machine cannot send it).
-  'laneA.accepted': { input: z.strictObject({ session: z.string().min(1), request: z.string().min(1) }), output: z.void(), owner: 'machine' },
+  'laneA.accepted': { input: z.strictObject({ session: z.string().min(1), request: z.string().min(1), at: AcceptedAtSchema.optional() }), output: z.void(), owner: 'machine' },
   // RW6: what this machine's driver knows of a send of its own by its key, followed to the key it was sent again under
   // (`resentAs`), for a day after its end; null: nothing (this daemon started since, or it was longer ago). Main-only
   'laneA.fate': { input: z.strictObject({ key: DeliveryKeySchema }), output: LaneADeliverySchema.nullable(), owner: 'machine' },

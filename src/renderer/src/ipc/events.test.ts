@@ -23,6 +23,7 @@ import { ASK_AGAIN_MS, connectShell } from './events';
 import { queryClient } from './query';
 import { useTranscriptStore } from '../stores/transcript';
 import { prStateKey, refreshPrState, scmStatusKey } from '../tools/scm/queries';
+import { resetRemoteDraftSaves, saveRemoteDraft } from '../lane-b/remote-drafts';
 import { resetRemoteLaneBStore } from '../lane-b/remote-session'; // P5 O7 M2
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
 import { connectSheets, resetSheetStore, selectSheetMemory, selectSheetModel, updateSheetMemory, useSheets, watchSheet } from '../stores/sheet'; // the question sheet's C6.2
@@ -579,6 +580,29 @@ describe('the shell per machine', () => {
       expect(queryClient.getQueryData(prStateKey(b1, '/work/b1'))).toBeUndefined();
     } finally {
       queryClient.clear();
+    }
+  });
+
+  it('a verified terminal watch recovers the last offline edit even if its failure arrives afterwards', async () => {
+    const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, other('up', 1)] });
+    try {
+      await answerSnapshots(fake);
+      const id = onB('terminal');
+      const edit = { doc: { text: 'while offline' }, attachments: [], updatedAt: 'v1' };
+      void saveRemoteDraft(fake.client, id, edit, () => {});
+      await fake.reply('session.drafts.get', null);
+      await vi.waitFor(() => expect(fake.pending('session.drafts.set')).toBe(1));
+      fake.event('remote.view', { appSessionId: 'terminal', watch: 'w', view: { state: 'current', reason: null, missing: [], verifies: true } }, OTHER_MACHINE);
+      await fake.fail('session.drafts.set', 'Not sent', 'host_unavailable');
+      await vi.waitFor(() => expect(fake.pending('session.drafts.get')).toBe(1));
+      await fake.reply('session.drafts.get', null);
+      await vi.waitFor(() => expect(fake.pending('session.drafts.set')).toBe(1));
+      expect(fake.invoked('session.drafts.set').at(-1)).toMatchObject({ draft: edit, replaces: null });
+      await fake.reply('session.drafts.set', undefined);
+    } finally {
+      disconnect();
+      resetRemoteDraftSaves();
+      resetRemoteLaneBStore();
     }
   });
 

@@ -24,6 +24,7 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
+import { PLACES_CAPABILITY } from '../graph/history-place';
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
@@ -111,6 +112,9 @@ export const SEND_NOW_CAPABILITY = 'rl2.send-now';
  * (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md).
  */
 export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
+/** RW10 G9: read and conditionally write a member's terminal draft; relay a dismissal where sminos offers it too. */
+export const TERMINAL_TOOLS_CAPABILITY = 'rl2.terminal-tools';
+export const TERMINAL_UPLOAD_GAP = 'Attachments to a session on another machine wait for uploads across machines';
 /**
  * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
  * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
@@ -180,6 +184,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'git.changesSince': 'rl2.git-reads',
   // UX wave U6f (§C): the open, the chooser's listing, the pick and the save of a file outside a session's folders there
   ...(Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, OUTSIDE_FILES_CAPABILITY])) as Record<(typeof OUTSIDE_ACTS)[number], string>),
+  'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
+  'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
@@ -191,6 +197,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)

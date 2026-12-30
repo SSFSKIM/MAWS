@@ -22,7 +22,7 @@ import type { Anchor } from '@shared/anchor/anchor'; // E3
 import { CONSENT, NOT_SENT, PENDING_CAPTION } from '../../model/copy';
 import type { Attachment, Row, UserComment } from '../../model/rows';
 import { bubbleSegmentsOf, copiedUserText, type BubbleSegment } from '../../model/user-text';
-import { useActions, useDisclosure, useEditAbove, useTranscriptContext } from '../context';
+import { useActions, useDisclosure, useEditAbove, useTranscriptContext, useGiven } from '../context';
 // E4d start
 import { useRowSession } from '../context';
 // E4d end
@@ -261,6 +261,7 @@ function PastedBlock({ rowId, n, lines, attachment }: { rowId: string; n: number
 // a page element outside a session's transcript, is a label.
 function AnchorChip({ anchor }: { anchor: Anchor }) {
   const actions = useActions();
+  const openFile = useGiven('openFile');
   const content = (
     <>
       <AnchorIcon kind={anchor.kind} />
@@ -308,8 +309,8 @@ function AnchorChip({ anchor }: { anchor: Anchor }) {
   return (
     <div className="transcript-user-anchor">
       <Tip content={anchor.locator} description={anchor.locator}>
-        {path !== undefined ? (
-          <button type="button" className="transcript-chip" data-chip="anchor" data-anchor-kind={anchor.kind} onClick={() => actions.openFile(path, anchor.line, session)}>
+        {path !== undefined && openFile !== null ? (
+          <button type="button" className="transcript-chip" data-chip="anchor" data-anchor-kind={anchor.kind} onClick={() => openFile(path, anchor.line, session)}>
             {content}
           </button>
         ) : (

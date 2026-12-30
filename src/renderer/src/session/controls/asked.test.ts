@@ -61,6 +61,8 @@ describe('a request of a session no window has open', () => {
     const question = await card(raised({ request: 'rq-3', tool: 'AskUserQuestion', async: true, input: { questions: [{ question: 'Which?', header: 'H', options: [], multiSelect: false }] } }));
     expect(question.controls().answerCapability(question.item, { kind: 'question', answers: { 'Which?': 'a' } } as never)).toEqual({ available: true });
     expect(question.controls().answerCapability(question.item, { kind: 'permission', decision: 'deny' } as never)).toEqual({ available: false, reason: 'Dismiss it in the terminal on mini' });
+    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { machine: OTHER_MACHINE, name: 'mini', capabilities: ['rl2.terminal-tools'] } as never]]) });
+    expect(question.controls().answerCapability(question.item, { kind: 'permission', decision: 'deny' } as never), 'where the machine carries one').toEqual({ available: true });
   });
 
   it('is the terminal’s alone past its window', async () => {
