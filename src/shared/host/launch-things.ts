@@ -1,6 +1,7 @@
 // RW10 G13. The index stores references into LightLaunch, never events. A thing's
 // places are its changes, not all the events that mention it: a child's tool calls
 // need its start, but reading that start doesn't bring the child's entire transcript.
+import { createHash } from 'node:crypto';
 import { carriedOf, sheetDeliveriesOf } from '../engine/arrival-schema';
 import { readPersonsContent } from '../engine/arrival';
 import { blockedCallOf, blockedKey } from '../engine/blocked-call';
@@ -15,6 +16,10 @@ import { readMarked } from '../owner/marked';
 import { isMessageTool } from '../owner/message-call';
 import { parseSheetResult } from '../sheet/call';
 import { ASYNC_RESULT, SHEET_TOOL } from '../sheet/form';
+
+// A call can wait forever, and its command can be megabytes. Match a grant
+// to the whole command, not to a light prefix, without holding its text.
+const subjectOf = (call: Parameters<typeof blockedKey>[0]) => createHash('sha256').update(blockedKey(call), 'utf16le').digest('base64');
 
 type Event<K extends EventKind> = Extract<SessionEvent, { kind: K }>;
 type Relation = string | null;
@@ -343,7 +348,7 @@ export class LaunchThings {
       case 'tool.use': {
         const { to, name, id } = object(e.input);
         const blocked = blockedCallOf(e.toolName, e.input);
-        this.calls.set(e.toolUseId, { place: p, tool: e.toolName, subject: blocked ? blockedKey(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
+        this.calls.set(e.toolUseId, { place: p, tool: e.toolName, subject: blocked ? subjectOf(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
         this.set(p, 'work', 'c:' + e.toolUseId);
         if (e.toolName === 'Agent' || e.toolName === 'Task') {
           if (typeof name === 'string') this.names.set(name, p);
@@ -428,7 +433,7 @@ export class LaunchThings {
     this.prompts.set(id, p);
     ++this.promptCount;
     this.change(p, 'last', 'prompt');
-    const grants = carriedOf(e.arrival).flatMap((v) => v.class === 'consent' ? [blockedKey(v)] : []);
+    const grants = carriedOf(e.arrival).flatMap((v) => v.class === 'consent' ? [subjectOf(v)] : []);
     if (grants.length) this.grants.set(id, grants);
   }
 

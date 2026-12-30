@@ -566,3 +566,25 @@ it.runIf(process.env.G13_STRESS)('touches the same events in a 3 and a 300 MB tu
   expect(large).toBeLessThanOrEqual(small + 2);
   expect(large).toBeGreaterThan(small * 0.9);
 }, 60_000);
+
+it('uses the smallest form only under pressure: a normal task snapshot that fits is not a list of zero agents', () => {
+  const tasks = Array.from({ length: 70 }, (_, i) => ({ taskId: 'agent-' + i, description: 'Review the change', taskType: 'local_agent', ambient: false }));
+  const snapshot = SessionEventSchema.parse({ ...everyKind().find((e) => e.kind === 'tasks.snapshot'), seq: ev('session.state').seq, tasks });
+  const launch = new LightLaunch();
+  launch.push([snapshot]);
+  expect(launch.first().events[0]).toEqual(snapshot);
+  const tail = Array.from({ length: 2000 }, () => ev('notice.posted'));
+  launch.push(tail);
+  expect(launch.first().events[0]).toEqual(snapshot);
+  const tiny = launch.earlier({ seq: tail[0]!.seq!, idx: 0 }, 4096)!;
+  expect(tiny.beginning).toBe(true);
+  expect(isLight(tiny.events[0]!)).toBe(true);
+});
+
+it('a smallest carrier keeps its arrival and its identities, with a cut on just the nested words', () => {
+  const arrival = { class: 'task', taskId: 'agent', toolUseId: 'child', runId: null, outcome: 'completed', summary: 'Done', durationMs: 12, outputFile: null, detail: 'long report '.repeat(400) };
+  const carrier = ev('user.message', { isSynthetic: true, content: 'notice', arrival: [arrival] });
+  const event = smallestOf(carrier)!;
+  expect(event).toMatchObject({ arrival: [{ taskId: 'agent', toolUseId: 'child', summary: 'Done', outcome: 'completed' }], light: [['arrival.0.detail', arrival.detail.length]] });
+  expect(SessionEventSchema.safeParse(isLight(event) ? unmarked(event) : event).success).toBe(true);
+});

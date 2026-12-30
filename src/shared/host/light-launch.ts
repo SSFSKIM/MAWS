@@ -310,7 +310,7 @@ export class LightLaunch {
     const { part, complete, omitted } = this.range(this.held.length, FIRST_ANSWER_BYTES - WITNESS_BYTES, newest);
     const whole = complete && !this.from;
     const first = part[0];
-    const carry = whole || !first ? { events: [], short: {} } : this.things.witnesses(part, true, WITNESS_BYTES, cost);
+    const carry = whole || !first ? { events: [], short: {} } : this.things.witnesses(part, true, WITNESS_BYTES - 32, cost);
     const short = { ...carry.short, ...this.base?.short, ...(omitted && { omitted }) };
     const olderMessage = this.base?.olderMessage || (first && this.things.messageBefore(first));
     return {
@@ -328,9 +328,10 @@ export class LightLaunch {
     if (before.seq !== 0 && (!this.held[low] || compare(placeOf(this.held[low]!), before) !== 0)) return null;
     const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES);
     const witnesses = Math.min(WITNESS_BYTES, Math.floor(budget / 3));
-    const { part, complete, omitted } = this.range(low, budget - witnesses, new Map());
-    const carry = complete ? { events: [], short: {} } : this.things.witnesses(part, false, witnesses, cost);
-    const { events, lightThrough } = this.tell(part, new Map(), carry.events);
+    const limit = Math.max(SMALLEST_EVENT_BYTES, witnesses);
+    const { part, complete, omitted } = this.range(low, budget - witnesses, new Map(), undefined, limit);
+    const carry = complete ? { events: [], short: {} } : this.things.witnesses(part, false, witnesses - 32, (p) => cost(p, limit));
+    const { events, lightThrough } = this.tell(part, new Map(), carry.events, limit);
     const first = part[0];
     return {
       events, lightThrough, from: first ? placeOf(first) : { seq: 0, idx: -1 }, beginning: complete,
@@ -369,7 +370,7 @@ export class LightLaunch {
     return ids.size ? { after, through: before.seq, ids } : null;
   }
 
-  private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace): { part: Held[]; complete: boolean; omitted: number } {
+  private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace, limit = WITNESS_BYTES): { part: Held[]; complete: boolean; omitted: number } {
     const part: Held[] = [];
     let room = budget - 32; // the two arrays, keys and brackets
     let start = 0;
@@ -380,12 +381,12 @@ export class LightLaunch {
       if (!p.json) continue;
       if ((after && compare(placeOf(p), after) <= 0) || (this.from && beforePlace(p, this.from))) break;
       const json = newest.get(p.id);
-      const bytes = json ? Buffer.byteLength(json) + 32 : cost(p);
+      const bytes = json ? Buffer.byteLength(json) + 32 : cost(p, limit);
       if (bytes > room) {
         if (!after && start > 0) part.length = start;
-        return { part: part.reverse(), complete: false, omitted: part.filter((p) => !small(p)).length };
+        return { part: part.reverse(), complete: false, omitted: part.filter((p) => !small(p, limit)).length };
       }
-      if (!json && !small(p)) ++omitted;
+      if (!json && !small(p, limit)) ++omitted;
       part.push(p);
       room -= bytes;
       if (p.start) start = part.length;
@@ -393,11 +394,11 @@ export class LightLaunch {
     return { part: part.reverse(), complete: true, omitted };
   }
 
-  private tell(part: Held[], newest: Map<EventId, string>, witnesses: Held[] = []): Omit<Opening, 'lastSeq' | 'lastIdx'> {
+  private tell(part: Held[], newest: Map<EventId, string>, witnesses: Held[] = [], limit = WITNESS_BYTES): Omit<Opening, 'lastSeq' | 'lastIdx'> {
     const events: OpeningEvent[] = [];
     let lightThrough: number | null = null;
-    for (const p of [...witnesses, ...part]) {
-      const json = (events.length >= witnesses.length ? newest.get(p.id) : undefined) ?? small(p);
+    for (const [i, p] of [...witnesses, ...part].entries()) {
+      const json = (i >= witnesses.length ? newest.get(p.id) : undefined) ?? small(p, limit);
       if (!json) continue;
       const event = JSON.parse(json) as OpeningEvent;
       if (isLight(event) && !isUndrawn(event)) lightThrough = event.seq;
@@ -445,10 +446,15 @@ function newestOf(event: OpeningEvent): Newest {
 
 const compare = (a: LaunchPlace, b: LaunchPlace) => a.seq - b.seq || a.idx - b.idx;
 const placeOf = (p: Held): LaunchPlace => ({ seq: p.seq ?? 0, idx: indexOf(p.id) });
-const small = (p: Held) => p.small === undefined ? p.json : p.small;
+// Keep RW5's normal light form when it fits. In particular, the smallest
+// form of a snapshot can leave out its whole list of tasks.
+function small(p: Held, limit: number): string | null {
+  if (p.small === undefined) return p.json;
+  return p.json && p.json.length <= limit && Buffer.byteLength(p.json) <= limit ? p.json : p.small;
+}
 // One comma and, on a cut event, the extra bytes of a mark carried apart (at most
 // four decimal places for the event's index within this budget).
-const cost = (p: Held): number => {
-  const json = small(p);
+const cost = (p: Held, limit = WITNESS_BYTES): number => {
+  const json = small(p, limit);
   return json ? Buffer.byteLength(json) + (p.cut || p.small || json.includes('"light":') ? 24 : 1) : 1;
 };
