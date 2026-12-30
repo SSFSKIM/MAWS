@@ -218,7 +218,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const ignoredDelegationId = delegationId !== undefined && ref !== null && !ref.startsWith(`${delegationId}_`) ? delegationId : null;
   // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run it (below)
   const kept = decision === 'same' && installed?.state === 'identified' ? installed.release : null;
-  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home, look === null ? {} : { flipping: () => flipping(deps, profileDir, look) });
+  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home, look === null ? {} : { flipping: () => flipping(deps, profileDir, look), uncopied: (error) => uncopied(deps, profileDir, error) });
 
   const wrapper = wrapperPath(profileDir);
   const mawsWrapper = wrapperPath(profileDir, 'maws');
@@ -268,11 +268,21 @@ function established(deps: InstallDeps, profileDir: string): void {
   if (refused !== null) throw new InstallRefusal('other-profile', `--if-newer: ${refused.why}, not ${profileDir}; nothing was changed`);
 }
 
+const roomFor = (deps: InstallDeps, profileDir: string): number => {
+  const free = deps.free ?? ((dir: string) => { const { bavail, bsize } = statfsSync(dir); return bavail * bsize; });
+  return Math.min(free(releasesRoot(deps.home)), free(profileDir));
+};
+
+// A copy that filled the disk: Node's cpSync says EIO of it, or another code, so the room that is left tells it.
+function uncopied(deps: InstallDeps, profileDir: string, error: unknown): void {
+  const room = roomFor(deps, profileDir);
+  if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: the copy failed (${(error as Error).message}) with ${room} bytes left; the installed release runs on`);
+}
+
 // RW11 H5: the release lies there whole, and the next thing is the flip.
 function flipping(deps: InstallDeps, profileDir: string, look: NonNullable<ReturnType<typeof lastLook>>): void {
   established(deps, profileDir);
-  const free = deps.free ?? ((dir: string) => { const { bavail, bsize } = statfsSync(dir); return bavail * bsize; });
-  const room = Math.min(free(releasesRoot(deps.home)), free(profileDir));
+  const room = roomFor(deps, profileDir);
   look();
   if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: ${room} bytes are left beside the release, and ${UPDATE_ROOM_BYTES} are needed; nothing was changed`);
 }

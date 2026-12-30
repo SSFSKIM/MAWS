@@ -216,6 +216,16 @@ describe('a full disk', () => {
     untouched();
     expect(readdirSync(join(root(), 'releases'))).toEqual([name(OLD)]);
   });
+  it.skipIf(process.getuid?.() === 0).each([['no room is left', () => UPDATE_ROOM_BYTES - 1, refused('no-room')], ['there is room', () => UPDATE_ROOM_BYTES, expect.objectContaining({ message: expect.stringMatching(/EACCES|EPERM|permission/i) })]])('a copy that failed, and %s: told by the room, for Node says EIO of a full disk', async (_, left, error) => {
+    const program = pack(NEW);
+    writeFileSync(join(home, 'packs', NEW, name(NEW), 'zz-unreadable'), '', { mode: 0 }); // what a copy fails on
+    let staged = false;
+    const free = () => ((staged ||= readdirSync(join(root(), 'releases')).some((each) => each.startsWith('.'))), left());
+    await expect(installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program, ifNewer: true, unprivileged: true, confirmed: confirmed() }, deps({ free }))).rejects.toEqual(error);
+    expect(staged).toBe(true); // asked before what was copied goes, and gives its room back
+    untouched();
+    expect(readdirSync(join(root(), 'releases'))).toEqual([name(OLD)]);
+  });
 });
 
 describe('the command', () => {
