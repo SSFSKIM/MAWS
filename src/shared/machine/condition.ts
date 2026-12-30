@@ -98,6 +98,8 @@ export { silentWords };
 export const readOnlyWords = (machine: string): string => `${machine} is set read-only`;
 export const orgOldWords = (machine: string): string => `${machine} hasn’t had the org’s state for a month`;
 
+export const silentMachinesWords = (names: readonly string[]): string => names.length === 1 ? silentWords(names[0]!) : `${list(names)} don’t answer`;
+
 /** What is in the way of the link; null while there is none, or while it is on its way. */
 export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): Fault | null {
   if (phase === 'up') return null;

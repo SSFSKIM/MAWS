@@ -1,0 +1,64 @@
+// X10: at most one part on its way. A prefix can expire; a possible commit must be asked about.
+import { createHash, randomUUID } from 'node:crypto';
+import { GRACE_MS } from '@shared/intent/words';
+import { MoreSchema, REMOTE_UPLOAD_PART_BYTES, type SavePart } from '@shared/ipc/schema/files';
+import type { ActHandle, ActOutcome, RemoteLink } from './link';
+
+export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle): Promise<ActOutcome & { interrupted?: true }> {
+  const bytes = body.length;
+  const id = randomUUID();
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  const interrupted = { state: 'refused', reason: 'interrupted' } as const;
+  let end!: (result: null) => void;
+  const cut = new Promise<null>((resolve) => { end = resolve; });
+  let lost: number | null = null;
+  let resume: (() => void) | undefined;
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => {
+    expired = true;
+    end(null);
+    resume?.();
+  };
+  const off = link.onChannel((event) => {
+    if (event === 'lost' && lost === null) {
+      lost = now();
+      timer = setTimeout(expire, GRACE_MS + 1);
+    } else if (event === 'current' && lost !== null) {
+      if (now() - lost > GRACE_MS) expire();
+      clearTimeout(timer);
+      lost = null;
+      resume?.();
+    }
+  });
+  try {
+    for (let offset = 0; offset < bytes; ) {
+      // The channel can close after settling the prefix but before this continuation runs.
+      while (lost !== null && !expired) await new Promise<void>(resolve => { resume = resolve; });
+      if (expired) return interrupted;
+      const peers = link.peerCapabilities();
+      if (!peers?.includes(capability) || !peers.includes('rl2.paced')) return { state: 'refused', reason: 'not-offered' };
+      const next = Math.min(bytes, offset + REMOTE_UPLOAD_PART_BYTES);
+      const part = { id, sha256, bytes, offset, data: body.toString('base64', offset, next) };
+      const handle = make(part, next === bytes);
+      if (next === bytes) {
+        // The commit still needs an answer, but a long interruption cancels any following act (a caption).
+        const answer = await handle.outcome;
+        return expired || (lost !== null && now() - lost > GRACE_MS) ? { ...answer, interrupted: true } : answer;
+      }
+      const answer = await Promise.race([handle.outcome, cut]);
+      if (answer === null || expired || answer.state === 'unknown') return interrupted;
+      if (answer.state !== 'done') return answer;
+      const more = MoreSchema.safeParse(answer.result);
+      if (!more.success || more.data.offset !== next) {
+        if ((answer.result as { status?: unknown } | null)?.status === 'refused') return answer;
+        return interrupted;
+      }
+      offset = next;
+    }
+    return interrupted;
+  } finally {
+    off();
+    clearTimeout(timer);
+  }
+}

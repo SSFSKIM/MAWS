@@ -43,6 +43,7 @@ describe('the head of a machine’s page', () => {
       more: ['Last heard from at 9:41 AM, 1 hour ago.', 'This Mac is online and keeps trying, and the hub answers.', 'Nobody can tell from here whether studio is off, asleep or off its network.'],
     });
     expect(page(silent(), null, null).head.more.slice(0, 2)).toEqual(['When it was last heard from isn’t known here.', 'This Mac is online and keeps trying.']);
+    expect(page(silent(), null, NOW - 20_000).head.more[0], 'its time alone, not “now”').toMatch(/^Last heard from at 10:4\d AM\.$/);
     expect(page(silent(), null, NOW - 50 * HOUR).head.more[0]).toBe('Last heard from at Dec 28, 8:41 AM, 2 days ago.');
   });
 

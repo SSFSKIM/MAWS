@@ -1,13 +1,18 @@
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import type { Place } from '@shared/graph/history-place';
+import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
 import { SESSION_SEARCH_LIMIT } from '@shared/ipc/schema/session';
+import { SearchTextReader } from '../../engine-host/fs/search-text';
 import type { Db } from './db';
 
 /**
  * RW10 X8: `sessionId`, the engine session whose conversation (its text, or the title it gave) matched, read with the
  * match; null for a title of a session that has had several, where the one it describes now didn't give it.
  */
-export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null; sessionId: SessionId | null }
+export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null; sessionId: SessionId | null; place?: Place; locate?: string }
+type Within = readonly { app: string; session: string | null }[];
 interface TextStamp { appId: AppSessionId; sessionId: SessionId; size: number; mtimeMs: number }
 const TITLE = "coalesce(json_extract(s.title_override, '$.text'), s.custom_title, s.ai_title, s.first_prompt, '')";
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a row's text is its described
@@ -25,6 +30,40 @@ const BOUND = `SELECT 1 FROM sessions s WHERE s.app_id = ? AND ${DESCRIBED} = ?`
 // session.search accepts at most 1000 UTF-16 code units. Retaining that much of
 // the preceding text makes every accepted literal searchable across page edges.
 const OVERLAP = 1000;
+
+// The overlap is part of the searchable text, so its message starts have to travel with it too.
+interface Starts { length: number; spans: SearchSpan[] }
+function joined(previous: Starts | null, overlap: number, spans: SearchSpan[]): SearchSpan[] {
+  if (!overlap) return spans;
+  const kept: SearchSpan[] = [];
+  if (previous) {
+    const drop = previous.length - overlap;
+    for (const [start, message, block] of previous.spans) {
+      if (start <= drop) kept.length = 0;
+      const at = Math.max(0, start - drop);
+      kept.push(block === undefined ? [at, message] : [at, message!, block]);
+    }
+  }
+  for (const [start, message, block] of spans) kept.push(block === undefined ? [start + overlap, message] : [start + overlap, message!, block]);
+  return kept;
+}
+
+function matchIn(text: string, query: string, conversation: SessionId, spans: SearchSpan[]) {
+  const found = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text);
+  if (!found) return null;
+  const at = found.index;
+  const [, message, block] = spans.findLast(([start]) => start <= at) ?? [];
+  const place: Place | undefined = message ? { conversation, message: message as MessageUuid, words: found[0], ...(block !== undefined && { block }) } : undefined;
+  const start = Math.max(0, at - 40);
+  const end = at + found[0].length + 65;
+  return { snippet: (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''), ...(place && { place }) };
+}
+
+const permitted = (session: string) => `AND (s.app_id || char(10) || coalesce(${session}, '')) IN (SELECT value FROM json_each(?))`;
+const cutFor = (within?: Within, sessions?: readonly string[]) => (session: string) =>
+  within ? permitted(session) : sessions ? 'AND s.app_id IN (SELECT value FROM json_each(?))' : '';
+const names = (within?: Within, sessions?: readonly string[]) =>
+  within ? [JSON.stringify(within.map(({ app, session }) => pair(app, session)))] : sessions ? [JSON.stringify(sessions)] : [];
 
 export class SessionSearchStore {
   // Even a disk-full/read-only failure must stop polling. Only stamps that could
@@ -49,34 +88,36 @@ export class SessionSearchStore {
     const row = this.db.get<{ resume: string | null }>(`SELECT st.resume FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'ready'`, appId, sessionId);
     return row?.resume ? JSON.parse(row.resume) as SearchCheckpoint : null;
   }
-  replace(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number, body: string, complete = true, checkpoint: SearchCheckpoint | null = null): void {
+  replace(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number, body: string, complete = true, checkpoint: SearchCheckpoint | null = null, spans?: SearchSpan[]): void {
     this.db.transaction(() => {
       // A deleted/rebound session must never get an old in-flight read attached to it.
       if (!this.db.get(BOUND, appId, sessionId)) return;
       this.db.run("INSERT INTO session_text_state(app_id, session_id, size, mtime_ms, status) VALUES (?, ?, ?, ?, 'indexing') ON CONFLICT(app_id) DO UPDATE SET session_id=excluded.session_id, size=excluded.size, mtime_ms=excluded.mtime_ms, status='indexing', tail='', resume=NULL", appId, sessionId, size, mtimeMs);
       this.db.run('DELETE FROM session_text_chunks WHERE app_id = ?', appId);
-      this.append(appId, sessionId, body, complete, checkpoint);
+      this.append(appId, sessionId, body, complete, checkpoint, spans);
     });
   }
   // The first page of a pass that carries on from `from` (a stored checkpoint's offset): the text after it joins what is
   // stored, whose tail keeps the overlap. Until the pass completes the checkpoint is gone, so a pass cut short (the
   // text is then only part-appended) is never resumed, and the next one reads the whole file. False when the stored
   // text is no longer ready at `from`.
-  extend(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number, from: number, body: string, complete = true, checkpoint: SearchCheckpoint | null = null): boolean {
+  extend(appId: AppSessionId, sessionId: SessionId, size: number, mtimeMs: number, from: number, body: string, complete = true, checkpoint: SearchCheckpoint | null = null, spans?: SearchSpan[]): boolean {
     return this.db.transaction(() => {
       if (this.resume(appId, sessionId)?.offset !== from) return false;
       this.db.run("UPDATE session_text_state SET size = ?, mtime_ms = ?, status = 'indexing', resume = NULL WHERE app_id = ?", size, mtimeMs, appId);
-      this.append(appId, sessionId, body, complete, checkpoint);
+      this.append(appId, sessionId, body, complete, checkpoint, spans);
       return true;
     });
   }
-  append(appId: AppSessionId, sessionId: SessionId, body: string, complete: boolean, checkpoint: SearchCheckpoint | null = null): void {
+  append(appId: AppSessionId, sessionId: SessionId, body: string, complete: boolean, checkpoint: SearchCheckpoint | null = null, spans?: SearchSpan[]): void {
     this.db.transaction(() => {
       const state = this.db.get<{ tail: string }>(`SELECT st.tail FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id WHERE st.app_id = ? AND st.session_id = ? AND st.status = 'indexing'`, appId, sessionId);
       if (!state) return;
       const text = state.tail + body;
       if (body) {
-        const chunk = this.db.prepare('INSERT INTO session_text_chunks(app_id) VALUES (?)').run(appId).lastInsertRowid;
+        const prior = state.tail && spans ? this.db.get<{ spans: string | null }>('SELECT spans FROM session_text_chunks WHERE app_id = ? ORDER BY id DESC LIMIT 1', appId)?.spans : null;
+        const starts = spans ? JSON.stringify({ length: text.length, spans: joined(prior ? JSON.parse(prior) as Starts : null, state.tail.length, spans) }) : null;
+        const chunk = this.db.prepare('INSERT INTO session_text_chunks(app_id, spans) VALUES (?, ?)').run(appId, starts).lastInsertRowid;
         this.db.run('INSERT INTO session_text(rowid, body) VALUES (?, ?)', chunk, text);
       }
       this.db.run('UPDATE session_text_state SET tail = ?, status = ?, resume = ? WHERE app_id = ?', text.slice(-OVERLAP), complete ? 'ready' : 'indexing', complete && checkpoint ? JSON.stringify(checkpoint) : null, appId);
@@ -97,17 +138,17 @@ export class SessionSearchStore {
     this.db.run("UPDATE session_text_state SET status = 'indexing' WHERE status = 'error'");
     this.unpersisted.clear();
   }
-  indexing(): boolean {
+  indexing(within?: Within, sessions?: readonly string[]): boolean {
     const pending = `FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id
-      WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND (st.app_id IS NULL OR NOT (${SAME_STAMP}) OR st.status = 'indexing')`;
-    if (this.unpersisted.size === 0) return this.db.get(`SELECT 1 ${pending} LIMIT 1`) !== null;
-    return this.db.all<TextStamp>(`SELECT s.app_id AS appId, ${DESCRIBED} AS sessionId, s.transcript_size AS size, s.transcript_mtime_ms AS mtimeMs ${pending}`)
+      WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND (st.app_id IS NULL OR NOT (${SAME_STAMP}) OR st.status = 'indexing') ${cutFor(within, sessions)(DESCRIBED)}`;
+    if (this.unpersisted.size === 0) return this.db.get(`SELECT 1 ${pending} LIMIT 1`, ...names(within, sessions)) !== null;
+    return this.db.all<TextStamp>(`SELECT s.app_id AS appId, ${DESCRIBED} AS sessionId, s.transcript_size AS size, s.transcript_mtime_ms AS mtimeMs ${pending}`, ...names(within, sessions))
       .some((stamp) => !this.failedWrite(stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs));
   }
-  incomplete(): boolean {
+  incomplete(within?: Within, sessions?: readonly string[]): boolean {
     if (this.db.get(`SELECT 1 FROM sessions s JOIN session_text_state st ON st.app_id = s.app_id
-      WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND ${SAME_STAMP} AND st.status = 'error' LIMIT 1`) !== null) return true;
-    for (const stamp of this.unpersisted.values()) if (this.db.get(`SELECT 1 FROM sessions s WHERE s.app_id = ? AND ${DESCRIBED} = ? AND s.transcript_size = ? AND s.transcript_mtime_ms = ? AND s.archived = 0 AND s.transcript_path IS NOT NULL`, stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs)) return true;
+      WHERE s.archived = 0 AND s.transcript_path IS NOT NULL AND ${SAME_STAMP} AND st.status = 'error' ${cutFor(within, sessions)(DESCRIBED)} LIMIT 1`, ...names(within, sessions)) !== null) return true;
+    for (const stamp of this.unpersisted.values()) if ((within ? within.some((p) => p.app === stamp.appId && p.session === stamp.sessionId) : !sessions || sessions.includes(stamp.appId)) && this.db.get(`SELECT 1 FROM sessions s WHERE s.app_id = ? AND ${DESCRIBED} = ? AND s.transcript_size = ? AND s.transcript_mtime_ms = ? AND s.archived = 0 AND s.transcript_path IS NOT NULL`, stamp.appId, stamp.sessionId, stamp.size, stamp.mtimeMs)) return true;
     return false;
   }
   // `sessions` (P5 O7 M6): only these sessions are searched, applied before the limit in both queries, so the limit is
@@ -115,15 +156,43 @@ export class SessionSearchStore {
   // `within` (RW10 X8) instead: the sessions by whose words of each may be searched, so what else matches takes no place in
   // the limit and is told by nothing. A text whose read isn't done is left out where the row has had several: a build before
   // X8 could stamp one conversation's text with the next one.
-  search(raw: string, limit = SESSION_SEARCH_LIMIT, sessions?: readonly AppSessionId[], within?: readonly { app: string; session: string | null }[]): SessionSearchHit[] {
+  search(raw: string, limit = SESSION_SEARCH_LIMIT, sessions?: readonly AppSessionId[], within?: Within, places = false): SessionSearchHit[] {
     const query = raw.trim();
-    const cut = (session: string) => (within !== undefined ? `AND (s.app_id || char(10) || coalesce(${session}, '')) IN (SELECT value FROM json_each(?))` : sessions === undefined ? '' : 'AND s.app_id IN (SELECT value FROM json_each(?))');
+    const cut = cutFor(within, sessions);
     const only = cut('st.session_id') + (within === undefined ? '' : ` AND (st.status = 'ready' OR ${ALONE})`);
-    const named = within !== undefined ? [JSON.stringify(within.map(({ app, session }) => pair(app, session)))] : sessions === undefined ? [] : [JSON.stringify(sessions)];
+    const named = names(within, sessions);
     const titles = this.db.all<SessionSearchHit>(`SELECT s.app_id AS appSessionId, NULL AS snippet, ${TITLED} AS sessionId FROM sessions s WHERE s.archived = 0 AND instr(lower(${TITLE}), lower(?)) > 0 ${cut(TITLED)} ORDER BY s.updated_at DESC, s.app_id LIMIT ?`, query, ...named, limit);
-    if (!query || titles.length === limit) return titles;
+    if (!query || (!places && titles.length === limit)) return titles;
     const long = [...query].length >= 3;
     const where = long ? 'session_text MATCH ?' : 'instr(lower(session_text.body), lower(?)) > 0';
+    if (places) {
+      // Materialize ids only. Fetch at most one page per winner; the snippet and the place come from the same occurrence.
+      const winners = this.db.all<{ appSessionId: AppSessionId; sessionId: SessionId; id: number }>(`
+        SELECT s.app_id AS appSessionId, st.session_id AS sessionId, min(c.id) AS id
+        FROM session_text JOIN session_text_chunks c ON c.id = session_text.rowid
+        JOIN session_text_state st ON st.app_id = c.app_id
+        JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id
+        WHERE s.archived = 0 AND ${where} ${only}
+        GROUP BY s.app_id ORDER BY s.app_id IN (SELECT value FROM json_each(?)) DESC, s.updated_at DESC, s.app_id LIMIT ?`,
+        long ? `"${query.replaceAll('"', '""')}"` : query, ...named, JSON.stringify(titles.map((hit) => hit.appSessionId)), limit);
+      const found = new Map(titles.map((hit) => [hit.appSessionId, hit]));
+      for (const { appSessionId, sessionId, id } of winners) {
+        if (found.size >= limit && !found.has(appSessionId)) break;
+        const chunk = this.db.get<{ body: string; spans: string | null; size: number; mtime: number }>(`
+          SELECT t.body, c.spans, st.size, st.mtime_ms AS mtime FROM session_text t JOIN session_text_chunks c ON c.id = t.rowid
+          JOIN session_text_state st ON st.app_id = c.app_id WHERE t.rowid = ?`, id)!;
+        const match = matchIn(chunk.body, query, sessionId, chunk.spans ? (JSON.parse(chunk.spans) as Starts).spans : []);
+        if (!match) {
+          // The tokenizer can fold text differently. Keep the authorized winner, but don't guess at an occurrence.
+          if (!found.has(appSessionId)) found.set(appSessionId, { appSessionId, sessionId, snippet: null });
+          continue;
+        }
+        // The opaque key grants nothing: locate repeats this same authorized search. No cursor or checkpoint goes out.
+        const locate = match.place ? undefined : createHash('sha256').update(JSON.stringify([appSessionId, sessionId, chunk.size, chunk.mtime, query, match.snippet])).digest('hex');
+        found.set(appSessionId, { appSessionId, sessionId, ...match, ...(locate && { locate }) });
+      }
+      return [...found.values()];
+    }
     const snippet = long ? "snippet(session_text, 0, '', '', '…', 48)" : 'substr(session_text.body, max(1, instr(lower(session_text.body), lower(?)) - 60), 180)';
     // The first matching chunk per session supplies its snippet; dedup before LIMIT.
     const rows = this.db.all<SessionSearchHit>(`WITH matches AS MATERIALIZED (
@@ -136,5 +205,37 @@ export class SessionSearchStore {
       SELECT *, row_number() OVER (PARTITION BY appSessionId ORDER BY id) AS ordinal FROM matches
     ) WHERE ordinal = 1 ORDER BY updated_at DESC, appSessionId LIMIT ?`, ...(long ? [] : [query]), long ? `"${query.replaceAll('"', '""')}"` : query, query, ...named, ...named, limit - titles.length);
     return [...titles, ...rows];
+  }
+  // Only on opening an older match, not per query or on upgrade. Never pick an occurrence in a changed transcript.
+  async locate(hit: SessionSearchHit, query: string): Promise<SessionSearchHit[]> {
+    const { appSessionId, sessionId } = hit;
+    if (!sessionId || !hit.locate) return [];
+    const binding = () => this.db.get<{ path: string; size: number; mtime: number }>(`
+      SELECT s.transcript_path AS path, st.size, st.mtime_ms AS mtime FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id
+      WHERE s.app_id = ? AND st.session_id = ? AND ${SAME_STAMP} AND s.transcript_path IS NOT NULL`, appSessionId, sessionId);
+    const stamp = binding();
+    if (!stamp) return [];
+    const reader = new SearchTextReader('legacy');
+    try {
+      let cursor: string | undefined;
+      let tail = '';
+      let prior: Starts | null = null;
+      do {
+        const page = await reader.read(stamp.path, cursor);
+        if (page.size !== stamp.size || page.mtimeMs !== stamp.mtime) break;
+        const text = tail + page.text;
+        prior = { length: text.length, spans: joined(prior, tail.length, page.spans) };
+        const match = matchIn(text, query.trim(), sessionId, prior.spans);
+        if (match) {
+          const end = await stat(stamp.path).catch(() => null);
+          const current = binding();
+          if (!match.place || end?.size !== stamp.size || end.mtimeMs !== stamp.mtime || current?.path !== stamp.path || current.size !== stamp.size || current.mtime !== stamp.mtime) return [];
+          return [{ appSessionId, sessionId, snippet: hit.snippet, place: match.place }];
+        }
+        tail = text.slice(-OVERLAP);
+        cursor = page.cursor ?? undefined;
+      } while (cursor);
+      return [];
+    } finally { reader.stop(); }
   }
 }
