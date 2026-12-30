@@ -10,7 +10,7 @@ import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
-import { phaseOf, useAwayReason, useLinkPhase, useLinkWords, useMachineMark, usePhaseClock } from './machine-mark';
+import { phaseOf, silentWordsNow, useAwayReason, useLinkPhase, useLinkWords, useMachineMark, usePhaseClock, useSilentWords } from './machine-mark';
 
 const THIRD_MACHINE = 'ThirdMachineRef0000000' as MachineRef;
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
@@ -67,6 +67,18 @@ describe('the words of a link that is not up', () => {
 
 describe('the phase as time passes', () => {
   beforeEach(() => vi.useFakeTimers({ now: NOW }));
+
+  it('what failed for want of an answer gives its machine’s state as the reason, also while its link is only on its way', () => {
+    vi.useFakeTimers({ now: NOW });
+    const going = { act: 'update', at: ago(20_000), to: null, stands: 'going', build: null, quiet: ago(10_000), until: null } as const;
+    const { result, unmount } = renderHook(() => useSilentWords(OTHER_MACHINE, 'Studio'));
+    const said = (entry: Partial<MachineState>) => (roster(studio(entry)), expect(silentWordsNow(OTHER_MACHINE, 'Studio')).toBe(result.current), result.current);
+    expect(said({})).toBe('Studio doesn’t answer');
+    expect(said({ state: 'down', since: ago(5_000) })).toBe('Studio doesn’t answer');
+    expect(said({ state: 'down', since: ago(5_000), upkeep: going })).toBe('Studio is being updated');
+    expect(said({ state: 'down', since: ago(REMOTE_ACT_PENDING_MS), refusal: 'removed' })).toBe('this Mac isn’t allowed on Studio');
+    unmount();
+  });
 
   it('says of the silence an update makes that the machine is being updated, and once that has lasted, that it doesn’t answer', () => {
     roster(studio({ state: 'down', since: ago(REMOTE_ACT_PENDING_MS), upkeep: { act: 'update', at: ago(180_000), to: null, stands: 'in', build: null, quiet: ago(120_000), until: ago(-60_000) } }));

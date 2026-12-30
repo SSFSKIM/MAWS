@@ -15,8 +15,8 @@ export const ACCESS_ORDER: readonly ShareAccess[] = ['private', 'listed', 'org-v
 /** The grades from lowest to highest. */
 export const GRADE_ORDER: readonly ShareGrade[] = ['list', 'view', 'converse', 'approve'];
 
-/** What a refusal says, `machine` the session's machine's name. */
-type Said = (machine: string) => string;
+/** What a refusal says, `machine` the session's machine's name, `silent` what is said of it where it gave no answer. */
+type Said = (machine: string, silent: string) => string;
 
 /** Each refusal a read or a save can meet, by its code. */
 export const REFUSALS: Readonly<Record<string, Said>> = {
@@ -24,7 +24,7 @@ export const REFUSALS: Readonly<Record<string, Said>> = {
   'signed-out': () => 'Sign this Mac in to the org to change who can reach this session',
   malformed: () => "This change couldn't be made as it was asked",
   empty: () => 'Nothing has changed',
-  offline: (machine) => `${silentWords(machine)}: its sessions' reach can change once it's back`,
+  offline: (_machine, silent) => `${silent}: its sessions' reach can change once it's back`,
   'not-supported': (machine) => `${machine}'s sminos can't keep a session's reach yet. Update sminos on ${machine}, then open this again.`, // board 523: the remedy, and no version (the gate is a capability)
   unavailable: () => "Its reach can't be read right now",
   'changed-elsewhere': () => 'Changed elsewhere: reload',
@@ -107,9 +107,9 @@ export const SHARE = {
 export const subtitleTooltip = (title: string, machine: string): string => [title, machine].filter((part) => part !== '').join(' · ');
 
 /** A refusal's words: a known code's own line, or the generic line with its raw word to show beside it. */
-export function refusalWords(reason: string, machine: string): { text: string; raw: string | null } {
+export function refusalWords(reason: string, machine: string, silent = silentWords(machine)): { text: string; raw: string | null } {
   const known = Object.hasOwn(REFUSALS, reason) ? REFUSALS[reason] : undefined;
-  return known === undefined ? { text: SHARE.refused(machine), raw: reason } : { text: known(machine), raw: null };
+  return known === undefined ? { text: SHARE.refused(machine), raw: reason } : { text: known(machine, silent), raw: null };
 }
 
 /** A save's line as the sheet showed it, `nameOf` a member's name. */
@@ -120,12 +120,12 @@ export function lineWords(line: OrgPolicyLine, nameOf: (member: string) => strin
 }
 
 /** What became of a line: its words, the raw word of an unknown reason, and whether it stopped the save unknown. */
-export function outcomeWords(outcome: OrgPolicyOutcome, machine: string): { text: string; raw: string | null } {
+export function outcomeWords(outcome: OrgPolicyOutcome, machine: string, silent?: string): { text: string; raw: string | null } {
   switch (outcome.state) {
     case 'done':
       return { text: outcome.changed ? (outcome.elsewhere ? `${SHARE.saved}, ${SHARE.alsoElsewhere}` : SHARE.saved) : outcome.elsewhere ? `${SHARE.noChange}, ${SHARE.alsoElsewhere}` : SHARE.noChange, raw: null };
     case 'refused':
-      return refusalWords(outcome.reason, machine);
+      return refusalWords(outcome.reason, machine, silent);
     case 'failed':
       return { text: SHARE.failed(machine), raw: outcome.reason };
     case 'unknown':

@@ -151,6 +151,22 @@ export const awayReasonNow = (machine: MachineRef, name: string): string | undef
   return showsOffline(phase) ? awayReason(phase, name, whyOf(useMachines.getState(), machine, useHubAccess.getState().access)) : undefined;
 };
 
+/**
+ * Why something the machine had to answer came to nothing, for that sentence: what is being done to it from here, why it is
+ * away, or that it doesn't answer. Unlike `awayReason` it has an answer whatever the link does by now.
+ */
+export const silentWordsNow = (machine: MachineRef, name: string): string => {
+  const entry = useMachines.getState().machines.get(machine);
+  return (entry === undefined ? null : doingOf(entry, Date.now()))?.words ?? awayReasonNow(machine, name) ?? silentWords(name);
+};
+/** The same, followed in a render. */
+export function useSilentWords(machine: MachineRef, name: string): string {
+  useLinkPhase(machine);
+  useHubAccess((s) => s.access);
+  useSyncExternalStore(online, () => navigator.onLine);
+  return useMachines(() => silentWordsNow(machine, name));
+}
+
 /** When a machine that is away was last heard from, as an ISO time; null where nothing says, or it is up. */
 export function lastHeard(entry: MachineState | undefined, seen: string | undefined): string | null {
   if (entry === undefined || entry.local || entry.state === 'up') return null;

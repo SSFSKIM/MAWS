@@ -3,7 +3,7 @@
 // ../../sessions/place-state.ts), and but for the two that are the terminal's own, its words are the folder's.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Place } from '../../ipc/place';
-import { useLinkPhase } from '../../app/machine-mark';
+import { useLinkPhase, useSilentWords } from '../../app/machine-mark';
 import { awayFrom, SESSION_STANDING } from '../../panel/session-standing';
 import { openChosenFolder } from '../../sessions/chosen-folder';
 import { BEFORE_CHAT, folderNotice } from '../../sessions/folder-words';
@@ -19,6 +19,7 @@ export function useNoTerminal(chat: AppSessionId | null, place: Place): Standing
   const state = usePlaceState(chat ?? ('' as AppSessionId));
   const starts = useMachines(() => startsTerminals(place.machine));
   const phase = useLinkPhase(place.machine);
+  const silent = useSilentWords(place.machine, state?.name ?? '');
   const up = phase === 'up';
   if (chat === null || state === null || place.at === 'session') return null;
   const { name } = state;
@@ -32,7 +33,7 @@ export function useNoTerminal(chat: AppSessionId | null, place: Place): Standing
   if (state.is === 'waiting') return { kind: 'reading', what: up ? folderNotice('opening', name).title : BEFORE_CHAT.connecting(name, phase), retry: up ? again : null };
   if (state.what === 'home' || state.what === 'out-of-reach') return null; // a shell may start in a home
   if (state.what === 'choose') return { kind: 'nothing', title: folderNotice('choose', name).title, detail: BEFORE_TERMINAL.choose(name) };
-  const { title, detail, again: open, choose } = folderNotice(state.what, name);
+  const { title, detail, again: open, choose } = folderNotice(state.what, name, silent);
   const act = open !== undefined ? { label: open.label, run: () => again(open.open === true ? { open: true } : {}) } : choose !== undefined ? { label: choose.label, run: () => void chooseAnother(chat) } : null;
   return { kind: 'nothing', title, ...(detail !== undefined && { detail }), ...(act !== null && { act }) };
 }

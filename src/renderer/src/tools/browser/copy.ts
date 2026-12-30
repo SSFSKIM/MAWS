@@ -1,7 +1,6 @@
 // Every sentence the Browser tool, its main tab and its pane show (E4a execution document, Design §4, §5, §13 and §16).
 // Codex's words where the document quotes them (`browserSidebar.*` and `thread.browser.*` in its readable source), MAWS's
 // own elsewhere. The Settings section keeps its own (`settings-tab/copy.ts`).
-import { silentWords } from '@shared/machine/condition';
 import type { LoadErrorKind } from '@shared/browser/errors';
 
 const UNREADABLE = 'Couldn’t read Chrome’s bookmarks file'; // cua #90: the profile popover's line for a failed bookmarks read
@@ -235,7 +234,7 @@ export const BROWSER_COPY = {
       cancelled: 'Couldn’t take control: the confirmation was cancelled',
       expired: 'Couldn’t take control: the request expired',
       notOffered: (machine: string) => `Couldn’t take control: ${machine} doesn’t offer it`,
-      unreachable: (machine: string) => `Couldn’t take control: ${silentWords(machine)}`,
+      unreachable: (why: string) => `Couldn’t take control: ${why}`,
       unavailable: (machine: string) => `Couldn’t take control: the agent’s browser on ${machine} is unavailable`,
     },
     controlRevoked: 'Control was taken back',
