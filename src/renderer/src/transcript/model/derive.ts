@@ -38,7 +38,7 @@ import { TOOL_CATEGORIES, type Cell, type ChangedFile, type MessageParty, type R
 import { firstLineOf, previewHidesBody, previewOf, spillKey } from './rows'; // E7; UX wave U3
 import { needsSeparator, separatorLabel } from './time';
 import { commandLineOf, confirmsSettingChange, isInterruptionMarker, isLocalCommand, localCommandOutput, slashCommandLine, userTextOf, type UserText } from './user-text';
-import { handbackReport, messageText, parsePeerMessage, peerLabel, sendMessageOutcome, sminosFrameOwners } from '@shared/engine/peer-envelope'; // E7; P5 O15 M2b: sminosFrameOwners
+import { handbackReport, messageText, parsePeerMessage, peerLabel, sendMessageOutcome, sminosFrameOwners, sminosParts } from '@shared/engine/peer-envelope'; // E7; P5 O15 M2b: sminosFrameOwners
 import { carriedOf, commandOf, type Arrival, type CarriedArrival } from '@shared/engine/arrival-schema'; // UX wave U3
 import { consentMessage, ownWordsOf, personsLines } from '@shared/engine/arrival'; // UX wave U1c, rule R; U3b, ownWordsOf
 import { localCommandParts } from '@shared/engine/engine-markers'; // UX wave U3b
@@ -58,7 +58,7 @@ import { namedBy, nameOf, partiesOf, sameRecipient, reachOf, unwrapped, whoOf, w
 import { fateWords, handedOver } from '@shared/sessions/fate'; // RW10 G7
 import { fatesFor, refKey, type KnownFate } from './fates'; // RW10 G7
 import { sameValue } from '../../stores/same';
-import { parseMessageAgent, parseSpawn, type Address, type RecordedRef } from './sminos';
+import { laterSpawn, parseMessageAgent, parseSpawn, type Address, type RecordedRef } from './sminos';
 import type { ToolText } from './sminos/text';
 import { textOf } from './told';
 // E4c start
@@ -563,7 +563,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   const sideThreads = new Map<AppSessionId, RowOf<'side_thread'>>(); // E3
   const results = new Map<ToolUseId, Event<'tool.result'>>(); // E7: a SendMessage's or ListAgents' result, for its row
   const sentCalls = new Map<RowId, Event<'tool.use'>>(); // UX wave U2: a SendMessage's call, by the row it draws
-  const peerOwners = new Map<MessageUuid, string[]>(); // P5 O15 M2b: the owners a peer envelope's sminos frame named, for its peer.message's row
+  const peerFrames = new Map<MessageUuid, PeerFrame>(); // owners and spawn answers from the envelope, for its peer.message's row
   const artifacts = new Map<ToolUseId, ArtifactRecord>(); // E2
   const browserActions = new Map<ToolUseId, BrowserActionRecord>(); // E4c
   // P4-R7: a message tool's calls, apart from the turn's tool records: an accepted one is a message, not work the turn
@@ -763,7 +763,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         } else if (originOf(event.origin) === 'engine') {
           // The engine's own trigger (C4's disk `<task-notification>` record, origin 'task-notification'): an engine turn
           // has no user row; its divider reads Continued and the subagent row says what finished.
-        } else if (originOf(event.origin) === 'peer' && hasCompanion(event, companions, peerOwners)) {
+        } else if (originOf(event.origin) === 'peer' && hasCompanion(event, companions, peerFrames)) {
           // E7: a message from another session or an in-process agent: its companion event (peer.message,
           // subagent.message) draws it; a peer text no reader claims keeps its bubble below, so nothing is lost
         } else if (answersHeldAsk(event)) {
@@ -1081,7 +1081,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       // E3 end
       // E7 start: a message from another session, at its arrival position (its user.message draws no bubble)
       case 'peer.message':
-        arrive({ kind: 'row', row: inboundRow(event, turn.id, event.messageUuid === null ? null : (peerOwners.get(event.messageUuid) ?? null)) }, 'peer');
+        arrive({ kind: 'row', row: inboundRow(event, turn.id, event.messageUuid === null ? undefined : peerFrames.get(event.messageUuid)) }, 'peer');
         break;
       // E7 end
       // E2 start: the host's account of an artifact call, routed here by its tool use (reduce.ts)
@@ -1859,22 +1859,27 @@ function isPersistentNotice(row: Row): boolean {
 // prompt: their text is the carrier's, with no envelope). P5 O15 M2b: the owners sminos's frame line names for the
 // sender, wherever it stands (the envelope's body, or the text's own first line), are kept by its messageUuid for the
 // companion's row (§J).
-function hasCompanion(event: Event<'user.message'>, companions: ReadonlySet<MessageUuid>, peerOwners: Map<MessageUuid, string[]>): boolean {
+type PeerFrame = { owners: string[] | null; words: string };
+function hasCompanion(event: Event<'user.message'>, companions: ReadonlySet<MessageUuid>, frames: Map<MessageUuid, PeerFrame>): boolean {
   const text = messageText(event.content);
   const envelope = parsePeerMessage(text);
   if (envelope === null && (event.messageUuid === null || !companions.has(event.messageUuid))) return false;
-  const frame = envelope === null ? text.trimStart().split('\n', 1)[0]! : envelope.kind !== 'agent' ? envelope.frame : null;
-  const owners = frame !== null ? sminosFrameOwners(frame)?.owners : undefined;
-  if (owners !== undefined && event.messageUuid !== null) peerOwners.set(event.messageUuid, owners);
+  const parts = envelope === null ? sminosParts(text.trimStart()) : envelope.kind === 'cross-session' ? envelope : null;
+  if (parts?.frame != null && event.messageUuid !== null) {
+    frames.set(event.messageUuid, { owners: sminosFrameOwners(parts.frame)?.owners ?? null, words: parts.body });
+  }
   return true;
 }
 
-function inboundRow(event: Event<'peer.message'>, turnId: TurnId, owners: string[] | null): RowOf<'agent_message'> {
-  const body = unwrapped(event.text);
+function inboundRow(event: Event<'peer.message'>, turnId: TurnId, frame: PeerFrame | undefined): RowOf<'agent_message'> {
+  const owners = frame?.owners ?? null;
+  const spawn = frame?.words === event.text && !event.from && !event.fromSession ? laterSpawn(frame.words) : null;
+  const body = unwrapped(spawn?.body ?? event.text);
   const preview = previewOf(body);
   return {
     id: rowId.agentMessage(event.id), turnId, at: event.at, kind: 'agent_message', direction: 'between', flow: 'in', from: null, to: null, text: peerMessageCopy.inbound(peerLabel(event.from, event.fromName), preview),
     peer: {
+      ...(spawn && { spawnHint: { ...spawn.hint, at: event.at } }),
       sender: { name: event.fromName, address: event.from, session: event.fromSession, owners }, recipient: null, body, preview, replyTo: event.replyable ? event.from : null,
       toolUseId: null, messageUuid: event.messageUuid, result: null, resultText: null, summary: null,
     },
@@ -1922,6 +1927,7 @@ function sentRow(rec: ToolRecord, turnId: TurnId, agentOf: (key: string) => Suba
   const row: RowOf<'agent_message'> = {
     id: rowId.agentMessage(rec.use.id), turnId, at: rec.use.at, kind: 'agent_message', flow: 'out', direction: 'between', from: null, to: null, text: '',
     peer: {
+      ...('hint' in read && read.hint && rec.result && { spawnHint: { ...read.hint, at: rec.result.at } }),
       sender: null, recipient: { name: parties[0]!.name, address: parties[0]!.address ?? parties[0]!.name }, body, preview, replyTo: null, toolUseId: rec.use.toolUseId, messageUuid: null,
       result: said === null ? (context.closed ? 'unanswered' : 'pending') : failed.length > 0 ? 'failed' : 'sent', resultText: failed[0] === undefined ? null : whyOf(failed[0]), summary: null, parties, ...(started !== undefined && { started }), ...(refs !== undefined && refs.length > 0 && { refs }),
     },
@@ -1991,9 +1997,10 @@ function messagedBy(input: unknown, said: ToolText | null, unsaid: string | null
 function spawnedBy(input: unknown, said: ToolText | null, unsaid: string | null) {
   const spawned = parseSpawn(input, said);
   if (spawned === null) return null;
-  const { outcome, name, id, address, machine, why } = spawned;
-  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why: why ?? (outcome === 'unknown' ? unsaid : null) };
-  return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome }, refs: undefined };
+  const { outcome, name, id, address, machine, why, request, target } = spawned;
+  // A remote start's short id (and certainly its alias) can belong to a session here, too.
+  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: machine !== null ? null : id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why: why ?? (outcome === 'unknown' ? unsaid : null) };
+  return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome, ...(request && { request }) }, hint: target && machine ? { target, machine } : null, refs: undefined };
 }
 
 // A subagent's message to the person, or their reply to it, where it reached the main conversation: headed by the task the
