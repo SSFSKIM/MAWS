@@ -273,7 +273,7 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
         navigationKeys
         history={{ foot }}
       />
-      {!ended && <BackToNow tab={tab} />}
+      <BackToNow tab={tab} />
     </section>
   );
 }

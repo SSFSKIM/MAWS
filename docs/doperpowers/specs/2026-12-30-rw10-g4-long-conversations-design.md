@@ -108,7 +108,7 @@ Rows are named alike in both forms: a prompt, a reply, a thought, a call and a t
 - What reads stays: copying, opening a link, a file or a result, an agent's past transcript. **What is opened from the window is as much history as the window.** It carries the window's conversation and machine, is judged by its own right to be read, and has no Stop, no request, no composer and no "tell". It never falls back on the session or the folder shown in the tab: a file is opened from the folder the conversation says, or not at all. Today's openers go to the live panel, so they are not used here.
 - The composer, the approvals, the panels and the session's state belong to the present throughout. Sending returns to the present, where the sent message appears.
 - "Back to now" stands on the window at all times, for a live session. It says **New messages** once something was added since the person left, and **Waiting for you** when the session asks something; the second outranks the first. One press returns to where the present was, or to its end if the person was following it.
-- For an ended conversation there is no Back to now and no composer. The heading says that it ended, when, and on which machine.
+- An ended conversation in a tab of its own has no Back to now and no composer. Over a session's tab, where a place in its earlier conversation opens, the way back to the session stays. The heading says that it ended, when, and on which machine.
 
 ### P6. Who may read
 
