@@ -885,6 +885,37 @@ describe('the launch held here', () => {
       expect(seqs(openings(l).at(-1)!)).toEqual([2, 5, 6, 7]);
     });
 
+    it('replaces a sparse copy before answering either window on a packed take-back', async () => {
+      const l = light();
+      const sub = await first(l);
+      const end = { epoch: 'L1', seq: 8, idx: 0 };
+      sub.sink.paused('offline');
+      sub.sink.subbed('snapshot', end);
+      sub.sink.snapshot(end, state([], { opening: { launchId: 'L1', kind: 'after', build: 'B1', after: { seq: 6, idx: 0 }, events: [said(7), rewind(8)], light: [{ at: 0, cuts: [['text', 50_000]] }], lastSeq: 8, lastIdx: 0, lightThrough: 7 } }));
+      expect(openings(l).at(-1), 'readers hear the missed events once, like a live batch').toMatchObject({ after: { seq: 6, idx: 0 }, build: 'B1', events: [{ seq: 7 }, { seq: 8 }] });
+      const asks = [l.session.open(), l.session.open()];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openings(l).filter((answer) => answer?.kind === 'first')).toHaveLength(1);
+      const next = l.link.open().at(-1)!;
+      expect(next).not.toBe(sub);
+      expect(next.request.cursor).toBeNull();
+      next.sink.subbed('snapshot', end);
+      next.sink.snapshot(end, state([], { opening: { ...bounded([2, 5, 6]), events: [begun(2), said(5), said(6), said(7), rewind(8)], lastSeq: 8 } }));
+      expect(await Promise.all(asks)).toEqual([true, true]);
+      expect(seqs(openings(l).at(-1)!)).toEqual([2, 5, 6, 7, 8]);
+    });
+
+    it('retains the row cutoff across a new channel carrying only a cursor', async () => {
+      const l = light();
+      const row = (n: number) => ({ ...said(n), id: `${APP}:side:${n}`, seq: null });
+      const sub = await first(l, bounded([1, 5, 6]), { rows: [row(5)] });
+      const end = { epoch: 'L1', seq: 6, idx: 0 };
+      sub.sink.subbed('replay', end);
+      sub.sink.snapshot(end, { rows: [row(2), row(5), row(7)] });
+      sub.sink.ready?.(end, []);
+      expect(l.of('session.eventBatch').flatMap((value) => value.events as SessionEvent[]).map((event) => event.id)).toEqual([row(7).id]);
+    });
+
     it('goes on with what came since a short outage, as from any place', async () => {
       const l = light();
       const sub = await first(l);

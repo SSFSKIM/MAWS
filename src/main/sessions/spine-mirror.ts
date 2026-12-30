@@ -13,7 +13,7 @@
 // `session.removed`, `session.projects.changed`, `session.digest`, `attention.changed` with its `silent` ids,
 // `session.intent.changed`, `session.visibleChanged`; and the streams' `session.status` (the engine statuses, each
 // stream's first status its snapshot, so they never depend on the spine being loaded, D19) and `session.eventBatch`
-// (the cursors only).
+// and `session.opened` (the cursors only).
 //
 // The race between a snapshot in flight and the events heard meanwhile has one rule: an event always wins over the
 // snapshot it raced, since the spine emits after it mutates. Per member the ids an event touched while that member's
@@ -438,6 +438,12 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       takeStatus(appSessionId as AppSessionId, status);
     }),
     hosts.onEvent('session.eventBatch', ({ appSessionId, events }) => advance(appSessionId as AppSessionId, events)),
+    // A first answer or packed return can advance without an eventBatch. A new build can also move the end back.
+    hosts.onEvent('session.opened', ({ appSessionId, opening }) => {
+      const id = appSessionId as AppSessionId;
+      if (opening === null) cursors.delete(id);
+      else if (opening.build !== undefined) cursors.set(id, { launchId: opening.launchId, seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
+    }),
     hosts.onStreaming('machine', () => {
       generation += 1;
       loaded = false;
