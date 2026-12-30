@@ -17,11 +17,11 @@ import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
-import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainEntry, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainEntry, plainSetting, plainText, plainWords, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { HostOn } from '@shared/host/runtime';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plugins';
-import { walk, within, type Home } from '@shared/machine/home-folders';
+import { readableInside, walk, within, type Home } from '@shared/machine/home-folders';
 import { configFileOf, legacyConfigFileOf, nodeSourceFiles } from '../connectors/source-entry';
 import type { PluginListRow } from '../plugins/cli-result';
 
@@ -33,9 +33,9 @@ export const KIND_MS = 7_000;
 export interface LookDeps {
   captureEnv(): Promise<Record<string, string>>;
   /** Claude Code's listings for its own folder, where what is installed for one project alone isn't asked about. */
-  plugins(cwd: string): Promise<PluginListRow[]>;
-  marketplaces(cwd: string): Promise<Marketplace[]>;
-  manifests(cwd: string, items: ManifestItemRef[]): Promise<PluginManifestView[]>;
+  plugins(cwd: string, until: AbortSignal): Promise<PluginListRow[]>;
+  marketplaces(cwd: string, until: AbortSignal): Promise<Marketplace[]>;
+  manifests(cwd: string, items: ManifestItemRef[], until: AbortSignal): Promise<PluginManifestView[]>;
   platform?: NodeJS.Platform;
   kindMs?: number; // tests
 }
@@ -52,7 +52,7 @@ class Looking {
   private many = LOOK_BOUNDS.allFiles;
   readonly where: Home;
   private readonly homely: RegExp;
-  constructor(readonly home: string, readonly root: string /* Claude's folder, resolved */, readonly named: string /* as it is written */, readonly env: Record<string, string>, readonly mark: Marks, platform: NodeJS.Platform) {
+  constructor(readonly home: string, readonly root: string /* Claude's folder, resolved */, readonly named: string /* as it is written */, readonly env: Record<string, string>, readonly mark: Marks, platform: NodeJS.Platform, readonly until: AbortSignal /* nobody waits for it any more, so nothing further is begun */) {
     this.where = { home, platform };
     this.homely = new RegExp(`(?<![\\w.%~/-])${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[/:;"'\\s,)])`, 'g');
   }
@@ -67,6 +67,7 @@ class Looking {
 
   /** Where `path` leads, if that is looked at; null: nothing is there. */
   async place(path: string, file = false): Promise<{ real: string } | Exclude<Why, 'too-large'> | null> {
+    this.until.throwIfAborted();
     const out = !within(this.root, this.home); // Claude's folder was moved out of the home: its own inside is still looked at
     const found = await walk(path, this.where, { opened: () => false, file, outside: out });
     if (found.ok) return within(found.real, this.home) || within(found.real, this.root) ? { real: found.real } : 'elsewhere';
@@ -99,6 +100,7 @@ class Looking {
       const kept: Buffer[] = [];
       let size = 0;
       for (;;) {
+        this.until.throwIfAborted();
         const { bytesRead, buffer } = await handle.read(Buffer.alloc(64 * 1024), 0, 64 * 1024, null);
         if (bytesRead === 0) break;
         size += bytesRead;
@@ -120,9 +122,11 @@ class Looking {
     let size = 0;
     const below = async (folder: string, named: string, depth: number, inside: readonly string[]): Promise<Why | null> => {
       if (depth > FILES_BOUND.depth) return 'too-large';
+      if (!readableInside(folder, this.where, () => false)) return 'elsewhere'; // a link may lead to a folder that a protected one is in
       let entries;
       try { entries = await readdir(folder, { withFileTypes: true }); } catch { return 'unread'; }
       for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        this.until.throwIfAborted();
         if (NOT_THE_PERSONS.has(entry.name)) continue;
         const at = join(folder, entry.name);
         const path = named === '' ? entry.name : `${named}/${entry.name}`;
@@ -172,7 +176,7 @@ class Looking {
 function aboutOf(text: string): string | null {
   const head = /^---\r?\n(.*?)\r?\n---/s.exec(text)?.[1];
   const said = head === undefined ? undefined : /^description:[ \t]*(\S.*?)[ \t]*$/m.exec(head)?.[1]?.replace(/^(["'])(.*)\1$/, '$2');
-  return said === undefined || /^[>|]/.test(said) ? null : plainText(said, 400);
+  return said === undefined || /^[>|]/.test(said) ? null : plainWords(said, 400);
 }
 
 async function skills(l: Looking): Promise<Kind<'skills'>> {
@@ -207,16 +211,23 @@ async function instructions(l: Looking): Promise<Kind<'instructions'>> {
   };
   await one(join(l.root, 'CLAUDE.md'), 'memory');
   for (const [folder, is] of FOLDERS) {
-    const below = async (path: string, depth: number): Promise<void> => {
+    // a thing is called by the names that lead to it, whatever is a link on the way
+    const below = async (path: string, inside: readonly string[]): Promise<void> => {
       const at = await l.place(path);
-      if (at === null) return;
-      if (typeof at === 'string' || depth > FILES_BOUND.depth) return void (read = false);
+      if (at === null || (typeof at !== 'string' && inside.includes(at.real))) return; // or it leads into itself
+      if (typeof at === 'string' || inside.length > FILES_BOUND.depth || rows.length > LOOK_BOUNDS.rows) return void (read = false);
       let entries;
       try { entries = await readdir(at.real, { withFileTypes: true }); } catch { return void (read = false); }
-      for (const { name } of entries.filter((entry) => entry.isDirectory() && !NOT_THE_PERSONS.has(entry.name))) await below(join(path, name), depth + 1);
-      for (const entry of entries) if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.md')) await one(join(path, entry.name), is);
+      for (const entry of entries) {
+        if (NOT_THE_PERSONS.has(entry.name)) continue;
+        const each = join(path, entry.name);
+        const leads = entry.isSymbolicLink() ? await l.place(each, true) : null;
+        const folderToo = entry.isDirectory() || (leads !== null && typeof leads !== 'string' && (await lstat(leads.real)).isDirectory());
+        if (folderToo) await below(each, [...inside, at.real]);
+        else if (entry.name.endsWith('.md')) { if (entry.isFile() || leads !== null) await one(each, is); } else if (typeof leads === 'string') read = false; // it may be a folder of them
+      }
     };
-    await below(join(l.root, folder), 0);
+    await below(join(l.root, folder), []);
   }
   return { read: read && rows.length <= LOOK_BOUNDS.rows, rows: byId(rows) };
 }
@@ -241,16 +252,16 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
   const entries: Look['settings']['entries'] = [];
   const runs: Look['settings']['runs'] = [];
   const variables: Look['settings']['variables'] = [];
-  const folders = [l.named, l.root, `${l.home}/.claude`, '~/.claude'];
+  const folders = [l.named, l.root, `${l.home}/.claude`, '~/.claude']; // the last two also where Claude's folder is another
   const run = async (key: string, on: string | null, value: unknown) => {
     const command = typeof value === 'string' ? value : typeof record(value)?.command === 'string' ? (record(value)!.command as string) : null;
     const program = command === null ? null : programOf(command);
     const script = command === null ? null : scriptOf(command, folders);
-    const at = script === null ? null : await l.place(join(l.root, script), true);
-    const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script, ['script']);
+    const at = script === null ? null : await l.place(script.path.replace(/^~/, l.home), true);
+    const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script.below, ['script']);
     runs.push({
       key, on, program, ...(program !== null && namesPath(command!) && { byPath: true as const }), found: program === null ? null : await l.has(firstWord(command!)!),
-      script, file: typeof file === 'string' ? null : file, ...(typeof at === 'string' ? { why: at } : typeof file === 'string' && { why: file }), mark: l.mark(['run', key, on ?? ''], l.tilde(value)),
+      script: script?.below ?? null, file: typeof file === 'string' ? null : file, ...(typeof at === 'string' ? { why: at } : typeof file === 'string' && { why: file }), mark: l.mark(['run', key, on ?? ''], l.tilde(value)),
     });
   };
   const setting = async (key: string, value: unknown): Promise<void> => {
@@ -281,9 +292,10 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
 
 const OF_THE_ACCOUNT = /@(?:builtin|synced|session|skills-dir|inline)$/; // Claude Code's own, those of the claude.ai account, and those read as skills
 async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<string, unknown> | null): Promise<Kind<'plugins'>> {
-  const listed = (await deps.plugins(cwd)).filter((row) => row.scope === 'user' && !OF_THE_ACCOUNT.test(row.id) && named(row.id));
+  const listed = (await deps.plugins(cwd, l.until)).filter((row) => row.scope === 'user' && !OF_THE_ACCOUNT.test(row.id) && named(row.id));
   const items = listed.slice(0, 256).map((row): ManifestItemRef => ({ kind: 'installation', id: row.id, scope: row.scope, projectPath: row.projectPath }));
-  const views = await deps.manifests(cwd, items).catch(() => []);
+  l.until.throwIfAborted();
+  const views = await deps.manifests(cwd, items, l.until).catch(() => []);
   const runsOf = (at: number): Runs[] | null => {
     const view = views[at];
     if (view?.state !== 'read' || view.partial) return null;
@@ -307,7 +319,7 @@ const sourceOf = (source: string, locator: string | null): (string | null)[] => 
 };
 const LOCAL_SOURCES: ReadonlySet<string> = new Set(['directory', 'file']);
 async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Kind<'marketplaces'>> {
-  const rows = (await deps.marketplaces(cwd)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
+  const rows = (await deps.marketplaces(cwd, l.until)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
   return {
     read: rows.length <= LOOK_BOUNDS.rows,
     rows: rows.slice(0, LOOK_BOUNDS.rows).sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, source, locator, ref }) => {
@@ -328,7 +340,8 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
   const whole = isAbsolute(written) ? await walk(written, { home, platform }, { opened: () => false, outside: true }) : ({ ok: false, reason: 'unread' } as const);
   // no folder yet: Claude Code has never run here, and its listings are asked for the home
   const root = whole.ok ? whole.real : whole.reason === 'no-folder' ? written : null;
-  const l = new Looking(home, root ?? written, written, env, marksUnder(key), platform);
+  const late = new AbortController();
+  const l = new Looking(home, root ?? written, written, env, marksUnder(key), platform, late.signal);
   const has: Look['has'] = {};
   for (const program of programs) has[program] = (await l.has(program)) === true;
   if (root === null) return { folder: written, ...nothing, has };
@@ -338,11 +351,9 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
   const legacy = legacyConfigFileOf(configured);
   const alone = legacy !== null && !(await nodeSourceFiles.exists(legacy).catch(() => true)); // with the older file beside it, which one counts isn't known
   const [own, global] = await Promise.all([l.json(join(root, 'settings.json')), globalFile !== null && alone ? l.json(globalFile) : null]);
-  const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => {
-    let timer: ReturnType<typeof setTimeout>;
-    const late = new Promise<N>((resolve) => { timer = setTimeout(() => resolve(none), deps.kindMs ?? KIND_MS); });
-    return Promise.race([reading.catch(() => none), late]).finally(() => clearTimeout(timer));
-  };
+  const over = new Promise<void>((resolve) => late.signal.addEventListener('abort', () => resolve(), { once: true }));
+  const timer = setTimeout(() => late.abort(), deps.kindMs ?? KIND_MS); // for them all: they begin together
+  const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => Promise.race([reading.catch(() => none), over.then(() => none)]);
   const cwd = whole.ok ? root : home;
   const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = await Promise.all([
     kind(skills(l), NONE),
@@ -351,7 +362,7 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
     own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
     kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),
     kind(marketplaces(l, deps, cwd), NONE),
-  ]);
+  ]).finally(() => clearTimeout(timer));
   return {
     folder: written, plugins: pluginRows, marketplaces: marketplaceRows, skills: skillRows, instructions: instructionRows, connectors: connectorRows,
     settings: settingRows === null ? nothing.settings : { ...settingRows, read: settingRows.read && global !== null }, has,

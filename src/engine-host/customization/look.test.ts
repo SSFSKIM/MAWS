@@ -65,7 +65,7 @@ describe('what a machine says of its setup', () => {
     expect(said.skills.rows[0]!.files!.map(({ path, key }) => [path, key ?? false])).toEqual([['.env', true], ['SKILL.md', false]]);
     expect(said.instructions.rows).toMatchObject([{ id: 'CLAUDE.md', is: 'memory' }]);
     expect(said.settings.values.map(({ key, value }) => [key, value])).toEqual([['copyOnSelect', false], ['model', 'opus'], ['permissions.defaultMode', 'plan'], ['somethingNew', undefined]]);
-    expect(said.settings.entries.map(({ entry }) => entry)).toEqual(['Bash(git push *)', null]);
+    expect(said.settings.entries.map(({ entry }) => entry)).toEqual(['Bash(git push *)', 'Bash(curl …)']);
     expect(said.settings.runs).toMatchObject([{ key: 'hooks', on: 'Stop', program: 'bash', script: 'hooks/notify.sh' }]);
     expect(said.settings.variables).toMatchObject([{ key: 'SOME_TOKEN' }]);
   });
@@ -138,7 +138,60 @@ describe('what a machine says of its setup', () => {
     await file('.claude/skills/a/SKILL.md', '---\nname: a\ndescription: "Places labels on a map."\n---\nmore');
     await file('.claude/skills/b/SKILL.md', '---\ndescription: Use the token abcdef\n---\n');
     await file('.claude/skills/c/SKILL.md', '# c');
-    expect((await look()).skills.rows.map(({ about }) => about)).toEqual(['Places labels on a map.', undefined, undefined]);
+    await file('.claude/skills/d/SKILL.md', '---\ndescription: Fetch https://service.test/run?key=plum\n---\n');
+    expect((await look()).skills.rows.map(({ about }) => about)).toEqual(['Places labels on a map.', undefined, undefined, undefined]);
+  });
+
+  it('goes into no protected folder that lies below one a link leads to', async () => {
+    await file('Documents/private.md', 'x');
+    await file('.claude/skills/all/SKILL.md', 'x');
+    await symlink(home, join(home, '.claude/skills/all/home'));
+    await mkdir(join(home, '.claude/rules'));
+    await symlink(home, join(home, '.claude/rules/home'));
+    const said = await look({ platform: 'darwin' });
+    expect(said.skills.rows).toEqual([{ id: 'all', files: null, why: 'elsewhere' }]);
+    expect(JSON.stringify(said)).not.toContain('private.md');
+    expect(said.instructions.read).toBe(false);
+  });
+
+  it('reads the instructions behind a link to a folder by the names that lead there, and says where it couldn’t', async () => {
+    await file('dotfiles/rules/units.md', 'metric');
+    await symlink('..', join(home, 'dotfiles/rules/again'));
+    await file('.claude/rules/own.md', 'x');
+    await symlink(join(home, 'dotfiles/rules'), join(home, '.claude/rules/team'));
+    const said = (await look()).instructions;
+    expect(said.rows.map(({ id }) => id)).toContain('rules/team/units.md');
+    const plain = join(root, 'elsewhere', 'dev');
+    await file('.claude/rules/team/units.md', 'metric', plain);
+    const mark = (rows: Look['instructions']['rows']) => rows.find(({ id }) => id === 'rules/team/units.md')!.file!.mark;
+    expect(mark((await look({ at: plain })).instructions.rows), 'as a folder of its own').toBe(mark(said.rows));
+    expect(said.read).toBe(true);
+    await mkdir(join(root, 'out'));
+    await symlink(join(root, 'out'), join(home, '.claude/rules/out'));
+    expect((await look()).instructions.read).toBe(false);
+  });
+
+  it('compares the script a command names, also where Claude’s folder is another', async () => {
+    const moved = join(root, 'config');
+    for (const [name, config] of [['default', undefined], ['moved', moved]] as const) {
+      await file('settings.json', { hooks: { Stop: [{ hooks: [{ type: 'command', command: '~/.claude/hooks/notify.sh' }] }] } }, config ?? join(home, '.claude'));
+      await file('hooks/notify.sh', name, config ?? join(home, '.claude'));
+    }
+    const [first, second] = [await look(), await look({ env: { CLAUDE_CONFIG_DIR: moved } })].map(({ settings }) => settings.runs[0]!);
+    expect(second).toMatchObject({ script: 'hooks/notify.sh', file: { size: 7 } });
+    expect(second!.file!.mark).toBe(first!.file!.mark);
+  });
+
+  it('begins nothing more of a look whose time is over', async () => {
+    const asked: string[] = [];
+    let ended: AbortSignal | undefined;
+    const said = await look({
+      kindMs: 30, plugins: async (_, until) => { ended = until; await new Promise((resolve) => until.addEventListener('abort', () => setTimeout(resolve, 5))); return [row('a@b')]; },
+      manifests: () => { asked.push('manifests'); return Promise.resolve([]); },
+    });
+    expect([said.plugins, said.skills.read, ended!.aborted]).toEqual([{ read: false, rows: [] }, true, true]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toEqual([]);
   });
 
   it('says of a hook’s file why it isn’t read, which isn’t that there is none', async () => {
@@ -267,6 +320,29 @@ describe('two machines beside each other', () => {
     expect(said.skills.rows).toMatchObject([{ is: 'different' }]);
     expect(said.settings.runs).toMatchObject([{ is: 'unknown', file: 'unknown' }]);
     expect(said.maws.rows).toMatchObject([{ is: 'different', here: null }]);
+  });
+
+  it('tells of what both have what each runs, and of what it couldn’t see that it doesn’t know', async () => {
+    const other = join(root, 'elsewhere', 'dev');
+    await program('bin/node');
+    const of = async (at: string, there: boolean) => {
+      const line = there ? 'uvx line' : 'node ~/.claude/line.js';
+      await file('.claude.json', { mcpServers: { tiles: there ? { command: 'uvx', args: ['tiles'] } : { command: 'node', args: ['tiles.js'] }, both: { command: 'gone' } } }, at);
+      await file('.claude/settings.json', { statusLine: { type: 'command', command: line } }, at);
+      await mkdir(join(at, '.claude/skills'));
+      await mkdir(join(at, '.claude/rules'));
+      if (!there) { await symlink('/etc', join(at, '.claude/skills/etc')); await symlink('/etc/passwd', join(at, '.claude/rules/list.md')); }
+      return { look: await look({ at, plugins: () => Promise.resolve([row('v@m', { version: there ? null : '1.0.0' }), row('w@m', { version: null })]) }), maws: nothing };
+    };
+    const [here, there] = [await of(home, false), await of(other, true)];
+    const said = beside(here, there);
+    expect(said.connectors.rows).toMatchObject([{ id: 'both', is: 'same', lacks: false }, { id: 'tiles', is: 'different', here: { program: 'node' }, there: { program: 'uvx' }, lacks: true }]);
+    expect(said.settings.runs).toMatchObject([{ is: 'different', here: { program: 'node', script: 'line.js' }, there: { program: 'uvx', script: null }, lacks: true }]);
+    expect(said.plugins.rows).toMatchObject([{ id: 'v@m', is: 'unknown', why: { side: 'there', of: 'version' } }, { id: 'w@m', is: 'same', why: null }]);
+    expect(said.skills.rows).toMatchObject([{ id: 'etc', is: 'unknown', there: false, why: { side: 'here', of: 'elsewhere' } }]);
+    expect(said.instructions.rows).toMatchObject([{ id: 'rules/list.md', is: 'unknown', there: null, why: { side: 'here', of: 'elsewhere' } }]);
+    const blind = { ...here, look: { ...here.look, plugins: { read: true, rows: here.look.plugins.rows.map((each) => ({ ...each, set: null })) } } };
+    expect(beside(blind, here).plugins.rows).toMatchObject([{ is: 'unknown', why: { side: 'here', of: 'values' } }, { is: 'unknown' }]);
   });
 
   it('claims nothing of what one side couldn’t read', async () => {

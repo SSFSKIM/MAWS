@@ -7,8 +7,8 @@ import { Mark } from '../../ui/Mark';
 import { Part } from '../Part';
 import { BESIDE } from './words';
 
-/** As the org's state here has its owners, unless the machine said otherwise: what it said last may be from before a right went. */
-export const setsUp = ({ mine, said }: MachineState): boolean => mine === true && said?.heard?.may?.folder !== false;
+/** As the org's state here has its owners, unless the machine said otherwise, or shut this Mac out: what it said last may be from before a right went. */
+export const setsUp = ({ mine, refusal, rights, said }: MachineState): boolean => mine === true && refusal !== 'removed' && rights?.length !== 0 && said?.heard?.may?.folder !== false;
 
 export function SetupRow({ machine }: { machine: MachineRef }) {
   const { go } = usePagePlace();

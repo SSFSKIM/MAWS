@@ -74,6 +74,18 @@ describe('its words', () => {
     expect(sections.find(({ name }) => name === 'skills')!.same[0]!.what).toBe('About chart-legend');
   });
 
+  it('name what runs there, and what of a thing isn’t known', () => {
+    const { here, there } = twoSetups(NOW);
+    const swap = (side: typeof here, program: string, found: boolean) => ({ ...side.look.connectors.rows[0]!, id: 'charts', transport: 'stdio' as const, host: null, program, found, headers: [], mark: program });
+    const [mine, theirs] = [{ ...here, look: { ...here.look, connectors: { read: true, rows: [swap(here, 'node', true)] } } }, { ...there, look: { ...there.look, connectors: { read: true, rows: [swap(there, 'uvx', false)] }, plugins: { read: true, rows: here.look.plugins.rows.map((row) => ({ ...row, set: null })) } } }];
+    const sections = sectionsOf(beside(mine, theirs), 'studio', NOW);
+    const row = (name: string, id: string) => sections.find((each) => each.name === name)!.rows.find((each) => each.name === id)!;
+    expect(row('connectors', 'charts')).toMatchObject({ what: 'runs uvx, which studio lacks', end: 'started otherwise there', details: [{ name: 'Here', says: 'runs node' }] });
+    expect(row('plugins', 'map-review')).toMatchObject({ is: 'unknown', end: 'its values aren’t known on studio' });
+    const only = beside({ ...here, look: { ...here.look, skills: { read: true, rows: [{ id: 'far', files: null, why: 'elsewhere' }] } } }, { ...here, look: { ...here.look, skills: { read: true, rows: [] } } });
+    expect(sectionsOf(only, 'studio', NOW).find(({ name }) => name === 'skills')!.rows[0]).toMatchObject({ is: 'unknown', end: 'leads outside the home folder here, so it isn’t read', open: null });
+    expect(headOf('studio', only).words).toBe('studio is set up like this Mac, as far as it could be read');
+  });
   it('claim no more than was read', () => {
     const { here, there } = twoSetups(NOW);
     const same = beside(here, here);
@@ -98,6 +110,8 @@ describe('the page', () => {
     expect(part('customize'), 'the machine knows better').toBeNull();
     act(() => roster(studio({ mine: undefined, said: undefined })));
     expect(part('customize'), 'an administrator of a machine the org owns').toBeNull();
+    act(() => roster(studio({ ...DOWN, refusal: 'removed' })));
+    expect(part('customize'), 'it shut this Mac out').toBeNull();
     act(() => roster(studio({ said: undefined })));
     expect(part('customize')).not.toBeNull();
   });
@@ -167,6 +181,11 @@ describe('the page', () => {
     act(() => roster(studio({ ...DOWN, owner: false, mine: undefined, said: { heard: { at: iso(), live: false, may: MAY } } }))); // the machine is away, and what it said last is from before
     expect(document.body.textContent).not.toContain('map-review');
     expect(head()).toBe('How studio is set up is for its owners alone');
+    act(() => roster(studio()));
+    await reads();
+    expect(document.body.textContent).toContain('map-review');
+    act(() => roster(studio({ ...DOWN, refusal: 'removed' }))); // it shut this Mac out, and the org doesn’t know
+    expect(document.body.textContent).not.toContain('map-review');
     act(() => roster(studio()));
     expect(document.body.textContent, 'nor when they are one again, before a new look').not.toContain('map-review');
   });

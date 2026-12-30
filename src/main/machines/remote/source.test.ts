@@ -118,6 +118,24 @@ describe('the roster', () => {
     expect(heard).toBeGreaterThanOrEqual(2);
   });
 
+  // RW10 G11: an administrator stays one of the owners it counts, and it is their own no longer
+  it('tells that a machine went over to the organization, which leaves its administrators as they were', async () => {
+    const o = await org();
+    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
+    dirs.push(dir);
+    const session = heldOrgSession();
+    const held = await signedIn(o, () => session.changed());
+    session.set(held);
+    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: () => {}, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
+    closers.push(() => source.close());
+    const mini = () => source.machines().find((each) => each.ref === o.MINI);
+    await until(() => mini() !== undefined);
+    expect(mini()).toMatchObject({ owner: true, mine: true });
+    await held.view.advance([await successor(o.head, [o.a1], (s) => void (s.machines.find(({ ref: each }) => each === o.MINI)!.owners = 'org'))], []);
+    await source.settled();
+    expect(mini()).toEqual({ ref: o.MINI, name: 'mini', owner: true });
+  });
+
   // RW4: what was read as the former member goes with that member's links
   it('is empty for a moment when another person signs in, so that no link of the one before is carried over', async () => {
     const o = await org();
