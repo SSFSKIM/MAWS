@@ -560,6 +560,20 @@ describe('another machine’s items', () => {
     expect(h.emitFrom.mock.calls).toEqual([[MINI, 'attention.notified', { appSessionId: REMOTE_APP, attentionId: asked.id, delivery: 'os', at: expect.any(String) }]]);
   });
 
+  // RW10 G1: today's rule for this Mac's (above), for another machine's
+  it('tells no terminal session’s prompt of another machine to the system, focused or not, and counts it in the badge', () => {
+    const r = fakeRemote();
+    const h = harness({ remote: r });
+    r.snapshot([]);
+    r.session('eng-9', [item('eng-9', 'permission', T, { id: 'lane-a:eng-9:toolu_1' as AttentionItem['id'] })]);
+    expect(posted()).toHaveLength(0);
+    expect(bounces()).toHaveLength(0);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 1);
+    r.session('eng-9', []);
+    expect(os.badge).toHaveBeenLastCalledWith(null, 0);
+    expect(h).toBeDefined();
+  });
+
   it('raises none for a greyed machine, counting its items in no badge, and none again for them at its next snapshot; a new item then is raised', () => {
     const r = fakeRemote();
     const h = harness({ remote: r });

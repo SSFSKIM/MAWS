@@ -75,6 +75,12 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
 { "query": "needle", "terminal": true }
 // → one hit per session, `appSessionId` its address. `lane` is there for a terminal's alone.
 { "hits": [ { "appSessionId": "E1", "snippet": "… the needle …", "lane": "A" }, { "appSessionId": "P9", "snippet": null } ], "indexing": false, "incomplete": false }
+
+// attention.request, where the endpoint lists `rl2.terminal-requests`: one of those requests, by the group it is of
+{ "appSessionId": "P1", "requestId": "toolu_7" }
+// → what a card draws, and what an answer to it is held against. `{ "event": null }` for one that waits no more, one of
+//   another launch than the one there now, and one the member may not view.
+{ "event": { "kind": "permission.requested", "sessionId": "E1", … }, "asked": { "tool": "Bash", "launch": "L1", "appearance": "…", "inputSha256": "…" } }
 ```
 
 **A hit at its message (RW10 G5).** On a machine that lists `rl2.search-places`, ask `session.search` with `terminal: true, places: true`. A hit in the text adds the X9 `place`: the conversation the index read, the public id of the message it quotes, the words and, where it has one, the text block. A change of terminal launch while the read is out drops the hit. A hit in both title and text keeps the title’s rank and the text’s place. A title alone opens the session as before. The flags about the index are for the reader’s scope too.
