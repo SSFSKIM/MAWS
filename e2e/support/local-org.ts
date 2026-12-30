@@ -26,9 +26,9 @@ export interface LocalOrg {
   /**
    * Enrolls a machine as `name`: `run` is given a fresh v2 code and runs the machine's enrollment with it (its
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
-   * Resolves with what `run` printed, after it ended with status 0.
+   * Resolves with what `run` printed, after it ended with status 0. `again`: the org has it already, and it takes a new key.
    */
-  enroll(name: string, run: (code: string) => Promise<Ran>): Promise<Ran>;
+  enroll(name: string, run: (code: string) => Promise<Ran>, again?: 'again'): Promise<Ran>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -52,7 +52,7 @@ type Member = {
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
   readonly person: { json<T>(path: string): Promise<T> };
   head(): Promise<{ state: OrgStateLike }>;
-  code(): Promise<IssuedCode>;
+  code(machine?: string): Promise<IssuedCode>;
   awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
   list(enrollment: string, k: Uint8Array): Promise<unknown>;
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
@@ -97,8 +97,8 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           state.revoked.push(...revoked);
         });
       },
-      async enroll(name, run) {
-        const issued = await member.code();
+      async enroll(name, run, again) {
+        const issued = await member.code(again && name); // a machine the hub has enrolls again by a code that names it
         const running = run(issued.code);
         const posted = await Promise.race([member.awaitPosted(issued.enrollment, 60_000), running.then((ran) => ({ ended: ran }))]);
         if (posted === null || 'ended' in posted) {

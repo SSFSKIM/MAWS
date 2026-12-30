@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { NativeRoute } from '../test/support/rw/route';
 import { deskAt } from './support/remote-desk';
 import { q, startScene, type Ground, type Held, type SceneOptions } from './support/remote-folder';
-import { composerOf, invoke, linesWith, main, newChatInNoProject, quietPort, quoting } from './support/remote-page';
+import { composerOf, invoke, linesWith, newChatInNoProject, quietPort, quoting } from './support/remote-page';
 import { B_NAME } from './support/remote-scene';
 import { showProjectList } from './support/sidebar';
 
@@ -103,7 +103,7 @@ test('the right to B taken away with everything open: each tool ends and says it
     await d.is('enrollment');
     await d.show('files');
     await expect(d.firstLine(), 'the text is still there').toHaveText('typed on A');
-    await main(s.page).getByRole('button', { name: 'Open again', exact: true }).first().click();
+    await s.page.getByRole('button', { name: 'Open again', exact: true }).first().click();
     await d.is('here');
     await d.save();
     await d.saved('typed on A\nfirst line\n');
@@ -159,7 +159,13 @@ test('what B’s pages stored goes with its owner and with its enrollment', asyn
     await startAgain(true);
     expect([named(), kept()], 'the next start deletes what the first left, and keeps the second').toEqual([[second], [second]]);
 
-    // out of the org, its key revoked, and enrolled again with a new one, under another name: the hub keeps the first
+    // enrolled again, with a new key
+    await s.scene.org.enroll(B_NAME, (code) => s.b.cli(['enroll', '--replace', '--name', B_NAME, '--wait', '60', '--json'], `${code}\n`), 'again');
+    await startAgain(true);
+    await d.browse();
+    await d.page('enrolled again', 'nobody');
+    expect(named()).not.toContain(second);
+    // and out of the org, its key revoked
     const { pub } = (await s.scene.org.chain()).chain.at(-1)!.state.machines.find((m) => m.ref === s.b.ref) as unknown as { pub: string };
     const keyId = createHash('sha256').update(Buffer.from(pub, 'base64url')).digest().subarray(0, 16).toString('base64url');
     await s.scene.org.amend('B is removed', (state) => {
@@ -168,12 +174,6 @@ test('what B’s pages stored goes with its owner and with its enrollment', asyn
     });
     await startAgain(false);
     await expect.poll(named, { timeout: 30_000, message: 'nor of a machine that left' }).toEqual([]);
-    const name = `${B_NAME}-again`;
-    await s.scene.org.enroll(name, (code) => s.b.cli(['enroll', '--replace', '--name', name, '--wait', '60', '--json'], `${code}\n`));
-    await startAgain(true);
-    await d.browse();
-    await quoting(expect.poll(d.served, { timeout: 60_000 }).toContain('Signed in: nobody'), d.said);
-    expect(named()).not.toContain(second);
   });
 });
 
