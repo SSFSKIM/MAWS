@@ -1,9 +1,9 @@
 // X9: the index says where the words are, not who may read them. Each refusal is the same
 // successful, empty answer. No per-id asynchronous work (not even a status call) before admission.
 import { packMessage, type CallMessage } from 'org-protocol';
-import { HistoryAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
-import { ENGINE_PLACES_CAPABILITY } from '@shared/host/socket-protocol';
-import { HistoryWindowInputSchema } from '@shared/ipc/schema/history';
+import { HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
+import { HistoryWindowInputSchema, HistoryFindInputSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
 import { writeBytes } from './bytes';
 import type { CallsContext } from './calls';
@@ -15,10 +15,10 @@ import type { Placement } from './targets';
 
 type Admission = { target: SessionTarget; stamp: string };
 
-function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of: HistoryOf, ranks: SessionRanks): Admission | null {
+function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of: HistoryOf, ranks: SessionRanks, capability: string): Admission | null {
   const { records, sheetBindings: bindings } = ctx;
   if (!decision.stands?.() || !ranks.current() || !ctx.stillAdmitted?.(channel) ||
-      !ctx.engineHostLists(ENGINE_PLACES_CAPABILITY) || !ctx.standings?.linked() || records.settling?.()) return null;
+      !ctx.engineHostLists(capability) || !ctx.standings?.linked() || records.settling?.()) return null;
   const ready = bindings.ready();
   const asked = 'conversation' in of ? of.conversation : ready && bindings.conversationOf?.(of.appSessionId);
   if (!asked) return null;
@@ -44,26 +44,36 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
 }
 
 /** Check and dispatch in one step, then check and hand to the channel in one step (also after asynchronous packing). */
-export async function sendHistoryWindow(
+export async function sendHistory(
   ctx: CallsContext, channel: RemoteChannel, m: CallMessage, decision: Granted,
-  dispatch: EndpointServices['dispatch'], heard: ReadonlyMap<string, Placement[]>,
+  dispatch: EndpointServices['dispatch'], heard: ReadonlyMap<string, Placement[]>, finds: Set<string>,
 ): Promise<void> {
   const refuse = () => { if (!channel.closed) channel.send({ t: 'result', id: m.id, ok: true, output: { is: 'unavailable' } }); };
   let off: (() => void) | undefined;
+  let active: string | undefined;
   try {
-    const ask = HistoryWindowInputSchema.parse(m.input);
+    const find = m.name === 'history.find';
+    const capability = find ? ENGINE_PLACES_FIND_CAPABILITY : ENGINE_PLACES_CAPABILITY;
+    const ask = (find ? HistoryFindInputSchema : HistoryWindowInputSchema).parse(m.input);
     const first = await ctx.ranks(channel.member);
-    const admission = admit(ctx, channel, decision, ask.of, first);
+    const admission = admit(ctx, channel, decision, ask.of, first, capability);
     if (!admission) return refuse();
     const { target } = admission;
     const conversation = target.session;
+    if (find) {
+      const key = JSON.stringify([channel.device, conversation]);
+      if (finds.has(key)) return refuse();
+      finds.add(key);
+      active = key;
+    }
     let moved = false;
     off = ctx.records.onChange(changed => {
       if (changed.session === conversation || ('conversation' in ask.of && changed.session === ask.of.conversation)) moved = true;
     });
-    const read = await dispatch('engine-host', 'history.window', { ...ask, of: { conversation } });
+    const read = await dispatch('engine-host', find ? 'history.find' : 'history.window', { ...ask, of: { conversation } });
     if (!read.ok) return refuse();
-    let answer = HistoryAnswerSchema.parse(read.value);
+    let answer = (find ? HistoryFindAnswerSchema : HistoryAnswerSchema).parse(read.value);
+    if (answer.is === 'searched' && (answer.conversation !== conversation || (answer.match && answer.match.conversation !== conversation))) return refuse();
     if (answer.is === 'window') {
       if (answer.conversation !== conversation || answer.session.is !== 'there' ||
           answer.events.some(e => e.sessionId !== conversation || e.agentId !== (ask.agent ?? null))) return refuse();
@@ -73,17 +83,18 @@ export async function sendHistoryWindow(
     if ('appSessionId' in ask.of && answer.is === 'gone' && answer.why !== 'cleaned') answer = { is: 'gone', why: 'not-here' };
     const output = writeBytes(channel, answer);
     const bytes = Buffer.byteLength(JSON.stringify(output));
-    if (bytes > ask.maxBytes) return refuse();
+    if ('maxBytes' in ask && bytes > ask.maxBytes) return refuse();
     const result = { t: 'result' as const, id: m.id, ok: true as const, output };
     const prepared = bytes > 65536 && channel.capabilities.includes('rl2.light-opening') ? await packMessage(result) : result;
     const final = await ctx.ranks(channel.member);
-    const now = admit(ctx, channel, decision, ask.of, final);
+    const now = admit(ctx, channel, decision, ask.of, final, capability);
     if (!first.current() || moved || now?.stamp !== admission.stamp) return refuse();
     if (target.lane === 'B' && heard.get(target.appSessionId)?.some(p => p?.target.session !== conversation)) return refuse();
     channel.send(prepared, { flow: `call:${m.id}`, as: 'bulk' });
   } catch {
     refuse();
   } finally {
+    if (active) finds.delete(active);
     off?.();
   }
 }

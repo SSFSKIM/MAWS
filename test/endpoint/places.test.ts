@@ -50,6 +50,42 @@ async function start() {
   return { f, index, remote, calls, grant };
 }
 
+it('admits only one Find per device and conversation; rechecks view and the engine at the send', async () => {
+  const { f, remote, grant } = await start();
+  const search = 'history.find';
+  const find = async (of = { conversation: 'e' } as object) => {
+    const id = 'find' + ++n;
+    await remote.channel.send({ t: 'call', id, name: search, input: { of, from: { end: true }, direction: 'earlier', words: 'key' } });
+    return (await waitFor(remote, m => m.t === 'result' && m.id === id, search)).output;
+  };
+  const calls = () => f.host.calls.filter(call => call.name === search);
+  const answer = { is: 'searched', conversation: 'e', match: null, branch: 'b', next: 'edge', share: 1, done: true };
+  f.host.reads.set(search, () => answer);
+  expect(remote.channel.peer.capabilities).toContain('rl2.places.find');
+  expect(await find()).toEqual(unavailable);
+  expect(calls()).toHaveLength(0);
+  grant();
+  f.host.hold(search);
+  const pending = find();
+  await until(() => calls().length > 0, 'first Find entered');
+  expect(await find({ appSessionId: 'app' })).toEqual(unavailable);
+  expect(calls()).toHaveLength(1);
+  f.records.set({ session: 'e', lane: 'B', owners: [org.A], access: 'private' });
+  f.host.release(search);
+  expect(await pending).toEqual(unavailable);
+  grant();
+  expect(await find()).toEqual(answer);
+  f.host.reads.set(search, () => ({ ...answer, conversation: 'other' }));
+  expect(await find()).toEqual(unavailable);
+  const lists = f.services.engineHostLists;
+  f.services.engineHostLists = cap => cap !== 'engine.places.find' && lists(cap);
+  const older = await openRemote(f, org.c1, org.C);
+  expect(older.channel.peer.capabilities).not.toContain('rl2.places.find');
+  expect(older.channel.peer.capabilities).toContain(PLACES_CAPABILITY);
+  expect(await find()).toEqual(unavailable);
+  expect(calls()).toHaveLength(3);
+});
+
 it('offers places only with this reader, and treats an engine downgrade on the same link as unavailable', async () => {
   const { f, remote, calls, grant } = await start();
   expect(remote.channel.peer.capabilities).toContain(PLACES_CAPABILITY);

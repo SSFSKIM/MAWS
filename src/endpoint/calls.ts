@@ -97,7 +97,7 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
-import { sendHistoryWindow } from './history-window';
+import { sendHistory } from './history-window';
 import { randomUUID } from 'node:crypto';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
@@ -386,6 +386,7 @@ const EACH_SESSION: Record<string, EachSession> = {
 
 export class Calls {
   /** Each `each-session` call in flight: every placement its sessions' records gave since its reads began. */
+  readonly #finds = new Set<string>();
   readonly #heard = new Set<Map<string, Placement[]>>();
   /** P5 O8 M7b fix wave: each `channel.history` call in flight, its placements read by read (channel-view.ts). */
   readonly #books = new Set<PlacementBook>();
@@ -485,10 +486,10 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
-    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+    if ((m.name === 'history.window' || m.name === 'history.find') && row?.executor === 'endpoint') {
       const heard = new Map<string, Placement[]>();
       this.#heard.add(heard);
-      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      void sendHistory(this.ctx, channel, m, decision, dispatch, heard, this.#finds).finally(() => this.#heard.delete(heard));
       return;
     }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
