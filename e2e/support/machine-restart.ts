@@ -73,6 +73,7 @@ export class Stage {
   /** Each engine host seen there, in order. */
   readonly chatsParts: number[] = [];
   readonly #undo: (() => Promise<unknown> | void)[] = [() => rmSync(this.root, { recursive: true, force: true })];
+  readonly #children = new Map<MawsLaunch, ReturnType<MawsLaunch['app']['process']>>();
   #projectId = '';
 
   private constructor(readonly options: StageOptions) {}
@@ -138,6 +139,7 @@ export class Stage {
       ...(this.options.appRoot !== undefined && { root: this.options.appRoot }), userData: join(this.root, which),
       env: { MAWS_DEV_ORG: this.scene.devOrgDir(this.options.direct === true, which === 'a' ? 'first' : 'second'), MAWS_MACHINE_NAME: which.toUpperCase(), MAWS_E2E_STEP_UP: 'accept' },
     });
+    this.#children.set(app, app.app.process()); // which can't be asked for once it is gone
     this.#undo.push(() => this.#close(app));
     app.page.setDefaultTimeout(30_000); // a press that finds nothing says so, not the test's own end
     await showView(app.page, 'Projects');
@@ -149,7 +151,7 @@ export class Stage {
   }
   /** The app's process gone at once, as when it crashes or the Mac goes off. */
   async killApp(): Promise<void> {
-    const child = this.a.app.process();
+    const child = this.#children.get(this.a)!;
     const gone = new Promise<void>((done) => child.once('exit', () => done()));
     child.kill('SIGKILL');
     await gone;
@@ -157,7 +159,7 @@ export class Stage {
   }
   /** On Linux an app's close waits for the output of its own `mawsd`, which goes on without it: that one is ended once the app is gone. */
   async #close(app: MawsLaunch): Promise<void> {
-    const child = app.app.process();
+    const child = this.#children.get(app)!;
     const over = () => void endProfileProcesses(app.userData);
     if (child.exitCode !== null || child.signalCode !== null) over();
     else child.once('exit', over);
@@ -354,6 +356,8 @@ export async function write(page: Page, chat: Chat, text: string): Promise<void>
   await openChat(page, chat);
   const message = page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true });
   await message.click();
+  await page.keyboard.press('ControlOrMeta+a'); // a message that was refused may be back in the box
+  await page.keyboard.press('Delete');
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
   await expect(message, 'the message left the box').not.toContainText(text);

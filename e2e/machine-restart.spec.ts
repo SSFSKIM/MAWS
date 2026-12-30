@@ -289,8 +289,14 @@ test('terminals of an older service are told on the page, named, and ended', asy
     });
 
     await test.step('a new terminal runs in the new service', async () => {
-      const opened = await spawn('afterwards');
-      expect(isAlive(opened.pid)).toBe(true);
+      await openChat(page, chat);
+      await openSurface(page, 'Terminal');
+      await picture(page, 'older-in-the-chat');
+      await page.getByRole('button', { name: /^New terminal/ }).filter({ visible: true }).first().click();
+      await expect.poll(async () => (await ptys()).length, { timeout: 60_000, message: 'it runs' }).toBe(1);
+      const id = await shownTerminal(page);
+      await expect.poll(async () => (await terminalRows(page, id)).some((line) => line.trim() !== ''), { timeout: 60_000, message: 'its shell draws its prompt' }).toBe(true);
+      await openPage(page);
       const now = s.terminalsPart()!;
       expect(now.pid).not.toBe(older.pid);
       expect(now.buildId).not.toBe(older.buildId);
