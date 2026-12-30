@@ -1051,8 +1051,7 @@ export class EditorController {
     if (direction === 'up' ? !navigating && !isEmptyDoc(doc) : !navigating) return false;
     if (!navigating) {
       const transcript = useTranscriptStore.getState();
-      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
-      for (const entry of useComposerStore.getState().uncertain.get(this.inputs.appSessionId) ?? []) this.recalls.push({ source: 'mode', ...entry });
+      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed, useComposerStore.getState().uncertain.get(this.inputs.appSessionId));
     }
     const next = historyNavigation(this.nav, direction, this.recalls.length, doc);
     this.nav = next.nav;
@@ -1082,8 +1081,7 @@ export class EditorController {
     const recalling = this.nav.index;
     if (recalling === null) {
       const transcript = useTranscriptStore.getState();
-      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
-      for (const entry of useComposerStore.getState().uncertain.get(this.inputs.appSessionId) ?? []) this.recalls.push({ source: 'mode', ...entry });
+      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed, useComposerStore.getState().uncertain.get(this.inputs.appSessionId));
     }
     const draft = recalling === null ? editor.getJSON() : (this.nav.draft ?? emptyDoc());
     this.nav = { index: null, draft: null };

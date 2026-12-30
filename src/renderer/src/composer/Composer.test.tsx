@@ -2601,6 +2601,25 @@ describe('a lane B session on another machine', () => {
     expect(remote.invoked('session.bash')).toHaveLength(1);
   });
 
+  it('keeps an uncertain note and the checking notice out of the next reader’s session', async () => {
+    const { forgetUnsent } = await import('../lane-b/access-forget');
+    composerRights(['rl2.composer-acts']);
+    mount([{ index: 0, id: R }]);
+    await type('#a private note');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.memoryAppend')).toBe(1));
+    await act(() => remote.fail('session.memoryAppend', 'checking', 'timeout', { pending: 'note1' }));
+    await waitFor(() => expect(remote.pending('remote.outcome')).toBe(1));
+    try {
+      act(() => { setChatReader('other'); forgetUnsent(); });
+      await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: 'lost', issues: { unknown: 'lost' } } }));
+      expect(noticesOf()).toEqual([]);
+      expect(useComposerStore.getState().uncertain.has(R)).toBe(false);
+    } finally {
+      act(() => setChatReader(undefined));
+    }
+  });
+
   it('says why a member without shell cannot run a command', async () => {
     composerRights(['rl2.composer-acts']);
     mount([{ index: 0, id: R }]);
