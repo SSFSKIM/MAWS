@@ -313,6 +313,61 @@ describe('conversation search across machines', () => {
     expect(land).toHaveBeenCalledWith({ tab: row.appId, machine: OTHER_MACHINE, place });
   });
 
+  it('withdraws a held terminal snippet and place when a share becomes list-only, asking only that machine again', async () => {
+    const go = await import('../transcript/far/go');
+    const land = vi.spyOn(go, 'goToPlace').mockResolvedValue('present');
+    offs.push(registerRemoteOpener('A', () => {}), () => land.mockRestore());
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Deploy', mine: false, policyRev: 1, audience: ['member-1', 'reader'] }), appId: onB('term') };
+    useSessions.setState({ listed: new Map([[row.appId, row]]) });
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    const place = { conversation: 'term', message: 'first', words: 'Deploy' };
+    await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'term', lane: 'A', snippet: 'Deploy in private', place }], indexing: false, incomplete: false }, 1));
+    const edited = { ...row, title: 'Deploy again', revision: 2, state: 'running', audience: ['reader', 'member-1'] };
+    act(() => useSessions.setState({ listed: new Map([[row.appId, edited]]) }));
+    expect(options('Studio')).toEqual([expect.stringContaining('Deploy in private')]);
+    fireEvent.pointerDown(within(dialog()).getByRole('option'));
+    act(() => useSessions.setState({ listed: new Map([[row.appId, { ...edited, policyRev: 2 }]]) }));
+    expect(options('Studio')).toEqual([expect.stringContaining('Deploy again')]);
+    expect(options('Studio')[0]).not.toContain('in private');
+    await vi.waitFor(() => expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, THIRD, OTHER_MACHINE]));
+    fireEvent.pointerUp(within(dialog()).getByRole('option'));
+    fireEvent.click(within(dialog()).getByRole('option'));
+    expect(land).not.toHaveBeenCalled();
+  });
+
+  it('never joins an old answer to a restored listing, even when removal and return share a render', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', policyRev: 1 }), appId: onB('term') };
+    const listed = new Map([[row.appId, row]]);
+    useSessions.setState({ listed });
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    const old = { hits: [{ appSessionId: 'term', lane: 'A', snippet: 'deploy in private' }], indexing: false, incomplete: false };
+    await act(async () => fake.reply('session.search', old, 1));
+    expect(options('Studio')).toHaveLength(1);
+    act(() => {
+      useSessions.setState({ listed: new Map() });
+      useSessions.setState({ listed });
+    });
+    expect(options('Studio')).toEqual([]);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    act(() => useSessions.setState({ listed: new Map([[row.appId, { ...row, owners: ['other-owner'] }]]) }));
+    await act(async () => fake.reply('session.search', old, 2));
+    expect(options('Studio')).toEqual([]);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    await act(async () => fake.reply('session.search', { ...old, hits: [{ ...old.hits[0], snippet: 'deploy as shared' }] }, 2));
+    expect(options('Studio')).toEqual([expect.stringContaining('deploy as shared')]);
+    fireEvent.pointerDown(within(dialog()).getByRole('option'));
+    act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === OTHER_MACHINE ? { ...m, generation: 2 } : m)));
+    expect(options('Studio')).toEqual([]);
+  });
+
   it('an old-index lookup stops with Cancel; its late answer cannot steal the tab', async () => {
     const go = await import('../transcript/far/go');
     const { farOf, endFar } = await import('../transcript/far/store');
@@ -433,6 +488,8 @@ describe('conversation search across machines', () => {
     expect(rows).toHaveLength(50);
     expect(rows.at(-1)).toBe(first);
     expect(first.getAttribute('aria-selected')).toBe('true');
+    await vi.waitFor(() => expect(within(dialog()).getByRole('status').textContent).toMatch(/Still searching .*Studio/));
+    expect(within(dialog()).getByRole('option', { selected: true })).toBe(first);
   });
 
   it('keeps missing coverage quiet and never says nothing when a returned session has left the lists', async () => {
@@ -579,6 +636,33 @@ it('keeps the Conversations selection by value when an indexing retry adds an ea
     expect(selectedValue()).toBe(`session:${quota}`);
     fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Enter' });
     expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${quota}`);
+  } finally { invoke.mockRestore(); vi.useRealTimers(); }
+});
+
+it('detaches the selection when an indexing retry replaces the selected hit, until the person moves it', async () => {
+  vi.useFakeTimers();
+  const quota = idOf('Quota reset recovery');
+  const charter = idOf('Charter + research');
+  const invoke = vi.spyOn(ipc, 'invoke')
+    .mockResolvedValueOnce({ ok: true, value: { hits: [{ appSessionId: quota, snippet: 'old needle' }], indexing: true, incomplete: false } } as never)
+    .mockResolvedValue({ ok: true, value: { hits: [{ appSessionId: charter, snippet: 'new needle' }], indexing: false, incomplete: false } } as never);
+  try {
+    render(<CommandPalette />);
+    act(() => openConversationSearch('needle'));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(within(dialog()).getByRole('option', { selected: true }).dataset.value).toBe(`session:${quota}`);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(within(dialog()).getByRole('option').dataset.value).toBe(`session:${charter}`);
+    const input = within(dialog()).getByRole('combobox');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    expect(within(dialog()).queryByRole('option', { selected: true })).toBeNull();
+    expect(input.getAttribute('aria-activedescendant')).toBeNull();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(within(dialog()).getByRole('option', { selected: true }).dataset.value).toBe(`session:${charter}`);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${charter}`);
   } finally { invoke.mockRestore(); vi.useRealTimers(); }
 });
 

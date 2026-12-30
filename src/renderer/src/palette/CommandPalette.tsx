@@ -274,8 +274,9 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const live = useSearch(scope, query);
   const recentNow = useRecent(scope === 'all' && !typed);
   // The click belongs to what was under the pointer at down, including the exact message an indexing retry may replace.
-  const [press, hold] = useState<{ query: string; scope: string; search: typeof live; recent: RecentRow[] } | null>(null);
-  const search = press?.query === query && press.scope === scope ? press.search : live;
+  const [press, hold] = useState<{ search: typeof live; recent: RecentRow[] } | null>(null);
+  if (press && press.search.context !== live.context) hold(null);
+  const search = press?.search ?? live;
   useEffect(() => {
     if (!press) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -300,7 +301,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const entries = paletteEntries(query, { records, listed, projects, channels });
   const handled = useHandled(); // U6b-5a M4: a row is listed while it has a handler
   const actions = entries.actions.filter((id) => handled.has(id));
-  const recent = press && search === press.search ? press.recent : recentNow;
+  const recent = press?.recent ?? recentNow;
   const { searching } = search;
   const groups = hitGroups(search.groups, records, listed, scope === 'sessions' && typed ? entries.listed : [], selected);
   const local = ipc.localMachine;
@@ -317,7 +318,8 @@ function Palette({ run }: { run(id: ActionId): void }) {
   // row is. In the All scope, until the person moves it, it is the first row and follows the first row as answers
   // arrive; a move is the person's key or pointer making cmdk report another row, and is forgotten at every change of the
   // text or the scope, and when its row goes. The Conversations scope keeps cmdk's selection by value while its row is
-  // drawn. Following sends no event: an answer that changes the first row must never look like a key to the rest of the
+  // drawn. If it disappears, no replacement takes Enter until the person moves or edits. Following sends no event:
+  // an answer that changes the first row must never look like a key to the rest of the
   // app (the window's key dispatcher, Back and Forward's hand-off). cmdk 1.1.1 neither moves its active descendant nor
   // scrolls when its controlled value changes, so the input's `aria-activedescendant` is kept on the effective row here,
   // and a row the palette selected by itself is scrolled into view.
@@ -344,8 +346,10 @@ function Palette({ run }: { run(id: ActionId): void }) {
   }
   const drawn = rowValues.includes(selected);
   if (moved && !drawn) setMoved(false); // the moved row went: the selection follows the first row again
-  // no row drawn, no selection (the delta review's H6): cmdk leaves its value behind when several rows go at once
-  const value = (scope === 'sessions' || moved) && drawn ? selected : (rowValues[0] ?? '');
+  // A nonempty value outside the row namespace keeps cmdk from auto-selecting on item registration.
+  const [detachment, setDetachment] = useState(0);
+  const detached = scope === 'sessions' && movedIn === listKey && !!selected && !drawn;
+  const value = detached ? `detached:${detachment}` : (scope === 'sessions' || moved) && drawn ? selected : (rowValues[0] ?? '');
   // the row the palette selected by itself is the selection held from now on (cmdk reports none for its controlled value)
   if (value !== selected) setSelected(value);
   const root = useRef<HTMLDivElement>(null);
@@ -356,6 +360,9 @@ function Palette({ run }: { run(id: ActionId): void }) {
   };
   // cmdk reports a row only when it differs from the value it holds, which is `value`
   const onValueChange = (next: string) => {
+    // On unmount cmdk can still select the first item internally. Reassert the controlled
+    // value with a fresh key so it clears that highlight and the next arrow starts from none.
+    if (detached && !acting.current) return setDetachment((n) => n + 1);
     if (acting.current) setMoved(true);
     setSelected(next);
   };
@@ -434,6 +441,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   // ⌘⏎ on a session opens it as a tab of the space shown, only while its row is drawn; cmdk leaves a key whose default is already taken.
   const onKeyDown = (event: KeyboardEvent) => {
     if (movesSelection(event)) personActs();
+    if (detached && event.key === 'Enter') event.preventDefault();
     if (event.key !== 'Enter' || !event.metaKey || !value.startsWith('session:') || !rowValues.includes(value)) return;
     event.preventDefault();
     openSession(value.slice('session:'.length) as AppSessionId, true);
@@ -461,7 +469,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
       <Command.List
         // the pointer selects the row it moves over (cmdk, in the bubble after this): the person's move when the row changes
         onPointerDownCapture={(event) => {
-          if ((event.target as Element).closest('[cmdk-item]')) hold({ query, scope, search, recent });
+          if ((event.target as Element).closest('[cmdk-item]')) hold({ search, recent });
         }}
         onPointerMoveCapture={(event) => {
           if ((event.target as Element).closest('[cmdk-item]')) setMoved(true);
