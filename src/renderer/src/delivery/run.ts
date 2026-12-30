@@ -6,16 +6,15 @@
 // failure, which may say the service has it, is a toast).
 // P5 O7 M5c (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "O4's surfaces: leases, the window, delivery on the
 // machine"): every step is the artifact's machine's, which exports and delivers it there with its own connections; a
-// connection's sign-in is that machine's to make (`delivery.connect` is not offered elsewhere), so a run of another
-// machine's artifact never asks for one. A refusal by that machine is said in its words (it doesn't offer this, a right
-// the device lacks there, the link down).
+// first connection there can ask for consent in this Mac's browser. It never carries a pending Send past the sign-in.
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DeliveryDestination, DeliveryTarget } from '@shared/delivery/destination';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import type { DeliveryReceipt, DeliveryStatus } from '@shared/ipc/schema/delivery';
 import type { ArtifactExportFormat } from '@shared/maws/tools';
-import { remoteRefusalWords } from '../artifacts/remote-surfaces';
+import { useMachines } from '../stores/machines';
+import { connectElsewhere, remoteRefusalWords } from '../artifacts/remote-surfaces';
 import { toast } from '../stores/notices';
 import { CONNECT_FAILURE, MAYBE_SENT, SEND_TO_COPY, sendFailure } from './copy';
 
@@ -41,8 +40,10 @@ export interface SendToChoice {
 
 export interface SendToRun {
   state: StoreApi<SendToState>;
+  readonly machine: MachineRef;
   readonly elsewhere: string | null; // P5 O7 M5c: the artifact's machine's name when it is another machine's
   check(target?: DeliveryTarget): Promise<void>; // the target's state read again (another target: switched to it)
+  cancelConsent(): void;
   connect(): Promise<void>;
   send(choice: SendToChoice): Promise<void>;
   close(): void; // the sheet went: a sign-in or an unwritten send is cancelled
@@ -74,7 +75,7 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
   };
 
   async function check(target: DeliveryTarget = state.getState().target): Promise<void> {
-    if (running !== null && target === state.getState().target) return; // a run under way reads again when it ends
+    if (closed || running !== null) return; // a run under way reads again when it ends
     const mine = ++reading;
     if (target !== state.getState().target) state.setState({ target }, false);
     set({ phase: 'checking' });
@@ -88,7 +89,8 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
   async function connect(): Promise<void> {
     const { target, phase } = state.getState();
     const status = statusOf(phase);
-    if (running !== null || status === null || elsewhere !== null) return; // P5 O7 M5c: that machine's sign-in, made there
+    if (closed || running !== null || status === null) return;
+    if (elsewhere !== null && connectElsewhere(useMachines.getState().machines.get(deps.machine), elsewhere, target)) return;
     const runId = crypto.randomUUID();
     running = runId;
     set({ phase: 'connecting', status });
@@ -97,7 +99,19 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
     running = null;
     if (closed || state.getState().target !== target) return;
     if (answer?.ok && answer.value.ok) return check(target);
-    const why = answer?.ok && !answer.value.ok && answer.value.why ? { why: answer.value.why, message: answer.value.message } : null;
+    if (elsewhere !== null) {
+      // A lost link can leave a status read waiting for the next channel. Tell the person at once, not after it returns.
+      if (!answer?.ok) {
+        const words = !answer || answer.error.code === 'host_unavailable' ? SEND_TO_COPY.disconnected(elsewhere)
+          : answer.error.code === 'timeout' ? CONNECT_FAILURE.timeout
+          : (answer.error.issues as { refusal?: string } | undefined)?.refusal === 'withdrawn' ? CONNECT_FAILURE.cancelled
+          : answer.error.issues ? remoteRefusalWords(answer.error, elsewhere, deps.machine) : CONNECT_FAILURE.failed;
+        return set({ phase: 'failed', status: null, words });
+      }
+      const why = answer.value.why ?? 'failed';
+      if (why !== 'source') return set({ phase: 'failed', status, words: CONNECT_FAILURE[why] });
+    }
+    const why = answer?.ok && !answer.value.ok && answer.value.why ? { why: answer.value.why, message: elsewhere === null ? answer.value.message : null } : null;
     // the state read again, then the sign-in's failure in words over it
     await check(target);
     if (closed || state.getState().target !== target) return;
@@ -108,7 +122,7 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
   async function send(choice: SendToChoice): Promise<void> {
     const { target, phase } = state.getState();
     const status = statusOf(phase);
-    if (running !== null || status === null) return;
+    if (closed || running !== null || status?.state !== 'ready') return;
     const runId = crypto.randomUUID();
     running = runId;
     set({ phase: 'sending', status });
@@ -142,7 +156,11 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
   return {
     state,
     elsewhere,
+    machine: deps.machine,
     check,
+    cancelConsent() {
+      if (running !== null && state.getState().phase.phase === 'connecting') void client.invoke('delivery.cancel', { runId: running }, on).catch(() => {});
+    },
     connect,
     send,
     close() {

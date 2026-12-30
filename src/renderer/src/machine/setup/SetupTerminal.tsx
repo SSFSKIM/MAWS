@@ -7,10 +7,20 @@ import { terminals } from '../../terminal/registry';
 import { KeysAway } from '../../tools/terminal/KeysAway';
 import { TEXT_ACTION } from '../../settings-tab/parts';
 import { READY } from './copy';
-import { useSetupRuns } from './run';
+import { openSetupLine, useSetupRuns, type TerminalLine } from './run';
 
 export function SetupTerminal({ machine, name }: { machine: MachineRef; name: string }) {
   const run = useStore(useSetupRuns, (s) => s.runs.get(machine));
+  return <Terminal run={run} name={name} signIn={run?.press === 'sign-in-claude'} />;
+}
+
+export function LineTerminal({ machine, name, label, line }: { machine: MachineRef; name: string; label: string; line: string }) {
+  const [run, show] = useState<TerminalLine>();
+  useEffect(() => openSetupLine(machine, label, line, show), [machine, label, line]);
+  return <Terminal run={run} name={name} manual />;
+}
+
+function Terminal({ run, name, signIn, manual }: { run: TerminalLine | undefined; name: string; signIn?: boolean; manual?: boolean }) {
   const id = run?.terminal;
   const info = useTerminals((s) => (id === undefined ? undefined : s.terminals.find((terminal) => terminal.id === id)));
   const surface = useRef<HTMLDivElement>(null);
@@ -35,7 +45,7 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
         </p>
       )}
       {run.at === 'untyped' && <Line words={READY.paste} line={run.line} />}
-      {!never && <p className="m-0 text-fg-muted">{run.press === 'sign-in-claude' ? READY.signIn(name) : READY.terminal(name)}</p>}
+      {!never && <p className="m-0 text-fg-muted">{manual ? (run.at === 'typed' ? READY.pressReturn : 'When you’re done, use Check again. Closing this terminal stops what’s running.') : signIn ? READY.signIn(name) : READY.terminal(name)}</p>}
     </div>
   );
 }

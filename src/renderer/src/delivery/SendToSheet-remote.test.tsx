@@ -1,10 +1,10 @@
 // P5 O7 M5c (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "O4's surfaces: leases, the window, delivery on the
 // machine", "Consent and the client port"): Send to for another machine's artifact, through the renderer's real client:
 // every step goes to the artifact's machine, which exports and sends it with its own connections; what it needs first is
-// done there (Connect, sign-in, gws's setup greyed, "Connect Drive on <machine>"); a refusal there is said in its words, a
+// done there (RW10 G11: through this browser or a terminal; greyed on older machines); a refusal is said in its words, a
 // machine that doesn't offer it greys Send to; its receipts are that machine's.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeliveryStatus } from '@shared/ipc/schema/delivery';
 import type { MachineRef } from '@shared/machine/ref';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -14,13 +14,23 @@ import { recordArtifactMachine, resetArtifactMachines } from '../artifacts/machi
 import { connectRemoteSurfaces, REMOTE_SURFACE_WORDS as W, resetRemoteSurfaces } from '../artifacts/remote-surfaces';
 import { ipc } from '../ipc/client';
 import { resetExportFormats } from '../library/export';
+import type { RendererOptions } from '../terminal/renderer';
+import { FakeRenderer } from '../terminal/renderer.fake';
 import { useMachines } from '../stores/machines';
 import { preloadOf } from '../test-support/preload-of';
-import { SEND_TO_COPY as C } from './copy';
+import { CONNECT_FAILURE, SEND_TO_COPY as C } from './copy';
 import { useSendToAction } from './header';
 import { SendToHost } from './SendToSheet';
 import { closeSendTo, connectDelivery, latestReceipt, openSendTo, receiptKey, resetDelivery, useDelivery } from './store';
 import { accessibleDescription } from '../test-support/accessible-text'; // board ticket 815
+
+vi.mock('../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
+vi.mock('../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
+
+const offersConnect = (rights: MachineState['rights'] = ['machine-admin', 'shell']) => {
+  const machine = useMachines.getState().machines.get(OTHER_MACHINE)!;
+  useMachines.setState({ machines: new Map([[OTHER_MACHINE, { ...machine, owner: true, capabilities: ['rl2.delivery-connect', 'rl2.folder-terminals'], rights }]]) });
+};
 
 const ART = '00000000-0000-4000-8000-000000000001'; // on OTHER_MACHINE ("mini")
 const HERE = '00000000-0000-4000-8000-000000000002'; // this Mac's
@@ -80,6 +90,77 @@ describe('Send to for another machine’s artifact', () => {
     act(() => closeSendTo(useDelivery.getState().sheet!.run));
     await waitFor(() => expect(fake.machines('delivery.cancel')).toEqual([OTHER_MACHINE]));
   });
+
+  it.each(['notion', 'drive'] as const)('connects %s in this browser for mini, reads again, then waits for a Send press', async (target) => {
+    offersConnect();
+    let ready = false;
+    install({ 'delivery.status': (): DeliveryStatus => target === 'notion'
+      ? ready ? NOTION_READY : { target, state: 'signIn', source: SOURCE }
+      : { target, state: ready ? 'ready' : 'signedOut' } });
+    await openSheet(target);
+    fireEvent.click(screen.getByRole('button', { name: target === 'drive' ? C.signIn : C.connect }));
+    expect(fake.machines('delivery.connect')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('delivery.connect')).toEqual([{ runId: expect.any(String), target, artifactId: ART, ...(target === 'notion' && { source: SOURCE.key }) }]);
+    expect(disabled('Send')).toBe(true);
+    ready = true;
+    await act(() => fake.reply('delivery.connect', { ok: true }));
+    expect(fake.machines('delivery.status')).toEqual([OTHER_MACHINE, OTHER_MACHINE]);
+    expect(disabled('Send')).toBe(false);
+    expect(fake.invoked('delivery.send')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(fake.machines('delivery.send')).toEqual([OTHER_MACHINE]);
+  });
+
+  it.each(['cancelled', 'denied', 'timeout', 'lost'] as const)('ends a %s consent in the sheet, never sends', async (end) => {
+    offersConnect();
+    install({ 'delivery.status': { target: 'notion', state: 'reconnect', source: SOURCE } });
+    await openSheet();
+    fireEvent.click(screen.getByRole('button', { name: C.reconnect }));
+    expect(fake.pending('delivery.connect')).toBe(1);
+    if (end === 'cancelled') {
+      fireEvent.click(screen.getByRole('button', { name: C.cancel }));
+      expect(fake.machines('delivery.cancel')).toEqual([OTHER_MACHINE]);
+      expect(fake.invoked('delivery.cancel')).toEqual([{ runId: (fake.invoked('delivery.connect')[0] as { runId: string }).runId }]);
+    }
+    if (end === 'lost') await act(() => fake.fail('delivery.connect', 'private text', 'host_unavailable', { unknown: 'channel-lost' }));
+    else await act(() => fake.reply('delivery.connect', { ok: false, why: end, message: 'private text' }));
+    expect(status()).toContain(end === 'lost' ? 'mini' : CONNECT_FAILURE[end]);
+    expect(status()).not.toContain('private text');
+    expect(disabled('Send')).toBe(true);
+    expect(fake.invoked('delivery.send')).toEqual([]);
+  });
+
+  it('requires machine-admin, not just a terminal', async () => {
+    offersConnect(['shell']);
+    install({ 'delivery.status': { target: 'drive', state: 'expired' } });
+    await openSheet('drive');
+    expect(greyed(C.signInAgain)).toBe(W.needsAdmin('mini'));
+    await act(() => useDelivery.getState().sheet!.run.connect());
+    expect(fake.invoked('delivery.connect')).toEqual([]);
+  });
+
+  it('opens gws setup in a terminal in mini’s home and comes back to the sheet to check it', async () => {
+    offersConnect();
+    let setup = false;
+    install({
+      'delivery.status': () => ({ target: 'drive', state: setup ? 'signedOut' : 'needsSetup' }),
+      'folder.open': { status: 'open', binding: 'f1.home', id: 'home', path: '/home/j', name: 'j', repository: null, tools: false },
+      'pty.spawnIn': { status: 'started', ptyId: 'pty-gws', pid: 1, cwd: '/home/j' },
+      'pty.listBefore': { ptys: [] }, 'pty.hostState': { state: 'ready', pid: 1, restarts: 0, revision: 1 }, 'pty.write': undefined, 'pty.kill': undefined,
+    });
+    await openSheet('drive');
+    fireEvent.click(screen.getByRole('button', { name: C.setupInTerminal }));
+    await waitFor(() => expect(fake.machines('pty.spawnIn')).toEqual([OTHER_MACHINE]));
+    expect(fake.machines('folder.open')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('pty.spawn')).toEqual([]);
+    expect(document.querySelector('[data-setup-terminal]')).toBeTruthy();
+    await waitFor(() => expect(fake.invoked('pty.write')).toContainEqual(expect.objectContaining({ data: 'gws auth setup' })), { timeout: 6_000 });
+    setup = true;
+    fireEvent.click(screen.getByRole('button', { name: C.checkAgain }));
+    await waitFor(() => expect(screen.getByRole('button', { name: C.signIn })).toBeTruthy());
+    expect(fake.invoked('delivery.send')).toEqual([]);
+    expect(fake.invoked('pty.kill')).toHaveLength(1);
+  }, 10_000);
 
   it('greys what is done first on the machine, with “Connect <service> on <machine>”, and asks nothing of it', async () => {
     install({ 'delivery.status': (input: { target: string }): DeliveryStatus => (input.target === 'notion' ? { target: 'notion', state: 'signIn', source: SOURCE } : { target: 'drive', state: 'signedOut' }) });

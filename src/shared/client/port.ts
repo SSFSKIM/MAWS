@@ -16,7 +16,8 @@ export interface SaveRequest { defaultPath: string }
 export type SaveAnswer = { path: string } | { cancelled: true } | NoClient;
 export interface ConfirmRequest { kind: 'info' | 'warning'; message: string; detail?: string; confirm: string; cancel: string }
 export type ConfirmAnswer = { confirmed: boolean } | NoClient;
-export type OpenTarget = { url: string } | { path: string };
+// A remote gws login chooses its own return port. Only the device awaiting this run may open its page, after binding that port.
+export type OpenTarget = { url: string; driveRunId?: string } | { path: string };
 export type OpenAnswer = { opened: true } | { opened: false; reason: string } | NoClient;
 export type RevealAnswer = { revealed: true } | NoClient;
 export interface NotifyRequest { title: string; body: string; silent: boolean; reply?: { placeholder: string }; actions?: string[] }

@@ -57,6 +57,11 @@ export const SEND_TO_COPY = {
   notionUnavailable: 'MAWS’s own connection isn’t available right now.',
   connect: 'Connect Notion',
   reconnect: 'Reconnect',
+  savedOn: (machine: string) => `The sign-in stays on ${machine}.`,
+  disconnected: (machine: string) => `Lost contact with ${machine} before it could confirm the sign-in. Check again.`,
+  needsTerminal: (machine: string) => `You need access to a terminal on ${machine} to do this.`,
+  installThere: (machine: string) => `Google’s gws command-line tool isn’t installed on ${machine}.`,
+  setupThere: (machine: string) => `Set up a Google Cloud client for gws on ${machine} first. You may need a browser there for setup.`,
   connecting: 'Finish connecting in your browser…',
   // gws's state
   driveReady: (user: string | undefined) => (user ? `Signed in to Google as ${user} through gws.` : 'Signed in to Google through gws.'),

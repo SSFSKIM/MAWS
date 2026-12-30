@@ -467,6 +467,27 @@ describe('M5c’s rows', () => {
     expect(f.spine.claimed.filter((c) => c.name === 'delivery.cancel')).toHaveLength(1);
   });
 
+  it('asks the same step-up for either first send connection as for a connector, with a cancel on its own channel only', async () => {
+    const { f, held, a, b } = await scene();
+    expect(await act(a, actOf(f, a, 'delivery.connect', { artifactId: held, runId: randomUUID(), target: 'notion' }))).toBe('malformed');
+    for (const service of [{ target: 'drive' }, { target: 'notion', source: randomUUID(), callback: { port: 43210 } }]) {
+      const runId = randomUUID();
+      const input = { artifactId: held, runId, ...service };
+      expect(await act(b, await b.device.stepUp(actOf(f, b, 'delivery.connect', input)))).toBe('grade');
+      expect(await act(a, actOf(f, a, 'delivery.connect', input))).toBe('step-up');
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => (finish = resolve));
+      f.spine.handle('delivery.connect', async () => { await pending; return { ok: false, why: 'cancelled' }; });
+      const signed = await a.device.stepUp(actOf(f, a, 'delivery.connect', input));
+      const from = a.inbox.length;
+      expect(await act(a, signed)).toBe('ok');
+      expect(await act(b, actOf(f, b, 'delivery.cancel', { runId }))).toBe('no-target');
+      expect(await act(a, actOf(f, a, 'delivery.cancel', { runId }))).toBe('ok');
+      finish();
+      expect(await done(a, signed, from)).toMatchObject({ state: 'done', result: { why: 'cancelled' } });
+    }
+  });
+
   it('keep the owner’s connector management at `machine-admin`, a step-up each; refuse it to a member without the right', async () => {
     const { f, held, a, b } = await scene();
     const servers = { artifactId: held, tools: [] };
