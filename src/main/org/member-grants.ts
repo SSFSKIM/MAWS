@@ -15,18 +15,21 @@
 // Electron-free: the registry injects the links' call.
 import { GrantsAnswerSchema } from '@shared/ipc/schema/endpoint';
 import type { CallResult } from '../machines/remote/link';
+import { readMark, type DepartureStore, type Mark } from '../machines/departures';
 import type { OrgFiles } from './files';
 import type { OrgSession } from './session';
 
 export const MEMBER_GRANTS_FILE = 'member-grants.json';
 /** `granted`: per machine ref, the key id that signed the member's grant there. */
-export type MemberGrantsFile = { version: 1; org: string; member: string; granted: Record<string, string> };
+export type MemberGrantsFile = { version: 1; org: string; member: string; granted: Record<string, string>; mark?: Mark };
 
 export interface MemberGrants {
   granted(ref: string): boolean;
   /** Reads the machine's ledger for the signed-in member (its link is up). */
   read(ref: string): void;
   onChanged(listener: () => void): () => void;
+  /** RW11 H3: a machine removed has none; one enrolled again is read again once its link is up. */
+  readonly departures: DepartureStore;
   loaded: Promise<void>;
   settled(): Promise<void>;
   close(): Promise<void>;
@@ -48,6 +51,7 @@ export function createMemberGrants(deps: {
   let reader: { org: string; member: string } | null = null;
   /** Per machine ref, the key id that signed the member's grant there. */
   let granted = new Map<string, string>();
+  let mark: Mark | null = null;
   const reading = new Set<string>();
   /** The machines whose read was asked again while theirs was in flight. */
   const again = new Set<string>();
@@ -65,7 +69,7 @@ export function createMemberGrants(deps: {
   function changed(): void {
     for (const listener of [...listeners]) listener();
     if (reader === null) return;
-    const file: MemberGrantsFile = { version: 1, ...reader, granted: Object.fromEntries([...granted].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) };
+    const file: MemberGrantsFile = { version: 1, ...reader, granted: Object.fromEntries([...granted].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), ...(mark !== null && { mark }) };
     writing = writing.then(async () => {
       try {
         const check = await deps.files.check();
@@ -106,6 +110,7 @@ export function createMemberGrants(deps: {
     if (isFile(raw) && (who === null || same(who, raw))) {
       reader = { org: raw.org, member: raw.member };
       granted = new Map(Object.entries(raw.granted));
+      mark = readMark(raw.mark);
     }
     follow();
   })();
@@ -151,6 +156,16 @@ export function createMemberGrants(deps: {
     onChanged(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    departures: {
+      name: 'the grants this member has',
+      mark: () => loaded.then(() => mark),
+      async tell(told, next) {
+        await loaded;
+        for (const [ref, { is }] of told) if (is === 'removed') granted.delete(ref);
+        mark = next;
+        changed();
+      },
     },
     loaded,
     async settled() {

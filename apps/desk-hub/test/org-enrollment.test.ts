@@ -194,11 +194,11 @@ describe('a key another holder has', () => {
     const retired = await listed('kh-retired');
     await unlisted(retired, 'retired');
     await expect(posting(retired.key)).rejects.toThrow(keyHeld('retired in the org state'));
-    await expect(posting(retired.key, { code: 'kh-retired', name: 'kh-retired', ref: retired.ref })).rejects.toThrow(keyHeld('retired in the org state'));
+    await expect(posting(retired.key, { name: 'kh-retired', ref: retired.ref })).rejects.toThrow(keyHeld('retired in the org state'));
     const revoked = await listed('kh-revoked');
     await unlisted(revoked, 'revoked');
     await expect(posting(revoked.key)).rejects.toThrow(keyHeld('revoked in the org state'));
-    await expect(posting(revoked.key, { code: 'kh-revoked', name: 'kh-revoked', ref: revoked.ref })).rejects.toThrow(keyHeld('revoked in the org state'));
+    await expect(posting(revoked.key, { name: 'kh-revoked', ref: revoked.ref })).rejects.toThrow(keyHeld('revoked in the org state'));
   });
 
   it('is taken from the machine of its own ref: renamed in the state, it enrolls under the new name with its key and ref', async () => {

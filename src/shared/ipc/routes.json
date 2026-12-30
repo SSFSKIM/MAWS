@@ -111,6 +111,7 @@
   "layout.zoom",
   "library.saveAs",
   "machines.check",
+  "machines.departures",
   "machines.list",
   "org.cancel",
   "org.change",

@@ -2,11 +2,11 @@
 // directory, and signed out with a log line for a chain that doesn't verify, a head that doesn't list this profile's key,
 // and a stand-in user on a hub that isn't the local one. The profile's keys load with `excludeFromBackup` injected, so no
 // tmutil runs.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, unwatchFile, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSigningKey, keyId, type SignedOrgState } from 'org-protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDENTITY_HEADER } from '../../../apps/desk-hub/local/standin';
 import { genesis, memberId, newDevice, successor, type TestDevice } from '../../../test/endpoint/org-fixtures';
 import { loadDeviceKeys } from '../device/keys';
@@ -15,7 +15,10 @@ import { createDevOrgSession } from './dev-session';
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    unwatchFile(join(dir, 'chain.json'));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 const scratch = (name: string) => {
   const dir = mkdtempSync(join(tmpdir(), `maws-dev-org-${name}-`));
@@ -50,7 +53,8 @@ async function setup(options: { listKey?: 'mine' | 'other'; hub?: { url: string;
   const logs: string[] = [];
   const refusing: Parameters<typeof createDevOrgSession>[0]['stepUp'] = () => ({ sign: async () => ({ ok: false, reason: 'cancelled' }), signActions: async () => ({ ok: false, reason: 'cancelled' }) });
   const made = (packaged = false, stepUp = refusing) => createDevOrgSession({ dir, userData, packaged, build: 'dev', stepUp, loadKeys, log: (l) => void logs.push(l) });
-  return { made, logs, keys, A };
+  const goesOn = async () => writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: [...chain, await successor(chain.at(-1)!, [root], () => {})], transitions: [] }));
+  return { made, logs, keys, A, goesOn };
 }
 
 describe('the development org session', () => {
@@ -76,6 +80,14 @@ describe('the development org session', () => {
     expect(signedIn.view.head().state.version).toBe(2);
     expect(signedIn.hub!.url).toBe('http://127.0.0.1:8787');
     expect(await signedIn.hub!.headers()).toEqual({ [IDENTITY_HEADER]: 'owner@example.com' });
+  });
+
+  it('reads the states written after it signed in', async () => {
+    const s = await setup();
+    const session = s.made();
+    await session.loaded;
+    await s.goesOn();
+    await vi.waitFor(() => expect(session.current()!.view.head().state.version).toBe(3), { timeout: 5_000 });
   });
 
   it('stays signed out, saying why, for a chain that doesn’t verify', async () => {

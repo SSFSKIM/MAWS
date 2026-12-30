@@ -9,6 +9,8 @@
 //   `changed` drops it and tells the person the location changed and was not removed; `unresolved`, or no answer from
 //   the machine (unreachable, or its answer lost), keeps it, sent again at the next link-up or after `retryMs`. Any
 //   other failure drops it, the person told why: a removal that cannot succeed is not retried for ever.
+// - RW11 H3: one for a machine the org removed goes with it, and one for a machine enrolled again isn't sent to the new
+//   enrollment: the person is told, and asks again if they still want it.
 // - A removal is the asking member's act: it is listed and sent only while that member of that org is signed in here.
 //
 // Electron-free: the registry (project-registry.ts) injects the registry's read, the links' state and the act's send.
@@ -16,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import type { HeldRemoval } from '@shared/ipc/schema/org';
 import type { CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
+import { readMark, type DepartureStore, type Mark } from '../machines/departures';
 import type { OrgFiles } from './files';
 import type { OrgSession } from './session';
 
@@ -24,7 +27,7 @@ export const HELD_REMOVALS_FILE = 'held-removals.json';
 export const REMOVAL_RETRY_MS = 60_000;
 
 type Entry = HeldRemoval & { org: string; member: string };
-export type HeldRemovalsFile = { version: 1; removals: Entry[] };
+export type HeldRemovalsFile = { version: 1; removals: Entry[]; mark?: Mark };
 export type RemovalAnswer = CommandResult<'session.projects.remove'>;
 export type RemovalInput = { id: string; expect: { path: string; project: string } };
 
@@ -55,6 +58,7 @@ export interface HeldRemovals {
   /** The machine's link came up: its removals go. */
   linkUp(machine: MachineRef): void;
   onChanged(listener: () => void): () => void;
+  readonly departures: DepartureStore;
   loaded: Promise<void>;
   settled(): Promise<void>;
   close(): Promise<void>;
@@ -85,6 +89,7 @@ export function createHeldRemovals(deps: HeldRemovalsDeps): HeldRemovals {
   const retryMs = deps.retryMs ?? REMOVAL_RETRY_MS;
   const log = (line: string) => deps.log(`[org-removals] ${line}`);
   let entries: Entry[] = [];
+  let mark: Mark | null = null;
   const sending = new Set<string>();
   const listeners = new Set<() => void>();
   let retry: ReturnType<typeof setTimeout> | null = null;
@@ -94,8 +99,10 @@ export function createHeldRemovals(deps: HeldRemovalsDeps): HeldRemovals {
   let queue: Promise<void> = (async () => {
     const raw = await deps.files.read(HELD_REMOVALS_FILE);
     if (raw === null) return;
-    if (isFile(raw)) entries = raw.removals.filter(isEntry);
-    else log(`${HELD_REMOVALS_FILE} is not a held removals file, treated as absent`);
+    if (isFile(raw)) {
+      entries = raw.removals.filter(isEntry);
+      mark = readMark(raw.mark);
+    } else log(`${HELD_REMOVALS_FILE} is not a held removals file, treated as absent`);
   })().catch((error: unknown) => log(`${HELD_REMOVALS_FILE} did not read: ${(error as Error).message}`));
 
   function enqueue<T>(step: () => Promise<T> | T): Promise<T> {
@@ -121,7 +128,7 @@ export function createHeldRemovals(deps: HeldRemovalsDeps): HeldRemovals {
         log(`a listener failed: ${(error as Error).message}`);
       }
     }
-    const file: HeldRemovalsFile = { version: 1, removals: entries.map((e) => ({ ...e })) };
+    const file: HeldRemovalsFile = { version: 1, removals: entries.map((e) => ({ ...e })), ...(mark !== null && { mark }) };
     writing = writing.then(async () => {
       try {
         const check = await deps.files.check();
@@ -198,6 +205,20 @@ export function createHeldRemovals(deps: HeldRemovalsDeps): HeldRemovals {
     onChanged(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    departures: {
+      name: 'the sidebar removals owed',
+      mark: () => enqueue(() => mark),
+      tell: (told, next) =>
+        enqueue(() => {
+          for (const entry of entries) {
+            const now = told.get(entry.machine);
+            if (now?.is === 'enrolled' && mine(entry)) deps.notify(`${entry.path} on ${now.name} was not removed: the machine was enrolled again after you asked.`);
+          }
+          entries = entries.filter((e) => !told.has(e.machine));
+          mark = next;
+          changed();
+        }),
     },
     loaded,
     async settled() {

@@ -74,6 +74,7 @@ vi.mock('electron', () => ({
 }));
 
 const { startBrowser } = await import('./index');
+const { readTabsFile } = await import('./persist');
 const { fakeSpineView } = await import('../../../test/support/fake-spine-view');
 const { record, status: engineStatus } = await import('../../../test/support/builders');
 const { registerAppWindow } = await import('../windows');
@@ -398,6 +399,24 @@ describe('startBrowser: a session on another machine', () => {
     expect(l.here.map(([name, payload]) => [name, (payload as { appSessionId: string }).appSessionId])).toEqual([['browser.tabs.changed', A]]);
     l.browser.stop();
     expect(JSON.parse(readFileSync(l.file, 'utf8'))).toMatchObject({ machines: { [R_KEY]: OTHER }, tabs: [{ tabId: 'b_aaaaaaaaaaaa' }, { tabId: FORWARDED.tabId, appSessionId: R_KEY, url: 'http://127.0.0.1:5173/app/?q=1', forward: { machine: OTHER, port: 5173, localPort: 5173 } }] }); // for a build from before
+  });
+
+  // RW11 H3: ../machines/departures.ts tells it
+  it('a removed machine’s tabs close, and a chat’s here that mean it; one enrolled again keeps its own; the mark goes with them', async () => {
+    const l = lab();
+    const opened = (session: string, machine: never) => (l.call('browser.tabs.open', { appSessionId: session, url: 'https://a.test/', select: true }, machine) as { tab: { tabId: string } }).tab.tabId;
+    const third = opened(R, THIRD);
+    const meant = opened(A, LOCAL);
+    l.browser.store.update(meant, { machine: OTHER });
+    expect(await l.browser.departures.mark()).toBeNull();
+    const mark = { version: 4, hash: 'h', certified: {} };
+    await l.browser.departures.tell(new Map([[OTHER as string, { is: 'removed', name: 'o' }], [THIRD as string, { is: 'enrolled', name: 't' }]]), mark);
+    expect(l.browser.store.list().tabs.map((t) => t.tabId)).toEqual(['b_aaaaaaaaaaaa', third]);
+    await settle();
+    expect(changed(l.fromThere).at(-1)).toEqual([OTHER, R, []]); // the windows hear it
+    l.browser.stop();
+    const { file } = readTabsFile(l.file);
+    expect([file.mark, file.tabs.map((t) => t.tabId), file.machines]).toEqual([mark, ['b_aaaaaaaaaaaa', third], { [`${THIRD}/${R}`]: THIRD }]);
   });
 
   it('keeps two machines’ sessions of one bare id apart: their tabs, selections and events, whichever is listed last', async () => {

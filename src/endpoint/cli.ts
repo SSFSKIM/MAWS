@@ -190,7 +190,7 @@ async function unenroll(endpoint: Endpoint, args: readonly string[]): Promise<Ou
 async function keys(endpoint: Endpoint, args: readonly string[]): Promise<Out> {
   const { values } = parse(args, { json: { type: 'boolean' } });
   const { state, services } = endpoint.parts!;
-  const enrollment = state.enrolled ? state.enrollment : null;
+  const enrollment = state.enrolled && state.removed === null ? state.enrollment : null;
   const key = endpoint.key;
   const out = keysAnswer(
     {

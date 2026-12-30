@@ -182,6 +182,8 @@ export const ENDPOINT_CAPABILITIES = [
   // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
   // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
   'rl2.attempt',
+  // RW11 H3: the rights on it end where it reads that the org dropped it. An app reads it before it shows what a removal does.
+  'rl2.removal',
   // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
   'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY
   // RW10 G3 (docs/protocol/session-summaries.md): the machine's `summaries` feed: what each session the member views says of

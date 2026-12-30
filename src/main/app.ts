@@ -828,7 +828,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('kept', () => savedCopies.stop().finally(() => keptHere.stop()));
   // RW6: what a person sent, from the press to its end (src/main/intents/), for every window and across a quit
   const engineStatusOf = (app: string) => view.engineStatuses().find((status) => status.appSessionId === app);
-  const { book: intents, starting, stop: stopIntents } = startIntents({
+  const { book: intents, departures: sentDepartures, starting, stop: stopIntents } = startIntents({
     userData: app.getPath('userData'),
     local,
     remote: {
@@ -856,9 +856,11 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     waits: { kept: keptHere, stated },
     emit: (name, payload) => void emit(name, payload),
     startsChanged: () => remoteLaneB.refresh(),
+    notify: (text) => void clientPort.notify(null, { title: 'MAWS', body: text, silent: false }, () => {}),
     log: (line) => console.log(`[intents] ${line}`),
   });
   chatsStarting = starting;
+  machines.departures.add(sentDepartures); // RW11 H3
   const offIntentsUnlock = wake.onUnlock(() => intents.unlocked());
   shutdown.add('intents', () => {
     offIntentsUnlock();
@@ -909,6 +911,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(line),
   });
   shutdown.add('project registry', () => registry.close());
+  for (const store of [...registry.departures, ...(orgSession?.departures ?? [])]) machines.departures.add(store); // RW11 H3
   registerProjectsHandlers({ register: registerMainHandler, registry });
   const projectActs = startProjectActs({ hosts, registry, roster: () => roster, link: (ref) => machines.remote(ref), send: (link, name, input) => remoteLaneB.dispatch(link, name, input, { client: mainClient, target: link.machine }), register: registerMainHandler, emit: (value) => void emit('org.projectActs.changed', value), log: (line) => console.log(line) });
   shutdown.add('project acts', projectActs.stop);
@@ -1227,6 +1230,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     },
   });
   shutdown.add('browser', browser.stop);
+  machines.departures.add(browser.departures); // RW11 H3
   cuaSockets = browser.cua; // E13
   // UX wave U6b-5b: the window's zoom (`window.zoom`, main's own key; S3), before any window, which is made at it
   // (`openAt`), and with the browser, whose placements follow it
@@ -1440,6 +1444,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // E5 end
 
   // ---- C5: notifications, dock badge and the quit guard ----
+  const remoteQuestions = openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json'));
+  machines.departures.add(remoteQuestions.departures); // RW11 H3
   startAttention(view, {
     local,
     actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
@@ -1453,7 +1459,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     isMine: (machine, app) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === app && row.mine),
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
     // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
-    remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
+    remoteQuestions,
   }); // P5 O3-C (readers R1, R2)
   // C12: the busy report asks C9's pty host (read only: pty.list and pty.foreground)
   const quitGuard = (quits = installQuitGuard(view, { // P5 O3-C (reader R3)

@@ -389,6 +389,19 @@ describe('the file', () => {
     rmSync(root, { recursive: true });
   });
 
+  it('carries how far it was told of the org’s machines, from the next write on', async () => {
+    const root = dir();
+    const path = join(root, 'intents.json');
+    const mark = { version: 4, hash: 'h', certified: {} };
+    const store = intentStore(path, () => {});
+    await store.load();
+    store.mark = mark;
+    await store.save(() => [one], true);
+    const next = intentStore(path, () => {});
+    expect([await next.load(), next.mark]).toEqual([[one], mark]);
+    rmSync(root, { recursive: true });
+  });
+
   it('is set aside when it doesn’t read, and one record that doesn’t is let go alone', async () => {
     const root = dir();
     const path = join(root, 'intents.json');
