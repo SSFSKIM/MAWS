@@ -5,13 +5,14 @@
 //   MAWS_REMOTE_E2E=1 npx playwright test e2e/remote-folder-more.spec.ts
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { NativeRoute } from '../test/support/rw/route';
 import { deskAt } from './support/remote-desk';
 import { q, startScene, type Ground, type Held, type SceneOptions } from './support/remote-folder';
+import { addressOf } from '../src/shared/machine/address';
 import type { MachineRef } from '../src/shared/machine/ref';
 import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
 import { chooseMachine, composerOf, invoke, linesWith, machineOf, newChatInNoProject, placeItem, projectChip, quietPort, quoting } from './support/remote-page';
@@ -191,6 +192,34 @@ for (const way of ['relay', 'direct'] as const) {
     }
   });
 }
+
+test('F9: a saved start for a chat B no longer has leaves the original draft, folder and terminal together', async () => {
+  await play('relay', 'recovery', { shots: 'rw9-f9' }, async (s, held, profile) => {
+    const d = deskAt(s, held, 'recovery', 0, 0);
+    await s.openFolder('recovery');
+    await d.prompted();
+    const pid = await d.pid();
+    const words = 'Keep this draft here';
+    await s.write(words);
+    const tab = await s.page.locator('[data-composer]:visible').first().getAttribute('data-composer');
+    expect(tab).toBeTruthy();
+    await expect.poll(async () => JSON.stringify(await invoke(s.page, 'session.intent.list', undefined))).toContain(words);
+    await held.a!.cleanup();
+    held.a = null;
+    // Recreate the local receipt of a successful spawn, but no session at that address on B.
+    const stamp = new Date();
+    const start = { tab, machine: s.b.ref, name: B_NAME, message: crypto.randomUUID(), pressedAt: stamp.getTime(), stands: 'started', session: addressOf(s.b.ref, crypto.randomUUID()), why: null, op: { opId: crypto.randomUUID(), opCreated: stamp.toISOString(), ledger: null } };
+    mkdirSync(join(profile, 'intents'), { recursive: true });
+    writeFileSync(join(profile, 'intents', 'intents.json'), JSON.stringify({ version: 1, intents: [], starts: [start] }));
+    await s.launch();
+    await quoting(expect(s.page.getByText('Can’t open the chat on B. Your draft is still in New chat.').first()).toBeVisible({ timeout: 60_000 }), s.said);
+    await s.shot('recovery');
+    await expect(composerOf(s.page)).toContainText(words);
+    await expect(projectChip(s.page, 'recovery')).toBeVisible();
+    expect(await d.pid()).toBe(pid);
+    expect(await s.running()).toEqual([]);
+  });
+});
 
 test('F9: a machine’s unseen page does not follow its address to new owners', async () => {
   await play('relay', 'unseen', { appEnv: { MAWS_E2E_BROWSER_IDLE_SUSPEND_MS: '100' }, shots: 'rw9-f9' }, async (s, held) => {

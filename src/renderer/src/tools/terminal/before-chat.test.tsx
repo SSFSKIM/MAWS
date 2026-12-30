@@ -289,6 +289,26 @@ describe('the same tab in an app started anew', () => {
     await waitFor(() => expect(localStorage.getItem('maws.terminals.owed-ends')).toBeNull());
   });
 
+  it('a list that arrives after Send gives the adopted shell its new session, including on disk', async () => {
+    const tab = 'terminal:late';
+    runs(tab);
+    choose(TARGET);
+    const listed = deferred<void>();
+    const answer = there.answer;
+    there.answer = (name, input) => name === 'pty.listBefore' ? listed.promise.then(() => answer(name, input)) : answer(name, input);
+    restored(tab, PARAMS);
+    await act(async () => {
+      useSessions.setState({ records: new Map([[NEXT, record(NEXT, { directory: '/new' })]]) });
+      useLayout.getState().handOver(A, NEXT);
+      await handOver(A, NEXT);
+      dropTarget(A);
+    });
+    listed.resolve();
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    expect(infoOf(tab)).toMatchObject({ appSessionId: NEXT, machine: OTHER_MACHINE });
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ there: { session: NEXT, machine: OTHER_MACHINE } });
+  });
+
   it('a missing shell is replaced in the session’s working folder on its machine, naming the old one in the notice', async () => {
     useSessions.setState({ records: new Map([[NEXT, record(NEXT, { directory: '/main', worktree: { path: '/new', branch: 'topic' } })]]) });
     const tab = 'terminal:lost';

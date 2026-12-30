@@ -21,6 +21,7 @@ import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-sess
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
 import { useLayout } from '../stores/layout';
+import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { startOf } from '../stores/starts';
@@ -29,6 +30,7 @@ import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
 import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
+import { useSetup } from './store';
 import { connectStarts, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -446,6 +448,38 @@ describe('after a quit', () => {
     expect(isStarting(useComposerStore.getState(), TAB)).toBe(false);
     expect([shows(TAB), shows(CHAT), useRemoteSpawn.getState().chosen.get(TAB)]).toEqual([true, false, target]);
     expect(fake.invoked('browser.tabs.handOver')).toEqual([]);
+  });
+
+  it('a window other than the presser never ends a live start or misses the move while waiting on a draft', async () => {
+    main.taken = true;
+    hasRecord();
+    main.say({ ...left, cut: false });
+    await pass(5_000);
+    expect(fake.invoked('session.drafts.get')).toEqual([]);
+    expect(shows(CHAT)).toBe(true);
+    expect(main.start).not.toBeNull();
+  });
+
+  it.each([true, false])('a second window moves on a recovered start only if the winner released the New chat (released: %s)', async (released) => {
+    main.taken = true;
+    main.say(left);
+    await pass(5_000);
+    expect(shows(TAB)).toBe(true);
+    if (released) useSetup.getState().applyIntentChanged({ appSessionId: TAB, intent: null });
+    main.gone();
+    await pass();
+    expect([shows(TAB), shows(CHAT)]).toEqual([!released, released]);
+    expect(fake.invoked('intent.startOver')).toEqual([]);
+  });
+
+  it('unlocks the original draft and says why when the machine permanently removed access', async () => {
+    await load();
+    useNotices.setState({ notices: [] });
+    void fake.fail('session.drafts.get', 'No access to this chat', 'internal', { refusal: 'removed' });
+    await pass();
+    expect(useNotices.getState().notices.at(-1)?.text).toContain('mini');
+    expect([main.start, shows(TAB), useRemoteSpawn.getState().chosen.get(TAB)]).toEqual([null, true, target]);
+    expect(main.order).not.toContain('discard');
   });
 
   it('waits out a grade refused while the new session is still being placed', async () => {

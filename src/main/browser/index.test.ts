@@ -424,6 +424,15 @@ describe('startBrowser: a session on another machine', () => {
     expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
   });
 
+  it('reuses an old local tab whose machine was implicit', () => {
+    const l = lab();
+    const tabId = 'b_aaaaaaaaaaaa';
+    l.browser.store.update(tabId, { url: PAGE });
+    const opened = l.browser.store.open({ appSessionId: A, url: PAGE, reuse: 'url', select: true });
+    expect(opened.tab.tabId).toBe(tabId);
+    l.browser.stop();
+  });
+
   it('keeps this Mac as the localhost of a web tab after Send and a restart', async () => {
     const l = lab();
     l.browser.store.handOver(A, R_KEY as AppSessionId);
@@ -450,6 +459,20 @@ describe('startBrowser: a session on another machine', () => {
     expect(store.require(tabId).tab.url).toBe('');
     l.browser.stop();
     expect(readFileSync(l.file, 'utf8')).not.toContain('?q=1');
+  });
+
+  it('an aborted navigation cannot put a retired machine’s address back', () => {
+    const l = lab();
+    const { store } = l.browser;
+    const { tabId } = FORWARDED;
+    l.settled([OTHER, 'mine']);
+    store.load(tabId, PAGE);
+    store.navigationCommitted(tabId, { url: PAGE, canGoBack: false, canGoForward: false });
+    store.cross(tabId, 'https://a.test/');
+    l.settled([OTHER, 'enrolled anew']);
+    store.loadStopped(tabId, { canGoBack: false, canGoForward: false });
+    expect(store.require(tabId).tab.url).not.toBe(PAGE);
+    l.browser.stop();
   });
 
   it('clears Back to a retired machine without closing the web page in front', () => {

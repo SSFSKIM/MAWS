@@ -244,6 +244,15 @@ function adoptRemote(state: TerminalTabState, holder: Holder): RemoteAdoption {
     .then((adopting) => Promise.all(adopting.map(attach)))
     .then((ids) => {
       if (adoption.listedOwn && ids.every((id) => id === null)) adoption.unreached = true; // it runs, and could not be attached to
+      // Send can run while the list is out. Its follow then saw no registry entry, and the
+      // tab's params in memory still name the old chat even though the layout has moved.
+      const session = holder.chat !== null && holder.start !== undefined ? becameOf(holder.chat) : null;
+      if (session !== null && holder.chat !== null) {
+        terminals.follow(holder.chat, session);
+        const there = thereOf(useLayout.getState().panelParams[label]);
+        if (there === null && sessionHolder(session, ipc.localMachine).machine === holder.machine) terminals.handedOver(holder.chat, session, holder.machine);
+        state.params = { ...state.params, there: there ?? undefined };
+      }
       adoption.done = true;
     });
   remoteAdoptions.set(state, adoption);

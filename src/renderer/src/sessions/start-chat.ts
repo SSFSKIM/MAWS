@@ -40,6 +40,7 @@ import { draftHeldAs, keepsFilesHere, readRemoteDraft, saveRemoteDraft, tookRemo
 import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
+import { toast } from '../stores/notices';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { applyStart, followStarts, forgetStart, holdsWords, letGo, startOf, useStarts } from '../stores/starts';
@@ -187,8 +188,22 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
     if (cut()) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
   }
   await intentsListed(client);
-  // A start from an earlier run is not proof that the chat still exists. Check before even a window that
-  // doesn't win the words can move its tabs. A message already held with a live session needs no draft.
+  const shown = mine === null ? undefined : liveDraftDoc(from);
+  const taken = await client.invoke('intent.startTake', { tab: from });
+  if (!taken.ok || !taken.value.won) {
+    // A live press already heard that the session started. In recovery, the winning window
+    // discards the New chat before it forgets a successful start, but leaves it on a refusal.
+    if (!start.cut) return moveToSession(from, to, client);
+    const released = () => !useSetup.getState().intents.has(from);
+    await until(() => released() || startOf(from) !== start, [useSetup, useStarts]);
+    if (released()) return moveToSession(from, to, client);
+    const next = startOf(from); // main offers the same start again if the winning window closed
+    if (next?.message === message) return moveIn(next, client);
+    return;
+  }
+
+  // Only the winner can release the start. Check that its chat is still there before moving any
+  // tools. A message already held with a live session needs no draft.
   let recovered: Draft | null = null;
   if (mine === null && (!useSessions.getState().records.has(to) || !intentOf(message))) {
     let denied = 0;
@@ -203,13 +218,13 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
       // refusedWhileOpening). Keep the grace for that answer only. A failed read proves nothing.
       const refusal = (read.error.issues as { refusal?: unknown } | null)?.refusal;
       denied = refusal === 'grade' ? denied + 1 : 0;
-      if (denied >= 3 || read.error.message === `unknown app session: ${bareOf(to)}`) return over(from, client);
+      if (denied >= 3 || refusal === 'removed' || refusal === 'not-offered' || read.error.message === `unknown app session: ${bareOf(to)}`) {
+        toast({ level: 'warning', text: `Can’t open the chat on ${start.name}. Your draft is still in New chat.`, actions: [], dismissible: true });
+        return over(from, client);
+      }
       await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
     }
   }
-  const shown = mine === null ? undefined : liveDraftDoc(from); // before the tab moves; another window's box may never have shown these words
-  const taken = await client.invoke('intent.startTake', { tab: from });
-  if (!taken.ok || !taken.value.won) return moveToSession(from, to, client);
   markSpawnedHere(to);
   let landed: string | null = null;
   const left = intentOf(message) !== undefined;

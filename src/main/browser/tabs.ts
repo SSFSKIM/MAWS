@@ -488,9 +488,7 @@ export class TabStore {
     this.selected.delete(from);
     this.markSession(from);
     for (const entry of moving) {
-      // Earlier tabs can still mean this Mac by omission. Make that explicit before changing their session.
-      const machine = entry.tab.machine ?? this.deps.machineOf?.(from);
-      entry.tab = { ...entry.tab, appSessionId: to, ...(machine !== undefined && { machine }) };
+      entry.tab = { ...entry.tab, appSessionId: to };
       this.changed(entry);
     }
     if (selected != null && this.selected.get(to) == null) this.setSelected(to, selected);
@@ -574,6 +572,7 @@ export class TabStore {
       } else if (tab.machine === machine) {
         // Back from a site, including after an unseen suspension, must not replay a machine address.
         entry.crossing = null;
+        if (entry.pending && isLoopbackLink(entry.pending.url)) entry.pending = null;
         if (entry.unseen?.history?.entries.some(({ url }) => isLoopbackLink(url))) entry.unseen = null;
         if (view && !view.webContents.isDestroyed() && view.webContents.navigationHistory.getAllEntries().some(({ url }) => isLoopbackLink(url))) {
           view.webContents.navigationHistory.clear();
