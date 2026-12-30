@@ -73,7 +73,7 @@ async function machine(options: StartOptions = {}): Promise<{ f: Fixture; renew:
   const renew = new Renew();
   services.renew = renew;
   services.parts = parts;
-  return { f: await startEndpoint(org, started, { ...options, services }), renew };
+  return { f: await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: () => null }, ...options, services }), renew };
 }
 let version = 0;
 async function grant(f: Fixture, member: string, rights: Grant['rights']): Promise<void> {
@@ -200,6 +200,21 @@ describe('what stops and what goes on', () => {
     renew.terminalsStand = OLDER;
     renew.held = [shell('p1', { appSessionId: 'pane-1' })];
     expect((await stops(await openRemote(f, org.a1, org.A), 'terminals')).stops).toEqual([{ kind: 'terminal', ptyId: 'p1', session: 'la-1', cwd: '/work/p1' }]);
+  });
+
+  it('while the index that places those isn’t loaded, who sees a terminal session is told that the list may lack some', async () => {
+    let ready = false;
+    const { f, renew } = await machine({ sheetBindings: { ready: () => ready, of: () => null } });
+    await sessions(f, { 'app-seen': SEEN });
+    renew.terminalsStand = OLDER;
+    renew.held = [shell('p1', { appSessionId: 'app-seen' })];
+    const a = await openRemote(f, org.a1, org.A);
+    expect((await stops(a, 'terminals')).known).toEqual({ stops: true, goesOn: true });
+    await sminos(f);
+    await until(() => f.endpoint.rl10.members.get('la-1') !== null, 'the terminal session');
+    expect((await stops(a, 'terminals')).known.stops).toBe(false);
+    ready = true;
+    expect((await stops(a, 'terminals')).known.stops).toBe(true);
   });
 
   it('without the right to terminals none is told, with no folder of one, and that isn’t called an empty list', async () => {

@@ -25,6 +25,8 @@ export interface MachineRestartContext {
   sessions(): { held: readonly (HeldSession & { listed: boolean })[]; whole: boolean };
   /** The app session a terminal session's own terminals are under, where the loaded index knows. */
   appOf(engineSession: string): string | null;
+  /** That index is loaded. */
+  indexed(): boolean;
   /** The engine host's process that said it can't write down what is asked; null: none did, or another one has said since that it can. */
   chatsClosed(): { by: string | null } | null;
 }
@@ -112,8 +114,10 @@ export class MachineRestart {
 
   #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null): Stops {
     const terminals = held === null ? [] : this.#told(held, ranks, chats);
-    const known = held !== null; // the list is asked for only under the right to it
     const { held: all, whole } = this.#ctx.sessions();
+    // the list is asked for only under the right to it; and a terminal of a terminal session they see may be one that nobody can place yet
+    const placed = this.#ctx.indexed() || !all.some((each) => each.target.lane === 'A' && this.#holds(ranks, each, 'view'));
+    const known = held !== null && placed;
     const sessions = all.flatMap((each): StopsItem[] => (each.listed && this.#holds(ranks, each, 'list') ? [{ kind: 'session', session: each.listingId! }] : []));
     if (of === 'update') {
       const open = new Set(renew?.pages() ?? []);
@@ -122,11 +126,11 @@ export class MachineRestart {
     }
     const fault = renew === null ? null : this.#fault(of, renew);
     if (fault === null || renew === null || (fault.ends === 'told' && terminals.length === 0)) {
-      return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && ranks.holdsRight('shell')), goesOn: true } };
+      return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && placed && ranks.holdsRight('shell')), goesOn: true } };
     }
     if (of === 'terminals') {
       const stops = fault.ends === 'told' ? terminals : [];
-      return { can: 'yes', start: this.#word(of, fault, stops), stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole), goesOn: whole } };
+      return { can: 'yes', start: this.#word(of, fault, stops), stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole && placed), goesOn: whole } };
     }
     const why = fault.older ? 'older' : renew.room();
     return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };

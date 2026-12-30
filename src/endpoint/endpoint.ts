@@ -1127,6 +1127,7 @@ export class Endpoint implements EndpointModule {
         whole: this.rl10.connected && this.#restated && !this.rl10.members.restating,
       }),
       appOf: (session) => sheetBindings.of(session)?.appSessionId ?? null,
+      indexed: () => sheetBindings.ready(),
       chatsClosed: () => this.#engineHostLedger,
     });
     // RW11 H1: what this machine says of itself (machine-says.ts): the `machine` feed and `machine.check`
