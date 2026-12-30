@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { HistoryFindAnswerSchema, pieceText, type HistoryFrom, type HistorySearch } from '@shared/graph/history-place';
+import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { HistoryFindInput } from '@shared/ipc/schema/history';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { findPartsOf, fold, matchesIn } from '../../renderer/src/transcript/model/find';
+import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
+import { rowsOf, withAllExpanded } from '../../renderer/src/transcript/model/derive';
+import { PageCache } from './page-cache';
+import { Places } from './places';
+
+const conversation = 'test' as SessionId;
+const appSessionId = 'app' as AppSessionId;
+const of = { conversation };
+const user = (uuid: string, parentUuid: string | null, content: unknown = uuid) => ({ type: 'user', uuid, parentUuid, cwd: '/work', message: { role: 'user', content } });
+const reply = (uuid: string, parentUuid: string, ...blocks: unknown[]) => ({ type: 'assistant', uuid, parentUuid, message: { role: 'assistant', id: 'api-'+uuid, content: blocks.map(b => typeof b === 'string' ? { type: 'text', text: b } : b) } });
+const lines = (...rows: unknown[]) => rows.map(row => JSON.stringify(row) + '\n').join('');
+type From = HistoryFindInput['from'];
+const end: From = { end: true };
+const next = ({ branch, next }: HistorySearch): From => ({ branch, edge: next });
+
+function setup(...rows: unknown[]) {
+  const file = new MemoryFileReader(lines(...rows));
+  const cache = new PageCache(64 * 1024 * 1024);
+  const places = new Places(120000);
+  const source = {
+    conversation, appSessionId, path: file.path, open: () => file,
+    options: { sessionId: conversation, appSessionId, agent: null, holders: () => 1, cache },
+  };
+  const window = async (from: HistoryFrom, maxBytes = 1048576) => {
+    for (;;) {
+      const answer = await places.window({ of, from, maxBytes }, source);
+      if (answer.is === 'window') return answer;
+      if (answer.is !== 'reading') throw Error(JSON.stringify(answer));
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  };
+  const ask = async (words: string, from: From = end, direction: HistoryFindInput['direction'] = 'earlier') =>
+    HistoryFindAnswerSchema.parse(await places.find({ of, words, from, direction }, source));
+  const search = async (...args: Parameters<typeof ask>) => {
+    for (let i = 0; i < 300; i++) {
+      const answer = await ask(...args);
+      if (answer.is === 'searched') return answer;
+      if (answer.is !== 'reading') throw Error(JSON.stringify(answer));
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    throw Error('reading did not finish');
+  };
+  const all = async (words: string, from: From = end, direction: HistoryFindInput['direction'] = 'earlier') => {
+    const hits = [];
+    let share = 0;
+    for (let i = 0; i < 300; i++) {
+      const page = await search(words, from, direction);
+      expect(page.share).toBeGreaterThanOrEqual(share);
+      share = page.share;
+      if (page.match) hits.push([page.match.message, page.match.block, page.match.start]);
+      if (page.done) { expect(share).toBe(1); return hits; }
+      from = next(page);
+    }
+    throw Error('did not finish');
+  };
+  return { file, window, ask, search, all, stop: () => places.stop() };
+}
+
+describe('history.find', () => {
+  it('has the same ordered matches as Find over the fully loaded rows after branch changes, both ways', async () => {
+    const rows: unknown[] = [user('start', null)];
+    for (let i = 0; i < 24; i++) {
+      rows.push(user('u'+i, i === 0 ? 'start' : 'a'+(i - (i % 7 === 0 ? 4 : 1)), i % 3 ? 'one Straße two STRASSE' : 'none'));
+      rows.push(reply('a'+i, 'u'+i, 'strasse', { type: 'thinking', thinking: 'strasse' }, 'Straße\nstrasse'));
+    }
+    const { all, window, stop } = setup(...rows);
+    const loaded = await window(end);
+    const expected = rowsOf(withAllExpanded(applyEvents(createState(conversation, null), loaded.events))).flatMap(row => {
+      if (row.kind !== 'user' && row.kind !== 'assistant_text') return [];
+      return findPartsOf(row, () => '').flatMap(part => matchesIn(part.words ?? (row.kind === 'user' ? row.text : row.markdown), fold('strasse').folded)
+        .map(hit => [row.messageUuid, row.kind === 'user' ? undefined : row.blockIndex, hit.start]));
+    });
+    expect(expected.length).toBeGreaterThan(30);
+    expect(await all('strasse')).toEqual([...expected].reverse());
+    expect(await all('strasse', { branch: loaded.branch, place: { message: 'start' as MessageUuid } }, 'later')).toEqual(expected);
+    stop();
+  });
+
+  it('searches Markdown words, accepted messages and call lines, never hidden targets, thoughts or tool results', async () => {
+    const { all, stop } = setup(
+      user('a', null, 'a [few](https://hidden.com) **days** ago'),
+      reply('b','a', { type: 'tool_use', name: 'Read', id: 'r', input: { file_path: '/tmp/days.ts' } }, { type: 'thinking', thinking: 'hidden' }),
+      user('c','b', [{ type: 'tool_result', tool_use_id: 'r', content: 'hidden' }]),
+      reply('d','c', { type: 'tool_use', name: 'mcp__to-human__message', id: 'm', input: { text: 'Two **days**' } }),
+      user('e','d', [{ type: 'tool_result', tool_use_id: 'm', content: 'sent' }]),
+    );
+    expect(await all('few days')).toEqual([['a', undefined, 2]]);
+    expect(await all('days')).toEqual([['d', 0, 4], ['b', 0, 5], ['a', undefined, 6]]);
+    expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it('resumes from the edge of what was loaded and rejects its continuation after a rewind', async () => {
+    const { file, ask, search, window, stop } = setup(user('a', null, 'needle'), reply('b','a','needle'), user('c','b','needle'+' '.repeat(10000)));
+    const last = await window(end, 8192);
+    const earlier = await search('needle', { branch: last.branch, edge: last.before! });
+    expect(earlier.match?.message).toBe('c');
+    const first = await search('needle', next(earlier));
+    expect(first.match?.message).toBe('b');
+    file.append(lines(user('new','a','needle')));
+    expect(await ask('needle', next(first))).toEqual({ is: 'stale' });
+    expect((await search('needle')).match?.message).toBe('new');
+    stop();
+  });
+
+  it('stops inside a huge prompt, yields to other work and opens on each hit, even across a cut', async () => {
+    const text = 'needle ' + 'x'.repeat(1024 * 1024 - 10) + 'needle' + 'y'.repeat(8 * 1024 * 1024 - 3);
+    const { file, search, window, stop } = setup(user('big', null, text), user('last', 'big'));
+    await window(end, 8192);
+    let from: From = end;
+    const hits = [];
+    let paused = false;
+    for (let i = 0; i < 50; i++) {
+      file.ranges.length = 0;
+      let yielded = false;
+      setImmediate(() => { yielded = true; });
+      const answer = await search('needle', from);
+      expect(file.ranges.reduce((total, r) => total + r.length, 0)).toBeLessThanOrEqual(8 * 1024 * 1024);
+      if (!answer.done && !answer.match) { expect(yielded).toBe(true); paused = true; }
+      if (answer.match) {
+        const on = await window({ branch: answer.branch, on: answer.match.edge }, 8192);
+        expect(on.events.map(pieceText).join('')).toContain('needle');
+        hits.push(answer.match.start);
+      }
+      if (answer.done) break;
+      from = next(answer);
+    }
+    expect(paused).toBe(true);
+    expect(hits).toEqual([1024 * 1024 - 3, 0]);
+    stop();
+  });
+});

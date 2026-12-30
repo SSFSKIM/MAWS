@@ -13,6 +13,7 @@ export class HistoryBranch {
   readonly positions: number[] = [];
   readonly messages = new Map<MessageUuid, number>();
   readonly replaced = new Set<MessageUuid>();
+  readonly results = new Map<string, number>();
   readonly turns = new Set<number>();
   private readonly prompts = new Map<MessageUuid, MessageUuid | null>();
   private readonly cuts: number;
@@ -90,6 +91,7 @@ export class HistoryBranch {
       if (!this.messages.has(message)) this.messages.set(message, at);
     }
     if (fields.kind === 'turn.started') this.turns.add(at);
+    if (fields.kind === 'tool.result' && fields.toolUseId !== null) this.results.set(fields.toolUseId, p);
     this.positions.push(p);
   }
 }

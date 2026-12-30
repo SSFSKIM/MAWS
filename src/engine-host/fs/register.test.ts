@@ -56,6 +56,10 @@ describe('the engine host serves fs.* through the host protocol', () => {
     expect(await read({ conversation: S1 }, 'one')).toMatchObject({ is: 'window', conversation: S1, session: { is: 'there', appSessionId: null } });
     expect(await read({ conversation: S1 }, 'child', 'side')).toMatchObject({ is: 'window', events: expect.arrayContaining([expect.objectContaining({ content: 'child', agentId: 'side' })]) });
     expect(await read({ conversation: other }, 'child', 'side')).toEqual({ is: 'gone', why: 'absent' });
+    fake.deliver({ t: 'req', id: 'search', name: 'history.find', input: { of: { conversation: S1 }, from: { end: true }, words: 'child', direction: 'earlier', agent: 'side' } });
+    await expect.poll(() => fake.posted.find(m => m.t === 'res' && m.id === 'search'), { interval: 5 }).toMatchObject({
+      ok: true, value: { is: 'searched', match: { message: 'child' } },
+    });
     expect(service!.state()).toMatchObject({ bound: 0, followed: [] });
     expect(service!.pinnedBytes()).toBe(0);
     const appSessionId = 'app' as AppSessionId;

@@ -7,18 +7,18 @@ import type { HistoryWindowInput } from '@shared/ipc/schema/history';
 import { jsonFloor } from './follow-index';
 import type { HistoryBranch, PlaceSource } from './history-branch';
 
-type Gap = { at: number; offset: number };
-const gap = (at: number, offset = 0): Gap => ({ at, offset });
+export type Gap = { at: number; offset: number };
+export const gap = (at: number, offset = 0): Gap => ({ at, offset });
 const bytes = (item: unknown) => Buffer.byteLength(JSON.stringify(item));
 
-function encode(branch: string, { at, offset }: Gap): HistoryEdge {
+export function encode(branch: string, { at, offset }: Gap): HistoryEdge {
   const b = Buffer.allocUnsafe(8);
   b.writeUInt32BE(at);
   b.writeUInt32BE(offset, 4);
   return (branch + '.' + b.toString('base64url')) as HistoryEdge;
 }
 
-function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
+export function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
   if (!edge.startsWith(branch + '.')) return null;
   const b = Buffer.from(edge.slice(branch.length + 1), 'base64url');
   if (b.length !== 8) return null;
