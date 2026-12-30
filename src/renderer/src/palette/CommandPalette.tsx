@@ -434,7 +434,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
     if (hit?.ended) {
       if (hit.place) {
         close();
-        openPlace({ machine, here, title: hit.title, place: hit.place });
+        openPlace({ machine, here, place: hit.place });
       } else if (hit.locate) {
         const pick = {};
         locating.current = pick;
@@ -444,7 +444,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
           const place = result?.ok && result.value.hits.find(row => row.ended && row.appSessionId === appSessionId)?.place;
           if (!place) return say(result?.ok ? 'This message is no longer here.' : 'Couldn’t open this conversation.');
           close();
-          openPlace({ machine, here, title: hit.title, place });
+          openPlace({ machine, here, place });
         });
       }
       return;

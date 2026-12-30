@@ -272,7 +272,7 @@ describe('conversation search across machines', () => {
       await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'before', ended: true, title: 'Old lighthouse', lastAt: new Date(Date.now() - 6 * 86400000).toISOString(), snippet: 'deploy here', place }], ended: 'complete', indexing: false, incomplete: false }));
       expect(options('Studio')[0]).toContain('Ended · 6d');
       await userEvent.click(within(dialog()).getByText('Old lighthouse'));
-      expect(open).toHaveBeenCalledWith({ machine: OTHER_MACHINE, place, title: 'Old lighthouse', here: false });
+      expect(open).toHaveBeenCalledWith({ machine: OTHER_MACHINE, place, here: false });
     } finally { open.mockRestore(); }
   });
 

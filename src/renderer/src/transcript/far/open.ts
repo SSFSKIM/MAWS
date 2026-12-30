@@ -14,10 +14,7 @@ import { conversationIn, goToPlace, listedIn } from './go';
 export const READ_TOOL = 'conversation';
 export interface ToRead { machine: string; place: Place }
 /** `here`: in the space in front, its session's tab too. `session`: the one the caller was given with the place. */
-// A title from a result is private. The fresh open alone can lend it to an
-// authorized answer that lacks one, never the layout or a restored tab.
-export const pickedTitles = new WeakMap<object, string>();
-export interface ToOpen extends ToRead { title?: string; here?: boolean; session?: AppSessionId }
+export interface ToOpen extends ToRead { here?: boolean; session?: AppSessionId }
 
 /** The session's tab a place of its machine is gone to in: never one on another machine, which would be somewhere else without a word. */
 function tabFor({ machine, place: { conversation }, session }: ToOpen): AppSessionId | undefined {
@@ -39,9 +36,7 @@ export function openPlace(to: ToOpen): void {
     void goToPlace({ tab: session, machine, place });
     return;
   }
-  const params = { machine, place };
-  if (to.title) pickedTitles.set(params, to.title);
-  panelHost.addTool<ToRead>(READ_TOOL, { appSessionId: shownSession(), params, at: { place: 'main' } });
+  panelHost.addTool<ToRead>(READ_TOOL, { appSessionId: shownSession(), params: { machine, place }, at: { place: 'main' } });
   layout.revealMain();
   layout.closeDestination();
 }

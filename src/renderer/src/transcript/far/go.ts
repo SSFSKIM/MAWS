@@ -288,7 +288,7 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
  * To a place in the tab opened to read its conversation in (./open.ts): there is no present to look in, nor to read back.
  * `openAt`: where another machine lists the conversation by now, and this one has nothing of it, to go there.
  */
-export async function readPlace(tab: string, { machine, place, title }: { machine: string; place: Place; title?: string }, openAt: (machine: string) => void): Promise<Arrival> {
+export async function readPlace(tab: string, { machine, place }: { machine: string; place: Place }, openAt: (machine: string) => void): Promise<Arrival> {
   stopGoing(tab);
   const ended = new AbortController();
   going.set(tab, { machine, stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
@@ -299,9 +299,7 @@ export async function readPlace(tab: string, { machine, place, title }: { machin
   going.delete(tab);
   setFar(tab, { going: null });
   if (heard.is === 'window') {
-    const shown = title && heard.session.is === 'ended' && !heard.session.title
-      ? { ...heard, session: { ...heard.session, title } } : heard;
-    openFar(tab, new FarWindow(machine, shown), around);
+    openFar(tab, new FarWindow(machine, heard), around);
     return 'window';
   }
   const elsewhere = heard.is === 'gone' && heard.why !== 'cleaned' ? null : listedElsewhere(conversation, machine);
