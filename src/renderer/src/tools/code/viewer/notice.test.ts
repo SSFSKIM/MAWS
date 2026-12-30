@@ -41,7 +41,8 @@ const ROWS: Row[] = [
   // another machine, the outside act (U6f): its answer leads with "Not opened: "
   ['the act ran and found no file', act('not found: /elsewhere/gone.md'), studio(true), 'file', 'not-found', ['No file at this path on studio.'], false],
   ['the act refused at grade is the act’s sentence, not the read’s', actRefused('grade'), studio(true), 'file', 'said', [refusalWords('files.readOutside', 'studio', 'grade')], false],
-  ['the act not sent, the machine offline', actRefused('offline', 'host_unavailable'), studio(true), 'file', 'unreachable', ['studio is not reachable.'], true],
+  ['the act not sent, the machine offline', actRefused('offline', 'host_unavailable'), studio(true), 'file', 'unreachable', ['studio doesn’t answer.'], true],
+  ['the machine removed', actRefused('offline', 'host_unavailable'), { ...studio(true), away: 'studio was removed' }, 'file', 'unreachable', ['studio was removed.'], true],
   // the branch review: an answer the machine did not keep, twice, is asked for again by Retry
   ['the act’s answer not kept', notKept, studio(true), 'file', 'other', [OTHER_FILE], true],
 ];

@@ -259,12 +259,12 @@ export const frontOf = (state: Pick<LayoutState, 'main'>): string => model.activ
 /** The logical answer the readers of §N ask: a page is open, so nothing behind it is on screen. It decides the size of nothing and unmounts nothing a page hides: what is hidden stays mounted at its box (M5, decision 2). */
 export const pageOpen = (state: Pick<LayoutState, 'destination'>): boolean => state.destination !== null;
 
-/** What the person is looking at: 'settings', 'page:<kind>', a project's list by its project too, or the shown space and its tab in front. */
+/** What the person is looking at: 'settings', 'page:<kind>', a project's list and a machine's page by whose it is too, or the shown space and its tab in front. */
 export function placeOf(state: Pick<LayoutState, 'shown' | 'main' | 'destination' | 'settings'>): string {
   if (state.settings !== null) return 'settings';
   if (state.destination !== null) {
-    const project = openProjectOf(state.destination);
-    return `page:${state.destination.kind}${project === null ? '' : `:${project}`}`;
+    const at = state.destination.kind === 'machine' ? state.destination.ref : openProjectOf(state.destination);
+    return `page:${state.destination.kind}${at === null ? '' : `:${at}`}`;
   }
   return `${space.shownKey(state)} ${frontOf(state)}`;
 }

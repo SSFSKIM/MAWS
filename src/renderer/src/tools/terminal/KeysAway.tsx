@@ -4,7 +4,9 @@
 // moment's cut. Where the screen is written down to its foot, the surface is moved up by the line's height (`lift`), so
 // the prompt stays in view; where there is room below, nothing moves. A size refusal can come while output is flowing.
 import { useLayoutEffect, useRef } from 'react';
+import { silentWords } from '@shared/machine/condition';
 import { useLinkWords } from '../../app/machine-mark';
+import { SeeAway } from '../../machine/See';
 import { terminals, type TerminalInfo } from '../../terminal/registry';
 import type { TerminalProbe } from '../../terminal/renderer';
 import { TERMINAL } from './copy';
@@ -20,7 +22,7 @@ export function reachesFoot(probe: TerminalProbe, height: number, whole: number)
 
 export function KeysAway({ info, name, lift }: { info: TerminalInfo; name: string; lift(by: number): void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const words = useLinkWords(info.machine, name) ?? TERMINAL.silent(name);
+  const words = useLinkWords(info.machine, name) ?? silentWords(name);
   const text = info.keysAway !== null ? TERMINAL.keysAway(words, info.keysAway === 'let-go')
     : info.inputRefusal === 'too-large' ? TERMINAL.pasteTooLarge : TERMINAL.inputFull(name);
   useLayoutEffect(() => {
@@ -44,7 +46,7 @@ export function KeysAway({ info, name, lift }: { info: TerminalInfo; name: strin
   }, [info.id, lift, text]);
   return (
     <div ref={ref} role="status" aria-label={TERMINAL.keysAwayLabel} data-keys-away="" className="absolute inset-x-0 bottom-0 border-t border-border bg-bg-raised px-2 py-1 text-ui-sm text-fg-muted">
-      {text}
+      {text}<SeeAway machine={info.machine} />
     </div>
   );
 }

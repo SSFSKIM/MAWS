@@ -117,7 +117,7 @@ function Where({ status, mark, directory }: { status: GitStatus; mark: MachineMa
   const words = detached ? SCM_COPY.detached(status.head) : SCM_COPY.branch(status.branch!);
   const least = detached ? words : SCM_COPY.branch(shortest(status.branch!));
   const worktree = status.isWorktree ? `· ${SCM_COPY.worktree}` : null;
-  const label = mark.local ? null : mark.offline ? `${mark.name} · ${SCM_COPY.offline}` : mark.name;
+  const label = mark.local ? null : mark.offline && mark.short !== null ? `${mark.name} · ${mark.short}` : mark.name;
   const fit = useLineFit(line, whereOf, sameWhere, WHOLE_WHERE, `${words}\0${worktree}\0${label}`);
   return (
     <div className="shrink-0 border-b border-border px-3 py-1.5 text-ui">

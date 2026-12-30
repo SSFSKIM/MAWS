@@ -16,6 +16,7 @@ import { SLOW_TICK_MS, useTicker } from '../../tools/agents/subagents/shared';
 import { AGENT_TOOL_IDS } from '../../tools/agents/tool-ids';
 import { AttentionSymbol } from '../../ui/AttentionSymbol';
 import { Standing } from '../../ui/standing';
+import { awayFrom } from '../session-standing';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
 import { useHeldRecord } from '../../lane-a/terminal-records';
@@ -42,7 +43,7 @@ export function NowCard({ appSessionId }: { appSessionId: AppSessionId }) {
   return (
     <section aria-label={COPY.title} data-stand={stand.kind} className="shrink-0 border-b border-border px-2.5 pt-1.5 pb-2 text-ui text-fg">
       {away ? (
-        <Standing inCard className="px-0! pb-0!" state={{ kind: 'away', machine: machine.name, since: machine.since, returns: COPY.returns }} />
+        <Standing inCard className="px-0! pb-0!" state={awayFrom(machine, COPY.returns)} />
       ) : (
         // over: its time goes under words that leave it no room; while it runs the line never wraps
         <div className={`flex min-h-[22px] min-w-0 items-center gap-x-2 ${stand.ended === null ? '' : 'flex-wrap'}`}>

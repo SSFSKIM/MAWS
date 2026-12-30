@@ -185,7 +185,7 @@ describe('a chat set to a folder on another machine', () => {
     expect(row()?.dataset.offline).toBeUndefined();
     roster([studio({ state: 'down', generation: 0 })]);
     expect(row()?.getAttribute('aria-label')).toContain('studio doesn’t answer');
-    expect(within(row()!).getByText('offline')).toBeTruthy();
+    expect(within(row()!).getByText('doesn’t answer')).toBeTruthy();
   });
 
   it('sits under its project on that machine, the deepest that holds it, and in Chats where it has none', () => {

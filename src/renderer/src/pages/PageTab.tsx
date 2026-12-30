@@ -17,9 +17,13 @@ import { ArtifactsIcon, CustomizeIcon, FleetIcon, ProjectsIcon } from '../ui/wor
 import { fleetBack, fleetLeftOf } from '../fleet-page/left';
 import { PAGES } from './copy';
 import { PAGE_KINDS, pageToolId, START, type PageOpen } from './open';
+import { useMachines } from '../stores/machines';
+import { ipc } from '../ipc/client';
+import { setName } from '../panel/host';
+import { MachineIcon } from '../composer/frame/ScopeIcons';
 import { holdPage, letPageGo, likeThePage, PagePlaceContext, type PageKind, type PagePlace } from './place';
 
-const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: FleetIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon };
+const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: FleetIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon, machine: MachineIcon };
 
 interface PageTabState {
   id: string;
@@ -44,8 +48,9 @@ function pageTool(kind: PageKind): PanelTool<PageTabState, PageParams | undefine
     pinnable: false, // one shown in every session would stand beside a space's own, and what a page may have open once would be open twice
     multiInstance: false,
     page: true,
+    ...(kind === 'machine' && { menu: false }), // there is a page of each: its own row and page open it
     createState({ instanceId, params, restored }) {
-      const at = createStore<{ to: Destination }>()(() => ({ to: addressOf(kind, params?.at) ?? START[kind] }));
+      const at = createStore<{ to: Destination }>()(() => ({ to: addressOf(kind, params?.at) ?? (kind === 'machine' ? { kind, ref: ipc.localMachine } : START[kind]) }));
       let kept: Record<string, unknown> = {};
       const store = () => useLayout.getState().setPanelParams(instanceId, { at: at.getState().to, ...(Object.keys(kept).length > 0 && { state: kept }) });
       if (typeof params?.state === 'object' && params.state !== null) kept = { ...params.state };
@@ -75,7 +80,7 @@ function pageTool(kind: PageKind): PanelTool<PageTabState, PageParams | undefine
     render: PageTab,
   };
 }
-export const pageTools: readonly PanelTool<PageTabState, PageParams | undefined>[] = PAGE_KINDS.map(pageTool);
+export const pageTools: readonly PanelTool<PageTabState, PageParams | undefined>[] = [...PAGE_KINDS, 'machine' as const].map(pageTool);
 
 const focusSeen = new WeakMap<PageTabState, number>(); // the last focus request each tab's body answered
 
@@ -85,6 +90,8 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   const covered = useLayout((s) => s.destination?.kind === kind);
   const box = useRef<HTMLDivElement>(null);
   const address = JSON.stringify(to);
+  const machine = useMachines((s) => (to.kind === 'machine' ? (s.machines.get(to.ref)?.name ?? s.left.get(to.ref)) : undefined));
+  useEffect(() => void (machine !== undefined && setName(state.id, { title: machine, by: PAGES.names.machine })), [machine, state.id]);
   const held = useKeyboard(box, to);
   const onScroll = useScrolled(box, state, address, covered);
   useEffect(() => {

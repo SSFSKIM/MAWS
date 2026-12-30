@@ -11,6 +11,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { DropRetryResult, GrantsView, OrgView } from '@shared/ipc/schema/org';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { accessibleText } from '../../test-support/accessible-text';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
@@ -39,24 +40,26 @@ const footButtons = () => within(foot('enroll')).queryAllByRole('button').map((b
 const notSigning = { root: false, maySign: false } as const;
 
 describe('Settings › Org: Machines (M4a)', () => {
-  it('a machine’s up state follows machines.changed while the org version stays the same', async () => {
+  it('what is wrong with a machine follows machines.changed while the org version stays the same, and nothing is said where nothing is', async () => {
     renderSection(signing(ROOT));
     await found('mini');
     expect(within(row('mini')).getByText('Not connected')).toBeTruthy(); // the roster names it not yet
     const reads = sent('org.view').length;
     machinesChanged([linked(MINI, 'connecting'), linked(VM, 'up')]);
     expect(within(row('mini')).getByText('Connecting…')).toBeTruthy();
-    expect(within(row('build-vm')).getByRole('img', { name: 'Up' })).toBeTruthy(); // a dot named Up (the word cut, G171)
+    expect(row('build-vm').querySelector('[data-machine-state]')).toBeNull();
     machinesChanged([linked(MINI, 'up'), linked(VM, 'down')]);
-    expect(within(row('mini')).getByRole('img', { name: 'Up' })).toBeTruthy();
-    expect(within(row('build-vm')).getByText('Offline')).toBeTruthy();
+    expect(row('mini').querySelector('[data-machine-state]')).toBeNull();
+    expect(row('build-vm').querySelector('[data-machine-state]')?.textContent).toMatch(/^(Doesn’t answer|Reconnecting…)$/);
+    fireEvent.click(within(row('mini')).getByRole('button', { name: 'mini' })); // its name leads to its page
+    expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: MINI });
     expect(sent('org.view')).toHaveLength(reads); // no new view: the version is the same
     expect(within(row('Org state')).getByText(/^Version 12 /)).toBeTruthy();
 
     // and a new head leaves the up state where the store has it
     emit(signing(ROOT, { head: { version: 13, issued: new Date().toISOString() } }));
     await vi.waitFor(() => expect(sent('org.view')).toHaveLength(reads + 1));
-    expect(within(row('mini')).getByRole('img', { name: 'Up' })).toBeTruthy();
+    expect(row('mini').querySelector('[data-machine-state]')).toBeNull();
   });
 });
 

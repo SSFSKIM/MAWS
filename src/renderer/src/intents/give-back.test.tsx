@@ -71,7 +71,7 @@ describe('the words of a message edited with no box open', () => {
   it('stay main’s where the save fails, and are a box’s once one opens with them', async () => {
     await edited();
     await answer('session.drafts.get', null);
-    await act(() => fake.fail('session.drafts.set', 'Not sent: mini is offline', 'host_unavailable'));
+    await act(() => fake.fail('session.drafts.set', 'Not sent: mini doesn’t answer', 'host_unavailable'));
     await settle();
     expect(mains()).toBe(true);
     const shown = await openBox();
@@ -107,7 +107,7 @@ describe('the words of a message edited with no box open', () => {
     fake.intents.add({ id: SECOND, to: R, stands: 'asks', text: 'and then' });
     await editMessage(fake.client, intentOf(SECOND)!);
     await settle();
-    await act(() => fake.fail('session.drafts.set', 'Not sent: mini is offline', 'host_unavailable')); // the first alone
+    await act(() => fake.fail('session.drafts.set', 'Not sent: mini doesn’t answer', 'host_unavailable')); // the first alone
     await settle();
     await answer('session.drafts.get', null);
     expect(JSON.stringify(fake.invoked('session.drafts.set').at(-1))).toMatch(/and then.*carry on/);

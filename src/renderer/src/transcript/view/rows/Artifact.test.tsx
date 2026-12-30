@@ -251,7 +251,7 @@ describe('the row of an agent’s delete', () => {
   it('on another machine Undo is disabled with its sentence as a line: offline, a build without the capability, a member who does not own it', async () => {
     useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
     const cases: [Partial<MachineState>, string][] = [
-      [{ state: 'down', generation: 0, since: new Date().toISOString(), owner: true }, 'Restore is unavailable while mini is offline.'],
+      [{ state: 'down', generation: 0, since: new Date().toISOString(), owner: true }, 'Restore is unavailable while mini doesn’t answer.'],
       [{ capabilities: [SESSION_ACTS_CAPABILITY], owner: true }, 'Can’t restore on mini yet. Update MAWS on mini and try again.'],
       [{ capabilities: [SESSION_ACTS_CAPABILITY, 'rl2.artifact-undelete'], owner: false }, 'Only mini’s owners can restore an artifact there.'],
     ];

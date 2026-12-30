@@ -81,13 +81,13 @@ describe('a remote lane A session’s transcript', () => {
     const older = c.rows.splice(0);
     c.prompt('Newer words.');
     let reads = 0;
-    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
+    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini doesn’t answer' } : { ok: true, result: { requested: true } }) });
     plane([snapshot(c.rows, true)]);
     await wait(() => user('Newer words.') !== undefined);
     const before = c.rows[0].uuid;
     transcript.loadOlder();
     await wait(() => transcript.state.getState().olderFailed !== null);
-    expect(transcript.state.getState()).toMatchObject({ phase: 'live', loadingOlder: false, olderFailed: 'mini isn’t reachable' });
+    expect(transcript.state.getState()).toMatchObject({ phase: 'live', loadingOlder: false, olderFailed: 'mini doesn’t answer' });
     c.answer('After the resume.'); // the replay resume: the watch's numbering goes on, with no reset and no snapshot
     plane([envelope('row', { row: c.rows.at(-1), agentId: null })]);
     await wait(() => reads === 2);
@@ -108,7 +108,7 @@ describe('a remote lane A session’s transcript', () => {
     const older = c.rows.splice(0);
     c.prompt('Newer words.');
     let reads = 0;
-    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } }) });
+    const { fake, transcript, plane, close } = await opened({ 'laneA.read': (input: { kind: string }) => (input.kind !== 'rows' ? NO_USAGE : ++reads === 1 ? { ok: false, code: 'failed', message: 'mini doesn’t answer' } : { ok: true, result: { requested: true } }) });
     plane([snapshot(c.rows, true)]); // one prompt: the pane is underfilled, and asks at once
     await wait(() => user('Newer words.') !== undefined);
     const before = c.rows[0].uuid;

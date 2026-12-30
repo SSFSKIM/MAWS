@@ -104,7 +104,7 @@ describe('the list', () => {
     try {
       await mount(addressOf(OTHER_MACHINE, 'app-elsewhere' as AppSessionId));
       await answer(read(1));
-      expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini is offline');
+      expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini doesn’t answer');
       expect(screen.queryByText('No peer sessions')).toBeNull();
     } finally {
       useMachines.getState().applyRoster([]);

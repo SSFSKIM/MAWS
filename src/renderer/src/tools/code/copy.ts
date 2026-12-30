@@ -1,6 +1,7 @@
 // Every sentence the code tools show (C8c execution document, Interfaces *Copy*; exact strings are decisions). M2 holds
 // the Files tool's and the viewer's; Review's join in M3.
 import { FILES_LIST_MAX_ENTRIES } from '@shared/ipc/schema/files';
+import { silentWords } from '@shared/machine/link-phase';
 
 // Sizes in binary units labelled KB and MB (`1.0 MB` is 1,048,576 bytes), as the acceptance reads them.
 export function formatSize(bytes: number): string {
@@ -122,7 +123,7 @@ export const NOTICE_COPY = {
   askAgent: 'Ask the agent to copy the file into this session’s folders to see it here.',
   notFound: (subject: Subject, machine: string | null) => `No ${subject} at this path${machine === null ? '' : ` on ${machine}`}.`,
   unreachableHere: "MAWS's service on this Mac is not answering.",
-  unreachable: (machine: string) => `${machine} is not reachable.`,
+  unreachable: (machine: string, away?: string) => `${away ?? silentWords(machine)}.`,
   notOnRecord: (machine: string) => `${machine} does not have this session on record right now.`,
   // the right sidebar's five states: a session a terminal runs there, whose files that machine sends to nobody, so no Retry
   runsInTerminal: (machine: string) => `A terminal on ${machine} runs this session, and MAWS there sends no files for it.`,
@@ -230,7 +231,7 @@ export const REVIEW_COPY = {
   // UX wave U5b-2 (§H's refusals told apart, for a commit's diff; §I): `null` names this Mac's service
   // The word cut: this Mac's form (N54) and a refusal (N56) without the wire's words
   commitNeedsReads: (machine: string | null) => (machine === null ? 'Diff unavailable: this Mac’s MAWS needs updating' : `Diff unavailable: ${machine} runs an older MAWS`),
-  commitOffline: (machine: string) => `Diff unavailable: ${machine} is offline`,
+  commitOffline: (why: string) => `Diff unavailable: ${why}`,
   commitRefused: (machine: string) => `Diff unavailable: ${machine} refused it`,
   refused: (message: string) => `Refused: ${message}`, // a diff tab's path outside the session's directories
   unknownRef: 'unknown ref',
@@ -322,7 +323,7 @@ export const REMOTE_CHOOSER_COPY = {
   openPrivate: (folder: string, machine: string) => `Open ${folder} on ${machine}? macOS protects this folder, and opening it may show a privacy prompt on ${machine}’s own screen.`,
   unreadable: (machine: string) => `MAWS on ${machine} cannot read this folder.`,
   noAnswer: (machine: string) => `${machine} has not answered yet.`,
-  unreachable: (machine: string) => `${machine} is not reachable.`,
+  unreachable: (machine: string, away?: string) => `${away ?? silentWords(machine)}.`,
   nothingThere: (machine: string) => `There is no file or folder at that path on ${machine}.`,
   notAFile: 'A folder or an app’s package cannot be opened here.', // U6e's sentence (the word cut, N34)
 } as const;

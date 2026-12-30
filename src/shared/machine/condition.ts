@@ -10,7 +10,7 @@ import { formatAgo } from '../app/date-format';
 import type { LinkPhase } from '../ipc/remote-unavailable';
 import type { MachineState } from '../ipc/schema/machines';
 import type { OrgStatus } from '../ipc/schema/org';
-import { phaseOf } from './link-phase';
+import { phaseOf, silentWords } from './link-phase';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type Activity, type Part, type PartSays } from './says';
 
 export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
@@ -85,8 +85,12 @@ const LINES = {
 const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
 
 export const removedWords = (machine: string): string => `This Mac is no longer allowed on ${machine}`;
+/** A row's word for a machine this app keeps no link to: whether it answers, nobody here knows. */
+export const NOT_LINKED = 'not connected';
 export const HERE_OFFLINE = 'This Mac is offline';
-export const silentWords = (machine: string): string => `${machine} doesn’t answer`; // what was tried: whether the machine is on, nobody here knows
+export { silentWords };
+export const readOnlyWords = (machine: string): string => `${machine} is set read-only`;
+export const orgOldWords = (machine: string): string => `${machine} hasn’t had the org’s state for a month`;
 
 /** What is in the way of the link; null while there is none, or while it is on its way. */
 export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): Fault | null {
@@ -101,6 +105,19 @@ export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTH
     : why.hub === 'unreachable' ? [`Neither ${machine} nor the hub answers`, 'try']
     : [silentWords(machine), 'try'];
   return fault('silent', 'route', ACTIVITIES, words, 'doesn’t answer', { presses: [press] });
+}
+/** Why the machine is away, as another sentence gives it for its reason: "Sending is unavailable while studio doesn’t answer". */
+export function awayReason(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): string {
+  switch (linkFault(phase, machine, why)?.name) {
+    case 'removed':
+      return `this Mac isn’t allowed on ${machine}`;
+    case 'here':
+      return 'this Mac is offline';
+    case 'unreadable':
+      return `this MAWS can’t read what ${machine} answers`;
+    default:
+      return silentWords(machine);
+  }
 }
 /** What is said while a link is on its way; null for any other phase. */
 export const linkingWords = (phase: LinkPhase, machine: string): string | null => (phase === 'connecting' ? `Connecting to ${machine}…` : phase === 'reconnecting' ? `Reconnecting to ${machine}…` : null);
@@ -185,8 +202,8 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
     if (closed !== undefined) {
       const stop =
         closed === 'read-only'
-          ? fault('read-only', 'permission', START, `${machine} is set read-only, so nothing can be started or changed there from here`, 'read-only', { there: { words: `To change that, run this on ${machine}:`, line: 'mawsd endpoint policy --read-only off' } })
-          : fault('org-old', 'permission', START, `${machine} hasn’t had the org’s state for a month, so it takes nothing from here`, 'org state too old', { presses: ['org-settings'] });
+          ? fault('read-only', 'permission', START, `${readOnlyWords(machine)}, so nothing can be started or changed there from here`, 'read-only', { there: { words: `To change that, run this on ${machine}:`, line: 'mawsd endpoint policy --read-only off' } })
+          : fault('org-old', 'permission', START, `${orgOldWords(machine)}, so it takes nothing from here`, 'org state too old', { presses: ['org-settings'] });
       faults.push(stop);
       for (const each of START) barred.set(each, stop);
       if (allowed.folder === false) barred.set('folder', noRight('folder', machine)); // reading one is no change, and its owners' alone all the same

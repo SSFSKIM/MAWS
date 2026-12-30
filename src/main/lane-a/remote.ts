@@ -83,6 +83,7 @@ import type { LinkState } from '../machines/manager';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
 import type { Attempt } from '../intents/book'; // RW6
 import type { RecordAct } from '../intents/ways'; // RW6
+import { silentWords } from '@shared/machine/condition';
 import { answersClosed, isStopped } from '@shared/machine/view-words';
 import { peerLists } from '../machines/remote/capabilities';
 import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
@@ -629,7 +630,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   const callError = (error: { code: string; message?: string }, machine: string): ReadOutput => ({
     ok: false,
     code: error.code === 'timeout' ? 'timeout' : error.code === 'busy' ? 'busy' : 'failed',
-    message: error.code === 'offline' ? `${machine} isn’t reachable` : (error.message ?? `refused by ${machine} (${error.code})`),
+    message: error.code === 'offline' ? silentWords(machine) : (error.message ?? `refused by ${machine} (${error.code})`),
   });
 
   async function read(s: Session | null, watchId: string, kind: ReadKind, args?: Fields): Promise<ReadOutput> {

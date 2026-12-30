@@ -329,13 +329,13 @@ describe('the cap and the bounds', () => {
     const s = scene();
     s.link.set('down');
     const down = await s.handler(new Request(url(PAGE)));
-    expect([down.status, await down.text()]).toEqual([503, 'mini is offline']);
+    expect([down.status, await down.text()]).toEqual([503, 'mini doesn’t answer']);
     s.link.set('up');
     const page = s.handler(new Request(url(PAGE)));
     await s.opened(0);
     s.link.set('down');
     const lost = await page;
-    expect([lost.status, await lost.text()]).toEqual([503, 'mini is offline']);
+    expect([lost.status, await lost.text()]).toEqual([503, 'mini doesn’t answer']);
   });
 
   it('opens a request lost with its channel before its answer again on the next one', async () => {

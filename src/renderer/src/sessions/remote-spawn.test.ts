@@ -153,8 +153,8 @@ describe('a spawn on another machine', () => {
     const fake = fakeClient();
     const run = ask(fake.client);
     await Promise.resolve();
-    await fake.fail('session.spawn', 'Not sent: mini is offline', 'host_unavailable');
-    await expect(run).resolves.toEqual({ started: false, words: 'Not sent: mini is offline', again: 'retry' }); // main's own words pass through
+    await fake.fail('session.spawn', 'Not sent: mini doesn’t answer', 'host_unavailable');
+    await expect(run).resolves.toEqual({ started: false, words: 'Not sent: mini doesn’t answer', again: 'retry' }); // main's own words pass through
     expect(tabOpen(LOCAL_TAB)).toBe(true);
   });
 

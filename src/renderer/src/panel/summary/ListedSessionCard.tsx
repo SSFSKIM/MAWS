@@ -24,7 +24,7 @@ export function ListedSessionCard({ appSessionId, fold }: { appSessionId: AppSes
   const opening = useRemoteOpening(appSessionId);
   if (listing === undefined) return null;
   const why = listing.lane !== 'A' ? (machine.offline ? 'away' : 'reading') : standing === null || standing === 'held' ? null : standing; // RW5: of one MAWS runs there, the copy is drawn
-  const where = machine.offline ? SUMMARY_COPY.machineOffline(machine.name) : machine.name;
+  const where = SUMMARY_COPY.machineAt(machine.name, machine.offline ? machine.short : null);
   return (
     <FloatingCard title={SUMMARY_COPY.sections.environment} summary={[where, project].filter(Boolean).join(' · ')} {...fold}>
       <p className="m-0 text-ui-sm text-fg-muted">{why === null ? SUMMARY_COPY.runsOutside(machine.name) : why === 'reading' && opening.retry !== null ? `${opening.words}.` : SUMMARY_COPY.noRecord[why](machine.name)}</p>

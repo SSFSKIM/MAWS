@@ -15,12 +15,14 @@ import { isBoardItem } from '@shared/attention/board-item';
 import { waitsOnAnswer } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
 import type { AttentionItem } from '@shared/graph/attention';
+import { silentWords } from '@shared/machine/condition';
 import type { LastTurn } from './last-turn';
 
 export type StandKind = 'away' | 'waiting' | 'starting' | 'working' | 'background' | 'finished' | 'stopped' | 'failed' | 'rest' | 'unstarted' | 'unknown';
 
 export interface StandFacts {
   offline: boolean; // the session's machine
+  away?: string | null; // … and what keeps it away, in words
   turn: { running: boolean; unknown?: true } | null; // the port of a session a bridge drives
   digest: Pick<SessionDigest, 'phase' | 'activity' | 'turnStartedAt' | 'lastTurnEndedAt' | 'background'> | null;
   held: HeldState | null; // a terminal's or a background job's process, by the engine's files
@@ -52,7 +54,6 @@ export const STAND_COPY = {
   rest: 'Not running now',
   unstarted: 'Nothing run yet',
   unknown: 'Open in a terminal',
-  away: (machine: string) => `${machine} is offline`,
 } as const;
 
 type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unknown';
@@ -93,7 +94,7 @@ const LISTED: Readonly<Record<string, Running>> = { busy: 'working', waiting: 'w
 
 export function standOf(facts: StandFacts, machine: string): Stand {
   const { digest, held, last } = facts;
-  if (facts.offline) return { kind: 'away', headline: STAND_COPY.away(machine), since: null, ended: null };
+  if (facts.offline) return { kind: 'away', headline: facts.away ?? silentWords(machine), since: null, ended: null };
   const running = runningOf(facts);
   const openTurn = last?.state === 'working' ? last : null;
   const startedAt = openTurn?.startedAt ?? digest?.turnStartedAt ?? (held?.state === 'busy' ? held.since : null);

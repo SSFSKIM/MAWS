@@ -2,6 +2,7 @@
 // it from working, with the one press that helps (./folder-words.ts's `placeWords`). It is there for as long as the chat
 // is set to a machine, so no state of the place moves the box the person types in.
 import type { AppSessionId } from '@shared/graph/ids';
+import { SeeAway } from '../machine/See';
 import { discardChat } from '../keymap/actions-runtime';
 import { openChosenFolder } from './chosen-folder';
 import { placeWords } from './folder-words';
@@ -33,6 +34,7 @@ export function PlaceLine({ appSessionId }: { appSessionId: AppSessionId }) {
           {act.label}
         </button>
       )}
+      {(state.is === 'away' || state.is === 'left') && <SeeAway machine={state.machine} className="shrink-0" />}
     </p>
   );
 }

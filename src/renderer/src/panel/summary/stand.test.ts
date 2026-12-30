@@ -55,7 +55,7 @@ describe('how a session stands', () => {
   });
 
   it('a machine that is away has no state of now, whatever was last heard', () => {
-    expect(stand({ offline: true, listed: 'busy', digest: digest('working') })).toEqual({ kind: 'away', headline: 'studio is offline', since: null, ended: null });
+    expect(stand({ offline: true, listed: 'busy', digest: digest('working') })).toEqual({ kind: 'away', headline: 'studio doesn’t answer', since: null, ended: null });
   });
 
   it('background work after the turn is said as such, with when the turn ended', () => {

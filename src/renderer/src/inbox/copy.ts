@@ -39,5 +39,5 @@ export const INBOX = {
   settled: { questions: 'Answered', stopped: 'Settled' },
   noQuestions: 'No question waits for you.',
   reading: 'Still reading what waits for you.',
-  away: (n: number, mac: string) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which is offline.`,
+  away: (n: number, mac: string) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which doesn’t answer.`,
 } as const;

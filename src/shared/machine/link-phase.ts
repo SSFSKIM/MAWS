@@ -18,6 +18,9 @@ export function phaseOf(entry: Pick<MachineState, 'state' | 'since' | 'generatio
   return entry.generation > 0 && now - Date.parse(entry.since) < REMOTE_ACT_PENDING_MS ? 'reconnecting' : 'offline';
 }
 
+/** What is said of one that is silent: what was tried. Whether it is on, nobody here knows. Of any other reason it is away for, ./condition words it. */
+export const silentWords = (machine: string): string => `${machine} doesn’t answer`;
+
 /** Whether a machine in `phase` is shown offline: greyed, and its items out of every count. */
 export const showsOffline = (phase: LinkPhase): boolean => phase === 'offline' || phase === 'removed';
 

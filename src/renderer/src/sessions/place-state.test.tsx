@@ -11,6 +11,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { forgetFolders, sayFolder, type NoFolder } from '../ipc/place';
 import { useHubAccess } from '../stores/hub-access';
+import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { STUDIO } from '../test-support/code-disk';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -152,7 +153,11 @@ describe('a folder on another machine, before the chat starts', () => {
     expect(line().textContent).toBe(WHERE);
     act(() => void vi.advanceTimersByTime(41_000)); // its minute is over
     expect(line().textContent).toContain('studio doesn’t answer');
+    act(() => screen.getByRole('button', { name: 'See studio' }).click());
+    expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE });
+    act(() => useLayout.setState({ destination: null }));
     roster(machine());
+    expect(screen.queryByRole('button', { name: 'See studio' })).toBeNull();
     refuse('replaced');
     expect(screen.getByRole('button', { name: 'Open this one' })).toBeTruthy();
     choose(null);

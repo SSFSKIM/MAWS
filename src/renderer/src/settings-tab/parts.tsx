@@ -70,7 +70,7 @@ type Values = Readonly<Record<string, string | null>>;
 type DeclaredSetting = { row: string; state?: string; values?: Values; label?: string; bare?: boolean; lineEnd?: ReactNode; noteEnd?: ReactNode; children: ReactNode };
 // A row of the Org page, which the table does not hold: its label, its note (waiting, as a declared row's) and its line
 // (at rest: a condition to act on, or a text the cut leaves standing) as given.
-type PlainSetting = { row?: undefined; label: string; note?: ReactNode; line?: ReactNode; children: ReactNode };
+type PlainSetting = { row?: undefined; label: ReactNode; note?: ReactNode; line?: ReactNode; children: ReactNode };
 
 export function Setting(props: DeclaredSetting | PlainSetting) {
   const id = useId();

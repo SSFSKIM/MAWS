@@ -373,7 +373,7 @@ describe('a reopen', () => {
     expect(r.provider.state).toMatchObject({ phase: 'off', unsaved: 1 });
     // while the link is down an open is answered at once, nothing sent
     const opens = s.link.opens().length;
-    expect(await s.open()).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini is offline' } });
+    expect(await s.open()).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini doesn’t answer' } });
     expect(s.link.opens()).toHaveLength(opens);
     // the link back: the ArtifactHost's next open, the same provider
     s.link.set('up');
