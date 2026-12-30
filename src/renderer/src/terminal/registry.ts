@@ -19,6 +19,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, EventPayload, HostState, IpcError, MawsBridge, PtyAttach, PtyBefore, PtyExit, PtyId, PtyInfo } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { inputRefusal, REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
+import { workingFolder } from '@shared/sessions/working-folder';
+import { goneNow } from '../sessions/gone-folder';
+import { useSessions } from '../stores/sessions';
 import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import type * as z from 'zod';
 import { ipc } from '../ipc/client';
@@ -341,6 +344,12 @@ export class TerminalRegistry {
       entry.start = undefined;
       this.update(entry, { appSessionId: session });
     }
+  }
+
+  // RW9 F8: one terminal on this Mac, of a chat that became a session on another machine: that session's from now on, as it runs.
+  give(id: TerminalId, session: AppSessionId): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) this.update(entry, { appSessionId: session });
   }
 
   // And the session has them on `machine` too, as that machine said. The tab's id and its pty stay.
@@ -776,17 +785,32 @@ export class TerminalRegistry {
     const { appSessionId, chat, label, cwd } = entry.info;
     const command = entry.command;
     if (chat === null || entry.start === undefined) {
-      const own = sessionHolder(appSessionId, this.deps.ipc.localMachine); // a chat's last shell may have run elsewhere than the session does
-      this.update(entry, { machine: own.machine, chat: null });
+      const own = sessionHolder(appSessionId, this.deps.ipc.localMachine);
+      // Both a respawn and a restored tab whose shell is gone come here. The old cwd is a path
+      // on that shell's machine alone. A pinned tab may not even be beside its own session.
+      let directory = cwd;
+      if (own.machine !== entry.info.machine) {
+        let session = useSessions.getState().records.get(appSessionId);
+        if (!session) {
+          const read = await this.deps.ipc.invoke('session.get', { appSessionId });
+          if (!read.ok) return { ...read, refused: true };
+          session = read.value ?? undefined;
+        }
+        if (!session || goneNow(session) || entry.disposed) return { ok: false, error: { message: 'the session’s folder is not available' }, refused: true };
+        directory = workingFolder(session).path;
+        this.askHost(own.machine);
+      }
+      this.update(entry, { machine: own.machine, cwd: directory, chat: null });
+      this.tellKeeper(entry); // a quit before the reply must look on the new machine
       entry.command = undefined; // the attach command runs in the first shell only, not in a respawned one
-      return this.deps.ipc.invoke('pty.spawn', { appSessionId, label, cwd, ...size, ...(command ? { command } : {}) });
+      return this.deps.ipc.invoke('pty.spawn', { appSessionId, label, cwd: directory, ...size, ...(command ? { command } : {}) });
     }
     const start = await entry.start();
     if ('words' in start) return { ok: false, error: { message: start.words }, refused: true };
     if (entry.disposed) return { ok: false, error: { message: 'the tab was closed' }, refused: true };
     if ((await endedBefore(start.machine, label)) === false) return { ok: false, error: { message: `what ran in this tab before could not be ended` }, refused: true };
     this.askHost(start.machine);
-    this.update(entry, { machine: start.machine }); // the chat may be set elsewhere than when this tab's last shell started
+    this.update(entry, { machine: start.machine, cwd: start.cwd }); // the chat may be set elsewhere than when this tab's last shell started
     this.tellKeeper(entry); // before it is asked: the app may be gone before it answers
     const result = await this.deps.ipc.invoke('pty.spawnIn', { binding: start.binding, chat, label, ...size }, { machine: start.machine });
     if (!result.ok) return result;
@@ -867,6 +891,7 @@ export class TerminalRegistry {
     entry.bound = true; // the restore below and the held events are written in one synchronous pass
     entry.nextOffset = nextOffset;
     const exact = checkpoint !== null && replayFrom === checkpoint.offset;
+    const whole = replayFrom === 0; // all the pty ever wrote: nothing is missing above it, and its first line is a line
     if (exact) {
       if (shown) renderer.reset(); // P5 O2 M4: a screen that showed the pty before restarts from the checkpoint
       this.writeTracked(entry, checkpoint.state);
@@ -874,9 +899,9 @@ export class TerminalRegistry {
       this.writeReplay(entry, replay, nextOffset);
     } else {
       renderer.reset();
-      this.writeReplay(entry, alignReplay(replay), nextOffset);
+      this.writeReplay(entry, whole ? replay : alignReplay(replay), nextOffset);
     }
-    this.update(entry, { reconnect: exact ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
+    this.update(entry, { reconnect: exact || whole ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
     this.deliverHeld(entry, now);
     if (!exact && now.alive && now.rows > 1) this.nudgeRepaint(entry, ptyId, now.cols, now.rows);
   }

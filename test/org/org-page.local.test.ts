@@ -22,8 +22,8 @@
 //    `machineRights` giving B `spawn`.
 // 6. A grants B on this Mac's own machine through the local door (the architect's Fork A): the act through the door and
 //    nothing over a link, the grant in that endpoint's ledger, read back through `endpoint.local.grants`.
-// 7. A changes the machine's owners to B, then back, then drops it; the hub row goes, through the keyed delete
-//    (`?ref=&pub=`) the hub's Registry honours (#538).
+// 7. A changes the machine's owners to B, then back, then drops it; the hub's row goes with the state (RW11 H3), and a
+//    delete of A's own, for an older hub, is the keyed one (`?ref=&pub=`) the Registry honours (#538).
 // 8. Every state the hub accepted verifies from genesis against the org's pins, and every state after `root add` is A's.
 // 9. A creates a delegation (`org.delegation.create`): the mint goes to the hub's own route, whose parse of the request
 //    is read back from its key list; the signed `expires` is now + the days asked; the code reaches the fake gcloud's
@@ -617,7 +617,7 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(view.ok && view.grants).toContainEqual(expect.objectContaining({ member: bAgain, rights: ['spawn', 'shell'], version: granted.version, state: 'on-machine' }));
   });
 
-  it('changes the machine’s owners to B and back, then drops it, and the hub row goes through the keyed delete', async () => {
+  it('changes the machine’s owners to B and back, then drops it, and the hub row goes with the state that drops it', async () => {
     await signChange({ kind: 'machine.owners', ref: machineRef, owners: [bAgain] });
     expect(machineIn(await hubHead(), machineRef)).toMatchObject({ owners: [bAgain] });
     // An admin, no longer its owner: the owners stay A's to change (a root's), its grants no longer A's to sign.
@@ -636,14 +636,13 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(head.state.machineNames).toContainEqual({ name: MACHINE, ref: machineRef }); // the name stays bound to its ref
     expect((await a.view())!.machines.map((m) => m.ref)).not.toContain(machineRef);
 
-    // The row's delete, bound to the key the state listed (#538's precondition), and the row gone; this Mac's stays.
-    await until(() => deletes.length > from, 'the hub row’s delete');
-    expect(deletes.slice(from).map((url) => [url.pathname, url.searchParams.get('ref'), url.searchParams.get('pub')])).toEqual([[`/api/machines/${MACHINE}`, machineRef, pub]]);
+    // The row gone, whether or not A asked for it, bound to the key the state listed (#538's precondition); this Mac's stays.
     const names = await until(async () => {
       const rows = (await hubRows()).map((r) => r.name);
       return rows.includes(MACHINE) ? null : rows;
     }, 'the hub row gone');
     expect(names).toContain(OWN);
+    for (const url of deletes.slice(from)) expect([url.pathname, url.searchParams.get('ref'), url.searchParams.get('pub')]).toEqual([`/api/machines/${MACHINE}`, machineRef, pub]);
     expect(registered(a)?.hubRowsLeft).toEqual([]);
   });
 

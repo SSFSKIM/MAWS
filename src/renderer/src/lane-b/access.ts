@@ -37,6 +37,12 @@ function goneIn(machines: Machines, views: RemoteLaneBStore['views'], standing: 
   return views.get(appSessionId)?.reason === 'removed' ? GONE_WORDS.session(machineName(machines.machines, machine, ipc.localMachine)) : null;
 }
 
+/** RW11 H3: whether the session's machine is none of the person's any more, on a Mac that is still theirs: what they wrote for it is shown. */
+export const useMachineLeft = (appSessionId: AppSessionId): boolean => {
+  const mine = useHubAccess((s) => s.standing !== 'signed-out' && s.standing !== 'removed');
+  return useMachines((s) => mine && isAddress(appSessionId) && s.left.has(machineOf(appSessionId)));
+};
+
 /** Why nothing of the session may be shown here any more, in the words its tabs say in its place; null while it may. */
 export const accessGone = (appSessionId: AppSessionId | null): string | null =>
   goneIn(useMachines.getState(), useRemoteLaneB.getState().views, useHubAccess.getState().standing, appSessionId);

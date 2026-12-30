@@ -61,7 +61,7 @@ import { Tip } from '../ui/tip'; // the word cut, N113
 import { STANDING_COPY, useTabStanding } from '../sessions/thread-standing'; // Peers M3
 import { useAccessGone } from '../lane-b/access'; // RW4
 import { useSavedCopy } from '../lane-b/saved-copy'; // RW5
-import { LinkMiddleWords } from '../lane-b/link-status'; // RW4
+import { GonePane } from './GonePane'; // RW4
 
 type PaneIndex = 0 | 1;
 
@@ -79,7 +79,7 @@ interface SessionPaneProps {
 /** The session's pane, wherever it is drawn (a tab, the floating card, the bar, a side chat); RW4: why there is none, once access to it was taken away. */
 export function SessionPane(props: SessionPaneProps) {
   const gone = useAccessGone(props.appSessionId);
-  return gone === null ? <OpenPane {...props} /> : <LinkMiddleWords phase="removed" words={gone} />;
+  return gone === null ? <OpenPane {...props} /> : <GonePane appSessionId={props.appSessionId} words={gone} />;
 }
 
 function OpenPane({ appSessionId, paneIndex, compact = false }: SessionPaneProps) {

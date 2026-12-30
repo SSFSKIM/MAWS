@@ -17,6 +17,7 @@ import type { TrustState } from '@shared/sessions/trust';
 import { ipc } from '../ipc/client';
 import { askUntilAnswered } from '../ipc/until-answered';
 import { toast } from '../stores/notices';
+import { chatVisible, forgetWriter } from './chat-member';
 import { toastHeld } from './holder-words';
 import { returnMessage } from './message-return';
 
@@ -53,6 +54,9 @@ export interface SetupState {
   continuing: Map<AppSessionId, symbol>;
   claimContinuation(appSessionId: AppSessionId): (() => void) | null; // null: one is already in flight
   applyIntents(intents: SetupIntent[]): void;
+  /** Project the local daemon's New chats again after a change of reader. */
+  changeReader(): void;
+  withheld: Map<AppSessionId, SetupIntent>;
   applyIntentChanged(event: EventPayload<'session.intent.changed'>): void;
   applySetup(event: SetupEvent): void;
   setIntent(intent: SetupIntent): void; // a command's own answer (patch, release, resolveWorktree)
@@ -64,6 +68,15 @@ export interface SetupState {
   follow(appSessionId: AppSessionId): void; // a start of the id this window sent (its answer and events follow)
   applyDeletions(manifests: DeletionManifestView[]): void;
   setDeletion(appSessionId: AppSessionId, manifest: DeletionManifestView | null): void;
+}
+
+function byReader(all: Map<AppSessionId, SetupIntent>) {
+  const withheld = new Map<AppSessionId, SetupIntent>();
+  for (const [id, intent] of all) if (!chatVisible(id, intent.elsewhere !== undefined)) {
+    withheld.set(id, intent);
+    all.delete(id);
+  }
+  return { intents: all, withheld };
 }
 
 const without = <K, V>(map: Map<K, V>, key: K): Map<K, V> => {
@@ -80,6 +93,7 @@ export function createSetupStore() {
   return create<SetupState>()((set, get) => ({
     loaded: false,
     intents: new Map(),
+    withheld: new Map(),
     phases: new Map(),
     cards: new Map(),
     invoking: new Set(),
@@ -98,17 +112,22 @@ export function createSetupStore() {
       };
     },
     applyIntents(intents) {
-      const { removed } = get();
-      const next = new Map(get().intents);
-      for (const intent of intents) if (!removed.has(intent.appSessionId) && newer(next.get(intent.appSessionId), intent)) next.set(intent.appSessionId, intent);
-      set({ intents: next, loaded: true });
+      const { removed, withheld, intents: shown } = get();
+      const all = new Map([...shown, ...withheld]);
+      for (const intent of intents) if (!removed.has(intent.appSessionId) && newer(all.get(intent.appSessionId), intent)) all.set(intent.appSessionId, intent);
+      set({ ...byReader(all), loaded: true });
+    },
+    changeReader() {
+      set((s) => byReader(new Map([...s.intents, ...s.withheld])));
     },
     applyIntentChanged({ appSessionId, intent }) {
       if (intent === null) {
+        forgetWriter(appSessionId);
         const held = get().intents.get(appSessionId)?.message ?? null;
         const ended = get().phases.get(appSessionId)?.phase === 'ready';
         set((s) => ({
           intents: without(s.intents, appSessionId),
+          withheld: without(s.withheld, appSessionId),
           cards: without(s.cards, appSessionId),
           phases: without(s.phases, appSessionId),
           removed: new Set(s.removed).add(appSessionId),
@@ -116,8 +135,10 @@ export function createSetupStore() {
         }));
         return;
       }
-      if (get().removed.has(appSessionId) || !newer(get().intents.get(appSessionId), intent)) return;
-      set((s) => ({ intents: new Map(s.intents).set(appSessionId, intent) }));
+      const { removed, intents, withheld } = get();
+      if (removed.has(appSessionId) || !newer(intents.get(appSessionId) ?? withheld.get(appSessionId), intent)) return;
+      if (!chatVisible(appSessionId, intent.elsewhere !== undefined)) set({ intents: without(intents, appSessionId), withheld: new Map(withheld).set(appSessionId, intent) });
+      else set({ intents: new Map(intents).set(appSessionId, intent), withheld: without(withheld, appSessionId) });
     },
     applySetup(event) {
       // C3's own relay answer at launch docks the relay card, with the message the intent (or the resume) still retains.

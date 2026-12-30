@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { titleFromPrompt } from '@shared/sessions/prompt-title';
 import type { Place } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
@@ -11,7 +12,7 @@ import type { Db } from './db';
  * RW10 X8: `sessionId`, the engine session whose conversation (its text, or the title it gave) matched, read with the
  * match; null for a title of a session that has had several, where the one it describes now didn't give it.
  */
-export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null; sessionId: SessionId | null; place?: Place; locate?: string }
+export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null; sessionId: SessionId | null; place?: Place; locate?: string; title?: string; lastAt?: string }
 type Within = readonly { app: string; session: string | null }[];
 interface TextStamp { appId: AppSessionId; sessionId: SessionId; size: number; mtimeMs: number }
 const TITLE = "coalesce(json_extract(s.title_override, '$.text'), s.custom_title, s.ai_title, s.first_prompt, '')";
@@ -46,6 +47,11 @@ function joined(previous: Starts | null, overlap: number, spans: SearchSpan[]): 
   }
   for (const [start, message, block] of spans) kept.push(block === undefined ? [start + overlap, message] : [start + overlap, message!, block]);
   return kept;
+}
+
+function firstPlace(conversation: SessionId, spans: SearchSpan[]): Place | undefined {
+  const [, message, block] = spans.find(([, id]) => !!id) ?? [];
+  return message ? { conversation, message: message as MessageUuid, ...(block !== undefined && { block }) } : undefined;
 }
 
 function matchIn(text: string, query: string, conversation: SessionId, spans: SearchSpan[]) {
@@ -206,6 +212,27 @@ export class SessionSearchStore {
     ) WHERE ordinal = 1 ORDER BY updated_at DESC, appSessionId LIMIT ?`, ...(long ? [] : [query]), long ? `"${query.replaceAll('"', '""')}"` : query, query, ...named, ...named, limit - titles.length);
     return [...titles, ...rows];
   }
+  // A dropped session has no listing to lend the search result a name or a tab.
+  // Name it only from its own conversation. A title hit alone goes to the first message.
+  describe(hit: SessionSearchHit, query: string): SessionSearchHit {
+    const { appSessionId, sessionId } = hit;
+    if (!sessionId) return hit;
+    const row = this.db.get<{ title: string | null; prompt: number; lastAt: string | null; size: number | null; mtime: number; spans: string | null }>(`
+      SELECT CASE WHEN ${TITLED} = ? THEN ${TITLE} END AS title, s.last_record_at AS lastAt, st.size, st.mtime_ms AS mtime,
+        s.title_override IS NULL AND s.custom_title IS NULL AND s.ai_title IS NULL AS prompt,
+        (SELECT spans FROM session_text_chunks WHERE app_id = st.app_id ORDER BY id LIMIT 1) AS spans
+      FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id AND ${SAME_STAMP} AND st.status = 'ready'
+      WHERE s.app_id = ? AND ${DESCRIBED} = ?`, sessionId, appSessionId, sessionId);
+    if (!row) return hit;
+    const title = row.prompt ? titleFromPrompt(row.title) : row.title;
+    const named = { ...hit, ...(title && { title: title.slice(0, 512) }), ...(row.lastAt && { lastAt: row.lastAt.slice(0, 64) }) };
+    if (hit.snippet !== null) return named;
+    const first = row.spans && firstPlace(sessionId, (JSON.parse(row.spans) as Starts).spans);
+    if (first) return { ...named, place: first };
+    const locate = createHash('sha256').update(JSON.stringify([appSessionId, sessionId, row.size, row.mtime, query, null])).digest('hex');
+    return { ...named, locate };
+  }
+
   // Only on opening an older match, not per query or on upgrade. Never pick an occurrence in a changed transcript.
   async locate(hit: SessionSearchHit, query: string): Promise<SessionSearchHit[]> {
     const { appSessionId, sessionId } = hit;
@@ -225,12 +252,13 @@ export class SessionSearchStore {
         if (page.size !== stamp.size || page.mtimeMs !== stamp.mtime) break;
         const text = tail + page.text;
         prior = { length: text.length, spans: joined(prior, tail.length, page.spans) };
-        const match = matchIn(text, query.trim(), sessionId, prior.spans);
+        const first = hit.snippet === null ? firstPlace(sessionId, page.spans) : undefined;
+        const match = hit.snippet === null ? first && { place: first } : matchIn(text, query.trim(), sessionId, prior.spans);
         if (match) {
           const end = await stat(stamp.path).catch(() => null);
           const current = binding();
           if (!match.place || end?.size !== stamp.size || end.mtimeMs !== stamp.mtime || current?.path !== stamp.path || current.size !== stamp.size || current.mtime !== stamp.mtime) return [];
-          return [{ appSessionId, sessionId, snippet: hit.snippet, place: match.place }];
+          return [{ appSessionId, sessionId, snippet: hit.snippet, place: match.place, ...(hit.title && { title: hit.title }) }];
         }
         tail = text.slice(-OVERLAP);
         cursor = page.cursor ?? undefined;

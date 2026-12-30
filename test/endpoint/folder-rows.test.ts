@@ -3,7 +3,7 @@
 // else, an org-owned machine's administrator among them, hears `owners-only` whatever they name and whatever is there,
 // and nothing reaches the machine's services.
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ import { createFilesService } from '../../src/services/files/service';
 import { FolderBindings } from '../../src/services/folders/bindings';
 import { registerFolderHandlers } from '../../src/services/folders/register';
 import { GitService } from '../../src/services/git/service';
+import { trustStateOf } from '../../src/services/sessions/trust';
 import { iso, successor } from './org-fixtures';
 import { act, done, evs, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
@@ -45,11 +46,15 @@ async function machine(options: Parameters<typeof startEndpoint>[2] = {}) {
   };
   const files = createFilesService({ records: () => null, homes: () => [home], emitFolder: tell });
   const git = new GitService();
-  const bindings = new FolderBindings({ machine: f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
-  registerFolderHandlers({ bus: { ...f.spine.bus, emit: (name: string, payload: unknown) => f.host.emitMachine(name, payload), onEmitted: () => () => undefined } as never, bindings, files, git });
+  const projects: string[] = [];
+  const bindings = new FolderBindings({ machine: f.ref, where, homes: () => [home], projects: () => projects, own: () => [] });
+  registerFolderHandlers({
+    bus: { ...f.spine.bus, emit: (name: string, payload: unknown) => f.host.emitMachine(name, payload), onEmitted: () => () => undefined } as never, bindings, files, git,
+    sessions: { trustCheck: (directory, guarded) => trustStateOf(directory, { git: runGit, env: { HOME: home }, ...guarded }) },
+  });
   ends.push(() => (files.dispose(), void git.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
   const asked = () => f.host.calls.filter((c) => c.name.startsWith('folder.'));
-  return { f, home, site, documents, files, git, tell, asked };
+  return { f, home, site, documents, files, git, tell, asked, projects };
 }
 async function grant(f: Fixture, member: string, rights: Grant['rights']): Promise<void> {
   const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member, rights, version: 1, issued: iso(Date.now()) };
@@ -115,6 +120,28 @@ describe('who may open a folder', () => {
 });
 
 describe('a folder macOS protects', () => {
+  it('checks the binding, current registration and protected pointers on a trust read outside home', async () => {
+    const { f, documents, projects } = await machine({ owners: [org.A, org.B] });
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const path = realpathSync.native(mkdtempSync(join(tmpdir(), 'registered-')));
+    ends.push(() => rmSync(path, { recursive: true, force: true }));
+    projects.push(path);
+    const { binding } = await output(a, 'folder.open', { path });
+    expect(code(await call(a, 'session.trust.check', { directory: path }))).toBe('outside-home');
+    expect(code(await call(a, 'folder.trust', { binding, directory: documents }))).toBe('malformed');
+    expect(await output(b, 'folder.trust', { binding })).toEqual({ status: 'refused', reason: 'enrollment' });
+    const review = () => output(a, 'folder.trust', { binding });
+    expect(await review()).toMatchObject({ status: 'read', trust: { directory: path, found: [] } });
+    writeFileSync(join(documents, 'project.json'), JSON.stringify({ mcpServers: { build: {} } }));
+    symlinkSync(join(documents, 'project.json'), join(path, '.mcp.json'));
+    expect(await review()).toEqual({ status: 'refused', reason: 'protected' });
+    await output(a, 'folder.open', { path: documents, open: true });
+    expect(await review()).toMatchObject({ status: 'read', trust: { found: [{ file: '.mcp.json' }] } });
+    projects.pop();
+    expect(await review()).toEqual({ status: 'refused', reason: 'outside-home' });
+  });
+
   it('opens for the person who asked for it, and for no other owner', async () => {
     const { f, documents } = await machine({ owners: [org.A, org.B] });
     const a = await openRemote(f, org.a1, org.A);

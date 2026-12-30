@@ -1,8 +1,7 @@
 // A background shell's row, a monitor's and a task of another kind's (C8b execution document, M3; the UX wave's U8b,
 // M7): its kind's mark, then `<description> · <elapsed>`, then `· <status> <ago>` once it ends; the description
 // is the part a narrow row cuts first, the state only when the row cannot hold the state alone. A shell's `Output` opens the Log on the file the engine reported (the Bash result's
-// own sentence at start, or the notification), never a derived one, and is disabled until one is reported (P5 O9 M5: and
-// absent for a lane A job, whose output tail is remote-only). `Stop` asks
+// own sentence at start, or the notification); a remote job's reference needs no path. `Stop` asks
 // no confirmation (the TUI's `x` asks none) and reads `stopping…` until the engine's terminal frame. A monitor's
 // interval is not on the wire and is not shown. A task of another kind has a monitor's row: no Output, and Stop, which
 // asks the engine to stop it by its id as a monitor's does (the engine answers for a kind it cannot stop, and the row
@@ -126,14 +125,14 @@ function TaskRow({ node, now, selected, stopError, stopDoubt = false, onStop, st
 
 // Board ticket 815: Output's path is its tip and its description; greyed until one is reported, it keeps Tab, its reason
 // the tip and the description, and stands under the line on a touch screen.
-export function ShellRow({ onOutput, ...props }: RowProps & { onOutput: ((path: string) => void) | null }) {
+export function ShellRow({ onOutput, byRef = false, ...props }: RowProps & { onOutput: (() => void) | null; byRef?: boolean }) {
   const path = props.node.outputFile;
-  const pending = path === null ? BACKGROUND_COPY.outputPending : null;
+  const pending = path === null && !byRef ? BACKGROUND_COPY.outputPending : null;
   return (
     <TaskRow {...props} kind="shell" touch={onOutput === null ? null : pending}>
       {onOutput !== null && (
         <Tip content={path ?? pending} description={path ?? pending} {...unavailableClickProps(pending)}>
-          <button type="button" onClick={() => path !== null && onOutput(path)} className={`${ACTION} ${UNAVAILABLE_LOOK}`}>
+          <button type="button" onClick={() => pending === null && onOutput()} className={`${ACTION} ${UNAVAILABLE_LOOK}`}>
             {BACKGROUND_COPY.output}
           </button>
         </Tip>

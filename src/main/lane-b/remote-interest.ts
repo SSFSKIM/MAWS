@@ -9,7 +9,8 @@
 // once the rows say so.
 //
 // RW9 F6: a chat just started there is held too, tab or none, until its first message has gone or is the person's again
-// (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open.
+// (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open. RW10
+// G3: so is a session a reply field is in, on a row or a card (./replying.ts).
 //
 // `open` is called for every address a tab holds at each read (opening is the adapter's to make idempotent, and a
 // re-read is how a later click retries a session that could not be placed); `close` once, after the linger, or at once
@@ -18,6 +19,7 @@ import { storedMainSchema } from '@shared/ipc/schema/layout';
 import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LayoutFileStore } from '../layout/store';
+import { REPLIES_MAX } from './replying';
 
 /** The sessions of other machines that a session or agent tab holds, by machine, as bare ids. */
 export function remoteSessionsInTabs(mainTabs: unknown, local: MachineRef): Map<MachineRef, Set<string>> {
@@ -81,6 +83,8 @@ export interface RemoteInterestDeps {
   lingerMs: number;
   /** The chats started there whose first message is still to go. */
   starting?(): readonly string[];
+  /** RW10 G3: the sessions being replied to from outside a tab. With those just let go they are never more than `REPLIES_MAX`. */
+  replying?(): readonly string[];
   open(machine: MachineRef, app: string): void;
   close(machine: MachineRef, app: string): void;
   /** RW4: its last tab closed; `close` follows after the linger, unless one opens again. */
@@ -94,17 +98,22 @@ export interface RemoteInterest {
 }
 
 export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
-  const held = new Map<string, { machine: MachineRef; app: string; linger: ReturnType<typeof setTimeout> | null }>();
+  const held = new Map<string, { machine: MachineRef; app: string; linger: ReturnType<typeof setTimeout> | null; reply: boolean }>(); // reply: held for a reply alone
   let stopped = false;
 
   function read(): void {
     if (stopped) return;
     const now = new Set<string>();
     const wanted = remoteSessionsInTabs(deps.layout.get('main.tabs'), deps.local);
-    for (const address of deps.starting?.() ?? []) {
-      if (!isAddress(address) || machineOf(address) === deps.local) continue;
-      wanted.set(machineOf(address), (wanted.get(machineOf(address)) ?? new Set()).add(bareOf(address)));
-    }
+    const want = (addresses: readonly string[]) => {
+      for (const address of addresses) {
+        if (!isAddress(address) || machineOf(address) === deps.local) continue;
+        wanted.set(machineOf(address), (wanted.get(machineOf(address)) ?? new Set()).add(bareOf(address)));
+      }
+    };
+    want(deps.starting?.() ?? []);
+    const others = new Set([...wanted].flatMap(([machine, apps]) => [...apps].map((app) => `${machine}/${app}`)));
+    want(deps.replying?.() ?? []);
     for (const [machine, apps] of wanted) {
       if (!deps.isRemote(machine)) continue;
       for (const app of apps) {
@@ -112,22 +121,29 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
         const key = `${machine}/${app}`;
         now.add(key);
         const entry = held.get(key);
-        if (entry === undefined) held.set(key, { machine, app, linger: null });
-        else if (entry.linger !== null) {
-          clearTimeout(entry.linger);
+        if (entry === undefined) held.set(key, { machine, app, linger: null, reply: !others.has(key) });
+        else {
+          if (entry.linger !== null) clearTimeout(entry.linger);
           entry.linger = null;
+          entry.reply = !others.has(key);
         }
         deps.open(machine, app);
       }
     }
-    for (const [key, entry] of held) {
+    let replies = [...held.values()].filter(({ reply }) => reply).length;
+    // those let go already first, in the order they were
+    for (const [key, entry] of [...held].sort(([, a], [, b]) => Number(a.linger === null) - Number(b.linger === null))) {
       if (now.has(key)) continue;
-      if (!deps.isRemote(entry.machine) || deps.isLaneA(entry.machine, entry.app)) {
+      const over = entry.reply && replies > REPLIES_MAX; // the one let go first makes room
+      if (over || !deps.isRemote(entry.machine) || deps.isLaneA(entry.machine, entry.app)) {
+        if (entry.reply) replies -= 1;
         if (entry.linger !== null) clearTimeout(entry.linger);
         held.delete(key);
         deps.close(entry.machine, entry.app);
       } else if (entry.linger === null) {
         deps.left?.(entry.machine, entry.app);
+        held.delete(key);
+        held.set(key, entry);
         entry.linger = setTimeout(() => {
           if (held.get(key) !== entry) return;
           held.delete(key);

@@ -23,6 +23,7 @@ import { drain, readLimited } from './drain';
 import { CLIENT_HEADER, hubConfig, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, PEER_REF_HEADER, PROJECT_HEADER, REF_HEADER, type Env } from './env';
 import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } from './identity/access';
 import type { AttemptCaller } from './objects/attempts';
+import type { DepartedCaller } from './objects/departures';
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
 import { RELAY_SOCKET_URL, relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
@@ -36,6 +37,7 @@ import {
   HUB_FEATURES,
   LISTINGS_PATH,
   MACHINE_ATTEMPT_PATH,
+  MACHINE_DEPARTURE_PATH,
   MACHINE_CERT_PATH,
   MACHINE_CERT_RETIREMENTS_PATH,
   MACHINE_ENDPOINT_PATH,
@@ -212,6 +214,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       // An attempt's credential (RW11 H3) is no machine's: it is asked for by name, and has its few routes alone.
       const caller = await orOlder<AttemptCaller | null>(async () => await registry.attemptOf(identity), 'attemptOf', async () => null);
       if (caller) return await attempt(request, url, registry, caller);
+      // Nor is one a state dropped: it reads the chain up to there, and says that it has it.
+      const left = await orOlder<DepartedCaller | null>(async () => await registry.departedOf(identity), 'departedOf', async () => null);
+      if (left && request.method === 'GET' && url.pathname === MACHINE_ORG_STATE_PATH) return answer(await registry.departedOrgState(left, url.searchParams.get('since')));
+      if (left && request.method === 'DELETE' && url.pathname === MACHINE_DEPARTURE_PATH) return answer(await registry.departed(left));
     }
     if (!principal) return json(403, { error: identity.kind === 'human' ? 'not-a-member' : 'not-enrolled' });
   } catch (error) {

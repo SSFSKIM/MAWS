@@ -3,7 +3,9 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadEventFixture, loadJournal } from '../../../../../../test/support/fixtures';
-import { TEST_MACHINE } from '../../../../../../test/support/machine';
+import { ipcError } from '@shared/ipc/errors';
+import { RESULT_BYTES } from '@shared/ipc/schema/history';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
 import { serializeRows } from '../../model/serialize';
@@ -187,6 +189,53 @@ describe('spilled result', () => {
     return { store, cellRow, spillOf };
   }
 
+  it('a cut between remote parts resumes at the confirmed byte, on the original result', async () => {
+    const value = { is: 'part', version: 'v1', bytes: 7 };
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { ...value, content: '字', offset: 0, length: 3, truncated: true } })
+      .mockResolvedValueOnce({ ok: false, error: ipcError('host_unavailable', 'away') })
+      .mockResolvedValueOnce({ ok: true, value: { ...value, content: 'done', offset: 3, length: 4, truncated: false } });
+    (window as { maws?: PreloadBridge }).maws = { localMachine: OTHER_MACHINE, invoke } as unknown as PreloadBridge;
+    const { store, cellRow, spillOf } = await unknownSizeSpill();
+    const actions = { ...spyActions(), loadSpill: DEFAULT_ACTIONS.loadSpill };
+    const view = renderRow(cellRow(), { storeKey: store.key, actions });
+    fireEvent.click(screen.getByRole('button', { name: 'Load full result' }));
+    const first = { of: { conversation: 'test-session' }, item: { is: 'spill', toolUseId: 't1' }, offset: 0, length: RESULT_BYTES };
+    expect(invoke).toHaveBeenCalledWith('history.result', first, TEST_MACHINE);
+    await waitFor(() => expect(spillOf()?.state).toBe('failed'));
+    view.rerenderRow(cellRow());
+    expect(screen.getByText(/doesn’t answer/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(spillOf()?.state).toBe('loaded'));
+    expect(spillOf()?.content).toBe('字done');
+    const next = ['history.result', { ...first, offset: 3, version: 'v1' }, TEST_MACHINE];
+    expect(invoke.mock.calls.slice(1)).toEqual([next, next]);
+  });
+
+  it('a fully loaded spill bigger than the inline detail still offers the omitted middle in Log', async () => {
+    const { store, cellRow, spillOf } = await unknownSizeSpill();
+    const actions = { ...spyActions(), loadSpill: async () => 'a'.repeat(80 * 1024) };
+    const view = renderRow(cellRow(), { storeKey: store.key, actions });
+    fireEvent.click(screen.getByRole('button', { name: 'Load full result' }));
+    await waitFor(() => expect(spillOf()?.state).toBe('loaded'));
+    view.rerenderRow(cellRow());
+    fireEvent.click(screen.getByRole('button', { name: 'Open full log' }));
+    expect(actions.openFullLog).toHaveBeenCalledWith(expect.objectContaining({ toolUseId: 't1' }), store.key);
+  });
+
+  it('a refusal is final, and never falls back to a path', async () => {
+    const invoke = vi.fn().mockResolvedValue({ ok: true, value: { is: 'gone', why: 'rewound' } });
+    (window as { maws?: PreloadBridge }).maws = { localMachine: OTHER_MACHINE, invoke } as unknown as PreloadBridge;
+    const { store, cellRow, spillOf } = await unknownSizeSpill();
+    const view = renderRow(cellRow(), { storeKey: store.key, actions: { ...spyActions(), loadSpill: DEFAULT_ACTIONS.loadSpill } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load full result' }));
+    await waitFor(() => expect(spillOf()?.state).toBe('failed'));
+    view.rerenderRow(cellRow());
+    expect(screen.getByText('This result is no longer here.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
   it('an unknown-size spill answered truncated by fs.readSpill is partial: the head, then Showing the first 2 MB with Open full log', async () => {
     const invoke = vi.fn(() => Promise.resolve({ ok: true, value: { content: 'head of the dump', bytes: 3_250_000, offset: 0, length: 16, truncated: true } }));
     (window as { maws?: PreloadBridge }).maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
@@ -202,7 +251,7 @@ describe('spilled result', () => {
     const marker = view.container.querySelector<HTMLElement>('.transcript-spill [data-omitted], [data-omitted]')!;
     expect(marker.textContent).toContain('Showing the first 2 MB');
     fireEvent.click(within(marker).getByRole('button', { name: 'Open full log' }));
-    expect(actions.openFullLog).toHaveBeenCalledTimes(1);
+    expect(actions.openFullLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ toolUseId: 't1' }), store.key);
   });
 
   it('a failed load says why and offers Retry', async () => {

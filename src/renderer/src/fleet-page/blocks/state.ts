@@ -6,14 +6,12 @@ import { useWhileShown, readable } from '../../app/shown';
 import { useNow } from '../../app/use-now';
 import type { WaitingItem } from '../../inbox/model';
 import { useInboxWaiting } from '../../inbox/waiting';
-import { agentsOf } from '../../sessions/activity';
-import { isInBackground, isMidTurn } from '../../sessions/listed-state';
-import { useSessions, type SessionsState } from '../../stores/sessions';
-import { kindOf } from '../../tools/agents/model/task-graph';
+import { workWords } from '../../sessions/work-words';
+import { useSessions } from '../../stores/sessions';
 import { wakeWords } from '../../triage/copy';
 import type { Listing } from '../../triage/places';
 import { usePlaceWord } from '../../triage/PlaceMark';
-import { BLOCKS, type Behind } from './copy';
+import { BLOCKS } from './copy';
 
 const waitingStore = readable(useInboxWaiting);
 const sessionsStore = readable(useSessions);
@@ -28,17 +26,6 @@ function questionsIn(items: readonly WaitingItem[]): ReadonlyMap<AppSessionId, n
 }
 /** How many questions of the session's wait, as the Questions part counts them. */
 export const useQuestions = (id: AppSessionId): number => useWhileShown(waitingStore, (s) => questionsIn(s.items).get(id) ?? 0);
-
-/** What a session that runs is at, in words. */
-export function workWords(state: Pick<SessionsState, 'digests' | 'engine' | 'listed'>, id: AppSessionId): string {
-  const digest = state.digests.get(id);
-  const agents = agentsOf(digest);
-  if (isMidTurn(digest, state.listed.get(id)) || !isInBackground(digest)) return agents > 0 ? BLOCKS.worksWith(agents) : BLOCKS.works;
-  const kinds = (state.engine.get(id)?.backgroundTasks ?? []).filter((task) => !task.ambient).map(({ taskType }) => kindOf(taskType));
-  const of = (kind: (typeof kinds)[number]) => kinds.filter((each) => each === kind).length;
-  const behind: Behind = { agents: Math.max(agents, of('agent')), commands: of('shell'), monitors: of('monitor'), workflows: of('workflow'), other: of('other') };
-  return BLOCKS.waitsOn(Object.values(behind).some((n) => n > 0) ? behind : { ...behind, other: 1 });
-}
 
 /** Its state in words: what it waits for the person with, else what it is at, else its mark's own word. */
 export function useStateWords(listing: Listing): string {

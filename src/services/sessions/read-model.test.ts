@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionDigest } from '@shared/ipc/schema';
 import { digest, humanTurn, record, status } from '../../../test/support/builders';
 import { ev } from '../../../test/support/events';
@@ -152,6 +152,21 @@ describe('digest liveness', () => {
     seed('exited');
     src.writer.fold(A, replayedTurn());
     expect(current()).toMatchObject({ phase: 'exited', activity: null, turnStartedAt: null, lastTurnEndedAt: '2026-09-20T07:00:00Z', lastAssistantLine: 'Replayed answer', context: { percent: 0.5 } });
+  });
+
+  // RW10 G3: the record has moved on to another engine session, and its line is still the last one's
+  it('says whose its line, activity and context are, and keeps saying so while a later session has said nothing in their place', () => {
+    const [last, next] = ['e1', 'e2'] as SessionId[];
+    seed('exited');
+    src.writer.setDigest({ ...current(), lastAssistantLine: 'Before' }, { line: last });
+    expect(current().from).toEqual([last]);
+    src.writer.setDigest({ ...current(), phase: 'foreign', activity: 'Working', lastAssistantLine: null }, { line: next, activity: next });
+    expect(current()).toMatchObject({ lastAssistantLine: 'Before', from: [last, next] });
+    src.writer.fold(A, replayedTurn().map((event) => ({ ...event, sessionId: next })));
+    expect(current()).toMatchObject({ lastAssistantLine: 'Replayed answer', from: [next] });
+    // the same words again are whose they are now
+    src.writer.fold(A, [ev('assistant.block.complete', { seq: null, block: { type: 'text', text: 'Replayed answer' } }), ev('context.sample', { seq: null, totalTokens: 1, maxTokens: 2, percentage: 0.5, autoCompactThreshold: null })].map((event) => ({ ...event, sessionId: last })));
+    expect(current().from, 'the line’s, then the activity’s').toEqual([last, next]);
   });
 
   it('a crash through C3’s stop ladder reads failed with the final turn’s end: exiting is still live for the fold', () => {

@@ -9,6 +9,7 @@ import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
+import { record } from '../../../../../test/support/builders';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { ensureShownInstances, instanceOf, panelHost, registerPanelTool, togglePinned } from '../../panel/host';
 import { forgetBecame } from '../../sessions/became';
@@ -88,6 +89,9 @@ function studio() {
   return said;
 }
 
+const THIRD = 'ThirdMachineRef0000000' as MachineRef;
+const NEXT = addressOf(THIRD, 'next' as AppSessionId);
+const spawns: unknown[] = [];
 let there: ReturnType<typeof studio>;
 let off: () => void;
 let main: ReturnType<typeof installFakeMain> | undefined; // the first: the page's one registry listens to it from then on
@@ -101,9 +105,14 @@ beforeEach(() => {
   localStorage.clear();
   useSessions.setState({ records: new Map() }); // the chat has not started
   there = studio();
+  spawns.length = 0;
   onThisMac.length = 0;
   const fake = installFakeMain((name, input, target) => {
     const machine = (typeof target === 'string' ? target : (target as { machine?: MachineRef } | undefined)?.machine) ?? TEST_MACHINE;
+    if (machine === THIRD && name === 'pty.spawn') {
+      spawns.push(input);
+      return ok({ ptyId: 'next-pty', pid: 1111 });
+    }
     if (name.startsWith('pty.') && machine === TEST_MACHINE) onThisMac.push(name);
     if (name.startsWith('pty.') || name.startsWith('folder.')) return machine === OTHER_MACHINE ? there.answer(name, input ?? {}) : name === 'pty.hostState' ? ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 }) : fail(`${name} asked of this Mac`);
     return ok();
@@ -280,6 +289,35 @@ describe('the same tab in an app started anew', () => {
     await waitFor(() => expect(localStorage.getItem('maws.terminals.owed-ends')).toBeNull());
   });
 
+  it('a list that arrives after Send gives the adopted shell its new session, including on disk', async () => {
+    const tab = 'terminal:late';
+    runs(tab);
+    choose(TARGET);
+    const listed = deferred<void>();
+    const answer = there.answer;
+    there.answer = (name, input) => name === 'pty.listBefore' ? listed.promise.then(() => answer(name, input)) : answer(name, input);
+    restored(tab, PARAMS);
+    await act(async () => {
+      useSessions.setState({ records: new Map([[NEXT, record(NEXT, { directory: '/new' })]]) });
+      useLayout.getState().handOver(A, NEXT);
+      await handOver(A, NEXT);
+      dropTarget(A);
+    });
+    listed.resolve();
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    expect(infoOf(tab)).toMatchObject({ appSessionId: NEXT, machine: OTHER_MACHINE });
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ there: { session: NEXT, machine: OTHER_MACHINE } });
+  });
+
+  it('a missing shell is replaced in the session’s working folder on its machine, naming the old one in the notice', async () => {
+    useSessions.setState({ records: new Map([[NEXT, record(NEXT, { directory: '/main', worktree: { path: '/new', branch: 'topic' } })]]) });
+    const tab = 'terminal:lost';
+    restored(tab, { ...PARAMS, there: { ...PARAMS.there, session: NEXT } });
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    expect(spawns).toMatchObject([{ appSessionId: 'next', cwd: '/new' }]);
+    expect(shown()).toContain(TERMINAL.lostOnMachine('studio'));
+  });
+
   it('says that the shell ended while the app was away, and starts another in the folder', async () => {
     choose(TARGET);
     restored('terminal:kept', PARAMS);
@@ -295,6 +333,36 @@ describe('the chat’s end and its start', () => {
     await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
     return tab;
   };
+
+  const sentElsewhere = async (directory: string) => {
+    const tab = await running();
+    act(() => {
+      useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE), STUDIO(THIRD, { name: 'laptop' })]);
+      useSessions.setState({ records: new Map([[NEXT, record(NEXT, { directory })]]) });
+      useLayout.getState().handOver(A, NEXT);
+      void handOver(A, NEXT);
+      dropTarget(A);
+    });
+    expect(infoOf(tab)).toMatchObject({ appSessionId: NEXT, machine: OTHER_MACHINE, status: 'running' });
+    return tab;
+  };
+
+  it('names the running machine after Send even when both machines have the same path', async () => {
+    await sentElsewhere('/r');
+    expect(shown()).toContain('on studio');
+    expect(shown()).toContain('on laptop');
+    expect(screen.getByRole('button', { name: TERMINAL.newHere })).toBeTruthy();
+  });
+
+  it('starts the next shell in the session’s folder, not the previous machine’s', async () => {
+    const tab = await sentElsewhere('/new');
+    act(() => main!.emit('pty.exit', { ptyId: there.ptys[0]!.ptyId as never, exitCode: 0, signal: null }, OTHER_MACHINE));
+    expect(infoOf(tab)?.status).toBe('exited');
+    await act(async () => terminals.respawn(infoOf(tab)!.id));
+    expect(spawns).toMatchObject([{ appSessionId: 'next', cwd: '/new' }]);
+    expect(infoOf(tab)).toMatchObject({ machine: THIRD, cwd: '/new' });
+    expect(useLayout.getState().panelParams[tab]).toEqual({ cwd: '/new' });
+  });
 
   it('tells what still runs, or that the machine can’t say, and ends it', async () => {
     expect(await runningIn(A)).toEqual({ running: [], unreached: [] });

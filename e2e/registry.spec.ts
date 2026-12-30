@@ -189,7 +189,7 @@ test('registry: a project with no folder here is a row naming its machines; miss
       // One row per project id, each naming its machines, this Mac's first; one that is off said offline.
       const scrape = projectRow(page, SCRAPE_NAME);
       await expect(scrape).toBeVisible({ timeout: 10_000 });
-      await expect(scrape.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([`${FARM_NAME} doesn’t answer`, STUDIO_NAME]));
+      await expect(scrape.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([FARM_NAME, STUDIO_NAME]));
       await expect(scrape).toHaveAttribute('data-menu', /^project:/); // a location of another machine acts for it
       const app = projectRow(page, APP_NAME);
       await expect(app.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([LOCAL_NAME, STUDIO_NAME]));

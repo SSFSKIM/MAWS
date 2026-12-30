@@ -1,9 +1,10 @@
 // The Files tool of a chat set to another machine before it starts (RW9 F1, contract X7): it shows the folder that machine
 // opened, and nothing of the same path on this Mac.
+import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { FOLDERS_CAPABILITY, FOLDER_WRITES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { FilesEntry } from '@shared/ipc/schema/files';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { MachineRef } from '@shared/machine/ref';
@@ -18,20 +19,25 @@ import { forgetMachineContent, forgetUnsent } from '../../../lane-b/access-forge
 import { OPEN_IN_COPY } from '../../../open-in/copy';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
 import { checkToStart } from '../../../sessions/chosen-folder';
+import { connectReaderGrades } from '../../../sessions/share/reader-connect';
 import { dropTarget, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
 import { useSetup } from '../../../sessions/store';
 import { useAttention } from '../../../stores/attention';
+import { useHubAccess } from '../../../stores/hub-access';
 import { useNotices } from '../../../stores/notices';
 import { useSessions } from '../../../stores/sessions';
 import { fail, installFakeMain, ok } from '../../../test-support/code';
 import { leaveRl2, STUDIO } from '../../../test-support/code-disk';
-import { A, resetPanelStores, TestHost } from '../../../test-support/panel';
+import { A, B, resetPanelStores, TestHost } from '../../../test-support/panel';
+import { intent, resetSetupStore } from '../../../test-support/setup-intents';
 import { useLayout } from '../../../stores/layout';
 import { useMachines } from '../../../stores/machines';
 import { FILES_COPY } from '../copy';
 import { openFile } from '../open-file';
-import { fileKey, heldFiles } from './tabs';
-import { readOnlyWords, useViewer, viewState } from '../viewer/viewer-store';
+import { sideFilesViewer } from '../editor/register';
+import { layoutDepartures } from '../../../shell/removed-machine';
+import { connectSideFiles, fileKey, heldFiles } from './tabs';
+import { existingViewState, readOnlyWords, useViewer, viewState } from '../viewer/viewer-store';
 import { PlaceLine } from '../../../sessions/PlaceLine';
 import { filesTool } from './FilesTool';
 import { useFiles } from './store';
@@ -97,6 +103,7 @@ beforeEach(() => {
     if (name === 'files.watch' || name === 'files.unwatch') return ok();
     if (name === 'files.read') return ok({ ...text('here\n') });
     if (name === 'files.write') return ok({ status: 'ok', hash: 'b'.repeat(64) });
+    if (name === 'layout.unsavedFiles') return ok();
     return fail(`unexpected ${name}`);
   });
   useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY] })]);
@@ -348,16 +355,16 @@ describe('a file whose chat is set somewhere else since', () => {
     expect(items()).toEqual([]);
   });
 
-  it('goes with its member, and the place they chose', async () => {
+  it('forgets the previous member’s files without erasing their saved choice', async () => {
     await shown();
     act(() => void openFile(A, '/r/there.txt', null));
     await waitFor(() => expect(entry(THERE)?.text).toBe('studio\n'));
+    const before = main.callsOf('session.intent.patch').length;
     act(() => forgetUnsent());
     await settle();
     expect(entry(THERE)?.text).toBe('');
     expect(items()).toEqual([]);
-    expect(useRemoteSpawn.getState().chosen.get(A)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: null, key: null }); // still that machine, never this Mac
-    expect(main.callsOf('session.intent.patch').at(-1)).toMatchObject({ patch: { elsewhere: { checkout: null } } });
+    expect(main.callsOf('session.intent.patch')).toHaveLength(before); // the reader connection withholds the chat itself
   });
 });
 
@@ -420,5 +427,90 @@ describe('the place', () => {
     act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(A, record(A as AppSessionId, { directory: '/r' })) })));
     expect(placeOf(A)).toEqual({ machine: TEST_MACHINE, at: 'session' });
     act(() => dropTarget(A));
+  });
+});
+
+describe('unsaved edits in a New chat while the hub and session list disagree', () => {
+  const key = fileKey(OTHER_MACHINE, '/r/there.txt');
+  const editor = () => EditorView.findFromDOM(document.querySelector<HTMLElement>('[data-files-tab] .cm-editor')!)!;
+  const reader = (member: string) => act(() => {
+    useHubAccess.setState({ member, account: JSON.stringify(['one', member, 'here']), standing: 'signed-in' });
+    useSessions.setState({ member });
+  });
+  const paths = () => main.callsOf('layout.unsavedFiles').at(-1)?.paths;
+
+  beforeEach(async () => {
+    resetSetupStore();
+    reader('a');
+    offs.push(connectReaderGrades(() => {}), connectSideFiles(sideFilesViewer));
+    useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_WRITES_CAPABILITY] })]);
+    const elsewhere = { ...STUDIO_TARGET, folder: { path: '/r', id: 'id-one', binding: 'f1.one' } };
+    useSetup.getState().applyIntents([intent({ appSessionId: A, elsewhere })]);
+    render(<TestHost />);
+    act(() => void openFile(A, '/r/there.txt', null, { keep: true }));
+    await waitFor(() => expect(editor()?.state.facet(EditorView.editable)).toBe(true));
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'mine\n' }, userEvent: 'input.type' }));
+    await waitFor(() => expect(paths()).toEqual(['/r/there.txt']));
+    act(() => useHubAccess.setState({ member: null, standing: 'signed-out' })); // the registration still names A
+    expect(heldFiles(useLayout.getState())).toEqual([]);
+    expect(useViewer.getState().entries.has(key)).toBe(false);
+    expect(existingViewState(key)).toBeUndefined();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it('restores the editor’s own text when the same reader comes back', async () => {
+    act(() => useSessions.setState({ member: null })); // both now say signed out
+    expect(useViewer.getState().entries.get(key)?.dirty).toBe(true);
+    reader('a');
+    expect(heldFiles(useLayout.getState()).map((file) => file.key)).toEqual([key]);
+    expect(useViewer.getState().entries.get(key)?.dirty).toBe(true);
+    act(() => useLayout.getState().goTo(A));
+    await waitFor(() => expect(editor()?.state.doc.toString()).toBe('mine\nstudio\n'));
+    expect(paths()).toEqual(['/r/there.txt']);
+  });
+
+  it('does not drop a parked unsaved file when a machine is removed during a reader change', () => {
+    act(() => layoutDepartures.tell(new Map([[OTHER_MACHINE, { is: 'removed', name: 'studio' }]]), { version: 7, hash: 'h', certified: {} }));
+    reader('a');
+    expect(heldFiles(useLayout.getState()).map((file) => file.key)).toEqual([key]);
+    expect(useViewer.getState().entries.get(key)?.dirty).toBe(true);
+  });
+
+  it('drops the parked edit if the chat is discarded elsewhere', () => {
+    act(() => useSetup.getState().applyIntentChanged({ appSessionId: A, intent: null }));
+    expect(paths()).toEqual([]);
+    reader('a');
+    expect(heldFiles(useLayout.getState())).toEqual([]);
+    expect(existingViewState(key)).toBeUndefined();
+  });
+
+  it('does not confuse the next reader’s edits at the same path with the parked space', async () => {
+    reader('b');
+    const elsewhere = { ...STUDIO_TARGET, folder: { path: '/r', id: 'id-one', binding: 'f1.one' } };
+    act(() => {
+      useSetup.getState().applyIntents([intent({ appSessionId: B, elsewhere })]);
+      useLayout.getState().goTo(B);
+    });
+    act(() => void openFile(B, '/r/there.txt', null, { keep: true }));
+    await waitFor(() => expect(editor()?.state.facet(EditorView.editable)).toBe(true));
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'second\n' }, userEvent: 'input.type' }));
+    act(() => useHubAccess.setState({ member: null, standing: 'signed-out' }));
+    reader('b');
+    act(() => useLayout.getState().goTo(B));
+    await waitFor(() => expect(editor()?.state.doc.toString()).toBe('second\nstudio\n'));
+  });
+
+  it('keeps the quit guard without disclosing or saving the hidden file, then forgets the edit on a switch', async () => {
+    expect(paths()).toHaveLength(1);
+    expect(paths()).not.toContain('/r/there.txt');
+    expect(await useViewer.getState().saveAll()).toHaveLength(1);
+    expect(main.callsOf('folder.write')).toEqual([]);
+    reader('b');
+    expect(paths()).toEqual([]);
+    expect(heldFiles(useLayout.getState())).toEqual([]);
+    reader('a');
+    act(() => useLayout.getState().goTo(A));
+    await waitFor(() => expect(editor()?.state.doc.toString()).toBe('studio\n'));
   });
 });

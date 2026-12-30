@@ -819,10 +819,10 @@ export function counter(session = 'la-1'): (sub: string, kind: string, body: unk
 export type Remote = { device: Device; channel: Channel; inbox: ChannelMessage[]; carrier: () => ByteDuplex; member: string };
 
 /** A device's channel to the endpoint: over the direct listener unless `dial` gives another carrier. */
-export async function openRemote(f: Fixture, who: TestDevice, member: string, options: { dial?: () => Promise<ByteDuplex>; passkey?: SoftwareAuthenticator; capabilities?: string[] } = {}): Promise<Remote> {
+export async function openRemote(f: Fixture, who: TestDevice, member: string, options: { dial?: () => Promise<ByteDuplex>; passkey?: SoftwareAuthenticator; capabilities?: string[]; certificates?: import('org-protocol').Certificates } = {}): Promise<Remote> {
   const device = new Device({
     identity: { org: f.org ?? ORG, member, device: who.device.id, clientClass: who.device.class, channelKey: who.channel, build: 'subs', capabilities: options.capabilities ?? [] },
-    org: memoryOrgView({ chain: [...f.chain] }),
+    org: memoryOrgView({ chain: [...f.chain], certificates: options.certificates }),
     ...(who.device.stepUpPub === undefined ? {} : { stepUpKey: who.stepUp }),
     ...(options.passkey === undefined ? {} : { authenticator: options.passkey }),
   });

@@ -11,6 +11,7 @@ import { connectChannelAction } from './channel/open-action'; // U11a M5
 import { registerShellActions } from './app/shell-actions';
 import { ipc } from './ipc/client';
 import { connectShell } from './ipc/events';
+import { connectReplyHandOver } from './projects/reply-handover';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
@@ -125,6 +126,7 @@ import { registerTranscriptActions as registerMawsTranscriptActions } from './tr
 import { registerScmTool } from './tools/scm';
 // E6 end
 import { pullTool } from './pulls/PullTool';
+import { readTool } from './transcript/far/ReadTool';
 import { pageTools } from './pages/PageTab';
 import { connectPageActions } from './pages/ways';
 // E3 start
@@ -215,7 +217,9 @@ linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words op
 export function App() {
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
+  useEffect(() => connectReaderGrades(), []); // establish whose New chats to show before taking starts and messages
   useEffect(() => connectIntents(ipc), []); // RW6: the messages on their way, their lines and their ends
+  useEffect(() => connectReplyHandOver(ipc), []); // RW10 G3: a reply not sent, in the composer of the session once it is opened
   useEffect(() => connectStarts(ipc), []); // RW9 F6: the chats that are starting on other machines, brought in as they are there
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
@@ -231,7 +235,6 @@ export function App() {
   useEffect(() => connectLocalOwner(), []); // P5 O8 M5b: this Mac's one owner, for Add owner on its own sessions
   useEffect(() => connectOrgEnroll(), []); // 2026-12-01: whether this Mac may enroll a machine, for the machine menu's Add machine…
   useEffect(() => connectSshAdd(), []); // board 934: ssh.add.status and ssh.links, followed
-  useEffect(() => connectReaderGrades(), []); // board 525: what another member's session refused is asked afresh when its listing or the member moves
   useEffect(() => persistLayout(ipc), []); // C5: changed layout keys back to main
   useEffect(() => connectVisits(), []); // UX wave U6b-5a (M3): the record of places Back and Forward walk, from the hydrated layout
   useEffect(() => connectTerminalAttach(), []); // UX wave U6b-5a (M2): Attach selection to chat, while a terminal holds the keyboard
@@ -367,6 +370,7 @@ export function App() {
   }, []);
   // E6 end
   useEffect(() => void registerPanelTool(pullTool), []); // a pull request as a tab of a session's space
+  useEffect(() => void registerPanelTool(readTool), []); // RW10: a conversation no session is in, to be read
   useEffect(() => pageTools.forEach((tool) => void registerPanelTool(tool)), []); // the sidebar's pages as tabs
   useEffect(() => connectPageActions(), []);
   // E3 start: side threads (E3 execution document, M3): the Side pane, registered once and never unregistered (C8a's

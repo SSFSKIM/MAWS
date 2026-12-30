@@ -59,13 +59,23 @@ export function handOverDocuments(from: AppSessionId, to: AppSessionId): void {
   });
   handedOver(from, to);
 }
-/** Forgets the documents no tab of their chat holds any more. `held`: by chat and key. */
-export function keepDocuments(held: Iterable<{ chat: Chat; key: string }>, drawn: (id: string) => boolean): void {
+/** Forgets the documents no tab of their chat holds any more. Returns the holders removed by withholding a chat:
+ * the viewer can restore those with unsaved edits, without leaving their keys bound for the next reader. */
+export function keepDocuments(held: Iterable<{ chat: Chat; key: string }>, drawn: (id: string) => boolean, withheld: ReadonlyMap<AppSessionId, unknown>): Map<string, AppSessionId[]> {
   const { shown } = useDocuments.getState();
-  if (shown.size === 0) return;
+  const hidden = new Map<string, AppSessionId[]>();
+  if (shown.size === 0) return hidden;
   const open = new Set([...held].map(({ chat, key }) => at(chat, key)));
-  const gone = [...shown].filter(([place, id]) => !open.has(place) && !drawn(id)).map(([place]) => place);
+  const gone: string[] = [];
+  for (const [place, id] of shown) {
+    if (open.has(place)) continue;
+    const chat = place.slice(0, place.indexOf('\n')) as AppSessionId;
+    if (withheld.has(chat)) hidden.set(id, [...(hidden.get(id) ?? []), chat]);
+    else if (drawn(id)) continue;
+    gone.push(place);
+  }
   if (gone.length > 0) write((next) => gone.forEach((place) => next.delete(place)));
+  return hidden;
 }
 
 const behind = new Map<string, string[]>(); // by key: the home space's documents its one tab doesn't show yet

@@ -51,13 +51,16 @@ import { DRAFT_CLAIM, DRAFT_KEPT_WORDS, STALE_DRAFT_WORDS, type Draft } from '@s
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import { fitDraft, nameWithheld, takeWithheld, type Withheld } from '@shared/sessions/draft-fit';
 import { useSessions } from '../stores/sessions';
+import { useStarts } from '../stores/starts';
+import { useSetup } from '../sessions/store';
+import { sameChatReader } from '../sessions/chat-member';
 import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
-import type { ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { boxWords, withoutFiles } from '../intents/box-words';
-import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
+import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords, withheldDraft } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
 
 export const REMOTE_DRAFT_WORDS = {
@@ -77,7 +80,12 @@ type Recovery = { base?: Kept; stranded: boolean; verified: boolean };
 type Saves = { recovery?: Recovery; latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number; heard: ((taken: boolean) => void)[] };
 const saves = new Map<AppSessionId, Saves>();
 /** What the machine was last known to keep: no document (`none`) or one, and what a save on top of it names; absent while not known. */
-type Kept = { none: boolean; revision: string | null };
+type Kept = { none: boolean; revision: string | null; files?: ReadonlySet<string> };
+// Only bytes the store took, or the store's own note on a read. A save names files it left out too, without proving the store has them.
+function keptFiles(draft: Draft, left: readonly Withheld[] = []): ReadonlySet<string> {
+  const files = attachmentsOf((draft.doc ?? {}) as ComposerDoc);
+  return new Set([...files, ...left].map(({ id }) => id));
+}
 const there = new Map<AppSessionId, Kept>();
 /** The version this window's text started from, by its `updatedAt` (null: no document); absent: no box took one in, and the first read decides. */
 const bases = new Map<AppSessionId, string | null>();
@@ -94,20 +102,26 @@ const APART = 'maws.draft.apart:';
 /** RW6: the kept version a load answered none for, a message's words: what the box that took none in started from. */
 const underLine = new Map<AppSessionId, string>();
 /** RW6: the versions of the session that somebody waits to hear its store has. */
-const hearing = new Map<AppSessionId, { version: string; heard(): void }[]>();
-/** `heard` once the session's store has answered that it has that version, now or later; never, where it doesn't come to. */
-export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void): void {
-  hearing.set(appSessionId, [...(hearing.get(appSessionId) ?? []), { version, heard }]);
+const hearing = new Map<AppSessionId, Set<{ version: string; files: readonly string[]; heard(): void }>>();
+/** A short copy doesn't settle the wait: another read of the same revision can still prove the missing files. */
+export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void, files: readonly string[] = []): () => void {
+  const waiting = hearing.get(appSessionId) ?? new Set();
+  const one = { version, heard, files };
+  hearing.set(appSessionId, waiting.add(one));
   hearKept(appSessionId);
+  return () => {
+    if (waiting.delete(one) && waiting.size === 0 && hearing.get(appSessionId) === waiting) hearing.delete(appSessionId);
+  };
 }
 function hearKept(appSessionId: AppSessionId): void {
   const kept = there.get(appSessionId);
   const waiting = hearing.get(appSessionId);
   if (waiting === undefined || kept === undefined || kept.none) return;
-  const rest = waiting.filter(({ version }) => version !== kept.revision);
-  if (rest.length === 0) hearing.delete(appSessionId);
-  else hearing.set(appSessionId, rest);
-  for (const { version, heard } of waiting) if (version === kept.revision) heard();
+  for (const one of waiting) if (one.version === kept.revision && one.files.every((file) => kept.files?.has(file))) {
+    waiting.delete(one);
+    one.heard();
+  }
+  if (waiting.size === 0) hearing.delete(appSessionId);
 }
 /** RW9 F6: whether files of the draft the session's store has are in this window alone. */
 export const keepsFilesHere = (appSessionId: AppSessionId): boolean => wholeHere.has(appSessionId);
@@ -280,7 +294,10 @@ export async function checkKept(client: MawsBridge, appSessionId: AppSessionId):
 
 /** The draft as a box may load it: none where it is a message's words. `kept`: it is what its store answered, not this window's own. */
 export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, kept = true): Promise<Draft | null> {
+  const current = sameChatReader();
   await intentsListed(client);
+  if (!current()) return null;
+  if (draft && withheldDraft(appSessionId, draft.updatedAt)) return null;
   if (kept) noteKept(client, appSessionId, draft?.updatedAt ?? null);
   const record = draft === null ? null : recordOfDraft(appSessionId, draft.updatedAt);
   if (draft === null || record === null) return draft;
@@ -288,9 +305,25 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   const doc = draft.doc as ComposerDoc | null;
   if (over(record)) void clearDraftVersion(client, appSessionId, draft.updatedAt);
   else if (record.text === null && doc !== null) {
-    // A recovered media claim may still be awaiting its answer. Give main both versions until it knows.
-    const remaining = boxWords(withoutFiles(doc));
-    void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...(record.less ? remaining : boxWords(doc)), ...(record.stands === 'out' && !record.less && { remaining }) });
+    // Recovery of the first message has the original. Don't offer Send again with a link-sized copy while it runs.
+    const start = [...useStarts.getState().starts.values()].find((s) => s.message === record.id);
+    if (start !== undefined && !useSetup.getState().loaded) {
+      // Wait for evidence that the original is missing before falling back to the machine's draft.
+      await new Promise<void>((resolve) => {
+        const off = useSetup.subscribe(({ loaded }) => {
+          if (!loaded && current()) return;
+          off();
+          resolve();
+        });
+      });
+      const now = recordOfDraft(appSessionId, draft.updatedAt);
+      if (!current() || now?.id !== record.id || now.text !== null || over(now)) return null;
+    }
+    if (start === undefined || !useSetup.getState().intents.get(start.tab as AppSessionId)?.draft) {
+      // A recovered media claim may still be awaiting its answer. Give main both versions until it knows.
+      const remaining = boxWords(withoutFiles(doc));
+      void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...(record.less ? remaining : boxWords(doc)), ...(record.stands === 'out' && !record.less && { remaining }) });
+    }
   }
   return null;
 }
@@ -360,7 +393,7 @@ function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | n
   apartSaid.delete(appSessionId);
   unkeptSaid.delete(appSessionId);
   bases.set(appSessionId, draft?.updatedAt ?? null);
-  if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt });
+  if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt, ...(whole && { files: keptFiles(draft) }) });
   else if (cleared !== undefined) there.set(appSessionId, { none: true, revision: cleared });
   else if (overLink(client, appSessionId)) there.delete(appSessionId); // the machine stamped the clear: read before the next save
   else there.set(appSessionId, { none: true, revision: DRAFT_CLAIM });
@@ -404,9 +437,10 @@ async function readKept(client: MawsBridge, appSessionId: AppSessionId, current?
   if (result.ok) {
     unreadSaid.delete(appSessionId);
     // this Mac's own read answers a cleared draft as none, so only the claim names one
-    there.set(appSessionId, { none: result.value === null || result.value.doc === null, revision: result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM) });
-    hearKept(appSessionId);
     const { withheld } = result.value === null ? { withheld: [] } : takeWithheld(result.value);
+    const revision = result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM);
+    there.set(appSessionId, result.value === null || result.value.doc === null ? { none: true, revision } : { none: false, revision, files: keptFiles(result.value, withheld) });
+    hearKept(appSessionId);
     if (withheld.length > 0) leftThere.set(appSessionId, withheld);
     else leftThere.delete(appSessionId);
   }

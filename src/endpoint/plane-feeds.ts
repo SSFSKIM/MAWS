@@ -54,6 +54,8 @@
 // `conversation`, where it stands as its transcript shows it, for a reader with no stream of it (a session nothing runs).
 // One that has a stream takes the stream's, which comes in order with the rows; the two flows have no order between them.
 //
+// RW10 G3: so is the machine's `summaries` feed, run by summary-feed.ts (what each session the member views says of itself).
+//
 // RW10 G7 (`rl2.fates`; docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md): to a device that lists it too, a
 // session's `checkout` feed says `session.fatesChanged` when what is known of the messages it sent moved, to the session's
 // owner alone, and once to one who stops being an owner; the device reads `session.fates`.
@@ -73,10 +75,12 @@ import { ChannelFeeds, type ChannelFeedsContext } from './channel-feed';
 import { FolderFeeds, type FolderFeedsContext } from './folder-feed';
 import { InventoryFeeds, type InventoryFeedsContext } from './inventory-feed';
 import type { RemoteChannel } from './channels';
+import { describedBy, recordStep } from './earlier';
 import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import type { MachineSaysFeeds } from './machine-says';
 import { SheetFeeds } from './sheet-feed';
+import { SummaryFeeds, type SummaryFeedsContext } from './summary-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type Placement, type SheetBindingSource } from './targets';
@@ -86,6 +90,8 @@ export type PlaneFeedsContext = {
   bounds: CheckoutBounds;
   /** The member's ranks on the machine's sessions, for the `attention` and `artifacts` feeds' cuts (P5 O7 M6, M5a). */
   ranks: AttentionFeedsContext['ranks'];
+  /** RW10 X8 (earlier.ts): for the `attention` feeds, and what a session's record says. */
+  ended?: AttentionFeedsContext['ended'];
   /** The `artifact` rule's placements, per channel (P5 O7 M5a). */
   artifacts: ArtifactRanks;
   /** P5 O7 M5c: the leases each channel holds (the `artifacts` feed's watch updates). */
@@ -112,6 +118,9 @@ export type PlaneFeedsContext = {
   /** RW9 F1: who may ask for a folder, and this machine's ref (the `folder` feed); absent, nobody. */
   folderAsker?: FolderFeedsContext['folderAsker'];
   machine?: FolderFeedsContext['machine'];
+  /** RW10 G3: the engine sessions sminos holds here, for the `summaries` feed. */
+  sessions?: SummaryFeedsContext['sessions'];
+  summariesPaceMs?: SummaryFeedsContext['paceMs'];
   /** RW11 H1: the `machine` feed's keeper; absent, none is served. */
   says?: MachineSaysFeeds;
   bindings?: SheetBindingSource;
@@ -191,6 +200,7 @@ export class PlaneFeeds implements Plane {
   readonly #channel: ChannelFeeds;
   readonly #sheet: SheetFeeds;
   readonly #folder: FolderFeeds;
+  readonly #summaries: SummaryFeeds;
   readonly #says: MachineSaysFeeds | undefined;
   /** P5 O8 M6a: the index's revision the latest `session.changed` carried, which a member's own update doesn't move. */
   #revision = 0;
@@ -199,12 +209,13 @@ export class PlaneFeeds implements Plane {
     this.#ctx = ctx;
     // the question sheet's C6.1: the sheet's resolver, one each, for both feeds that carry a sheet
     const sheet = { sheetListed: (channel: RemoteChannel) => ctx.sheetListed?.(channel) === true, bindings: ctx.bindings ?? NO_SHEET_BINDINGS, records: ctx.records ?? NO_RECORDS, recheckRetryMs: ctx.recheckRetryMs };
-    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
+    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, ended: ctx.ended, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#sheet = new SheetFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#artifacts = new ArtifactsFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, artifacts: ctx.artifacts, leases: ctx.leases, log: ctx.log, backlogBytes: ctx.backlogBytes });
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
     this.#says = ctx.says;
     this.#folder = new FolderFeeds({ folderAsker: ctx.folderAsker, machine: ctx.machine, backlogBytes: ctx.backlogBytes });
+    this.#summaries = new SummaryFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, sessions: ctx.sessions, log: ctx.log, paceMs: ctx.summariesPaceMs });
     this.#channel = new ChannelFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, cursors: ctx.cursors, log: ctx.log, backlogBytes: ctx.backlogBytes });
   }
 
@@ -214,6 +225,7 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'folder') return this.#folder.open(sub);
+    if (sub.message.feed === 'summaries') return this.#summaries.open(sub);
     if (sub.message.feed === 'machine') return this.#says === undefined ? sub.end('unavailable') : this.#says.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
     const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 }, fates: { working: false, again: false, owner: false, on: false, owed: false } };
@@ -233,6 +245,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.close(sub);
     this.#sheet.close(sub);
     this.#folder.close(sub);
+    this.#summaries.close(sub);
     this.#says?.close(sub);
   }
 
@@ -244,6 +257,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.stop();
     this.#sheet.stop();
     this.#folder.stop();
+    this.#summaries.stop();
   }
 
   /** P5 O7 M5c: the members' rights were read again (a `caps` refresh): the `artifacts` feeds' ranks read again. */
@@ -259,6 +273,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
     this.#folder.accessChanged();
+    this.#summaries.accessChanged();
     this.#says?.recordOrHeadMoved();
     this.standingsMoved();
   }
@@ -407,6 +422,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.event(owner, message);
     this.#sheet.event(owner, message);
     this.#folder.event(owner, message);
+    this.#summaries.event(owner, message);
     if (this.#open.size === 0) return;
     const { name, payload } = message;
     if (!isObject(payload)) return;
@@ -461,6 +477,7 @@ export class PlaneFeeds implements Plane {
    * to nobody): each of their feeds on the session is told the record as they read it now.
    */
   readerMoved(member: string, appSessionId: string): void {
+    this.#summaries.readerMoved(member, appSessionId);
     for (const open of this.#open.values()) if (open.sub.session.id === appSessionId && open.sub.channel.member === member) this.#tell(open, null, null);
   }
 
@@ -490,20 +507,21 @@ export class PlaneFeeds implements Plane {
    */
   async #tellNow(open: Open, changed: Changed | null, owners: OwnersRead | null): Promise<void> {
     const member = open.sub.channel.member;
+    const said = changed === null ? null : await recordStep(changed.record, member, this.#ctx);
     for (let read = owners, attempt = 0; changed !== null && read !== null && attempt < 2; read = this.#owners(), attempt++) {
       const held = await read.owners;
       if (!this.#live(open)) return;
       if (readerOf(member, held) !== 'owner') break;
       const standing = read;
-      if (standing.stands()) return this.#told(open, changed, () => standing.stands());
+      if (standing.stands()) return this.#told(open, changed, said!, (record) => record, () => standing.stands());
     }
     if (!this.#live(open)) return;
     const reading = await this.#record(open, dispatchAs(this.#ctx.dispatch, open.sub.channel.client, member)).catch((error: unknown) => {
       this.#ctx.log(`endpoint: a member's reading of ${open.sub.session.id.slice(0, 64)} could not be read for its checkout feed: ${(error as Error).message}`);
       return null;
     });
-    if (changed !== null) return this.#told(open, { ...changed, record: withReading(changed.record, reading) });
-    if (reading !== null) this.#told(open, { record: reading, cause: 'update', revision: this.#revision });
+    if (changed !== null) return this.#told(open, changed, said!, (record) => withReading(record, reading));
+    if (reading !== null) this.#told(open, { record: reading, cause: 'update', revision: this.#revision }, await recordStep(reading, member, this.#ctx));
   }
 
   /** Whether `open` is still this plane's and its subscription goes on. */
@@ -511,8 +529,12 @@ export class PlaneFeeds implements Plane {
     return this.#open.get(open.sub) === open && !open.sub.ended;
   }
 
-  #told(open: Open, changed: Changed, stands?: () => boolean): void {
-    if (this.#live(open)) this.#send(open, 'session.changed', changed, stands);
+  /** `said`: the record as the member may read it now (earlier.ts): with what is of the conversation before, only while that stands. */
+  #told(open: Open, changed: Changed, said: () => Record<string, unknown>, as = (record: Record<string, unknown>) => record, stands?: () => boolean): void {
+    if (!this.#live(open)) return;
+    const record = said();
+    const whole = describedBy(changed.record) !== null && record === changed.record;
+    this.#send(open, 'session.changed', { ...changed, record: as(record) }, whole ? () => said() === changed.record && (stands?.() ?? true) : stands);
   }
 
   /**

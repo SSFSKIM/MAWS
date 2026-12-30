@@ -18,6 +18,9 @@ import { ipc } from '../ipc/client'; // RW6
 import { followIntents } from '../stores/intents'; // RW6
 import { useAttention } from '../stores/attention';
 import { useMachines } from '../stores/machines';
+import { summaryOf } from '@shared/sessions/summary'; // RW10 G3
+import { applyRemoteSession, useRemoteLaneB } from '../lane-b/remote-session'; // RW10 G3
+import { remoteSessionState } from '../lane-b/test-support/remote-session'; // RW10 G3
 import { useSessions } from '../stores/sessions';
 import { fillStores, openInSidebar, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import type { PersonFacts } from '@shared/triage/facts';
@@ -247,6 +250,113 @@ describe('a session row’s hover card', () => {
     await user.click(within(card).getByRole('button', { name: 'Allow once' }));
     await waitFor(() => expect(fake.invoked('laneA.answer')).toMatchObject([{ appSessionId: 'eng-1', request: 'rq-1', answer: { kind: 'permission', decision: 'allow' }, presented: { launch: 'L1' } }]));
     expect(fake.invoked('laneA.watch'), 'nothing is opened for it').toEqual([]);
+  });
+
+  // RW10 G3: a session of another machine's that no tab here holds says what its machine told of it, and takes a reply
+  describe('of a session on another machine that is not open here', () => {
+    const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const stand = (answers: Record<string, unknown> = {}) => {
+      fake = fakeClient({ 'remote.replying': undefined, 'session.send': { queueId: 'q1', messageUuid: null, disposition: 'sent' }, ...answers } as never);
+      window.maws = fake.client as unknown as PreloadBridge;
+      useRemoteLaneB.setState(useRemoteLaneB.getInitialState(), true);
+      useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: T0, generation: 0 }, { ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 1 }]);
+      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]), listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'busy', title: 'Studio build', issued: ago(1) }), appId: b1 }]]) });
+      openInSidebar(machineKey(OTHER_MACHINE));
+    };
+    const tell = (over: Parameters<typeof digest>[1], of: Parameters<typeof record>[1] = {}, parts: object = {}) =>
+      act(() => useSessions.getState().applyTold({ machine: OTHER_MACHINE, current: true, at: ago(0), whole: true, sessions: [{ appSessionId: b1, ...summaryOf(record(b1, of), digest(b1, over)), ...parts }], gone: [] }));
+
+    it('says its last words, its branch, its context and what goes on in it, and when it last did something', async () => {
+      stand();
+      tell({ lastTurnEndedAt: ago(12), lastAssistantLine: 'The build is green.', childAgents: { active: 2, done: 0 } }, { branch: 'feature/oak' }, { context: 91 });
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      expect(within(card).getByTestId('hover-answer').textContent).toBe('The build is green.');
+      expect(within(card).getByTestId('hover-place').textContent).toBe('⎇ feature/oak');
+      expect(within(card).getByTestId('hover-behind').textContent).toBe('2 subagents running');
+      expect(within(card).getByTestId('hover-meta').textContent).toBe('12m · ctx 91%');
+      tell({ phase: 'working', turnStartedAt: ago(2), activity: 'Running the tests' });
+      expect(within(card).getByTestId('hover-activity').textContent).toBe('Running the tests');
+      expect(within(card).getByRole('img', { name: 'Working' })).toBeTruthy();
+      expect(within(card).queryByTestId('hover-behind')).toBeNull();
+    });
+
+    it('says only what its listing does where its machine tells nothing of it', async () => {
+      stand();
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      for (const part of ['hover-answer', 'hover-place', 'hover-behind', 'hover-activity']) expect(within(card).queryByTestId(part), part).toBeNull();
+    });
+
+    it('says why nothing is known of it where its machine’s MAWS is from before it told', async () => {
+      stand();
+      const says = (state: string, capabilities: string[]) =>
+        act(() => {
+          useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 1, capabilities }]);
+          useSessions.setState({ listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state, title: 'Studio build', issued: ago(1) }), appId: b1 }]]) });
+        });
+      says('unknown', []);
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      expect(within(card).getByTestId('hover-too-old').textContent).toBe('State not known. The MAWS on Studio is too old to say.');
+      says('busy', []);
+      expect(within(card).queryByTestId('hover-too-old'), 'its listing says that it runs').toBeNull();
+      says('unknown', ['rl2.summaries']);
+      expect(within(card).queryByTestId('hover-too-old')).toBeNull();
+    });
+
+    it('is followed from the cursor in its reply until the message has gone, and the card stays while its record comes', async () => {
+      stand();
+      tell({ lastTurnEndedAt: ago(12), lastAssistantLine: 'Shall I go on?' });
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      const user = userEvent.setup();
+      const field = within(card).getByRole('textbox', { name: 'Reply to Studio build' });
+      expect(fake.invoked('remote.replying'), 'looked at, and followed for nothing').toEqual([]);
+      await user.click(field);
+      expect(fake.invoked('remote.replying')).toEqual([{ to: [b1] }]);
+      await user.type(field, 'Yes, go on{Enter}');
+      expect(fake.invoked('session.send'), 'waits to know how the session stands').toEqual([]);
+      act(() => applyRemoteSession(remoteSessionState(b1, { stream: 'live' })));
+      expect(document.activeElement, 'the field, while half of it is known').toBe(field);
+      act(() => useSessions.getState().holdUnlisted([record(b1, { title: { text: 'Studio build', source: 'user' } })], OTHER_MACHINE));
+      await waitFor(() => expect(fake.invoked('session.send')).toMatchObject([{ content: 'Yes, go on' }]));
+      expect(document.activeElement, 'the same field, though the row has a record now').toBe(field);
+      await waitFor(() => expect(within(card).getByRole('textbox').closest('form')!.textContent).toMatch(/Sent|Queued/));
+      act(() => field.blur());
+      await waitFor(() => expect(fake.invoked('remote.replying').at(-1)).toEqual({ to: [] }));
+      expect(fake.invoked('session.acquire'), 'following starts nothing').toEqual([]);
+      await waitFor(() => expect(needsRow('Studio build').getAttribute('data-kind')).toBe('session'));
+    });
+
+    it('sends by its button as by Enter: the card stays from the field to Send', async () => {
+      stand();
+      tell({ lastTurnEndedAt: ago(12), lastAssistantLine: 'Shall I go on?' });
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      const user = userEvent.setup();
+      await user.type(within(card).getByRole('textbox'), 'Yes');
+      act(() => {
+        applyRemoteSession(remoteSessionState(b1, { stream: 'live' }));
+        useSessions.getState().holdUnlisted([record(b1, { title: { text: 'Studio build', source: 'user' } })], OTHER_MACHINE);
+      });
+      const button = within(card).getByRole('button', { name: 'Send reply' });
+      await user.pointer({ keys: '[MouseLeft>]', target: button });
+      expect(fake.invoked('remote.replying'), 'let go for no moment').toEqual([{ to: [b1] }]);
+      await user.pointer({ keys: '[/MouseLeft]', target: button });
+      await waitFor(() => expect(fake.invoked('session.send')).toMatchObject([{ content: 'Yes' }]));
+    });
+
+    it('has no reply while its machine is offline', async () => {
+      stand();
+      tell({ lastTurnEndedAt: ago(12) });
+      act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'down', since: T0, generation: 1 }]));
+      render(<Sidebar />);
+      await hover(userEvent.setup(), screen.getByRole('treeitem', { name: /^Studio build/ }));
+      const card = await screen.findByRole('dialog', { name: 'Studio build' });
+      expect(within(card).queryByRole('textbox')).toBeNull();
+    });
   });
 
   // P5 O7 M2 (A2): a machine that removed this device greys its rows with that in place of "offline".

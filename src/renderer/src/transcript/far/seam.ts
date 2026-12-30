@@ -4,7 +4,6 @@
 // at the same place in both to the pixel, nothing is handed over: it is tried again as they read on, and the window
 // ends with the line that the conversation goes on now.
 import { flushSync } from 'react-dom';
-import type { AppSessionId } from '@shared/graph/ids';
 import { VOLATILE } from '../../lane-a/view/keep-place';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { RowId } from '../model/rows';
@@ -37,7 +36,7 @@ export function standAlike(window: readonly RowInView[], present: readonly RowIn
 export type Seam = 'apart' | 'waiting' | 'joined';
 
 /** How the window meets the present at the first row in view that names a message; `waiting`: the present is being read. */
-export function seamAt(tab: AppSessionId, window: FarWindow, scroller: HTMLElement): { seam: Seam; row: RowInView | null } {
+export function seamAt(tab: string, window: FarWindow, scroller: HTMLElement): { seam: Seam; row: RowInView | null } {
   const { entries, attached, bringWhole } = useTranscriptStore.getState();
   const [far, now] = [entries[window.key], entries[tab]];
   const row = rowsInView(scroller).find(({ id }) => !VOLATILE.test(id)) ?? null;
@@ -48,8 +47,9 @@ export function seamAt(tab: AppSessionId, window: FarWindow, scroller: HTMLEleme
   return { seam: meeting.is === 'light' ? 'waiting' : meeting.is, row };
 }
 
-/** Whether the reader is in the middle of something in the window that a change under them would end. */
+/** Whether the reader is in the middle of something in the window that a change under them would end: a selection, words being written, a search. */
 function busy(root: HTMLElement): boolean {
+  if (root.querySelector('[data-transcript-find]') !== null) return true;
   const selection = document.getSelection();
   if (selection !== null && !selection.isCollapsed && root.contains(selection.anchorNode)) return true;
   const active = document.activeElement;
@@ -60,7 +60,7 @@ const focusableOf = (row: Element | null | undefined): HTMLElement | null => (ro
 const rowOf = (list: MountedList, id: string) => list.element?.querySelector(`[data-row-id="${CSS.escape(id)}"]`);
 
 /** Lets the present take the window's place, if it can stand as the window does. It may have been moved where it couldn't. */
-export function handOver(tab: AppSessionId, window: FarWindow, root: HTMLElement, scroller: HTMLElement, row: RowInView): boolean {
+export function handOver(tab: string, window: FarWindow, root: HTMLElement, scroller: HTMLElement, row: RowInView): boolean {
   const present = mountedList(tab);
   if (present === null || busy(root)) return false;
   flushSync(() => useTranscriptStore.getState().carryChoices(window.key, tab));

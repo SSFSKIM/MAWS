@@ -8,7 +8,7 @@ import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionRecord } from '@shared/graph/session';
 import type { SessionDigest } from '@shared/ipc/schema';
-import { isInBackground, isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isInBackground, isWorking, KNOWN_AT_REST, listedStateOf, saysItWaits } from '../sessions/listed-state'; // P5 O7 M10
 import type { ListedSession } from '../stores/sessions';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
@@ -24,7 +24,7 @@ export const IN_BACKGROUND = 'Working in the background';
 /** RW6: a session one of whose messages came back unsent and waits for the person (`useMessageBack`), its mark in the look of what needs them. */
 export const MESSAGE_BACK: Glyph = glyph('◐', 'warning', 'Message not sent');
 /** The mark, unless it says already that something in the session waits or went wrong. */
-export const withBack = (shown: Glyph, back: boolean): Glyph => (back && ['●', '○', '✓', '⌁'].includes(shown.char) ? MESSAGE_BACK : shown);
+export const withBack = (shown: Glyph, back: boolean): Glyph => (back && ['●', '○', '◌', '✓', '⌁'].includes(shown.char) ? MESSAGE_BACK : shown);
 
 /** What is said of a session's work is of when its machine was last heard, while it is out of reach (RW5). */
 export const LAST_HEARD = 'when last heard';
@@ -53,8 +53,11 @@ export function glyphFor(record: SessionRecord, digest: SessionDigest | null, pe
   const waiting = openGlyph(open, isWorking(digest, listed)); // the Task Board's B3: a task's mark pulses mid-turn
   if (waiting !== null) return waiting;
   const word = listedStateOf(digest, listed); // P5 O7 M10
-  if (word !== null) return wordGlyph(word) ?? idleGlyph(record);
+  if (word !== null) return byWord(word, record.unread);
+  return saysItWaits(digest, listed) ? byWord('waiting', record.unread) : byDigest(digest, record.unread);
+}
 
+function byDigest(digest: SessionDigest | null, unread: boolean): Glyph {
   switch (digest?.phase) {
     case 'working':
     case 'starting':
@@ -64,10 +67,13 @@ export function glyphFor(record: SessionRecord, digest: SessionDigest | null, pe
   }
   if (digest?.phase === 'exited') return glyph('✓', 'faint', 'Done');
   if (isInBackground(digest)) return glyph('●', 'accent', IN_BACKGROUND, true); // its turn is over, and it is not
-  return idleGlyph(record);
+  return idleGlyph(unread);
 }
 
-const idleGlyph = (record: SessionRecord): Glyph => (record.unread ? glyph('●', 'faint', 'Idle, unread') : glyph('○', 'faint', 'Idle'));
+const idleGlyph = (unread: boolean): Glyph => (unread ? glyph('●', 'faint', 'Idle, unread') : glyph('○', 'faint', 'Idle'));
+/** RW10 G3: a listing's word that nobody here knows says nothing of whether the session runs, which is not that it rests. */
+export const NOT_KNOWN: Glyph = glyph('◌', 'faint', 'State not known');
+const byWord = (word: string, unread: boolean): Glyph => wordGlyph(word) ?? (KNOWN_AT_REST.has(word) ? idleGlyph(unread) : NOT_KNOWN);
 
 // What the open actionable items give, in order: the items that are neither a sheet question nor a board item first; then
 // a board item's mark, the task's (the Task Board's B3, Q11 and N4 to N6: "Task for you" in the warning tone, pulsing
@@ -98,9 +104,12 @@ function waitingGlyph(open: AttentionItem[]): Glyph | null {
 // with the glyphs above. O9's Q1 (how a terminal session's glyph reads) governs lane A rows too; until it is answered they
 // read these live glyphs. P5 O7 M6: its machine's attention feed, when it holds open items for it, says what it waits for
 // (the record's rows above), whatever the listing's word.
-export function listedGlyph(state: string, pending: AttentionItem[] = []): Glyph {
+// RW10 G3: with what its machine told of it (`digest`, sessions/told.ts), it has the glyph a session here has; the listing's
+// word stands where nothing was told, and for a terminal's.
+export function listedGlyph(listed: Pick<ListedSession, 'state'>, pending: AttentionItem[] = [], digest: SessionDigest | null = null, unread = false): Glyph {
   const open = pending.filter((i) => waits(i) && isActionable(i));
-  return openGlyph(open, state === 'busy') ?? wordGlyph(state) ?? glyph('○', 'faint', 'Idle');
+  const told = digest !== null && digest.phase !== 'foreign';
+  return openGlyph(open, told ? isWorking(digest) : listed.state === 'busy') ?? (told && !(digest.phase === 'waiting' && listed.state === 'waiting') ? byDigest(digest, unread) : byWord(listed.state, unread));
 }
 
 const STOPPED = 'Stopped';
@@ -108,7 +117,7 @@ const STOPPED = 'Stopped';
 // not tell it from another state's: Stopped draws Done's ✓. Null for every other glyph, whose word is its name.
 export const wordAtRest = (shown: Glyph): string | null => (shown.label === STOPPED ? shown.label : null);
 
-// A listing's word as the glyph table draws it; null for idle and any word it doesn't know (the caller's idle glyph).
+// A listing's word as the glyph table draws it; null for idle and any word it doesn't know (`byWord`).
 export function wordGlyph(state: string): Glyph | null {
   switch (state) {
     case 'busy':

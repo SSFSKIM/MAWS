@@ -163,9 +163,9 @@ describe('a machine that goes', () => {
     expect(alarm).not.toBeNull();
     expect(alarm!).toBeLessThanOrEqual(Date.now() + DAY_MS);
     await remove(m);
-    expect(await m.sendList(m.list('task', []))).toMatchObject({ status: 409, body: { error: 'not-listed' } });
-    expect(await m.sendRecordsCall({ v: 1, link: m.link, list: 1, kind: 'task', records: [wholeRecord('task', 't-left', { title: 'left' }, { bytes: [fileOf(file)] })] })).toMatchObject({ status: 409, body: { error: 'not-listed' } });
-    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-listed' } });
+    expect(await m.sendList(m.list('task', []))).toMatchObject({ status: 403, body: { error: 'not-enrolled' } });
+    expect(await m.sendRecordsCall({ v: 1, link: m.link, list: 1, kind: 'task', records: [wholeRecord('task', 't-left', { title: 'left' }, { bytes: [fileOf(file)] })] })).toMatchObject({ status: 403, body: { error: 'not-enrolled' } });
+    expect(await m.put(file)).toMatchObject({ status: 403, body: { error: 'not-enrolled' } });
     const owed = await hub.storeOwed();
     expect(owed.owed.map((o) => o.ref)).toContain(m.ref);
     // Within the day, nothing is removed.

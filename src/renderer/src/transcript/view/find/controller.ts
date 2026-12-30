@@ -19,6 +19,7 @@ import { selectWaitingByCall, useAttention } from '../../../stores/attention';
 import type { TranscriptEntry, useTranscriptStore } from '../../../stores/transcript';
 import type { OlderPagesController } from '../../../lane-a/view/older-pages';
 import { sessionOfStoreKey, type Disclosures } from '../context';
+import type { FindBeyond, FindDirection } from '../find-beyond';
 import type { TranscriptListHandle } from '../Transcript';
 import { runPass, type PassClock } from './pass';
 import { rangesIn, scopeIn } from './scope';
@@ -43,6 +44,9 @@ export interface FindState {
   total: number; // matches in what is loaded; every one has a range when its row is drawn by MAWS
   current: number; // 1-based; 0 when total is 0
   earlier: boolean; // the source says older pages remain
+  direction: FindDirection; // of `walking`
+  share: number | null; // of the conversation searched so far, while a machine looks through it
+  note: { none: FindDirection } | { away: string } | null; // how the last search past what is loaded ended, until the next move
 }
 
 /** One match as the marks read it. `closed` is there for a report head whose closed drawing find has read (a match in it
@@ -57,6 +61,7 @@ export interface FindController {
   close(): void; // close keeps the query as the pane's last
   setQuery(query: string): void; // debounced 250 ms inside
   step(direction: -1 | 1): void; // wraps; on a closed bar, opens it on the last query first
+  arrive(query: string, at: { row: RowId; scope: string; nth: number }): void; // a search from another transcript came to this match
   searchEarlier(): void;
   stopEarlier(): void;
   matchesOf(row: RowId): readonly FindMatch[]; // the same array until it changes
@@ -78,6 +83,8 @@ export interface FindDeps {
   drawn: () => readonly Row[]; // the mount's drawn list, for the first row in view
   mounted: (row: RowId) => Element | null; // the row's element when the virtualiser has it and MAWS draws it
   pages: () => FindPages | null;
+  /** RW10: who looks past what is loaded; null where nobody can, and the pager walks. */
+  beyond?: () => FindBeyond | null;
   /** Whether a stored row is one the mount leaves to the queue and does not draw (`queueOnly` in `model/derive.ts`: a
    *  prompt the composer's stack draws while it is unread, one held back into MAWS's queue): no match can be shown in it. */
   queueOnly: (row: Row) => boolean;
@@ -150,7 +157,7 @@ const turnOpen = (state: TranscriptState, turn: TurnId) =>
 export function createFindController(deps: FindDeps): FindController {
   const { storeKey, store, disclosures } = deps;
   const listeners = new Set<() => void>();
-  let snapshot: FindState = { open: false, query: '', phase: 'idle', total: 0, current: 0, earlier: false };
+  let snapshot: FindState = { open: false, query: '', phase: 'idle', total: 0, current: 0, earlier: false, direction: 'earlier', share: null, note: null };
 
   // What is kept, across queries and bars
   const turns = new Map<TurnId, { memo: object; version: number; rows: Row[] }>();
@@ -172,7 +179,7 @@ export function createFindController(deps: FindDeps): FindController {
   let assembled: Counted | null = null; // the pass's count, until it is shown
   let assembledFrom: { entry: TranscriptEntry | undefined; search: Search; epoch: number; queued: number } | null = null; // what it was counted over
   let current = -1;
-  let pendingStep: -1 | 1 | null = null;
+  let pendingStep: -1 | 0 | 1 | null = null; // 0: stay on the match `resume` names
   // the current match when the bar last closed, by row, part and place among the part's matches: a step on a closed bar
   // steps from it (M10's fix wave); `resume` is it while that step's first count is awaited
   let left: { row: RowId; scope: string; nth: number } | null = null;
@@ -183,6 +190,8 @@ export function createFindController(deps: FindDeps): FindController {
   let shown = true;
   let revealOwed = false; // a jump ran while the pane was hidden: a hidden list does not read it
   let walk: { known: Set<string>; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  let asking: { direction: FindDirection; share: number | null; ended: AbortController } | null = null; // the search past what is loaded
+  let note: FindState['note'] = null;
 
   // Timers and the pump
   let quiet: ReturnType<typeof setTimeout> | null = null;
@@ -198,10 +207,10 @@ export function createFindController(deps: FindDeps): FindController {
 
   function emit(): void {
     const total = counted?.matches.length ?? 0;
-    const phase: FindState['phase'] = !opened || active === null ? 'idle' : walk !== null ? 'walking' : counted === null ? 'indexing' : 'ready';
-    const next: FindState = { open: opened, query, phase, total: phase === 'idle' || phase === 'indexing' ? 0 : total, current: phase === 'idle' || phase === 'indexing' || current < 0 ? 0 : current + 1, earlier: opened && earlier() };
+    const phase: FindState['phase'] = !opened || active === null ? 'idle' : walk !== null || asking !== null ? 'walking' : counted === null ? 'indexing' : 'ready';
+    const next: FindState = { open: opened, query, phase, total: phase === 'idle' || phase === 'indexing' ? 0 : total, current: phase === 'idle' || phase === 'indexing' || current < 0 ? 0 : current + 1, earlier: opened && earlier(), direction: asking?.direction ?? 'earlier', share: asking?.share ?? null, note };
     const was = snapshot;
-    if (was.open === next.open && was.query === next.query && was.phase === next.phase && was.total === next.total && was.current === next.current && was.earlier === next.earlier) return;
+    if (was.open === next.open && was.query === next.query && was.phase === next.phase && was.total === next.total && was.current === next.current && was.earlier === next.earlier && was.direction === next.direction && was.share === next.share && was.note === next.note) return;
     snapshot = next;
     for (const listener of listeners) listener();
   }
@@ -713,8 +722,43 @@ export function createFindController(deps: FindDeps): FindController {
     pump();
   }
   function endWalk(): void {
+    asking?.ended.abort();
+    asking = null;
     if (walk !== null && walk.timer !== null) clearTimeout(walk.timer);
     walk = null;
+  }
+
+  // ---- Past what is loaded (RW10 P7): one search at a time, ended by not asking on
+
+  const wrap = (direction: -1 | 1) => {
+    if (counted === null || counted.matches.length === 0) return emit();
+    current = (current + direction + counted.matches.length) % counted.matches.length;
+    finish(true, 'now');
+  };
+  // `otherwise`: what is done where the machine can't look
+  function askBeyond(beyond: FindBeyond, direction: FindDirection, otherwise: () => void): void {
+    const mine = (asking = { direction, share: null as number | null, ended: new AbortController() });
+    note = null;
+    emit();
+    const told = (share: number) => {
+      if (asking !== mine) return;
+      mine.share = share;
+      emit();
+    };
+    void beyond.search(query, direction, told, mine.ended.signal).then((found) => {
+      if (asking !== mine) return;
+      asking = null;
+      if (found === 'there') return close();
+      if (found === 'unserved') return otherwise();
+      note = found === 'none' ? { none: direction } : found === 'stopped' ? null : found;
+      emit();
+    });
+  }
+  function walkEarlier(): void {
+    if (!earlier()) return emit();
+    walk = { known: new Set(), asked: null, counting: false, timer: null };
+    emit();
+    askPage();
   }
 
   // ---- What the controller listens to while the bar is open
@@ -774,6 +818,32 @@ export function createFindController(deps: FindDeps): FindController {
     emit();
   }
 
+  function close(): void {
+    if (!opened) return;
+    lastQuery = query;
+    const at = counted?.matches[current];
+    if (at !== undefined) left = { row: at.row, scope: at.scope, nth: at.nth };
+    else if (resume === null) left = null; // closed again before a resumed step's count: it still steps from there
+    opened = false;
+    generation += 1;
+    for (const stop of unsubscribe) stop();
+    unsubscribe = [];
+    for (const timer of [quiet, recount, started]) if (timer !== null) clearTimeout(timer);
+    quiet = recount = started = null;
+    endWalk();
+    hold = []; // closing the bar closes nothing
+    going += 1;
+    active = null;
+    note = null;
+    counted = null;
+    assembled = null;
+    current = -1;
+    pendingStep = null;
+    resume = null;
+    publishViews();
+    emit();
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener);
@@ -781,33 +851,11 @@ export function createFindController(deps: FindDeps): FindController {
     },
     state: () => snapshot,
     open: openBar,
-    close() {
-      if (!opened) return;
-      lastQuery = query;
-      const at = counted?.matches[current];
-      if (at !== undefined) left = { row: at.row, scope: at.scope, nth: at.nth };
-      else if (resume === null) left = null; // closed again before a resumed step's count: it still steps from there
-      opened = false;
-      generation += 1;
-      for (const stop of unsubscribe) stop();
-      unsubscribe = [];
-      for (const timer of [quiet, recount, started]) if (timer !== null) clearTimeout(timer);
-      quiet = recount = started = null;
-      endWalk();
-      hold = []; // closing the bar closes nothing
-      going += 1;
-      active = null;
-      counted = null;
-      assembled = null;
-      current = -1;
-      pendingStep = null;
-      resume = null;
-      publishViews();
-      emit();
-    },
+    close,
     setQuery(next) {
       if (!opened) return;
       endWalk(); // a keystroke stops a walk of earlier messages
+      note = null;
       query = next;
       // and the old query's work at once: its pass stops at its next yield, a jump waiting for its frame reveals
       // nothing, a step waiting for its first count is dropped, and its count and marks go; the new query is searched
@@ -839,18 +887,39 @@ export function createFindController(deps: FindDeps): FindController {
         apply();
         return;
       }
-      if (counted === null || counted.matches.length === 0) return;
-      current = (current + direction + counted.matches.length) % counted.matches.length;
-      finish(true, 'now');
+      if (counted === null) return;
+      const { length } = counted.matches;
+      const towards = direction === 1 ? 'later' : 'earlier';
+      const beyond = deps.beyond?.() ?? null;
+      const told = note !== null && 'none' in note && note.none === towards;
+      if (beyond?.onward === true && walk === null && !told && (length === 0 || current === (direction === 1 ? length - 1 : 0))) {
+        if (asking?.direction === towards) return;
+        asking?.ended.abort();
+        return askBeyond(beyond, towards, () => wrap(direction));
+      }
+      if (length === 0) return;
+      asking?.ended.abort(); // they went on by themselves
+      asking = null;
+      note = null;
+      wrap(direction);
+    },
+    arrive(next, at) {
+      openBar();
+      endWalk();
+      query = next;
+      note = null;
+      pendingStep = 0;
+      apply();
+      resume = at;
     },
     searchEarlier() {
-      if (!opened || counted === null || active === null || walk !== null || !earlier()) return;
-      walk = { known: new Set(), asked: null, counting: false, timer: null };
-      emit();
-      askPage();
+      if (!opened || counted === null || active === null || walk !== null || asking !== null || !earlier()) return;
+      const beyond = deps.beyond?.() ?? null;
+      if (beyond === null) walkEarlier();
+      else askBeyond(beyond, 'earlier', walkEarlier);
     },
     stopEarlier() {
-      if (walk === null) return;
+      if (walk === null && asking === null) return;
       endWalk(); // a page in flight still lands, as any older page does
       emit();
     },

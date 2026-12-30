@@ -8,7 +8,7 @@
 // over a bounded window lives in `foldEvents`, since `foldDigest` is pure per event.
 import { basename } from 'node:path';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { SessionDigest } from '@shared/ipc/schema';
 import type { HeldState } from '@shared/triage/facts';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -143,18 +143,42 @@ const withCost = (d: SessionDigest, totalUsd: number): SessionDigest => ({ ...d,
 // becomes the last line, as a text block's does (`@shared/owner/message-call`).
 export type MessageCalls = Map<string, string | null>;
 
+/** RW10 G3: the engine session each of a digest's words is of (its `from`), the read model's to keep. */
+export interface DigestSources { line?: SessionId; activity?: SessionId; context?: SessionId }
+const SAID = { line: 'lastAssistantLine', activity: 'activity', context: 'context' } as const;
+const PARTS = Object.keys(SAID) as (keyof DigestSources)[];
+/** What moved from `prev` to `next` was said by `session`, and the line where it was said anew (`line`), the same words or not; what stands is still whose it was. */
+export function noteSources(sources: DigestSources, prev: Omit<SessionDigest, 'availability'>, next: Omit<SessionDigest, 'availability'>, session: SessionId, line = false): void {
+  if (line) sources.line = session;
+  for (const part of PARTS) if (next[SAID[part]] !== prev[SAID[part]]) sources[part] = session;
+}
+/** The digest with whose its words are. */
+export function withSources<D extends Omit<SessionDigest, 'availability'>>(d: D, sources: DigestSources): D {
+  const { from: _from, ...rest } = d;
+  void _from;
+  const from = [...new Set(PARTS.flatMap((part) => (rest[SAID[part]] === null ? [] : (sources[part] ?? []))))];
+  return { ...rest, ...(from.length > 0 && { from }) } as D;
+}
+
 // One event on its own: the digest's cost is taken as its process's running total (`foldEvents` carries the ledger,
 // and a message call's wait for its result).
 export function foldDigest(prev: SessionDigest, event: SessionEvent): SessionDigest {
   return foldWithLedger(prev, event, foldCost(costLedger(prev), event), new Map());
 }
 
-// `ledger` is the session's cost ledger after this event (`foldCost`).
-function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLedger, messages: MessageCalls): SessionDigest {
+/** RW10 G3: that an agent of the session's own started or finished, which the engine host says as that agent's. */
+const ofOwnAgent = (event: SessionEvent): boolean =>
+  (event.kind === 'subagent.started' || event.kind === 'subagent.finished') && event.parentToolUseId === null && event.agentId === (event.taskId as string);
+/** With no process there is no agent of it that runs. */
+const withoutAgents = (d: SessionDigest): SessionDigest => (d.childAgents.active === 0 ? d : { ...d, childAgents: { ...d.childAgents, active: 0 } });
+
+// `ledger` is the session's cost ledger after this event (`foldCost`); `spoke` is called where it says a last line.
+function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLedger, messages: MessageCalls, spoke: () => void = () => {}): SessionDigest {
+  const says = (line: string): SessionDigest => (spoke(), { ...d, lastAssistantLine: line });
   const pending = REQUESTED.has(event.kind) ? 1 : RESOLVED.has(event.kind) ? -1 : 0;
   const d = pending === 0 ? prev : { ...prev, pendingRequests: Math.max(0, prev.pendingRequests + pending) };
 
-  if (event.agentId !== null || event.parentToolUseId !== null) return d; // child traffic
+  if ((event.agentId !== null || event.parentToolUseId !== null) && !ofOwnAgent(event)) return d; // child traffic
 
   switch (event.kind) {
     case 'turn.started':
@@ -173,16 +197,16 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
       if (!messages.has(event.toolUseId)) return { ...d, activity: 'Working' };
       const line = messages.get(event.toolUseId);
       messages.delete(event.toolUseId);
-      return line != null && !event.isError ? { ...d, lastAssistantLine: line } : d;
+      return line != null && !event.isError ? says(line) : d;
     }
     case 'subagent.message': {
       const relayed = relayedMessageOf(event);
       const line = relayed === null ? null : messageLine(relayed.text, LAST_LINE_MAX);
-      return line === null ? d : { ...d, lastAssistantLine: line };
+      return line === null ? d : says(line);
     }
     case 'assistant.block.complete': {
       const line = firstLine(event.block);
-      return line === null ? d : { ...d, lastAssistantLine: line };
+      return line === null ? d : says(line);
     }
     case 'session.state':
       // C12: the engine's `idle` follows every result (X6 emits the frames from C12 M5 on), so it keeps a failed turn failed
@@ -219,7 +243,7 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
     case 'subagent.finished':
       return { ...d, childAgents: { active: Math.max(0, d.childAgents.active - 1), done: d.childAgents.done + 1 } };
     case 'process.exited':
-      if (d.background !== undefined) return foldWithLedger(withBackground(d, null), event, ledger, messages); // it ends with the process
+      if (d.background !== undefined || d.childAgents.active > 0) return foldWithLedger(withoutAgents(withBackground(d, null)), event, ledger, messages); // it ends with the process
       // C12: a release under the memory budget reads idle with the released mark (an existing mark kept); E10: so does
       // the supervisor's idle release, with no limit
       if (event.reason === 'budget' && event.budget !== null) return { ...d, phase: 'idle', activity: null, pendingRequests: 0, released: d.released ?? { at: event.at, reason: 'budget', limitKiB: event.budget.limitKiB } };
@@ -252,6 +276,7 @@ export function foldEvents(
   ledger: CostLedger = costLedger(prev),
   live = true,
   messages: MessageCalls = new Map(),
+  sources: DigestSources = {}, // RW10 G3: the caller's too
 ): SessionDigest {
   let digest = prev;
   for (const event of events) {
@@ -259,10 +284,13 @@ export function foldEvents(
     seen.add(event.id);
     if (seen.size > SEEN_WINDOW) seen.delete(seen.values().next().value as string);
     Object.assign(ledger, foldCost(ledger, event));
-    const next = foldWithLedger(digest, event, ledger, messages);
+    let spoke = false;
+    const next = foldWithLedger(digest, event, ledger, messages, () => (spoke = true));
+    const was = digest;
     digest = live
       ? next
       : { ...next, phase: digest.phase, activity: digest.activity, turnStartedAt: digest.turnStartedAt, lastTurnEndedAt: digest.lastTurnEndedAt, childAgents: digest.childAgents };
+    noteSources(sources, was, digest, event.sessionId, spoke);
   }
   return digest;
 }
@@ -274,7 +302,8 @@ export function foldEvents(
 // E10: the supervisor's idle release (exit reason `idle`) too, its mark with no limit.
 export function applyStatusToDigest(d: SessionDigest, status: EngineSessionStatus): SessionDigest {
   const tasks = status.process === 'exited' ? [] : status.backgroundTasks.filter((task) => !task.ambient);
-  return phaseOfStatus(withBackground(d, tasks.length === 0 ? null : { waiting: tasks.filter((task) => task.waiting === true).length }), status);
+  const next = withBackground(d, tasks.length === 0 ? null : { waiting: tasks.filter((task) => task.waiting === true).length });
+  return phaseOfStatus(status.process === 'exited' ? withoutAgents(next) : next, status);
 }
 
 /** The digest with the work that goes on in the background; null for none, the field then left out. */
