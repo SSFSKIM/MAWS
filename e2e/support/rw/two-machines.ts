@@ -11,7 +11,7 @@ import { prepareApp } from '../../../test/support/rw/app-host';
 import { record } from '../../../test/support/rw/observation';
 import { NativeRoute } from '../../../test/support/rw/route';
 import type { Producer } from '../../../test/support/rw/x2';
-import { launchMaws, type MawsLaunch } from '../launch';
+import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { linkOf } from '../remote-latency-page';
 import { startRemoteScene, type RemoteScene } from '../remote-scene';
 import { showView } from '../sidebar';
@@ -26,6 +26,8 @@ export interface Session { lane: Lane; id: string; engine: string; address: stri
 export interface Setting {
   name: string;
   path: 'macos/direct/quick' | 'macos/relay/quick' | 'macos/direct/impaired' | 'macos/relay/impaired';
+  clientEnv?: Record<string, string>;
+  oldClient?: boolean;
   oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
   load?: number; // this many busy processes beside everything
 }
@@ -95,11 +97,11 @@ export class TwoMachines {
   async launch(which: 'first' | 'second' = 'first', hostReady = true): Promise<MawsLaunch> {
     const second = which === 'second';
     const launch = await launchMaws({
-      root: this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
+      root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
       requireFirst: join(__dirname, '../../../test/support/rw/watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
-        MAWS_MACHINE_NAME: second ? 'C' : 'A',
+        ...(!second && this.setting.clientEnv), MAWS_MACHINE_NAME: second ? 'C' : 'A',
       },
     });
     launch.page.setDefaultTimeout(60_000);
@@ -118,7 +120,7 @@ export class TwoMachines {
   /** The window closed as a person closes the app, or the process killed. */
   async endApp(how: 'quit' | 'kill'): Promise<void> {
     const { app } = this.a;
-    if (how === 'quit') return app.close();
+    if (how === 'quit') return quitForRestart(app);
     const child = app.process();
     const gone = new Promise<void>((done) => child.once('exit', () => done()));
     child.kill('SIGKILL');

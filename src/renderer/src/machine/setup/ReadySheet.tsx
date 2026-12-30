@@ -16,7 +16,7 @@ import { readMachines, tabProject } from '../../sessions/remote-setup';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { SPINNER } from '../../ui/spinner';
+import { StepMark } from '../../machines-add/StepMark';
 import { newChatOn } from '../acts';
 import { useCondition } from '../condition';
 import { MACHINE } from '../copy';
@@ -24,17 +24,14 @@ import { openMachine } from '../open';
 import { checkMachine } from '../presses';
 import { READY } from './copy';
 import { canTypeOn } from './may';
-import { beginRun, closeSetup, endRun, openSetup, useSetupRuns, type SetupRun } from './run';
+import { beginRun, endRun, useSetupRuns, type SetupRun } from './run';
 import { Line, SetupTerminal } from './SetupTerminal';
+import { keepsEscape, tryEvery, useSetup, useSetupClose } from './sheet';
 
-/** How often a machine that doesn't answer yet is tried: often while its own looks are, then rarely, and only while this is open. */
-export const tryEvery = (waited: number): number => (waited < 60_000 ? 3_000 : 15_000);
 /** From here on the wait says that it goes on without this sheet. */
 const LONG_MS = 30_000;
 /** What sminos has to find MAWS there, once it runs or once the machine was added, before it is called apart. */
 const CONNECTS_MS = 60_000;
-/** How long the sheet waits to hear that what runs there was ended: a machine that says nothing is owed the end, and holds nobody up. */
-const ENDS_MS = 3_000;
 
 /** Whether the machine answered: it is up, and it said of itself what it says, or is too old to. */
 export const answers = (condition: Condition | undefined): boolean => condition !== undefined && condition.phase === 'up' && (condition.older || condition.asOf === null);
@@ -57,7 +54,6 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
   const [opened] = useState(Date.now);
   const [now, setNow] = useState(opened); // moves only while something here counts seconds
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
-  const [asks, setAsks] = useState(false); // to close it would end what runs
   const run = useSetupRuns((s) => s.runs.get(machine));
   const found = useCondition(machine);
   const there = answers(found?.condition);
@@ -99,18 +95,8 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
   const [able, setAble] = useState(false);
   if (looks && !able) setAble(true);
   const begun = useRef(false);
-  useEffect(() => {
-    if (!able) return;
-    const open = () => void openSetup(machine, () => void checkMachine(machine));
-    open();
-    const again = () => useSetupRuns.getState().elsewhere.has(machine) && open(); // the other window may be done with it
-    window.addEventListener('focus', again);
-    return () => {
-      window.removeEventListener('focus', again);
-      begun.current = false;
-      void closeSetup(machine, { keep: true });
-    };
-  }, [able, machine]);
+  useSetup(machine, able, { ended: () => void checkMachine(machine) });
+  useEffect(() => () => void (begun.current = false), [able, machine]);
   useEffect(() => {
     if (!looks || begun.current) return;
     const line = press === undefined ? undefined : ready.steps.find((step) => step.press?.name === press)?.press?.line;
@@ -128,16 +114,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     if (mended) void endRun(machine).then(() => requestAnimationFrame(() => body.current?.querySelector<HTMLElement>('[data-ready-next]')?.focus()));
   }, [mended, machine]);
 
-  const leave = () => {
-    void closeSetup(machine);
-    onClose();
-  };
-  const endAndLeave = async () => {
-    const refused = endRun(machine).then(() => useSetupRuns.getState().runs.get(machine)?.closing === 'refused');
-    if (await Promise.race([refused, new Promise<false>((resolve) => setTimeout(resolve, ENDS_MS, false))])) setAsks(false); // its row says so, and it goes on
-    else leave();
-  };
-  const close = () => (run?.at === 'running' ? setAsks(true) : leave());
+  const { close, asks } = useSetupClose(machine, name, onClose);
   const take = async () => {
     if (chat === null) await newChatOn(machine);
     else {
@@ -156,8 +133,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
       title={title}
       width="w-[min(520px,90vw)]"
       onClose={close}
-      // a key for the program in the terminal is no close of the sheet
-      onEscapeKeyDown={(event) => (event.target as HTMLElement | null)?.closest?.('[data-setup-terminal]') && event.preventDefault()}
+      onEscapeKeyDown={keepsEscape}
       data-machine-ready={!there ? 'waiting' : (ready?.chat ?? 'unknown')}
     >
       {/* as high as a short window has room for, with its foot in reach: 18% of it is above, the title and the sheet's own edges take 5.5rem */}
@@ -200,13 +176,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
           )}
           {ready?.works != null && run === undefined && <p className="m-0 text-fg-muted">{ready.works}</p>}
         </div>
-        {asks && run?.at === 'running' ? (
-          <div role="alert" className="flex flex-wrap items-center justify-end gap-2">
-            <span className="min-w-0 flex-1 text-fg">{READY.stillRuns(name)}</span>
-            <button type="button" className={SECONDARY} onClick={() => setAsks(false)}>{READY.keep}</button>
-            <button type="button" className={SECONDARY} disabled={run.closing === 'going'} onClick={() => void endAndLeave()}>{READY.endAndClose}</button>
-          </div>
-        ) : (
+        {asks || (
           <div className="flex items-center gap-2 text-ui">
             {found !== null && (
               <button type="button" className="mr-auto cursor-default rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2" onClick={() => (openMachine(machine), close())}>
@@ -311,13 +281,6 @@ function Row({ step, next, machine, name, run, may, elsewhere, checking, connect
       {!may && step.state === 'do' && press !== null && !connecting && <div className="pl-5"><Line words={READY.byHand(name)} line={press.line} /></div>}
     </li>
   );
-}
-
-/** The marks of the sheet before it: a ring waiting, the spinner running, a check done. */
-function StepMark({ state }: { state: 'waiting' | 'running' | 'done' }) {
-  if (state === 'running') return <span aria-hidden className={SPINNER} />;
-  if (state === 'waiting') return <span aria-hidden className="inline-block size-3 shrink-0 rounded-full border border-border-strong" />;
-  return <span aria-hidden className="inline-flex size-3 shrink-0 items-center justify-center text-ui-sm leading-none text-success">✓</span>;
 }
 
 /** The sheet as a machine's page opens it, for one step or for whatever is left to do. */

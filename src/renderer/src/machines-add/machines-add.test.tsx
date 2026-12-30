@@ -14,19 +14,25 @@ import type { SshAddStatus, SshHosts, SshPromptShown } from '@shared/ipc/schema/
 import { addressOf } from '@shared/machine/address';
 import { NOT_LINKED } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
+import { PRESS_LABELS } from '@shared/machine/update-words';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../sessions/remote-spawn';
 import { SessionDialogs } from '../sessions/SessionDialogs';
 import { ORG } from '../settings-tab/copy';
 import { useMachines } from '../stores/machines';
+import { useLayout } from '../stores/layout';
 import { useSshAdd } from '../stores/ssh-add';
+import { useUpkeep } from '../stores/upkeep';
 import { ADD, failureWords } from './copy';
 import { FailureCard } from './RunSheet';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
 const BOX = 'BuildBoxRef0000000001' as MachineRef;
 const GPU = 'GpuOneRef00000000001' as MachineRef;
+const OLD = { version: '1.21.3', commit: '0f1e2d3c4b5a' };
+const NEW = { version: '1.24.0', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' };
+const UPDATE = PRESS_LABELS.update;
 
 type Answer = (input: never) => unknown;
 let calls: Array<{ name: string; input: unknown }> = [];
@@ -50,7 +56,7 @@ const sent = (name: CommandName) => calls.filter((c) => c.name === name).map((c)
 const HOSTS: SshHosts = {
   hosts: [
     { alias: 'build-box', literal: { user: 'dev', hostname: 'build-box.example.com', port: 2222 }, machine: null },
-    { alias: 'gpu-1', literal: { user: null, hostname: null, port: null }, machine: { ref: GPU, name: 'gpu-1', update: true } },
+    { alias: 'gpu-1', literal: { user: null, hostname: null, port: null }, machine: { ref: GPU, name: 'gpu-1' } },
     { alias: 'jump-1', literal: { user: 'ops', hostname: 'jump-1.example.com', port: 22 }, machine: null },
   ],
   problem: null,
@@ -58,7 +64,6 @@ const HOSTS: SshHosts = {
 
 const status = (patch: Partial<NonNullable<SshAddStatus>> = {}): NonNullable<SshAddStatus> => ({
   run: 3,
-  purpose: 'add',
   host: 'build-box',
   target: { alias: 'build-box' },
   step: 'connecting',
@@ -83,12 +88,12 @@ const marks = (states: string[]) => (['connecting', 'checking', 'installing', 'e
 
 function openSheet(shown: SshAddStatus, answers: Partial<Record<CommandName, Answer>> = {}) {
   bridge({ 'ssh.add.status': () => shown, 'ssh.add.cancel': () => undefined, 'ssh.add.answer': () => undefined, 'ssh.add.checkName': () => ({ ok: true }), 'ssh.add.install': () => ({ ok: true }), ...answers });
-  useSshAdd.setState({ status: shown, links: [] });
+  useSshAdd.setState({ status: shown });
   useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: shown?.run ?? null } });
   render(<SessionDialogs />);
   // the sheet by its mark: a question open over it hides it from the accessibility tree
   const sheet = document.querySelector<HTMLElement>('[data-ssh-add-sheet]')!;
-  expect(within(sheet).getByText(shown?.purpose === 'update' ? ADD.updateTitle(shown.host) : ADD.addTitle(shown?.host ?? ''))).toBeTruthy();
+  expect(within(sheet).getByText(ADD.addTitle(shown?.host ?? ''))).toBeTruthy();
   return sheet;
 }
 const stepStates = (sheet: HTMLElement) => [...sheet.querySelectorAll('li[data-step]')].map((li) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`);
@@ -100,16 +105,16 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   useDialogs.setState({ open: null });
-  useSshAdd.setState({ status: undefined, links: null });
+  useSshAdd.setState({ status: undefined });
+  useUpkeep.setState({ offers: [], runs: [] });
+  useLayout.setState({ destination: null });
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
 describe('the picker (§2, §3, A4 to A7)', () => {
-  // main's live links: gpu-1's machine, not up, is offered no update (§10's rule, main's)
   const open = async (chat: { appSessionId: AppSessionId; projectId: null; projectKey: null } | null = null, answers: Partial<Record<CommandName, Answer>> = {}) => {
     bridge({ 'ssh.hosts': () => HOSTS, 'ssh.add.start': () => ({ ok: true, run: 9 }), 'session.projects.list': () => ({ projects: [], revision: 1 }), ...answers });
-    if (useSshAdd.getState().links === null) useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: false }] });
     useDialogs.setState({ open: { kind: 'addMachine', chat } });
     render(<SessionDialogs />);
     const picker = screen.getByRole('dialog', { name: ADD.pickerTitle });
@@ -118,10 +123,10 @@ describe('the picker (§2, §3, A4 to A7)', () => {
   };
   const rows = (picker: HTMLElement) => [...picker.querySelectorAll('[data-ssh-host]')].map((row) => row.textContent);
   const gpuUp: MachineState = { ref: GPU, name: 'gpu-1', local: false, state: 'up', since: '2026-12-01T00:00:00Z', generation: 1, carrier: 'relay' };
-  // gpu-1's machine up on another build: main's links offer its update
+  // gpu-1's machine up on an older build: main offers its update
   const updateOffered = () => {
     useMachines.getState().applyRoster([gpuUp]);
-    useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: true }] });
+    useUpkeep.setState({ offers: [{ machine: GPU, update: { from: OLD, to: NEW, way: { by: 'ssh', host: 'gpu-1' } }, look: null }] });
   };
 
   it('↓ enters the list, ↑ from the first option returns, Esc clears a non-empty search before it closes', async () => {
@@ -142,34 +147,52 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD.pickerTitle })).toBeNull());
   });
 
-  it('Update mawsd on an enrolled row starts an update; the row itself, from the Org page, chooses nothing', async () => {
+  it('Update MAWS… on an enrolled row asks what it stops, and what is begun is told on the machine’s page; the row itself, from the Org page, chooses nothing', async () => {
     updateOffered();
-    const picker = await open();
+    const facts = { from: OLD, to: NEW, way: { by: 'ssh', host: 'gpu-1' }, ends: null, asOf: '2026-12-30T10:00:00.000Z' };
+    const picker = await open(null, { 'ssh.upkeep.ask': () => ({ answered: true, question: 'q1', facts }), 'ssh.upkeep.begin': () => ({ is: 'begun', run: 1 }) });
     const gpu = within(picker).getByText('gpu-1').closest('[role="option"]')!;
     expect(gpu.getAttribute('aria-disabled'), 'no chat to choose it for').toBe('true');
     fireEvent.click(gpu);
     expect(sent('ssh.add.start')).toEqual([]);
-    fireEvent.click(within(picker).getByRole('option', { name: ADD.update }));
-    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ machine: GPU, purpose: 'update' }]));
+    fireEvent.click(within(picker).getByRole('option', { name: UPDATE }));
+    const question = await screen.findByRole('dialog', { name: 'Update MAWS on gpu-1?' });
+    expect([sent('ssh.upkeep.begin'), screen.queryByRole('dialog', { name: ADD.pickerTitle })]).toEqual([[], null]);
+    fireEvent.click(within(question).getByRole('button', { name: 'Update MAWS' }));
+    await waitFor(() => expect(sent('ssh.upkeep.begin')).toEqual([{ machine: GPU, question: 'q1' }]));
+    await waitFor(() => expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: GPU }));
+    expect([useDialogs.getState().open, sent('ssh.add.start')]).toEqual([null, []]);
   });
 
-  it('Update mawsd follows main’s live links: it goes as the machine disconnects, never beside one that doesn’t answer', async () => {
+  it('an update that can’t be asked about says why under its row, and one asked for by a picker that went opens nothing', async () => {
+    updateOffered();
+    let answer: (value: unknown) => void = () => {};
+    const picker = await open(null, { 'ssh.upkeep.ask': () => new Promise((resolve) => (answer = resolve)) });
+    fireEvent.click(within(picker).getByRole('option', { name: UPDATE }));
+    await act(async () => answer({ answered: false, why: 'busy' }));
+    expect((await within(picker).findByRole('alert')).textContent).toBe('Something you asked for is under way on gpu-1 already.');
+    fireEvent.click(within(picker).getByRole('option', { name: UPDATE }));
+    act(() => closeDialog());
+    await act(async () => answer({ answered: true, question: 'q1', facts: { from: OLD, to: NEW, way: { by: 'ssh', host: 'gpu-1' }, ends: null, asOf: '2026-12-30T10:00:00.000Z' } }));
+    expect(useDialogs.getState().open).toBeNull();
+  });
+
+  it('Update MAWS… follows what main offers: it goes as the machine disconnects, is not there where the machine is updated at itself, never beside one that doesn’t answer', async () => {
     updateOffered();
     const picker = await open();
-    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')}${ADD.update}`);
-    // the machine disconnects: main's ssh.links.changed says no update, as the roster says it is down
+    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')}${UPDATE}`);
+    act(() => useUpkeep.setState({ offers: [{ machine: GPU, update: { from: OLD, to: NEW, way: { by: 'there' } }, look: null }] }));
+    expect(within(picker).queryByRole('option', { name: UPDATE })).toBeNull();
+    // the machine disconnects: main offers none, as the roster says it is down
     act(() => {
       useMachines.getState().applyRoster([{ ...gpuUp, state: 'down' }]);
-      useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: false }] });
+      useUpkeep.setState({ offers: [] });
     });
-    expect(within(picker).queryByRole('option', { name: ADD.update })).toBeNull();
+    expect(within(picker).queryByRole('option', { name: UPDATE })).toBeNull();
     expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')} · doesn’t answer`);
     // back up on another build, main offers it again; the hosts were read once
-    act(() => {
-      useMachines.getState().applyRoster([gpuUp]);
-      useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: true }] });
-    });
-    expect(within(picker).getByRole('option', { name: ADD.update })).toBeTruthy();
+    act(updateOffered);
+    expect(within(picker).getByRole('option', { name: UPDATE })).toBeTruthy();
     expect(sent('ssh.hosts')).toHaveLength(1);
   });
 
@@ -209,7 +232,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(within(picker).queryByText(ADD.typedRefused), 'cleared as it is edited').toBeNull();
     fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
     expect(await within(picker).findByText(ORG.enrollRefusals.busy)).toBeTruthy();
-    expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]);
+    expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' } }]);
   });
 
   it('a machine that went down is not chosen while the choices are read again', async () => {
@@ -322,7 +345,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     let answer: (value: unknown) => void = () => {};
     const sheet = openSheet(failedRun({ target: { typed: 'dev@build-box.example.com:2222' } }), { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)) });
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
-    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]));
+    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' } }]));
     act(() => useSshAdd.setState({ status: status({ run: 4 }) })); // main replaced the run: its event first
     expect(useDialogs.getState().open?.kind, 'the sheet stays').toBe('sshAdd');
     expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step'), 'the last status drawn').toBe('failed');
@@ -363,19 +386,11 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(useDialogs.getState().open).toBeNull();
   });
 
-  it('a sheet that adopted a run retries that run’s own target: an update by its machine, another window’s typed add by its text', async () => {
-    const update = failedRun({ purpose: 'update', target: { machine: GPU }, steps: marks(['failed']) });
-    bridge({ 'ssh.add.status': () => update, 'ssh.add.start': () => ({ ok: true, run: 8 }) });
-    useSshAdd.setState({ status: update, links: [] });
-    useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: null } }); // taken up, as Show… takes up a run
-    render(<SessionDialogs />);
-    fireEvent.click(await screen.findByRole('button', { name: ADD.tryAgain }));
-    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ machine: GPU, purpose: 'update' }]));
-    cleanup();
+  it('a sheet that took up another window’s run tries that run’s own target again', async () => {
     // the picker's start refused busy by another window's live run: its sheet opens, and its Try again is that run's
     const theirs = status({ run: 5, host: 'dev@build-box.example.com:2222', target: { typed: 'dev@build-box.example.com:2222' } });
     bridge({ 'ssh.hosts': () => HOSTS, 'ssh.add.start': () => ({ ok: false, reason: 'busy', detail: '' }), 'ssh.add.status': () => theirs });
-    useSshAdd.setState({ status: theirs, links: [] });
+    useSshAdd.setState({ status: theirs });
     useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
     render(<SessionDialogs />);
     const picker = screen.getByRole('dialog', { name: ADD.pickerTitle });
@@ -385,7 +400,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, value: { ok: true, run: 6 } });
     fireEvent.click(await screen.findByRole('button', { name: ADD.tryAgain }));
     const starts = () => (window.maws!.invoke as ReturnType<typeof vi.fn>).mock.calls.filter((call) => call[0] === 'ssh.add.start').map((call) => call[1]);
-    await waitFor(() => expect(starts().at(-1)).toEqual({ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }));
+    await waitFor(() => expect(starts().at(-1)).toEqual({ target: { typed: 'dev@build-box.example.com:2222' } }));
   });
 
   it('a failed call’s line goes at the next press and at the next step: a failed Install, then one that goes through', async () => {
@@ -446,6 +461,7 @@ describe('ssh’s questions (A13, A14, §13)', () => {
     expect(within(dialog).getByText(ADD.hostKeyBody)).toBeTruthy();
     expect(within(dialog).getByText('SHA256:Qm9vdEJveA')).toBeTruthy();
     expect(within(dialog).getByText(ADD.hostKeyCheck('ed25519'))).toBeTruthy();
+    expect(document.activeElement?.textContent, 'Return trusts nothing').toBe(ADD.cancel);
     fireEvent.click(within(dialog).getByRole('button', { name: ADD.trust }));
     await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 1, answer: 'yes' }]));
   });

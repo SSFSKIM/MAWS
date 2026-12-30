@@ -334,6 +334,25 @@ describe('install --if-newer, under the install lock', () => {
     expect(managers.changes()).toEqual(['systemctl --user restart mawsd.service']);
   });
 
+  // RW11 H5: two people run the install line at once; both looked before the download, and the second comes to the first's
+  it('the same full commit over a service that runs that very release restarts nothing', async () => {
+    const program = at('aaaaaaaa', { order: 1 });
+    const runs = { ...deps('linux'), exeOf: () => join(releasesDir(), '0.0.0-aaaaaaaa', 'runtime/bin/node') };
+    const again = () => installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program, ifNewer: true, unprivileged: true }, runs);
+    const [first, second] = await Promise.all([again(), again()]);
+    expect([first.release?.flipped, second.release?.flipped, second.change]).toEqual([true, false, 'unchanged']);
+    expect(managers.changes()).toEqual(['loginctl enable-linger u', 'systemctl --user daemon-reload', 'systemctl --user enable --now mawsd.service']);
+    // one that is disabled is enabled, and goes on
+    managers.enabled.delete('mawsd.service');
+    managers.calls.length = 0;
+    await again();
+    expect(managers.changes()).toEqual(['systemctl --user enable --now mawsd.service']);
+    // another content of the same commit is another release: `current` names it, and the service runs onto it
+    managers.calls.length = 0;
+    await installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program, ifNewer: true }, { ...runs, exeOf: () => join(releasesDir(), '0.0.0-aaaaaaaa-0f0f0f0f', 'runtime/bin/node') });
+    expect(managers.changes()).toEqual(['systemctl --user restart mawsd.service']);
+  });
+
   it('the same full commit over a unit that runs but is disabled re-enables it and restarts it: enabling starts no fresh process', async () => {
     await install(at('aaaaaaaa', { order: 1 }));
     managers.enabled.delete('mawsd.service'); // still active: the daemon an interrupted flip left on the release before

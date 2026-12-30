@@ -61,7 +61,7 @@ import { machineProjectId } from '../src/shared/machine/project-ids'; // the UX 
 import type { MachineRef } from '../src/shared/machine/ref';
 import { REMOTE_INPUT_MAX } from '../src/shared/machine/keys-away';
 import { worktreeDirName } from '../src/shared/sessions/worktree';
-import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { launchMaws, quitForRestart, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { shellQuoted } from './support/connector-direct-checks';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
@@ -3762,14 +3762,16 @@ test('RW10 G7: what became of the messages B’s sessions sent, at their rows in
     });
     await test.step('over the relay, a session a terminal on B holds: what was published before it was opened, and what is after', async () => {
       publish(FATE_TERMINAL.engine, 12, { step: 'there', machine: 'mini' });
-      await expect(sessionRow(first, addressOf(b.ref, FATE_TERMINAL.engine))).toBeVisible({ timeout: 60_000 });
+      await quoting(expect.poll(async () => (await rowsOf(first)).some(r => r.machine === b.ref && r.session === FATE_TERMINAL.engine), { timeout: 45_000 }).toBe(true), async () => JSON.stringify(await rowsOf(first)) + b.log().slice(-1200));
+      await expandMachine(first, b.ref);
+      await quoting(expect(sessionRow(first, addressOf(b.ref, FATE_TERMINAL.engine))).toBeVisible({ timeout: 10_000 }), () => sidebarOf(first).innerText());
       await show(first, FATE_TERMINAL.engine, 'The planner knows.');
       await saysAt(first, 'waiting on mini');
       publish(FATE_TERMINAL.engine, 12, { step: 'undelivered', why: 'read-only', machine: 'mini' });
       await saysAt(first, 'not delivered');
     });
 
-    await held.a!.app.close();
+    await quitForRestart(held.a!.app);
     const again = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(true), MAWS_MACHINE_NAME: 'A' } }));
     keepMainLines(again);
     const { page } = again;
@@ -5216,8 +5218,10 @@ for (const direct of [false, true]) {
       }));
       // B's sminos hands an answer to the session's bridge, which settles the request
       const answers: Array<{ rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }> = [];
+      let proposed: { request: string; tool: string; input: { plan: string } } | undefined;
       scene.sminos.laneA(PROJECT, {
-        engine: ASKING.engine, title: ASKING.title, cwd: checkout, owners: [scene.member], launch: ASKING.launch, main: rows, agents: {}, subagents: [],
+        raised: () => proposed,
+        engine: ASKING.engine, title: ASKING.title, cwd: checkout, owners: [scene.member], launch: ASKING.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES,
         rpc(command) {
           answers.push(command);
           bridge.settle(String((command.args.digest as { request: string }).request), 'other', command.args.decision === 'deny' ? 'deny' : 'allow');
@@ -5314,6 +5318,29 @@ for (const direct of [false, true]) {
         await backToTabs(page);
       });
 
+      if (process.env.RW_DAY === 'current') await test.step('G12: a plan follows the question, settled only by the terminal’s own Implement', async () => {
+        const plan = 'Read the docs before changing the source.';
+        proposed = { request: 'toolu_plan', tool: 'ExitPlanMode', input: { plan } };
+        bridge.raise(proposed);
+        await showView(page, 'Attention');
+        const review = waitingRow(page, address, 'Plan review');
+        await expect(review).toHaveCount(1, { timeout: 30_000 });
+        await expect(mainTabs(page).filter({ hasText: ASKING.title })).toHaveCount(0);
+        await review.click();
+        await page.mouse.move(700, 20);
+        const card = main(page).getByRole('group', { name: 'Plan review' });
+        const implement = card.getByRole('button', { name: 'Implement', exact: true });
+        await expect(card).toContainText(plan, { timeout: 30_000 });
+        await quoting(expect(implement).toBeEnabled({ timeout: 15_000 }), said);
+        await shoot('terminal-plan');
+        await implement.click();
+        await quoting(expect.poll(() => answers.length, { timeout: 12_000 }).toBe(3), said);
+        expect(answers[2]).toMatchObject({ rpc: 'decide', args: { decision: 'allow', digest: { request: 'toolu_plan' } } });
+        await page.mouse.move(700, 400);
+        proposed = undefined;
+        await expect(review).toHaveCount(0);
+      });
+
       await test.step('two at once, and the session opened: each is there once, answered there and at its terminal', async () => {
         bridge.raise({ request: 'toolu_a', tool: 'Bash', input: { command: 'rm notes.txt' } });
         bridge.raise({ request: 'toolu_b', tool: 'Bash', input: { command: 'touch notes.md' } });
@@ -5375,6 +5402,88 @@ for (const direct of [false, true]) {
     }
   });
 }
+
+// RW10 G12. A question and its plan come before anyone opens the chat. The answer from Fleet,
+// then the plan's approval and the picture from the chat must reach the same original engine.
+if (process.env.RW_DAY === 'current') for (const direct of [false, true]) test(`G12: one request leads to another on B, ${direct ? 'direct' : 'relay'}`, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-day-')));
+  const aUserData = join(root, 'a');
+  mkdirSync(aUserData);
+  const held: Held = { scene: null, a: null };
+  const journal = new SideJournal(PLACE_SESSION, join(root, 'b-checkout'));
+  const question = 'Which chart should I check?';
+  const plan = 'Compare the chart with the logbook.';
+  const agent = 'a10c0ffee10c0ffe1';
+  journal.turn('I found two charts.');
+  const turn = journal.prompt();
+  journal.permission(turn, 'AskUserQuestion', { questions: [{ question, header: 'Chart', multiSelect: false,
+    options: [{ label: 'East', description: 'Morning' }, { label: 'West', description: 'Evening' }] }] });
+  journal.plan(plan, 'default');
+  journal.reply(turn, 'Send the chart.');
+  journal.completed(turn);
+  const next = journal.prompt();
+  const job = journal.agent(agent, 'Read the chart');
+  journal.reply(next, 'An agent is reading it.');
+  journal.completed(next);
+  journal.read({ subtype: 'stop_task', task_id: agent }, {});
+  job.completed('The chart is closed.');
+  try {
+    const { b, page, app, sendOnB } = await laneBOpened({ root, aUserData, direct, journal, first: 'Look for the charts.',
+      firstReply: 'I found two charts.', title: 'Survey', transcript: true, open: false }, held);
+    const address = addressOf(b.ref, app);
+    const theme = direct ? 'light' : 'dark';
+    const shot = (step: string) => page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw-day', step + '-' + theme + '.png') });
+    await invoke(page, 'settings.set', { theme });
+    await expect.poll(async () => (await machineOf(page, b.ref))?.carrier, { timeout: 60_000 }).toBe(direct ? 'direct' : 'relay');
+    await showView(page, 'Attention');
+    await sendOnB('Please check one.');
+    await expect(waitingRow(page, address, 'Question')).toHaveCount(1, { timeout: 30_000 });
+    await fleetRow(page).click();
+    await page.locator('[data-fleet-bar]:visible').getByRole('button', { name: /^Questions/ }).click();
+    const asked = page.locator('[data-asked]');
+    await expect(asked.getByText(question).first()).toBeVisible();
+    await asked.getByRole('radio', { name: 'West', exact: true }).click();
+    await shot('question');
+    await asked.getByRole('button', { name: 'Send answer', exact: true }).click();
+    const said = async () => `${(await page.locator('body').innerText()).slice(0,3000)}\nB writes: ${JSON.stringify(await writtenOnB(b,app)).slice(-1800)}\n${b.log().slice(-1200)}`;
+    await quoting(expect(asked.getByText('Answered', { exact: true })).toBeVisible({ timeout: 15_000 }), said);
+    await backToTabs(page);
+    await showView(page, 'Attention');
+    const review = waitingRow(page, address, 'Plan review');
+    await quoting(expect(review).toHaveCount(1, { timeout: 15_000 }), said);
+    expect(await mainTabs(page).filter({ hasText: 'Survey' }).count()).toBe(0);
+    await review.click();
+    await page.mouse.move(700, 20);
+    const card = main(page).getByRole('group', { name: 'Plan review' });
+    await expect(card).toContainText(plan, { timeout: 30_000 });
+    await shot('plan');
+    await card.getByRole('button', { name: /^Implement/ }).first().click();
+    await expect(chatText(page, 'Send the chart.').first()).toBeVisible({ timeout: 30_000 });
+    await expect(waitingRow(page, address)).toHaveCount(0);
+    await composerOf(page).click();
+    await pastePng(page);
+    await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('shot.png')).toBeVisible();
+    await page.keyboard.type('Here is the chart.');
+    await shot('picture');
+    await page.keyboard.press('Enter');
+    await expect(chatText(page, 'An agent is reading it.').first()).toBeVisible({ timeout: 30_000 });
+    await openSurface(page, 'Agents');
+    const panel = page.locator('[data-region="panel"]');
+    await panel.locator(`[data-agent-row="${agent}"]`).click();
+    await panel.getByRole('button', { name: 'Stop agent', exact: true }).click();
+    await shot('stop');
+    await page.getByRole('dialog').getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(async () => (await controlsOnB(b, app)).filter(command => command === 'stop_task').length, { timeout: 30_000 }).toBe(1);
+    const frames = await writtenOnB(b, app);
+    expect(frames.filter(frame => frame.type === 'user' && JSON.stringify(frame.message).includes('image/png'))).toHaveLength(1);
+    expect(frames.filter(frame => frame.type === 'control_response' && JSON.stringify(frame).includes('West'))).toHaveLength(1);
+  } finally {
+    held.transcript?.();
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 // RW10 G5. The answers for both sessions, and for the same query across a cut and a restart, come over the real link.
 // Only the last pictures stand in for the outcomes that depend on an older build, a slow read or an index failure.
@@ -5584,7 +5693,19 @@ async function toldScene(opts: { root: string; aUserData: string; direct: boolea
     sminosHome: paths.sminosHome, sessionId: TOLD.terminal.engine, cwd: checkout, bridge: { launch: TOLD.terminal.launch },
   }));
   const sent: { rpc: string; args: Record<string, unknown> }[] = []; // to the terminal's bridge, through sminos
-  scene.sminos.laneA(PROJECT, { engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
+  let pause: ((send: () => void) => void) | null = null;
+  const hold = () => {
+    const waiting: (() => void)[] = [];
+    pause = send => { waiting.push(send); };
+    return {
+      ready: () => waiting.length > 0,
+      release() {
+        pause = null;
+        waiting.forEach(send => send());
+      },
+    };
+  };
+  scene.sminos.laneA(PROJECT, { snapshot: send => pause ? pause(send) : send(), engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
   const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
@@ -5613,7 +5734,7 @@ async function toldScene(opts: { root: string; aUserData: string; direct: boolea
   };
   /** What its engine was asked in this launch of it. */
   const wrote = async (key: 'works' | 'rests') => (await writtenOnB(b, app[key])).flatMap(({ type, message }) => (type !== 'user' ? [] : [typeof message?.content === 'string' ? message.content : ((message?.content as { text?: string }[])[0]?.text ?? '')]));
-  return { scene, b, a, page, app, at, bridge, told, said, card, runs, turnOver, sent, wrote };
+  return { scene, b, a, page, app, at, bridge, told, said, card, runs, turnOver, sent, wrote, hold };
 }
 
 for (const direct of [false, true]) {
@@ -5737,14 +5858,24 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a reply to the terminal’s from the card', async () => {
+        const gate = process.env.RW_DAY === 'current' ? s.hold() : null;
         const card = await s.card('terminal');
         const field = card.getByRole('textbox', { name: `Reply to ${TOLD.terminal.title}` });
         await field.click();
         await page.keyboard.type('Thank you.');
+        if (gate) await expect.poll(gate.ready, { timeout: 15_000 }).toBe(true);
         await page.keyboard.press('Enter');
+        if (gate) {
+          await quoting(expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 3500 }), s.said);
+          await page.mouse.move(900, 500);
+          await page.keyboard.press('Escape');
+          await expect(card).toBeHidden({ timeout: 1500 });
+          expect(s.sent).toHaveLength(0);
+          gate.release();
+        }
         await quoting(expect.poll(() => s.sent.length, { timeout: 30_000 }).toBe(1), s.said);
         expect(s.sent[0]).toMatchObject({ rpc: 'send', args: { session: TOLD.terminal.engine, text: 'Thank you.' } });
-        await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
+        if (!gate) await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
       });
 
       await test.step('B out of hearing: its rows are as last heard, and the turn that ends meanwhile is told when it is back, once', async () => {

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openLinks, updateOffered, type LinkRecord } from './links';
+import { openLinks, recordedStanding, type LinkRecord } from './links';
 
 const REF = 'r'.repeat(22);
 const OTHER = 'o'.repeat(22);
@@ -58,25 +58,14 @@ describe('the links file', () => {
   });
 });
 
-describe('Update mawsd (§10)', () => {
-  const app = { sha: APP, commit: APP.slice(0, 9) };
-  const up = (commit: string) => ({ state: 'up', build: `0.0.0+${commit.slice(0, 9)}` });
-
-  it('is not offered for the same build, a machine not up, a Mac, a certified machine, or one whose build is unknown', () => {
-    expect(updateOffered({ link: link(), machine: up(APP), certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link(), machine: { state: 'down' }, certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link(), machine: null, certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link({ platform: 'darwin' }), machine: up(NEWER), certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link(), machine: up(NEWER), certified: true, app })).toBe(false);
-    expect(updateOffered({ link: link(), machine: { state: 'up' }, certified: false, app })).toBe(false);
-  });
-
-  it('hides it while this app build recorded that very build as newer or not orderable; a record that identified no build hides none', () => {
-    for (const stands of ['newer', 'incomparable'] as const) {
-      expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands, against: APP } }), machine: up(NEWER), certified: false, app })).toBe(false);
-    }
-    expect(updateOffered({ link: link({ mawsd: { sha: null, stands: 'unknown', against: APP } }), machine: up(NEWER), certified: false, app })).toBe(true);
-    // another build there now than the one recorded: offered again
-    expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands: 'newer', against: APP } }), machine: up('c'.repeat(40)), certified: false, app })).toBe(true);
+describe('what a run found out of a build', () => {
+  it('is told of that very build and this very app, and of nothing else', () => {
+    const there = NEWER.slice(0, 9);
+    for (const stands of ['newer', 'incomparable'] as const) expect(recordedStanding(link({ mawsd: { sha: NEWER, stands, against: APP } }), there, APP)).toBe(stands);
+    expect(recordedStanding(link({ mawsd: { sha: null, stands: 'unknown', against: APP } }), there, APP)).toBeNull(); // it names no build
+    expect(recordedStanding(link({ mawsd: { sha: null, stands: 'unknown', against: APP, build: there.slice(0, 7) } }), there, APP)).toBe('unknown');
+    expect(recordedStanding(link({ mawsd: { sha: NEWER, stands: 'newer', against: APP } }), 'c'.repeat(9), APP)).toBeNull();
+    expect(recordedStanding(link({ mawsd: { sha: NEWER, stands: 'newer', against: 'c'.repeat(40) } }), there, APP)).toBeNull();
+    expect(recordedStanding(link({ mawsd: null }), there, APP)).toBeNull();
   });
 });

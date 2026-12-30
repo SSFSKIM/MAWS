@@ -134,6 +134,13 @@ export function unitProfileOf(values: Map<string, string>, unreadables: readonly
   return { unitProfile: configured, unitRunningProfile, unitUnreadable: unreadable };
 }
 
+/**
+ * A unit whose file was written and not yet read by the manager, and nothing else amiss: what an install killed in between
+ * leaves (RW11 H5). What the manager holds, and would start, is established all the same; the installer of an update reads
+ * the file again where it is its own (src/mawsd/update.ts).
+ */
+export const onlyUnread = ({ unitUnreadable }: UnitProfileFacts): boolean => unitUnreadable === 'NeedDaemonReload yes (its files changed since they were loaded)';
+
 /** Why the unit is not established as `profile`'s, or null: `profile` names the other profile it runs, when one is named. */
 export function unitProfileRefusal(unit: UnitProfileFacts, profile: string): { profile: string | null; why: string } | null {
   if (unit.unitUnreadable !== null) return { profile: null, why: `mawsd.service's profile could not be read: ${unit.unitUnreadable}` };

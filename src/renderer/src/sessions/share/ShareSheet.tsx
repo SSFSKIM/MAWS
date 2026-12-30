@@ -21,7 +21,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { RecordPolicyEntry } from '@shared/ipc/schema/endpoint';
 import { FORMER_MEMBER, type OrgPolicySetInput, type OrgPolicySetResult, type OrgView } from '@shared/ipc/schema/org';
 import { bareOf } from '@shared/machine/address';
-import { useMachineMark } from '../../app/machine-mark';
+import { useMachineMark, useSilentWords } from '../../app/machine-mark';
 import { ipc } from '../../ipc/client';
 import { useHubAccess } from '../../stores/hub-access';
 import { useSessions, type ListedSession } from '../../stores/sessions';
@@ -111,7 +111,8 @@ export function ShareSheet({ address }: { address: AppSessionId }) {
 }
 
 function ReaderSheet({ address, me }: { address: AppSessionId; me: string | null }) {
-  const machine = useMachineMark(address).name;
+  const { machine: ref, name: machine } = useMachineMark(address);
+  const silent = useSilentWords(ref, machine);
   const title = useSessions((s) => {
     const record = s.records.get(address);
     const listed = s.listed.get(address as ListedSession['appId']);
@@ -209,7 +210,7 @@ function ReaderSheet({ address, me }: { address: AppSessionId; me: string | null
                     <span className="text-fg">{lineWords(outcome.line, nameOf)}</span>
                     <span className="text-fg-muted"> · </span>
                     <span className={outcome.state === 'done' || outcome.state === 'not-sent' ? 'text-fg-muted' : 'text-danger'}>
-                      <Words {...outcomeWords(outcome, machine)} />
+                      <Words {...outcomeWords(outcome, machine, silent)} />
                     </span>
                   </li>
                 ))}
@@ -225,7 +226,7 @@ function ReaderSheet({ address, me }: { address: AppSessionId; me: string | null
           {refusal !== null && (
             <div role="alert" data-share-refusal={refusal} className="flex min-w-0 flex-col items-start gap-2 text-ui-sm">
               <p className="m-0 text-danger [overflow-wrap:anywhere]">
-                <Words {...refusalWords(refusal, machine)} />
+                <Words {...refusalWords(refusal, machine, silent)} />
               </p>
               {refusal === 'changed-elsewhere' && reloadButton}
             </div>
@@ -234,7 +235,7 @@ function ReaderSheet({ address, me }: { address: AppSessionId; me: string | null
           {read.state === 'unsupported' && said(SHARE.unsupported(machine))}
           {/* a save stopped by an unknown outcome offers its Reload in its results, the one Reload the sheet shows */}
           {read.state === 'unavailable' && unknown === undefined && said(SHARE.unavailable, true)}
-          {read.state === 'refused' && said(<Words {...refusalWords(read.reason, machine)} />, true)}
+          {read.state === 'refused' && said(<Words {...refusalWords(read.reason, machine, silent)} />, true)}
           {ready !== null && (
             <>
               <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
