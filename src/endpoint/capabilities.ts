@@ -169,4 +169,7 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
+  // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
+  'rl2.attempt',
 ] as const;

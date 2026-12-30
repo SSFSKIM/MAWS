@@ -42,7 +42,9 @@ export function endpointStatus(state: EndpointState | null, headHash: string | n
   if (ledgers.engineHost !== null) opLedgers.engineHost = { closed: ledgers.engineHost, clears: 'restart' };
   const enrollment = state?.enrolled ? state.enrollment : null;
   // A redemption whose set is not yet whole is the hub's already (O14 M1): a departure must see it to retire it.
-  const pending = enrollment === null ? (state?.provisioning?.redeemed ?? null) : null;
+  // So is an attempt nobody has approved yet, where nothing is in force beside it (RW11 H3).
+  const waiting = state?.attempt ?? null;
+  const pending = enrollment === null ? (state?.provisioning?.redeemed ?? (waiting === null ? null : { machine: waiting.name, org: waiting.org })) : null;
   const head = enrollment !== null ? (state?.org?.head ?? null) : null;
   const refusing = state?.refusing ?? (state?.stale && !state.enrolled ? 'stale-state' : links.refusing);
   return {
