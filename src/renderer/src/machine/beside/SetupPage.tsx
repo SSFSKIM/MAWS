@@ -37,7 +37,8 @@ import { setsUp } from './SetupRow';
 import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type SectionName, type Why } from './words';
 
 type Read = Extract<BesideAnswer, { is: 'read' }>;
-interface Held { read: Read | null; why: Why | null; at: number }
+/** `under`: whose it is (MachineState's `bound`): a machine enrolled anew under the same ref, or another person's sign-in, is shown nothing of it. */
+interface Held { read: Read | null; why: Why | null; at: number; under: string | undefined }
 
 export function SetupPage({ machine }: { machine: MachineRef }) {
   const now = useNow();
@@ -50,7 +51,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
         {tab !== null && found !== null && (
           <button type="button" onClick={() => go({ kind: 'machine', ref: machine })} className={`${MORE} mb-1 -ml-2 inline-flex items-center gap-1`}><ChevronLeftIcon className="size-3.5" />{found.entry.name}</button>
         )}
-        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
+        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={found.entry.bound ?? ''} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
       </div>
     </div>
   );
@@ -59,7 +60,9 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
 function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: number }) {
   const { ref: machine, name } = entry;
   const theirs = setsUp(entry);
-  const [held, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const { bound } = entry;
+  const [kept, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const held = kept?.under === bound ? kept : null;
   const [unfolded, setUnfolded] = useKept<readonly SectionName[]>('the same', []); // here, since the sections go while a list is under way
   const [out, setOut] = useState(false);
   const asked = useRef(0);
@@ -77,9 +80,9 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
     setOut(false);
     const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
     const at = Date.now();
-    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at } : { read: said.why === 'gone' || said.why === 'not-offered' ? null : (was?.read ?? null), why: said.why, at }));
+    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at, under: bound } : { read: said.why === 'gone' || said.why === 'not-offered' || was === null || was.under !== bound ? null : was.read, why: said.why, at, under: bound }));
     return said.is === 'read' ? said.at : null;
-  }, [machine, setHeld]);
+  }, [machine, bound, setHeld]);
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 

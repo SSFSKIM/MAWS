@@ -10,6 +10,7 @@
 // P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md §F): the wake and the unlock come from main's one
 // wake source, which hears powerMonitor; a wake reaches every link's `wake` with its length, and the links share the
 // one reach that app.ts made, the hub's prober with it.
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
@@ -86,10 +87,12 @@ export function startMachines(deps: MachinesDeps): Machines {
   let presses: MachinePresses | null = null;
   let setups: MachineSetups | null = null;
   let upkeep: ConnectionManagerDeps['upkeep'];
+  let word: ConnectionManagerDeps['bound'];
   const manager = createConnectionManager({
     said: (machine) => said?.of(machine),
     pressed: (machine) => presses?.of(machine),
     upkeep: (machine) => upkeep?.(machine),
+    bound: (machine) => word?.(machine),
     local,
     localName,
     localLink: createLocalLink({ ref: local, name: localName, dispatchLocal }),
@@ -142,6 +145,10 @@ export function startMachines(deps: MachinesDeps): Machines {
     departures,
     followSaid({ bound, boundAt, onBound }) {
       if (said === null) {
+        word = (machine) => { const now = bound(machine); return now.is === 'bound' ? createHash('sha256').update(`shown ${now.binding}`).digest('base64url').slice(0, 22) : undefined; };
+        const words = () => remote.machines().map(({ ref, mine }) => (mine === true ? word!(ref) : '')).join(' ');
+        let told = words();
+        onBound(() => { const now = words(); if (now !== told) { told = now; manager.moved(); } }); // it tells of much more than this
         const shared = {
           remote: (machine: MachineRef) => remote.link(machine),
           onRemote(listener: (machines: readonly MachineRef[]) => void) {

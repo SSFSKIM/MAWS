@@ -323,6 +323,13 @@ describe('RL2 machines (P5 O7 M1)', () => {
     expect(m.changes.at(-1)!.find((x) => x.ref === D)).toMatchObject({ pressed });
   });
 
+  it('says under what a machine of the person’s own is known, and nothing of it for another', () => {
+    const own = manager([], undefined, fakeRemote([{ ref: D, name: 'mini', mine: true }]), undefined, { bound: () => 'word-1' });
+    expect(own.manager.list().find((x) => x.ref === D)).toMatchObject({ mine: true, bound: 'word-1' });
+    const other = manager([], undefined, fakeRemote([{ ref: D, name: 'mini' }]), undefined, { bound: () => 'word-1' });
+    expect(other.manager.list().find((x) => x.ref === D)).not.toHaveProperty('bound');
+  });
+
   it('reports a link’s refusal while it holds', () => {
     const remote = fakeRemote([{ ref: D, name: 'mini' }]);
     const m = manager([], undefined, remote);
