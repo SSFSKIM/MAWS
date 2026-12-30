@@ -61,6 +61,11 @@ export class SessionMachines {
     return this.#away.get(key) ?? null;
   }
 
+  /** The keys of that machine's sessions. */
+  sessionsOf(machine: string): AppSessionId[] {
+    return [...this.#away].filter(([, away]) => away.machine === machine).map(([key]) => key as AppSessionId);
+  }
+
   machineOf(key: string): MachineRef {
     return this.#away.get(key)?.machine ?? this.local;
   }

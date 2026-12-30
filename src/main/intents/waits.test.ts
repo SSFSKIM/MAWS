@@ -100,6 +100,7 @@ class Disk implements IntentStore {
   /** `fails` of the next write alone. */
   once = false;
   onSaved: (() => void) | null = null;
+  mark: IntentStore['mark'] = null;
   waits = (id: string) => (JSON.parse(this.text) as KeptIntent[]).some((one) => one.id === id && 'wait' in one && (one.stands === 'waits' || one.stands === 'out'));
   save = async (now: () => KeptIntent[]) => {
     const text = JSON.stringify(now());
@@ -1026,5 +1027,54 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     disk.kept.keychain = 'open';
     await pass(2 * 60_000);
     expect(machine.entered).toEqual(['hello']);
+  });
+});
+
+// RW11 H3: ../machines/departures.ts tells it.
+describe('X is no longer the machine it was', () => {
+  const mark = { version: 4, hash: 'h', certified: {} };
+
+  it('removed: what waited goes with its words, the person hears how many, and no later run or link sends it', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    const second = app.press('again');
+    await pass();
+    await app.wait(second, 'again');
+    await pass(HOUR);
+    expect(await app.book.departed(new Map([[MINI as string, { is: 'removed', name: 'mini' }]]), mark)).toEqual(new Map([[MINI, 2]]));
+    await pass();
+    expect([app.said.has(id), app.said.has(second), disk.words, disk.mark]).toEqual([false, false, [], mark]);
+    app.back();
+    await pass(HOUR);
+    app.quit();
+    const next = reopen(true);
+    await pass(HOUR);
+    expect([next.said.size, machine.asked]).toEqual([0, []]);
+  });
+
+  it('removed, and its words were off the disk first: the person hears of it all the same', async () => {
+    const { app } = await waiting();
+    app.session.set(signedInAs('m1', 'pub-2'));
+    await pass();
+    expect((await app.book.departed(new Map([[MINI as string, { is: 'removed', name: 'mini' }]]), mark)).get(MINI)).toBe(1);
+  });
+
+  it('removed: words that are nowhere but here stay with their window, and one that landed is no loss', async () => {
+    const { app } = await running();
+    app.down();
+    const id = app.press('only here');
+    await pass(HOUR);
+    expect(await app.book.departed(new Map([[MINI as string, { is: 'removed', name: 'mini' }]]), mark)).toEqual(new Map());
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text: 'only here' });
+  });
+
+  it('enrolled again: the words are off the disk, the line says so, and it goes to nobody', async () => {
+    const { app, machine, disk, id } = await waiting();
+    app.session.set(signedInAs('m1', 'pub-2'));
+    expect(await app.book.departed(new Map([[MINI as string, { is: 'enrolled', name: 'mini' }]]), mark)).toEqual(new Map());
+    await pass();
+    expect([app.stands(id), disk.words]).toEqual([STANDING, []]);
+    app.back();
+    await pass(HOUR);
+    expect(machine.asked).toEqual([]);
   });
 });

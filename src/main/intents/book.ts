@@ -20,8 +20,10 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { Intent, IntentSend, IntentStands } from '@shared/ipc/schema/intent';
 import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS } from '@shared/intent/words';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { plainWaitedText, WAITS_MS, type Waited } from '@shared/sessions/waited';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
+import type { Departures, Mark } from '../machines/departures';
 import type { Fate } from './fates';
 import { isPlain, type IntentStore, type KeptAttempt, type KeptIntent, type KeptOp, type KeptWait } from './store';
 import { WAITED_SEND, type Point, type Waits } from './waits';
@@ -591,6 +593,27 @@ export class IntentBook {
     if (rec.boxing === null) this.deps.gone(rec.id);
     this.#tend(rec.to);
     for (const settled of [...this.#settles]) settled();
+  }
+
+  /**
+   * RW11 H3: the records of machines the org removed go, in one write with `mark`; how many messages each had that waited
+   * or asked, and are sent to nobody now. A chat's start keeps its own, and words that are on no disk stay with their
+   * window. One enrolled again keeps its records: its ledger still says what became of them.
+   */
+  async departed(told: Departures, mark: Mark): Promise<Map<string, number>> {
+    const unsent = new Map<string, number>();
+    for (const rec of [...this.#recs.values()]) {
+      const machine = isAddress(rec.to) ? machineOf(rec.to) : null;
+      if (machine === null || told.get(machine)?.is !== 'removed' || !(this.#onDisk(rec) || rec.back) || this.deps.pinned?.(rec.id) === true) continue;
+      if (rec.stands === 'waits' || rec.back) unsent.set(machine, (unsent.get(machine) ?? 0) + 1);
+      this.#drop(rec);
+    }
+    this.deps.store.mark = mark;
+    await this.#save(true).catch((error: Error) => {
+      this.deps.log(`what became of the messages to a machine that is gone could not be written: ${error.message}`);
+      this.#writeAgain();
+    });
+    return unsent;
   }
 
   // ---- A message that waits for its machine ------------------------------------------------------------------------------

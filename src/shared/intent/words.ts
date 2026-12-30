@@ -24,6 +24,8 @@ export const MOVED_WORDS = 'The conversation may have moved on since you wrote t
 export const STOPPED_WORDS = (machine: string): string => `The session was stopped on ${machine}. Send this now?`;
 export const NOT_STARTED_WORDS = (machine: string): string => `${machine} couldn’t start the session. Send this now?`;
 export const LATE_WORDS = (machine: string): string => notSentWords(`${machine} wasn’t back within 24 hours`);
+/** RW11 H3: the notice for messages that waited for a machine the org removed. */
+export const removedWords = (count: number, name: string): string => `${count === 1 ? `Your message to ${name} was` : `${count} messages to ${name} were`} not sent: the machine was removed from your org.`;
 export const STANDING_WORDS = notSentWords('who can use this session has changed');
 export const NO_LONGER_WORDS = (machine: string): string => notSentWords(`it no longer waits for ${machine}`);
 export const UNREADABLE_WORDS = notSentWords('its words can’t be read any more');

@@ -33,6 +33,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { LinkState } from '../machines/manager';
 import type { RemoteLink } from '../machines/remote/link';
 import type { OrgFiles } from './files';
+import type { DepartureStore } from '../machines/departures';
 import { createHeldRemovals, type RemovalAnswer, type RemovalInput } from './held-removals';
 import { createMemberGrants } from './member-grants';
 import { isKeysFile, KeyTable, PROJECT_KEYS_FILE, type Carrier, type OwnRow } from './project-keys';
@@ -85,6 +86,8 @@ export interface ProjectRegistry {
   cancel(input: { id: string }): Promise<void>;
   /** The rows' listings moved: what the member sees is computed again. */
   refresh(): void;
+  /** RW11 H3: the removals owed and the member's grants, told when a machine is removed or enrolled again. */
+  readonly departures: readonly DepartureStore[];
   loaded: Promise<void>;
   settled(): Promise<void>;
   close(): Promise<void>;
@@ -402,6 +405,7 @@ export function createProjectRegistry(deps: ProjectRegistryDeps): ProjectRegistr
     hold: (input) => removals.hold(input),
     cancel: (input) => removals.cancel(input),
     refresh: schedule,
+    departures: [grants.departures, removals.departures],
     loaded,
     settled,
     async close() {

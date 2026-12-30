@@ -35,6 +35,7 @@ import { MemorySampler, unseenSuspendMs } from './memory';
 import { Navigator } from './navigation';
 import { Partitions, readProfiles, tabPartition, type BrowserProfile } from './partition';
 import { guardPage, preparePermissions } from './permissions';
+import type { DepartureStore } from '../machines/departures';
 import { readTabsFile, TabsFileWriter, type TabsFile } from './persist';
 import { registerBrowserHandlers } from './register';
 import { browserSeam } from './seam';
@@ -108,6 +109,7 @@ export interface Browser {
   store: TabStore;
   views: ViewManager;
   cua: CuaBackend; // E13: the socket each session's engine is told (`socketPathFor`), for cua's host
+  departures: DepartureStore; // RW11 H3: the tabs of a machine the org removed close
   stop(): void; // at will-quit: tabs.json written, every view closed
   // E4b start: the partitions, for the Chrome import (E4b Decision Log 31): its partition opened and prepared once, as a
   // tab's is, and its per-boot extension loading registered as a preparer
@@ -141,10 +143,11 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     (partition) => session.fromPartition(partition),
     [(ses, partition) => storages?.prepare(ses, partition), (ses) => registerBrowserPreload(ses), (ses, partition) => preparePermissions(store)(ses, partition), (ses, partition) => downloads.prepare()(ses, partition)],
   );
+  let mark = file.mark ?? null;
   const writer = new TabsFileWriter(tabsFile, () => {
     const snapshot = store.snapshot();
     // the selection's keys too: a remote session whose last tab closed keeps its selection, and so its machine
-    return { ...snapshot, ...machines?.kept([...snapshot.tabs.map((tab) => tab.appSessionId), ...Object.keys(snapshot.selected)]) };
+    return { ...snapshot, ...(mark !== null && { mark }), ...machines?.kept([...snapshot.tabs.map((tab) => tab.appSessionId), ...Object.keys(snapshot.selected)]) };
   }, remote?.local);
   const store: TabStore = new TabStore({
     emit,
@@ -415,6 +418,19 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     placeAgain: (win) => {
       views.placeAgain(win);
       extensionUi.zoomed(win.id);
+    },
+    departures: {
+      name: 'the browser’s tabs',
+      mark: () => mark,
+      tell: (told, next) => {
+        for (const [machine, { is }] of told) {
+          if (is !== 'removed') continue;
+          for (const key of machines?.sessionsOf(machine) ?? []) store.removeSession(key);
+          for (const { tab } of store.all()) if (tab.machine === machine) store.close(tab.tabId); // of a chat that means it, here or elsewhere
+        }
+        mark = next;
+        writer.markDirty();
+      },
     },
     // At will-quit, once the hosts' drain has settled (P4 W2-B): nothing more is sampled or placed, tabs.json is written,
     // every page closed.
