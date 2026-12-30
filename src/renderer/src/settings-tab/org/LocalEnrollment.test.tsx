@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REGISTERED, renderSection, resetHarness, sent } from './test-support';
 
 afterEach(resetHarness);
-const machine = { name: 'studio', ref: 'other-computer', keyId: 'public-key-id' };
+const machine = { name: 'studio', ref: 'other-computer', keyId: 'public-key-id', org: 'northwind' };
 const waiting = { state: 'waiting', ...machine, canEnd: true };
 const button = (name: string) => screen.findByRole('button', { name });
 
@@ -16,12 +16,14 @@ describe('the machine being added', () => {
       return standing;
     } });
     fireEvent.click(await button('Enroll this Mac…'));
+    expect(await screen.findByText(/start chats and terminals on this Mac/i)).toBeTruthy();
     const field = await screen.findByLabelText('Enrollment code');
     expect(field.getAttribute('type')).toBe('password');
     fireEvent.change(field, { target: { value: ' private-code ' } });
     fireEvent.click(await button('Continue'));
     const sheet = await screen.findByRole('dialog');
     for (const value of Object.values(machine)) expect(await within(sheet).findByText(value)).toBeTruthy();
+    expect(within(sheet).getByText(/Org.*unverified/)).toBeTruthy();
     expect(document.body.innerHTML).not.toContain('private-code');
     fireEvent.click(await button('Close'));
     expect(sent('org.localEnrollment').filter((a) => ['start', 'end'].includes((a as { action: string }).action))).toEqual([{ action: 'start', code: 'private-code' }]);

@@ -6,10 +6,19 @@
   export LC_ALL=C
   unset MAWS_USER_DATA MAWS_MAWSD_LABEL
   fail() { printf '%s\n' "$*" >&2; exit 1; }
-  get() { curl -q -fsSL --proto '=https' --retry 2 --connect-timeout 15 "$1"; }
+  get() {
+    http=$(curl -q -fsL --proto '=https' --retry 2 --connect-timeout 15 -o "$2" -w '%{http_code}' "$1") || {
+      case "$?:$http:$1" in
+        22:404:*/releases/download/*) fail 'This MAWS build has no Linux package yet. Try again in a minute, or update MAWS on the Mac that gave you this line.' ;;
+        6:*|7:*|28:*|56:*) fail "MAWS couldn’t reach GitHub. Check the connection and try again." ;;
+        23:*) fail "MAWS couldn’t save the download. Check the space in your home directory and try again." ;;
+        *) fail "$missing" ;;
+      esac
+    }
+  }
   manager='No systemd user manager answered; sign in as the user who will run MAWS and try again.'
   bad='The download did not match its manifest; run this line again.'
-  missing='This build is not available yet; check the connection and try again in a minute.'
+  missing='MAWS could not download this build from GitHub. Try again in a minute.'
   unsupported='Use a 64-bit Linux system on x86-64 or ARM64, or install the MAWS app on a Mac.'
   [ "$(uname -s)" = Linux ] || fail "$unsupported"
   case $(uname -m) in
@@ -39,10 +48,10 @@
   api=https://api.github.com/repos/SSFSKIM/MAWS
   case $# in
     0)
-      get "$api/actions/workflows/mawsd-packs.yml/runs?branch=master&event=push&status=success&per_page=1" >"$tmp/run" || fail "$missing"
+      get "$api/actions/workflows/mawsd-packs.yml/runs?branch=master&event=push&status=success&per_page=1" "$tmp/run"
       sha=$(tr ',{' '\n' <"$tmp/run" | sed -n 's/^[[:space:]]*"head_sha":[[:space:]]*"\([0-9a-f]*\)".*/\1/p' | head -1)
       [ "${#sha}" = 40 ] || fail "$missing"
-      get "$api/git/commits/$sha" >"$tmp/commit" || fail "$missing"
+      get "$api/git/commits/$sha" "$tmp/commit"
       day=$(tr ',' '\n' <"$tmp/commit" | awk '/"committer"[[:space:]]*:/ {found=1} found && /"date"[[:space:]]*:/ {print; exit}' | sed -n 's/.*"date":[[:space:]]*"\([0-9-]*\)T.*/\1/p')
       ;;
     2) sha=$1; day=$2 ;;
@@ -52,7 +61,7 @@
   printf '%s\n' "$day" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || fail "$missing"
   base=https://github.com/SSFSKIM/MAWS/releases/download/mawsd-packs-$day
   file=mawsd-$sha-linux-$arch.tar.gz
-  get "$base/mawsd-$sha.json" >"$tmp/manifest" || fail "$missing"
+  get "$base/mawsd-$sha.json" "$tmp/manifest"
 
   # The publisher writes JSON.stringify(manifest, null, 2). Accept only its one-field-per-line
   # layout, with one copy of each required field; none of the text is evaluated by sh.
@@ -96,7 +105,7 @@
     df -Pk "$tmp" | awk -v size="$bytes" -v unpacked="$unpacked" 'END {exit !($4*1024 >= size + 2*unpacked)}' ||
       fail 'Free space in your home directory for the download and two unpacked copies, then try again.'
     printf 'Downloading MAWS for Linux (%s)…\n' "$arch"
-    get "$base/$file" >"$tmp/pack" || fail "$missing"
+    get "$base/$file" "$tmp/pack"
     [ "$(wc -c <"$tmp/pack" | tr -d ' ')" = "$bytes" ] || fail "$bad"
     actual=$(sha256sum <"$tmp/pack") || fail "$bad"
     [ "${actual%% *}" = "$sum" ] || fail "$bad"

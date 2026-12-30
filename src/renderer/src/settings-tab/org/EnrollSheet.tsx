@@ -386,7 +386,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="max-h-28 min-w-0 flex-1 overflow-y-auto rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
                     <button type="button" className={TEXT_ACTION} onClick={() => copy('code', code.value)}>
-                      {copied === 'code' ? ORG.copied : ORG.copy}
+                      {copied === 'code' ? ORG.copied : ORG.copyCode}
                     </button>
                   </div>
                   <p className="m-0 text-fg-muted">{ORG.enrollCodeNote}</p>

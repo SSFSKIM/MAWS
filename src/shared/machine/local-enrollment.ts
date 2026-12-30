@@ -36,7 +36,7 @@ export const enrollmentProblems = {
   verification: 'MAWS couldn’t verify the org’s approval. Check the org and the code with an admin.',
 } as const;
 const reason = z.enum(Object.keys(enrollmentRefusals) as LocalRefusal[]);
-const identity = { name: z.string(), ref: z.string(), keyId: z.string() };
+const identity = { name: z.string(), ref: z.string(), keyId: z.string(), org: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional() };
 export const LocalEnrollmentSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('empty'), refusal: reason.optional() }),
   z.strictObject({ state: z.literal('waiting'), ...identity, canEnd: z.boolean(), problem: z.enum(['posting', 'verification', 'writing']).optional() }),

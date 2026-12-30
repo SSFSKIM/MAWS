@@ -291,6 +291,7 @@ test.describe('Enroll this Mac', () => {
             await sheet.getByRole('button', { name: ORG.here.next }).click();
           };
           await expect(open).toBeVisible();
+          await expect(panel.getByText(ORG.here.note, { exact: true })).toBeVisible();
           await picture('org');
           await open.click();
           await expect(sheet).toBeVisible();
@@ -302,6 +303,7 @@ test.describe('Enroll this Mac', () => {
             const attempt = await hub.attempt('studio');
             await enter(attempt.code);
             const identity = await attempt.compare();
+            await expect(sheet.getByText(ORG.here.org, { exact: true })).toBeVisible();
             for (const value of Object.values(identity)) await expect(sheet.getByText(value, { exact: true })).toBeVisible();
             await close.click();
             const show = panel.getByRole('button', { name: ORG.here.show, exact: true });

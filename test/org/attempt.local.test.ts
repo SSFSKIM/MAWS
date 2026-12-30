@@ -231,7 +231,7 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     const code = await start({ name });
     const waiting = await ask(['start'], code);
     const { ref, keyId } = await candidate();
-    expect(waiting).toEqual({ state: 'waiting', name, ref, keyId, canEnd: true });
+    expect(waiting).toEqual({ state: 'waiting', name, ref, keyId, canEnd: true, org: (await head()).state.org });
     await h.restart();
     expect(await ask()).toEqual(waiting);
     expect(await ask(['end', 'wrong-key'])).toEqual({ state: 'refused', reason: 'changed' });
@@ -244,7 +244,7 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     expect(again.keyId).not.toBe(keyId);
     expect((await approve()).ok).toBe(true);
     await inForce(h, name);
-    expect(await ask()).toEqual({ state: 'approved', name, ref, keyId: again.keyId });
+    expect(await ask()).toEqual({ state: 'approved', name, ref, keyId: again.keyId, org: (await head()).state.org });
     expect(await ask(['end', again.keyId])).toEqual({ state: 'refused', reason: 'changed' });
     expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'already' });
   });

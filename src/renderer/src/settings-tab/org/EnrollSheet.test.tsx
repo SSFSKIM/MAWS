@@ -67,7 +67,7 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     expect(screen.getAllByText(CODE)).toHaveLength(1);
     expect(within(sheet).getByText(/Settings.*Org.*Enroll this Mac/)).toBeTruthy();
     const line = within(sheet).getByText(/^curl -fsSL .*\| sh/).textContent;
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy Linux command' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy command' }));
     await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(line));
     expect(line).not.toContain(CODE);
     expect(await within(sheet).findByRole('button', { name: 'Linux command copied' })).toBeTruthy();
@@ -75,10 +75,10 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     expect(within(sheet).getByText(`The code works until ${formatClock(Date.parse(EXPIRES))}.`)).toBeTruthy();
     expect(within(sheet).getByText('Waiting for gpu-box to post its key…')).toBeTruthy();
     expect((within(sheet).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy code' }));
     await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(CODE));
     expect(await within(sheet).findByRole('button', { name: 'Copied' })).toBeTruthy();
-    expect(await within(sheet).findByRole('button', { name: 'Copy Linux command' })).toBeTruthy();
+    expect(await within(sheet).findByRole('button', { name: 'Copy command' })).toBeTruthy();
 
     // the machine posted its key: what to compare, and the code gone for good
     emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE }) }));

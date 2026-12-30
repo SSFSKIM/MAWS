@@ -568,10 +568,11 @@ async function followEnrollment(deps: CliDeps, link: MachineLink, sent: HostResp
   const first = read(sent);
   if (first.state === 'refused') return failed(deps, enrollmentRefusals[first.reason]);
   if (first.state === 'empty') return failed(deps, enrollmentRefusals.ended);
-  deps.out(`Compare these with the Mac that made the code. Approve there only if all three match.\nName    ${first.name}\nRef     ${first.ref}\nKey id  ${first.keyId}\n`);
+  if (first.org) deps.out(`Org (unverified)  ${first.org}\n`);
+  deps.out(`Compare the name, ref and key id with the Mac that made the code. Approve there only if all three match.\nName    ${first.name}\nRef     ${first.ref}\nKey id  ${first.keyId}\n`);
   const until = waitS === null ? Infinity : deps.now() + waitS * 1000;
   let status = first;
-  if (status.state === 'waiting') deps.out('Ctrl-C stops this display only. This machine will keep checking.\n');
+  if (status.state === 'waiting') deps.out('Ctrl-C stops this display only. This machine will keep checking. Run the line again to come back.\n');
   let shown = '';
   while (status.state === 'waiting') {
     const line = status.problem ? enrollmentProblems[status.problem] : 'Waiting for approval.';

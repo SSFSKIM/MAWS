@@ -23,7 +23,7 @@ beforeEach(() => {
   stub('loginctl', 'echo yes');
   stub('flock', 'exit 0');
   stub('setsid', 'shift; exec "$@"');
-  stub('curl', `for arg; do case "$arg" in https:*) url=$arg;; esac; done
+  stub('curl', `while [ "$#" -gt 0 ]; do case "$1" in -o) shift; dest=$1;; https:*) url=$1;; esac; shift; done
 echo "$url" >>"$HOME/requests"
 case "$url" in
   */runs?*) echo '{"workflow_runs":[{"head_sha":"${sha}"}]}' ;;
@@ -31,7 +31,8 @@ case "$url" in
   */mawsd-packs-${day}/mawsd-${sha}.json) cat "$HOME/manifest" ;;
   */mawsd-packs-${day}/mawsd-${sha}-linux-x64.tar.gz) cat "$HOME/pack" ;;
   *) exit 22;;
-esac`);
+esac >"$dest"
+echo 200`);
   stub('sha256sum', 'shasum -a 256 "$@"');
   mkdirSync(join(home, release, 'runtime/bin'), { recursive: true });
   stub(release + '/runtime/bin/node', `echo "$@" >> "$HOME/ran"
@@ -68,6 +69,16 @@ it.each([['sha256', '0'.repeat(64)], ['bytes', 4], ['glibc', '2.32'], ['release'
   expect(result.executed).toBe(false);
   expect(result.text).toMatch(/download|space|glibc|manifest/i);
 });
+it.each([['404', 22, /no Linux package/i], ['000', 6, /connection/i], ['503', 22, /try again/i]] as const)('distinguishes a missing package from a failed connection (HTTP %s)', async (status, exit, expected) => {
+  stub('curl', 'echo ' + status + '; exit ' + exit);
+  const result = await run();
+  expect(result.status).toBe(1);
+  expect(result.executed).toBe(false);
+  expect(result.text).toMatch(expected);
+  if (status !== '000') expect(result.text).not.toMatch(/check the connection/i);
+  if (status !== '404') expect(result.text).not.toMatch(/no Linux package/i);
+});
+
 it('cuts before the end cannot start even the first download', async () => {
   expect((await run([], '', true)).status).not.toBe(0);
   expect(existsSync(join(home, 'requests'))).toBe(false);

@@ -251,7 +251,7 @@ describe('mawsd enroll, keys and endpoint, through an endpoint module', () => {
 
   it.each(['approved', 'ended', 'other'])('at the prompt compare the posted key, then report %s without sending the code again', async (end) => {
     const endpoint = new FakeEndpoint();
-    const machine = { name: 'studio', ref: 'studio-ref', keyId: 'candidate-id' };
+    const machine = { name: 'studio', ref: 'studio-ref', keyId: 'candidate-id', org: 'northwind' };
     endpoint.answer = { code: 0, out: JSON.stringify({ state: 'waiting', ...machine, canEnd: true }) };
     await scene.start({ endpoint });
     const ran = await cli(['enroll'], {
@@ -262,7 +262,8 @@ describe('mawsd enroll, keys and endpoint, through an endpoint module', () => {
     });
     expect(ran.out).toMatch(/compare.*mac/i);
     for (const value of Object.values(machine)) expect(ran.out).toContain(value);
-    expect(ran.out).toMatch(/Ctrl-C.*keep/i);
+    expect(ran.out).toMatch(/Org.*unverified.*northwind/i);
+    expect(ran.out).toMatch(/Ctrl-C.*keep.*run the line again/i);
     expect(ran.code).toBe(end === 'approved' ? 0 : 1);
     expect(ran.out + ran.err).toMatch(end === 'approved' ? /approved/i : /ended|changed/i);
     expect(endpoint.calls.map((c) => c[2])).toEqual(['prompt-secret', undefined]);

@@ -80,7 +80,7 @@ export function LocalEnrollment() {
   const choosing = standing?.state === 'empty' && !ended;
   return (
     <>
-      <Setting label={words.label} note={standing === null && problem ? enrollmentRefusals[problem] : words.note}>
+      <Setting label={words.label} line={standing === null && problem ? enrollmentRefusals[problem] : words.note}>
         <button type="button" className={TEXT_ACTION} onClick={() => {
           if (standing === null) void ask({ action: 'read' });
           else {
@@ -104,13 +104,19 @@ export function LocalEnrollment() {
               </button>
             )}
           >
-            <div className="flex max-h-[calc(82vh-136px)] flex-col gap-3 overflow-y-auto [&>*]:shrink-0">
+            <div className="-m-1 flex max-h-[calc(82vh-128px)] flex-col gap-3 overflow-y-auto p-1 [&>*]:shrink-0">
               {ended ? <p className="m-0">{words.ended}</p> : standing?.state === 'approved' ? (
                 <p className="m-0">{words.approved(standing.name)}</p>
               ) : waiting ? (
                 <>
                   <p className="m-0">{words.compare}</p>
                   <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ui-sm">
+                    {waiting.org && (
+                      <>
+                        <dt className="text-fg-muted">{words.org}</dt>
+                        <dd className="m-0 font-mono select-text">{waiting.org}</dd>
+                      </>
+                    )}
                     {(['name', 'ref', 'keyId'] as const).map((key) => (
                       <div key={key} className="contents">
                         <dt className="text-fg-muted">{ORG.enrollFields[key]}</dt>

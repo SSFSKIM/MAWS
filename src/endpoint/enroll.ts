@@ -88,6 +88,10 @@ function removed(ctx: EnrollContext): boolean {
   return head.retired.some(r => r.keyId === key.keyId) || head.revoked.some(r => r.keyId === key.keyId);
 }
 
+// The hub supplied this identifier when the code was used. Show a readable slug, never
+// arbitrary terminal text, an opaque hex id or a claim that we have verified its identity.
+const orgLabel = (org: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(org) && !/^[0-9a-f-]{16,}$/i.test(org) ? org : undefined;
+
 /** The comparison on this machine, never its credentials or the enrollment code. Prefer the key waiting
  * beside the one in force. An older hub's unlisted enrollment isn't an attempt we can safely end. */
 function standing(ctx: EnrollContext): LocalEnrollment {
@@ -95,13 +99,14 @@ function standing(ctx: EnrollContext): LocalEnrollment {
   if (state.refusing !== null) return { state: 'refused', reason: 'storage' };
   const a = state.attempt;
   if (a !== null) {
-    if (ctx.attempt.writing) return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: false, problem: 'writing' };
+    const identity = { name: a.name, ref: a.ref, keyId: a.machineKey.keyId, org: orgLabel(a.org) };
+    if (ctx.attempt.writing) return { state: 'waiting', ...identity, canEnd: false, problem: 'writing' };
     const problem = ctx.attempt.refused !== undefined ? 'verification' : a.posted === undefined ? 'posting' : undefined;
-    return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: true, problem };
+    return { state: 'waiting', ...identity, canEnd: true, problem };
   }
   const e = state.enrolled ? state.enrollment : null;
   if (e === null || state.machineKey === null || removed(ctx)) return { state: 'empty' };
-  const identity = { name: e.name, ref: e.ref, keyId: state.machineKey.keyId };
+  const identity = { name: e.name, ref: e.ref, keyId: state.machineKey.keyId, org: orgLabel(e.org) };
   return e.state === 'org-listed' ? { state: 'approved', ...identity } : { state: 'waiting', ...identity, canEnd: false };
 }
 
