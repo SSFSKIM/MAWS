@@ -87,6 +87,12 @@ it('has one thing alone for a press on its row, whatever the comparison thinks o
   for (const thing of [['plugin-remove', 'off@tools'], ['plugin-add', 'both@tools'], ['plugin-on', 'nobody@tools'], ['marketplace-add', 'tools'], ['marketplace-remove', 'alone'], ['plugin-remove', 'tools']] as const) expect(one(...thing)).toEqual([]);
 });
 
+it('names what comes with a plugin and isn’t there', () => {
+  const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0'], ['needed@tools', '1.0.0']] }, { markets: [MINE], plugins: [['there@tools', '1.0.0']] });
+  of.here.plugins.rows[0]!.needs = ['needed@tools', 'there@tools', 'else@other'];
+  expect(lines(of).find(({ listed }) => listed.id === 'p@tools')!.listed.needs).toEqual(['needed@tools', 'else@other']);
+});
+
 it('agrees to a command only with the one that was read', () => {
   const agreed = { sha256: 'a'.repeat(64), text: 'npm ci' };
   const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE] });

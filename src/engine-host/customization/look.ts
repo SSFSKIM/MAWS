@@ -291,11 +291,15 @@ async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<stri
     const { hooks, hookModules, mcpServers, mcpBundles, monitors } = view.components;
     return [...(hooks.length > 0 ? (['hooks'] as const) : []), ...(mcpServers.length + mcpBundles > 0 ? (['servers'] as const) : []), ...(monitors.length > 0 ? (['monitors'] as const) : []), ...(hookModules > 0 ? (['mods'] as const) : [])];
   };
+  const needsOf = (id: string, at: number): { needs?: string[] } => {
+    const needs = (views[at]?.needs ?? []).map((each) => (each.includes('@') ? each : `${each}${id.slice(id.lastIndexOf('@'))}`)).filter(named).slice(0, 64);
+    return needs.length > 0 ? { needs } : {};
+  };
   const configs = record(own?.pluginConfigs) ?? {};
   return {
     read: listed.length <= LOOK_BOUNDS.rows,
     rows: byId(listed.map((row, at) => ({
-      id: row.id, version: (row.readFromFolder === null ? row.version : (row.folderVersion ?? row.version))?.slice(0, LOOK_BOUNDS.name) ?? null, on: row.enabled, faulty: row.errors.length > 0, runs: runsOf(at),
+      id: row.id, version: (row.readFromFolder === null ? row.version : (row.folderVersion ?? row.version))?.slice(0, LOOK_BOUNDS.name) ?? null, on: row.enabled, faulty: row.errors.length > 0, runs: runsOf(at), ...needsOf(row.id, at),
       set: own === null ? null : Object.entries(record(record(configs[row.id])?.options) ?? {}).filter(([name]) => named(name)).map(([name, value]) => ({ name, mark: l.mark(['plugin', row.id, name], l.tilde(value)) })),
     }))),
   };

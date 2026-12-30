@@ -27,7 +27,7 @@ export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing,
   const mark = marksUnder(key);
   const planned: Planned[] = [];
   const line = (thing: Thing, item: Item | null, given: Partial<Listed>): void => {
-    planned.push({ item, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
+    planned.push({ item, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, needs: [], versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
   };
   const accept = agreed === undefined ? {} : { accept: agreed.sha256 };
   /** Where a marketplace of this Mac can be had from there, or why it can't. */
@@ -43,6 +43,8 @@ export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing,
   };
   const said = (from: string): string => from.replace(/^https:\/\//, '').replace(/^([\w.-]+\/[\w.-]+)(?=#|$)/, (whole) => (/^[\w-]+\.[\w.-]+\//.test(whole) ? whole : `github.com/${whole}`)).replace(/\.git(?=#|$)/, '');
 
+  const needsOf = (id: string): string[] => (here.plugins.rows.find((each) => each.id === id)?.needs ?? []).filter((need) => !there.plugins.rows.some((each) => each.id === need));
+
   for (const row of beside.plugins.rows) {
     const { id } = row;
     if (of !== undefined && of.id !== id) continue;
@@ -52,20 +54,20 @@ export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing,
       const market = there.marketplaces.rows.find((each) => each.name === marketOf(id));
       const mine = here.marketplaces.rows.find((each) => each.name === marketOf(id));
       const at = market === undefined ? source(marketOf(id)) : market.mark !== mine?.mark ? { no: 'other-marketplace' as const } : { market: marketplaceWord(mark, market) };
-      line({ do: 'plugin-add', id }, 'no' in at ? null : { do: 'plugin-add', id, was: 'absent', ...at, ...accept }, { group: of === undefined ? 'added' : 'asked', runs: row.here?.runs ?? null, on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) });
+      line({ do: 'plugin-add', id }, 'no' in at ? null : { do: 'plugin-add', id, was: 'absent', ...at, ...accept }, { group: of === undefined ? 'added' : 'asked', runs: row.here?.runs ?? null, needs: needsOf(id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) });
       continue;
     }
     if (was === 'absent') continue;
     const { runs, version } = row.there!;
     if (of !== undefined) {
-      if (of.do === 'plugin-update') line(of, { do: 'plugin-update', id, was, ...accept }, { runs, versions: { here: row.here?.version ?? null, there: version } });
+      if (of.do === 'plugin-update') line(of, { do: 'plugin-update', id, was, ...accept }, { runs, needs: needsOf(id), versions: { here: row.here?.version ?? null, there: version } });
       else if (of.do === 'plugin-on' || of.do === 'plugin-off' || of.do === 'plugin-remove') line(of, { do: of.do, id, was }, { runs: of.do === 'plugin-on' ? runs : null, on: of.do === 'plugin-on' });
       continue;
     }
     if (row.is !== 'different' || row.here === null) continue;
     const on = row.here.on && !row.there!.on;
     const other = row.here.version !== null && version !== null && row.here.version !== version;
-    if (other && later !== 'there') line({ do: 'plugin-update', id }, { do: 'plugin-update', id, was, ...(on && { on: true as const }) }, { group: later === 'here' ? 'raised' : 'otherwise', ticked: later === 'here', runs: row.here.runs, versions: { here: row.here.version, there: version }, on });
+    if (other && later !== 'there') line({ do: 'plugin-update', id }, { do: 'plugin-update', id, was, ...(on && { on: true as const }) }, { group: later === 'here' ? 'raised' : 'otherwise', ticked: later === 'here', runs: row.here.runs, needs: needsOf(id), versions: { here: row.here.version, there: version }, on });
     else if (on) line({ do: 'plugin-on', id }, { do: 'plugin-on', id, was }, { group: 'raised', runs, on });
     else if (!row.here.on && row.there!.on) line({ do: 'plugin-off', id }, { do: 'plugin-off', id, was }, { group: 'otherwise', ticked: false });
   }

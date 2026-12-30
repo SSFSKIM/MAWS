@@ -1,8 +1,11 @@
 // "studio, beside this Mac" (RW10 G11, P1; docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md, and its
 // drawings): what of the setup of the person's chats is another on that machine. It lists what differs and folds the rest
 // away. It looks when it is opened, when the person asks, and as they come back to it after a while; what it found goes with
-// the page. A machine that falls silent keeps what is on screen, with its time and without its presses.
+// the page. A machine that falls silent keeps what is on screen, with its time and without its presses. What is changed there
+// from here is asked in ./ChangeSheet.tsx, and how it goes and what came of it is told in place of, and then over, the lines.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
@@ -10,7 +13,7 @@ import { useNow } from '../../app/use-now';
 import { ipc } from '../../ipc/client';
 import { useKept, usePagePlace } from '../../pages/place';
 import { openFolder } from '../../sessions/open-folder';
-import { PRIMARY } from '../../sessions/ui';
+import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { useMachines } from '../../stores/machines';
 import { CountedFold } from '../../ui/counted-fold';
 import { NamedGlyph } from '../../ui/glyph';
@@ -24,6 +27,10 @@ import { LOOK_AGAIN_MS, useLookAgain } from '../look-again';
 import { Heading } from '../MachinePage';
 import { Part } from '../Part';
 import { PRESSES } from '../presses';
+import { CameOfIt, UnderWay, useChanging } from './Changes';
+import { useChange } from './ChangeSheet';
+import { actsOf, anyToList, cameWords, CHANGE, goingHead, type Act } from './change-words';
+import { RowActs } from './RowActs';
 import { setsUp } from './SetupRow';
 import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type Why } from './words';
 
@@ -59,25 +66,38 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
     asked.current += 1;
     setHeld(null);
   }, [theirs, setHeld]);
-  const look = useCallback(async () => {
+  const look = useCallback(async (): Promise<string | null> => {
     const mine = (asked.current += 1);
     setOut(true);
     const answer = await ipc.invoke('customization.beside', { machine });
-    if (asked.current !== mine) return;
+    if (asked.current !== mine) return null;
     setOut(false);
     const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
     const at = Date.now();
     setHeld((was) => (said.is === 'read' ? { read: said, why: null, at } : { read: said.why === 'gone' || said.why === 'not-offered' ? null : (was?.read ?? null), why: said.why, at }));
+    return said.is === 'read' ? said.at : null;
   }, [machine, setHeld]);
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
+  const { changing, ask } = useChanging(machine, theirs, () => void look());
+  const change = useChange({ machine, name, look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
+  if (changing?.stands === 'going') return (
+    <>
+      <Head told={goingHead(name, changing, up, now)} name={name} />
+      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask(true)} />
+    </>
+  );
   const read = held?.read ?? null;
   const why = !up ? 'offline' : (held?.why ?? null);
   if (read === null && why === null) return <p role="status" className="m-0 flex items-center gap-2 text-fg-muted"><span aria-hidden className={SPINNER} />{BESIDE.looking}</p>;
   const at = read === null ? null : Date.parse(read.at);
-  const told = why !== null ? unreadHead(name, why, at === null ? null : atWords(at, now)) : headOf(name, read!.beside);
+  const head = why !== null ? unreadHead(name, why, at === null ? null : atWords(at, now)) : headOf(name, read!.beside);
+  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
+  const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
+  const can = up && why === null && able;
+  const acts = can ? actsOf(read!.beside) : null;
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
   return (
     <>
@@ -92,9 +112,17 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
         )}
       </Head>
       {update !== null && <div className="mt-4"><button type="button" className={PRIMARY} onClick={() => void update.run(machine, name)}>{update.label}</button></div>}
+      {up && why === null && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {can && anyToList(read!.beside) && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
+          {(change.told !== null || !able || (changing === null && anyToList(read!.beside))) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
+        </div>
+      )}
+      {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} />)}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} read={can ? (thing, digest) => void change.begin(thing, digest) : null} />}
+          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}
     </>
@@ -112,15 +140,16 @@ function Head({ told, name, children }: { told: { words: string; more: string[] 
 
 const lastOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 type Open = ((path: string, label: string) => void) | null;
-function Kind({ section, open, machine, folder }: { section: Section; open: Open; machine: string; folder: string }) {
+interface Acting { acts: ReadonlyMap<string, Act[]> | null; begin(thing: Thing): void }
+function Kind({ section, open, machine, folder, acts, begin }: { section: Section; open: Open; machine: string; folder: string } & Acting) {
   const { name, label, rows, same, notes } = section;
   const [more, setMore] = useKept(`same ${name}`, false);
   return (
     <Part label={label} name={name}>
-      {rows.length > 0 && <ul className="m-0 list-none p-0">{rows.map((row) => <Line key={row.key} row={row} open={open} machine={machine} />)}</ul>}
+      {rows.length > 0 && <ul className="m-0 list-none p-0">{rows.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>}
       {same.length > 0 && (
         <CountedFold summary={BESIDE.same(same.length)} open={more} onOpenChange={setMore} className="px-2 py-[3px] text-ui-sm">
-          <ul className="-mx-2 my-0 list-none p-0 pt-0.5 text-ui">{same.map((row) => <Line key={row.key} row={row} open={open} machine={machine} />)}</ul>
+          <ul className="-mx-2 my-0 list-none p-0 pt-0.5 text-ui">{same.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>
         </CountedFold>
       )}
       {notes.map((note) => <p key={note} className="m-0 px-2 pt-[3px] pb-[5px] text-ui-sm text-fg-muted">{note}</p>)}
@@ -129,10 +158,11 @@ function Kind({ section, open, machine, folder }: { section: Section; open: Open
   );
 }
 
-function Line({ row, open, machine }: { row: Row; open: Open; machine: string }) {
+function Line({ row, open, machine, acts, begin }: { row: Row; open: Open; machine: string } & Acting) {
   const { icon, name, mono, what, end, is, details, open: path } = row;
   const [shown, setShown] = useState(false);
-  const can = open !== null && path !== null;
+  const own = acts?.get(row.key) ?? [];
+  const can = (open !== null && path !== null) || own.length > 0;
   const title = <span className={`min-w-0 truncate ${mono ? 'font-mono text-ui-sm' : ''} ${is === 'more' ? 'text-fg-muted' : ''}`} title={name}>{name}</span>;
   return (
     <li>
@@ -141,10 +171,11 @@ function Line({ row, open, machine }: { row: Row; open: Open; machine: string })
         {details.length > 0 ? <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)} className="flex min-w-0 cursor-default rounded-sm text-left outline-focus focus-visible:outline-2">{title}</button> : title}
         {what !== '' && <span className="min-w-0 shrink-2 truncate text-ui-sm text-fg-faint" title={what}>{what}</span>}
         <span className="ml-auto grid min-w-0 shrink-0 items-center justify-items-end pl-2">
-          <span className={`col-start-1 row-start-1 max-w-[260px] truncate text-ui-sm text-fg-muted ${can ? 'group-focus-within/row:invisible group-hover/row:invisible' : ''}`} title={end}>{end}</span>
+          <span className={`col-start-1 row-start-1 max-w-[260px] truncate text-ui-sm text-fg-muted ${can ? 'group-focus-within/row:invisible group-hover/row:invisible group-has-[[data-state=open]]/row:invisible' : ''}`} title={end}>{end}</span>
           {can && (
-            <span className="col-start-1 row-start-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
-              <button type="button" aria-label={BESIDE.openOf(name, machine)} className={ROW_ACT} onClick={() => open(path, lastOf(path))}>{BESIDE.open(machine)}</button>
+            <span className="col-start-1 row-start-1 flex items-center gap-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 has-[[data-state=open]]:opacity-100">
+              {open !== null && path !== null && <button type="button" aria-label={BESIDE.openOf(name, machine)} className={ROW_ACT} onClick={() => open(path, lastOf(path))}>{BESIDE.open(machine)}</button>}
+              <RowActs acts={own} name={name} begin={begin} />
             </span>
           )}
         </span>

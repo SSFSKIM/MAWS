@@ -19,6 +19,7 @@ export const ListedSchema = ThingSchema.extend({
   ticked: z.boolean(),
   from: z.string().nullable(), // where it comes from, where that is new to the machine
   runs: z.array(z.string()).nullable(), // what of it runs by itself there; null: that isn't known
+  needs: z.array(z.string()), // the plugins that aren't there and come with it, as far as this Mac's own names them
   versions: z.strictObject({ here: z.string().nullable(), there: z.string().nullable() }).nullable(), // of an update
   on: z.boolean(), // it is turned on with it
   command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list

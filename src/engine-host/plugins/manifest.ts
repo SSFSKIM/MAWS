@@ -294,6 +294,14 @@ interface Words {
   keywords: string[];
 }
 
+/** The plugins one depends on: `name`, `name@marketplace`, or an object with both apart. A shape that is neither is left out. */
+function needsOf(list: unknown): string[] {
+  return !Array.isArray(list) ? [] : (list as unknown[]).flatMap((each) => {
+    const [name, marketplace] = isRecord(each) ? [each.name, each.marketplace] : [each, undefined];
+    return typeof name !== 'string' || !/^[\w.-]+(?:@[\w.-]+)?$/.test(name) ? [] : [typeof marketplace === 'string' && !name.includes('@') ? `${name}@${marketplace}` : name];
+  }).filter((name) => /^[\w.-]+(?:@[\w.-]+)?$/.test(name));
+}
+
 function wordsOf(manifest: Json): Words {
   const author = manifest.author;
   return {
@@ -703,6 +711,8 @@ export async function readManifestView(key: ManifestItemRef, anchors: ManifestAn
       view.keywords = listed !== null && listed.keywords.length > 0 ? listed.keywords : words.keywords;
     } else view.name = anchors.entryName;
     view.marketplaceVersion = listed?.version ?? null;
+    const needs = [...new Set([file, entry].flatMap((from) => needsOf(from?.dependencies)))];
+    if (needs.length > 0) view.needs = needs;
 
     // what it contains, in the order What's inside summarises it
     if (plugin !== null) {

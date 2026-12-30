@@ -37,6 +37,7 @@ export const PluginRowSchema = z.strictObject({
   on: z.boolean(),
   faulty: z.boolean(), // Claude Code lists errors for it
   runs: z.array(z.string().max(32)).nullable(), // of RUNS, or what a later MAWS knows; null: its files weren't read
+  needs: z.array(Name).max(64).optional(), // the plugins Claude Code adds with it, `<name>@<marketplace>`
   set: z.array(z.strictObject({ name: Name, mark: Mark })).nullable(), // its plain values that are set; null: the file they are in wasn't read
 });
 export const MarketplaceRowSchema = z.strictObject({

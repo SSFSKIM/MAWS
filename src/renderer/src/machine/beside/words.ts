@@ -95,9 +95,11 @@ function valueWords(key: string, value: Plain): string {
 
 const RUNS: Readonly<Record<string, string>> = { hooks: 'hooks', servers: 'a server', monitors: 'a monitor', mods: 'mods' };
 const detail = (name: string, says: string, mono = false): Detail => ({ name, says, mono });
+/** What of a plugin runs by itself. */
+export const runsWords = (runs: readonly string[]): string => listed(runs.map((each) => (Object.hasOwn(RUNS, each) ? RUNS[each]! : each)));
 const ends = (machine: string, is: State): string => (is === 'absent' ? `not on ${machine}` : is === 'extra' ? `only on ${machine}` : is === 'different' ? 'differs' : '');
 const placed = (is: State): Row['is'] => (is === 'same' ? 'same' : is === 'extra' ? 'more' : is === 'unknown' ? 'unknown' : 'counted');
-const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
+export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
 const day = (at: number, now: number): string => (now - at < 60_000 ? 'just now' : now - at < 86_400_000 ? formatAgo(now - at) : formatShortDate(at, now));
 const newerWords = (newer: { side: 'here' | 'there'; at: number } | null, machine: string, now: number): string => (newer === null ? 'differs' : `newer ${newer.side === 'here' ? 'here' : `on ${machine}`}, ${day(newer.at, now)}`);
 function whyWords(why: { side: 'here' | 'there'; of: string }, machine: string): string {
@@ -121,13 +123,13 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       ...(here!.version !== null && there!.version !== null && here!.version !== there!.version ? [`${there!.version}, here ${here!.version}`] : []),
       ...(here!.on !== there!.on ? [there!.on ? 'on there, off here' : 'off there'] : []),
       ...(faulty ? ['doesn’t load there'] : []),
-      ...(values.length > 0 ? [`its ${list(values)} differs`] : []),
+      ...(values.length > 0 ? [`its ${listed(values)} differs`] : []),
     ];
     const shown = there ?? here!;
     const details = [
       ...(shown.version !== null ? [detail('Version', shown.version)] : []),
       ...(shown.on ? [] : [detail('Off', '')]),
-      ...(shown.runs !== null && shown.runs.length > 0 ? [detail('Runs by itself', list(shown.runs.map((each) => (Object.hasOwn(RUNS, each) ? RUNS[each]! : each))))] : []),
+      ...(shown.runs !== null && shown.runs.length > 0 ? [detail('Runs by itself', runsWords(shown.runs))] : []),
       ...(faulty ? [detail(`Doesn’t load on ${machine}`, '')] : []),
     ];
     return row('plugin', id, is, { details, name: cut > 0 ? id.slice(0, cut) : id, what: cut > 0 ? id.slice(cut + 1) : '', end: said.length > 0 ? said.join(', ') : is === 'same' ? (there === null ? `off here, not on ${machine}` : [there.version, there.on ? null : 'off'].filter(Boolean).join(', ')) : ends(machine, is) });
@@ -155,7 +157,7 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
     }));
 
   const connectors = beside.connectors.rows.map(({ id, is, of, host, program, lacks, address, names, sets }) => {
-    const said = is !== 'different' ? [] : [...(address ? [host === null ? 'started otherwise there' : 'another address there'] : []), ...(names.length > 0 ? [`${list(names)} ${names.length === 1 ? 'differs' : 'differ'}`] : [])];
+    const said = is !== 'different' ? [] : [...(address ? [host === null ? 'started otherwise there' : 'another address there'] : []), ...(names.length > 0 ? [`${listed(names)} ${names.length === 1 ? 'differs' : 'differ'}`] : [])];
     return row('connector', `${of} ${id}`, is, {
       details: [...new Set([...sets, ...names])].map((name) => detail(name, !sets.includes(name) ? `not on ${machine}` : names.includes(name) ? 'differs' : 'set', true)),
       name: id, what: [host ?? (program === null ? null : `runs ${program}${lacks ? `, which ${machine} lacks` : ''}`), of === 'maws' ? 'in MAWS’s chats alone' : null].filter(Boolean).join(', '),
