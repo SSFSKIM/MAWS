@@ -26,7 +26,7 @@ import { FolderBindings } from './folders/bindings';
 import { registerFolderHandlers } from './folders/register';
 import { trustedBy } from './machine/trusted';
 import type { FilesService } from './files/service';
-import { createUpload, createUploadReader, scheduleUploadSweep } from './files/upload';
+import { createUpload, createUploadReader, scheduleUploadSweep, type UploadStart } from './files/upload';
 import { FileLister, followSpineRoots, spineAdmitted, spineRoots } from './git/ls-files';
 import { createMutatingRunner } from './git/mutate';
 import { registerGitHandlers } from './git/register';
@@ -47,6 +47,7 @@ export interface CheckoutsDeps {
   shell: ShellSource; // the login-shell capture: scm's trust reader's environment, its runners' base
   env: NodeJS.ProcessEnv;
   uploadRoots: UploadRecords | null; // P5 O3-E (Interfaces §F): files.upload's root record (<profile>/sessions/uploads.json); null in a run refused the spine, where every upload is refused
+  uploadStart: UploadStart;
   // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): where a session's transcript
   // is now, asked at every search; null when the session has none (or the index is not read)
   transcript: (appSessionId: AppSessionId) => Promise<string | null>;
@@ -87,7 +88,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, uploadStart, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   // RW9 F4: where the engine hasn't been told to trust the folder, a read runs nothing its repository names. Until the
@@ -137,8 +138,8 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
     ignored: ignore.names,
     outsideLog: filesLog, // U6f
     ...(where === undefined ? {} : { home: () => where.home, platform: where.platform }), // U6f
-    upload: uploadRoots ? createUpload({ sessions: view, roots: uploadRoots, git: createGitRunner(), log: filesLog }) : undefined,
-    readUploads: createUploadReader({ sessions: view }), // P5 O7 M8: a remote send's uploads, read for the endpoint
+    upload: uploadRoots ? createUpload({ sessions: view, start: uploadStart, roots: uploadRoots, git: createGitRunner(), log: filesLog }) : undefined,
+    readUploads: createUploadReader({ sessions: view, start: uploadStart }), // P5 O7 M8: a remote send's uploads, read for the endpoint
   });
   // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
   // members the endpoint judged; its files through the same service, over the folder the one check gave

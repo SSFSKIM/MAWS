@@ -153,6 +153,15 @@ export class FolderBindings {
     return 'refused' in checked ? checked : { word: await this.#wordOf(this.#who(by), checked.folder.path, checked.folder.anchor) };
   }
 
+  /** A path-only spawn or a worktree just made for one. This word stays on the host; it can't open a folder. */
+  async forLaunch(path: string): Promise<{ word: string; folder: StandingFolder } | null> {
+    const anchor = await this.#at(path);
+    if (typeof anchor === 'string') return null;
+    await this.#hold({ path, anchor });
+    const word = await this.#wordOf('launch', path, anchor);
+    return { word, folder: { path, anchor, still: this.#still(path, anchor) } };
+  }
+
   /** The folder at `path`, where it is the one `word` was given for: what `check` answers, for a start. */
   async standing(word: string, path: string, by: FolderAsker): Promise<{ folder: StandingFolder } | Refused> {
     if (!word.startsWith(`${this.#who(by)}.`)) return { refused: 'enrollment' };
@@ -168,10 +177,15 @@ export class FolderBindings {
    * The folder at `path`, where it is still the one `word` was given for: a chat's that `standing` let start in it, whose
    * rights are a session's by now.
    */
-  async again(word: string, path: string): Promise<{ folder: StandingFolder } | Refused> {
+  async again(word: string, path: string, signedPath = path): Promise<{ folder: StandingFolder } | Refused> {
     const at = await this.#at(path);
     if (typeof at === 'string') return { refused: at === 'nothing' ? 'gone' : at };
-    if (word !== (await this.#wordOf(word.slice(0, word.indexOf('.')), path, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
+    // The launch record uses NFC. Hash the spelling the person opened, but only with the actual launch folder's
+    // identity, and refuse a rename even where two different names would give the same NFC.
+    if (path !== signedPath) {
+      if (path !== signedPath.normalize('NFC') || !(await this.#still(signedPath, at)())) return { refused: 'replaced' };
+    }
+    if (word !== (await this.#wordOf(word.slice(0, word.indexOf('.')), signedPath, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
     return { folder: { path, anchor: at, still: this.#still(path, at) } };
   }
 
