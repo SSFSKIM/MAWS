@@ -211,6 +211,7 @@ export interface FrontOptions {
   browserChanged?(): void; // P5 O5 M5: the attached app's browser socket may have changed
   browser?: FrontBrowser; // P5 O17 M3: none, a front that takes no browser work (NO_BROWSER)
   opens?(): boolean; // RW5: whether the engine host answers `session.opening` now (none: never)
+  firsts?(): boolean; // RW10 G13: and bounds it, asked `first`
   work?(name: string): () => void; // P5 Decision Log 273: each client's request, from its receipt to its answer's settling
 }
 
@@ -301,6 +302,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
       return (listed.value as { appSessionId?: unknown; process?: unknown }[]).flatMap((row) => (typeof row.appSessionId === 'string' && row.process !== 'exited' ? [row.appSessionId] : []));
     },
     opens: () => options.opens?.() === true && !options.hosts.parked('engine-host'), // RW5
+    firsts: () => options.firsts?.() === true, // RW10 G13
     async rows(appSessionId) {
       const read = await answer('session.appEvents', { appSessionId }, { client: endpointClient }, false, null);
       if (!read.ok) throw new HostCommandError(read.error);
@@ -399,7 +401,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
     'projects.forward': (input, _context, from) => projectActs.forward(from!, input as CommandInput<'projects.forward'>),
     'projects.act.answer': (input, _context, from) => projectActs.answer(from!, input as CommandInput<'projects.act.answer'>),
     'session.follow': (input, _context, from) => from!.follower.follow(input as CommandInput<'session.follow'>),
-    'session.open': async (input, _context, from) => ({ opened: await from!.follower.open((input as CommandInput<'session.open'>).appSessionId) }), // RW5
+    'session.open': async (input, _context, from) => ({ opened: await from!.follower.open((input as CommandInput<'session.open'>).appSessionId, (input as CommandInput<'session.open'>).first) }), // RW5
     'session.capabilities': (input) => options.capabilities?.((input as CommandInput<'session.capabilities'>).appSessionId as AppSessionId) ?? {}, // P5 O5 M5
   };
   const endpointClient = endableClientRef('endpoint'); // the endpoint's requests that name no device

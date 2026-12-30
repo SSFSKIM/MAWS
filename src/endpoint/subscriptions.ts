@@ -120,6 +120,9 @@ export class Subscription implements StreamSource {
   readonly cursor: Cursor | null;
   /** RW5: its device takes the launch as one opening, and what goes packed. */
   readonly light: boolean;
+  /** RW10 G13: and a bounded one; `build`, the engine host's whose place its cursor is, where the device knows it. */
+  readonly first: boolean;
+  readonly build: string | null;
   /** RW4: both sides listed `rl2.ready-mark` on its channel: it is told where it stands current (`ready`), and why not. */
   readonly marked: boolean;
   /** The `sub` message it answers (a later `sub` of the same id replaces it); a feed's names it (`feed`). */
@@ -166,6 +169,8 @@ export class Subscription implements StreamSource {
     this.agentId = isMachineFeedSub(message) ? null : (message.agentId ?? null);
     this.cursor = message.cursor;
     this.light = !isMachineFeedSub(message) && message.light === true;
+    this.first = this.light && (message as SessionSubMessage).first === true;
+    this.build = this.first ? ((message as SessionSubMessage).build ?? null) : null;
     this.message = message;
     this.#credit = Math.min(message.credit, SUB_CREDIT_MAX);
     this.#window = window;

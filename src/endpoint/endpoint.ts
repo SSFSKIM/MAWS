@@ -71,6 +71,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
+import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
 import type { Home } from '@shared/machine/home-folders';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ProjectsSource, RegistryRead } from '@shared/machine/registry';
@@ -108,7 +109,7 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -1663,6 +1664,7 @@ export class Endpoint implements EndpointModule {
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
+    if (capability === FIRST_ANSWER_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY) === true; // RW10 G13: as `rl2.places`; what an older host met there can't give, the stream asks as before
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;

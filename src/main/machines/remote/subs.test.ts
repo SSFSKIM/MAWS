@@ -338,3 +338,49 @@ describe('a ready mark', () => {
     expect(h.heard.map((x) => x[0])).toEqual(['subbed', 'ended']);
   });
 });
+
+describe('a session asked for a first answer (RW10 G13)', () => {
+  const FIRST = ['rl2.light-opening', 'rl2.first-answer'];
+  const sub = (h: ReturnType<typeof harness>) => h.sent.filter((m) => m.t === 'sub').at(-1) as Record<string, unknown>;
+  const opened = (h: ReturnType<typeof harness>, id: string, opening: unknown) => {
+    h.table.receive({ t: 'subbed', sub: id, mode: 'snapshot', epoch: 'L1', seq: 5, idx: 0 });
+    h.table.receive({ t: 'snap', sub: id, epoch: 'L1', seq: 5, idx: 0, page: 0, last: true, body: JSON.stringify({ status: {}, ...(opening === null ? {} : { opening }) }) });
+  };
+
+  it('says whose places it stands at on every channel, and asks an endpoint that can’t read that for all of it', () => {
+    const h = harness();
+    h.channel.peer = FIRST;
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, light: true, first: true }, h.sink, null);
+    expect(sub(h)).toMatchObject({ light: true, first: true, cursor: null });
+    expect(sub(h)).not.toHaveProperty('build');
+    opened(h, s.id, { launchId: 'L1', build: 'b1' });
+    h.table.receive(ev(s.id, 6, 0));
+    h.table.onCurrent();
+    expect(sub(h)).toMatchObject({ first: true, build: 'b1', cursor: { epoch: 'L1', seq: 6, idx: 0 } });
+    // what goes on from there keeps the build; what starts over is of the one it names
+    h.table.receive({ t: 'subbed', sub: s.id, mode: 'replay', epoch: 'L1', seq: 6, idx: 0 });
+    h.table.receive({ t: 'snap', sub: s.id, epoch: 'L1', seq: 6, idx: 0, page: 0, last: true, body: '{"status":{}}' });
+    h.table.onCurrent();
+    expect(sub(h)).toMatchObject({ build: 'b1' });
+
+    h.channel.peer = ['rl2.light-opening']; // the machine went back a version
+    h.table.onCurrent();
+    expect(sub(h)).toMatchObject({ light: true, cursor: null });
+    expect(sub(h)).not.toHaveProperty('first');
+    expect(sub(h)).not.toHaveProperty('build');
+    expect(s.cursor()).toBeNull();
+    opened(h, s.id, { launchId: 'L1' });
+    h.table.onCurrent();
+    expect(sub(h)).toMatchObject({ cursor: { epoch: 'L1', seq: 5, idx: 0 } }); // and goes on as before there
+  });
+
+  it('goes on from a place kept with its build, and from one of no build as before', () => {
+    const cursor = { epoch: 'L1', seq: 6, idx: 0 };
+    for (const [peer, build, asks] of [[FIRST, 'b1', cursor], [['rl2.light-opening'], 'b1', null], [['rl2.light-opening'], null, cursor]] as const) {
+      const h = harness();
+      h.channel.peer = [...peer];
+      h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, light: true, first: true, cursor, build }, h.sink, null);
+      expect(sub(h).cursor).toEqual(asks);
+    }
+  });
+});
