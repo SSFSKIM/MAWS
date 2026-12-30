@@ -18,6 +18,8 @@ import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered,
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
+import type { Capability } from '../../session/controls/types';
+import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import type { PressedBox } from '../../intents/press'; // RW6
 import { draftGone, holdsInPart, recordOfDraft } from '../../stores/intents'; // RW6
 import { useTranscriptStore } from '../../transcript';
@@ -152,9 +154,8 @@ export interface ControllerInputs {
   onTakeBack?(): boolean;
   // UX wave U4a M3 (decision 13, step 5): a restored draft that is a take-back's stage is handed over, not loaded
   onStage?(draft: Draft): void;
-  // P5 O7 M4: the machine a lane B session on another machine runs on (by name), whose files go up to it at the send
-  // (remote-uploads.ts); null or absent: this Mac's, where a file is mentioned by its path
-  uploadsTo?: string | null;
+  uploadsTo?: string | null; // a remote destination never takes a local file by path
+  terminalMedia?: Capability; // a terminal there takes only image and PDF blocks, never lane B's generic uploads
   // P5 O7 M4 (fix wave 1): whether the @-menu offers this Mac's files (false: the chat is to start on another machine,
   // where none of them can be read)
   searchesFiles?: boolean;
@@ -165,6 +166,14 @@ export interface ControllerInputs {
 // The component's state the controller sets.
 // P5 O7 M4: what a file becomes for this composer: classifyFile's here, remote-uploads.ts's for another machine
 type DropAction = FileAction | { kind: 'upload' };
+
+// Only the local classifier's byte attachments, with the same type and size limits. A local path
+// doesn't identify anything there; nor does a terminal understand a generic upload.
+function terminalFile(file: Pick<File, 'name' | 'type' | 'size'>): FileAction {
+  return file.type.startsWith('image/') || file.type === 'application/pdf'
+    ? classifyFile(file, '')
+    : { kind: 'refused', reason: LANE_A_WORDS.otherContent };
+}
 export interface ControllerView {
   setMode(mode: Serialized['mode']): void;
   setBusy(busy: boolean): void;
@@ -1317,7 +1326,7 @@ export class EditorController {
       if (!this.taking(epoch, signal)) return false;
       const refusal = imageRefusal(name, out.bytes);
       // P5 O7 M4 (fix wave 1): to another machine, an image past the inline bound goes up as the file it is
-      if (refusal && this.inputs.uploadsTo) {
+      if (refusal && this.inputs.uploadsTo && !this.inputs.terminalMedia) {
         const upload = await this.uploadOf(name, blob, mediaType);
         if (!this.taking(epoch, signal)) return false;
         this.addAttachment(upload);
@@ -1344,9 +1353,14 @@ export class EditorController {
     if (!taking()) return false;
     if (at !== undefined && at > 0 && this.editor) this.editor.commands.setTextSelection(at);
     const machine = this.inputs.uploadsTo ?? null; // P5 O7 M4
+    const { terminalMedia } = this.inputs;
+    if (terminalMedia && !terminalMedia.available) {
+      warn(terminalMedia.reason);
+      return true;
+    }
     for (const file of files) {
       if (!taking()) return false;
-      const action: DropAction = machine === null ? classifyFile(file, this.client.pathForFile(file)) : classifyRemoteFile(file, machine);
+      const action: DropAction = terminalMedia ? terminalFile(file) : machine === null ? classifyFile(file, this.client.pathForFile(file)) : classifyRemoteFile(file, machine);
       if (action.kind === 'image') {
         if (!(await this.attachImage(file.name, file, file.type, epoch, signal))) return false;
       } else if (action.kind === 'pdf') {
@@ -1501,8 +1515,17 @@ export class EditorController {
       attachPicked: async (files) => {
         if (this.busy || !this.live) return;
         const epoch = this.attachmentEpoch;
+        const { terminalMedia } = this.inputs;
+        if (terminalMedia && !terminalMedia.available) return warn(terminalMedia.reason);
         for (const file of files) {
           if (!this.live || this.busy || this.attachmentEpoch !== epoch) return;
+          if (terminalMedia) {
+            const action = terminalFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes });
+            if (action.kind === 'refused' || file.data === null) {
+              warn(action.kind === 'refused' ? action.reason : LANE_A_WORDS.otherContent);
+              continue;
+            }
+          }
           if (file.data === null) {
             // P5 O7 M4: a path names nothing on another machine, and the + menu read no bytes of this file
             const machine = this.inputs.uploadsTo ?? null;

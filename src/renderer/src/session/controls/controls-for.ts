@@ -128,8 +128,8 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
 export const heldWords = (appSessionId: AppSessionId): string => `Held by ${holderWords(useSessions.getState().records.get(appSessionId)?.holder ?? { kind: 'none' })}`;
 
 /** RW6: how words from outside a composer go, by their press: the session's port's send, or a refusal naming who holds it. */
-export const portSends = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions): Go => async (press) => {
-  const controls = sessionControls(appSessionId, client);
+export const portSends = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, shown?: SessionControls | null): Go => async (press) => {
+  const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;
   if (controls === null) return { disposition: 'refused', started: false, reason: heldWords(appSessionId) };
   return controls.send(content, { ...options, press, current: () => !press.gone() && (options.current?.() ?? true) });
 };
@@ -140,8 +140,11 @@ export const portSends = (client: MawsBridge, appSessionId: AppSessionId, conten
  * where nobody can say whether they arrived, the words are the message's line's (`unconfirmed`, with its `intent`), and
  * the caller lets them go as it does for a sent one.
  */
-export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc): Promise<HumanPromptResult> {
-  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: typeof content !== 'string' && content.some((block) => (block as { type: string }).type !== 'text') && drivenByBridge(appSessionId) }, portSends(client, appSessionId, content, options));
+export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc, shown?: SessionControls | null): Promise<HumanPromptResult> {
+  const media = typeof content !== 'string' && content.some((block) => block.type !== 'text');
+  // Bind remote media before waiting for main or a previous press. A comment may already have waited for its screenshot.
+  const bound = shown === undefined && media && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : shown;
+  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, portSends(client, appSessionId, content, options, media ? bound : undefined));
   if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
   if (answer.error !== undefined) throw answer.error;
   return answer.result;

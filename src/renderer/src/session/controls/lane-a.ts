@@ -24,8 +24,8 @@
 //   terminal's alone (a background request past its window, or one the bridge refused as `terminalOnly`); a late
 //   answer keeps the settlement it was told (`noteLaneASettlement`), so the card says who won the race.
 // - M9: a session on another machine (`remote`) takes the same port over main's remote adapter. Its gaps are closed in
-//   place (the owner's Q2): a subagent's own rows, stopping a background shell, "Take over in MAWS", reopening it, and
-//   attachments. While its link can't act from this device (`state.link.reason`), every control is closed with that
+//   place (the owner's Q2): some are lifted by its endpoint's capabilities (subagent rows, terminal media).
+//   While its link can't act from this device (`state.link.reason`), every control is closed with that
 //   reason; while a control's act is on its way (`state.acts`), that control is closed with the act's progress, and opens
 //   again at its outcome, a refusal showing where the control answers.
 // - RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md): a Stop and an answer act on what is on screen. Both
@@ -43,13 +43,14 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
-import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
+import { AGENT_SCOPE_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
 import { NO_TURN, presentedAnswerOf, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { answersClosed, endedWords, isStopped } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
+import { IMAGE_BYTE_TYPES } from '../../composer/editor/paste';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
 import { mayHaveArrivedHere, postMessage, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
@@ -87,6 +88,7 @@ export const LANE_A_WORDS = {
   takeOver: 'Only an interactive terminal or a named background job can be taken over',
   tooManyFiles: 'A terminal session takes at most 4 images or PDFs in one message',
   commandWithFiles: 'A command goes without images or PDFs: send them as a message',
+  longCaption: 'The text is too long for a remote terminal. Send it in shorter messages.',
   unknownMedia: 'The images or PDFs may have reached the session: check the transcript before sending them again',
   wordsAfterFiles: (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`,
   wordsAfterFilesUnknown: 'The images or PDFs went, and the words may have too: check the transcript before sending them again',
@@ -118,7 +120,8 @@ export const LANE_A_WORDS = {
   remoteStopTask: 'A background shell on another machine is stopped there',
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
-  remoteMedia: 'Attachments to a session on another machine wait for uploads across machines',
+  remoteMedia: (machine: string) => `Update MAWS on ${machine} to attach images or PDFs`,
+  checkingMedia: (machine: string) => `Waiting for ${machine} to say whether it takes attachments`,
   // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
   // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
@@ -133,10 +136,10 @@ const REMOTE_GAPS: Partial<Record<ControlKey, string>> = {
   'stop-task': LANE_A_WORDS.remoteStopTask,
   'take-over': LANE_A_WORDS.remoteTakeOver,
   reopen: LANE_A_WORDS.remoteReopen,
-  media: LANE_A_WORDS.remoteMedia,
 };
 // M9: the act a control makes (`LaneAAct.control`, its RPC): MCP's verbs go as `/mcp` commands.
 const ACT_OF: Partial<Record<ControlKey, { control: string; target?: string }>> = {
+  media: { control: 'media' },
   interrupt: { control: 'interrupt' },
   model: { control: 'model' },
   command: { control: 'command' },
@@ -172,6 +175,19 @@ const transport = (error: Pick<IpcError, 'message'> & Partial<IpcError>): Contro
 async function control(call: Promise<CommandResult<CommandName>>): Promise<ControlResult> {
   const result = await call;
   return result.ok ? (result.value as ControlResult) : transport(result.error);
+}
+
+// Once a file has gone on its own, a lost or unreadable answer leaves the whole message in doubt.
+// A refusal here would leave it in the box as though nothing had reached the terminal.
+async function mediaResult(call: Promise<CommandResult<'laneA.media'>>): Promise<ControlResult> {
+  try {
+    const result = await call;
+    if (result.ok) return result.value;
+    if (result.error.code !== 'invalid_output' && (result.error.issues as { unknown?: unknown } | undefined)?.unknown === undefined) return transport(result.error);
+  } catch {
+    // The IPC channel went away without answering.
+  }
+  return { state: 'unknown', why: 'gone' };
 }
 
 // The route a palette row of the bridge's catalog offers: its argument form when that runs (`/mcp`, `/rename`), else the
@@ -256,12 +272,16 @@ function partsOf(content: string | readonly Block[], names: readonly string[] = 
     if (block.type === 'text') continue;
     if ((block.type !== 'image' && block.type !== 'document') || block.source?.type !== 'base64') return null;
     const mediaType = String(block.source.media_type ?? '');
+    if (block.type === 'image' ? !IMAGE_BYTE_TYPES.has(mediaType) : mediaType !== 'application/pdf') return null;
     const given = (names[files.length] ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '').slice(0, 128).trim();
     const name = given !== '' ? given : `${block.type}-${files.length + 1}.${mediaType === 'application/pdf' ? 'pdf' : (mediaType.split('/')[1] ?? 'bin').replace('jpeg', 'jpg')}`;
     files.push({ name, mediaType, data: String(block.source.data ?? '') });
   }
   return { text: content.filter((block) => block.type === 'text').map((block) => String(block.text ?? '')).join('\n'), files };
 }
+// Decision 10: the longest text a terminal session on another machine takes, in UTF-16 units (its endpoint's
+// `SEND_TEXT_MAX`, src/endpoint/rl10/link.ts, which a test pins), checked here so its refusal is said in words.
+export const REMOTE_TERMINAL_TEXT_MAX = 65_536;
 export const FILES_MAX = 4; // the bridge's MEDIA_FILES_MAX (UX wave U5a: exported, a comment's room for screenshots)
 
 // Whether lane A carries a card's answer on this request, and why not (Interfaces §D): the same rules main's driver
@@ -347,6 +367,12 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
     if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
     if (live !== null) return closed(live);
+    if (key === 'media' && remote !== undefined) {
+      if (remote.capabilities == null) return closed(LANE_A_WORDS.checkingMedia(here));
+      if (!remote.capabilities.includes(TERMINAL_MEDIA_CAPABILITY)) return closed(LANE_A_WORDS.remoteMedia(here));
+      if (!state.launch) return closed(LANE_A_WORDS.noBridge);
+      if (!state.ops.includes('media')) return closed(notInSminos(state));
+    }
     if (unanswerable !== null && (key === 'answer' || key.startsWith('decide'))) return closed(unanswerable);
     if (key === 'answer') return AVAILABLE;
     const act = ACT_OF[key];
@@ -453,13 +479,14 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       // UX wave U4a (l3-input-03): MAWS keeps no queue for a terminal session, so a prompt kept for after a running turn is
       // refused there, nothing sent, before the caller's size check (a refusal by state comes first, as the seam's does)
       if (options.when === 'after' && stateNow().turn.running) return refuse(TERMINAL_KEEPS_NO_QUEUE);
-      if (options.precheck?.() === false) return { disposition: 'refused', started: false };
       const parts = partsOf(content as string | readonly Block[], options.attachmentNames);
       if (parts === null) return refuse(LANE_A_WORDS.otherContent);
       const { text, files } = parts;
       const words = files.length === 0 || text.trim() !== '';
       const sendable = capability('send');
       if (words && !sendable.available) return refuse(sendable.reason);
+      if (remote && files.length > 0 && text.length > REMOTE_TERMINAL_TEXT_MAX) return refuse(LANE_A_WORDS.longCaption);
+      if (options.precheck?.() === false) return { disposition: 'refused', started: false };
       // M7: the files first, so they are queued for the turn the words start; nothing goes unless all of it can
       if (files.length > 0) {
         if (files.length > FILES_MAX) return refuse(LANE_A_WORDS.tooManyFiles);
@@ -469,13 +496,19 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         // RW6: from here something of it is in the session, so it can no longer be taken back
         if (options.press !== undefined && !(await options.press.start())) return { disposition: 'refused', started: false };
         const release = holdWatch(); // the upload's states are followed from its op messages
-        const uploaded = await control(client.invoke('laneA.media', { appSessionId, files, ...(options.press?.conversation != null && { conversation: options.press.conversation }) })).finally(release);
+        // Keep the launch shown at the press, even if the watch moved on while main recorded it.
+        const uploaded = await mediaResult(client.invoke('laneA.media', {
+          appSessionId, files,
+          ...(remote !== undefined && state.launch !== null && { shown: state.launch }),
+          ...(options.press?.conversation != null && { conversation: options.press.conversation }),
+        })).finally(release);
         if (uploaded.state === 'refused') return refuse(sentence(uploaded.message));
         if (uploaded.state === 'unknown') return { ...refuse(LANE_A_WORDS.unknownMedia), unsure: true };
         const upload = (uploaded.result as { upload?: unknown } | null | undefined)?.upload;
         if (typeof upload === 'string') followUpload(appSessionId, upload, files.map((f) => f.name), client);
         if (!words) return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false };
         options.press?.left(text);
+        if (remote && stateNow().launch !== state.launch) return refuse(LANE_A_WORDS.wordsAfterFiles('the terminal session changed'));
       }
       if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
       const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text });
@@ -485,8 +518,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (out.state === 'entered') return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false, ...(out.uuid !== undefined && { messageUuid: out.uuid as MessageUuid }) };
       if (out.state === 'refused') {
         // board 525: another member's session refused the words at the member's grade: said with whom to ask, and learnt
-        if (out.code === 'grade' && learnReaderGrade(appSessionId, 'view')) return refuse(READER.notSent(whomToAsk(appSessionId)));
-        const reason = out.reason ?? 'The session did not take the message';
+        const reason = out.code === 'grade' && learnReaderGrade(appSessionId, 'view') ? READER.notSent(whomToAsk(appSessionId)) : (out.reason ?? 'The session did not take the message');
         return refuse(files.length > 0 ? LANE_A_WORDS.wordsAfterFiles(reason) : reason);
       }
       return { disposition: 'unconfirmed', started: false }; // its line says where it is

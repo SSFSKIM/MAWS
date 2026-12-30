@@ -74,6 +74,8 @@ import { ComposerAppKeys } from './ComposerAppKeys';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
 import { resetStops } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // the UX wave, U9 (S-01): a terminal session's Stop; UX wave U4a
+import { resetUploadFollows } from '../lane-a/uploads';
+import { resetLaneAWatches } from '../lane-a/watches';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // the UX wave, U9; UX wave U4a
 import { DockedCardFrame } from './docked/DockedCardFrame';
 import { dockCard, resetDockedCards } from './docked/registry';
@@ -1791,6 +1793,81 @@ describe('typing in a released session (board 951)', () => {
     mount([{ index: 0, id: A }]);
     await type('a new chat');
     expect(invoked('session.acquire')).toEqual([]);
+  });
+});
+
+describe('attachments to a remote terminal', () => {
+  const R = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+  const report = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities }]);
+  beforeEach(() => {
+    resetRemoteLaneBStore();
+    report(['rl2.terminal-media']);
+    useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', link: { state: 'up', refusal: null, carrier: 'relay', member: 'm', clientClass: 'native-mac', rights: [], reason: null } }));
+    window.maws!.pathForFile = () => '/Users/me/notes.txt';
+  });
+  afterEach(() => {
+    resetUploadFollows();
+    resetLaneAWatches();
+    resetLaneAStore();
+    forgetSubmissions();
+  });
+  const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
+
+  it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
+    mount([{ index: 0, id: R }]);
+    await type('look');
+    drop(new File(['hi'], 'notes.txt', { type: 'text/plain' }));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(invoked('layout.pickFiles')).toHaveLength(1));
+    expect(editorOf().editor.getText().trim()).toBe('look');
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/images.*PDFs/));
+  });
+
+  it('explains why an older host cannot take a photo and refuses a drop there too', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    await userEvent.setup().click(plusOf());
+    const photos = await screen.findByRole('menuitem', { name: 'Photos…' });
+    expect(photos.getAttribute('aria-disabled')).toBe('true');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
+  });
+
+  async function attachAndSend() {
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('one.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toEqual([{ appSessionId: 'eng-r', shown: 'launch-1', files: [{ name: 'one.pdf', mediaType: 'application/pdf', data: 'JVBERi0=' }] }]));
+    expect(fake.machines('laneA.media')).toEqual([OTHER_MACHINE]);
+    expect([...invoked('session.acquire'), ...invoked('files.upload'), ...invoked('laneA.send')]).toEqual([]);
+  }
+
+  it('sends no words after an unconfirmed remote upload and keeps both on its line', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'unknown', why: 'gone' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/check the transcript/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'unknown', doc: { doc: { attrs: { attachments: [{ name: 'one.pdf' }] } } } }]);
+    expect(invoked('laneA.send')).toEqual([]);
+  });
+
+  it('once the upload went, Send again retries only the refused words', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'read' }]));
+    await act(() => fake.reply('laneA.send', { state: 'refused', key: null, code: 'busy', reason: 'busy' }));
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/images or PDFs went/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, doc: { doc: { attrs: { attachments: [] } } } }]);
+    await act(async () => lineButton('Send again').click());
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(2));
+    expect(invoked('laneA.media')).toHaveLength(1);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: { writer: 'maws/m', seq: 1 }, uuid: 'row-1' }));
   });
 });
 
