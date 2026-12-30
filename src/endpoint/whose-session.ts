@@ -34,11 +34,11 @@ export function holdsSession(ranks: Ranks, placement: Placement, grade: SessionR
 
 /** Where something that is sent came from. */
 export type Came = {
-  /** Its engine session; null where that isn't said: then every one the record was seen to name. */
+  /** Its engine session; null where that isn't known, which is no terminal session's. */
   session: string | null;
   /**
    * Of what lives and ends with a process (a request): which one, a terminal's by the launch its bridge names (null for
-   * none), or MAWS's. Absent for what stays with the conversation whoever runs it (its text, a turn's failure).
+   * none, which matches none), or MAWS's. Absent for what stays with the conversation whoever runs it (its text, a turn's failure).
    */
   by?: { launch: string | null } | 'maws';
 };
@@ -57,8 +57,8 @@ export function whose(ranks: Ranks, seen: readonly Placement[], came: Came, grad
   if (from === undefined) return null;
   const terminal = ranks.terminal?.(from) ?? null;
   if (terminal !== null) {
-    if (came.session === null && seen.some((placement) => placement?.target.session !== from)) return null;
-    if (came.by === 'maws' || (came.by !== undefined && came.by.launch !== terminal.launch)) return null;
+    if (came.session === null || came.by === 'maws') return null;
+    if (came.by !== undefined && (came.by.launch === null || came.by.launch !== terminal.launch)) return null;
     const target: LaneASession['target'] = { lane: 'A', session: from };
     return ranks.holds({ target }, grade) ? { lane: 'A', address: from } : null;
   }
@@ -90,4 +90,4 @@ export const whoseItem = (ranks: Ranks, seen: readonly Placement[], item: unknow
  * engine session it came from; and where it lists `rl2.sheet` (`listed`), a blocking task's mark on a terminal session.
  */
 export const goesUnasked = (ranks: Ranks, seen: readonly Placement[], item: unknown, listed: boolean): boolean =>
-  seen.length > 0 && seen.every((placement) => (listed && isMark(item) ? holdsSession(ranks, placement, 'view') : ranks.holds(placement, 'view')));
+  seen.length > 0 && seen.every((placement) => ranks.holds(placement, 'view') || (listed && isMark(item) && placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, 'view')));

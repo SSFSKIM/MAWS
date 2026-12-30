@@ -350,10 +350,11 @@ const EACH_SESSION: Record<string, EachSession> = {
     sessions: (output) => (isObject(output) && Array.isArray(output.hits) ? output.hits.map(sessionOf).filter((id) => id !== null) : []),
     // A full page the cut took hits from may have left matches of the caller's own unsearched: said `incomplete`.
     // RW10 X8: `#eachSession` cuts and names the hits (each by the session its text is of), and this counts them.
-    keep: (output, _kept, _owns, _input, hits) => {
+    keep: (output, _kept, _owns, input, hits) => {
       if (!isObject(output)) return output;
       const found = Array.isArray(output.hits) ? output.hits : [];
       const shown = hits(found);
+      if (isObject(input) && input.terminal === true) return { ...output, hits: shown }; // searched for the caller's alone
       return { ...output, hits: shown, incomplete: output.incomplete === true || (found.length >= SESSION_SEARCH_LIMIT && shown.length < found.length) };
     },
     narrow: (input, sessions) => ({ ...input, sessions }),
@@ -905,6 +906,7 @@ export class Calls {
     // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
     // didn't is answered as before it could, by its record's placements
     const terminals = isObject(asked) && asked.terminal === true;
+    if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     try {
       ranks = await this.ctx.ranks(member);
@@ -913,9 +915,15 @@ export class Calls {
         const read = await this.#listed(dispatch);
         if (read === null) return done({ ok: false, code: 'unavailable' });
         listed = new Map([...read].map(([id, { placement }]) => [id, placement]));
-        // RW10 X8: a record is searched for whom its text may be, its own session's or the one before it's; the cut decides
-        const viewed = [...read].filter(([, { placement, texts }]) => (terminals ? texts.some((session) => whose(ranks, [placement], { session }, grade) !== null) : ranks.holds(placement, grade))).map(([id]) => id);
-        if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
+        if (terminals) {
+          // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
+          // matches takes no place among the hits and shows in no answer
+          const within = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          input = { ...input, within: within.slice(0, 4 * SESSION_SEARCH_SESSIONS_MAX) };
+        } else {
+          const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
+          if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
+        }
       }
     } catch (error) {
       this.ctx.log(`endpoint: a \`${m.name}\` call could not be narrowed: ${(error as Error).message}`);
@@ -1064,7 +1072,7 @@ export class Calls {
     const placements = new Map<string, { placement: Placement; texts: Array<string | null> }>();
     for (const record of listed.value.sessions as unknown[]) {
       if (!isObject(record) || !isText(record.appId, 512)) continue;
-      placements.set(record.appId, { placement: recordedPlacement(record.appId, record), texts: [null, ...(isText(record.describes, 512) ? [record.describes] : [])] });
+      placements.set(record.appId, { placement: recordedPlacement(record.appId, record), texts: [null, record.engineSessionId, record.describes].filter((session): session is string | null => session === null || isText(session, 512)) });
     }
     return placements;
   }

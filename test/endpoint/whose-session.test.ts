@@ -6,6 +6,7 @@
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
+import { SESSION_SEARCH_LIMIT } from '@shared/ipc/schema/session';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import type { Access, Share } from '../../src/endpoint/sources';
@@ -80,10 +81,13 @@ async function feed(r: Remote, how: { terminal?: true; credit?: number } = { ter
   return (await snapshot(r, 'att', from)) as never;
 }
 const bodies = (r: Remote) => evs(r, 'att').map((e) => e.body);
-async function search(r: Remote, input: Record<string, unknown>): Promise<unknown[]> {
+async function searched(r: Remote, input: Record<string, unknown>): Promise<Msg> {
   const id = `c${r.inbox.length}-${Math.random().toString(36).slice(2, 8)}`;
   await r.channel.send({ t: 'call', id, name: 'session.search', input });
-  const result = await waitFor(r, (m) => m.t === 'result' && m.id === id, 'the search’s answer');
+  return waitFor(r, (m) => m.t === 'result' && m.id === id, 'the search’s answer');
+}
+async function search(r: Remote, input: Record<string, unknown>): Promise<unknown[]> {
+  const result = await searched(r, input);
   expect(result).toMatchObject({ ok: true });
   return (result.output as { hits: unknown[] }).hits;
 }
@@ -278,6 +282,29 @@ describe('a session that moves to the background with a request open', () => {
     }
   });
 
+  it('what a member may not see takes no place among the hits, and no answer says that there is more', async () => {
+    const dir = tempDir('whose-session-');
+    const index = new Index(join(dir.path, 'index.db'));
+    try {
+      const m = await machine({ [E]: to(org.B, 'view'), [NEXT]: NOBODY });
+      registerIndexHandlers(index, m.f.spine.bus as never);
+      const theirs = index.sessions.upsertFromSummary(summary({ sessionId: E as SessionId, customTitle: 'theirs', lastPromptAt: '2026-01-01T00:00:00.000Z' })).record.appId;
+      index.sessionSearch.replace(theirs, E as SessionId, 100, 1000, 'a needle');
+      // more of the owner's own than one answer holds, all newer: under one engine session sminos shows B none of
+      for (let i = 0; i < SESSION_SEARCH_LIMIT + 5; i += 1) {
+        const session = `5eed0000-0000-4000-8000-${String(i).padStart(12, '0')}` as SessionId;
+        const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: session, customTitle: `needle ${i}`, lastPromptAt: '2026-06-01T00:00:00.000Z' })).record;
+        index.sessionSearch.replace(appId, session, 100, 1000, 'a needle');
+      }
+      const b = await openRemote(m.f, org.b1, org.B);
+      expect(await searched(b, { query: 'needle', terminal: true })).toMatchObject({ ok: true, output: { hits: [{ appSessionId: E, lane: 'A' }], incomplete: index.sessionSearch.incomplete() } });
+      expect(await searched(b, { query: 'needle', terminal: true, within: [{ app: theirs, session: null }] }), 'whose words are searched is the machine’s to say').toMatchObject({ ok: false, error: { code: 'malformed' } });
+    } finally {
+      index.close();
+      dir.dispose();
+    }
+  });
+
   /** A session MAWS runs that was cleared: what waits, and what was said, is of the engine session it had. */
   async function cleared() {
     const m = await machine();
@@ -332,8 +359,28 @@ describe('a record that moves while it is read', () => {
     expect(whose(holding('eng-before', RUN), seen, { session: RUN }, 'view')).toEqual({ lane: 'B', address: APP });
   });
 
-  it('is no terminal’s where it wasn’t one all along', () => {
+  it('is no terminal’s where nobody can say which conversation it is of', () => {
     expect(whose(holding(RUN, E), [at(RUN), at(E)], { session: null }, 'view')).toBeNull();
-    expect(whose(holding(RUN, E), [at(E)], { session: null }, 'view')).toEqual({ lane: 'A', address: E });
+    expect(whose(holding(RUN, E), [at(E)], { session: null }, 'view')).toBeNull();
+    expect(whose(holding(RUN, E), [at(RUN)], { session: null }, 'view')).toEqual({ lane: 'B', address: APP });
+  });
+
+  it('nor is a request whose launch nobody named', () => {
+    const unnamed = { ...holding(E), terminal: () => ({ launch: null }) };
+    expect(whose(unnamed, [at(E)], { session: E, by: { launch: null } }, 'view')).toBeNull();
+    expect(whose(holding(E), [at(E)], { session: E, by: { launch: 'L1' } }, 'view')).toEqual({ lane: 'A', address: E });
+  });
+
+  it('and what a session left goes to nobody by its record’s absence while sminos is saying whose it is', async () => {
+    const m = await machine();
+    const members = m.f.endpoint.rl10.members;
+    const heard: Array<[boolean, boolean]> = [];
+    members.onChange((target) => target.session === E && void heard.push([members.peek({ lane: 'A', session: E }) !== null || members.peek({ lane: 'B', session: E, appSessionId: '' }) !== null, members.knows(E)]));
+    expect(members.knows(E)).toBe(true);
+    m.member(E, { ...NOBODY, lane: 'B' } as never);
+    await until(() => members.get(E)?.lane === 'B', 'the change of lane');
+    expect(heard.length).toBeGreaterThan(1);
+    expect(heard[0], 'as it leaves the one').toEqual([false, false]);
+    expect(heard.slice(1).every(([recorded]) => recorded)).toBe(true);
   });
 });

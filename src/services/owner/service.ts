@@ -774,7 +774,7 @@ export class OwnerChannelService {
       if (record !== null) this.held.set(appSessionId, `${isForeign(record)}:${record.archived}`);
       const on = record !== null && !record.archived && laneInEffect(this.deps.appEnabled(), this.deps.store.session(appSessionId));
       const { items, quiet } = on
-        ? ownerItemsOf(appSessionId, this.deps.store.marks(appSessionId), { sessionId: (record?.engineSessionId ?? null) as SessionId | null, foreignHeld: isForeign(record) })
+        ? ownerItemsOf(appSessionId, this.deps.store.marks(appSessionId), { sessionId: (record?.continuedFrom === undefined ? (record?.engineSessionId ?? null) : null) as SessionId | null, foreignHeld: isForeign(record) })
         : { items: [], quiet: [] };
       this.deps.attention.setOwnerItems(appSessionId, items, silent ? items.map((item) => item.id) : quiet);
     } catch (error) {

@@ -17,7 +17,7 @@ const state = (pending: LaneARaised[], bridge: LaneAState['bridge'] = 'live'): L
   appSessionId: APP, engineSessionId: ENGINE, bridge, reason: null, launch: 'launch-1', sminos: '1.25.0', ops: [], reads: [], controls: {},
   turn: { running: true, unknown: false }, model: null, effort: null, override: null, mode: null, catalog: null, pending, settled: [], deliveries: [],
 });
-const view = (pending: LaneARaised[], fresh = true, bridge: LaneAState['bridge'] = 'live'): LaneAView => ({ state: state(pending, bridge), fresh, tool: null });
+const view = (pending: LaneARaised[], fresh = true, bridge: LaneAState['bridge'] = 'live'): LaneAView => ({ state: state(pending, bridge), fresh, launch: 'launch-1', tool: null });
 const raised = (request: string, more: Partial<LaneARaised> = {}): LaneARaised => ({ request, session: ENGINE, tool: 'Bash', input: { command: 'rm -rf build' }, t: T, ...more });
 
 let sets: { appId: AppSessionId; entries: LaneAEntry[] }[];
@@ -60,7 +60,8 @@ describe('lane A attention items', () => {
 
   it('says the launch each was raised under, and says it again when another launch raises the same (RW10 X8)', () => {
     const a = start();
-    const under = (launch: string | null): LaneAView => ({ state: { ...state([raised('r1')]), launch }, fresh: true, tool: null });
+    // by the child whose stream lists it: the last probe may have found another behind the same socket already
+    const under = (launch: string | null): LaneAView => ({ state: { ...state([raised('r1')]), launch: 'launch-9' }, fresh: true, launch, tool: null });
     a.update(APP, under('launch-1'));
     expect(last().map((e) => e.launch)).toEqual(['launch-1']);
     a.update(APP, under('launch-2'));

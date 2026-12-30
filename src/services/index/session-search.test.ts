@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
+import type { SessionId } from '@shared/graph/ids';
 import { Index } from './index';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 let dir: ReturnType<typeof tempDir>;
@@ -22,6 +23,26 @@ describe('conversation search', () => {
     // A short query takes the substring path: the same restriction.
     expect(index.sessionSearch.search('ne', undefined, [shared.appId]).map((hit) => hit.appSessionId)).toEqual([shared.appId]);
     expect(others).toHaveLength(50);
+  });
+
+  // RW10 X8: what may be searched is said by whose words it is, so what else a session's record holds takes no place
+  it('searches of each session only the words it is allowed to, before the limit, and says whose a title is only where that is known', () => {
+    const [E1, E2] = ['5eed0000-0000-4000-8000-0000000000e1', '5eed0000-0000-4000-8000-0000000000e2'] as SessionId[];
+    const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: E1, customTitle: 'needle in its first name' })).record;
+    index.sessionSearch.replace(appId, E1, 100, 1000, 'the first conversation says needle');
+    const within = (session: SessionId | null, query = 'needle') => index.sessionSearch.search(query, undefined, undefined, [{ app: appId, session }]);
+    expect(within(E1)).toEqual([{ appSessionId: appId, snippet: null, sessionId: E1 }]);
+    expect(within(E1, 'conversation says')[0]!.sessionId).toBe(E1);
+    index.sessions.continueSession(E1, E2, 'registry');
+    expect([within(E2), within(E2, 'conversation says')]).toEqual([[], []]);
+    // the next one's text could not be read: the text held is still the first's, and is let go rather than called the next one's
+    index.sessions.upsertFromSummary(summary({ sessionId: E2, customTitle: null, aiTitle: null, firstPrompt: null }));
+    index.sessionSearch.fail(appId, E2, 100, 1000);
+    expect([within(E2, 'conversation says'), index.sessionSearch.search('conversation says')]).toEqual([[], []]);
+    // it gave no name, so the first's stands, which is nobody's in particular
+    expect([within(E2), within(null)]).toEqual([[], [{ appSessionId: appId, snippet: null, sessionId: null }]]);
+    index.sessions.upsertFromSummary(summary({ sessionId: E2, customTitle: 'needle again', size: 200 }));
+    expect(within(E2)).toEqual([{ appSessionId: appId, snippet: null, sessionId: E2 }]);
   });
 
   it('searches only the displayed override text, not its JSON keys or source', () => {

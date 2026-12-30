@@ -131,7 +131,7 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
       for (const request of [...session.seen.keys()]) if (!pending.has(request)) session.seen.delete(request);
       for (const raised of view.state.pending) if (!session.seen.has(raised.request)) session.seen.set(raised.request, at);
       session.raised = view.state.pending;
-      session.launch = view.state.launch;
+      session.launch = view.launch;
       decide(session);
       tell(appId, session);
     },
