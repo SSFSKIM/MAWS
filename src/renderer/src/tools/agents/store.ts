@@ -251,7 +251,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
     // RW10 G13: a launch as it was opened, or told again with more of it, is folded from its start, in the place of what was
     // read of it: its host may place its events otherwise than before. What the disk, the status and the person say of its
     // tasks is laid on again. A read of its own that is still out is older than what is told.
-    const applyLaunch = (id: AppSessionId, { events, launchId }: { events: readonly SessionEvent[]; launchId: string }) => {
+    const applyLaunch = (id: AppSessionId, { events, launchId, lastSeq = null }: { events: readonly SessionEvent[]; launchId: string; lastSeq?: number | null }) => {
       const w = watchOf(id);
       const e = read(id);
       if (!w.wire || launchId !== e.launchId) return; // its status is still to come, and reads it
@@ -264,8 +264,9 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       for (const taskId of e.pendingStops.keys()) if (graph.tasks.get(taskId)?.status === 'running') graph = setStopping(graph, taskId, true);
       const last = own.at(-1);
       w.frozen = null;
-      w.cursorN = last === undefined ? Infinity : placeInRow(last.id);
-      write(id, { graph, lastSeq: last?.seq ?? null, phase: 'live', error: null });
+      const isPast = lastSeq !== null && lastSeq >= (last?.seq ?? lastSeq); // its rows are all there up to that one, whatever they hold for this
+      w.cursorN = last === undefined || isPast ? Infinity : placeInRow(last.id);
+      write(id, { graph, lastSeq: isPast ? lastSeq : (last?.seq ?? null), phase: 'live', error: null });
       remergeDisk(id);
       settleEnded(id);
       checkAbsence(id);
@@ -302,9 +303,11 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         .then(
           (snapshot) => {
             if (w.generation !== generation) return;
-            if (snapshot.launchId !== undefined && snapshot.launchId === read(id).launchId) { // not told here, for it brought nothing new to who listens
+            const { launchId } = read(id);
+            // an opening not told here, for it brought nothing new to who listens; or all of it, from a host that has none to tell
+            if (launchId !== null && (snapshot.launchId === launchId || (snapshot.launchId === undefined && lastSeq === null && snapshot.covers !== false))) {
               const held = w.held ?? [];
-              applyLaunch(id, { events: snapshot.events, launchId: snapshot.launchId });
+              applyLaunch(id, { events: snapshot.events, launchId, lastSeq: snapshot.lastSeq });
               for (const batch of held) applyWire(id, batch);
               return;
             }
