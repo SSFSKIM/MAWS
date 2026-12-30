@@ -132,14 +132,14 @@ test('a signed org state past its age, and the next state arriving', async () =>
     const { page, scene } = s;
     const issued = (await scene.org.chain()).chain.at(-1)!.state.issued;
     expect(Date.now() - Date.parse(issued)).toBeGreaterThan(30 * 86_400_000);
-    await expect(head(page)).toContainText(/org’s state.*month.*takes nothing from here/, { timeout: 60_000 });
-    await expect(head(page)).toContainText(NAME);
+    await expect(head(page)).toHaveText(`The org’s state on ${NAME} is over a month old, so it takes nothing from here`, { timeout: 60_000 });
+    await expect(said(page)).not.toContainText('reaches the hub again');
+    await expect(acts(page).getByRole('button', { name: 'Open Org settings' })).toHaveCount(0); // no signer in this development profile
     await expect(row(page)).toContainText('org state too old');
     await expect(part(page, 'works')).toContainText('Not now: chats');
     expect((await entry(page, scene))?.said?.heard?.may).toMatchObject({ closed: 'org-old', chat: false, terminal: false, manage: false });
     await picture(page, 'fault-old-org');
     await seeWhy(page, 'fault-menu-old-org');
-    await settings(page);
     const began = performance.now();
     await scene.org.amend('renew the org state', () => true);
     await expect(row(page)).toHaveText(NAME, { timeout: 60_000 });
