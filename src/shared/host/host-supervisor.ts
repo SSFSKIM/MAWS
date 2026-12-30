@@ -42,6 +42,7 @@ import { codecOf } from '../ipc/validate';
 import type { WirePeer } from '../ipc/wire'; // P5 O1 M6
 import { clientGoneRelay, type ClientGoneRelay } from './client-refs'; // P5 O1 M5
 import { createDetachedTransport, HANDOVER_GRACE_MS, refusedOn, type DetachedEvents, type DetachedTransport, type DetachedTransportOptions, type ExitInfo, type HandoverAnswer, type HostLink, type Proc, type Welcomed } from './detached-transport'; // E10
+import { engineRoom } from './engine-room';
 import { MainDocRelay, type RelayPort } from './doc-relay'; // P3-A M5
 import { CompletionRoutes, pidOfStartedAtKey, startedAtKey, startedAtOfKey, type CompletionRoute, type StartedAtKey } from './completion-routes'; // P5 O16 M3b fix wave 3
 import { DocumentsClosedSchema, ENGINE_SPACES_CAPABILITY, HOLDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL_V2, type ServerRefuse } from './socket-protocol'; // P3-A M5
@@ -1009,7 +1010,8 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     }
     // RW11 H5: a successor that can't write may end sessions that run well, so without room nothing is handed over: the
     // press is over, and an update that waited besides it waits for the next status, and for room
-    if (host.room !== null && !host.room.look()) {
+    const look = host.room?.look ?? (() => engineRoom(options.userData()) === null);
+    if (!look()) {
       console.error(`[hosts] ${host.owner} pid ${status.pid} is quiet, but a successor could not write; serving it on`);
       host.renewal = null;
       host.updatePending = host.otherBuild;
@@ -1017,7 +1019,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     }
     host.updatePending = false;
     console.log(`[hosts] ${host.owner} pid ${status.pid}, ${host.otherBuild ? 'of another build' : 'to be renewed'}, is quiet; asking it to hand its sessions over`);
-    void handOver(host, HANDOVER_GRACE_MS, host.room?.look).then((answer) => {
+    void handOver(host, HANDOVER_GRACE_MS, look).then((answer) => {
       if (answer.ok) return;
       host.renewal = null; // RW11 H5: served on; its fault stands, so it can be pressed again
       console.error(`[hosts] ${host.owner} pid ${status.pid} did not hand over: ${answer.error.message}`);

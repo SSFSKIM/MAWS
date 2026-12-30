@@ -789,6 +789,30 @@ describe('renew', () => {
     expect(supervisor.snapshot('engine-host').restarts).toBe(0);
   });
 
+  it.each(['when quiet', 'while awaiting a reply'])('an automatic update leaves the host serving if its ledger becomes unwritable %s', async (when) => {
+    const { fake, supervisor, held } = await engine({ buildId: 'an-older-build' }, 1);
+    await until(() => fake.emit('host.supervisorStatus', calls(fake, 1) as never));
+    await until(() => supervisor.handoverState('engine-host')?.state === 'waiting');
+    const seen = states(supervisor);
+    const ledger = join(profile.dir, 'ops.jsonl');
+    const block = () => symlinkSync(join(profile.dir, 'elsewhere'), ledger);
+    if (when === 'when quiet') block();
+    else held.slow = async () => {
+      await until(() => state(supervisor) === 'restarting');
+      block();
+    };
+    const sent = supervisor.dispatch('engine-host', 'host.interest', { sessions: [] });
+    held.inFlight = 0;
+    fake.emit('host.supervisorStatus', calls(fake, 0) as never);
+    await expect(sent).resolves.toMatchObject({ ok: true });
+    await until(() => supervisor.handoverState('engine-host') === null && state(supervisor) === 'ready');
+    expect([held.asked, supervisor.snapshot('engine-host').pid]).toEqual([0, fake.pid]);
+    if (when === 'when quiet') expect(seen).toEqual([]);
+    rmSync(ledger);
+    await until(() => fake.emit('host.supervisorStatus', { ...calls(fake, 0), rows: 7 } as never));
+    await until(() => held.asked === 1);
+  });
+
   it('an update that waits already is held to the same look: without room it goes on waiting', async () => {
     const { fake, supervisor, held } = await engine({ buildId: 'an-older-build' }, 1);
     let room = false;
