@@ -2,6 +2,7 @@
 // one row alike: the machine by its name, each thing with what of it runs there, and one button. The list is main's
 // (src/main/machines/setups.ts), made from the look on the page, so what is ticked here is what goes.
 import { useId, useState, type ReactNode } from 'react';
+import { ITEMS_MAX } from '@shared/customized/act';
 import type { ListAnswer, Listed, Option, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
@@ -40,7 +41,7 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
     let list = await ask(look, of, agreed);
     if (list?.is === 'none' && list.why === 'look') list = await ask(await again(), of, agreed); // another window looked since
     setMaking(false);
-    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), given: new Map(), note: null, sending: false });
+    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).slice(0, ITEMS_MAX).map(({ at }) => at)), given: new Map(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));
   };
   const confirm = async (from: Open) => {
@@ -78,7 +79,7 @@ function Question({ name, open, onSet, onConfirm, onClose }: { name: string; ope
   const command = list.things.find((each) => each.command !== null)?.command ?? null;
   return (
     <Sheet title={title} describedBy={about} width="w-[min(620px,92vw)]" onClose={onClose} data-setup-change={of === null ? 'all' : of.do}>
-      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.every((each) => says(each, given))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? CHANGE.going(name) : null} submitClass={danger ? DANGER : PRIMARY}>
+      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.length <= ITEMS_MAX && going.every((each) => says(each, given))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? CHANGE.going(name) : null} submitClass={danger ? DANGER : PRIMARY}>
         <div id={about}>
           {note !== null && <p role="alert" className="m-0 mb-3 text-fg">{note}</p>}
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}

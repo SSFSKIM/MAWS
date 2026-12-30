@@ -181,7 +181,7 @@ export class Applying {
     }
     if (before !== null) return before;
 
-    const at = (item.do === 'plugin-set' || item.do === 'plugin-update') && item.values !== undefined ? await told() : null;
+    const at = (item.do === 'plugin-set' || item.do === 'plugin-update' || item.do === 'plugin-on') && item.values !== undefined ? await told() : null;
     if (item.do === 'plugin-set' && at === null) return refused('claude');
     if (item.do === 'plugin-set') return (await run((check, ref) => this.deps.configure(item.id, item.values, cwd, binary, check, ref), async (now) => halts(now) ?? ((await held(Object.keys(item.values), now, first, at)) ? { is: 'changed' } : null))) ?? { is: 'done' };
     if (item.do === 'marketplace-add') {
@@ -216,7 +216,7 @@ export class Applying {
       }
     }
     if (there(now) === false) return refused('claude');
-    if ((item.do === 'plugin-add' || item.do === 'plugin-update') && item.values !== undefined) {
+    if ((item.do === 'plugin-add' || item.do === 'plugin-update' || item.do === 'plugin-on') && item.values !== undefined) {
       const end = await set(item.values, now, first, at);
       if (end === 'changed' || end === 'stopped') return { is: end };
       if (newer) return end === null ? { is: 'done' } : { is: 'done', unset: true };

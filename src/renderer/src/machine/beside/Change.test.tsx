@@ -95,6 +95,16 @@ describe('the words', () => {
 });
 
 describe('the whole list', () => {
+  it('goes with at most as many things as one act takes', async () => {
+    await page();
+    press('Make it like this Mac…');
+    await answers('customization.list', { is: 'list', question: 'q1', things: Array.from({ length: 300 }, (_, at) => ({ ...THINGS[0]!, at, id: `p${at}@cartographers` })) });
+    const sheet = within(screen.getByRole('dialog', { name: 'Make studio like this Mac' }));
+    expect(sheet.getByText('256 things go to studio. What only studio has stays as it is. At most 256 go at once.')).toBeTruthy();
+    fireEvent.click(sheet.getAllByRole('checkbox').at(-1)!);
+    expect(sheet.getByRole<HTMLButtonElement>('button', { name: 'Change studio' }).disabled).toBe(true);
+  });
+
   it('is looked over, goes with what is ticked, is told as it goes, and the machine is looked at again after it', async () => {
     await page();
     expect(screen.getByText('Shows the list first. Nothing on studio is removed.')).toBeTruthy();

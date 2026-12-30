@@ -1,6 +1,6 @@
 // Every word of a change to another machine's setup (RW10 G11, P2): what a row offers, the list that is looked over, how it
 // goes and what came of it. The things themselves are named as the page names them.
-import type { End, WhyRefused } from '@shared/customized/act';
+import { ITEMS_MAX, type End, type WhyRefused } from '@shared/customized/act';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Do, Listed, Option, Thing } from '@shared/customized/list';
 import { refusalWords } from '@shared/machine/restart-words';
@@ -58,7 +58,7 @@ const things = (count: number): string => `${count} ${count === 1 ? 'thing' : 't
 export interface Asked { title: string; lead: string | null; act: string; danger: boolean }
 /** Over the list. `of`: the one thing it is about. */
 export function askedOf(machine: string, of: Thing | null, ticked: number): Asked {
-  if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.`, act: `Change ${machine}`, danger: false };
+  if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.${ticked >= ITEMS_MAX ? ` At most ${ITEMS_MAX} go at once.` : ''}`, act: `Change ${machine}`, danger: false };
   const name = nameOf(of);
   const say = (title: string, act: string, lead: string | null = null, danger = false): Asked => ({ title, act, lead, danger });
   switch (of.do) {

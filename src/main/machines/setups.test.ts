@@ -104,7 +104,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }

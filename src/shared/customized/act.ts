@@ -36,7 +36,8 @@ export const ItemSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept, values: Options }),
   z.strictObject({ do: z.literal('plugin-set'), id: Plugin, was: Word, values: ValuesSchema }),
   z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: SourceSchema }),
-  z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
+  z.strictObject({ do: z.literal('plugin-on'), id: Plugin, was: Word, values: Options }),
+  z.strictObject({ do: z.enum(['plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
 ]);
 export type Item = z.infer<typeof ItemSchema>;

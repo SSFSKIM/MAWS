@@ -46,6 +46,8 @@ export interface MachineSetupsDeps {
   mineNow(machine: MachineRef): boolean;
   held(machine: MachineRef): HeldLook | null;
   /** This Mac's own marketplaces, as Claude Code lists them for `folder`; null: it didn't. */
+  /** This Mac's home folder. */
+  home: string;
   marketplaces(folder: string): Promise<readonly Marketplace[] | null>;
   /** The options of plugins of this Mac, as Claude Code tells them. */
   options(plugins: readonly string[]): Promise<Record<string, PluginOption[]>>;
@@ -105,7 +107,7 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
     values[name] = says;
   }
   const asks = listed.options.some(({ is, name }) => is !== 'copied' && !Object.hasOwn(values, name));
-  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-set') return { item, asks };
+  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-on' && item.do !== 'plugin-set') return { item, asks };
   const all = { ...item.values, ...values };
   if (Object.keys(all).length === 0) return item.do === 'plugin-set' ? null : { item, asks };
   return ValuesSchema.safeParse(all).success ? { item: { ...item, values: all }, asks } : null;
@@ -283,7 +285,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (deps.held(machine) !== held) return none('look');
       const command = agreed === undefined ? undefined : known(of(machine) ?? { things: [], ends: null, told: [] }).find((end) => end?.command?.sha256 === agreed)?.command;
       if (agreed !== undefined && command === undefined) return none('look');
-      const shown = { key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets };
+      const shown = { key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home };
       let planned = planOf(shown, thing, command);
       const withOptions = held.here.look.plugins.rows.filter(({ id, options }) => options === true && (thing?.do === 'plugin-set' ? thing.id === id : planned.some((each) => each.item !== null && each.item.id === id) || (thing === undefined && (held.beside.plugins.rows.find((row) => row.id === id)?.values.length ?? 0) > 0))).map(({ id }) => id);
       if (withOptions.length > 0) planned = planOf({ ...shown, options: await deps.options(withOptions).catch(() => ({})) }, thing, command);
