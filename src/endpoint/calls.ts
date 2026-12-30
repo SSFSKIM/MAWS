@@ -138,7 +138,7 @@ import { judgedOnce } from './judged-once';
 import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
-import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
+import { goesUnasked, holdsSession, whose, type Came, type Whose } from './whose-session';
 
 /**
  * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
@@ -318,10 +318,16 @@ function bySession(items: unknown[]): unknown[] {
  * archived sessions' read, `session.list`, admitted and declared at `list`, keeps only the archived records they hold
  * `manage` on).
  */
+/** RW10 X8: the cuts by whose a thing is (whose-session.ts). */
+type Cut = {
+  hits(found: unknown[]): unknown[];
+  /** Whose `came` is, of the record under the app session `id`, where the caller holds the grade on that. */
+  whose(id: string, came: Came): Whose | null;
+};
 type EachSession = {
   grade?: SessionRank;
   sessions(output: unknown, input: unknown): string[];
-  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown, hits: (found: unknown[]) => unknown[]): unknown;
+  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown, cut: Cut): unknown;
   narrow?(input: Fields, sessions: string[]): Fields;
   ask?(input: unknown): unknown;
 };
@@ -363,7 +369,7 @@ const EACH_SESSION: Record<string, EachSession> = {
     sessions: (output) => (isObject(output) && Array.isArray(output.hits) ? output.hits.map(sessionOf).filter((id) => id !== null) : []),
     // A full page the cut took hits from may have left matches of the caller's own unsearched: said `incomplete`.
     // RW10 X8: `#eachSession` cuts and names the hits (each by the session its text is of), and this counts them.
-    keep: (output, _kept, _owns, input, hits) => {
+    keep: (output, _kept, _owns, input, { hits }) => {
       if (!isObject(output)) return output;
       const found = Array.isArray(output.hits) ? output.hits : [];
       const shown = hits(found);
@@ -371,6 +377,17 @@ const EACH_SESSION: Record<string, EachSession> = {
       return { ...output, hits: shown, incomplete: output.incomplete === true || (found.length >= SESSION_SEARCH_LIMIT && shown.length < found.length) };
     },
     narrow: (input, sessions) => ({ ...input, sessions }),
+  },
+  // RW10 G1: one waiting request of a terminal session, by the app session the attention feed groups it under. No such
+  // request, one the caller may not view and one raised by another launch than the one there now read alike.
+  'attention.request': {
+    sessions: (_output, input) => (isObject(input) && isText(input.appSessionId, 512) ? [input.appSessionId] : []),
+    keep: (output, _kept, _owns, input, { whose }) => {
+      const { event, asked } = isObject(output) ? output : ({} as Fields);
+      if (!isObject(event) || !isText(event.sessionId, 512) || !isObject(asked) || !isObject(input) || !isText(input.appSessionId, 512)) return { event: null };
+      const found = whose(input.appSessionId, { session: event.sessionId, by: { launch: isText(asked.launch, 512) ? asked.launch : null } });
+      return found?.lane === 'A' ? { event, asked } : { event: null };
+    },
   },
   // P5 O7 M5a: the library's rows, each kept by the `artifact` rule over its own sessions.
   'library.list': {
@@ -563,6 +580,9 @@ export class Calls {
         return failed(error);
       }
       if (made instanceof Promise) return void made.then(settle, failed);
+      // A draft may be the owners' private words. A share or ownership change while the index read it
+      // invalidates the answer as well as admission. Decide again with the current reader (at most once).
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
       answer(made);
     };
     run.then(settle, failed);
@@ -1109,7 +1129,7 @@ export class Calls {
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, hits) };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(ranks, seen(id), came, grade) }) };
     };
   }
 

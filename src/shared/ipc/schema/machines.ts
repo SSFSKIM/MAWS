@@ -59,7 +59,8 @@ export const MachineStateSchema = z.strictObject({
 export type MachineState = z.infer<typeof MachineStateSchema>;
 /** What the window has of a machine's own word (`said`). */
 export type MachineSaid = NonNullable<MachineState['said']>;
-export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema) }); // the whole list, the local machine first
+// the whole list, the local machine first; RW10 G1: `reading`, at a start: the org's machines are not among it yet
+export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema), reading: z.literal(true).optional() });
 
 export const commands = {
   'machines.list': { input: z.void(), output: MachinesSchema, owner: 'main' },

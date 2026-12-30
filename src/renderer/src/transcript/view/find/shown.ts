@@ -1,8 +1,8 @@
 // Whether a transcript holds a match the host found, and where it is drawn (RW10 P7). The host searches the words as they
 // are written; what a row draws of them is Find's own reading, the same as its count's.
 import type { SessionEvent } from '@shared/graph/events';
-import type { EventId, MessageUuid } from '@shared/graph/ids';
-import { pieceText, type HistoryPiece } from '@shared/graph/history-place';
+import type { EventId } from '@shared/graph/ids';
+import { pieceText, type HistoryPiece, type HistorySearch } from '@shared/graph/history-place';
 import { useAttention } from '../../../stores/attention';
 import type { TranscriptEntry } from '../../../stores/transcript';
 import { isShort } from '../../model/cut';
@@ -12,7 +12,7 @@ import { sessionOfStoreKey } from '../context';
 import type { DrawnMatch } from '../find-beyond';
 import { callLineOf, drawnWordsOf } from './words';
 
-export interface Sought { message: MessageUuid; block?: number; start: number; end: number }
+type Sought = NonNullable<HistorySearch['match']>;
 type Pieces = ReadonlyMap<EventId, HistoryPiece>;
 
 /** Which part of its text is held; null: all of it. A message too large for any read says in its place where it was cut. */
@@ -23,10 +23,10 @@ function partOf(event: SessionEvent, pieces?: Pieces): { from: number; to: numbe
 }
 
 /** Whether the match's own words are loaded and on the branch drawn: its block of the message, and that stretch of its text. */
-export function holds(entry: TranscriptEntry, { message, block, start, end }: Sought, pieces?: Pieces): boolean {
+export function holds(entry: TranscriptEntry, { message, block, source }: Sought, pieces?: Pieces): boolean {
   const events = eventsOf(entry.state, message, block);
   const parts = events.map(({ event }) => partOf(event, pieces)).filter((part) => part !== null);
-  return events.length > 0 && (parts.length === 0 || parts.some(({ from, to }) => from <= start && end <= to));
+  return events.length > 0 && (parts.length === 0 || parts.some(({ from, to }) => from <= source.from && source.to <= to));
 }
 
 /** Where the match is drawn; of several in its message, the last when it was come upon from after. */

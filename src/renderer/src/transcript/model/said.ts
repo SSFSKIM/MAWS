@@ -4,7 +4,7 @@
 // in a companion that is no message itself, beside the prompt that carried them in the transcript's row.
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
-import { drawnTurns, expandedTurnRows } from './derive';
+import { drawnEvents, drawnTurns, expandedTurnRows } from './derive';
 import { arrivalsOf } from './placed';
 import type { TranscriptState } from './reduce';
 import type { CellId, Row, RowId, TurnId } from './rows';
@@ -20,21 +20,30 @@ const rowUuidOf = (id: string) => id.replace(/(?:@\d+)?(?:#\d+)?$/, ''); // the 
 
 /** The message's events, on the branch drawn; `block`: that block of it alone, where it is a reply. */
 export function eventsOf(state: TranscriptState, message: MessageUuid, block?: number): HeldEvent[] {
-  const of = (events: readonly SessionEvent[], turn: TurnId | null): HeldEvent[] =>
-    events.flatMap((event, i) => {
+  const of = (events: readonly SessionEvent[], turn: TurnId | null): HeldEvent[] => {
+    // A sent message is drawn by the tool.use beside its block, named by the call id, not the block index.
+    if (block !== undefined) {
+      const found = events.find(event => event.kind === 'assistant.block.complete' && event.messageUuid === message && event.blockIndex === block);
+      if (found?.kind !== 'assistant.block.complete') return [];
+      const id = found.block.type === 'tool_use' ? found.block.id : null;
+      const use = id === null ? undefined : events.find(event => event.kind === 'tool.use' && event.toolUseId === id);
+      return use ? [{ event: found, turn }, { event: use, turn }] : [{ event: found, turn }];
+    }
+    return events.flatMap((event, i) => {
       const before = events[i - 1];
       const its = messageOf(event) === message || (event.kind === 'subagent.message' && !('sourceUuid' in event) && ((before !== undefined && messageOf(before) === message) || rowUuidOf(event.id) === message)); // the live stream doesn't name the row
-      return its && (block === undefined || (event.kind === 'assistant.block.complete' && event.blockIndex === block)) ? [{ event, turn }] : [];
+      return its ? [{ event, turn }] : [];
     });
+  };
   const drawn = drawnTurns(state).filter((turn) => state.hidden?.turns.includes(turn) !== true);
   const at = state.index.messages.get(message);
-  const there = at !== undefined && drawn.includes(at) ? of(state.turns.get(at)!.events, at) : [];
+  const there = at !== undefined && drawn.includes(at) ? of(drawnEvents(state, at), at) : [];
   if (there.some(({ event }) => event.kind === 'assistant.block.complete')) return there; // a reply is in one turn
   const between = of(state.loose, null).filter(({ event }) => {
     const after = state.placement.get(event.id);
     return after !== undefined && (after === null ? drawnTurns(state) === state.order : drawn.includes(after)); // not of what is unread yet, nor taken back
   });
-  return [...drawn.flatMap((turn) => of(state.turns.get(turn)!.events, turn)), ...between];
+  return [...drawn.flatMap((turn) => of(drawnEvents(state, turn), turn)), ...between];
 }
 
 const kindless = (id: string) => id.replace(/^(?:group:)?[a-z-]+:(?:think:|reads:)?/, '');

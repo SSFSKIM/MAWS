@@ -10,6 +10,7 @@ import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import { ToolBody } from '../../panel/ToolBody';
 import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
+import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
 import { placeOfTab, spaceKeyOf, toolRefs } from '../../stores/spaces';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -18,6 +19,7 @@ import { preloadOf } from '../../test-support/preload-of';
 import { chunksSettled } from '../lazy';
 import { builder } from '../model/test-events';
 import { setHistoryHost } from './ask';
+import { goToPlace } from './go';
 import { openPlace, READ_TOOL } from './open';
 import { readTool } from './ReadTool';
 import { farOf } from './store';
@@ -189,6 +191,23 @@ describe('a place with a session to go to', () => {
   const other = () => [...useSessions.getState().records.values()].find((record) => record.appId !== A)!;
   const list = (app: AppSessionId, engineSessionId: SessionId | null) => act(() => useSessions.setState((state) => ({ records: new Map(state.records).set(app, { ...other(), appId: app, engineSessionId }) })));
   const place = { conversation: C, message: 'm3-u0' as MessageUuid };
+
+  it('asks again when Open in a started-over toast outlives access to the conversation', async () => {
+    const { appId } = other();
+    list(appId, 'new' as SessionId);
+    const going = goToPlace({ machine: TEST_MACHINE, tab: appId, place });
+    expect(await going).toBe('said');
+    const toast = useNotices.getState().notices.at(-1)!;
+    expect(toast.text).toContain('started over');
+    host.conversations.clear();
+    act(() => forgetUnsent());
+    act(() => toast.actions[0]!.run());
+    expect(farOf(appId).open).toBeNull();
+    body();
+    await waitFor(() => expect(drawn().textContent).toMatch(/^This conversation can’t be opened\./));
+    expect(host.asked).toHaveLength(2);
+    expect(host.asked[1]).toEqual(host.asked[0]);
+  });
 
   it('opens in the space in front where that is asked for', async () => {
     const { appId } = other();

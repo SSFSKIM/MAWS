@@ -24,6 +24,19 @@ export const HEAD_TAIL_BYTES = 64 * 1024;
 const TEXT_CAP = 200;
 const SESSION_KINDS = ['bg', 'daemon', 'daemon-worker'] as const;
 
+const firstPromptOf = (head: TranscriptRecord[], tail: TranscriptRecord[]) =>
+  nullable(asTyped, firstUserText(head) ?? firstLastPrompt([...head, ...tail]));
+
+/** The same bounded windows as discovery, on this transcript alone, without consulting another session’s listing. */
+export async function firstPromptIn(reader: Pick<import('./chain-follower').FileReader, 'read'>, size: number): Promise<string | null> {
+  const head = await reader.read(0, Math.min(HEAD_TAIL_BYTES, size));
+  const records = parseWindow(head.toString('utf8'), { dropLast: size > head.length });
+  const first = firstPromptOf(records, []);
+  if (first !== null || size <= HEAD_TAIL_BYTES) return first;
+  const tail = await reader.read(size - HEAD_TAIL_BYTES - 1, HEAD_TAIL_BYTES + 1);
+  return nullable(asTyped, firstLastPrompt(parseWindow(tail.toString('utf8', 1), { dropFirst: tail[0] !== 0x0a })));
+}
+
 export function summarize(
   head: Buffer,
   tail: Buffer,
@@ -84,7 +97,7 @@ export function summarize(
     // then its earliest copy the windows hold (debt wave 4). Ticket 704: the person's words of each, never MAWS's
     // answer envelope's: a copy with none left is passed over.
     // UX wave U1c (the review round's R3): as typed, so a search for a word the title shows finds it
-    firstPrompt: nullable(asTyped, firstUserText(headRecords) ?? firstLastPrompt([...headRecords, ...tailRecords])),
+    firstPrompt: firstPromptOf(headRecords, tailRecords),
     lastAssistantText: lastAssistant,
     // W9 (H2): the latest the windows hold; HEAD (a non-repository or a detached checkout) or empty is no branch
     gitBranch: branchName(firstString(tailReversed, 'gitBranch') ?? firstString(headReversed, 'gitBranch')),

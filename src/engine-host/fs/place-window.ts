@@ -4,6 +4,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import type { FileReader } from './chain-follower';
 import { jsonFloor } from './follow-index';
 import type { HistoryBranch, PlaceSource } from './history-branch';
 
@@ -82,10 +83,10 @@ function withoutPayload(event: SessionEvent): SessionEvent | null {
   }
 }
 
-export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null): Promise<HistoryAnswer> {
+export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null, reader: FileReader): Promise<HistoryAnswer> {
   const { from, maxBytes } = ask;
   const session: HistoryStretch['session'] = ask.ended && 'conversation' in ask.of && ask.of.conversation === conversation
-    ? { is: 'ended', at: list.lastMessageAt, title: source.follower.transcriptTitle }
+    ? { is: 'ended', at: list.lastMessageAt, title: await list.title(reader) }
     : { is: 'there', appSessionId };
   const { positions, mark, turns } = list;
   const n = positions.length;

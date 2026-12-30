@@ -81,6 +81,12 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
 { "query": "needle", "terminal": true }
 // → one hit per session, `appSessionId` its address. `lane` is there for a terminal's alone.
 { "hits": [ { "appSessionId": "E1", "snippet": "… the needle …", "lane": "A" }, { "appSessionId": "P9", "snippet": null } ], "indexing": false, "incomplete": false }
+
+// attention.request, where the endpoint lists `rl2.terminal-requests`: one of those requests, by the group it is of
+{ "appSessionId": "P1", "requestId": "toolu_7" }
+// → what a card draws, and what an answer to it is held against. `{ "event": null }` for one that waits no more, one of
+//   another launch than the one there now, and one the member may not view.
+{ "event": { "kind": "permission.requested", "sessionId": "E1", … }, "asked": { "tool": "Bash", "launch": "L1", "appearance": "…", "inputSha256": "…" } }
 ```
 
 **A hit at its message (RW10 G5).** On a machine that lists `rl2.search-places`, ask `session.search` with `terminal: true, places: true`. A hit in the text adds the X9 `place`: the conversation the index read, the public id of the message it quotes, the words and, where it has one, the text block. A change of terminal launch while the read is out drops the hit. A hit in both title and text keeps the title’s rank and the text’s place. A title alone opens the session as before. The flags about the index are for the reader’s scope too.
@@ -88,6 +94,8 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
 Text indexed by an earlier build has no message ids. A text hit then has an opaque `locate` instead. Only when the person opens it, ask again with the same input and that `locate`. The host does the same authorized search again before reading that transcript alone, on the same file stamp. It answers just that hit with its place or none. No offset leaves the machine. An older reader or a hit from a machine without this capability keeps today’s opening at the session.
 
 To ask *about* a terminal session (its files, its Git, its tasks) there is `session.terminalRecord { "session": "E1" }`, which answers its record with the app session, and the commands that take that ([the design](../doperpowers/specs/2026-12-23-remote-terminal-records-design.md)). They place it by the same rule.
+
+A **draft** can arrive before that record does. Under `rl2.terminal-tools`, `session.terminalDraft.get` and `.set` take the engine session (`session`) and use its current record on the host, never a successor found by following an old id. No record means unread, not empty. These are the same per-reader rows as app drafts. A write must name the revision it replaces (null for no row); clearing returns `{ cleared: revision }`, so even an offline edit can name the exact clear it started from.
 
 ## On the machine
 

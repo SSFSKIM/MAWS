@@ -19,15 +19,17 @@ const started: Fixture[] = [];
 beforeAll(async () => { org = await makeOrg(); });
 afterEach(async () => { packing.run = undefined; await stopAll(started); });
 const session = '6c000001-0000-4000-8000-0000000000c1';
+const earlier = '6c000001-0000-4000-8000-0000000000c2';
 const denied = { is: 'unavailable' };
 const missing = { standing: 'never', record: 'none', named: [], machines: [] } satisfies Ownership;
 const final = { ...missing, standing: 'ended', reason: 'ended', record: 'final', lane: 'A', owners: ['@machine'] } satisfies Ownership;
 
 let serial = 0;
-async function setup(options: { older?: boolean; shared?: boolean; detached?: boolean } = {}) {
+async function setup(options: { older?: boolean; shared?: boolean; detached?: boolean; continued?: boolean; ready?: () => boolean } = {}) {
+  const binding = { engineSessionId: session, appSessionId: 'old', continuedFrom: options.continued ? [earlier] : [] };
   const f = await startEndpoint(org, started, {
     owners: options.shared ? [org.A, org.B] : [org.A],
-    sheetBindings: { ready: () => true, of: () => options.detached ? null : { engineSessionId: session, appSessionId: 'old' } },
+    sheetBindings: { ready: options.ready ?? (() => true), of: id => !options.detached && (id === session || binding.continuedFrom.includes(id)) ? binding : null },
   });
   // mawsd immediately tells a listener the current engine generation.
   const subscribe = f.services.onUpstream;
@@ -45,22 +47,22 @@ async function setup(options: { older?: boolean; shared?: boolean; detached?: bo
     session: (input as { ended?: boolean }).ended ? { is: 'ended', at: '2026-12-01T00:00:00Z', title: 'First' } : { is: 'there', appSessionId: 'old' }, events,
   }));
   f.host.reads.set('history.find', () => ({ is: 'searched', conversation: session, branch: 'b', share: 1, next: 'n', done: true, match: null }));
-  const ask = async (find = false, agent?: string, claimEnded?: true) => {
+  const ask = async (find = false, agent?: string, claimEnded?: true, conversation = session) => {
     const id = 'read' + ++serial;
-    const input = { of: { conversation: session }, from: { end: true }, agent, ...(find ? { words: 'private', direction: 'earlier' } : { maxBytes: 131072, ended: claimEnded }) };
+    const input = { of: { conversation }, from: { end: true }, agent, ...(find ? { words: 'private', direction: 'earlier' } : { maxBytes: 131072, ended: claimEnded }) };
     await remote.channel.send({ t: 'call', id, name: find ? 'history.find' : 'history.window', input });
     const result = await waitFor(remote, m => m.t === 'result' && m.id === id, 'ended');
     expect(result.ok).toBe(true);
     return result.output;
   };
-  const answer = async (value: object) => {
+  const answer = async (value: object, expected = session) => {
     const q = await s.next(m => m.t === 'ownership?', 'fresh statement', 800);
-    expect(q.session).toBe(session);
+    expect(q.session).toBe(expected);
     s.send({ ...q, t: 'ownership', ...value });
     return q.id;
   };
   const reads = () => f.host.calls.filter(c => c.name.startsWith('history.'));
-  return { f, s, ask, answer, reads };
+  return { f, s, ask, answer, reads, binding };
 }
 
 it('reaches the beginning under a final owner or an unnamed record on their own machine, including a removed row', async () => {
@@ -75,6 +77,73 @@ it('reaches the beginning under a final owner or an unnamed record on their own 
   expect(f.host.sessions.size).toBe(0);
   expect(f.records.map.size).toBe(0);
   expect(f.endpoint.rl10.members.sessions()).toEqual([]);
+});
+
+it('judges an ended successor under its own id and rechecks both histories and the continuation at send', async () => {
+  const { ask, answer, reads, binding, f } = await setup({ continued: true });
+  const before = () => ask(false, undefined, undefined, earlier);
+  const mine = { ...final, owners: [org.A] };
+  const pair = async (old: object = missing, now: object = mine) => {
+    await answer(now);
+    await answer(old, earlier);
+  };
+  const page = before();
+  await pair();
+  await pair();
+  expect(await page).toMatchObject({ is: 'window', conversation: session, session: { is: 'ended' } });
+  expect(reads()[0]!.input).toMatchObject({ of: { conversation: session, exact: true }, ended: true });
+
+  for (const [old, now] of [[missing, { ...mine, owners: [org.B] }], [{ ...mine, named: [org.B] }, mine], [{ ...mine, owners: [org.B] }, mine]]) {
+    const refused = before();
+    await pair(old, now);
+    expect(await refused).toEqual(denied);
+  }
+  expect(reads()).toHaveLength(1);
+  const changed = before();
+  await pair();
+  await pair({ ...missing, named: [org.B] });
+  expect(await changed).toEqual(denied);
+  const running = before();
+  f.host.add('resuming', session);
+  await pair();
+  expect(await running).toEqual(denied);
+  f.host.sessions.delete('resuming');
+  const moved = before();
+  await pair();
+  await answer(mine);
+  binding.continuedFrom = [];
+  await answer(missing, earlier);
+  expect(await moved).toEqual(denied);
+});
+
+it('times private live, another owner’s ended and unknown refusals alike after common preparation, without waking a slow host', async () => {
+  let ready = true;
+  const { f, ask, answer } = await setup({ shared: true, ready: () => ready });
+  const live = '6c000001-0000-4000-8000-0000000000c3';
+  f.records.set({ session: live, lane: 'B', owners: [org.B], access: 'private' });
+  const { dispatch } = f.services;
+  let prepared = 0;
+  f.services.dispatch = async (owner, name, ...args) => {
+    if (name === 'sheet.session') {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      ready = true;
+      prepared = performance.now();
+    }
+    if (name === 'engine.sessions') await new Promise(resolve => setTimeout(resolve, 850));
+    return dispatch(owner, name, ...args);
+  };
+  const times = [];
+  const calls = f.host.calls.length;
+  for (const id of [live, session, earlier]) {
+    ready = false;
+    const result = ask(false, undefined, undefined, id);
+    if (id !== live) await answer(id === session ? { ...final, owners: [org.B] } : missing, id);
+    expect(await result).toEqual(denied);
+    times.push(performance.now() - prepared);
+  }
+  expect(times.every(ms => ms >= 235), times.join(', ')).toBe(true);
+  expect(Math.max(...times) - Math.min(...times)).toBeLessThan(500);
+  expect(f.host.calls.slice(calls).map(call => call.name)).not.toContain('engine.sessions');
 });
 
 it('checks Find, an agent and reading again at the send, without substituting a new claim', async () => {

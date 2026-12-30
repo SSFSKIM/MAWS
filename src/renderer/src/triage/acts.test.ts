@@ -1,6 +1,6 @@
 // The acts on a session and taking them back (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored
 // state"), against an index that answers as src/services/triage/store.ts does.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { addressOf, bareOf } from '@shared/machine/address';
 import { digest, item, project, record, remoteRow } from '../../../../test/support/builders';
@@ -8,6 +8,7 @@ import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
 import { useFleet } from '../fleet-page/store';
+import { useMachines } from '../stores/machines';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -95,6 +96,14 @@ describe('dropped back on Needs attention', () => {
     expect(await takeBackToAttention(ID)).toBe(false);
     expect(invoke).not.toHaveBeenCalled();
     expect(toastNow()).toBe(TOLD.nothingNew);
+  });
+
+  it('says of one on a machine that hasn’t reported only that', async () => {
+    const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up' as const, since: new Date().toISOString(), generation: 1, owner: true };
+    useMachines.getState().applyRoster([mini]);
+    onTestFinished(() => useMachines.setState({ roster: 'unread', machines: new Map(), named: new Map() }));
+    await takeBackToAttention(addressOf(OTHER_MACHINE, 'far') as AppSessionId);
+    expect(toastNow()).toBe('mini hasn’t reported');
   });
 });
 

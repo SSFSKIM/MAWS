@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
 import { machineFor } from '../../ipc/machine';
 import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
-import { drawnTurns } from '../model/derive';
+import { drawnEvents, drawnTurns } from '../model/derive';
 import { messageOf } from '../model/said';
 import { holds, shownAt } from '../view/find/shown';
 import { arriveByFind, type DrawnMatch, type FindDirection, type FoundBeyond } from '../view/find-beyond';
@@ -60,7 +60,7 @@ function endOf({ held }: FarWindow, direction: FindDirection): End | null {
 function firstDrawn({ state }: TranscriptEntry): Around | null {
   for (const turn of drawnTurns(state)) {
     if (state.hidden?.turns.includes(turn) === true) continue;
-    const at = messageAtEnd(state.turns.get(turn)?.events ?? [], 'earlier');
+    const at = messageAtEnd(drawnEvents(state, turn), 'earlier');
     if (at !== null) return at;
   }
   return null;
@@ -152,7 +152,7 @@ export async function findOnward(tab: string, source: FarWindow | null, words: s
       const on: HistoryFrom | null = now.to < end && after !== null ? { after, branch } : now.from > end && before !== null ? { before, branch } : null;
       if (on === null) {
         const edge = earlier ? after : (before ?? after);
-        return edge === null ? { is: 'unread' } : { from: { branch, edge }, held: ({ message, block, start, end: to }) => message === at.message && block === at.block && (earlier ? start >= end : to <= end) }; // one across the cut is on neither side of it
+        return edge === null ? { is: 'unread' } : { from: { branch, edge }, held: ({ message, block, source }) => message === at.message && block === at.block && (earlier ? source.from >= end : source.to <= end) }; // one across the cut is on neither side of it
       }
       heard = await windowOf(on);
     }

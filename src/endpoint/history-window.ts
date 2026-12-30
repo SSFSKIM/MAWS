@@ -14,9 +14,7 @@ import type { EndpointServices } from './services';
 import type { SessionTarget } from './sources';
 import { askSheetSession, type Placement } from './targets';
 
-import { engineHolders } from './search-owners';
-import { mayReadEnded } from './whose-session';
-import type { OwnershipRead } from './rl10/ownership';
+import { agreesWithOwner, mayReadEnded } from './whose-session';
 
 // A missing target is a candidate, not an admission: the session may have ended.
 type Admission = { target: SessionTarget | null; session: string; stamp: string };
@@ -35,8 +33,9 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
   const session = binding?.continuedFrom?.includes(asked) && !read({ lane: 'A', session: asked }) ? binding.engineSessionId : asked;
   if (!session) return null;
   const terminal = read({ lane: 'A', session });
-  if (!terminal && ranks.recorded?.(session) === false && asked === session) {
+  if (!terminal && ranks.recorded?.(session) === false) {
     if (!ctx.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) return null;
+    if (asked !== session && (ranks.recorded(asked) !== false || (binding?.launchedBy && binding.launchedBy.member !== channel.member))) return null;
     return { target: null, session, stamp: JSON.stringify([session, binding]) };
   }
   let target: SessionTarget;
@@ -53,13 +52,25 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
   return { target, session, stamp: JSON.stringify([target, record, binding]) };
 }
 
-// A row in MAWS's index says nothing about a live process. A reservation
-// whose engine id isn't known yet could be resuming this very conversation.
-async function ended(ctx: CallsContext, session: string, dispatch: EndpointServices['dispatch'], afterPacking = false): Promise<OwnershipRead | null> {
-  const held = await ctx.ownership?.(session, afterPacking);
-  if (!held?.current()) return null;
-  const running = await engineHolders(dispatch);
-  return running && !running.has(session) ? held : null;
+type Ended = { current(): boolean; stamp: string };
+
+// Ask together so the link's timeout, which includes queueing, covers both ids.
+// Only the resolved conversation can grant access. A contradictory original vetoes it.
+async function ended(ctx: CallsContext, ids: string[], member: string, ranks: SessionRanks, dispatch: EndpointServices['dispatch'], afterPacking = false): Promise<Ended | null> {
+  const reads = await Promise.all(ids.map(id => ctx.ownership?.(id, afterPacking)));
+  const alone = (name?: string) => ranks.theirsAlone?.(name) === true;
+  const current = () => ranks.current() && reads.every((read, i) => read?.current() &&
+    (i === 0 ? mayReadEnded(read.statement, member, alone) : agreesWithOwner(read.statement, member, alone)));
+  // A refused ownership statement must not wake a parked engine host.
+  if (!current()) return null;
+  // A reservation whose engine id isn't known yet could be resuming this conversation.
+  const rows = await dispatch('engine-host', 'engine.sessions', undefined);
+  if (!rows.ok || !Array.isArray(rows.value)) return null;
+  for (const row of rows.value) {
+    if (row?.process === 'exited') continue;
+    if (typeof row?.engineSessionId !== 'string' || !row.engineSessionId || ids.includes(row.engineSessionId)) return null;
+  }
+  return { current, stamp: JSON.stringify(reads.map(read => read?.statement)) };
 }
 
 /** Check and dispatch in one step, then check and hand to the channel in one step (also after asynchronous packing). */
@@ -69,12 +80,13 @@ export async function sendHistory(
 ): Promise<void> {
   // No faster "private" or "no such conversation" than "can't tell". Success
   // has no floor. One ordinary ownership read, including its timeout, fits here.
-  const floor = performance.now() + 250;
+  let floor: number | undefined;
   const refuse = async () => {
-    if (!channel.closed && performance.now() < floor) await wait(floor - performance.now());
+    const remaining = floor === undefined ? 250 : floor - performance.now();
+    if (!channel.closed && remaining > 0) await wait(remaining);
     if (!channel.closed) channel.send({ t: 'result', id: m.id, ok: true, output: { is: 'unavailable' } });
   };
-  let unwatch: (() => void) | undefined;
+  const unwatch: (() => void)[] = [];
   let off: (() => void) | undefined;
   let active: string | undefined;
   try {
@@ -84,12 +96,13 @@ export async function sendHistory(
     // A machine at rest has let its index go, which names the app sessions: taken up for every ask alike, whatever it names
     if (!ctx.sheetBindings.ready()) await askSheetSession(undefined, dispatch).catch(() => null);
     const first = await ctx.ranks(channel.member, true);
+    floor = performance.now() + 250; // shared preparation says nothing about the requested id
     const admission = admit(ctx, channel, decision, ask.of, first, capability);
     if (!admission) return refuse();
     const { target, session: conversation } = admission;
     const current = (ranks: SessionRanks) => admit(ctx, channel, decision, ask.of, ranks, capability)?.stamp === admission.stamp;
-    const owns = (held: OwnershipRead | null, ranks: SessionRanks) => held?.current() &&
-      mayReadEnded(held.statement, channel.member, name => ranks.theirsAlone?.(name) === true);
+    const ids = [conversation];
+    if ('conversation' in ask.of && ask.of.conversation !== conversation) ids.push(ask.of.conversation);
     if (find) {
       const key = JSON.stringify([channel.device, conversation]);
       if (finds.has(key)) return refuse();
@@ -98,14 +111,14 @@ export async function sendHistory(
     }
     let moved = false;
     off = ctx.records.onChange(changed => {
-      if (changed.session === conversation || ('conversation' in ask.of && changed.session === ask.of.conversation)) moved = true;
+      if (ids.includes(changed.session)) moved = true;
     });
-    let original: OwnershipRead | null = null;
+    let original: Ended | null = null;
     if (!target) {
       if (!ctx.watchEngine) return refuse();
-      unwatch = ctx.watchEngine(conversation, () => { moved = true; });
-      original = await ended(ctx, conversation, dispatch);
-      if (!owns(original, first) || moved || !current(first)) return refuse();
+      for (const id of ids) unwatch.push(ctx.watchEngine(id, () => { moved = true; }));
+      original = await ended(ctx, ids, channel.member, first, dispatch);
+      if (!original?.current() || moved || !current(first)) return refuse();
     }
     // A device never chooses the heading, even when it asked for one explicitly.
     const input = { ...ask, of: { conversation, exact: true as const } }; // authorized, so never the one it went on in; the peer's own `of` stays here
@@ -134,16 +147,17 @@ export async function sendHistory(
     const result = { t: 'result' as const, id: m.id, ok: true as const, output };
     const prepared = bytes > 65536 && channel.capabilities.includes('rl2.light-opening') ? await packMessage(result) : result;
     if (moved || !first.current() || (original && !original.current())) return refuse();
-    const [final, last] = await Promise.all([ctx.ranks(channel.member, true), target ? null : ended(ctx, conversation, dispatch, true)]);
+    const final = await ctx.ranks(channel.member, true);
+    const last = target ? null : await ended(ctx, ids, channel.member, final, dispatch, true);
     if (!first.current() || moved || !current(final)) return refuse();
-    if (!target && (!original?.current() || !owns(last, final) || JSON.stringify(last?.statement) !== JSON.stringify(original.statement))) return refuse();
+    if (!target && (!original?.current() || !last?.current() || last.stamp !== original.stamp)) return refuse();
     if (target?.lane === 'B' && heard.get(target.appSessionId)?.some(p => p?.target.session !== conversation)) return refuse();
     channel.send(prepared, { flow: `call:${m.id}`, as: 'bulk' });
   } catch {
     return refuse();
   } finally {
     if (active) finds.delete(active);
-    unwatch?.();
+    for (const stop of unwatch) stop();
     off?.();
   }
 }

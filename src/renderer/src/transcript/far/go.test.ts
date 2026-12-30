@@ -251,6 +251,15 @@ describe('a session that started over since', () => {
     expect(drawn()).toEqual(['bu1', 'bu2']);
     expect(farOf(APP).said).toBeNull();
   });
+  it('takes the Open back, and what is held for it, with the access to the machine it was read from', async () => {
+    host.keep(BEFORE, talk(1, 9, 'b'));
+    expect(await go('bm2-u0', { conversation: BEFORE })).toBe('said');
+    expect(farOf(APP).said!.open).not.toBeNull();
+    endFarOf(() => false, (machine) => machine === OTHER_MACHINE);
+    expect(farOf(APP).said).not.toBeNull();
+    endFarOf(() => false, (machine) => machine === TEST_MACHINE);
+    expect(farOf(APP)).toEqual(NO_FAR);
+  });
   it('is offered likewise where that conversation has ended, over the present, which there is to go back to', async () => {
     host.keep(BEFORE, talk(1, 9, 'b')).ended = { at: null, title: 'Old work' };
     expect(await go('bm2-u0', { conversation: BEFORE })).toBe('said');
