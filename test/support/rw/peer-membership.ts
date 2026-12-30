@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { check } from './paired';
 
 type Machine = { machine: string; ref: string };
@@ -39,27 +38,4 @@ export function replicated(reader: Reader, writer: Machine, session: Session, se
     }
   }
   return false;
-}
-
-// The launcher supplies both machine identities and only the local scratch
-// paths. A remote cwd is compared to a signed field, never opened here.
-export function peerMembership(local: Local & Reader, remote: Machine, org: string, member: string) {
-  async function observed(ready: () => boolean) {
-    const deadline = performance.now() + 45_000;
-    try {
-      while (!ready()) {
-        if (performance.now() >= deadline) return false;
-        await delay(100);
-      }
-      return true;
-    } catch {
-      // A malformed or conflicting record is not a proof. After invocation
-      // this must withhold credit without losing a real sender observation.
-      return false;
-    }
-  }
-  return {
-    listed: (session: Session) => observed(() => listed(local, session, org, member)),
-    imported: (session: Session) => observed(() => replicated(local, remote, session, session.alias !== undefined)),
-  };
 }
