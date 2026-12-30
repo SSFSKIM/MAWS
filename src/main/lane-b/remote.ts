@@ -475,6 +475,10 @@ function withoutBarred(name: CommandName, answer: CommandResult<CommandName>, ba
     const value = answer.value as CommandOutput<'session.list'>;
     return { ok: true, value: { ...value, sessions: value.sessions.filter((record) => !barred(record.appId)) } } as CommandResult<CommandName>;
   }
+  if (name === 'session.digests') {
+    const value = answer.value as CommandOutput<'session.digests'>;
+    return { ok: true, value: { ...value, digests: value.digests.filter((digest) => !barred(digest.appSessionId)) } } as CommandResult<CommandName>;
+  }
   if (name === 'attention.list') return { ok: true, value: (answer.value as CommandOutput<'attention.list'>).filter((item) => !barred(item.appSessionId)) } as CommandResult<CommandName>;
   return answer;
 }

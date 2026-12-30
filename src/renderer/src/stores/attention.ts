@@ -73,7 +73,7 @@ export interface AttentionState {
   // applied, `sent`; proven never applied, `failed`, its controls and Retry back. A `failed` with no answer to send again:
   // the request was sent again under a new event, which is read afresh for the person to answer (`REQUEST_CHANGED`).
   deliveries: ReadonlyMap<AttentionId, Delivery>;
-  deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
+  deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null, delivered?: () => void): Promise<Outcome>; // delivered: on success, even past the unconfirmed bound
   // UX wave U1b M3 (the architect's ruling of 2026-11-15): the test reset's (`fillStores`), which no `setState` reaches:
   // the answers held in flight, so a case that left one out keeps no later case's answer from being sent. The app never
   // calls it.
@@ -127,7 +127,7 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
 // `recovered`: an answer this page does not hold, so there is none to retry; the person answers again.
 export type Delivery =
   | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
-  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; unsure?: true; recovered?: true }
+  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; delivered?: () => void; unsure?: true; recovered?: true }
   | { phase: 'unconfirmed'; detail: string };
 export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
 /** RW1: main's refusal for a bound remote answer whose result it could not resolve: it may or may not have been applied. */
@@ -625,7 +625,7 @@ export function createAttentionStore() {
       forgetAnswersInFlight() {
         answering.clear();
       },
-      deliver(item, answer, presented) {
+      deliver(item, answer, presented, delivered) {
         // RW1: an answer drawn for an incarnation the list has replaced since answers nothing: that request waits no more
         if (replacedSince(item)) return Promise.resolve('not_pending');
         const key = incarnationOf(item);
@@ -689,6 +689,7 @@ export function createAttentionStore() {
             const receipt = receiptOfAnswer(item, answer);
             if (call !== null && receipt !== null && stayed) get().recordReceipt(item.appSessionId, call, receipt);
             write({ phase: 'sent' });
+            if (stayed) delivered?.();
           } else if (outcome === 'not_pending') {
             if (answerPort.terminalOnly(item)) write(null); // P5 O9 M6: the terminal's to answer, still pending
             else {
@@ -706,7 +707,7 @@ export function createAttentionStore() {
           } else {
             // Lane A identifies an unknown outcome in the error's issues; its displayed words are not a protocol.
             const uncertain = !result.ok && (result.error.issues as { unknown?: unknown } | undefined)?.unknown !== undefined;
-            write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }), ...(uncertain && { unsure: true as const }) }, uncertain);
+            write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }), ...(delivered && { delivered }), ...(uncertain && { unsure: true as const }) }, uncertain);
           }
           return outcome;
         };

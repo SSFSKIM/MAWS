@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
-import { record, status } from '../../../test/support/builders';
+import { digest, record, status } from '../../../test/support/builders';
 import { deliver, FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
@@ -838,6 +838,22 @@ describe('session.events', () => {
     await vi.advanceTimersByTimeAsync(0); // its record read refused: board #525's reader's grade, said at once
     expect(await l.cmd('session.events', { appSessionId: 'app-theirs', afterSeq: null, limit: null })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
     expect(l.link.calls.filter((c) => c.name === 'session.events')).toHaveLength(2);
+  });
+
+  it('drops only the session whose access went during a digest snapshot, even if already granted again', async () => {
+    const l = lab();
+    const sub = await live(l);
+    const other = digest('app-2');
+    const route = routeLaneB((_machine, name, input) => dispatchOverLink(l.link, name, input), () => l.link, l.adapter);
+    let answer!: (result: CallResult) => void;
+    l.link.answers.set('session.digests', () => new Promise((resolve) => (answer = resolve)));
+    const reading = route(MINI, 'session.digests', undefined, { client: endableClientRef('page-1'), target: MINI });
+    sub.sink.ended('grade');
+    l.link.set('down');
+    l.link.set('up');
+    await live(l);
+    answer({ ok: true, output: { digests: [digest(APP, { lastAssistantLine: 'private' }), other] } });
+    expect(await reading).toEqual({ ok: true, value: { digests: [other] } });
   });
 
   // RW4: access taken away while the link stays up

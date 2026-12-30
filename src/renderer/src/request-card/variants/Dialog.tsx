@@ -13,6 +13,7 @@ import { useLayoutEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../../ipc/client';
 import { startInlineEdit } from '../../composer/resubmit-seam';
+import { useComposerStore } from '../../stores/composer';
 import type { UserRow } from '../../composer/edit-prefill';
 import type { MessageUuid } from '@shared/graph/ids';
 import { toast } from '../../stores/notices';
@@ -68,12 +69,16 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   const retry = () => !capturing && answer('retry_fallback', `Retry with ${payload.fallbackModel}`);
   const cancel = () => !capturing && answer('cancelled', 'Cancelled');
   const editPrompt = async () => {
+    const editing = useComposerStore.getState().inlineEdits.get(item.appSessionId);
     setCapturing(true);
     const prompt = await captureInitiatingPrompt(item.appSessionId);
     setCapturing(false);
     if (prompt === 'unread') return void toast({ level: 'warning', text: CARD_WORDS.promptNotRead, actions: [], dismissible: true }); // RW5: the request stays, to be answered or tried again
     if (prompt === 'none' || (prompt !== null && !prompt.editable)) return setNotEditable(true); // UX wave U5a, board ticket 714: rows can change between the render and the click
     answer('edit_prompt', 'Edit prompt', () => {
+      // A late confirmation must not overwrite an edit the person began or changed while waiting.
+      const now = useComposerStore.getState().inlineEdits.get(item.appSessionId);
+      if (now && now !== editing) return;
       if (prompt) startInlineEdit(item.appSessionId, prompt.messageUuid, 'edit'); // ticket 733a: the stored row, by its id
       else toast({ level: 'info', text: 'No prompt to edit', actions: [], dismissible: true });
     });

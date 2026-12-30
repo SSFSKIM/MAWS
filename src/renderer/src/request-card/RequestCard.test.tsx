@@ -15,8 +15,8 @@ import { record, status } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { connectKeys } from '../keymap/dispatcher';
 import { bindingsOf } from '../keymap/useKeyChord';
-import { selectPendingOf, useAttention } from '../stores/attention';
-import { resetComposerStore, useComposerStore } from '../stores/composer';
+import { ANSWER_CONFIRM_MS, selectPendingOf, useAttention } from '../stores/attention';
+import { resetComposerStore, setInlineEdit, useComposerStore } from '../stores/composer';
 import { useNotices } from '../stores/notices';
 import { useHosts } from '../stores/hosts';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
@@ -968,6 +968,31 @@ describe('a remote answer names the request it was given on', () => {
   beforeEach(() => {
     resetRemoteLaneBStore();
     applyRemoteSession(remoteSessionState(REMOTE));
+  });
+
+  it.each([false, true])('opens Edit prompt on a late success after the request left, unless another edit began (%s)', async (editing) => {
+    const b = builder();
+    b.turn('u-1', 'fix the build');
+    fake = fakeClient({ 'session.events': () => ({ events: b.events, lastSeq: b.events.length, complete: true }) });
+    window.maws = fake.client as unknown as PreloadBridge;
+    const dialog = { ...refusal, id: shown.id } as RequestEvent;
+    const item = itemFor(dialog, REMOTE);
+    const feed = (items: AttentionItem[]) => act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: false }));
+    feed([item]);
+    const view = render(draw(dialog, item));
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit prompt' }));
+    await flush();
+    expect(answers()).toEqual([{ kind: 'dialog', behavior: 'completed', result: 'edit_prompt' }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_CONFIRM_MS); });
+    vi.useRealTimers();
+    expect(useAttention.getState().deliveries.get(item.id)?.phase).toBe('unconfirmed');
+    expect(useComposerStore.getState().inlineEdits.has(REMOTE)).toBe(false);
+    feed([]);
+    view.unmount();
+    if (editing) setInlineEdit(REMOTE, { kind: 'edit', messageUuid: uuid('u-1'), seenCursor: uuid('u-1'), text: 'my new draft', images: [], bodies: {}, form: null });
+    await act(() => fake.reply('session.answer', { outcome: 'delivered' }));
+    expect(useComposerStore.getState().inlineEdits.get(REMOTE)).toMatchObject({ messageUuid: 'u-1', text: editing ? 'my new draft' : 'fix the build' });
   });
 
   it('a Retry sends the event it was given on, never the replacement the card shows since; a new answer names the replacement', async () => {

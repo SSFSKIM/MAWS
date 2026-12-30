@@ -70,6 +70,18 @@ async function lab({ peers = PEERS, terminal = false } = {}) {
 }
 
 describe('an app session', () => {
+  it('tells listeners when releasing the last stream clears the ledger alone', () => {
+    const link = new FakeLink();
+    const stated = createStatedSessions({ remote: () => link, log: () => {} });
+    link.tellLedgers({ 'engine-host': 'led-1' });
+    const ledgers: (string | null)[] = [];
+    stated.onChange(() => ledgers.push(stated.of(MINI, APP).ledger));
+    stated.streamed(MINI, APP, { lane: 'B', conversation: null, launch: null, current: false });
+    stated.streamed(MINI, APP, null);
+    expect(stated.of(MINI, APP)).toEqual(NOTHING);
+    expect(ledgers).toEqual(['led-1', null]);
+  });
+
   it('has its stream’s point and launch, its feed’s standing and its engine host’s ledger, and says each change once', async () => {
     const l = await lab();
     expect(l.of()).toEqual(NOTHING);
