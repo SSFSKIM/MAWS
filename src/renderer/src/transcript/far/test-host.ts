@@ -97,8 +97,8 @@ export class TestHost implements HistoryHost {
       if (long > this.textBound) part = { index: at, from: 0, side: 'after' };
     } else {
       if (from.branch !== branch) return { is: 'stale' };
-      const side = 'before' in from ? 'before' : 'after';
-      const edge = String('before' in from ? from.before : from.after);
+      const side = 'before' in from ? 'before' : 'after'; // around an edge: from it on
+      const edge = String('before' in from ? from.before : 'after' in from ? from.after : from.on);
       const [where, characters] = edge.split('/');
       const at = where === 'end' ? list.length : Number(where);
       if (characters !== undefined) part = { index: at, from: Number(characters), side };
