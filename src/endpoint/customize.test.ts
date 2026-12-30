@@ -1,5 +1,6 @@
 // A list of changes to this machine's setup under everything that can end it in the middle: what is told of each item, what
 // is on the disk meanwhile, and that no item is begun twice or without being written down.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,8 +25,9 @@ function machine(answers: (at: number) => End | null | Promise<End | null> = () 
   const customizer = new Customizer({
     dir: () => dir,
     dispatch: (async (_owner: string, name: string, input: { at: number; item: Item } | undefined) => {
-      asked.push(name === 'customization.apply' ? input!.item.id : name.replace('customization.', ''));
-      if (name !== 'customization.apply') return { ok: true };
+      const one = name === 'customization.apply' || name === 'customization.applyFiles';
+      asked.push(one ? input!.item.id : name.replace('customization.', ''));
+      if (!one) return { ok: true };
       const end = await answers(input!.at);
       return end === null ? { ok: false, error: { code: 'host_gone', message: 'PLANTED' } } : { ok: true, value: end };
     }) as never,
@@ -127,4 +129,19 @@ it('after an end in the middle tells what had been told, and does nothing of it 
   expect(ledger.query('op-2', now, false), 'one that never wrote a line').toMatchObject({ state: 'expired' });
   expect(next.asked).toEqual([]);
   expect(files()).toEqual([]);
+});
+
+it('begins nothing of a list whose files aren’t there, gives each its own, and has them gone after it', async () => {
+  const body = Buffer.from('Be brief.');
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  const text: Item = { do: 'text-put', id: 'CLAUDE.md', was: 'absent', size: 9, bundle: { sha256, from: 0 } };
+  const args: CustomizeArgs = { key: 'b'.repeat(64), items: [text, off('one')] };
+  const { customizer, asked, ends } = machine((at) => (at === 0 ? { is: 'done', kept: 'trash' } : DONE));
+  expect(await ends(args)).toBe('files');
+  const send = () => customizer.files.take({ member: 'me', device: '' }, { part: { id: 'i'.repeat(16), sha256, bytes: 9, offset: 0, data: body.toString('base64') } });
+  send();
+  expect(await ends(args)).toEqual(['done', 'done']);
+  expect(asked).toEqual(['CLAUDE.md', 'one@market', 'applied']);
+  expect(readFileSync(join(dir, 'customize', files()[0]!), 'utf8')).toContain('{"at":0,"is":"done","kept":"trash"}');
+  expect(await ends(args)).toBe('files');
 });

@@ -5,6 +5,7 @@
 // from here is asked in ./ChangeSheet.tsx, and how it goes and what came of it is told in place of, and then over, the lines.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
 import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -81,7 +82,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
   const { changing, ask } = useChanging(machine, theirs, held?.read?.at ?? null, () => void look());
-  const change = useChange({ machine, name, look: held?.read?.at ?? null, again: look, sent: () => void ask() });
+  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
   if (changing?.stands === 'going') return (
     <>
@@ -97,7 +98,8 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
-  const acts = can ? actsOf(read!.beside) : null;
+  const files = entry.capabilities?.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) === true;
+  const acts = can ? actsOf(read!.beside, files ? name : null) : null;
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
   return (
     <>
@@ -114,14 +116,14 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {update !== null && <div className="mt-4"><button type="button" className={PRIMARY} onClick={() => void update.run(machine, name)}>{update.label}</button></div>}
       {up && why === null && (
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {can && anyToList(read!.beside) && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
-          {(change.told !== null || !able || (changing === null && anyToList(read!.beside))) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
+          {can && anyToList(read!.beside, files) && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
+          {(change.told !== null || !able || (changing === null && anyToList(read!.beside, files))) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
         </div>
       )}
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} fills={(id) => read.beside.plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null)} />}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} fills={(id) => read.beside.plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null)} open={up ? (id) => void openFolder({ machine, path: `${read.beside.folder}/skills/${id}`, label: id }) : null} />}
           {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}

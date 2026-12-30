@@ -48,7 +48,7 @@ const record = (value: unknown): Record<string, unknown> | null => (typeof value
 const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 const named = (name: string): boolean => name.length > 0 && name.length <= LOOK_BOUNDS.name;
 
-class Looking {
+export class Looking {
   private left = FILES_BOUND.all;
   private many = LOOK_BOUNDS.allFiles;
   readonly where: Home;

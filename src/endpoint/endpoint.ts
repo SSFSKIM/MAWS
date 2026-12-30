@@ -101,6 +101,7 @@ import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LEDGER_NAMES, LedgerNames } from './ledger-names';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
 import { MACHINE_CUSTOMIZED_CAPABILITY } from '@shared/customized/contract';
 import { Customizer } from './customize';
 import { FATES_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -120,7 +121,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_DELETE_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_FILES_CAPABILITY, ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_DELETE_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -1865,6 +1866,7 @@ export class Endpoint implements EndpointModule {
     if (capability === 'rl2.delete-conversation') return this.#services?.engineHostOffers(ENGINE_DELETE_CAPABILITY) === true;
     if (capability === 'rl2.run-acts') return this.#services?.engineHostOffers(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) === true; // RW10 G10: an earlier host would drop a plan's mode
     if (capability === MACHINE_CUSTOMIZED_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_LOOK_CAPABILITY) === true;
+    if (capability === MACHINE_CUSTOMIZE_FILES_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY) === true && this.#services.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY);
     if (capability === MACHINE_CUSTOMIZE_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY) === true;
     if (capability === 'rl2.dynamic-sign-in') return this.#services?.engineHostOffers(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;

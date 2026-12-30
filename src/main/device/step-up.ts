@@ -382,7 +382,7 @@ function sentenceOf(action: string): string | null {
     case 'machine.restart':
       return 'Restart a part of MAWS on';
     case 'machine.customize':
-      return 'Change plugins on';
+      return 'Change the setup of';
     case 'forward.open':
       return 'Forward a port from';
     case 'artifacts.grantConnectorTool':
@@ -404,12 +404,12 @@ export function renderAction(a: Action, view: NamingView = null): StepUpPrompt {
   return renderNamed(a, machineNames(view));
 }
 
-/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; the look's key says nothing to a person and isn't told. */
+/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; a skill by its files, and none of what is in them; the look's key says nothing to a person and isn't told. */
 function customizeLines({ items }: Action['args']): string[] {
   return (Array.isArray(items) ? (items as unknown[]) : []).map((item, at) => {
-    const { do: act, id, values, ...more } = item as Record<string, unknown>;
+    const { do: act, id, values, files, ...more } = item as Record<string, unknown>;
     const names = typeof values === 'object' && values !== null ? Object.keys(values) : [];
-    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => name !== 'was' && name !== 'market').map(([name, value]) => `${name} ${json(value)}`), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : [])].join(', ');
+    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'bundle', 'size'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
   });
 }
 

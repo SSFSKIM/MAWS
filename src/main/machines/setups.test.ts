@@ -19,6 +19,7 @@ import type { HeldLook } from './customized';
 import { ActTable, type ActHandle, type ActRequest } from './remote/acts';
 import type { CallResult } from './remote/link';
 import { timingOf } from './remote/timing';
+import { createSetupFiles } from './setup-files';
 import { createMachineSetups, MACHINE_SETUPS_FILE, type Given, type MachineSetups } from './setups';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
@@ -101,7 +102,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'home')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }

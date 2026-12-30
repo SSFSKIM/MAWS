@@ -236,6 +236,8 @@ export const LATER_CAPABILITIES = [
   // and takes a list of changes to it (`machine.customize`, with `machine.customizing` for how far it is), while its engine
   // host can do each of them.
   'rl2.machine-customize', // MACHINE_CUSTOMIZE_CAPABILITY
+  // also of its skills and instructions: their bytes beforehand (`machine.customizePart`), and one's text (`machine.customizedText`).
+  'rl2.machine-customize-files', // MACHINE_CUSTOMIZE_FILES_CAPABILITY
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

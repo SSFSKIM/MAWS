@@ -7,12 +7,14 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
 import { CHOICE, DANGER, FIELD, PRIMARY } from '../../sessions/ui';
+import { BOTH, sendingWords } from './file-words';
+import { Both } from './SeeBoth';
 import { askedOf, CHANGE, lineOf, nameOf, optionWords, whyNot } from './change-words';
 
 type List = Extract<ListAnswer, { is: 'list' }>;
 /** Options that were ticked or typed, by their line and name; what is typed is here alone, and gone with the sheet. */
 type Given = ReadonlyMap<string, { at: number; name: string; value?: string }>;
-interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; given: Given; note: string | null; sending: boolean }
+interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; given: Given; seen: ReadonlySet<number>; note: string | null; sending: boolean }
 export interface Change {
   /** `agreed`: the digest of the command that the thing's marketplace asks to run. */
   begin(of: Thing | null, agreed?: string): Promise<void>;
@@ -24,7 +26,7 @@ export interface Change {
 }
 
 /** `look`: when what the page shows was read. `again`: looks once more and says when. `sent`: it left. */
-export function useChange({ machine, name, look, again, sent }: { machine: MachineRef; name: string; look: string | null; again(): Promise<string | null>; sent(): void }): Change {
+export function useChange({ machine, name, linux, look, again, sent }: { machine: MachineRef; name: string; linux: boolean; look: string | null; again(): Promise<string | null>; sent(): void }): Change {
   const [making, setMaking] = useState(false);
   const [told, setTold] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -40,7 +42,7 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
     let list = await ask(look, of, agreed);
     if (list?.is === 'none' && list.why === 'look') list = await ask(await again(), of, agreed); // another window looked since
     setMaking(false);
-    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), given: new Map(), note: null, sending: false });
+    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), given: new Map(), seen: new Set(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));
   };
   const confirm = async (from: Open) => {
@@ -53,19 +55,23 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
     if (said.is === 'refused') setTold(whyNot(said.why, name));
     else sent();
   };
+  const close = () => {
+    if (open?.sending === true) void ipc.invoke('customization.changing', { machine, question: open.list.question }); // its files are on their way, and nothing is to come of them
+    setOpen(null);
+  };
   return {
     begin, making, told,
-    dialog: open === null ? null : <Question name={name} open={open} onSet={(next) => setOpen({ ...open, ...next })} onConfirm={() => void confirm(open)} onClose={() => setOpen(null)} />,
+    dialog: open === null ? null : <Question machine={machine} name={name} linux={linux} open={open} onSet={(next) => setOpen((now) => now && { ...now, ...next })} onSeen={(at) => setOpen((now) => now && { ...now, seen: new Set([...now.seen, at]) })} onConfirm={() => void confirm(open)} onClose={close} />,
   };
 }
 
 const ORDER = ['added', 'raised', 'otherwise', 'asked'] as const;
 /** Whether anything of a line goes: one of options alone needs one of them. */
-const says = (thing: Listed, given: Given): boolean => thing.do !== 'plugin-set' || thing.options.some(({ is, name }) => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== ''));
-function Question({ name, open, onSet, onConfirm, onClose }: { name: string; open: Open; onSet(next: Partial<Pick<Open, 'ticked' | 'given'>>): void; onConfirm(): void; onClose(): void }) {
-  const { of, list, ticked, given, note, sending } = open;
+const says = (thing: Listed, given: Given): boolean => thing.file !== undefined ? thing.file.must === null || thing.file.must.some((name) => given.has(`${thing.at} ${name}`)) : thing.do !== 'plugin-set' || thing.options.some(({ is, name }) => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== ''));
+function Question({ machine, name, linux, open, onSet, onSeen, onConfirm, onClose }: { machine: MachineRef; onSeen(at: number): void; name: string; linux: boolean; open: Open; onSet(next: Partial<Pick<Open, 'ticked' | 'given'>>): void; onConfirm(): void; onClose(): void }) {
+  const { of, list, ticked, given, seen, note, sending } = open;
   const about = useId();
-  const { title, lead, act, danger } = askedOf(name, of, ticked.size);
+  const { title, lead, act, danger } = askedOf(name, of, ticked.size, list.things[0]);
   const groups = CHANGE.groups(name);
   const tick = (at: number) => { const next = new Set(ticked); if (!next.delete(at)) next.add(at); onSet({ ticked: next }); };
   const give = (at: number, option: string, value: string | boolean) => {
@@ -78,7 +84,7 @@ function Question({ name, open, onSet, onConfirm, onClose }: { name: string; ope
   const command = list.things.find((each) => each.command !== null)?.command ?? null;
   return (
     <Sheet title={title} describedBy={about} width="w-[min(620px,92vw)]" onClose={onClose} data-setup-change={of === null ? 'all' : of.do}>
-      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.every((each) => says(each, given))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? CHANGE.going(name) : null} submitClass={danger ? DANGER : PRIMARY}>
+      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.every((each) => says(each, given) && (each.file?.both !== true || seen.has(each.at)))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? (sendingWords(going, name) ?? CHANGE.going(name)) : null} submitClass={danger ? DANGER : PRIMARY}>
         <div id={about}>
           {note !== null && <p role="alert" className="m-0 mb-3 text-fg">{note}</p>}
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
@@ -86,7 +92,7 @@ function Question({ name, open, onSet, onConfirm, onClose }: { name: string; ope
             {ORDER.map((group) => [group, list.things.filter((each) => each.group === group)] as const).filter(([, things]) => things.length > 0).map(([group, things]) => (
               <section key={group} aria-label={groups[group] || undefined} className="border-t border-border py-2.5">
                 {groups[group] !== '' && <h3 className="m-0 mb-1.5 text-ui-sm font-normal text-fg-muted">{groups[group]}</h3>}
-                <ul className="m-0 list-none p-0">{things.map((each) => <Line key={each.at} thing={each} machine={name} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} given={given} onGive={(option, value) => give(each.at, option, value)} />)}</ul>
+                <ul className="m-0 list-none p-0">{things.map((each) => <Line key={each.at} thing={each} at={machine} question={list.question} seen={seen.has(each.at)} onSeen={() => onSeen(each.at)} machine={name} linux={linux} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} given={given} onGive={(option, value) => give(each.at, option, value)} />)}</ul>
               </section>
             ))}
           </div>
@@ -103,28 +109,33 @@ function Question({ name, open, onSet, onConfirm, onClose }: { name: string; ope
   );
 }
 
-function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void; given: Given; onGive(option: string, value: string | boolean): void }) {
-  const { words, runs } = lineOf(thing, machine);
-  const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{CHANGE.runs}</span> {runs}</>}</span>;
+function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked, onTick, given, onGive }: { at: MachineRef; question: string; seen: boolean; onSeen(): void; linux: boolean; thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void; given: Given; onGive(option: string, value: string | boolean): void }) {
+  const { words, runs, label = CHANGE.runs } = lineOf(thing, machine, linux);
+  const both = thing.file?.both === true;
+  const [shown, setShown] = useState(both && alone); // the one thing that was pressed is there to be read
+  const see = both && !alone ? <> <button type="button" aria-expanded={shown} aria-label={`${BOTH.see}: ${nameOf(thing)}`} className="cursor-default rounded-sm text-fg underline decoration-border-strong underline-offset-2 outline-focus focus-visible:outline-2" onClick={() => setShown(!shown)}>{BOTH.see}</button></> : null;
+  const texts = both && (shown || seen) ? <div hidden={!shown} className={alone ? '' : 'pl-6'}><Both machine={at} name={machine} question={question} at={thing.at} of={nameOf(thing)} seen={onSeen} /></div> : null;
+  const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{label}</span> {runs}</>}{see}</span>;
   const can = thing.no === null;
-  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed').map((option) => <OptionLine key={option.name} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
-  if (alone) return <li className="py-[3px]">{says}{options}</li>;
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed').map((option) => <OptionLine key={option.name} option={option} file={thing.file !== undefined} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  if (alone) return <li className="py-[3px]">{says}{options}{texts}</li>;
   return (
     <li>
       <label className={`grid grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${can ? '' : 'text-fg-muted'}`}>
-        <input type="checkbox" className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={ticked} disabled={!can} onChange={onTick} />
+        <input type="checkbox" className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={ticked} disabled={!can || (both && !seen)} title={both && !seen ? BOTH.first : undefined} onChange={onTick} />
         <span className={`truncate ${ticked ? 'text-fg' : 'text-fg-muted'}`} title={thing.id}>{nameOf(thing)}</span>
         {says}
       </label>
       {ticked && options}
+      {texts}
     </li>
   );
 }
 
 /** One option of a plugin that doesn't go by itself: a box for this Mac's, or a field for a secret. */
-function OptionLine({ option, machine, alone, given, onGive }: { option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+function OptionLine({ option, file, machine, alone, given, onGive }: { file: boolean; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
   const id = useId();
-  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine)}</span>;
+  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, file)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>

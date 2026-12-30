@@ -5,7 +5,11 @@
 // looked at again in that queue right before Claude Code is started: what isn't as it was shown is left. What came of it
 // is what the listing says afterwards, and Claude Code's own words are read here for the reason alone and go nowhere.
 import { createHash } from 'node:crypto';
-import { marketplaceWord, marksOfSource, pluginWord, type End, type Item, type Values, type WhyRefused } from '@shared/customized/act';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type * as z from 'zod';
+import { marketplaceWord, marksOfSource, pluginWord, type FileEndSchema, type PluginEndSchema, type PluginItem as Item, type Values } from '@shared/customized/act';
+import { TEXT_MAX, type FileItem } from '@shared/customized/act-files';
 import { marksUnder } from '@shared/customized/marks';
 import type { HostOn } from '@shared/host/runtime';
 import type { PluginOption } from '@shared/ipc/schema/customization';
@@ -13,6 +17,8 @@ import type { PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { PluginsAction, PluginsActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import type { PreRunCheck } from '../plugins/runner';
+import { ApplyingFiles, sweepReplaced } from './apply-files';
+import { lookingAt, textOf } from './files';
 import { lookAtPlugins, type LookDeps } from './look';
 
 export interface ApplyDeps extends LookDeps {
@@ -25,6 +31,8 @@ export interface ApplyDeps extends LookDeps {
   cancel(opId: string): boolean;
   reloadAll(cwd: string): void;
 }
+type End = z.infer<typeof PluginEndSchema>;
+type WhyRefused = NonNullable<End['why']>;
 type Failed = Extract<PluginsOutcome, { ok: false }>;
 type Looked = Awaited<ReturnType<typeof lookAtPlugins>>;
 
@@ -58,8 +66,11 @@ export class Applying {
   #token: string | null = null; // the item at work, by the word its asker gave it
   #opId: string | null = null;
   #stopped = false;
+  readonly #files: ApplyingFiles;
 
-  constructor(private readonly deps: ApplyDeps) {}
+  constructor(private readonly deps: ApplyDeps) {
+    this.#files = new ApplyingFiles(deps);
+  }
 
   /** Ends the item at work, if it is that one, where Claude Code can be ended. */
   stop(token: string): boolean {
@@ -70,12 +81,22 @@ export class Applying {
   }
 
   async one(token: string, key: string, item: Item): Promise<End> {
+    return this.#turn(token, async () => {
+      const { ok, path } = await this.deps.binary();
+      return ok ? await this.#do(key, item, path) : refused('no-claude');
+    });
+  }
+  /** A skill or an instruction (./apply-files.ts). `bundle`: the endpoint's file that has its bytes. */
+  async file(token: string, key: string, item: FileItem, bundle?: string): Promise<z.infer<typeof FileEndSchema>> {
+    return this.#turn(token, () => this.#files.one(key, item, bundle, () => this.#stopped));
+  }
+
+  async #turn<T>(token: string, work: () => Promise<T>): Promise<T | { is: 'not-begun' }> {
     if (this.#token !== null) return { is: 'not-begun' }; // the endpoint gives one at a time
     this.#token = token;
     this.#stopped = false;
     try {
-      const { ok, path } = await this.deps.binary();
-      return ok ? await this.#do(key, item, path) : refused('no-claude');
+      return await work();
     } finally {
       this.#token = this.#opId = null;
     }
@@ -195,6 +216,7 @@ const tokenOf = (op: string, at: number): string => createHash('sha256').update(
 export function registerApply(on: HostOn, deps: ApplyDeps): void {
   const applying = new Applying(deps);
   on('customization.apply', async ({ op, at, key, item }) => applying.one(tokenOf(op, at), key, item));
+  on('customization.applyFiles', async ({ op, at, key, item, bundle }) => applying.file(tokenOf(op, at), key, item, bundle));
   on('customization.applyStop', async ({ op, at }) => ({ stopped: applying.stop(tokenOf(op, at)) }));
   on('customization.options', async ({ plugins }) => {
     const env = await deps.captureEnv();
@@ -203,6 +225,14 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
     await Promise.all(Array.from({ length: 4 }, async () => { for (const id of next) told.push([id, await deps.options(id, env.HOME || '/').catch(() => [])]); }));
     return { plugins: Object.fromEntries(told) };
   });
+  // RW10 G11, P4: an instruction as it is here, for the owner who asks to see both, and what was replaced long ago
+  on('customization.text', async ({ key, id }) => {
+    const env = await deps.captureEnv();
+    const home = env.HOME || homedir();
+    const l = await lookingAt({ home, folder: env.CLAUDE_CONFIG_DIR || join(home, '.claude'), platform: deps.platform ?? process.platform }, key);
+    return l === null ? { is: 'unread' as const } : textOf(l, id, TEXT_MAX);
+  });
+  void deps.captureEnv().then((env) => sweepReplaced(env.HOME || homedir(), Date.now())).catch(() => {});
   on('customization.applied', async () => {
     const env = await deps.captureEnv();
     deps.reloadAll(env.HOME || '/');

@@ -1,10 +1,12 @@
 // UX2-K: cold, read-only configured inventory for Customize. These rows are not engine observations or connection
 // state. Only display metadata crosses IPC; a server's URL, command, arguments, headers and environment never do.
 import * as z from 'zod';
-import { EndSchema, ItemSchema } from '../../customized/act';
+import { FileEndSchema, PluginEndSchema, PluginItemSchema } from '../../customized/act';
+import { FileItemSchema, TextAnswerSchema, TextInputSchema } from '../../customized/act-files';
 import { BesideSchema } from '../../customized/beside';
 import { LookInputSchema, LookSchema } from '../../customized/contract';
 import { ChangeAnswerSchema, ChangeInputSchema, ChangingInputSchema, ChangingSchema, ListAnswerSchema, ListInputSchema } from '../../customized/list';
+import { BothAnswerSchema, BothInputSchema } from '../../customized/list-files';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
 
@@ -111,10 +113,13 @@ export const commands = {
   'customization.look': { input: LookInputSchema, output: LookSchema, owner: 'engine-host' }, // RW10 G11, main-only: this machine's half of a comparison, with a key the window never has
   // RW10 G11, main-only and asked by the endpoint alone (src/endpoint/customize.ts): the item at `at` of a list from another
   // machine, done here; its end where it can be ended; and the list is over, so this machine's chats read their plugins again
-  'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: ItemSchema }), output: EndSchema, owner: 'engine-host' },
+  'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: PluginItemSchema }), output: PluginEndSchema, owner: 'engine-host' },
+  // P4: the same of a skill or an instruction; `bundle`: the endpoint's file with its bytes
+  'customization.applyFiles': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: FileItemSchema, bundle: AbsolutePath.optional() }), output: FileEndSchema, owner: 'engine-host' },
   'customization.applyStop': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative() }), output: z.strictObject({ stopped: z.boolean() }), owner: 'engine-host' },
   // and main's own (P2): the options of plugins of this Mac, as Claude Code tells them, a secret's without its value
   'customization.options': { input: z.strictObject({ plugins: z.array(z.string().min(1).max(256)).max(256) }), output: z.strictObject({ plugins: z.record(z.string(), z.array(PluginOptionSchema)) }), owner: 'engine-host' },
+  'customization.text': { input: TextInputSchema, output: TextAnswerSchema, owner: 'engine-host' }, // P4, the endpoint's: an instruction as it is here, for an owner who asks to see both
   'customization.applied': { input: z.void(), output: z.void(), owner: 'engine-host' },
   // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
   'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },
@@ -122,6 +127,7 @@ export const commands = {
   'customization.list': { input: ListInputSchema, output: ListAnswerSchema, owner: 'main' },
   'customization.change': { input: ChangeInputSchema, output: ChangeAnswerSchema, owner: 'main' },
   'customization.changing': { input: ChangingInputSchema, output: ChangingSchema.nullable(), owner: 'main' },
+  'customization.both': { input: BothInputSchema, output: BothAnswerSchema, owner: 'main' }, // P4: an instruction of the held list as it is on both
   'customization.skillFile': { input: z.strictObject({ cwd: AbsolutePath.nullable(), path: AbsolutePath, app: z.enum(SKILL_FILE_APPS) }), output: SkillFileOutputSchema, owner: 'main' }, // UX wave U11
 } as const satisfies Record<`customization.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 export const events = {} as const;

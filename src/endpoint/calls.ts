@@ -103,6 +103,7 @@ import { randomUUID } from 'node:crypto';
 import { MACHINE_CUSTOMIZED_CALL, type Customized, type Look, type LookInput } from '@shared/customized/contract';
 import { marksUnder } from '@shared/customized/marks';
 import { mawsOf } from '@shared/customized/maws';
+import { MACHINE_CUSTOMIZED_TEXT_CALL, type TextInput } from '@shared/customized/act-files';
 import { MACHINE_CUSTOMIZING_CALL, type CustomizingInput } from '@shared/customized/act';
 import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
@@ -111,7 +112,7 @@ import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
-import { ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_FILES_CAPABILITY, ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
@@ -597,6 +598,7 @@ export class Calls {
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
     else if (m.name === MACHINE_CUSTOMIZING_CALL) run = this.ctx.customizing?.(channel.member, m.input as CustomizingInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
+    else if (m.name === MACHINE_CUSTOMIZED_TEXT_CALL) run = this.#customizedText(dispatch, m, decision);
     else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
     else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
@@ -937,6 +939,18 @@ export class Calls {
     return () => {
       stands();
       return look.ok ? { ok: true, output: { look: look.value as Look, maws } satisfies Customized } : { ok: false, code: 'unavailable' };
+    };
+  }
+
+  /** RW10 G11, P4: one instruction's text as it is here, by the rule of the look; what holds a key is said and not sent. */
+  async #customizedText(dispatch: EndpointServices['dispatch'], m: CallMessage, decision: Granted): Promise<Result | Step> {
+    const stands = () => { if (decision.stands?.() === false) throw new DecisionMoved(); };
+    stands();
+    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY)) return { ok: false, code: 'not-offered' };
+    const read = await dispatch('engine-host', 'customization.text', m.input as TextInput);
+    return () => {
+      stands();
+      return read.ok ? { ok: true, output: read.value } : { ok: false, code: 'unavailable' };
     };
   }
 

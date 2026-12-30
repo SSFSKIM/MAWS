@@ -11,7 +11,8 @@ import { Mark } from '../../ui/Mark';
 import { SPINNER } from '../../ui/spinner';
 import { ROW_ACT } from '../Folders';
 import { Part } from '../Part';
-import { CHANGE, endOf, nameOf, type EndPart } from './change-words';
+import { BESIDE } from './words';
+import { CHANGE, endOf, keptOf, nameOf, type EndPart } from './change-words';
 
 const ASK_MS = 1_000;
 
@@ -82,16 +83,18 @@ export function UnderWay({ changing, name, up, onStop }: { changing: Changing; n
 }
 
 /** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `fills`: the plugin's options can be. */
-export function CameOfIt({ changing, name, begin, fills }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; fills(id: string): boolean }) {
+export function CameOfIt({ changing, name, begin, fills, open }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; fills(id: string): boolean; /** Opens the skill's folder there. */ open: ((id: string) => void) | null }) {
   const ends = changing.things.map((thing) => ({ thing, ...endOf(thing, name, changing.stands) }));
   const of = (part: EndPart) => ends.filter((each) => each.part === part);
   const next = ({ thing }: (typeof ends)[number]): { label: string; name: string; go(): void } | null => {
     const command = thing.end?.command;
+    if (thing.without !== undefined && thing.do === 'skill-put' && open !== null) return { label: BESIDE.open(name), name: BESIDE.openOf(nameOf(thing), name), go: () => open(thing.id) };
     if (begin === null) return null;
     if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
     return thing.end?.is === 'done' && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
   };
   const done = of('done').map(({ thing }) => nameOf(thing));
+  const kept = keptOf(changing, name);
   const also = changing.also.map((id) => nameOf({ do: 'plugin-add', id }));
   return (
     <>
@@ -113,7 +116,7 @@ export function CameOfIt({ changing, name, begin, fills }: { changing: Changing;
           </ul>
         </Part>
       ))}
-      {done.length + also.length > 0 && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, also)}</p></Part>}
+      {(done.length + also.length > 0 || kept !== null) && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, also, kept)}</p></Part>}
     </>
   );
 }

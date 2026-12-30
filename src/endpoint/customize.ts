@@ -15,10 +15,12 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type End, type WhyRefused } from '@shared/customized/act';
+import { isFileItem, KEPT, type Kept } from '@shared/customized/act-files';
 import { ledgerFile, syncDirectory, writeAll } from '@shared/host/ledger-file';
 import type { OpLedger } from '@shared/host/op-ledger';
-import { ENGINE_CUSTOMIZE_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/host/socket-protocol';
 import type { SessionRanks } from './authorize';
+import { CustomizeFiles } from './customize-files';
 import type { EffectResult } from './endpoint-actions';
 import type { EndpointServices } from './services';
 
@@ -45,11 +47,20 @@ const refused = (code: string): EffectResult => ({ ok: false, error: { code } })
 
 export class Customizer {
   #work: Work | null = null;
+  /** What was sent for a list of skills and instructions before it (P4). */
+  readonly files: CustomizeFiles;
 
-  constructor(private readonly ctx: CustomizeContext) {}
+  constructor(private readonly ctx: CustomizeContext) {
+    this.files = new CustomizeFiles(() => ctx.dir());
+  }
 
   /** At the start: what the last process left in the middle is told to the ledger as far as it is known, and what no operation of the ledger still needs goes. */
   settle(ledger: OpLedger): void {
+    try {
+      this.files.sweep();
+    } catch (error) {
+      this.ctx.log(`endpoint: what was sent for a list of changes could not be put away: ${(error as Error).message}`);
+    }
     if (!ledger.readable) return; // it can't say which are left
     for (const { opId, claim } of ledger.orphans()) {
       if (claim.name !== MACHINE_CUSTOMIZE_ACT) continue;
@@ -70,9 +81,12 @@ export class Customizer {
     return () => (ranks.current() ? this.#owns(ranks) : null);
   }
 
-  async run(opId: string, member: string, { key, items }: CustomizeArgs): Promise<EffectResult> {
+  async run(opId: string, member: string, { key, items }: CustomizeArgs, device = ''): Promise<EffectResult> {
     if (this.#work !== null) return refused('busy');
     if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY)) return refused('not-offered');
+    if (items.some(isFileItem) && !this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY)) return refused('not-offered');
+    const bundles = this.files.of({ member, device }, items);
+    if (bundles === null) return refused('files');
     const work: Work = { opId, member, ends: [], at: null, stopped: false };
     this.#work = work;
     let begun = false;
@@ -89,13 +103,15 @@ export class Customizer {
         }
         begun = true;
         work.at = at;
-        const answer = await this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, item }).catch(() => null);
+        const answer = await (isFileItem(item)
+          ? this.ctx.dispatch('engine-host', 'customization.applyFiles', { op: opId, at, key, item, ...(bundles[at] !== undefined && { bundle: bundles[at] }) })
+          : this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, item })).catch(() => null);
         const read = answer?.ok === true ? EndSchema.safeParse(answer.value) : null;
         const end: End = read?.success === true ? read.data : { is: 'unknown' };
         work.at = null;
         work.ends.push(end);
         // the command of one that asks isn't among the words the file may hold
-        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }) });
+        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }), ...(end.kept !== undefined && { kept: end.kept }) });
         // the engine host ended, or this can't be written down any more: what hadn't begun isn't done
         if (read?.success !== true || !written) {
           work.ends.push(...items.slice(at + 1).map((): End => (written ? { is: 'not-begun' } : { is: 'refused', why: 'unwritten' })));
@@ -105,6 +121,7 @@ export class Customizer {
       return { ok: true, value: { ends: work.ends } };
     } finally {
       this.#work = null;
+      this.files.over({ member, device });
       if (begun) void this.ctx.dispatch('engine-host', 'customization.applied', undefined).catch(() => {});
     }
   }
@@ -184,11 +201,11 @@ export class Customizer {
       } catch {
         continue; // the last one, cut in the middle
       }
-      const { items, at, is, why, unset } = said;
+      const { items, at, is, why, unset, kept } = said;
       if (typeof items === 'number' && Number.isSafeInteger(items) && items > 0 && items <= 1024 && ends.length === 0) ends.push(...Array.from({ length: items }, (): End => ({ is: 'not-begun' })));
       if (typeof at !== 'number' || ends[at] === undefined) continue;
       const word = ENDS.find((end) => end === is);
-      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }) };
+      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }), ...(KEPT.includes(kept as Kept) && { kept: kept as Kept }) };
     }
     return ends.length === 0 ? null : ends;
   }

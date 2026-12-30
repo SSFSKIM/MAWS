@@ -10,6 +10,7 @@
 // P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md §F): the wake and the unlock come from main's one
 // wake source, which hears powerMonitor; a wake reaches every link's `wake` with its length, and the links share the
 // one reach that app.ts made, the hub's prober with it.
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
@@ -33,6 +34,7 @@ import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
 import { createRemoteSource, ownsItself, type Enrolled } from './remote/source';
+import { createSetupFiles } from './setup-files';
 import { createMachineSetups, MACHINE_SETUPS_FILE, type MachineSetups } from './setups';
 import { createMachinesSaid, MACHINE_SAID_FILE, type MachineSaidDeps, type MachinesSaid } from './said';
 
@@ -49,7 +51,7 @@ export interface MachinesDeps {
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
   wake: WakeSource; // P5 O15 M2b: main's wake notices and unlocks
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
-  register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | `customization.${'beside' | 'list' | 'change' | 'changing'}`>(name: N, handler: MainHandler<N>): void;
+  register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | `customization.${'beside' | 'list' | 'change' | 'changing' | 'both'}`>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   invokeOwn(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // RW10 G11: main's own calls, a main-only command's among them
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
@@ -152,7 +154,7 @@ export function startMachines(deps: MachinesDeps): Machines {
         deps.register('customization.beside', ({ machine }) => looks.look(machine as MachineRef));
         // P2: and what is changed there by it
         const changes = (setups = createMachineSetups({
-          ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held,
+          ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held, files: createSetupFiles(homedir()),
           mine: (machine) => ownsItself(deps.session, machine),
           mineNow: (machine) => remote.machines().some(({ ref, mine }) => ref === machine && mine === true),
           async marketplaces(folder) {
@@ -164,9 +166,10 @@ export function startMachines(deps: MachinesDeps): Machines {
             return answer.ok ? answer.value.plugins : {};
           },
         }));
+        deps.register('customization.both', ({ machine, question, at }) => changes.both(machine as MachineRef, question, at));
         deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
-        deps.register('customization.changing', ({ machine, stop }) => changes.changing(machine as MachineRef, stop === true));
+        deps.register('customization.changing', ({ machine, stop, question }) => changes.changing(machine as MachineRef, stop === true, question));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3
       }

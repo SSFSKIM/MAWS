@@ -35,6 +35,7 @@
 // RW10 G11 (docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md): `machine.customize {key, items}`, a member
 // owner's list of changes to the machine's setup, with its step-up (customize.ts). An orphan of it is no `expired` one
 // where its own file says how far it came. Its args, which name what is changed, are kept nowhere.
+// `machine.customizePart` is what its skills' and instructions' bytes come in before it (customize-files.ts).
 //
 // `machine.browserControl`'s claim has a null target, as the other acts': a query by the same member reads it whatever their standing on the
 // session, which tells them only of their own act.
@@ -42,6 +43,7 @@ import type { Action } from 'org-protocol';
 import { TerminalMedia, type MediaPart } from './media';
 import { OpLedger, type OpAnswer, type OpQueryAnswer } from '@shared/host/op-ledger';
 import { MACHINE_CUSTOMIZE_ACT, type CustomizeArgs } from '@shared/customized/act';
+import { MACHINE_CUSTOMIZE_PART, type CustomizePartArgs } from '@shared/customized/act-files';
 import { MACHINE_RESTART_ACT, type RestartArgs } from '@shared/machine/restart';
 import type { RemoteChannel } from './channels';
 import type { Customizer } from './customize';
@@ -65,12 +67,12 @@ export type EndpointActionsContext = {
   /** RW11 H5: a part of the machine restarted for the member (machine-restart.ts). */
   restart(member: string, args: RestartArgs): Promise<EffectResult>;
   /** RW10 G11: a list of changes to the machine's setup (customize.ts). */
-  customizer: Pick<Customizer, 'settle' | 'run' | 'kept' | 'standing'>;
+  customizer: Pick<Customizer, 'settle' | 'run' | 'kept' | 'standing' | 'files'>;
   now(): number;
   log(line: string): void;
 };
 
-export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT, MACHINE_CUSTOMIZE_ACT]);
+export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_PART]);
 
 export class EndpointActions {
   #ledger: OpLedger | null = null;
@@ -138,7 +140,8 @@ export class EndpointActions {
       if (action.action === 'forward.open') return await this.ctx.openForward(who, action.args.port as number);
       if (action.action === 'machine.browserControl') return this.#browserControl(action.args.appSessionId as string, action.args.epoch as string);
       if (action.action === MACHINE_RESTART_ACT) return await this.ctx.restart(who.member, action.args as RestartArgs);
-      if (action.action === MACHINE_CUSTOMIZE_ACT) return await this.ctx.customizer.run(action.opId, who.member, action.args as CustomizeArgs);
+      if (action.action === MACHINE_CUSTOMIZE_ACT) return await this.ctx.customizer.run(action.opId, who.member, action.args as CustomizeArgs, who.device);
+      if (action.action === MACHINE_CUSTOMIZE_PART) return { ok: true, value: this.ctx.customizer.files.take(who, action.args as CustomizePartArgs) };
       return await this.ctx.deliver(action.args.states, action.args.transitions);
     } catch (error) {
       return { ok: false, error: { code: 'internal', message: (error as Error).message } };

@@ -3,10 +3,12 @@
 import * as z from 'zod';
 import { MachineRefSchema } from '../machine/ref';
 import { EndSchema, ItemSchema } from './act';
+import { FILE_DOS } from './act-files';
+import { ListedFileSchema } from './list-files';
 
 export type Do = z.infer<typeof ItemSchema>['do'];
-const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove'] as const satisfies readonly Do[]);
-const ThingSchema = z.strictObject({ do: DoSchema, id: z.string().min(1).max(256) });
+const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove', ...FILE_DOS] as const satisfies readonly Do[]);
+const ThingSchema = z.strictObject({ do: DoSchema, id: z.string().min(1).max(1024) });
 export type Thing = z.infer<typeof ThingSchema>;
 
 /**
@@ -33,7 +35,8 @@ export const ListedSchema = ThingSchema.extend({
   on: z.boolean(), // it is turned on with it
   command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list
   /** Why it can't go. */
-  no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace']).nullable(),
+  no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace', 'large' /* a skill of more than goes */]).nullable(),
+  file: ListedFileSchema.optional(), // of a skill or an instruction
 });
 export type Listed = z.infer<typeof ListedSchema>;
 
@@ -47,7 +50,7 @@ export const ListAnswerSchema = z.discriminatedUnion('is', [
 export type ListAnswer = z.infer<typeof ListAnswerSchema>;
 
 export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(256),
-  options: z.array(z.strictObject({ at: z.number().int().nonnegative(), name: z.string().max(128), value: z.string().max(8192).optional() /* typed; else this Mac's, which was ticked */ })).max(256).optional(),
+  options: z.array(z.strictObject({ at: z.number().int().nonnegative(), name: z.string().max(1024), value: z.string().max(8192).optional() /* typed; else this Mac's, which was ticked */ })).max(256).optional(),
 });
 /** `refused`: nothing was done there. `sent`: it left, and `customization.changing` says what comes of it. */
 export const ChangeAnswerSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.enum(['over', 'sent']) }), z.strictObject({ is: z.literal('refused'), why: z.string() })]);
@@ -58,10 +61,10 @@ export const ChangingSchema = z.strictObject({
   sent: z.string(),
   stands: z.enum(['going', 'over', 'lost']),
   over: z.string().nullable(), // when it was known
-  things: z.array(ThingSchema.extend({ end: EndSchema.nullable(), asks: z.literal(true).optional() /* an option of it was left to be filled in */ })),
+  things: z.array(ThingSchema.extend({ end: EndSchema.nullable(), asks: z.literal(true).optional() /* an option of it was left to be filled in */, without: z.array(z.string()).optional() /* its files that stayed here, since they may hold a key */, here: z.literal(true).optional() /* it changed on this Mac since, so it wasn't sent */ })),
   now: z.number().int().nonnegative().nullable(), // the one at work
   stopping: z.boolean(),
   also: z.array(z.string()), // the plugins that came with them, by the look after it
 });
 export type Changing = z.infer<typeof ChangingSchema>;
-export const ChangingInputSchema = z.strictObject({ machine: MachineRefSchema, stop: z.literal(true).optional() });
+export const ChangingInputSchema = z.strictObject({ machine: MachineRefSchema, stop: z.literal(true).optional(), question: z.string().optional() /* that list isn't to go after all, if it hasn't left */ });
