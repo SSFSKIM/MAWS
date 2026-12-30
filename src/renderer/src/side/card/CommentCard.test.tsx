@@ -429,7 +429,7 @@ describe('the checkbox and the one send path', () => {
     expect(screen.queryByText('Screenshot')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove screenshot' })).toBeNull();
     const line = card()!.querySelector<HTMLElement>('[data-left-out]')!;
-    expect(line.textContent).toBe('1 screenshot is left out: Attachments to a session on another machine wait for uploads across machines');
+    expect(line.textContent).toMatch(/^1 screenshot is left out: .*Studio/);
     const row = box().closest('[data-send-row]')!;
     expect(row.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

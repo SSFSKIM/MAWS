@@ -174,12 +174,17 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.terminal-media',
+  'rl2.save-parts', // X10
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
   // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
   'rl2.attempt',
   // RW11 H3: the rights on it end where it reads that the org dropped it. An app reads it before it shows what a removal does.
   'rl2.removal',
+  // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
+  'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY
+  'rl2.search-places', // SEARCH_PLACES_CAPABILITY: session.search can name the message it quotes
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.

@@ -15,7 +15,7 @@ export const commands = [
 // P5 O7 M8: the machine's endpoint's read of a send's uploads, which no page sends
 // UX wave U6e: the grant of a file the person chose in main's chooser
 // UX wave U6b-4a: "Open in"'s admission of the path main hands another app
-export const mainOnlyCommands = ['files.readResolved', 'files.readUploads', 'files.grant', 'files.admit'] as const;
+export const mainOnlyCommands = ['files.readResolved', 'files.readUploads', 'files.grant', 'files.admit', 'files.writePart', 'files.writeOutsidePart'] as const;
 
 export const events = [
   'files.changed',

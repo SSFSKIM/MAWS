@@ -12,6 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
+import { takesMedia } from './media';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
@@ -355,6 +356,8 @@ export const OFFERS: Offers = {
     // The checkout's writes, under the services' ledger (`machine.op`), placed by their session with no launch context,
     // so the editor saves to an idle session's checkout without resuming it.
     'files.write': laneBMachine('act'),
+    'files.writePart': laneBMachine('act'),
+    'files.writeOutsidePart': laneBMachine('act'), // shell grade as before; a prefix must stay on the same engine session
     'files.upload': laneBMachine('act'),
     'scm.stage': laneBMachine('act'),
     'scm.unstage': laneBMachine('act'),
@@ -414,6 +417,8 @@ export const OFFERS: Offers = {
     'sminos.btw': laneA('act', 'converse'),
     'sminos.tell': laneA('act', 'converse'),
     'sminos.media': laneA('act', 'converse'),
+    'endpoint.mediaPart': { kind: 'act', executor: 'endpoint', target: 'session', grade: 'converse', accepts: takesMedia(false) },
+    'sminos.mediaCommit': { ...laneA('act', 'converse'), accepts: takesMedia(true) },
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
     'sminos.dismiss': laneA('act', 'approve'),
@@ -452,6 +457,7 @@ export const OFFERS: Offers = {
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.
     'attention.list': eachSession,
     'session.search': eachSession,
+    'attention.request': eachSession, // RW10 G1: a terminal session's alone; one MAWS runs has `session.pendingRequest`
     // P5 O8 M7b: a project's to-human entries (the journal's `channel.history`), each kept for a caller who views its
     // session, ranked lane by lane (channel-view.ts): to-human text is the session's content.
     'channel.history': eachSession,

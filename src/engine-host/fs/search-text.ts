@@ -7,8 +7,9 @@ import { envelopeSlices, MAX_ENVELOPE_CHECKS, pastedBodies, takeEnvelopesOut } f
 import { answerOutsideTranscript } from '@shared/engine/persons-message';
 import { pluginPrompt } from '@shared/engine/plugin-prompt';
 import { answeredBlock, ASK_STEER_OPENING, askSteerOpening } from '@shared/maws/ask';
+import { NO_CONTENT } from '@shared/wire/transcript';
 import { parseBash } from './backfill';
-import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
+import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
 
 // At worst JSON escaping costs six bytes per UTF-16 code unit: a page is < 1 MiB,
 // well below the shared detached transport's 64 MiB line cap.
@@ -18,7 +19,7 @@ const PAGE_WAIT_MS = 1000; // answer progress well before the supervisor's 10 s 
 // its last FINGERPRINT_BYTES before the offset digest to what they did: a rewritten or replaced file fails one of them,
 // and checking costs two small reads however large the transcript is.
 const FINGERPRINT_BYTES = 4096;
-interface Page { text: string; done: boolean; offset?: number; started?: boolean; head?: string }
+interface Page { spans: SearchSpan[]; text: string; done: boolean; offset?: number; started?: boolean; head?: string }
 interface Read { id: string; path: string; size: number; mtimeMs: number; from: number; ino: string; lastProgressAt: number; pending: Promise<Page> | null; resolve?: (page: Page) => void; reject?: (error: Error) => void }
 
 // Digest of a file's first and last FINGERPRINT_BYTES before `offset`. It is
@@ -42,7 +43,7 @@ async function fingerprint(createHash: (algorithm: string) => { update(data: Uin
 // consumed: a complete line, or a last line that has no newline yet but already parses (a torn one is left for the next
 // pass, which starts at it). Lines are split on \n alone; a transcript's JSON never holds a raw line break.
 const WORKER = String.raw`
-const { parentPort } = require('node:worker_threads');
+const { parentPort, workerData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const PAGE_CHARS = ${PAGE_CHARS};
 const FINGERPRINT_BYTES = ${FINGERPRINT_BYTES};
@@ -80,24 +81,33 @@ const KNOWN_ORIGINS = ['human', 'peer', 'plugin', 'task-notification', 'coordina
 function blocksOf(line) {
   let row;
   try { row = JSON.parse(line.toString('utf8')); } catch { return null; }
+  const message = typeof row?.uuid === 'string' && row.uuid.length > 0 && row.uuid.length <= 128 && /^[\w:-]+$/.test(row.uuid) ? row.uuid : null;
+  const block = (text, i) => ({ text, message, index: message && row.type === 'assistant' && i !== undefined ? (Number.isSafeInteger(row.apiBlockIndex) && row.apiBlockIndex >= 0 ? row.apiBlockIndex : 0) + i : undefined });
   const relayed = relayedOfRow(row);
-  if (relayed !== null) return [relayed.text];
+  if (relayed !== null) return [block(relayed.text)];
   if (row && ['user', 'assistant'].includes(row.type) && row.isMeta !== true && !isMadeUpFinalAnswer(row)) {
     const plugins = pluginPrompt(row);
-    if (plugins !== null) return [plugins.text];
+    if (plugins !== null) return [block(plugins.text)];
     const content = row.message?.content;
-    const texts = typeof content === 'string' ? [content] : Array.isArray(content)
-      ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text) : [];
+    // Backfill suppresses the engine's empty prompt and its synthetic no-response marker. Neither is a place.
+    const single = typeof content === 'string' ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' ? content[0].text : null;
+    if ((row.type === 'user' && single === ${JSON.stringify(NO_CONTENT)}) ||
+        (row.type === 'assistant' && row.isApiErrorMessage !== true && row.message?.model === '<synthetic>' && single === 'No response requested.')) {
+      // When locating a pre-upgrade snippet, keep its original occurrence, but with no place to land.
+      return workerData.legacy ? [{ text: single, message: null }] : [];
+    }
+    const texts = typeof content === 'string' ? [block(content)] : Array.isArray(content)
+      ? content.flatMap((b, i) => b && b.type === 'text' && typeof b.text === 'string' ? [block(b.text, i)] : []) : [];
     const kind = row.origin != null && typeof row.origin === 'object' ? row.origin.kind : undefined;
     const persons = row.type === 'user' && (kind === 'human' || !KNOWN_ORIGINS.includes(kind)) && !(typeof content === 'string' && parseBash(content) !== null);
-    return persons ? texts.map(searchableText).filter((text) => text !== null) : texts;
+    return persons ? texts.map((b) => ({ ...b, text: searchableText(b.text) })).filter((b) => b.text !== null) : texts;
   }
   return [];
 }
 async function* extract(file, size, from, started, expectHead) {
-  let page = '', first = !started, scanned = 0, consumed = from, readBytes = 0;
+  let page = '', spans = [], first = !started, scanned = 0, consumed = from, readBytes = 0;
   async function* emit(blocks) {
-    for (const block of blocks) {
+    for (const { text: block, message, index } of blocks) {
       const text = (first ? '' : '\n') + block;
       first = false;
       let offset = 0;
@@ -105,9 +115,10 @@ async function* extract(file, size, from, started, expectHead) {
         let count = Math.min(PAGE_CHARS - page.length, text.length - offset);
         const end = offset + count;
         if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end])) count -= 1;
+        spans.push(index === undefined ? [page.length, message] : [page.length, message, index]);
         page += text.slice(offset, offset + count);
         offset += count;
-        if (page.length >= PAGE_CHARS - 1) { yield page; page = ''; scanned = 0; }
+        if (page.length >= PAGE_CHARS - 1 || spans.length >= 1024) { yield { text: page, spans }; page = ''; spans = []; scanned = 0; }
       }
     }
   }
@@ -116,7 +127,7 @@ async function* extract(file, size, from, started, expectHead) {
     // A resumed pass keeps the text before from: if that prefix changed while this pass ran, the text is not the file's.
     if (expectHead && await fingerprint(createHash, file, from, FINGERPRINT_BYTES) !== expectHead) throw new Error('Transcript rewritten while indexing');
     const head = await fingerprint(createHash, file, consumed, FINGERPRINT_BYTES);
-    return { text: page, offset: consumed, started: !first, head };
+    return { text: page, spans, offset: consumed, started: !first, head };
   };
   if (size <= from) return await finish();
   const input = file.createReadStream({ autoClose: false, start: from, end: size - 1 });
@@ -137,7 +148,7 @@ async function* extract(file, size, from, started, expectHead) {
         const blocks = blocksOf(line);
         if (blocks) yield* emit(blocks);
         // Tool-only input also yields progress without scanning the file again.
-        if (scanned >= 4 * 1024 * 1024) { yield page; page = ''; scanned = 0; }
+        if (scanned >= 4 * 1024 * 1024) { yield { text: page, spans }; page = ''; spans = []; scanned = 0; }
       }
       if (at < chunk.length) { carry.push(chunk.subarray(at)); carryLength += chunk.length - at; }
     }
@@ -161,7 +172,7 @@ parentPort.on('message', (message) => {
     } else if (message.id === id) {
       const result = await reader.next();
       if (result.done) { await file.close(); file = null; reader = null; }
-      parentPort.postMessage(result.done ? { id, ...result.value, done: true } : { id, text: result.value, done: false });
+      parentPort.postMessage({ id, ...result.value, done: result.done });
     }
   }).catch(async (error) => {
     if (file) await file.close().catch(() => {});
@@ -172,13 +183,14 @@ parentPort.on('message', (message) => {
 `;
 
 export class SearchTextReader {
+  constructor(private readonly extraction?: 'legacy') {}
   private worker: Worker | null = null;
   private active: Read | null = null;
   private stopped = false;
 
   // A first call (no cursor) starts a pass: from byte 0, or from `resume.offset` when the file still agrees with it, and
   // the answer's `from` says which. The last page carries the `checkpoint` the next pass can resume from.
-  async read(path: string, cursor?: string, resume?: SearchCheckpoint): Promise<{ text: string; cursor: string | null; size: number; mtimeMs: number; from: number; checkpoint?: SearchCheckpoint }> {
+  async read(path: string, cursor?: string, resume?: SearchCheckpoint): Promise<{ spans: SearchSpan[]; text: string; cursor: string | null; size: number; mtimeMs: number; from: number; checkpoint?: SearchCheckpoint }> {
     if (this.stopped) throw new Error('Conversation reader stopped');
     if (cursor && (this.active?.id !== cursor || this.active.path !== path)) throw new Error('Conversation read expired; restart indexing');
     if (!cursor) {
@@ -213,7 +225,7 @@ export class SearchTextReader {
         if (page.done) this.active = null;
       }
       const checkpoint = page?.done ? { offset: page.offset!, ino: active.ino, head: page.head!, started: page.started! } : undefined;
-      return { text: page?.text ?? '', cursor: page?.done ? null : active.id, size: active.size, mtimeMs: active.mtimeMs, from: active.from, ...(checkpoint ? { checkpoint } : {}) };
+      return { spans: page?.spans ?? [], text: page?.text ?? '', cursor: page?.done ? null : active.id, size: active.size, mtimeMs: active.mtimeMs, from: active.from, ...(checkpoint ? { checkpoint } : {}) };
     } finally { clearTimeout(timer); }
   }
 
@@ -235,7 +247,7 @@ export class SearchTextReader {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker(WORKER, { eval: true });
+    const worker = new Worker(WORKER, { eval: true, workerData: { legacy: this.extraction === 'legacy' } });
     worker.on('message', (page: Page & { id: string; error?: string; progress?: boolean }) => {
       if (this.active?.id !== page.id) return;
       this.active.lastProgressAt = Date.now();
