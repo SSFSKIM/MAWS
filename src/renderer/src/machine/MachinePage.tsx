@@ -1,8 +1,8 @@
 // The page of one of the person's other machines (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, "The
 // page"; the drawings of RW11). Its head answers whether one can work there, with the first thing in the way and at most one
 // press that mends it; under that what is there and what of it works. It is drawn at once from what this Mac holds, with how
-// old that is, and asks the machine once: as it opens, as the person presses, and as they come back to it after a while. By
-// itself, never by a clock.
+// old that is, and asks the machine once: as it opens, as the person presses, as they come back to it after a while, and as
+// a MAWS that began anew there answers. By itself, never by a clock.
 import { useCallback, useEffect, useState } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, type Condition, type Fault, type Press } from '@shared/machine/condition';
@@ -36,7 +36,7 @@ const lookedAt = new Map<MachineRef, number>();
 /** Tests only. */
 export const forgetLooks = (): void => lookedAt.clear();
 
-function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
+function useLooks(machine: MachineRef, there: boolean, blank: boolean): () => Promise<boolean> {
   const look = useCallback(() => {
     lookedAt.set(machine, Date.now());
     return checkMachine(machine);
@@ -59,7 +59,14 @@ function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
       window.removeEventListener('focus', back);
     };
   }, [machine, there, shown, look]);
+  useEffect(() => void (blank && shown && look()), [blank, shown, look]);
   return look;
+}
+
+/** Its MAWS began anew and nobody looked there since: what the page had from the last look is gone with the one before. */
+function unlooked({ said }: MachineState): boolean {
+  const { live, may, facts } = said?.heard ?? {};
+  return live === true && may?.chat === true && facts?.parts.claude?.is === 'unknown' && facts.parts.claude.looked === undefined && said?.check === undefined;
 }
 
 export function MachinePage({ machine }: { machine: MachineRef }) {
@@ -67,7 +74,7 @@ export function MachinePage({ machine }: { machine: MachineRef }) {
   const found = useCondition(machine, now);
   const left = useMachines((s) => s.left.get(machine) ?? null);
   const roster = useMachines((s) => s.roster);
-  const look = useLooks(machine, found !== null);
+  const look = useLooks(machine, found !== null, found !== null && unlooked(found.entry));
   return (
     <div className="@container/machine h-full min-h-0 min-w-0 overflow-y-auto bg-bg text-ui text-fg" data-machine-page={machine}>
       <div className="mx-auto w-full max-w-3xl px-4 pt-[34px] pb-6">

@@ -156,10 +156,10 @@ export function checkedWords({ said }: MachineState, now: number, at: number | n
   if (said?.check === 'asking') return `${kind}Checking…`;
   return at === null ? kind.trim() : `${kind}Checked ${now - at < 60_000 ? 'just now' : formatAgo(now - at)}`;
 }
-/** When what is told of the machine now was looked at last; for a reader for whom nobody looks, when it was said. */
+/** When what is told of the machine now was looked at last, null where nobody looked yet; for a reader for whom nobody looks, when it was said. */
 export function checkedAt({ said }: MachineState): number | null {
   const heard = said?.heard;
   if (heard?.live !== true) return null;
   const looks = Object.values(heard.facts?.parts ?? {}).flatMap((says) => (says?.looked === undefined ? [] : [Date.parse(says.looked)]));
-  return looks.length > 0 ? Math.max(...looks) : Date.parse(heard.at);
+  return looks.length > 0 ? Math.max(...looks) : heard.may?.chat === true ? null : Date.parse(heard.at);
 }

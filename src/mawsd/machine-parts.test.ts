@@ -170,6 +170,18 @@ describe('a look', () => {
     expect((await scene({ shell: { read: async () => ({ PATH: '' }), answered: () => false } }).parts.check()).claude.is).toBe('unknown');
   });
 
+  it('calls neither a sign-in nor sminos missing while the shell that may name another place for them hasn’t answered', async () => {
+    installed();
+    const registry = (configHome: string) => file(join(configHome, 'plugins/installed_plugins.json'), '{"version":2,"plugins":{}}');
+    registry(join(home, '.claude'));
+    answers['auth status'] = { status: 1, stdout: '{"loggedIn": false}' };
+    let answered = false;
+    const { parts } = scene({ shell: { read: async () => ({ PATH: '' }), answered: () => answered } });
+    expect(await parts.check()).toMatchObject({ claude: { is: 'unknown', version: '2.1.358' }, sminos: { installed: null, running: null } });
+    answered = true;
+    expect(await parts.check()).toMatchObject({ claude: { is: 'signed-out' }, sminos: { installed: false, running: false } });
+  });
+
   it('asks no sign-in where chats go through the gateway, by MAWS’s setting or the machine’s own', async () => {
     installed();
     file(join(dir, 'machine-route.json'), '{"version":1,"defaultRoute":"gateway"}');

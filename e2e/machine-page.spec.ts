@@ -105,8 +105,8 @@ const picture = async (page: Page, name: string) => {
 /** What New chat's menu says of the machine, read as a person opens it. */
 const inMenu = async (page: Page, name: string): Promise<string> => {
   await sidebarOf(page).getByRole('button', { name: 'New chat', exact: true }).click();
-  await page.getByRole('button', { name: 'Machine This Mac', exact: true }).click();
-  await page.getByRole('menu', { name: 'Choose a machine' }).getByRole('menuitem', { name: 'Remote machine' }).click();
+  await page.getByRole('button', { name: /^Machine (This Mac|studio)$/ }).filter({ visible: true }).click(); // the last chat's place is the next one's
+  await page.getByRole('menu', { name: 'Choose a machine' }).getByRole('menuitem').click();
   const menu = page.getByRole('menu', { name: 'Machines' });
   await expect(menu).toContainText(NAME, { timeout: 15_000 });
   await picture(page, name);
@@ -235,7 +235,7 @@ for (const direct of [false, true]) {
       }
       expect(s.a.consoleErrors()).toEqual([]);
     } catch (error) {
-      console.log(`[machine-page] shown: ${await shown(page).innerText({ timeout: 2_000 }).catch(() => 'no page')}\n[machine-page] held: ${JSON.stringify(await entry(page, scene).catch(() => null))}\n[machine-page] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+      console.log(`[machine-page] ${error instanceof Error ? error.message : String(error)}\n[machine-page] shown: ${await shown(page).innerText({ timeout: 2_000 }).catch(() => page.locator('body').innerText())}\n[machine-page] held: ${JSON.stringify(await entry(page, scene).catch(() => null))}\n[machine-page] ${NAME}: ${scene.b.log().slice(-6_000)}`);
       throw error;
     } finally {
       for (const { description } of test.info().annotations) console.log(`[machine-page] ${description}`);

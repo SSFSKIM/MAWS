@@ -94,6 +94,20 @@ describe('what it asks', () => {
     expect(checks(), 'opened again within the minute').toBe(2);
   });
 
+  it('looks once at a machine whose MAWS began anew, and not again for one that then says no more', () => {
+    roster(studio());
+    page();
+    expect(checks()).toBe(1);
+    const anew = parts({ claude: { is: 'unknown' } });
+    act(() => roster(studio(anew)));
+    expect(checks()).toBe(2);
+    expect(document.querySelector('[data-machine-said]')!.textContent, 'nobody looked yet').not.toContain('Checked');
+    act(() => roster(studio({ said: { ...anew.said, check: 'asking' } })));
+    act(() => roster(studio({ said: { ...anew.said, check: 'failed' } })));
+    act(() => roster(studio(parts({ claude: { is: 'unknown', looked: iso() } }))));
+    expect(checks()).toBe(2);
+  });
+
   it('asks nothing while another page covers it, and looks as it is uncovered', () => {
     roster(studio());
     const at = (shown: boolean) => <ShownProvider shown={shown}><MachinePage machine={OTHER_MACHINE} /></ShownProvider>;
