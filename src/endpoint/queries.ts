@@ -248,6 +248,10 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // A terminal draft's claim names the engine session directly. Never resolve it as a record of a successor.
+    if (owner === 'machine' && value.name === 'session.terminalDraft.set' && isText(value.target)) {
+      return { state: value.state as string, ...done, binding: { member: value.member, target: { lane: 'A', session: value.target }, name: value.name } };
+    }
     // The question sheet's C6.1: a sheet act's target, placed again by the sheet's resolver (an id no record names now
     // places nowhere: no binding). Who may hear of it at all is judged first, from what the ledger stored and the asker's
     // own class, as authorization's `#query` would judge it: another member's op is `grade` and a web-cards asker's

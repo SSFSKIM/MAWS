@@ -500,6 +500,9 @@ const c4Commands = {
   },
   'session.drafts.get': { input: appSession, output: DraftSchema.nullable(), owner: 'machine' },
   'session.drafts.set': { input: z.strictObject({ appSessionId: AppSessionIdSchema, draft: DraftSchema.nullable(), replaces: z.string().nullable().optional() /* P5 O8 M6a: STALE_DRAFT_WORDS */ }), output: z.void(), owner: 'machine' },
+  // RW10 G9: name the engine session even on a cold open, before the client knows the record. A write always names its base.
+  'session.terminalDraft.get': { input: z.strictObject({ session: SessionIdSchema }), output: DraftSchema.nullable(), owner: 'machine' },
+  'session.terminalDraft.set': { input: z.strictObject({ session: SessionIdSchema, draft: DraftSchema.nullable(), replaces: z.string().nullable() }), output: z.strictObject({ cleared: z.string() }).optional(), owner: 'machine' },
   // Main allocates the ids and the `kind: 'replay'` record, then dispatches session.replay.launch; a failed launch
   // removes the record again and fails with the launch's error (a `timeout` also cancels the launch on the host).
   'session.replay.start': {

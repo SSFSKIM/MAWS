@@ -28,7 +28,8 @@ function scene() {
   row.setAttribute('data-row-id', KEPT);
   scroller.append(row);
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect;
-  row.getBoundingClientRect = () => ({ top: y, bottom: y + 50 }) as DOMRect;
+  let height = 50;
+  row.getBoundingClientRect = () => ({ top: y, bottom: y + height }) as DOMRect;
   scroller.scrollBy = vi.fn((to: ScrollToOptions) => {
     y -= to.top ?? 0;
   }) as never;
@@ -44,10 +45,10 @@ function scene() {
   const handle = { scrollElement: scroller, following: false, scrollToEnd: vi.fn(), scrollToIndex } as unknown as TranscriptListHandle;
   const list = { current: handle };
   const initial = rowsOf('time:turn:e1', KEPT);
-  const view = renderHook(({ rows, loading }: { rows: Row[]; loading: boolean }) => useKeepPlaceThroughOlderRows(list, rows, loading, (id) => rows.findIndex((r) => r.id === id)), {
-    initialProps: { rows: initial, loading: false },
+  const view = renderHook(({ rows, loading, grew }: { rows: Row[]; loading: boolean; grew?: boolean }) => useKeepPlaceThroughOlderRows(list, rows, loading, (id) => rows.findIndex((r) => r.id === id), grew), {
+    initialProps: { rows: initial, loading: false } as { rows: Row[]; loading: boolean; grew?: boolean },
   });
-  return { view, initial, row, scroller, handle, at: () => y, moveTo: (to: number) => void (y = to) };
+  return { view, initial, row, scroller, handle, at: () => y, moveTo: (to: number) => void (y = to), grow: (to: number) => void (height = to) };
 }
 
 describe('the reader’s place through an older page', () => {
@@ -57,6 +58,14 @@ describe('the reader’s place through an older page', () => {
     s.moveTo(400); // the list lost its anchor: the page's rows went in above the kept row
     s.view.rerender({ rows: rowsOf('time:turn:u1', 'user:u1', 'divider:turn:u1', KEPT), loading: false });
     expect(s.at()).toBe(100);
+  });
+
+  it('a row the page grew at its start is kept by its end, which is what the reader has read down to', () => {
+    const s = scene();
+    s.view.rerender({ rows: s.initial, loading: true });
+    s.grow(950); // the 900 px of the same message before what was held of it
+    s.view.rerender({ rows: rowsOf('time:turn:e1', KEPT), loading: false, grew: true });
+    expect(s.at()).toBe(-800);
   });
 
   it('a live row drawn while the page is on its way does not spend the restoration', () => {

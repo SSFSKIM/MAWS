@@ -539,7 +539,9 @@ describe('session.events of a live launch reaches the transcript before it (tick
     while (!(await followed()) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50)); // the transcript's follow reads the appended turn
     expect(await followed()).toBe(true);
     const second = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null });
-    expect(second.earlier, 'the seam is where it was: just before the launch').toBe(first.earlier);
+    // the seam is where it was, just before the launch: told by its pages, for a read slower than the answer's 50 ms wait
+    // gives the same seam a cursor of another name
+    expect(second.earlier).toBeDefined();
     const older = await pagesBefore(second.earlier!);
     expect(prompts(older)).toEqual(before);
     expect(prompts(second.events)).toEqual(['prompt 7']);

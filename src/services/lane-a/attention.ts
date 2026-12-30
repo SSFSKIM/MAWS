@@ -18,7 +18,7 @@
 // else. Each acceptance, state and grace's end is applied one at a time, and the list told after each is a function of
 // the marks and the last fresh state (`marksAfter`, `waitingOf`, pure, the clock passed in).
 import type { AppSessionId } from '@shared/graph/ids';
-import type { LaneARaised } from '@shared/ipc/schema/lane-a';
+import type { AcceptedAt, LaneARaised } from '@shared/ipc/schema/lane-a';
 import { laneAEntryOf as entryOf, type LaneAEntry } from '@shared/lane-a/attention-entry';
 import type { LaneAView } from './driver';
 
@@ -58,7 +58,7 @@ interface Session {
 export interface LaneAAttention {
   update(appId: AppSessionId, view: LaneAView | null): void;
   /** The bridge took an answer to `request` (its 200): hidden at once, if the session's list holds it. */
-  accepted(appId: AppSessionId, request: string): void;
+  accepted(appId: AppSessionId, request: string, at?: AcceptedAt): void;
   /** How many of what the list holds as waiting stop the session: every request but an asynchronous question (its digest's). */
   stopping(appId: AppSessionId): number;
   stop(): void;
@@ -136,13 +136,18 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
       const pending = new Set(view.state.pending.map((r) => r.request));
       for (const request of [...session.seen.keys()]) if (!pending.has(request)) session.seen.delete(request);
       for (const raised of view.state.pending) if (!session.seen.has(raised.request)) session.seen.set(raised.request, at);
+      // A fresh snapshot may already list another appearance without an intervening settlement.
+      if (session.marks.size > 0) {
+        const before = new Map(session.raised.map((r) => [r.request, r.appearance]));
+        for (const r of view.state.pending) if (before.get(r.request) !== r.appearance) session.marks.delete(r.request);
+      }
       session.raised = view.state.pending;
       decide(session);
       tell(appId, session);
     },
-    accepted(appId, request) {
+    accepted(appId, request, at) {
       const s = sessions.get(appId);
-      if (!s || !s.raised.some((r) => r.request === request)) return; // not listed: nothing to hide
+      if (!s || !s.raised.some((r) => r.request === request && (at === undefined || (at.launch === s.launch && at.appearance === r.appearance)))) return; // not listed: nothing to hide
       const prior = s.graces.get(request);
       if (prior !== undefined) clearTimeout(prior);
       s.marks = new Map(s.marks).set(request, now() + graceMs);

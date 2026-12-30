@@ -8,11 +8,9 @@
 // `urgency: 'high'` takes the accent border. It stays in view when its turn folds (isPersistentRow). E2 (M5): once the
 // host recorded a file (it has a deliverable id), its name is a button that opens it; P3-L M6b: the id is the File
 // artifact's, opened in the panel's Artifacts tool.
-// P5 O7 M4: on a lane B session on another machine both buttons would act on that machine's desktop. P5 O7 M5a (A10):
+// P5 O7 M4: on a session on another machine both buttons would act on that machine's desktop. P5 O7 M5a (A10):
 // Open externally opens a copy of the file here (the actions' `openDelivered`, lane-b/open-copy.ts); Reveal in Finder
-// stays greyed, and the line says where the file is ("on <machine>", in view whether or not the buttons show). Ticket
-// 627: a terminal (lane A) session there over RL2 has no copy route here: both are greyed, each with the window's
-// helper's sentence. The word cut (T101): a greyed button keeps the keyboard (`aria-disabled`, as UnavailableButton
+// stays greyed, and the line says where the file is ("on <machine>", in view whether or not the buttons show). The word cut (T101): a greyed button keeps the keyboard (`aria-disabled`, as UnavailableButton
 // draws it), its sentence its tooltip and description, and the copy's sentence is Open externally's tooltip the same way;
 // where nothing points, each tip's sentence stands after its button, the two one unit of the actions so a wrap keeps
 // them together (the touch rule, ticket 830). Ticket 815: the full path is the name's tip, the name taking the keyboard
@@ -27,7 +25,7 @@ import { Tip, unavailableClickProps } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
 import { DELIVERY, deliveryHeading } from '../../model/copy';
 import type { Row } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useGiven, useRowSession } from '../context';
 import { FileIcon } from './icons';
 
 type DeliveryRow = Extract<Row, { kind: 'delivery' }>;
@@ -51,11 +49,12 @@ function FileAction({ words, name, reason, fact, disabled, onPress }: { words: s
 }
 
 function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files'][number]; appSessionId: AppSessionId | null; actionable: boolean }) {
-  const actions = useActions();
+  const openArtifact = useGiven('openArtifact');
+  const [openDelivered, revealDelivered] = [useGiven('openDelivered'), useGiven('revealDelivered')];
   const [problem, setProblem] = useState<{ text: string } | null>(null); // a new object per refusal, so each one is shown its full time
   const recorded = actionable ? file.id : null; // E2: the artifact id the name opens; none while pending or refused
   const elsewhere = useElsewhereMachine(appSessionId); // P5 O7 M4
-  const notOpened = useRemoteUnavailable(appSessionId, 'files.openExternal'); // a lane B session's opens a copy instead
+  const notOpened = useRemoteUnavailable(appSessionId, 'files.openExternal'); // a remote session's opens a copy instead
   const notRevealed = useRemoteUnavailable(appSessionId, 'files.reveal');
   // why a button is greyed, else what it does here (a copy of a file on another machine), else nothing
   const opens = elsewhere !== null ? { reason: null, fact: COPY_WORDS.title(elsewhere) } : { reason: notOpened, fact: null };
@@ -73,9 +72,9 @@ function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files
   return (
     <li className="transcript-delivery-file" data-path={file.path}>
       <Tip content={file.path} description={file.path}>
-        {recorded !== null ? (
+        {recorded !== null && openArtifact !== null ? (
           // E2: a recorded file's name opens its artifact (P3-L M6b)
-          <button type="button" className="transcript-delivery-name transcript-delivery-open" disabled={appSessionId === null} onClick={() => appSessionId && actions.openArtifact(appSessionId, recorded)}>
+          <button type="button" className="transcript-delivery-name transcript-delivery-open" disabled={appSessionId === null} onClick={() => appSessionId && openArtifact(appSessionId, recorded)}>
             {file.name}
           </button>
         ) : (
@@ -85,10 +84,10 @@ function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files
         )}
       </Tip>
       <TouchFact className="min-w-0 [overflow-wrap:anywhere]">{file.path}</TouchFact>
-      {actionable && (
+      {actionable && openDelivered !== null && revealDelivered !== null && (
         <span className="transcript-delivery-actions" data-on-hover="">
-          {opensExternally(file.name) && <FileAction words={DELIVERY.openExternally} name={file.name} {...opens} disabled={appSessionId === null} onPress={run(actions.openDelivered)} />}
-          <FileAction words={DELIVERY.reveal} name={file.name} {...reveals} disabled={appSessionId === null} onPress={run(actions.revealDelivered)} />
+          {opensExternally(file.name) && <FileAction words={DELIVERY.openExternally} name={file.name} {...opens} disabled={appSessionId === null} onPress={run(openDelivered!)} />}
+          <FileAction words={DELIVERY.reveal} name={file.name} {...reveals} disabled={appSessionId === null} onPress={run(revealDelivered!)} />
         </span>
       )}
       {actionable && elsewhere !== null && <span className="transcript-delivery-elsewhere">{ELSEWHERE_WORDS.on(elsewhere)}</span>}

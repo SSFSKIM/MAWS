@@ -52,13 +52,14 @@ import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
 import * as peers from './schema/peers'; // the Peers spec's M1
 import * as triage from './schema/triage'; // the attention sidebar
 import * as fleet from './schema/fleet'; // the Fleet page
+import * as history from './schema/history';
 import * as folder from './schema/folder'; // RW9 F1
 import * as messages from './schema/messages'; // the Inbox
 import * as pulls from './schema/pulls'; // pull requests
 import * as ssh from './schema/ssh'; // board ticket 934, Add machine over SSH
 
 // One entry per namespace, checked against NAMESPACES at compile time and at run time.
-const modules = { folder /* RW9 F1 */, session, engine, fs, git, pty, layout, attention, settings, files /* C8c */, plugins, marketplaces /* E8 */, voice /* E9 */, maws /* E1 */, scm /* E6 */, side /* E3 */, host /* E10 */, browser /* E4a */, mods /* P2-C */, ownerChannel /* P2-C M4 */, artifacts, spaces /* P3-A M4 */, library /* P3-L M1 */, designSystems /* P3-D */, presentations /* P3-C M6 */, connectors /* P3-H H3b */, delivery /* P4-B5 */, customization /* UX2-K */, catalog /* P4-AGG M2 */, daemon /* P5 O2 M5 */, machine /* P5 O6 M1 */, machines /* P5 O6 M3 */, org /* P5 O8 M1 */, laneA /* P5 O9 M2 */, machineSettings, clientPort /* P5 O3-D */, render /* P5 O5 M3 */, remote /* P5 O7 M2 */, intent /* RW6 */, browserEngine /* P5 O17 */, channel /* P5 O8 M7b */, endpoint /* P5 O8 M6b */, projects /* the project registry's M12 */, sheet /* the question sheet's C3 M2 */, taskBoard /* the Task Board's B3 M1 */, ssh /* board ticket 934 */, peers /* the Peers spec's M1 */, triage /* the attention sidebar */, pulls /* pull requests */, messages /* the Inbox */, fleet /* the Fleet page */ } satisfies Record<
+const modules = { history, folder /* RW9 F1 */, session, engine, fs, git, pty, layout, attention, settings, files /* C8c */, plugins, marketplaces /* E8 */, voice /* E9 */, maws /* E1 */, scm /* E6 */, side /* E3 */, host /* E10 */, browser /* E4a */, mods /* P2-C */, ownerChannel /* P2-C M4 */, artifacts, spaces /* P3-A M4 */, library /* P3-L M1 */, designSystems /* P3-D */, presentations /* P3-C M6 */, connectors /* P3-H H3b */, delivery /* P4-B5 */, customization /* UX2-K */, catalog /* P4-AGG M2 */, daemon /* P5 O2 M5 */, machine /* P5 O6 M1 */, machines /* P5 O6 M3 */, org /* P5 O8 M1 */, laneA /* P5 O9 M2 */, machineSettings, clientPort /* P5 O3-D */, render /* P5 O5 M3 */, remote /* P5 O7 M2 */, intent /* RW6 */, browserEngine /* P5 O17 */, channel /* P5 O8 M7b */, endpoint /* P5 O8 M6b */, projects /* the project registry's M12 */, sheet /* the question sheet's C3 M2 */, taskBoard /* the Task Board's B3 M1 */, ssh /* board ticket 934 */, peers /* the Peers spec's M1 */, triage /* the attention sidebar */, pulls /* pull requests */, messages /* the Inbox */, fleet /* the Fleet page */ } satisfies Record<
   Namespace,
   { commands: object; events: object }
 >;
@@ -68,6 +69,19 @@ describe('ipc schema', () => {
   it.each(NAMESPACES)('names/%s.ts lists exactly schema/%s.ts’s keys, once each', (ns) => {
     expect([...NAMES[ns].commands]).toEqual(Object.keys(modules[ns].commands).filter((name) => !MAIN_ONLY_COMMANDS.includes(name as never)));
     expect([...NAMES[ns].events]).toEqual(Object.keys(modules[ns].events).filter((name) => !MAIN_ONLY_EVENTS.includes(name as never)));
+  });
+
+  it('accepts a bounded place or an edge of that branch, never a path or an unbound edge', () => {
+    expect(isCommandName('history.window')).toBe(true);
+    const ask = (maxBytes: number, from: unknown, of: unknown = { conversation: 'e' }) => validateCommandInput('history.window', { of, from, maxBytes }).ok;
+    const place = { around: { message: 'm', words: 'first' } };
+    expect(ask(8192, place)).toBe(true);
+    expect(validateCommandInput('history.window', { of: { conversation: 'e' }, agent: 'worker', from: { end: true }, maxBytes: 8192 }).ok).toBe(true);
+    expect(ask(8191, place)).toBe(false);
+    expect(ask(1048576, { after: 'edge', branch: 'b' }, { appSessionId: 'app' })).toBe(true);
+    expect(ask(1048577, place)).toBe(false);
+    expect(ask(8192, { before: 'edge' })).toBe(false);
+    expect(ask(8192, place, { path: '/tmp/log' })).toBe(false);
   });
 
   it('knows registered names only, never prototype keys', () => {

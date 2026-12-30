@@ -26,6 +26,7 @@ import { enrollmentOnDisk, unloadedAnswer, UNENROLLED_STATUS } from '../endpoint
 import type { CheckoutSource, FleetOptions, InboxOptions, MessageOptions, QuestionOptions, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind, TaskStoreOptions } from '../endpoint/index';
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
+import type { MachineParts } from './machine-parts';
 import { lazyRegistry } from './projects-seam';
 import type { LazySpine } from './spine-seam';
 
@@ -79,9 +80,11 @@ export interface DaemonServices {
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
   wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   engineHostLists(capability: string): boolean; // P5 O7 M8: the engine host's welcome on the link lists it now; false while no link is up
+  engineHostOffers(capability: string): boolean; // RW10 X9: a request for it finds a host that lists it: the one on the link, else the next to start, of this build
   // P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the spine's project channel
   // journal, which the endpoint hands lane A's to-human entries to (sminos's sub-less RL10 host messages): `spineChannel`
   channel: { record(entry: NewHostEntry): void };
+  parts?: MachineParts; // RW11 H1: what this machine's parts are, for the endpoint to say (machine-parts.ts)
   log(line: string): void;
 }
 

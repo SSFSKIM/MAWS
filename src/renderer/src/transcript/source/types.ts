@@ -24,6 +24,8 @@ export interface TranscriptSource {
   // from the style the session runs under), so the to-human view is in force over a window that holds none (the store's
   // `inForce`); false when none does or the source cannot say. The pager's own word for a source with `older`.
   olderMessage?(): boolean;
+  // Additive (RW10 P9): the walk back to a message, of a source that pages by other means than `older` (lane A's plane)
+  readonly reach?: Required<Pick<OlderPages, 'seek' | 'stopSeek'>>;
 }
 
 // A history the host answers one window at a time: whether older history remains, a page on its way, the last page
@@ -41,6 +43,8 @@ export interface OlderPagesState {
   // Additive (RW5, launch.ts): what is older and not loaded begins with events of the running launch that the key holds
   // light: the line "Loading earlier work" stands above the first row
   unread?: true;
+  // Additive (RW10 P3, ../far/window.ts): the last page grew the first text at its start: its row is kept where it ends
+  grewAtStart?: boolean;
 }
 
 export interface OlderPages {
@@ -48,7 +52,7 @@ export interface OlderPages {
   loadOlder(): void;
   // Additive: a jump to a message older than what is loaded walks back to the page holding it (older.ts `seek`), and
   // the reader may give up on the way.
-  seek?(target: MessageUuid, progress?: (share: number) => void): Promise<SeekResult>;
+  seek?(target: MessageUuid, progress?: (share: number | null) => void): Promise<SeekResult>;
   stopSeek?(): void;
   // Additive (RW5): of a launch that opened light, its content for what the reader or an action needs whole now (a
   // result too large to travel with the rest, a turn to copy), and for what they will likely want next, of which no

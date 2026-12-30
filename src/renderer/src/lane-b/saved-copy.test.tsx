@@ -455,7 +455,7 @@ describe('shown', () => {
   it('gives the place also to a session’s own transcript that was there first, while its reader has not moved', async () => {
     let still = true;
     const bring = vi.fn();
-    const off = listMounted(REMOTE, { now: () => null, opened: () => still, bring });
+    const off = listMounted(REMOTE, { now: () => null, opened: () => still, bring, stand: () => null, settle: () => {}, element: null });
     recordTranscriptScroll(REMOTE, { following: true, anchor: 'r9', within: 0 }); // it came to rest at its end
     for (const moved of [false, true]) {
       still = !moved;

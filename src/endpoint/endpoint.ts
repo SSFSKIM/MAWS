@@ -107,8 +107,9 @@ import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
+import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -300,6 +301,7 @@ export class Endpoint implements EndpointModule {
   readonly sheetCount: SheetCount | null;
   /** The feeds (P5 O7 M4): a session's `checkout` feed; the machine's `attention` feed (M6). */
   readonly planeFeeds: PlaneFeeds;
+  readonly says: MachineSaysFeeds; // RW11 H1
   /** Lane B sessions' checkout bounds, which the `checkout` rule and the `checkout` feed both read. */
   readonly checkoutBounds: CheckoutBounds;
   /** P5 O7 M5a: the `artifact` rule's placements per channel, which its decisions, `library.list` and the feed read. */
@@ -914,7 +916,16 @@ export class Endpoint implements EndpointModule {
       if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
       return this.#services.dispatch(...request);
     };
-    this.ledgerNames = new LedgerNames({ dispatch, log });
+    this.ledgerNames = new LedgerNames({
+      dispatch,
+      dir: () => {
+        if (this.#services === null) throw new Error('the endpoint has not started');
+        return this.#services.machine.stateDir;
+      },
+      engineLinked: () => this.#engineLinked,
+      engineHostLedger: (closed) => this.#engineLedger(closed),
+      log,
+    });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
     const placeListingRecord = (appSessionId: string) => placeRecord(appSessionId, { dispatch, log, members: this.rl10.members });
     this.leases = new Leases({
@@ -968,7 +979,7 @@ export class Endpoint implements EndpointModule {
       rl10: this.rl10,
       dispatch,
       hold: (reason, standing?: boolean) => this.#services?.hold(reason, standing) ?? (() => {}),
-      engineHostLedger: (closed) => (this.#engineHostLedger = closed),
+      engineHostLedger: (closed) => this.#engineLedger(closed),
       offers,
       leases: this.leases, // P5 O7 M5c
       ranks, // the question sheet's C6.1: a sheet act's standing check
@@ -985,7 +996,7 @@ export class Endpoint implements EndpointModule {
       own: this.own,
       rl10: this.rl10,
       dispatch,
-      engineHostLedger: (closed) => (this.#engineHostLedger = closed),
+      engineHostLedger: (closed) => this.#engineLedger(closed),
       // P5 O8 M6b: a record act's lane B session, as the members join holds it
       placeSminos: (session) => {
         const app = this.rl10.members.get(session)?.lane === 'B' ? this.rl10.members.appSessionId(session) : null;
@@ -1102,7 +1113,27 @@ export class Endpoint implements EndpointModule {
       }),
       now: this.deps.now,
     };
+    // RW11 H1: what this machine says of itself (machine-says.ts): the `machine` feed and `machine.check`
+    this.says = new MachineSaysFeeds({
+      parts: () => this.#services?.parts ?? null,
+      rights: async (member) => {
+        const ref = this.#services?.machine.ref;
+        const org = this.#org;
+        if (ref === undefined || !org?.ready) return { rights: [], owner: false };
+        const owners = await machineOwners(org.head().state, ref, org.certificates(), new Date(this.deps.now()));
+        return { rights: await this.#rights(member), owner: Array.isArray(owners) && owners.includes(member) };
+      },
+      stamp: () => [this.#org?.ready ? this.#org.head() : null, this.#org?.ready ? this.#org.certificates() : null, this.#state?.ledger ?? null, this.policy.current().read_only],
+      closed: () => (this.policy.current().read_only ? 'read-only' : this.#org?.ready && this.#org.actionsRefusal() !== null ? 'org-old' : null),
+      turnsAt: () => (this.#org?.ready ? this.#org.actionsUntil() : null),
+      sminos: () => this.rl10.sminosHere(),
+      chatsClosed: () => this.#engineHostLedger !== null,
+      now: this.deps.now,
+      log,
+    });
+    this.#unseam.push(this.policy.onChange(() => this.says.accessMoved()), this.rl10.onLink((connected) => this.says.sminosLinked(connected)));
     this.planeFeeds = new PlaneFeeds({
+      says: this.says,
       dispatch,
       bounds: this.checkoutBounds,
       ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
@@ -1143,6 +1174,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
       subscription: (channel, sub) => this.subscriptions.get(channel, sub),
@@ -1163,6 +1195,7 @@ export class Endpoint implements EndpointModule {
       now: this.deps.now, // P5 O7 M5c review 1: an acquisition's bound, on the gate's clock
       ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
       engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // P5 O7 M8
+      engineHostOffers: (capability) => this.#services?.engineHostOffers(capability) ?? false, // RW10 X9
       setup,
       cursors: channelCursors,
       readerMoved: (member, appSessionId) => this.planeFeeds.readerMoved(member, appSessionId), // P5 O8 M6a: their other devices
@@ -1170,6 +1203,7 @@ export class Endpoint implements EndpointModule {
       restated: () => this.#restated || (this.rl10.members.sessions().length > 0 && !this.rl10.members.restating), // H8: `endpoint.listings`
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
+      machineCheck: (channel) => this.says.check(channel), // RW11 H1
       sheetBindings, // the question sheet's C6.1
       sheetListed, // the question sheet's C6.1: `attention.list`'s terminal sheet items
       log,
@@ -1308,6 +1342,7 @@ export class Endpoint implements EndpointModule {
         this.#engineLinked = link.connected;
         this.planeFeeds.standingsMoved();
         if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger
+        if (link.connected) this.#engineLedger(null); // RW11 H1: nor does the last one's closed ledger say anything of it
         if (!link.connected) {
           this.planeB.unlinked(); // RW4
           this.rl10.members.hostLinkLost(); // ticket 851 (the prestart panel, scalpel-5#1): a settlement begun on it decides nothing more
@@ -1319,6 +1354,7 @@ export class Endpoint implements EndpointModule {
         this.planeB.relinked(); // P5 O3-D D41: each streaming of the link, every subscription catches up from its cursor
       }),
     );
+    this.says.begin();
     if (state.refusing !== null) return;
     // A provisioning interrupted mid-set (O14 M1) is whole again before anything below reads the directory.
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
@@ -1376,6 +1412,7 @@ export class Endpoint implements EndpointModule {
     await this.actions.stop();
     this.peerRpc.stop();
     this.subscriptions.stop();
+    this.says.stop();
     this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
     this.rl10.members.stopMarks();
     this.streams.stop();
@@ -1662,6 +1699,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
@@ -1687,6 +1725,12 @@ export class Endpoint implements EndpointModule {
         void this.endpointRecords.setAddresses(urls);
       },
     });
+  }
+
+  #engineLedger(closed: string | null): void {
+    if ((this.#engineHostLedger !== null) === (closed !== null)) return void (this.#engineHostLedger = closed);
+    this.#engineHostLedger = closed;
+    this.says.moved(); // RW11 H1
   }
 
   /** The member's grades on this machine: all three for an owner, else what a grant in force gives. */
