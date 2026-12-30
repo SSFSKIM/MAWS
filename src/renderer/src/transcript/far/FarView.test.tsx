@@ -318,6 +318,22 @@ describe('the seam (P4)', () => {
     expect(far()).not.toBeNull();
   });
 
+  it('waits for an open find bar, which would go with the window', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(20, 40));
+    await go('m14-u0');
+    act(() => paneControlsIn(far())!.find!.open());
+    await waitFor(() => expect(far().querySelector('[data-transcript-find]')).not.toBeNull(), { timeout: 5000 });
+    act(() => far().focus());
+    await towards(40);
+    expect(far()).not.toBeNull();
+    fireEvent.keyDown(far().querySelector('.transcript')!, { key: 'Escape' });
+    await waitFor(() => expect(far().querySelector('[data-transcript-find]')).toBeNull());
+    await wheel(far(), -60);
+    await towards();
+    expect(far()).toBeNull();
+  });
+
   it('is a line that the conversation goes on now where the two are not the same', async () => {
     const events = talk(1, 24);
     host.keep(C, events);
