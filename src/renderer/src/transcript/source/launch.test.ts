@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { isHead } from '../model/cut';
 import { builder, tool } from '../model/test-events';
 import { CONTENT_STEP } from '@shared/graph/light-event';
+import type { Opening, Seam } from '../../lane-b/open-launch';
 import { LaunchPages, type ReadContent, type ReadRecent } from './launch';
 import { HistoryPager } from './older';
 
@@ -88,4 +89,36 @@ it('gives what was asked with the opening before it reads on ahead of the reader
   pages.ahead(new Set(whole().map(({ id }) => id)));
   await vi.waitFor(() => expect(reading).toHaveBeenCalled());
   expect(brought).toEqual([newest.id]);
+});
+
+// RW10 G13: where the transcript before a launch ends is read once it is on screen
+it('says that there is more until the transcript before the launch was read, whatever became of the first try, and takes no other launch’s answer', async () => {
+  const asked: { of: Opening; answer(seam: Seam): void }[] = [];
+  const pager = new HistoryPager(async () => ({ events: [], earlier: null }) as never, (page) => page, () => {});
+  const pages = new LaunchPages(pager, async () => null, CONTENT_STEP, null, { earlier: async () => 'none', seam: (of) => new Promise((answer) => asked.push({ of, answer })) });
+  const open = (launchId: string) => {
+    const events = [at(newest, 2)];
+    pages.forget();
+    pages.opened({ opening: { launchId, build: 'b', events, light: [], lastSeq: 2, lightThrough: null }, rows: [], of: { launchId, build: 'b' }, revision: 1 });
+    pager.started(events, null, [], false, pages.behind);
+    pages.ahead(new Set()); // painted
+  };
+  const more = () => pages.state.getState().more;
+  open('one');
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  asked[0]!.answer({ is: 'unread', why: 'no link' });
+  await new Promise((done) => setTimeout(done));
+  expect(more()).toBe(true);
+  pages.loadOlder(); // the reader gets there
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+
+  open('two');
+  await vi.waitFor(() => expect(asked).toHaveLength(3));
+  expect(asked[2]!.of.launchId).toBe('two');
+  asked[1]!.answer({ is: 'read', earlier: null, olderMessage: false }); // the first launch's, late
+  await new Promise((done) => setTimeout(done));
+  expect(more()).toBe(true);
+  asked[2]!.answer({ is: 'read', earlier: 'cursor' as EventId, olderMessage: true });
+  await vi.waitFor(() => expect(pager.cursor).toBe('cursor'));
+  expect(pages.state.getState()).toMatchObject({ more: true, olderMessage: true });
 });

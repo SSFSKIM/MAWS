@@ -87,6 +87,11 @@ describe('whether the present can take the window’s place', () => {
     expect(meetingAt(at('user:u2'), { state: from(talk()) }, light)).toEqual({ is: 'light', events: [event] });
     expect(meet('user:u2', from(talk()), now)).toBe('joined');
   });
+  it('doesn’t wait for a witness, which is read by nobody but who needs all of it', () => {
+    const now = from(talk());
+    const prompt = now.turns.get(now.order[1]!)!.events.find((event) => event.kind === 'user.message')!.id;
+    expect(meetingAt(at('user:u2'), { state: from(talk()) }, { ...now, cut: { unread: new Set<EventId>(), heads: new Set<EventId>(), witnesses: new Set<EventId>([prompt]) } })).toEqual({ is: 'joined' });
+  });
   it('does not count the turns the present shows as taken back', () => {
     const now = from((b) => { talk((c) => c.end(['u2']))(b); });
     const hidden = { ...now, hidden: { turns: new Set([now.order[1]!]), fromTurn: now.order[1]!, branches: new Map() } as never };

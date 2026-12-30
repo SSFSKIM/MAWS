@@ -5,7 +5,7 @@
 // another reader of the same session, a rewind. Once it is quiet and all is read back, what is drawn is what the whole
 // launch makes; no read that failed was taken for an answer on the way, and nothing of one opening for another's.
 import { isDeepStrictEqual } from 'node:util';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { spelled } from '@shared/graph/light-event';
