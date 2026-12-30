@@ -217,6 +217,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         await b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.side-threads' } });
         await expect.poll(async () => { const link = await linkOf(page, b.ref); return link?.state === 'up' && link.capabilities?.includes('rl2.side-threads') === false; }, { timeout: 60_000 }).toBe(true);
         await openSurface(page, 'Browser');
+        await panel().getByRole('button', { name: 'Load', exact: true }).click(); // a tab kept from before waits to be looked at
         const card = await pick();
         const box = card.getByRole('checkbox', { name: 'Send to main' });
         await expect(box).toBeChecked();
