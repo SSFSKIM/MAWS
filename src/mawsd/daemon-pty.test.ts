@@ -6,13 +6,14 @@
 // P5 O7 M3 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M3 "The pty stream"): a remote act through the pty
 // host's ledger (`pty.op`, src/pty-host/ops.ts), sent through the endpoint seam as the endpoint sends it, beside a local
 // reader that holds the credit, and across mawsd's restart with the pty host adopted.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { createHostRuntime, type HostRegister } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { HIGH_WATERMARK } from '../pty-host/flow';
+import { anchorOf } from '../services/index/anchor';
 import { openPtyOpsLedger, ptyOps } from '../pty-host/ops';
 import { ptyHostRegister, type PtyHostRegister } from '../pty-host/register';
 import { writeScratchShellHome } from '../../test/support/shell-home';
@@ -56,7 +57,7 @@ afterEach(async () => {
 
 // The pty host's real handlers, each request recorded as it arrives. Under a kill gate, `pty.op` and `pty.opQuery` are
 // the real ledger's over the real table, its kill held until the gate opens.
-function bringUp(pid: number) {
+function bringUp(pid: number, older: object = {}) {
   const gate = killGate;
   const real = ptyHostRegister({ hostVersion: '9.9.9', capture: async () => ({ ...ENV }), launcher: ENV, ...(gate === null && { opsDir: scene.ptyProfile.dir }) });
   registers.push(real);
@@ -91,7 +92,7 @@ function bringUp(pid: number) {
       emit,
       client,
     );
-  return scene.serve(scene.ptyProfile, { pid, runtime: createHostRuntime(recorded) });
+  return scene.serve(scene.ptyProfile, { pid, runtime: createHostRuntime(recorded), ...older });
 }
 
 const table = () => {
@@ -171,6 +172,34 @@ describe('the pty host’s output credit while no app is attached', () => {
     expect(scene.spawn.mock.calls.length).toBe(spawns); // adopted
     expect(table().inspect(ptyId).flow.mode).toBe('flowing');
     expect(scene.apps.filter((each) => !each.closed)).toEqual([]); // no app opened
+  });
+});
+
+describe('an older pty host, met after an update', () => {
+  // as the builds before `pty.countsAll` answer: a terminal no session has is in no count
+  const meetOlder = async (open: boolean) => {
+    const pid = 71_001;
+    const older = bringUp(pid, { buildId: 'older-build', counts: { liveSessions: 0, rows: 0 }, capabilities: ['socket.ptyFrames'] });
+    const host = await older;
+    if (open) {
+      const path = realpathSync.native(scene.root);
+      expect(await table().spawnIn({ chat: 'chat-before', label: 'before', cols: 80, rows: 24, folder: { path, anchor: anchorOf(lstatSync(path, { bigint: true })) } })).toMatchObject({ status: 'started' });
+    }
+    await scene.start();
+    return host;
+  };
+
+  it('is kept while a terminal opened before a chat runs in it, though it says that nothing does', async () => {
+    const host = await meetOlder(true);
+    await until(() => calls.some(({ name }) => name === 'pty.all'), WAIT_MS, 'the question what runs there');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(host.exits).toEqual(['idle']); // which a pty host doesn't heed
+    expect(table().all().ptys).toMatchObject([{ alive: true }]);
+  });
+
+  it('is asked to exit once it is found to hold none', async () => {
+    const host = await meetOlder(false);
+    await until(() => host.exits.includes('now'), WAIT_MS, 'the exit');
   });
 });
 
