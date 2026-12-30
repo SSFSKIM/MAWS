@@ -202,12 +202,15 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G8: a peer’s li
       const pressed = performance.now();
       const owner = 'life-owner-marker';
       const op = await client.wake(session, owner);
-      const peer = await dial(b, carrier, add);
-      const [, uuid] = await Promise.all([
+      const recovery = dial(b, carrier, add);
+      const [, , uuid] = await Promise.all([
         until('a new holder from the human press', () => pid() > 0 && pid() !== awake, 25_000)
           .then(() => mark('owner press to new holder', pressed)),
-        peer.recover(op).then(id => { mark('owner press to queried entry', pressed); return id; }),
+        until('owner words on the machine', () => read(b.transcript(session)).includes(owner))
+          .then(() => mark('owner press to words in target transcript', pressed)),
+        recovery.then(peer => peer.recover(op)).then(id => { mark('owner press to queried entry', pressed); return id; }),
       ]);
+      const peer = await recovery;
       const snapshot = await peer.open(session);
       assert(snapshot.rows.some(r => r.uuid === uuid && r.sessionId === session && JSON.stringify(r).includes(owner)));
       mark('owner press to words in remote snapshot', pressed);
@@ -221,17 +224,31 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G8: a peer’s li
       const resumed = await peer.recover(await client.wake(session, resume, true));
       assert(pid() && (await peer.open(session)).rows.some(r => r.uuid === resumed && JSON.stringify(r).includes(resume)));
       mark('explicit Resume & send to words after a refused plain send', again);
+      // Local control: the other writer on B asks the same stopped seat
+      // under the same pressure. Compare the local and remote say paths.
+      const previous = pid();
+      await b.ask(['halt', '@reader'], nearby);
+      assert(!pid());
+      const local = 'life-nearby-marker';
+      const here = performance.now();
+      await Promise.all([
+        b.ask(['say', '--to', address, '--json', local], nearby),
+        until('local wake', () => pid() > 0 && pid() !== previous)
+          .then(() => mark('local message to new holder', here)),
+        until('local words', () => read(b.transcript(session)).includes(local))
+          .then(() => mark('local message to words in the conversation', here)),
+      ]);
       await stop('retire');
       assert(!read(b.transcript(session)).includes(refused));
-      for (const text of [launch, question, wake, owner, resume]) {
+      for (const text of [launch, question, wake, owner, resume, local]) {
         const prompts = read(b.transcript(session)).split('\n').filter(line => line.includes(text) && JSON.parse(line).type === 'user');
         assert.equal(prompts.length, 1, text);
       }
       // The competing launch is still outside the engine. One launch
-      // and three resumes, no extra job and never a prompt on --resume.
+      // and four resumes, no extra job and never a prompt on --resume.
       const calls = read(join(b.state, 'calls.log')).trim().split('\n')
         .map(line => JSON.parse(line).argv as string[]).filter(argv => argv.includes('--bg'));
-      assert.equal(calls.length, 4);
+      assert.equal(calls.length, 5);
       assert(calls[0].at(-1)?.includes(launch));
       assert(calls.slice(1).every(argv => argv[1] === '--resume' && argv[2] === session));
       assert(!read(join(b.state, 'violations')));
