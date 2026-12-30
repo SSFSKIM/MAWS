@@ -139,6 +139,12 @@ export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(n
  * (docs/protocol/whose-session.md).
  */
 export const WHOSE_SESSION_CAPABILITY = 'rl2.whose-session';
+/**
+ * RW10 G1: the capability an endpoint lists once it serves `attention.request` for a terminal session's request, by the
+ * app session its feed groups it under. A device asks for terminal sessions' items (`rl2.whose-session`) only of one that
+ * lists this too, since it could show such an item and neither draw nor answer it.
+ */
+export const TERMINAL_REQUESTS_CAPABILITY = 'rl2.terminal-requests';
 /** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */

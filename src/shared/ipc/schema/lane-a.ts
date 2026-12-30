@@ -161,6 +161,17 @@ export type LaneAPresentedAnswer = z.infer<typeof LaneAPresentedAnswerSchema>;
 const AcceptedAtSchema = z.strictObject({ launch: z.string().min(1), appearance: z.string().min(1) });
 export type AcceptedAt = z.infer<typeof AcceptedAtSchema>;
 
+/** RW10 G1: beside the view of a terminal session's request read on its own (@shared/lane-a/asked): what an answer to it is held against. */
+export const LaneAAskedSchema = z.strictObject({
+  tool: z.string(),
+  launch: z.string().nullable(),
+  async: z.literal(true).optional(),
+  appearance: z.string().optional(),
+  deadline: z.string().optional(),
+  inputSha256: z.string(),
+});
+export type LaneAAsked = z.infer<typeof LaneAAskedSchema>;
+
 export const ControlResultSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('done'), result: z.unknown().optional() }),
   z.strictObject({ state: z.literal('refused'), code: z.string(), message: z.string() }), // the bridge's code, or the driver's

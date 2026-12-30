@@ -35,10 +35,11 @@ for (const carrier of ['direct', 'relay']) {
       route.bindTarget(ref);
       scene.sminos.laneA('drawings', {
         engine, title: 'Check the drawings', cwd, owners: [scene.member], launch, main: [row], agents: {}, subagents: [],
-        bridge: { capabilities: FULL_CAPABILITIES, rpc(name, args) {
+        capabilities: FULL_CAPABILITIES,
+        rpc({ rpc: name, args }) {
           received.push({ name, args });
-          return name === 'media' ? { queued: true, upload: 'upload-1' } : { entered: true, uuid: 'row-2' };
-        } },
+          return { state: 'done', result: name === 'media' ? { queued: true, upload: 'upload-1' } : { entered: true, uuid: 'row-2' } };
+        },
       });
       client = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
       const { page } = client;

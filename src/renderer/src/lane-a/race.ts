@@ -7,8 +7,9 @@
 import { useEffect, useState } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
-import type { LaneAState } from '@shared/ipc/schema/lane-a';
-import { useLaneA, type RequestSettlement } from '../stores/lane-a';
+import type { LaneAAsked, LaneAState } from '@shared/ipc/schema/lane-a';
+import { askedOfView, useAttention } from '../stores/attention';
+import { toldOf, useLaneA, type RequestSettlement } from '../stores/lane-a';
 
 export const RACE = {
   asked: 'Also asked in the terminal: the first answer wins',
@@ -27,10 +28,12 @@ export interface Race {
 // Whether a background request's window has closed: the terminal alone answers it now.
 export const pastWindow = (raised: { deadline?: string }, now: number): boolean => raised.deadline !== undefined && now >= Date.parse(raised.deadline) - WINDOW_MARGIN_MS;
 
-export function raceOf(state: LaneAState | null, told: RequestSettlement | null, request: RequestId | string | null, now: number): Race {
-  const raised = request === null ? undefined : state?.pending.find((p) => p.request === request);
+// RW10 G1: `asked`, of a request whose session is not watched here (no state of it, or none yet), what its own view says.
+export function raceOf(state: LaneAState | null, told: RequestSettlement | null, request: RequestId | string | null, now: number, asked: LaneAAsked | null = null): Race {
+  const listed = request === null ? undefined : state?.pending.find((p) => p.request === request);
+  const raised = listed ?? (request !== null && (state === null || state.bridge === 'starting') ? (asked ?? undefined) : undefined);
   const fromState = request === null ? undefined : state?.settled.find((s) => s.request === request);
-  const settlement: RequestSettlement | null = fromState ? { winner: fromState.winner, outcome: fromState.outcome, by: fromState.by } : told;
+  const settlement: RequestSettlement | null = fromState ? { winner: fromState.winner, outcome: fromState.outcome, by: fromState.by } : toldOf(told, listed === undefined ? asked : { launch: state!.launch, appearance: listed.appearance });
   const decided = settlement !== null && (settlement.winner !== null || settlement.by !== null);
   return {
     asked: raised !== undefined || decided,
@@ -59,27 +62,30 @@ export function settledWords(settled: NonNullable<Race['settled']>, request: { a
 }
 
 // The race of an item's request as the lane A store holds it now, outside render.
-function raceNow(item: Pick<AttentionItem, 'appSessionId' | 'request'>, now: number): Race {
+type Asking = Pick<AttentionItem, 'id' | 'appSessionId' | 'request'>;
+const askedNow = (id: AttentionItem['id']) => askedOfView(useAttention.getState().requests.get(id));
+function raceNow(item: Asking, now: number): Race {
   const s = useLaneA.getState();
   const { requestId } = item.request;
-  return raceOf(s.states.get(item.appSessionId) ?? null, requestId === null ? null : (s.told.get(item.appSessionId)?.get(requestId) ?? null), requestId, now);
+  return raceOf(s.states.get(item.appSessionId) ?? null, requestId === null ? null : (s.told.get(item.appSessionId)?.get(requestId) ?? null), requestId, now, askedNow(item.id));
 }
 
 // Whether a request is the terminal's alone and still unsettled: an answer the bridge refused as past its window is no
 // settlement, so the card stays, saying so, until the terminal's answer settles it.
-export function terminalOnlyNow(item: Pick<AttentionItem, 'appSessionId' | 'request'>): boolean {
+export function terminalOnlyNow(item: Asking): boolean {
   const race = raceNow(item, Date.now());
   return race.terminalOnly && race.settled === null;
 }
 
 // The race of an item's request, following its session's lane A state and turning terminal-only when its window closes.
-export function useRace(item: Pick<AttentionItem, 'appSessionId' | 'request'>): Race {
+export function useRace(item: Asking): Race {
   const appSessionId = item.appSessionId as AppSessionId;
   const { requestId } = item.request;
   const state = useLaneA((s) => s.states.get(appSessionId) ?? null);
   const told = useLaneA((s) => (requestId === null ? null : (s.told.get(appSessionId)?.get(requestId) ?? null)));
+  const asked = useAttention((s) => askedOfView(s.requests.get(item.id)));
   const [now, setNow] = useState(() => Date.now());
-  const deadline = requestId === null ? undefined : state?.pending.find((p) => p.request === requestId)?.deadline;
+  const deadline = requestId === null ? undefined : (state?.pending.find((p) => p.request === requestId) ?? asked)?.deadline;
   useEffect(() => {
     if (deadline === undefined) return;
     // a window already closed when the request was first seen (its state hydrated late) reads at once
@@ -87,7 +93,7 @@ export function useRace(item: Pick<AttentionItem, 'appSessionId' | 'request'>): 
     const timer = setTimeout(() => setNow(Date.now()), wait);
     return () => clearTimeout(timer);
   }, [deadline]);
-  return raceOf(state, told, requestId, now);
+  return raceOf(state, told, requestId, now, asked);
 }
 
 // P5 O9 M6 (the owner's Q3): a request its terminal (or another client) answered first says so for SETTLED_MS where it
