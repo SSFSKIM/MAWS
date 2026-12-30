@@ -152,7 +152,7 @@ This document had its one architectural review on 30 December: ten findings, all
 |---|---|---|---|---|---|
 | H1 | spec | — | — | not-dispatched | The page waits for q13 and q14 |
 | H2 | direct | — | — | not-dispatched | H1's X12, H3's attempt; q15 for other software |
-| H3 | spec | — | — | not-dispatched | |
+| H3 | spec | `fd0423dc11` | `rw11-h3` | in-flight | The attempt lands first |
 | H5 | spec | — | — | not-dispatched | H1's X12, H3; q15 |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
