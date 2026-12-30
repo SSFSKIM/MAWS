@@ -1889,6 +1889,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       const root = await spine.ensure('endpoint');
       return root.wakeWaited ? root.wakeWaited(...args) : 'again';
     },
+    wakePressed: async (...args) => {
+      const root = await spine.ensure('endpoint');
+      return root.wakePressed ? root.wakePressed(...args) : { step: 'undelivered', why: 'busy' };
+    }, // RW10 G2
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
     ...(machineParts !== null && { parts: machineParts }),
     renew: createMachineRenew({ profileDir, ptyDir: paths.ptyHost, hosts, builds: { 'engine-host': () => engineIdentity.buildId(), 'pty-host': () => ptyIdentity.buildId() }, pages: () => route.openHere() }), // RW11 H5

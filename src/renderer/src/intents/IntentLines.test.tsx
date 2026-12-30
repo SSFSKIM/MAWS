@@ -167,6 +167,14 @@ describe('a line', () => {
     expect(line()).toBeNull();
   });
 
+  // RW10 G2
+  it('of a session a person stopped offers Resume & send, and sends it so', async () => {
+    useSessions.setState({ records: new Map([[S, record(S)]]) });
+    fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined });
+    await load({ id: ID, stands: 'not-sent', code: 'stopped', why: 'Not sent: the session was stopped on mini', doc: { from: 'content', content: 'carry on', options: { origin: 'reply' } } });
+    expect([status(), buttons()]).toEqual(['Not sent: the session was stopped on mini', ['Resume & send', 'Edit']]);
+  });
+
   // the defect: Cancel stays disabled for as long as the message sent again waits to go
   it('sent again and waiting, can be taken back', async () => {
     useSessions.setState({ records: new Map([[S, record(S)]]) });

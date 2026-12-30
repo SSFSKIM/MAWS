@@ -93,6 +93,7 @@ export class SessionStatusTracker {
   private mcpReports = 0;
   private mcpAsks = 0;
   private mcpApplied = 0;
+  readonly tasksSeen = new Set<string>(); // RW10 G2: every task the engine named in this launch: a Stop of another is for one that is over
   backgroundTasks: EngineSessionStatus['backgroundTasks'] = []; // the tasks that run, then the agents that wait
   private readonly waiting = new WaitingAgents();
   heldPeerMessages: EngineSessionStatus['heldPeerMessages'] = [];
@@ -231,6 +232,7 @@ export class SessionStatusTracker {
 
   private tasksRun(running: EngineSessionStatus['backgroundTasks']): void {
     this.backgroundTasks = [...running, ...this.waiting.among(running)];
+    for (const { taskId } of running) this.tasksSeen.add(taskId);
   }
 
   // O16 M5 (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §F): the reap's three unknowns
@@ -391,6 +393,8 @@ export class SessionStatusTracker {
         if (typeof frame.content === 'string' && /classifier/i.test(frame.content)) this.observeLocalLane(frame, at); // the engine's own classifier lane and its billing notice (§19)
         return;
       case 'task_started':
+        this.tasksSeen.add(String(frame.task_id));
+      // falls through
       case 'task_updated':
       case 'task_notification':
         if (this.waiting.observe(frame)) this.tasksRun(this.backgroundTasks.filter((t) => t.waiting !== true));

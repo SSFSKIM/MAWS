@@ -78,6 +78,7 @@ const acquire: EffectRule = (input) => {
 
 export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = {
   'session.send': words,
+  'session.send.waking': words, // RW10 G2
   'session.steer': words,
   'session.queue.edit': words,
   'side.sendToMain': words,

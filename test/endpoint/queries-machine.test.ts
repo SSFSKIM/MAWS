@@ -75,6 +75,7 @@ describe('a query of the services’ ledger', () => {
     const created = new Date().toISOString();
     const answer = await ask('mem-a', 'op-3', created, ['rl2.ledger-names']);
     expect(answer).toEqual({ t: 'queried', opId: 'op-3', state: 'not-received', ledger: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) });
-    expect(ops.opQuery({ opId: 'op-3', opCreated: created, tombstoneIfAbsent: false })).toEqual({ state: 'not-received', ledgerName: answer.ledger });
+    expect(ops.opQuery({ opId: 'op-3', opCreated: created, tombstoneIfAbsent: false }), 'the question left a tombstone').toEqual({ state: 'not-received', tombstoned: true, ledgerName: answer.ledger });
+    expect(ops.opQuery({ opId: 'op-4', opCreated: created, tombstoneIfAbsent: false }), 'one nobody asked about has none').toEqual({ state: 'not-received', ledgerName: answer.ledger });
   });
 });

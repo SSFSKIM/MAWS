@@ -996,6 +996,7 @@ export class Endpoint implements EndpointModule {
     this.actions = new Actions({
       standings: () => standings,
       wakeWaited: async (...args) => this.#services?.wakeWaited?.(...args) ?? 'again',
+      wakePressed: async (...args) => (this.#services?.wakePressed === undefined ? { step: 'undelivered', why: 'busy' } : this.#services.wakePressed(...args)),
       sessionSafe,
       freshness: new Freshness(),
       own: this.own,
@@ -1030,6 +1031,7 @@ export class Endpoint implements EndpointModule {
       records: recordSource,
       sheetCards: this.sheetCardsOffered(), // C6.3 (V5, V10): the phone's class queries a put only from this build
       waking: (member, opId) => this.actions.waking(member, opId),
+      neverCame: (member, opId) => this.actions.neverCame(member, opId), // RW10 G2
       putRunning: (member, opId) => this.actions.retrying(member, opId), // C8: a put whose second send may still come
       now: this.deps.now,
       log,

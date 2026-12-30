@@ -234,7 +234,7 @@ describe('a remote terminal upload under its press', () => {
     app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: null, draft: 'v1', stored: true, after: false, files: true, text: 'secret.pdf', doc: { file } }, app.page);
     app.loses = 'coming';
     const files = multipart ? [{ ...file, data: Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(2 * 1024 ** 2)]).toString('base64') }] : input.files;
-    const result = app.book.send(id, 1, 'laneA.media', { ...input, files }, app.page, caption ? remaining : null);
+    const result = app.book.send(id, 1, 'laneA.media', { ...input, files }, app.page, { remaining: caption ? remaining : null });
     await pass(50);
     expect(machine.ran).toEqual([multipart ? 'endpoint.mediaPart' : 'sminos.mediaCommit']);
     return { app, machine, disk, result, reopen };

@@ -12,6 +12,7 @@ import { HostCommandError } from '@shared/host/runtime';
 import type { ServicesBus } from '@shared/spine/bus';
 import { CeilingRefused, IntentRefused, type SessionService } from './service';
 import { HostError } from './context'; // P2-A
+import { WakeRefused } from './waking'; // RW10 G2
 import { InvalidSideInput } from '@shared/anchor/invalid'; // E3; UX wave U5a: moved to shared
 import type { LaunchMode } from '@shared/sessions/select-source'; // P5 O3-D M4
 import { CONVERSATION_ACTS } from './rewind-note'; // P5 O3-D M4
@@ -40,7 +41,7 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
   // P2-A (X16): the one acquisition entry; a host that cannot answer is `host_unavailable`, so the supervisor's banner
   // returns for it as for the other launches (LAUNCHES in supervisor-notices.ts)
   // Observation set 4's review: one under an operation's claim is another machine's, its auto fallback held to the ceiling
-  register('session.acquire', ({ appSessionId, reason, options }, { op }) => relayHost(() => (op === undefined ? service.acquire(id(appSessionId), reason, options) : service.acquireFromAnotherMachine(id(appSessionId), reason, options))));
+  register('session.acquire', ({ appSessionId, reason, options, pressed }, { op }) => relayHost(() => (op === undefined ? service.acquire(id(appSessionId), reason, options) : service.acquireFromAnotherMachine(id(appSessionId), reason, options, pressed))));
   // the UX wave (U9, M2): a fork under an operation's claim is another machine's, composed here and held to the ceiling
   register('session.fork', ({ appSessionId, target, message, rewindTo }, { op }) => {
     const args = { message, rewindTo: rewindTo as MessageUuid | null };
@@ -118,6 +119,7 @@ async function relayHost<T>(call: () => Promise<T>): Promise<T> {
     return await call();
   } catch (error) {
     if (error instanceof HostError && error.code === 'host_unavailable') throw new HostCommandError(ipcError('host_unavailable', error.message));
+    if (error instanceof WakeRefused) throw new HostCommandError(ipcError('internal', error.message, { refusal: error.why })); // RW10 G2
     throw error;
   }
 }

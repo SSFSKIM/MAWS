@@ -70,10 +70,12 @@ import { heldToCeiling } from './setup-steps';
 import { LaunchWatch } from './launch-watch';
 // P2-A end
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema'; // P5 O3-D M4
-import type { WakeWaited } from '@shared/host/op-waited';
+import type { WakePressed, WakeWaited } from '@shared/host/op-waited';
 import type { WaitedWhy } from '@shared/sessions/waited';
 import { SetupFailure } from './setup-steps';
 import { beforeWake } from './waited';
+import { pressedWake, undeliveredOf, WakeRefused } from './waking'; // RW10 G2
+import type { PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
@@ -118,7 +120,14 @@ function startState(intent: SetupIntent): string {
 const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 'kept' };
 
 /** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
-export type AcquireBound = { engineSessionId: string; onLaunched?: () => void; beforeWake?: Setup['beforeWake']; onBusy?(): void };
+export type AcquireBound = {
+  engineSessionId?: string;
+  onLaunched?: () => void;
+  beforeWake?: Setup['beforeWake'];
+  onBusy?(): void;
+  /** RW10 G2: asked before a start of this acquisition's own has any effect; a rejection is the acquisition's. */
+  mayStart?(record: SessionRecord): Promise<void>;
+};
 
 export class SessionService {
   private setup: Setup | null = null;
@@ -1116,10 +1125,34 @@ export class SessionService {
   // spawn and a fork from another machine do. The origin travels with the acquisition, through a wait for a run with
   // other options, to the run it launches; one that joins a launch already under way takes that launch as it is, as it
   // takes a session already ready, and a launch this machine asked for is never held to it by another machine's join.
-  acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}): Promise<AcquireOutcome> {
-    this.log(`acquire ${appSessionId} (${reason}, from another machine)`);
-    return this.acquireOrJoin(appSessionId, options, true);
+  // RW10 G2: it starts nothing for an act on what has ended. `pressed` names the conversation the person saw at rest; an
+  // app from before it asks the same way for a Send and for an answer to a process that is gone, so for one a start is
+  // made only after MAWS's own release, which ends no session with a request open or a task running.
+  async acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, pressed?: PressedOn): Promise<AcquireOutcome> {
+    this.log(`acquire ${appSessionId} (${reason}, from another machine${pressed === undefined ? ', which names no press' : ''})`);
+    const mayStart = async (record: SessionRecord) => {
+      if (pressed !== undefined) return pressedWake(this.s, this.deps.userData, record, pressed, false);
+      if (this.deps.released?.(appSessionId) !== true) throw new WakeRefused('older');
+    };
+    const outcome = await this.acquireOrJoin(appSessionId, options, true, { mayStart });
+    // one that runs by now, or was starting, is joined with nothing asked: it may have another conversation
+    if (pressed !== undefined && outcome.status === 'ready' && !outcome.launched && this.deps.index.sessions.get(appSessionId)?.engineSessionId !== pressed.conversation) throw new WakeRefused('moved');
+    return outcome;
   }
+
+  // RW10 G2: the wake of `session.send.waking`: a start under way is joined, since the words are for the conversation,
+  // whichever process has it.
+  readonly wakePressed: WakePressed = async (id, conversation, resume) => {
+    this.log(`acquire ${id} (send, pressed on another machine${resume ? ', to resume it' : ''})`);
+    const mayStart = (record: SessionRecord) => pressedWake(this.s, this.deps.userData, record, { conversation }, resume);
+    try {
+      return undeliveredOf(await this.work.track(this.acquireOrJoin(id, {}, true, { mayStart })));
+    } catch (error) {
+      if (error instanceof WakeRefused) return { step: 'undelivered', why: error.why };
+      this.log(`could not wake ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      return { step: 'undelivered', why: 'start-failed' };
+    }
+  };
 
   // Never join someone else's start. An existing ready process needs no wake; the host takes its own last look.
   readonly wakeWaited: WakeWaited = async (id, engineSessionId, wait, look) => {
@@ -1247,7 +1280,8 @@ export class SessionService {
     try {
       const record = this.deps.index.sessions.get(appSessionId);
       if (record === null || this.deps.intents.get(appSessionId) !== null) return this.refusal(appSessionId);
-      if (bound !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
+      if (bound?.engineSessionId !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
+      await bound?.mayStart?.(record);
       const captured = capturingSetup(this.s, appSessionId, registration.tagged); // its phases stream tagged: the reply tells its end
       const setup = elsewhere ? heldToCeiling(captured.setup, appSessionId) : captured.setup; // observation set 4's review
       if (bound?.beforeWake) setup.beforeWake = bound.beforeWake;
