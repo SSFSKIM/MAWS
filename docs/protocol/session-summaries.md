@@ -1,6 +1,6 @@
 # What a session's row knows
 
-Contract of RW10's G3: `rl2.summaries`, RL2 1.40, IPC 130. For whoever draws, counts or announces the sessions of another machine without opening them. Why it is so: [RW10's design](../doperpowers/specs/2026-12-30-rw10-supervision-depth-peers-design.md), "G3". The code: [the summary](../../src/shared/sessions/summary.ts), [the machine's feed](../../src/endpoint/summary-feed.ts), [what main holds](../../src/main/lane-b/remote-summaries.ts), [what a list reads](../../src/renderer/src/sessions/told.ts).
+Contract of RW10's G3: `rl2.summaries`, RL2 1.42, IPC 133. For whoever draws, counts or announces the sessions of another machine without opening them. Why it is so: [RW10's design](../doperpowers/specs/2026-12-30-rw10-supervision-depth-peers-design.md), "G3". The code: [the summary](../../src/shared/sessions/summary.ts), [the machine's feed](../../src/endpoint/summary-feed.ts), [what main holds](../../src/main/lane-b/remote-summaries.ts), [what a list reads](../../src/renderer/src/sessions/told.ts).
 
 The roster says that a session exists, its title and one word for its state, and everyone in the project reads it. What it last said, what it waits for and whether you have read it isn't everyone's, and changes too often for a signed listing. So each machine tells each person, over their own link, a **summary** of every session they may view.
 

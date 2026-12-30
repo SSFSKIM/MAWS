@@ -134,7 +134,7 @@ H3 and H1 side by side, H3's attempt and H1's X12 first; H2 after both; H5 after
 
 ## Verification
 
-This document had its one architectural review on 30 December: ten findings, all taken in. H1, H3 and H5 get specs of their own. All on hosted machines with test orgs and profiles; clean accounts are made on the hosted machines themselves.
+This document had its one architectural review on 30 December: ten findings, all taken in. H1, H3 and H5 get specs of their own. All on hosted machines with test orgs and profiles; clean accounts are made on the hosted machines themselves. Since 30 December, with hosted Macs queueing for hours: a scene of a feature that is green in the real app on the Linux pool lands; a hosted Mac is a condition only for what is the Mac's own (signing, launchd, install and removal, the menu bar, quit and launch, Gatekeeper, file watching). Before anything is installed, every e2e group runs once on Macs on the integrated master.
 
 ## Risks & Mitigations
 
@@ -152,9 +152,9 @@ This document had its one architectural review on 30 December: ten findings, all
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
 | H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404); #1409; `rw11-h1-page` | in-flight | X12 and the cold wake landed (`ef81bbe28e`, `3380e88181`); the page next |
-| H2 | direct | `ef81bbe28e` | `rw11-h2` | in-flight | On top of H3's attempt |
-| H3 | spec | `fd0423dc11` | #1413; `rw11-h3-removal` | in-flight | The attempt lands first |
-| H5 | spec | `ef81bbe28e` | `rw11-h5` | in-flight | Its spec is accepted. First, by itself, a fault it found: an update ends terminals opened before a chat |
+| H2 | direct | `ef81bbe28e` | #1425; doperpowers #1107, #1109; `rw11-h2-ready` | in-flight | `sminos setup` landed (1.163.0; on a Mac with only Apple's Bash it works from #1109 on). Adding a machine from its own side is ready; the last step after it is being checked |
+| H3 | spec | `fd0423dc11` | #1413; `rw11-h3-removal` | in-flight | The attempt landed (`64b1384b14`): an enrollment that breaks off leaves nothing behind, a new key is held beside the old until it counts. The removal next |
+| H5 | spec | `ef81bbe28e` | #1418; `rw11-h5` | in-flight | Its spec is accepted. An update no longer ends terminals opened before a chat (`3b55b2cd8c`). The restart next, then update and a look over SSH |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
 ## Outcomes & Retrospective

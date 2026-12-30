@@ -16,6 +16,8 @@ export const noAnswerWords = (machine: string): string => notSentWords(`${machin
 export const unknownWords = (machine: string | null): string => (machine === null ? 'MAWS can’t say whether this arrived' : `${machine} can’t say whether this arrived`);
 export const CLEARED_WORDS = notSentWords('the conversation was cleared');
 export const UNRECORDED_WORDS = notSentWords('this Mac couldn’t save it before sending');
+export const UNKNOWN_MEDIA = 'The images or PDFs may have reached the session: check the transcript before sending them again';
+export const wordsAfterFiles = (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`;
 export const WINDOW_GONE_WORDS = notSentWords('the window closed first');
 export const CANCEL_LOST_WORDS = 'It had already gone out';
 // A message that waits, and what it says when it comes back (2026-12-28-rw6-wait-report.md)

@@ -24,6 +24,7 @@ import {
   isCertRetirement,
   isHistoryAttestation,
   isMachineCert,
+  isMachineName,
   isMemberEmail,
   isSigned,
   type Certificates,
@@ -49,7 +50,8 @@ export type HubFailure =
   | { kind: 'status'; status: number; error: string | null }; // any other answer
 export type HubResult<T> = { ok: true; value: T } | ({ ok: false } & HubFailure);
 
-export type Me = { org: { id: string }; member: { id: string; email: string; role: string } };
+/** `features`: what the hub says it does beyond its routes (desk-hub's `HUB_FEATURES`); none from a hub before that. */
+export type Me = { org: { id: string }; member: { id: string; email: string; role: string }; features: string[] };
 export type OrgStateView = { head: SignedOrgState | null; transitions: Signed<RootTransition>[]; certificates: Certificates | null; chain?: SignedOrgState[]; more?: boolean };
 export type Served = { chain: SignedOrgState[]; head: SignedOrgState | null; transitions: Signed<RootTransition>[]; certificates: Certificates | null };
 export type PendingEntry = {
@@ -62,7 +64,33 @@ export type PendingEntry = {
 };
 export type PendingAnswer = { pending: { expires: string } };
 /** M4b: a minted enrollment: its id, its end, and the one-time token the code carries (shown in the start's answer alone). */
-export type MintedEnrollment = { id: string; expires: string; token: string };
+export type MintedEnrollment = {
+  id: string;
+  expires: string;
+  token: string;
+  /** RW11 H3: the hub keeps it as an attempt: what is in force stays until its key is listed, and it can be ended. */
+  attempt: boolean;
+};
+/**
+ * RW11 H3: an attempt to enroll as the hub shows it (desk-hub's `AttemptView`), the fields the app reads. `ends` null is an
+ * enrollment made before attempts, which never ends by itself. The MAC is there for whoever made it.
+ */
+export type HubAttempt = {
+  id: string;
+  name: string;
+  replaces: boolean;
+  by: string;
+  created: string;
+  ends: string | null;
+  state: 'open' | 'redeemed' | 'posted' | 'listed' | 'ended';
+  ended?: 'member' | 'machine' | 'time';
+  /** The member who ended it by its route. */
+  ender?: string;
+  problem?: { code: 'ref-taken' | 'name-retired' | 'held'; holder?: string; attempt?: string };
+  /** The computer it holds, once the hub heard which. */
+  ref?: string;
+  key?: { ref: string; pub: string; mac?: string };
+};
 /** M4b: the key a machine posted under an enrollment, unjudged: its MAC under the code's secret is the enrollment's to check. */
 export type EnrollmentKey = { machine: string; pub: string; ref: string; mac: string };
 
@@ -86,7 +114,13 @@ export interface HubClient {
    * M4b: an admin's enrollment token (`registry.ts`'s `createEnrollment`), live `ttl_s` seconds; `machine`, an active
    * machine's name, makes it a re-enrollment of that machine in place. `403 not-admin`, `409 unknown-machine`.
    */
-  mintEnrollment(body: { ttl_s: number; machine?: string }, signal?: AbortSignal): Promise<HubResult<MintedEnrollment>>;
+  mintEnrollment(body: { ttl_s: number; machine?: string; name?: string; attempt?: true }, signal?: AbortSignal): Promise<HubResult<MintedEnrollment>>;
+  /** RW11 H3: the attempts under way and the older enrollments never listed: an admin's every one, another's their own. */
+  attempts(signal?: AbortSignal): Promise<HubResult<HubAttempt[]>>;
+  /** One of them, by whoever made it or an admin: `404 unknown-enrollment`, `403 not-yours`. */
+  attempt(id: string, signal?: AbortSignal): Promise<HubResult<HubAttempt>>;
+  /** Ends it: `ended`, also when it was; `listed` where a state listed its key first, and nothing was touched. */
+  endAttempt(id: string, signal?: AbortSignal): Promise<HubResult<'ended' | 'listed'>>;
   /** M4b: the key posted under the enrollment `id`, for the member who minted it: `404 no-key` until then, `403 not-yours`, `404 unknown-enrollment`. */
   enrollmentKey(id: string, signal?: AbortSignal): Promise<HubResult<EnrollmentKey>>;
   /**
@@ -162,6 +196,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  * is listed: shown, never branched on.
  */
 export const ERROR_CODES: ReadonlySet<string> = new Set([
+  'attempt-ended', 'attempt-open', 'name-retired', // RW11 H3
   'bad-link', 'bad-name', 'bad-shape', 'bad-signature', 'busy', 'confirmed', 'conflict', 'contested', 'credential-taken', 'different-key',
   'expired', 'fence-failed', 'foreign-site', 'genesis-member', 'hub-unavailable', 'hub-updating', 'key-exhausted', 'key-expired', 'key-held', 'key-posted',
   'key-purged', 'key-revoked', 'last-key', 'malformed', 'method-not-allowed', 'mint-failed', 'name-taken', 'no-endpoint', 'no-key',
@@ -183,6 +218,32 @@ const ENROLLMENT_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** The most characters a posted key's field is read with; its grammar is the MAC check's. */
 const KEY_FIELD_MAX = 256;
 const keyField = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= KEY_FIELD_MAX;
+const ATTEMPT_STATES: ReadonlySet<unknown> = new Set(['open', 'redeemed', 'posted', 'listed', 'ended']);
+const ATTEMPT_ENDERS: ReadonlySet<unknown> = new Set(['member', 'machine', 'time']);
+const ATTEMPT_PROBLEMS: ReadonlySet<unknown> = new Set(['ref-taken', 'name-retired', 'held']);
+
+/** An attempt as the hub shows it, each field in its grammar, or null. */
+function readAttempt(value: unknown): HubAttempt | null {
+  if (!isObject(value)) return null;
+  const { id, name, replaces, by, created, ends, state, ended, ender, problem, ref, key } = value;
+  if (typeof id !== 'string' || !ENROLLMENT_ID.test(id) || typeof name !== 'string' || !isMachineName(name) || typeof replaces !== 'boolean' || !keyField(by) || !instant(created)) return null;
+  if (!(ends === null || instant(ends)) || !ATTEMPT_STATES.has(state) || !(ended === undefined || ATTEMPT_ENDERS.has(ended)) || !(ender === undefined || keyField(ender))) return null;
+  const view: HubAttempt = { id, name, replaces, by, created, ends, state: state as HubAttempt['state'], ...(ended === undefined ? {} : { ended: ended as HubAttempt['ended'] }), ...(ender === undefined ? {} : { ender: ender as string }) };
+  if (problem !== undefined) {
+    if (!isObject(problem) || !ATTEMPT_PROBLEMS.has(problem.code) || !(problem.holder === undefined || (typeof problem.holder === 'string' && isMachineName(problem.holder))) || !(problem.attempt === undefined || (typeof problem.attempt === 'string' && ENROLLMENT_ID.test(problem.attempt)))) return null;
+    view.problem = { code: problem.code as 'ref-taken' | 'name-retired' | 'held', ...(problem.holder === undefined ? {} : { holder: problem.holder as string }), ...(problem.attempt === undefined ? {} : { attempt: problem.attempt as string }) };
+  }
+  if (ref !== undefined) {
+    if (!keyField(ref)) return null;
+    view.ref = ref;
+  }
+  if (key !== undefined) {
+    if (!isObject(key) || !keyField(key.ref) || !keyField(key.pub) || !(key.mac === undefined || keyField(key.mac))) return null;
+    view.key = { ref: key.ref, pub: key.pub, ...(key.mac === undefined ? {} : { mac: key.mac }) };
+  }
+  return view;
+}
+
 /** M4c: a provisioning key's id (the Registry's `newId`) and its secret (256 random bits as base64url). */
 const PROVISIONING_KEY_ID = /^[0-9a-f]{32}$/;
 const PROVISIONING_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -294,10 +355,10 @@ export function hubClient(input: {
     me: (signal) =>
       request(ME_PATH, { signal }, (body) => {
         if (!isObject(body) || !isObject(body.org) || !isObject(body.member)) return null;
-        const { org, member } = body;
+        const { org, member, features } = body;
         // Strict on purpose, for security (`isMemberEmail`): a hostile hub can't reflect the token as an email. Writers keep the grammar, so only legacy data can fail it; a grammar change checks the stored emails first.
         if (typeof org.id !== 'string' || typeof member.id !== 'string' || !isMemberEmail(member.email)) return null;
-        return { org: { id: org.id }, member: { id: member.id, email: member.email, role: String(member.role) } };
+        return { org: { id: org.id }, member: { id: member.id, email: member.email, role: String(member.role) }, features: Array.isArray(features) ? features.filter((f): f is string => typeof f === 'string') : [] };
       }),
     state: (signal) => request(ORG_STATE_PATH, { signal }, readView),
     async chain(since, signal) {
@@ -334,8 +395,17 @@ export function hubClient(input: {
         const { id, expires } = answer.enrollment;
         const token = answer.token;
         if (typeof id !== 'string' || !ENROLLMENT_ID.test(id) || typeof expires !== 'string' || !INSTANT.test(expires) || typeof token !== 'string' || !ENROLLMENT_TOKEN.test(token)) return null;
-        return { id, expires, token };
+        return { id, expires, token, attempt: answer.attempt === true };
       }),
+    attempts: (signal) =>
+      request('/api/enrollments', { signal }, (answer) => {
+        if (!isObject(answer) || !Array.isArray(answer.enrollments)) return null;
+        const all = answer.enrollments.map(readAttempt);
+        return all.every((a) => a !== null) ? (all as HubAttempt[]) : null;
+      }),
+    attempt: (id, signal) => request(`/api/enrollments/${encodeURIComponent(id)}`, { signal }, readAttempt),
+    endAttempt: (id, signal) =>
+      request(`/api/enrollments/${encodeURIComponent(id)}/end`, { method: 'POST', body: {}, signal }, (answer) => (isObject(answer) && (answer.state === 'ended' || answer.state === 'listed') ? answer.state : null)),
     enrollmentKey: (id, signal) =>
       request(`/api/enrollments/${encodeURIComponent(id)}/key`, { signal }, (answer) => {
         if (!isObject(answer)) return null;

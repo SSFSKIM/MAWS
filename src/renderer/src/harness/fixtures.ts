@@ -4,9 +4,11 @@
 // normaliser; C6's X1 event fixtures (`events/<name>`) for shapes C3 has not fixed on the wire; and the seeded synthetic
 // transcript (`synthetic/<turns>`).
 import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
+import type { FateMessage } from '@shared/sessions/fates';
 import { parseJournalRow } from '@shared/wire/journal';
 import { synthesise } from '../../../../test/support/synth-transcript';
 import { journalToEvents } from '../transcript/dev/journal';
+import { FATES_FIXTURE, fatesFixture } from './fates';
 import { QUESTIONS_FIXTURE, questionsFixture } from './questions'; // UX wave U1b
 
 // Vite requires each glob's options as a literal.
@@ -21,6 +23,7 @@ const sheet = import.meta.glob<string>('../../../../test/fixtures/sheet/transcri
 export interface LoadedFixture {
   events: SessionEvent[];
   streamFrom: number | null; // seq of the first event the player streams; everything before it is released at load
+  fates?: FateMessage[]; // what its machine's listing says became of the messages it sent (RW10 G7)
 }
 
 type Loader = () => Promise<LoadedFixture>;
@@ -56,6 +59,7 @@ function synthetic(turns: number): LoadedFixture {
 const LOADERS = new Map<string, Loader>([
   ['synthetic/500', () => Promise.resolve(synthetic(500))],
   [QUESTIONS_FIXTURE, () => Promise.resolve(questionsFixture())], // UX wave U1b: a long transcript with question calls in it
+  [FATES_FIXTURE, () => Promise.resolve(fatesFixture())],
   ...journals('pass1', pass1),
   ...journals('pass2', pass2),
   ...journals('pass3', pass3),

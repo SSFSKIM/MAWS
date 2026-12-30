@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // The hub's error vocabulary, imported here only (never by product code, which imports nothing from desk-hub).
-import type { ProvisioningKeyError, RedeemError, WrappedKeyError } from '../../../apps/desk-hub/src/protocol/identity';
+import type { AttemptError, ProvisioningKeyError, RedeemError, WrappedKeyError } from '../../../apps/desk-hub/src/protocol/identity';
 import { generateSigningKey, keyId, signRecord, SIGNING_DOMAINS } from '../../../apps/org-protocol/src/index.ts';
 import { ERROR_CODES, hubClient } from './hub-client';
 
@@ -138,13 +138,23 @@ describe('the hub client', () => {
     const token = 'T'.repeat(43);
     expect(await client(() => worker(201, { enrollment: record, token })).mintEnrollment({ ttl_s: 3600, machine: 'mini' })).toEqual({
       ok: true,
-      value: { id, expires: '2026-11-08T13:00:00.000Z', token },
+      value: { id, expires: '2026-11-08T13:00:00.000Z', token, attempt: false },
     });
     expect(await client(() => worker(201, { enrollment: record, token })).mintEnrollment({ ttl_s: 3600 })).toMatchObject({ ok: true });
+    // RW11 H3: a hub that keeps attempts marks its answer; the attempts are read in their grammar, and one is ended
+    expect(await client(() => worker(201, { enrollment: record, token, attempt: true })).mintEnrollment({ ttl_s: 3600, name: 'studio', attempt: true })).toMatchObject({ ok: true, value: { attempt: true } });
     expect(sent).toEqual([
       { method: 'POST', path: '/api/enrollments', body: { ttl_s: 3600, machine: 'mini' } },
       { method: 'POST', path: '/api/enrollments', body: { ttl_s: 3600 } },
+      { method: 'POST', path: '/api/enrollments', body: { ttl_s: 3600, name: 'studio', attempt: true } },
     ]);
+    const attempt = { id, name: 'studio', replaces: false, by: 'a'.repeat(32), created: record.created, ends: null, state: 'posted', key: { ref: 'r'.repeat(22), pub: 'p'.repeat(43) } };
+    expect(await client(() => worker(200, { enrollments: [{ ...attempt, more: 1 }] })).attempts()).toEqual({ ok: true, value: [attempt] });
+    for (const wrong of [{ state: 'lost' }, { name: 'a/b' }, { ends: 'soon' }, { problem: { code: 'else' } }, { key: { ref: 1 } }]) {
+      expect(await client(() => worker(200, { ...attempt, ...wrong })).attempt(id), JSON.stringify(wrong)).toMatchObject({ ok: false });
+    }
+    expect(await client(() => worker(200, { state: 'listed' })).endAttempt(id)).toEqual({ ok: true, value: 'listed' });
+    expect(sent.at(-1)).toEqual({ method: 'POST', path: `/api/enrollments/${id}/end`, body: {} });
     for (const bad of [{ enrollment: { ...record, id: TOKEN }, token }, { enrollment: { ...record, expires: TOKEN }, token }, { enrollment: record, token: TOKEN }, { enrollment: record }]) {
       expect(JSON.stringify(await client(() => worker(201, bad)).mintEnrollment({ ttl_s: 3600 }))).toBe(JSON.stringify({ ok: false, kind: 'status', status: 201, error: 'malformed' }));
     }
@@ -362,14 +372,15 @@ type Names<T extends string, L extends readonly string[]> = [Exclude<T, L[number
 // the list lacks.
 describe("the hub client's error codes against desk-hub's vocabulary", () => {
   const provisioningKeyErrors = ['bad-shape', 'not-admin', 'unknown-key', 'key-revoked', 'key-expired', 'not-renewed', 'too-long'] as const satisfies readonly ProvisioningKeyError[];
-  const redeemErrors = ['bad-shape', 'bad-name', 'unknown-token', 'expired', 'confirmed', 'token-used', 'name-taken', 'busy', 'mint-failed', 'key-revoked', 'key-expired', 'key-exhausted', 'prefix-mismatch', 'not-active'] as const satisfies readonly RedeemError[];
+  const redeemErrors = ['bad-shape', 'bad-name', 'unknown-token', 'expired', 'confirmed', 'token-used', 'name-taken', 'busy', 'mint-failed', 'key-revoked', 'key-expired', 'key-exhausted', 'prefix-mismatch', 'not-active', 'attempt-open', 'name-retired'] as const satisfies readonly RedeemError[];
+  const attemptErrors = ['attempt-ended', 'attempt-open', 'name-retired', 'unknown-enrollment', 'not-yours'] as const satisfies readonly AttemptError[];
   const wrappedKeyErrors = ['bad-shape', 'not-admin', 'not-key-holder', 'different-key', 'credential-taken', 'unknown-key', 'last-key'] as const satisfies readonly WrappedKeyError[];
   // Each list names every member of its union: a member the hub adds and a list lacks makes this a type error.
-  const complete: [Names<ProvisioningKeyError, typeof provisioningKeyErrors>, Names<RedeemError, typeof redeemErrors>, Names<WrappedKeyError, typeof wrappedKeyErrors>] = [true, true, true];
-  const unions = { ProvisioningKeyError: provisioningKeyErrors, RedeemError: redeemErrors, WrappedKeyError: wrappedKeyErrors };
+  const complete: [Names<ProvisioningKeyError, typeof provisioningKeyErrors>, Names<RedeemError, typeof redeemErrors>, Names<WrappedKeyError, typeof wrappedKeyErrors>, Names<AttemptError, typeof attemptErrors>] = [true, true, true, true];
+  const unions = { ProvisioningKeyError: provisioningKeyErrors, RedeemError: redeemErrors, WrappedKeyError: wrappedKeyErrors, AttemptError: attemptErrors };
 
   it("holds every member of identity.ts's exported error unions", () => {
-    expect(complete).toEqual([true, true, true]);
+    expect(complete).toEqual([true, true, true, true]);
     for (const [union, codes] of Object.entries(unions)) for (const code of codes) expect(ERROR_CODES.has(code), `${union}: ${code}`).toBe(true);
   });
 

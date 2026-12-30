@@ -20,6 +20,7 @@ import { memberNames } from '../src/shared/org/member-name';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { actionsNotWhole, type ActionEntry } from './support/actions-whole';
 import { launchMaws, REPO_ROOT } from './support/launch';
+import { startLocalOrg } from './support/local-org';
 import { settingsDialog } from './support/shell';
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now; a plain build's main lacks the seam.
@@ -211,7 +212,7 @@ function seededOrg(local: string, userData: string, now: number): { status: Regi
       entry: { id: kid(), class: 'native-mac', keyStorage: 'software', fingerprint: fingerprint(), digest: randomBytes(32).toString('hex') },
       problem: null,
     },
-    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null, owner: 'sheet' }, // awaiting its key
+    enrolling: { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(now + 50 * 60_000).toISOString(), candidate: null, problem: null, owner: 'sheet', beside: true, ended: null, ender: null, holder: null }, // awaiting its key
     hubRowsLeft: [{ name: 'old-render-01', ref: ref() }],
     delegations: { creating: false, rev: 0 },
   };
@@ -254,6 +255,138 @@ function overflowing(root: Element): string[] {
 const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row' };
 
 test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnpm e2e:settings)");
+
+// No code in a trace or recording. Only an empty field and the public comparison may be pictured.
+test.use({ trace: 'off', video: 'off' });
+test.describe('Enroll this Mac', () => {
+  test('a Mac with no membership compares its own key, ends one attempt and follows approval of the next', async () => {
+    const info = test.info();
+    test.setTimeout(150_000);
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'maws-receive-')));
+    try {
+      const hub = await startLocalOrg(scratch);
+      try {
+        const maws = await launchMaws();
+        try {
+          const { app, page } = maws;
+          const picture = async (name: string) => {
+            for (const theme of ['light', 'dark'] as const) {
+              await page.evaluate((theme) => window.maws.invoke('settings.set', { theme }), theme);
+              await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+              await page.screenshot({ path: info.outputPath(`entry-${name}-${theme}.png`), animations: 'disabled' });
+            }
+          };
+          await menu(app, 'settings.open');
+          const panel = settingsDialog(page);
+          await panel.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
+          const open = panel.getByRole('button', { name: ORG.here.open, exact: true });
+          const sheet = page.getByRole('dialog', { name: ORG.here.title, exact: true });
+          const close = sheet.getByRole('button', { name: ORG.close, exact: true });
+          const enter = async (value: string) => {
+            // Unlike fill, evaluate doesn't put the argument in a Playwright step's title.
+            await sheet.getByLabel(ORG.here.code).evaluate((input, text) => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }, value);
+            await sheet.getByRole('button', { name: ORG.here.next }).click();
+          };
+          await expect(open).toBeVisible();
+          await expect(panel.getByText(ORG.here.note, { exact: true })).toBeVisible();
+          await picture('org');
+          await open.click();
+          await expect(sheet).toBeVisible();
+          await picture('empty');
+          await enter('invalid');
+          await expect(sheet.getByRole('alert')).toBeVisible();
+          await picture('refused');
+          for (const outcome of ['ended', 'approved']) {
+            const attempt = await hub.attempt('studio');
+            await enter(attempt.code);
+            const identity = await attempt.compare();
+            await expect(sheet.getByText(ORG.here.org, { exact: true })).toBeVisible();
+            for (const value of Object.values(identity)) await expect(sheet.getByText(value, { exact: true })).toBeVisible();
+            await close.click();
+            const show = panel.getByRole('button', { name: ORG.here.show, exact: true });
+            await expect(show).toBeVisible();
+            if (outcome === 'ended') await picture('resume');
+            await show.click();
+            await expect(sheet.getByText(identity.keyId)).toBeVisible();
+            if (outcome === 'ended') {
+              await picture('compare');
+              await sheet.getByRole('button', { name: ORG.here.end }).click();
+              await expect(sheet.getByText(ORG.here.ended)).toBeVisible({ timeout: 30_000 });
+              expect(await attempt.end()).toBe('ended');
+              await picture('ended');
+              await close.click();
+              await open.click();
+            } else {
+              await attempt.approve();
+              await expect(sheet.getByText(ORG.here.approved('studio'))).toBeVisible({ timeout: 30_000 });
+              await picture('approved');
+              await close.click();
+              await expect(open).toHaveCount(0);
+              await expect(show).toHaveCount(0);
+            }
+          }
+        } finally {
+          await maws.cleanup();
+        }
+      } finally {
+        await hub.stop();
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+test('the adding Mac offers the command for this build beside the code', async () => {
+  const userData = realpathSync(mkdtempSync(join(tmpdir(), 'maws-command-')));
+  try {
+    const { status, view } = seededOrg(readOrMintMachineRef(userData), userData, Date.now());
+    const fixture = join(userData, 'org-page.json');
+    writeFileSync(fixture, JSON.stringify({ status: { ...status, enrolling: null, pairing: null }, view, showInstallLine: true }));
+    const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture } });
+    try {
+      const { app, page } = maws;
+      await menu(app, 'settings.open');
+      const panel = settingsDialog(page);
+      await panel.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
+      await panel.getByRole('button', { name: ORG.enrollAction, exact: true }).click();
+      await page.getByRole('option', { name: 'Enroll with a code…' }).click();
+      const sheet = page.getByRole('dialog', { name: ORG.enrollTitle, exact: true });
+      await sheet.getByLabel(ORG.machineName, { exact: true }).fill('studio');
+      await sheet.getByRole('button', { name: ORG.makeCode }).click();
+      await expect(sheet.getByText(ORG.enrollMac)).toBeVisible();
+      const line = sheet.getByText(/^curl -fsSL /);
+      await expect(line).toHaveText(/\/([0-9a-f]{40})\/scripts\/install-mawsd\.sh \| sh -s -- \1 \d{4}-\d{2}-\d{2}$/);
+      await expect(sheet.getByRole('button', { name: ORG.copyLinux })).toBeInViewport();
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((theme) => window.maws.invoke('settings.set', { theme }), theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: test.info().outputPath(`entry-line-${theme}.png`), animations: 'disabled' });
+      }
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())!;
+        window.setContentSize(1024, 600);
+        window.webContents.setZoomFactor(2);
+      });
+      const copy = sheet.getByRole('button', { name: ORG.copyLinux });
+      await copy.scrollIntoViewIfNeeded({ timeout: 5000 });
+      await expect(copy).toBeInViewport();
+      await expect(sheet.getByRole('button', { name: ORG.cancelEnrollment })).toBeInViewport();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await app.evaluate(({ BrowserWindow }) => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.setZoomFactor(1);
+      });
+    } finally {
+      await maws.cleanup();
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
+});
 
 test('org page: over a seeded org nothing in the section or its sheets scrolls sideways, and every action is drawn whole', async () => {
   test.setTimeout(120_000);

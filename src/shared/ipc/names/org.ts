@@ -5,6 +5,7 @@
 // project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §I) the registry and its held removals.
 export const commands = [
   'org.status',
+  'org.localEnrollment',
   'org.register',
   'org.signIn',
   'org.reanchor',
@@ -23,6 +24,8 @@ export const commands = [
   'org.pair.approve',
   'org.pair.cancel',
   'org.enroll.start',
+  'org.enroll.end',
+  'org.enroll.effect',
   'org.enroll.approve',
   'org.enroll.cancel',
   'org.drop.retry',

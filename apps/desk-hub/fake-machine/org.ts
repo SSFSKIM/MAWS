@@ -52,8 +52,8 @@ export function machineFetch(hub: string, credentials: Credentials, path: string
   });
 }
 
-async function redeem(hub: string, token: string, name: string): Promise<Redeemed> {
-  const response = await fetch(`${hub}${REDEEM_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, machine: name }) });
+async function redeem(hub: string, token: string, name: string, ref?: string): Promise<Redeemed> {
+  const response = await fetch(`${hub}${REDEEM_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, machine: name, ...(ref === undefined ? {} : { ref }) }) });
   if (response.status !== 200) throw new Error(`the enrollment was refused: ${response.status} ${await response.text()}`);
   const redeemed = (await response.json()) as Redeemed;
   if (redeemed.enrollment === undefined) throw new Error('the hub answered no enrollment id: it is older than O11 M4');

@@ -46,7 +46,7 @@ import {
 } from 'org-protocol';
 import { isBase64urlOf } from '../protocol/base64url';
 import { utf8Length } from '../protocol/parts';
-import type { CertConflict, EnrollmentKey, Listings, MemberId } from '../protocol/identity';
+import type { AttemptProblem, CertConflict, EnrollmentKey, Listings, MemberId } from '../protocol/identity';
 import type { OrgChain } from './org-chain';
 import type { Result } from './registry';
 
@@ -134,8 +134,13 @@ export class OrgRecords {
    * Keeps the machine's `{pub, ref, mac}` for its enrollment: `201` kept, `200` the same again, `409 key-posted` another,
    * `409 ref-taken` a ref that other names hold, `409 key-held` a key another holder has (`keyHolder`). `held` re-checks
    * the poster's standing in the synchronous step that judges and keeps the key, after the await for its key id.
+   *
+   * An attempt's (RW11 H3): its name must not be another ref's (`409 name-retired`), a key posted before under any
+   * enrollment is refused, since an ended one's is never listed; what
+   * refuses it for good is told to `attempt`, and `attempt.kept` runs in the step that keeps the key. `open` refuses a ref
+   * an attempt holds.
    */
-  async keepMachineKey(machine: { name: string; enrollment: string }, body: unknown, held: Authority = always): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
+  async keepMachineKey(machine: { name: string; enrollment: string }, body: unknown, held: Authority = always, attempt?: { refused(problem: AttemptProblem): void; kept(ref: string): void }, open: (ref: string) => Result<unknown> = always): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
     const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : null) as Record<string, unknown> | null;
     if (!b || !Object.keys(b).every((k) => KEY_FIELDS.includes(k)) || !isPublicKey(b.pub) || !isMachineRef(b.ref) || !isBase64urlOf(b.mac, 32)) {
       return fail(400, 'bad-shape', 'the body is {pub: the machine key’s uncompressed P-256 point, ref: its MachineRef, mac: 32 bytes}, base64url');
@@ -153,12 +158,21 @@ export class OrgRecords {
     // A ref the state or a certificate gives other names is theirs: a key posted with it would claim their relay (O11 M6).
     const names = this.namesOfRef(b.ref);
     if (names.length > 0 && !names.includes(machineNameKey(machine.name))) {
+      attempt?.refused({ code: 'ref-taken', ...(this.nameOfRef(b.ref) === null ? {} : { holder: this.nameOfRef(b.ref)! }) });
       return fail(409, 'ref-taken', `the ref ${b.ref} is another machine's in the org state or a certificate: mint a fresh ref`);
     }
-    const holder = this.keyHolder(pub, kid, b.ref);
+    const bound = attempt === undefined ? null : this.nameHolder(machine.name);
+    if (bound !== null && bound !== b.ref) {
+      attempt?.refused({ code: 'name-retired' });
+      return fail(409, 'name-retired', `the name ${machine.name} is another machine's for the life of the org: pick another`);
+    }
+    const free = open(b.ref);
+    if (!free.ok) return free;
+    const holder = this.keyHolder(pub, kid, b.ref) ?? (attempt !== undefined && this.sql.exec('SELECT 1 FROM machine_keys WHERE pub = ?', pub).toArray().length > 0 ? "an earlier enrollment's" : null);
     if (holder !== null) return fail(409, 'key-held', `this key is ${holder}: mint a fresh key for this machine`);
     const key: EnrollmentKey = { enrollment: machine.enrollment, machine: machine.name, pub, ref: b.ref, mac: b.mac as string, posted: iso() };
     this.sql.exec('INSERT INTO machine_keys (enrollment, machine, pub, ref, mac, posted) VALUES (?, ?, ?, ?, ?, ?)', key.enrollment, key.machine, key.pub, key.ref, key.mac, key.posted);
+    attempt?.kept(b.ref);
     return ok({ key, kept: true });
   }
 
@@ -476,6 +490,18 @@ export class OrgRecords {
       this.sql.exec<{ ref: string }>('SELECT ref FROM machine_certs WHERE name_key = ? ORDER BY rowid DESC LIMIT 1', key).toArray()[0]?.ref ??
       null
     );
+  }
+
+  /** The ref the head binds `name` to for the life of the org, its machine listed or not; null for a free name. */
+  nameHolder(name: string): string | null {
+    const key = machineNameKey(name);
+    return this.chain.head()?.state.machineNames.find((n) => machineNameKey(n.name) === key)?.ref ?? null;
+  }
+
+  /** The name the head lists `ref` under, else the newest it bound to it. */
+  nameOfRef(ref: string): string | null {
+    const state = this.chain.head()?.state;
+    return state?.machines.find((m) => m.ref === ref)?.name ?? state?.machineNames.filter((n) => n.ref === ref).at(-1)?.name ?? null;
   }
 
   /** Whether a signed record binds `ref` to a machine: the head's live `machines`, or a kept certificate (`boundRef`). */
