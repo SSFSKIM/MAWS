@@ -11,13 +11,13 @@
 // that lists it, and no channel meets a head under which the machine has no key.
 //
 // The end is the hub's word for this attempt (`GET /machine/enrollment/attempts/<id>`), asked with the attempt's credential
-// and then with the one in force. Once the attempt has outlived its time, every credential refused says the same. A hub that
-// does not answer never ends it.
+// and then with the one in force. Past its time, every credential refused says the same only at a hub that knows attempts:
+// a hub rolled back can still have taken the signed listing. Silence never ends it.
 //
 // A machine that holds a state of the org the code is of verifies the attempt's chain in its own org view. Any other (not
 // enrolled, or enrolled in another org) keeps that chain in the attempt's file, and an attempt that ends takes it with it.
 import { importSigningKey, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
-import { ATTEMPT_LIFE_S, MACHINE_KEY_PATH, machineAttemptPath, type AttemptEnd, type AttemptStanding } from 'desk-hub/protocol';
+import { ATTEMPT_LIFE_S, MACHINE_DEPARTURE_PATH, MACHINE_KEY_PATH, REDEEM_PATH, machineAttemptPath, type AttemptEnd, type AttemptStanding } from 'desk-hub/protocol';
 import { admittedRequest, fetchOrgState, HubError, hubRequest, refusalOf, type Credentials, type HubDeps } from './hub-http';
 import { EndpointOrg } from './org-sync';
 import { judgedOwner, ownerEvidence } from './state/owner-note';
@@ -51,7 +51,7 @@ export class KeyRefused extends Error {
 }
 
 const MINUTE = 60_000;
-/** Past this after its beginning an attempt is over whoever answers: its life, and an hour for the clocks. */
+/** Before trusting a refusal at a hub that knows attempts: its life, and an hour for the clocks. */
 const OVER_MS = ATTEMPT_LIFE_S * 1000 + 60 * MINUTE;
 /** Access may refuse a credential this young at its edge (`admittedRequest`). */
 const YOUNG_MS = 2 * MINUTE;
@@ -115,7 +115,8 @@ export class HeldAttempt {
     this.#aside = this.#viewOf(a);
     const view = this.#aside ?? org;
     // stopped between the state that lists it and the mark: taken here, where nothing is served yet
-    if (view.ready && listsAttempt(view.head().state, a, this.#key.pub)) {
+    if (!view.ready || this.#removed(a, view.head().state)) return;
+    if (listsAttempt(view.head().state, a, this.#key.pub)) {
       await state.checkedOwners(); // before the enrollment they are judged by is replaced
       this.#write(this.#mark(a));
       state.removeAttempt();
@@ -170,7 +171,7 @@ export class HeldAttempt {
    */
   adopted(head: SignedOrgState): boolean {
     const a = this.held;
-    if (a === null || this.#key === null || this.#aside !== null || !listsAttempt(head.state, a, this.#key.pub)) return false;
+    if (a === null || this.#key === null || this.#aside !== null || this.#removed(a, head.state) || !listsAttempt(head.state, a, this.#key.pub)) return false;
     return this.#take(a, null);
   }
 
@@ -208,10 +209,12 @@ export class HeldAttempt {
     } catch {
       return 'unknown';
     }
-    if (response.status !== 200) return response.status === 404 ? this.#ended(a) : 'unknown';
-    if (((await response.json()) as AttemptEnd).state === 'ended') return this.#ended(a, true);
+    if (response.status !== 200) return 'unknown';
+    const end = await response.json().catch(() => null) as AttemptEnd | null;
+    if (end?.state === 'ended') return this.#ended(a, true);
+    if (end?.state !== 'listed') return 'unknown';
     await this.#read(a);
-    return this.held?.id === a.id ? 'unknown' : 'taken';
+    return this.held?.id === a.id ? 'unknown' : this.#gone(a);
   }
 
   /** Destroys what is held here, whatever the hub says, and tells the hub if it can hear it (another hub's code). */
@@ -250,11 +253,26 @@ export class HeldAttempt {
     const said = await this.#standing(a);
     if (this.held?.id !== a.id) return this.#gone(a);
     if (said === 'ended') return this.#ended(a, true);
+    const expired = said === 'refused' && this.#seams.deps.now() - Date.parse(a.at) > OVER_MS && await this.#knowsAttempts(a).catch(() => false);
+    if (this.held?.id !== a.id) return this.#gone(a);
     // Open, and the chain already begun: the hub's word and its chain are of one storage, so there is nothing to read.
     if (said !== 'open' || !(this.#aside ?? this.#seams.org).ready) await this.#read(a);
     if (this.held?.id !== a.id) return this.#gone(a);
-    if (said === 'refused' && this.#seams.deps.now() - Date.parse(a.at) > OVER_MS) return this.#ended(a);
+    // The Registry may have come back between the refusal and the probe, with a signed listing to adopt.
+    if (expired) {
+      const again = await this.#standing(a);
+      if (this.held?.id !== a.id) return this.#gone(a);
+      if (again === 'refused') return this.#ended(a);
+    }
     return said === 'open' || said === 'listed' ? 'open' : 'unknown';
+  }
+
+  /** Access may already have withdrawn the credential, so ask at the public door where the code went. */
+  async #knowsAttempts(a: AttemptFile): Promise<boolean> {
+    const response = await hubRequest(this.#seams.deps, a.hub, REDEEM_PATH);
+    if (response.status !== 200) return false;
+    const answer = await response.json().catch(() => null) as { features?: unknown } | null;
+    return Array.isArray(answer?.features) && answer.features.includes('attempts');
   }
 
   /** What became of `a`, which is held no more. */
@@ -268,8 +286,15 @@ export class HeldAttempt {
     for (const credentials of this.#credentials(a)) {
       try {
         const response = await hubRequest(this.#seams.deps, a.hub, machineAttemptPath(a.id), { credentials });
-        if (response.status === 200) return ((await response.json()) as AttemptStanding).state;
-        refused &&= response.status === 401 || response.status === 403 || response.status === 404;
+        if (response.status === 200) {
+          const { state } = await response.json() as AttemptStanding;
+          return state === 'ended' || state === 'open' || state === 'listed' ? state : 'unknown';
+        }
+        // Access itself refuses a withdrawn service token with its 401 page. A Worker assertion error
+        // (e.g. its signing keys are refreshing) or a missing route says nothing about the enrollment.
+        refused &&= response.status === 401 ? (await response.text()).includes('Cloudflare Access')
+          : response.status === 403 ? await refusalOf(response) === 'not-enrolled'
+          : response.status === 404 && await refusalOf(response) === 'unknown-enrollment';
       } catch {
         refused = false;
       }
@@ -301,7 +326,7 @@ export class HeldAttempt {
     await org.exclusive(async () => {
       await this.#seams.state.checkedOwners();
       const held = this.held;
-      if (held?.id === a.id && this.#key !== null && listsAttempt(head.state, held, this.#key.pub)) this.#take(held, head);
+      if (held?.id === a.id && this.#key !== null && !this.#removed(held, head.state) && listsAttempt(head.state, held, this.#key.pub)) this.#take(held, head);
     });
   }
 
@@ -328,6 +353,19 @@ export class HeldAttempt {
     this.#seams.log(`endpoint: the attempt to enroll as ${a.name} in ${a.org} ended; its key is destroyed${this.#seams.state.enrolled ? ', and the machine is as it was' : ''}`);
     if (tell) void this.#end(a, true).catch(() => {});
     return 'ended';
+  }
+
+  /** The verified chain accounts for every lost key under its ref, even when the listing itself has aged out
+   * of the window. This key can never be listed again. A first enrollment has no in-force file to speak for it. */
+  #removed(a: AttemptFile, head: OrgState): boolean {
+    const gone = [...head.retired, ...head.revoked].some(({ keyId, holder }) => keyId === a.machineKey.keyId && 'machine' in holder && holder.machine === a.ref);
+    if (!gone || this.writing) return false;
+    try {
+      if (this.#ended(a) === 'ended') void hubRequest(this.#seams.deps, a.hub, MACHINE_DEPARTURE_PATH, { credentials: a.credentials, method: 'DELETE' }).catch(() => {});
+    } catch (error) {
+      this.#seams.log(`endpoint: the removed attempt could not be cleared: ${(error as Error).message}`);
+    }
+    return true;
   }
 
   /** Destroys it, unless the change to it has begun: its file is then all that can finish that, whatever the hub says since. */
@@ -372,7 +410,7 @@ export class HeldAttempt {
   /** The change taken up where its writes failed, or where the head that lists the attempt was adopted and nothing followed. */
   #resumed(a: AttemptFile): boolean {
     const view = this.#aside ?? this.#seams.org;
-    if (this.#key === null || !view.ready || !(a.taken !== undefined || listsAttempt(view.head().state, a, this.#key.pub))) return false;
+    if (this.#key === null || !view.ready || this.#removed(a, view.head().state) || !(a.taken !== undefined || listsAttempt(view.head().state, a, this.#key.pub))) return false;
     return this.#take(a, this.#aside === null ? null : view.head());
   }
 

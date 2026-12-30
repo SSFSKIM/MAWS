@@ -335,8 +335,8 @@ export const ATTEMPT_TOLD_S = 7 * 86_400;
 /** What this hub does beyond the routes an app can see, as `GET /api/me` says it. */
 export const HUB_FEATURES = ['attempts'] as const;
 
-/** The one path Access does not guard (its Bypass policy); the one-time token guards it. Under the Worker's `/machine/*`
- * routes, so the Worker answers it before the web app's assets. */
+/** The one path Access bypasses. A one-time token guards POST. GET is public even after a token expires:
+ * only the Registry's fixed enrollment features, never org or attempt data, never cached across rollbacks. */
 export const REDEEM_PATH = '/machine/enroll';
 /** `POST /machine/enroll`. Redeeming again with the same token and name while pending rotates the credential. */
 export type RedeemRequest = {

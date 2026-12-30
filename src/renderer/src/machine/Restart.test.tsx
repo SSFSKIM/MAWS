@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, PreloadBridge } from '@shared/ipc/schema';
+import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
 import type { StopsAsked } from '@shared/machine/press';
@@ -63,6 +64,22 @@ const acts = () => within(document.querySelector<HTMLElement>('[data-machine-act
 const told = () => document.querySelector('[data-machine-acts]')!.textContent;
 
 describe('a part that has stopped', () => {
+  it.each([
+    [{ sminos: { is: 'down', why: 'not-connected' } }, 'Restart sminos…'],
+    [{ claude: { is: 'signed-out', looked: iso() } }, 'Sign in…'],
+  ] as const)('repairs terminals before offering setup there: %s', async (fault, label) => {
+    const more = { capabilities: [...PEERS, FOLDER_TERMINALS_CAPABILITY] };
+    page(studio({ ...fault, terminals: STOPPED }, more));
+    expect(acts()[0]).toBe('Restart terminals');
+    expect(acts()).not.toContain(label);
+    await press('Restart terminals');
+    await reply('machines.stops', asked());
+    expect(fake.invoked('machines.restart')).toEqual([{ machine: OTHER_MACHINE, question: 'q1' }]);
+    await reply('machines.restart', { is: 'taken' });
+    roster(studio(fault, more));
+    expect(acts()[0]).toBe(label);
+  });
+
   it('is restarted by one press where nothing stops, with no question, and then told as under way', async () => {
     page(studio({ chats: STOPPED }));
     expect(acts()[0]).toBe('Restart chats');
