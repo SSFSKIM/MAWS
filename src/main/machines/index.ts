@@ -32,7 +32,7 @@ import { createMachinePresses, MACHINE_PRESSES_FILE, type MachinePresses } from 
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
-import { createRemoteSource, type Enrolled } from './remote/source';
+import { createRemoteSource, ownsItself, type Enrolled } from './remote/source';
 import { createMachinesSaid, MACHINE_SAID_FILE, type MachineSaidDeps, type MachinesSaid } from './said';
 
 export interface MachinesDeps {
