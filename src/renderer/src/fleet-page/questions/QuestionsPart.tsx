@@ -73,7 +73,7 @@ export function QuestionsPart() {
     >
       {row === undefined ? (
         <>
-          <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent[0]?.older === true ? <UnreportedWords silent={silent} /> : silent.length > 0 ? <>{INBOX.noneYet} <UnreportedWords silent={silent} />{INBOX.maybeThere}</> : '\u00a0'}</Nothing>
+          <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent.length > 0 ? <>{INBOX.noneYet} <UnreportedWords silent={silent} />{silent[0]!.older === true ? '.' : INBOX.maybeThere}</> : '\u00a0'}</Nothing>
           {/* narrow, the list that says it is not drawn */}
           {away.map(({ mac, n }) => <p key={mac} className="m-0 px-6 text-center text-ui-sm text-fg-muted @min-[720px]/fleet:hidden">{INBOX.away(n, mac)}</p>)}
         </>
