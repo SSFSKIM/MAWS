@@ -135,7 +135,7 @@ export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, na
     },
 
     /** Every byte and every commit of what is at the path now. */
-    whole: () => ground.sh(`cd ${q(folder)} && find . -type f -print0 | sort -z | xargs -0 cksum; git log --format=%H -5; git status --porcelain`),
+    whole: () => ground.sh(`cd ${q(folder)} && find . -type f -print0 | sort -z | xargs -0 cksum; git log --format=%H -5; GIT_OPTIONAL_LOCKS=0 git status --porcelain`),
     /** Another folder of the same bytes in the place of this one, which goes to `was`. */
     swap: (was: string) => ground.sh(`cd ${q(s.bHome)} && cp -a ${q(name)} f7-next && mv ${q(name)} ${q(join(ground.root, was))} && mv f7-next ${q(name)}`),
     tabs: () => sideColumn(s.page).locator('[data-side-strip] [role="tab"]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('aria-label') ?? tab.textContent ?? '').sort()),
