@@ -85,6 +85,7 @@ export function shownHost(mac: OtherMac, linked: boolean, writerHere: (session: 
     wakesMawsSessions: host.wakesMawsSessions,
     takesReopen: host.takesReopen,
     get takesFiles() { return host.takesFiles; },
+    filesClosed: `To attach a file, open the task on ${mac.name} or update MAWS and sminos there.`,
     takesDefer: host.takesDefer,
     takesDismiss: host.takesDismiss,
     markdown: host.markdown,

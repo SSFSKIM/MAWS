@@ -66,6 +66,8 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
   const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
   const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
   const takesFiles = () => deps.fileGeneration !== undefined && takes() && !status()?.gone && copied().takesFiles === true;
+  // A surface that does not offer attachments keeps the store adapter's original, lower-level staging contract.
+  const canStage = deps.fileGeneration === undefined ? takes : takesFiles;
   const staging = inTurn(async (file, admitted) => {
     const check = await checkAttached(file);
     if (!check.ok) return { ok: false, why: check.why, message: check.why === 'kind' ? 'Not a picture or a video this page can attach.' : 'Too large to attach.' };
@@ -108,12 +110,12 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
     },
     admit() {
       const chosen = deps.fileGeneration?.();
-      return () => chosen !== undefined && chosen === deps.fileGeneration?.() && takesFiles();
+      return () => chosen === deps.fileGeneration?.() && canStage();
     },
-    stage: (file, admitted) => staging(file, () => takesFiles() && (admitted?.() ?? true)),
+    stage: (file, admitted) => staging(file, () => canStage() && (admitted?.() ?? true)),
     frame: (document) => deps.frames.frame(document),
     open: (href) => deps.frames.open(href),
-    press: (line) => 'files' in line && line.files?.length && !takesFiles()
+    press: (line) => deps.fileGeneration && 'files' in line && line.files?.length && !takesFiles()
       ? Promise.resolve({ sent: 'no', message: 'This machine is not taking files. Open the task there to attach one.' })
       : acts.press({
         machine,

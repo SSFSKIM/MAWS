@@ -577,6 +577,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
         const staged = await source.stage(path, stands);
         if (!staged.ok) {
           if (!listed(read, task)) return { ok: false, refusal: 'switched-off', detail: 'no-record' };
+          if (staged.why === 'full') return { ok: false, refusal: 'file-missing', detail: 'full' };
           if (staged.why === 'kind' || staged.why === 'too-large') return { ok: false, refusal: 'malformed', detail: 'file' };
           return { ok: false, wait: 'stage' };
         }

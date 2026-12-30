@@ -690,7 +690,7 @@ function Acts({ task, memory, host, current, cannot, trouble, paused = null, una
       ))}
       {fielded && (
         <>
-          {mac && !canAttach && !cannot && <p className="m-0 text-ui-sm text-fg-muted">To attach a file, open the task on {mac} or update MAWS and sminos there.</p>}
+          {host.filesClosed && !canAttach && !cannot && <p className="m-0 text-ui-sm text-fg-muted">{host.filesClosed}</p>}
           <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked} removable={pending === null}>
             <textarea
               aria-label={W.fieldName(task.id)}

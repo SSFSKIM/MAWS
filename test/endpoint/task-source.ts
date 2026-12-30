@@ -214,7 +214,7 @@ export class FakeTaskSource implements TaskSource {
   readonly staged: Buffer[] = [];
   readonly lookups: string[] = [];
   keptAnswer: TaskHanded | null = null;
-  async stage(path: string, holds: () => boolean) {
+  async stage(path: string, holds: () => boolean): Promise<{ ok: true; id: string } | { ok: false; why: string }> {
     if (!holds()) return { ok: false as const, why: 'failed' as const };
     const bytes = readFileSync(path);
     this.staged.push(bytes);

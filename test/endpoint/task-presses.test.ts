@@ -235,6 +235,17 @@ describe('a closed task past its lapse (T7)', () => {
     return { ...w, clock };
   }
 
+  it('does not leave the person waiting if the machine cannot keep a file', async () => {
+    const w = kindWorld();
+    w.source.door = w.source.set = 12;
+    const id = 'c'.repeat(64);
+    const line = lineOf('comment', 't1', { files: [{ id, name: 'picture.png' }] });
+    const press = pressOf(line, { bytes: [id as never] });
+    await admitted(w, press);
+    w.source.stage = async () => ({ ok: false, why: 'full' });
+    expect(await w.kind.stage!(press, new Map([[id as never, 'photo']]), () => true)).toEqual({ ok: false, refusal: 'file-missing', detail: 'full' });
+  });
+
   it('an unkept press with a file is refused after lapse before fetching or staging; a kept verdict still stands', async () => {
     const w = lapseWorld();
     w.source.door = w.source.set = 12;
