@@ -15,7 +15,7 @@ import { inboxActOf, readIn, readPresses, replyPress } from '@shared/inbox-store
 import { isReplyLine, REPLY_PATTERNS, REPLY_TEXT_MAX } from '@shared/message-store/reply';
 import { replyStanding, type ReplyStanding } from '@shared/fleet/standing';
 import { PAGE, undeliveredTo, type MessageReply, type ReplyAnswer, type ToldMessage } from '@shared/messages/model';
-import { ownWords, replyWords } from '@shared/messages/reply-words';
+import { ownWords } from '@shared/messages/reply-words';
 import type { CopiedPress, LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { partCopyOf } from '@shared/store-client/parts';
 import { refusalWords, type Pressing } from '@shared/store-client/press';
@@ -68,7 +68,7 @@ export interface HostedDeps {
 
 /** What a reply being written is to, as its message stood when it was begun: it is signed for that session and no other,
  * whatever the head shows by the time it is sent. `from`: the press whose words it began with. */
-interface Addressed { ref: string; name: string; session: string; title: string; quote: { at: number; kind: InboxMessage['kind']; text: string }; max: number; from: string | null }
+interface Addressed { ref: string; name: string; session: string; title: string; from: string | null }
 
 interface Entry { id: string; name: string; mac: { ref: string; name: string }; ms: number; told: InboxMessage; session: InboxHead['sessions'][number]; unread: boolean }
 interface Project extends ListedProject { entries: Entry[]; older: string[] }
@@ -96,7 +96,7 @@ function grouped<T>(items: readonly T[], keyOf: (item: T) => string): ReadonlyMa
 /** Newest first, and of two at one time the one its Mac lists later. */
 const newestFirst = (entries: readonly Entry[]): Entry[] => entries.toReversed().sort((a, b) => b.ms - a.ms);
 const passing = (entries: Entry[], filter: Filter) => (filter === 'all' ? entries : entries.filter(({ unread }) => unread));
-/** With each half of a broken pair replaced, which the words door does not take: a quote or a paste can be cut inside one. */
+/** With each half of a broken pair replaced, which the words door does not take: a paste can be cut inside one. */
 const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, '\ufffd');
 
 export const headOf = reader<InboxHead>(InboxHeadSchema);
@@ -216,7 +216,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
       const said = held.includes(undefined) ? null : wordsIn(held.flatMap((read) => textOf(read!) ?? []), name);
       const { at, kind, open } = told;
       const to = addressed.get(id);
-      const room = said === null || open !== null || session.id === null || !REPLY_PATTERNS.uuid.test(session.id) ? 0 : REPLY_TEXT_MAX - [...replyWords({ at: Date.parse(at), kind, text: said.text }, '')].length;
+      const canReply = to !== undefined || (said !== null && open === null && session.id !== null && REPLY_PATTERNS.uuid.test(session.id));
       return {
         id, kind, at, unread, mac,
         session: { id: session.id ?? '', app: null, title: session.title },
@@ -227,7 +227,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
         sheet: open?.in === 'sheet' ? open.sheet : null,
         coming: said === null,
         settled: held.every((read) => read !== undefined && read.digest === digests.get(mac.ref)?.get(read.envelope.id)),
-        replyMax: to?.max ?? room,
+        replyMax: canReply ? REPLY_TEXT_MAX : 0,
         writingTo: to === undefined ? null : { title: to.title, moved: to.session !== session.id },
         ...(told.replies !== undefined && told.replies.length > 0 && { replies: told.replies.map((reply) => ({ ...reply, text: said?.replies.get(reply.key) ?? '' })) }),
         ...pressedReplies(replies.get(mac.ref)!.get(name) ?? [], told, dismissed, unreturned),
@@ -314,8 +314,8 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
 
   async function post({ message, text }: MessageReply): Promise<ReplyAnswer> {
     const to = addressed.get(message);
-    if (to === undefined || to.max === 0) return { ok: false, why: W.unsendable };
-    const press = replyPress(to.name, to.session, wellFormed(replyWords(to.quote, text)));
+    if (to === undefined) return { ok: false, why: W.unsendable };
+    const press = replyPress(to.name, to.session, wellFormed(text.trim()));
     const [line] = press.lines as unknown[];
     if (!isReplyLine(line)) return { ok: false, why: W.unsendable };
     const pressed = await acts.press({ machine: to.ref, ...press });
@@ -331,11 +331,11 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     if (over.length > 0) read();
   });
 
-  /** Opens the box under a message as it is drawn, whose words and session are what the reply will be signed for. Answers
+  /** Opens the box under a message as it is drawn, whose session is the one the reply will be signed for. Answers
    * whether it did: one being written already stands, and to one that takes no reply none is begun. */
-  function begin({ id, mac, session, at, kind, text, coming, replyMax }: HostedMessage): boolean {
+  function begin({ id, mac, session, coming, replyMax }: HostedMessage): boolean {
     if (desk.draft(id) !== null || coming || replyMax === 0) return false;
-    addressed.set(id, { ref: mac.ref, name: id.slice(mac.ref.length + 1), session: session.id, title: session.title, quote: { at: Date.parse(at), kind, text }, max: replyMax, from: null });
+    addressed.set(id, { ref: mac.ref, name: id.slice(mac.ref.length + 1), session: session.id, title: session.title, from: null });
     desk.begin(id);
     read(); // the message says from now on whom it goes to
     return true;

@@ -95,7 +95,7 @@ test('answers a message from the page: the session gets the words, and its other
     const heard = readFileSync(join(dir, 'heard.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string[]);
     expect(heard).toHaveLength(2);
     expect(heard[1]!.slice(0, 5)).toEqual(['send', '--session', SESSION, '--', SESSION]);
-    expect(heard[1]![5]).toMatch(/^Reply to your message of .+:\n> The winter table is in\. .+\n\nGood\. Now do the same for the summer table\.$/);
+    expect(heard[1]![5]).toBe('Good. Now do the same for the summer table.');
 
     // the session's transcript holds the reply as the person's newest prompt, and the older message was not read by it
     const prompted = () => {
