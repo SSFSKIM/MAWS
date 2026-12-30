@@ -35,8 +35,8 @@ type Roster = Pick<ReturnType<typeof useMachines.getState>, 'roster' | 'machines
 function leftOf({ roster, machines }: Roster, standing: OrgStanding | null, machine: MachineRef, name: string): { words: string; signIn: boolean } | null {
   const entry = machines.get(machine);
   if (entry?.refusal === 'removed') return { words: GONE_WORDS.device(name), signIn: false };
-  if (entry !== undefined || roster !== 'answered') return null;
   if (standing === 'signed-out') return { words: PLACE_LEFT.signedOut(name), signIn: true };
+  if (entry !== undefined || roster !== 'answered') return null;
   if (standing === 'removed') return { words: GONE_WORDS.removed, signIn: false };
   const namesake = [...machines.values()].some((other) => other.name === name);
   return { words: namesake ? PLACE_LEFT.namesake(name) : GONE_WORDS.left(name), signIn: false };

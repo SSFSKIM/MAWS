@@ -226,7 +226,7 @@ Take the place once, when the tool starts something, and end that on the same on
 
 The choice is on the chat's setup intent, `intent.elsewhere`, which the daemon keeps: `{ machine, name, checkout, key, label?, registry?, folder?: { path, id, binding } }`. While it stands the chat has no folder on this Mac.
 
-A remote New chat still has a local ID. Its writer is marked in the app profile by organization, member and device, so its draft, space and outstanding start stay out of another member’s view, including on relaunch. On upgrade the first signed-in member takes an unmarked remote chat once; until then it stays out of view. These marks are for display and recovery here, never authorization there.
+A remote New chat still has a local ID. Its writer is marked in the app profile by organization, member and device, so its draft, space and outstanding start stay out of another member’s view, including on relaunch. Sign-out keeps this Mac’s chats for its last confirmed writer, including across a restart; Send waits for sign-in. When the rows and registration disagree, they stay hidden. On upgrade the first signed-in member takes an unmarked remote chat once; until then it stays out of view. These marks are for display and recovery here, never authorization there.
 
 A host without `rl2.folders` is asked nothing (`opensFolders(machine) === false`).
 

@@ -39,7 +39,8 @@ export function connectReaderGrades(retry: () => void = retryRemoteSession): () 
   // lists in either order. Until both agree, no previous member's New chat is part of this window.
   let writer = useSessions.getState().member;
   let account: string | null | undefined;
-  let lastAccount: string | null = null;
+  const lastWriter = 'maws.chat.lastWriter';
+  let lastAccount = localStorage.getItem(lastWriter);
   const visible = (tab: AppSessionId) => {
     const setup = useSetup.getState();
     // A failed first read is not proof that an unknown local tab was a local chat. Keep its space until the next read.
@@ -57,11 +58,15 @@ export function connectReaderGrades(retry: () => void = retryRemoteSession): () 
   });
   const read = () => {
     const hub = useHubAccess.getState();
-    const next = hub.member !== null && hub.member === useSessions.getState().member ? hub.account : null;
+    // Sign-out removes access, not this Mac's drafts. The stored registration still names whose they are;
+    // compare it to the last confirmed account so a fresh signed-out profile cannot take unmarked chats.
+    const signedOut = hub.standing === 'signed-out' && hub.account === lastAccount;
+    const next = (hub.member !== null || signedOut) && hub.member === useSessions.getState().member ? hub.account : null;
     if (next === account) return;
     if (account != null && useDialogs.getState().open?.kind === 'remoteSetup') closeDialog(); // the card names that member’s folder
     if (next !== null) {
-      if (lastAccount !== null && lastAccount !== next && writer === hub.member) forgetUnsent(); // same member id, another org or device
+      if (lastAccount !== null && lastAccount !== next && (writer === null || writer === hub.member)) forgetUnsent(); // launched signed out, or same member id on another org or device
+      if (lastAccount !== next) localStorage.setItem(lastWriter, next);
       lastAccount = next;
     }
     account = next;

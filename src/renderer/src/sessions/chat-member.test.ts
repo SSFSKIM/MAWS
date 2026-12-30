@@ -1,6 +1,6 @@
 // The chat is a local setup intent, but the place, the draft and the recovery of its first message are the member's.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { ChatStart } from '@shared/ipc/schema/intent';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -8,6 +8,9 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { draftOf, rememberingRemoteDrafts } from '../composer/editor/drafts';
 import { serializeDraft } from '../composer/editor/serialize';
+import { REGISTERED } from '../settings-tab/org/test-support';
+import { useAttention } from '../stores/attention';
+import { useMachines } from '../stores/machines';
 import { draftNameOf } from '../sidebar/drafts';
 import { withoutLine } from '../lane-b/remote-drafts';
 import { connectHubAccess, useHubAccess } from '../stores/hub-access';
@@ -18,6 +21,7 @@ import { startOf } from '../stores/starts';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { heldFiles } from '../tools/code/files/tabs';
 import { openDialog, useDialogs } from './dialogs';
+import { holdsSend, placeStateOf } from './place-state';
 import { firstSendPending, spawnOnMachine, spawnUnconfirmed } from './remote-spawn';
 import { connectReaderGrades } from './share/reader-connect';
 import { connectElsewhere, resetSpawnTargets, startIsOut, useRemoteSpawn } from './spawn-target';
@@ -79,6 +83,50 @@ afterEach(() => {
   close();
   localStorage.clear();
   vi.useRealTimers();
+});
+
+const registration = { ...REGISTERED, org: 'one', device: 'here', member: { ...REGISTERED.member, id: 'a' } };
+it('keeps the writer’s chats while signed out, but not across disagreeing lists or a new sign-in', async () => {
+  await leaveChat();
+  useMachines.setState({ machines: new Map() }); // the roster has not answered yet
+  fake.event('org.changed', { ...registration, session: 'signed-out' });
+  expect(view()).toEqual([null, [], undefined, undefined]); // still seeing rows as A
+  useSessions.setState({ member: null });
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+  expect(placeStateOf(TAB)).toMatchObject({ is: 'left', signIn: true });
+  expect(holdsSend(placeStateOf(TAB))).toBe(true);
+  putIntent(intent({ appSessionId: HERE }));
+  useRemoteSpawn.getState().choose(HERE, elsewhere);
+  putIntent({ ...kept, appSessionId: HERE });
+  expect(draftNameOf(HERE)?.words).toBe('private draft');
+  useSessions.setState({ member: 'b' });
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  enter('b');
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  expect(draftNameOf(HERE)).toBeNull();
+  enter('a');
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(draftNameOf(HERE)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+});
+
+it.each(['signed-out', 'signed-in'])('brings back the last writer’s New chat from the stored registration on a cold launch, %s with no hub', async (session) => {
+  const disk = await leaveChat();
+  close();
+  windowOpened(disk);
+  useSetup.getState().applyIntents([kept]);
+  await hydrate();
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  void fake.reply('org.status', { ...registration, session, hubAccess: 'unreachable' });
+  await vi.advanceTimersByTimeAsync(1);
+  if (session === 'signed-in') useSessions.setState({ member: 'a' });
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+  const request = addressOf(OTHER_MACHINE, 'eng-s:req-1' as AttentionId);
+  useAttention.getState().setTextDraft(request, 'no, because');
+  enter('b');
+  expect(useAttention.getState().textDrafts.has(request)).toBe(false);
 });
 
 it('takes the trust card naming the folder out of view along with the chat', async () => {

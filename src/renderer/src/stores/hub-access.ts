@@ -20,7 +20,7 @@ const accessOf = (status: OrgStatus): HubAccess | null => ('hubAccess' in status
 const memberOf = (status: OrgStatus): string | null =>
   status.state === 'registered' ? (status.session === 'signed-in' ? status.member.id : null) : status.state === 'development' ? status.member : null;
 const accountOf = (status: OrgStatus): string | null =>
-  status.state === 'registered' || status.state === 'development' ? JSON.stringify([status.org, memberOf(status), status.device]) : null;
+  status.state === 'registered' || status.state === 'development' ? JSON.stringify([status.org, status.state === 'registered' ? status.member.id : status.member, status.device]) : null;
 const stateOf = (status: OrgStatus) => ({ access: accessOf(status), member: memberOf(status), account: accountOf(status), standing: status.state === 'registered' ? status.session : null, warning: status.state === 'registered' ? (status.signer?.warning ?? null) : null });
 
 // The status read once, each change followed; a change heard before the read answers is newer than it.
