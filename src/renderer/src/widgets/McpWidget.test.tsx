@@ -365,12 +365,31 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
     for (const name of ['fx-claude', 'fx-managed', 'fx-enterprise', long]) expect(within(await row(name)).queryByRole('button', { name: `Sign in to ${name}` }), name).toBeNull();
   });
 
+  it('leaves no old Sign in to press while the new launch’s server list is outstanding', async () => {
+    const status = { ...backend.status(BARE), appSessionId: REMOTE };
+    useSessions.setState({ engine: new Map([[REMOTE, status]]), listedMachines: new Set([OTHER_MACHINE]) });
+    backend.script('session.mcpStatus', () => ({ mcpServers: [dynamicServer(PLUGIN)] }));
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <McpWidget appSessionId={REMOTE} args="" close={() => {}} />
+        </QueryClientProvider>,
+      );
+      await signInOf(PLUGIN);
+      backend.script('session.mcpStatus', () => new Promise(() => {}));
+      act(() => useSessions.setState({ engine: new Map([[REMOTE, { ...status, launchId: 'new-launch' as never }]]) }));
+      expect(screen.queryByRole('button', { name: `Sign in to ${PLUGIN}` })).toBeNull();
+    } finally {
+      useSessions.setState({ listedMachines: new Set() });
+    }
+  });
+
   it('pins a remote plugin to the launch shown and cancels its browser sign-in on that machine', async () => {
     const stop = connectPressedOn();
     const targets = new Map<string, unknown>();
     const bridge = window.maws as PreloadBridge;
     window.maws = { ...bridge, invoke: (name, input, target) => (targets.set(name, target), bridge.invoke(name, input, target)) } as PreloadBridge;
-    backend.script('connectors.signInCancel', () => ({ cancelled: true }));
+    backend.script('connectors.signInCancel', () => ({ cancelled: false })); // the final event was lost in a reconnect
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
     useSessions.setState({ engine: new Map([[REMOTE, { ...backend.status(BARE), appSessionId: REMOTE }]]), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, BARE), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
     backend.script('session.mcpStatus', () => ({ mcpServers: [dynamicServer(PLUGIN), server('tickets', 'needs-auth')] }));
@@ -395,7 +414,7 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
       fireEvent.click(await within(await row(PLUGIN)).findByRole('button', { name: 'Cancel' }));
       expect(targets.get('connectors.signInCancel')).toEqual(OTHER_MACHINE);
       expect(backend.calls.find((c) => c.command === 'connectors.signInCancel')?.input).toEqual({ opId: 'op-d' });
-      act(() => heard({ ...event, state: 'cancelled' }, Date.now(), OTHER_MACHINE));
+      await signInOf(PLUGIN);
       expect(within(await row(PLUGIN)).queryByRole('button', { name: 'Cancel' })).toBeNull();
     } finally {
       stop();

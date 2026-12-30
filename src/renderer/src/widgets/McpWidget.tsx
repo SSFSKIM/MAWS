@@ -45,6 +45,7 @@ import { McpDriven } from './McpDriven'; // P5 O9 M5
 import { RowNote, useRowNote } from '../ui/row-note';
 import { QuietSpinner, WaitingWords } from '../ui/spinner';
 import { UnavailableButton, UNAVAILABLE_LOOK } from '../ui/tip';
+import { useIsRemoteLaneB } from '../lane-b/remote-session';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { BEFORE_START, MCP, MCP_ACTIONS, WIDGET_TITLE } from './copy';
 import { operationLine, outcomeWords, useOperation } from './operation';
@@ -436,7 +437,12 @@ function McpBeforeStart({ appSessionId, place, close }: { appSessionId: AppSessi
 }
 
 function McpEngine({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
-  const read = useEngineRead('session.mcpStatus', { appSessionId }, { refreshOn: MOVES_MCP });
+  const remote = useIsRemoteLaneB(appSessionId);
+  const scope = useSessions((s) => {
+    const status = s.engine.get(appSessionId);
+    return remote ? JSON.stringify([status?.launchId, status?.engineSessionId]) : undefined;
+  });
+  const read = useEngineRead('session.mcpStatus', { appSessionId }, { refreshOn: MOVES_MCP, scope });
   const ready = useSessions((s) => s.engine.get(appSessionId)?.process === 'ready');
   const cwd = useSessions((s) => s.engine.get(appSessionId)?.cwd ?? s.records.get(appSessionId)?.directory ?? null); // P5 O7 M8: a server's identity, with its name and scope
   const place = useSwitchPlace(appSessionId, cwd);
