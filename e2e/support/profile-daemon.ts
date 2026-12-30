@@ -62,7 +62,8 @@ export interface ProfileDaemon {
   cli(args: string[], input?: string): Promise<{ status: number | null; stdout: string; stderr: string }>;
   log(): string;
   /** The question sheet's C6.2: ended and started again in place (the header's `restart`). */
-  restart(opts?: { between?: () => void | Promise<void>; env?: Record<string, string> }): Promise<void>;
+  /** `ended`: a session may have ended with it (RW10 G2), and is listed all the same (remote-scene.ts). */
+  restart(opts?: { between?: () => void | Promise<void>; env?: Record<string, string>; ended?: true }): Promise<void>;
   stop(): Promise<{ exitedAt: number; code: number | null }>;
 }
 

@@ -18,7 +18,7 @@ import { A, B, panelOf, resetPanelStores } from '../test-support/panel';
 import { SIDE_TOOL_ID } from './actions';
 import { applyBtw } from './btw';
 import { connectSide, registerSidePane } from './register';
-import { askSide, btwCardOf, forgetSideQuestions, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
+import { askSide, btwCardOf, clearSide, forgetSideQuestions, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
 
 // P5 O6 M2: the fake is main: asked and answering with bare ids
 const A_ID = bareOf(A);
@@ -129,6 +129,28 @@ describe('the side-question store', () => {
     forgetSideQuestions((id) => id === A);
     await fake.reply('side.question.list', { exchanges: [entry({ state: 'answered', response: 'its words' })] });
     expect(exchanges()).toBeNull();
+  });
+
+  // RW10 G2: the session ended meanwhile
+  it('a clear its machine refuses keeps the answers, and says why', async () => {
+    void refreshSide(A, fake.client);
+    await fake.reply('side.question.list', { exchanges: [entry({ state: 'answered', response: 'its words' })] });
+    const clearing = clearSide(A, fake.client);
+    await fake.fail('side.question.clear', 'Not cleared: the session isn’t running on mini');
+    await fake.reply('side.question.list', { exchanges: [entry({ state: 'answered', response: 'its words' })] });
+    await clearing;
+    expect(exchanges()).toHaveLength(1);
+    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not cleared: the session isn’t running on mini']);
+  });
+
+  it('a question that fails while a clear is out stays', async () => {
+    void askSide(A, 'and this?', fake.client);
+    const clearing = clearSide(A, fake.client);
+    await fake.fail('session.sideQuestion', 'Not asked');
+    await fake.reply('side.question.clear', null);
+    await fake.reply('side.question.list', { exchanges: [] });
+    await clearing;
+    expect(exchanges()).toMatchObject([{ question: 'and this?', state: 'failed' }]);
   });
 
   it('a question is pending at once; the listing after its receipt holds the host’s entry in its place', async () => {

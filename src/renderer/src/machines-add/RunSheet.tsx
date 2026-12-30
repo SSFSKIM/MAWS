@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { SshAddStartInput, SshAddStatus, StepId } from '@shared/ipc/schema/ssh';
 import { ChevronDownIcon } from '../app/IconButton';
 import { ipc } from '../ipc/client';
+import { ReadySheet } from '../machine/setup/ReadySheet';
 import { closeDialog, type AddMachineChat } from '../sessions/dialogs';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
@@ -96,14 +97,14 @@ function againOf(status: Status): Extract<SshAddStartInput, { purpose: 'add' }> 
 export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
   const { status, own, retry, replacing, dismiss } = useOwnRun(run, chat);
   if (status === null) return null;
-  return <Drawn key={status.run} status={status} own={own ?? status.run} retry={retry} replacing={replacing} dismiss={dismiss} />;
+  return <Drawn key={status.run} status={status} own={own ?? status.run} chat={chat} retry={retry} replacing={replacing} dismiss={dismiss} />;
 }
 
 /**
  * `own`: the run this sheet holds now. It is the drawn status's run but between a Try again main answered and the new
  * run's first status, while the old run's end is still drawn: a Close then is the new run's.
  */
-function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own: number; retry: Retry; replacing: boolean; dismiss(): void }) {
+function Drawn({ status, own, chat, retry, replacing, dismiss }: { status: Status; own: number; chat: AddMachineChat | null; retry: Retry; replacing: boolean; dismiss(): void }) {
   const [typed, setName] = useState<string | null>(null); // null: the prefill, until the person edits it
   const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   const [suggest, setSuggest] = useState<string | null>(null); // RW11 H3: a free name, beside a refusal of one another computer had
@@ -198,6 +199,31 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
   const title = ADD.addTitle(host);
+  const steps = (
+    <ol aria-label={title} className="m-0 flex list-none flex-col gap-1.5 p-0">
+      {status.steps.map((step) => (
+        <li key={step.id} data-step={step.id} data-state={step.state} aria-current={step.state === 'running' ? 'step' : undefined} className="flex flex-col gap-1">
+          <span className="flex items-center gap-2">
+            <StepMark state={step.state} />
+            <span className={step.state === 'waiting' ? 'text-fg-muted' : 'text-fg'}>{ADD.steps[step.id]}</span>
+          </span>
+          {step.state === 'running' && <QuietLine status={status} step={step.id} />}
+          {step.state === 'failed' && failure !== null && failure.step === step.id && <FailureCard failure={failure} host={host} />}
+        </li>
+      ))}
+    </ol>
+  );
+  // RW11 H2: a machine that is added isn't done with before it answers and can be worked on; the way by code ends there too
+  const { outcome } = status;
+  if (outcome?.kind === 'added' || outcome?.kind === 'already') {
+    const how = (
+      <div className="flex flex-col gap-3">
+        {steps}
+        {status.keys !== null && <KeysMatch keys={status.keys} />}
+      </div>
+    );
+    return <ReadySheet machine={outcome.ref} name={outcome.name} added={outcome.kind === 'added'} lead={outcome.kind === 'already' ? ADD.already(host, outcome.name) : undefined} chat={chat} how={how} onClose={cancel} />;
+  }
   return (
     <Sheet title={title} width="w-[min(520px,90vw)]" onClose={cancel} data-ssh-add-sheet="" data-ssh-add-step={status.step}>
       <SheetForm
@@ -222,25 +248,14 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
         }
       >
         <div className="flex flex-col gap-3 text-ui-sm leading-normal">
-          <ol aria-label={title} className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {status.steps.map((step) => (
-              <li key={step.id} data-step={step.id} data-state={step.state} aria-current={step.state === 'running' ? 'step' : undefined} className="flex flex-col gap-1">
-                <span className="flex items-center gap-2">
-                  <StepMark state={step.state} />
-                  <span className={step.state === 'waiting' ? 'text-fg-muted' : 'text-fg'}>{ADD.steps[step.id]}</span>
-                </span>
-                {step.state === 'running' && <QuietLine status={status} step={step.id} />}
-                {step.state === 'failed' && failure !== null && failure.step === step.id && <FailureCard failure={failure} host={host} />}
-              </li>
-            ))}
-          </ol>
+          {steps}
           {failure !== null && !status.steps.some((step) => step.id === failure.step && step.state === 'failed') && <FailureCard failure={failure} host={host} />}
           {status.step === 'ready' && status.ready !== null && (
             <NameStep ready={status.ready} host={host} name={name} refusal={nameRefusal} suggest={suggest} onName={typeName} />
           )}
           {status.keys !== null && <KeysMatch keys={status.keys} />}
           {status.step === 'approving' && <p className="m-0 text-fg-muted">{ORG.pairDurable}</p>}
-          {status.outcome !== null && <Outcome outcome={status.outcome} host={host} />}
+          {outcome !== null && <Outcome outcome={outcome} host={host} />}
         </div>
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}
@@ -295,25 +310,7 @@ function NameStep({ ready, host, name, refusal, suggest, onName }: { ready: NonN
         {ORG.enrollNameNote}
       </p>
       <p className="m-0 text-fg">{ready.installs ? ADD.willInstall(host) : ADD.nothingInstalled(host)}</p>
-      {!ready.claude && <ClaudeNote host={host} />}
-    </div>
-  );
-}
-
-/** A21: Claude Code is checked and never installed; the command to run there, with Copy. */
-function ClaudeNote({ host }: { host: string }) {
-  const copy = () => {
-    void navigator.clipboard.writeText(ADD.claudeCommand).catch((error: unknown) => console.error('[ssh-add] the command was not copied', (error as Error).message));
-  };
-  return (
-    <div data-claude-note className="flex flex-col gap-1">
-      <p className="m-0 text-fg">{ADD.noClaude(host)}</p>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{ADD.claudeCommand}</span>
-        <button type="button" className={TEXT_ACTION} onClick={copy}>
-          {ADD.copy}
-        </button>
-      </div>
+      {!ready.claude && <p data-claude-note className="m-0 text-fg-muted">{ADD.noClaude(host)}</p>}
     </div>
   );
 }
@@ -335,12 +332,10 @@ function KeysMatch({ keys }: { keys: NonNullable<Status['keys']> }) {
   );
 }
 
-/** How the run ended well: §13's ends, and A34's done (pending). */
-function Outcome({ outcome, host }: { outcome: NonNullable<Status['outcome']>; host: string }) {
+/** How the run ended well, where the last step (ReadySheet) isn't it: §13's ends, and A34's done (pending). */
+function Outcome({ outcome, host }: { outcome: Exclude<NonNullable<Status['outcome']>, { kind: 'added' | 'already' }>; host: string }) {
   const lines: string[] = [];
-  if (outcome.kind === 'added') lines.push(ADD.added(outcome.name), ...(outcome.synced ? [] : [ADD.unsynced]));
-  else if (outcome.kind === 'pending') lines.push(...pendingWords(outcome.waits));
-  else if (outcome.kind === 'already') lines.push(ADD.already(host, outcome.name));
+  lines.push(...pendingWords(outcome.waits));
   return (
     <div role="status" className="flex flex-col gap-2">
       <div className="flex flex-col">
@@ -350,7 +345,6 @@ function Outcome({ outcome, host }: { outcome: NonNullable<Status['outcome']>; h
           </p>
         ))}
       </div>
-      {outcome.kind === 'added' && !outcome.claude && <ClaudeNote host={host} />}
     </div>
   );
 }

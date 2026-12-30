@@ -16,15 +16,18 @@
 //   and then whether one is still out: while its page is open and at a new channel, once a minute at most. The same tells
 //   whether a mawsd that started anew forgot it: another start of the marks may be a clock that went back.
 // - What is written of another person, or under other keys than the machine's now, goes unshown; while that can't be told
-//   yet it waits.
+//   yet it waits. What was asked of a machine removed or enrolled again while this app was away goes too (./departures.ts,
+//   RW11 H3): only what was asked of it as it stands now is left.
 import * as fs from 'node:fs';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { isRestart, namedOf, NOT_YET, partOf, type Pressed, type RestartAnswer, type RestartPress, type StopsAnswer } from '@shared/machine/press';
 import { UNDER_WAY_MS } from '@shared/machine/condition';
+import type { DepartureMark } from '@shared/machine/departures';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { MACHINE_RESTART_ACT, MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, RESTART_REFUSALS, StopsSchema, type RestartArgs, type StopsInput } from '@shared/machine/restart';
 import type { MachineSays } from '@shared/machine/says';
 import type { Bound } from '../keep/binding';
+import { readMark, type DepartureStore } from './departures';
 import type { ActHandle, ActOutcome, LeavingOp } from './remote/acts';
 import type { RemoteLink } from './remote/link';
 import type { MachineWord } from './said';
@@ -62,6 +65,7 @@ export interface MachinePresses {
   waiting(machine: MachineRef): void;
   /** What the machines say of themselves is another. */
   heard(): void;
+  readonly departures: DepartureStore;
   stop(): void;
 }
 
@@ -90,11 +94,13 @@ const isMark = (mark: unknown): mark is Mark => isRecord(mark) && typeof mark.st
 const keyOf = (machine: MachineRef, press: RestartPress): string => `${machine} ${partOf(press)}`; // one at a time of a part, as the machine has it
 const codeOf = (error: unknown): string | null => (isRecord(error) && typeof error.code === 'string' ? error.code : null);
 
-function readKept(file: string, log: (line: string) => void): Rec[] {
+function readKept(file: string, log: (line: string) => void): { recs: Rec[]; mark: DepartureMark | null } {
   const recs: Rec[] = [];
+  let mark: DepartureMark | null = null;
   try {
     const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.presses)) throw new Error('not a version 1 list');
+    mark = readMark(data.departures);
     for (const one of data.presses as unknown[]) {
       if (!isRecord(one) || !MachineRefSchema.safeParse(one.ref).success || typeof one.under !== 'string' || typeof one.press !== 'string' || !isRestart(one.press) || typeof one.at !== 'string' || !Number.isFinite(Date.parse(one.at)) || !isOp(one.op)) continue;
       const machine = one.ref as MachineRef;
@@ -103,12 +109,14 @@ function readKept(file: string, log: (line: string) => void): Rec[] {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what was asked of the machines before is not known`);
   }
-  return recs;
+  return { recs, mark };
 }
 
 export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
   const { log } = deps;
-  let recs = readKept(deps.file, log); // a part's last one is what is told of it; those before it are here until it is known what became of them
+  const was = readKept(deps.file, log);
+  let mark = was.mark; // RW11 H3: how far of the org's machines this was told, in the same file
+  let recs = was.recs; // a part's last one is what is told of it; those before it are here until it is known what became of them
   const questions = new Map<MachineRef, Question>();
   const confirming = new Set<string>(); // the parts for which a question is being confirmed
   const links = new Map<MachineRef, { link: RemoteLink; off(): void }>();
@@ -122,7 +130,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
 
   function write(): void {
     const presses = recs.filter(({ stands }) => stands === 'sent' || stands === 'taken').map(({ machine, under, press, at, op, mark, stands }) => ({ ref: machine, under, press, at: new Date(at).toISOString(), op, mark, taken: stands === 'taken' }));
-    atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, presses })}\n`);
+    atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, ...(mark !== null && { departures: mark }), presses })}\n`);
   }
   function keep(): void {
     try {
@@ -296,6 +304,24 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
     for (const rec of recs) if (rec.machine === machine && rec.stands === 'sent' && !rec.asking) void ask(rec, link);
   }
 
+  const departures: DepartureStore = {
+    name: 'what was asked of the machines',
+    mark: () => mark,
+    tell(gone, next) {
+      const before = { recs, mark };
+      recs = recs.filter(({ machine, under }) => !gone.has(machine) || boundNow(machine, under));
+      mark = next;
+      try {
+        write();
+      } catch (error) {
+        ({ recs, mark } = before);
+        throw error;
+      }
+      for (const [machine, { under }] of [...questions]) if (gone.has(machine) && !boundNow(machine, under)) questions.delete(machine);
+      tell();
+    },
+  };
+
   function came(machine: MachineRef): void {
     fresh.add(machine);
     askAll(machine);
@@ -398,6 +424,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
     },
     waiting: (machine) => void lookAt(machine),
     heard,
+    departures,
     stop() {
       stopped = true;
       for (const timer of timers) clearTimeout(timer);

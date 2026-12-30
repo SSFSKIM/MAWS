@@ -3,9 +3,12 @@
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
 // listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
 // `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
-import { PLACES_CAPABILITY } from '@shared/graph/history-place';
+import { PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY } from '@shared/graph/history-place';
 
 export const ENDPOINT_CAPABILITIES = [
+  'rl2.results', // X10
+  PLACES_ENDED_CAPABILITY,
+  PLACES_FIND_CAPABILITY,
   PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',
@@ -148,6 +151,7 @@ export const ENDPOINT_CAPABILITIES = [
   // the session is, and of an app session where its conversation stands. A device takes all of it as not stated by a
   // machine that doesn't list it.
   'rl2.stated', // STATED_CAPABILITY
+  'rl2.pressed-wakes', // RW10 G2: session.send.waking, and session.acquire's `pressed`
   'rl2.waited-sends', // RW6: endpoint.stated, session.stated's waits and session.send.waited
   // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): a lane B
   // `sub` may ask for its launch `light`, one opening in the stream's first state instead of a replay, and
@@ -169,19 +173,26 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folders.git', // FOLDER_GIT_CAPABILITY
   // RW9 F6: a chat started in such a folder: `folder.entry`, and `session.spawn`'s `folder` and `until`.
   'rl2.folders.start', // FOLDER_STARTS_CAPABILITY
+  'rl2.folders.trust', // FOLDER_TRUST_CAPABILITY: the trust card by binding, not by path
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
-  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
-  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
   'rl2.terminal-media',
   'rl2.save-parts', // X10
+  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
+  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
   // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
   'rl2.attempt',
+  // RW11 H3: the rights on it end where it reads that the org dropped it. An app reads it before it shows what a removal does.
+  'rl2.removal',
   // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
   'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY
+  // RW10 G3 (docs/protocol/session-summaries.md): the machine's `summaries` feed: what each session the member views says of
+  // itself, for a Mac that shows it in a list. A device opens it only where the endpoint's `h2` listed it.
+  'rl2.summaries', // SUMMARIES_CAPABILITY
+  'rl2.search-ended', // SEARCH_ENDED_CAPABILITY: with a pre-search statement of ownership
   'rl2.search-places', // SEARCH_PLACES_CAPABILITY: session.search can name the message it quotes
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`

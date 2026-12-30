@@ -10,9 +10,10 @@ import type { HistoryFrom, HistoryStretch, Place, PlaceGone } from '@shared/grap
 import type { AgentId } from '@shared/graph/ids';
 import { asLeftOut, asNotFinished } from '../model/cut';
 import { farKeyOf } from '../model/keys';
+import { messageOf } from '../model/said';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import { historyHost } from './ask';
-import { join, joinPast, messageOf, stretchOf, type Side, type Stretch } from './stretch';
+import { join, joinPast, stretchOf, type Side, type Stretch } from './stretch';
 
 export interface FarState {
   session: HistoryStretch['session'];
@@ -80,6 +81,19 @@ export class FarWindow implements TranscriptSource {
     this.run = -1;
     this.offBack?.();
     this.offBack = null;
+  }
+
+  // X10: replace only a row this very window still holds in this reading. Never put the loaded bytes in a tab's
+  // live source. Later paging rebuilds from this same copy.
+  complete(branch: string, event: SessionEvent): boolean {
+    if (this.run < 0 || this.state.getState().lost !== null || branch !== this.held.branch || !this.held.omitted.has(event.id)) return false;
+    const omitted = new Map(this.held.omitted);
+    const pieces = new Map(this.held.pieces);
+    omitted.delete(event.id);
+    pieces.delete(event.id);
+    this.held = { ...this.held, events: this.held.events.map(e => e.id === event.id ? event : e), pieces, omitted };
+    this.rebuild();
+    return true;
   }
 
   /** The events as the rows read them: a result past what an answer carries is one left out, which its row says. */

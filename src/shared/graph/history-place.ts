@@ -55,6 +55,7 @@ export type HistoryPiece = z.infer<typeof HistoryPieceSchema>;
 
 /** What a piece indexes, in UTF-16 units like String.slice. No separator between a prompt's text blocks. */
 export function pieceText(event: SessionEvent): string | null {
+  if (event.kind === 'subagent.message' || event.kind === 'peer.message' || event.kind === 'notice.posted') return event.text;
   if (event.kind === 'user.message') {
     if (typeof event.content === 'string') return event.content;
     return event.content.map((block) => block.type === 'text' && typeof block.text === 'string' ? block.text : '').join('');
@@ -67,6 +68,7 @@ export function pieceText(event: SessionEvent): string | null {
 
 /** One spelling for a piece and for the pieces joined. A signature belongs to a whole thought, not a part. */
 export function withPieceText(event: SessionEvent, text: string): SessionEvent {
+  if (event.kind === 'subagent.message' || event.kind === 'peer.message' || event.kind === 'notice.posted') return { ...event, text };
   // A bash prompt repeats the command in `bash`; a part is text, never a command of its own.
   if (event.kind === 'user.message') return { ...event, content: text, bash: null };
   if (event.kind === 'assistant.block.complete') return { ...event, block: event.block.type === 'thinking' ? { type: 'thinking', thinking: text } : { type: 'text', text } };
@@ -84,7 +86,7 @@ export const HistoryStretchSchema = z.strictObject({
   branch: z.string().min(1),
   events: z.array(SessionEventSchema),
   pieces: z.array(HistoryPieceSchema).optional(),
-  omitted: z.array(z.strictObject({ event: EventIdSchema, bytes: z.number().int().positive() })).optional(), // a result, picture or file past the bound
+  omitted: z.array(z.strictObject({ event: EventIdSchema, bytes: z.number().int().positive(), picture: z.number().int().nonnegative().optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional() })).optional(), // a result, picture or file past the bound
   before: HistoryEdgeSchema.nullable(),
   after: HistoryEdgeSchema.nullable(),
   end: z.boolean(), // nothing is written past this window's last event
@@ -100,15 +102,44 @@ export const PlaceGoneSchema = z.strictObject({
 });
 export type PlaceGone = z.infer<typeof PlaceGoneSchema>;
 
-export const HistoryAnswerSchema = z.union([
-  HistoryStretchSchema,
+const historyStates = [
   PlaceGoneSchema,
   z.strictObject({ is: z.literal('reading'), share: z.number().min(0).max(1) }), // being read for the first time: ask again
   z.strictObject({ is: z.literal('stale') }), // the edge or its branch is no longer the host's: ask `around` what is on screen
   z.strictObject({ is: z.literal('unread') }), // readable by the asker, and in no folder this host reads
   z.strictObject({ is: z.literal('unavailable') }), // not to be read, not there, or not sure: never told apart
-]);
+] as const;
+export const HistoryAnswerSchema = z.union([HistoryStretchSchema, ...historyStates]);
 export type HistoryAnswer = z.infer<typeof HistoryAnswerSchema>;
 
 /** The capability an endpoint lists once it serves `history.window` (P9). */
 export const PLACES_CAPABILITY = 'rl2.places';
+export const PLACES_ENDED_CAPABILITY = 'rl2.places.ended';
+export const PLACES_FIND_CAPABILITY = 'rl2.places.find';
+
+// P7. A window's edge can start a search. A search's next edge carries on in the same
+// direction. A match's edge opens a window on that occurrence, not the first of those words.
+export const HistoryFindFromSchema = z.union([
+  z.strictObject({ end: z.literal(true) }),
+  z.strictObject({ branch: z.string().min(1), edge: HistoryEdgeSchema }),
+  z.strictObject({ branch: z.string().min(1), place: PlaceSchema.pick({ message: true, block: true, words: true }) }),
+]);
+export const HistoryMatchSchema = PlaceSchema.extend({
+  edge: HistoryEdgeSchema,
+  // Pieces and edges count source units. The drawing's start and end omit Markdown syntax.
+  source: z.strictObject({ from: z.number().int().nonnegative(), to: z.number().int().positive() }),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+});
+export const HistorySearchSchema = z.strictObject({
+  is: z.literal('searched'),
+  conversation: SessionIdSchema,
+  branch: z.string().min(1),
+  match: HistoryMatchSchema.nullable(),
+  share: z.number().min(0).max(1),
+  next: HistoryEdgeSchema,
+  done: z.boolean(),
+});
+export type HistorySearch = z.infer<typeof HistorySearchSchema>;
+export const HistoryFindAnswerSchema = z.union([HistorySearchSchema, ...historyStates]);
+export type HistoryFindAnswer = z.infer<typeof HistoryFindAnswerSchema>;

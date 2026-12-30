@@ -107,6 +107,17 @@ const withRead = (state: Held, key: SpaceKey, { main, panel, widths }: ParkedSpa
     ? { ...state, main, regions: { ...state.regions, panel }, panelWidths: widths }
     : { ...state, spaces: new Map(state.spaces).set(key, { main, panel, widths }) };
 
+/** Also used when the person whose space this is signs back in. */
+export function restoreSpace(state: Held, key: SpaceKey, value: StoredSpace, known: (session: AppSessionId) => boolean): Held {
+  const session = sessionOfSpace(key);
+  const { main, side, panel, widths, params, closed } = value;
+  const strip = model.withMainPins(model.repairMain({ ...main, closedTabs: closed } as Strip, known), state.mainPins);
+  const tabs = side.tabs.filter((ref) => !((ref.tab?.kind === 'session' || ref.tab?.kind === 'agent') && !known(ref.tab.appSessionId)));
+  const read = withRead({ ...state, panelParams: { ...state.panelParams, ...params } }, key, { main: strip, panel, widths });
+  const next = session === null ? { ...read, panelHome: tabs } : { ...read, panelBySession: new Map(read.panelBySession).set(session, { tabs, activeTabId: null }) };
+  return settled(withScopes(next, [[session, { stack: side.stack, activeTabId: side.activeTabId, lower: side.lower }]]), key);
+}
+
 /** The state this build stored. `known`: whether a session still exists (its space is dropped otherwise). A space that cannot be read is as one nothing was opened in. */
 export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<SpaceKey, unknown>, regions: LayoutRegions, pinnedTools: readonly string[], known: (session: AppSessionId) => boolean, shownElse: AppSessionId | null, unread: (key: SpaceKey) => void = () => {}): Held {
   let state = atHome({
@@ -122,14 +133,7 @@ export function fromStored(index: StoredSpaces | null, values: ReadonlyMap<Space
       unread(key);
       continue;
     }
-    const { main, side, panel, widths, params, closed } = parsed.data;
-    const strip = model.withMainPins(model.repairMain({ ...main, closedTabs: closed } as Strip, known), state.mainPins);
-    const tabs = side.tabs.filter((ref) => !((ref.tab?.kind === 'session' || ref.tab?.kind === 'agent') && !known(ref.tab.appSessionId)));
-    state = withRead({ ...state, panelParams: { ...state.panelParams, ...params } }, key, { main: strip, panel, widths });
-    if (session === null) state = { ...state, panelHome: tabs };
-    else state = { ...state, panelBySession: new Map(state.panelBySession).set(session, { tabs, activeTabId: null }) };
-    state = withScopes(state, [[session, { stack: side.stack, activeTabId: side.activeTabId, lower: side.lower }]]);
-    state = settled(state, key);
+    state = restoreSpace(state, key, parsed.data, known);
   }
   // the home space was in front: it is again
   if (index !== null && index.shown === null) return { ...state, recent: index.recent.filter(known) };

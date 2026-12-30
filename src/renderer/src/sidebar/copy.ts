@@ -20,6 +20,7 @@ export const SIDEBAR = {
   since: (when: string | null) => (when === null ? '' : ` since ${when}`), // after it, of one that has been silent for long
   haveNotReported: (machines: number) => `${machines} machines haven’t reported`,
   updateToHear: (machines: readonly string[]) => `Update MAWS on ${new Intl.ListFormat('en', { type: 'conjunction' }).format(machines)} to see what ${machines.length === 1 ? 'its' : 'their'} terminals ask`,
+  nothingBut: (silent: string, here: boolean) => `Nothing ${here ? 'else needs' : 'needs'} you, but ${silent}.`, // the jump key's, `here` where the session in front waits
   listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   draft: (title: string) => `${title}, not sent yet`, // its row's name
@@ -49,6 +50,7 @@ export const CARD = {
   failed: 'Its last turn stopped on an error',
   reminder: 'Your snooze has run out',
   wrote: 'It wrote to you',
+  tooOld: (machine: string) => `State not known. The MAWS on ${machine} is too old to say.`,
 } as const;
 
 // The word cut (W41): the row under the search field while it holds a query, which it does not repeat

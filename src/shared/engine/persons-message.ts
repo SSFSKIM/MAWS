@@ -40,6 +40,11 @@ export function answerEnvelopeOf(content: Content): Extract<Arrival, { class: 'a
   return text === null ? null : readAnswerEnvelope(text);
 }
 
+/** Of the parts emitted under a joined message's UUID, only this one can stand for the person's prompt. */
+export function isPersonsPrompt(message: UserMessage): boolean {
+  return isPersons(message) && answerEnvelopeOf(message.content) === null;
+}
+
 /**
  * The one split: the messages to emit in a message's place. The message itself, the same object, when it splits nothing
  * (it fails the gate, holds no envelope, or is one envelope alone). Else the person's message holding their part, when
@@ -47,7 +52,7 @@ export function answerEnvelopeOf(content: Content): Extract<Arrival, { class: 'a
  * `arrival` on the first and on no other. Every message it returns, split again, is returned as it is.
  */
 export function splitPersonsMessage(message: UserMessage): UserMessage[] {
-  if (!isPersons(message) || answerEnvelopeOf(message.content) !== null) return [message];
+  if (!isPersonsPrompt(message)) return [message];
   const { own, envelopes } = personsParts(message.content);
   if (envelopes.length === 0) return [message];
   const { joined, arrival } = message;

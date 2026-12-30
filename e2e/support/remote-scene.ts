@@ -95,6 +95,8 @@ export interface RemoteScene {
   /** A's MAWS_DEV_ORG directory; `directMap` says whether the link may reach B's listener directly. P5 O7 M8: `client`
    * 'second' is the second device's (the scene started with `secondUserData`), the same member's, on the same hub pipe. */
   devOrgDir(directMap: boolean, client?: 'first' | 'second'): string;
+  /** RW11 H3: A reads the org's state as the hub has it now, running or at its next start: its development session asks no hub. */
+  orgMoved(): Promise<void>;
   /** A's way to the hub (the pipe `devOrgDir` names): `cut` ends every connection through it and refuses new ones until
    * `restore`; P5 O15 M2b: `stall`, `hold` and `requests` as test/support/loopback-pipe.ts gives them. */
   aHub: PipeControl;
@@ -183,7 +185,7 @@ export async function startRemoteScene(opts: {
   attach?: (binding: Binding) => Promise<Producer>;
   elsewhere?: Elsewhere;
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
-  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean }): Promise<RemoteScene> {
+  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean; ended?: string }): Promise<RemoteScene> {
   const { scratch, aUserData, elsewhere } = opts;
   const name = opts.b?.name ?? B_NAME;
   mkdirSync(scratch, { recursive: true });
@@ -255,7 +257,7 @@ export async function startRemoteScene(opts: {
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open);
+    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open, opts.ended ? { session: opts.ended, owner: org.admin.member } : undefined);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');
@@ -272,7 +274,9 @@ export async function startRemoteScene(opts: {
 
     // Read once every amendment is made (A listed, B enrolled): what A's dev session pins and holds.
     const silent = await opts.silent?.(org,scratch,opts.b?.buildRoot);
-    const chain = await org.chain();
+    let chain = await org.chain();
+    const devDirs = new Set<string>();
+    const writeChain = (dir: string) => writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
     const advertised = `ws://${elsewhere?.address ?? TAILNET}:${directPort}`;
     const devOrgDir = (directMap: boolean, client: 'first' | 'second' = 'first'): string => {
       if (client === 'second' && secondDevice === null) throw new Error('the scene was started with no second device (secondUserData)');
@@ -288,7 +292,8 @@ export async function startRemoteScene(opts: {
         directMap: { [advertised]: `ws://127.0.0.1:${directMap ? directTarget : deadPort}` },
       };
       writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 2));
-      writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
+      writeChain(dir);
+      devDirs.add(dir);
       return dir;
     };
 
@@ -298,11 +303,11 @@ export async function startRemoteScene(opts: {
     type Listed = Parameters<RemoteScene['sminos']['list']>[0];
     const listedB = new Map<string, Listed>();
     const listedA: { project: string; session: LaneASession; plane: LaneAPlane }[] = [];
-    const listOnB = async (session: Listed) => {
+    const listOnB = async (session: Listed, ended = false) => {
       const cwd = session.cwd ?? '/';
       plane().project(session.project, [cwd]);
       type Live = { appSessionId: string; engineSessionId: string | null };
-      await expect
+      if (!ended) await expect
         .poll(async () => (await daemon.request<Live[]>('engine.sessions')).some((s) => s.appSessionId === session.app && s.engineSessionId === session.engine), {
           timeout: 30_000,
           message: `B's engine host runs ${session.app} as ${session.engine}\n${said()}`,
@@ -317,7 +322,7 @@ export async function startRemoteScene(opts: {
     const kept = (): Kept => JSON.parse(read(listingsPath) ?? '{}') as Kept;
     const restartDaemon = daemon.restart.bind(daemon);
     /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. `whole`: with what it holds in its restatement, as sminos does, so that nothing listed is withdrawn on the way. */
-    const follows = (whole?: 'whole') => {
+    const follows = (whole?: 'whole', ended = false) => {
       const before = read(rl10Path);
       const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
       const listedBefore = kept();
@@ -346,7 +351,7 @@ export async function startRemoteScene(opts: {
           plane().project(held.project, [held.session.cwd]);
           held.plane = plane().laneA(held.project, held.session);
         }
-        for (const session of listedB.values()) await listOnB(session);
+        for (const session of listedB.values()) await listOnB(session, ended);
         if (whole) return plane().restated?.();
         // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
         // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
@@ -362,7 +367,7 @@ export async function startRemoteScene(opts: {
       };
     };
     const restart: ProfileDaemon['restart'] = async (again) => {
-      const follow = follows();
+      const follow = follows(undefined, again?.ended); // RW10 G2
       fake?.close();
       await restartDaemon(again);
       await endpointUp();
@@ -399,6 +404,10 @@ export async function startRemoteScene(opts: {
         away: () => plane().close(),
       },
       devOrgDir,
+      async orgMoved() {
+        chain = await org.chain();
+        devDirs.forEach(writeChain);
+      },
       aHub: controlOf(aHub),
       aDirect: aDirect === null ? null : controlOf(aDirect),
       stop: unwind,

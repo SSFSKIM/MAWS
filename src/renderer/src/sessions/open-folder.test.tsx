@@ -21,7 +21,9 @@ import { STUDIO } from '../test-support/code-disk';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
 import { filesTool } from '../tools/code/files/FilesTool';
-import { fileOfTab } from '../tools/code/files/tabs';
+import { forgetDocuments, ownDocument, showDocument } from '../tools/code/files/documents';
+import { fileKey, fileOfTab } from '../tools/code/files/tabs';
+import { useViewer } from '../tools/code/viewer/viewer-store';
 import { unstartedTitle } from './connect';
 import { closeDialog, useDialogs } from './dialogs';
 import { goToFolder, moveFiles, openFolder, openIn, whyNotOpen } from './open-folder';
@@ -272,6 +274,29 @@ describe('what the review found', () => {
     expect(went).toBe(true);
     const paths = (id: AppSessionId) => workOf(id).flatMap((one) => (one.kind === 'file' ? [one.path] : []));
     expect([paths(ONE), paths(TWO)]).toEqual([['/home/user/work/atlas/a.ts', '/home/user/code/atlas/b.ts'], ['/home/user/code/atlas/b.ts']]);
+  });
+
+  it('a file whose text on screen is this chat’s own and unsaved stays, whatever another chat has of the same path', () => {
+    hold(ONE, THERE);
+    act(() => useLayout.getState().goTo(ONE));
+    const path = '/home/user/code/atlas/a.ts';
+    act(() => void useLayout.getState().openTab({ kind: 'file', path, line: null, appSessionId: ONE, machine: OTHER_MACHINE }));
+    const key = fileKey(OTHER_MACHINE, path);
+    const own = ownDocument(ONE, key, 0);
+    showDocument(ONE, own);
+    const entries = (dirty: string) => act(() => useViewer.setState({ entries: new Map([key, own].map((id) => [id, { dirty: id === dirty } as never])) }));
+    act(() => sayFolder(ONE, THERE, { at: 'refused', reason: 'gone' }));
+    const move = () => {
+      let went = false;
+      act(() => void (went = moveFiles(ONE, '/home/user/work/atlas')));
+      return went;
+    };
+    entries(own);
+    expect(move(), 'its own text is unsaved').toBe(false);
+    entries(key);
+    expect(move(), 'the unsaved text is another’s').toBe(true);
+    useViewer.setState({ entries: new Map() });
+    forgetDocuments();
   });
 
   it('a folder there stays open where a tool that shows it is in every session, and is no New chat for this Mac', async () => {

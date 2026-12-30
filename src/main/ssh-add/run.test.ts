@@ -64,7 +64,7 @@ describe('§11: the run, step by step', () => {
     expect(h.dialogs).toBe(0);
     await pressed(h, run);
     await settled(h);
-    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box', synced: true, claude: false }, keys: { name: 'build-box', ref: h.machine.ref } });
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', ref: h.machine.ref, name: 'build-box', synced: true, claude: false }, keys: { name: 'build-box', ref: h.machine.ref } });
     expect(h.status().steps.every((s) => s.state === 'done')).toBe(true);
     expect(h.dialogs).toBe(1);
     expect(h.touchIds).toHaveLength(1);

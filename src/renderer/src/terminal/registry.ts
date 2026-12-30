@@ -19,6 +19,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, EventPayload, HostState, IpcError, MawsBridge, PtyAttach, PtyBefore, PtyExit, PtyId, PtyInfo } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { inputRefusal, REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
+import { workingFolder } from '@shared/sessions/working-folder';
+import { goneNow } from '../sessions/gone-folder';
+import { useSessions } from '../stores/sessions';
 import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import type * as z from 'zod';
 import { ipc } from '../ipc/client';
@@ -79,6 +82,12 @@ export interface Adopting {
 }
 
 export type { Holder, StartIn };
+
+/** What `onInput` tells of the person's typing: that something left, that it ends a line, and that the host took that. */
+export type TypedInput = 'typed' | 'return' | 'sent';
+/** Whether the input sends a line: a Return, but not one inside a bracketed paste, which the shell only shows. */
+// eslint-disable-next-line no-control-regex -- the paste's own delimiters
+const endsLine = (data: string): boolean => /[\r\n]/.test(data.replace(/\x1b\[200~[\s\S]*?\x1b\[201~/g, ''));
 
 export interface TerminalInit {
   appSessionId: AppSessionId;
@@ -155,6 +164,7 @@ class Entry implements TerminalHandle {
   observer: ResizeObserver | null = null;
   resizeTimer: Timer | null = null;
   size: { cols: number; rows: number } | null = null;
+  readonly heardBy = new Set<(what: TypedInput) => void>(); // `onInput`'s
   spawning: Promise<void> | null = null; // the spawn in flight, which a respawn awaits
   focusPending = false;
   start: Holder['start']; // RW9 F5
@@ -343,6 +353,12 @@ export class TerminalRegistry {
     }
   }
 
+  // RW9 F8: one terminal on this Mac, of a chat that became a session on another machine: that session's from now on, as it runs.
+  give(id: TerminalId, session: AppSessionId): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) this.update(entry, { appSessionId: session });
+  }
+
   // And the session has them on `machine` too, as that machine said. The tab's id and its pty stay.
   handedOver(chat: string, session: AppSessionId, machine: MachineRef): void {
     for (const entry of this.entries.values()) {
@@ -492,6 +508,13 @@ export class TerminalRegistry {
     this.dispose(entry);
   }
 
+  /** Hears that the person typed or pasted here, never what. */
+  onInput(id: TerminalId, heard: (what: TypedInput) => void): () => void {
+    const by = this.entries.get(id)?.heardBy;
+    by?.add(heard);
+    return () => void by?.delete(heard);
+  }
+
   /** Whether another machine may run this terminal's shell though none is shown for it: a start that wasn't answered, or a stream that was lost. It is asked. */
   async mayRun(id: TerminalId): Promise<boolean> {
     const entry = this.entries.get(id);
@@ -630,8 +653,12 @@ export class TerminalRegistry {
   private async writeInput(entry: Entry, data: string, typing: boolean): Promise<void> {
     const { ptyId, status } = entry.info;
     if (!ptyId || status !== 'running' || !data) return;
+    const tell = (what: TypedInput) => typing && entry.heardBy.forEach((heard) => heard(what));
+    const line = typing && entry.heardBy.size > 0 && endsLine(data);
+    tell(line ? 'return' : 'typed');
     if (!typing || !this.isRemote(entry)) {
-      await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      if (line && result.ok) tell('sent');
       return;
     }
     const sequence = ++entry.inputSequence;
@@ -640,6 +667,7 @@ export class TerminalRegistry {
       const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
       refusal = result.ok ? null : inputRefusal(result.error.issues);
       if (!result.ok && refusal === null) return; // a different failure isn't evidence of acceptance
+      if (line && result.ok) tell('sent');
     }
     if (entry.disposed || entry.info.ptyId !== ptyId || sequence < entry.inputAnswered) return;
     entry.inputAnswered = sequence;
@@ -776,17 +804,32 @@ export class TerminalRegistry {
     const { appSessionId, chat, label, cwd } = entry.info;
     const command = entry.command;
     if (chat === null || entry.start === undefined) {
-      const own = sessionHolder(appSessionId, this.deps.ipc.localMachine); // a chat's last shell may have run elsewhere than the session does
-      this.update(entry, { machine: own.machine, chat: null });
+      const own = sessionHolder(appSessionId, this.deps.ipc.localMachine);
+      // Both a respawn and a restored tab whose shell is gone come here. The old cwd is a path
+      // on that shell's machine alone. A pinned tab may not even be beside its own session.
+      let directory = cwd;
+      if (own.machine !== entry.info.machine) {
+        let session = useSessions.getState().records.get(appSessionId);
+        if (!session) {
+          const read = await this.deps.ipc.invoke('session.get', { appSessionId });
+          if (!read.ok) return { ...read, refused: true };
+          session = read.value ?? undefined;
+        }
+        if (!session || goneNow(session) || entry.disposed) return { ok: false, error: { message: 'the session’s folder is not available' }, refused: true };
+        directory = workingFolder(session).path;
+        this.askHost(own.machine);
+      }
+      this.update(entry, { machine: own.machine, cwd: directory, chat: null });
+      this.tellKeeper(entry); // a quit before the reply must look on the new machine
       entry.command = undefined; // the attach command runs in the first shell only, not in a respawned one
-      return this.deps.ipc.invoke('pty.spawn', { appSessionId, label, cwd, ...size, ...(command ? { command } : {}) });
+      return this.deps.ipc.invoke('pty.spawn', { appSessionId, label, cwd: directory, ...size, ...(command ? { command } : {}) });
     }
     const start = await entry.start();
     if ('words' in start) return { ok: false, error: { message: start.words }, refused: true };
     if (entry.disposed) return { ok: false, error: { message: 'the tab was closed' }, refused: true };
     if ((await endedBefore(start.machine, label)) === false) return { ok: false, error: { message: `what ran in this tab before could not be ended` }, refused: true };
     this.askHost(start.machine);
-    this.update(entry, { machine: start.machine }); // the chat may be set elsewhere than when this tab's last shell started
+    this.update(entry, { machine: start.machine, cwd: start.cwd }); // the chat may be set elsewhere than when this tab's last shell started
     this.tellKeeper(entry); // before it is asked: the app may be gone before it answers
     const result = await this.deps.ipc.invoke('pty.spawnIn', { binding: start.binding, chat, label, ...size }, { machine: start.machine });
     if (!result.ok) return result;
@@ -867,6 +910,7 @@ export class TerminalRegistry {
     entry.bound = true; // the restore below and the held events are written in one synchronous pass
     entry.nextOffset = nextOffset;
     const exact = checkpoint !== null && replayFrom === checkpoint.offset;
+    const whole = replayFrom === 0; // all the pty ever wrote: nothing is missing above it, and its first line is a line
     if (exact) {
       if (shown) renderer.reset(); // P5 O2 M4: a screen that showed the pty before restarts from the checkpoint
       this.writeTracked(entry, checkpoint.state);
@@ -874,9 +918,9 @@ export class TerminalRegistry {
       this.writeReplay(entry, replay, nextOffset);
     } else {
       renderer.reset();
-      this.writeReplay(entry, alignReplay(replay), nextOffset);
+      this.writeReplay(entry, whole ? replay : alignReplay(replay), nextOffset);
     }
-    this.update(entry, { reconnect: exact ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
+    this.update(entry, { reconnect: exact || whole ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
     this.deliverHeld(entry, now);
     if (!exact && now.alive && now.rows > 1) this.nudgeRepaint(entry, ptyId, now.cols, now.rows);
   }

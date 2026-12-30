@@ -104,6 +104,7 @@
 // reached past the floor carries `own` (`PastFloor`), so its executor judges ownership again as it sends it.
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { isMachineFeedSub, machineOwners, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
+import { WAKING_SEND } from '@shared/sessions/waking'; // RW10 G2
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act, placed by its record
 import type { ClientRef, Reader } from '@shared/ipc/client';
 import { gradeOf as declaredGrade, type Grade, type GradeSpec, type MachineGrade, type SessionRank } from '@shared/ipc/grades';
@@ -196,6 +197,10 @@ export type SessionRanks = {
   terminal?(engineSession: string): { launch: string | null } | null;
   /** RW10 X8: whether sminos holds a record of an engine session now, of either lane, or can't be told to hold none; no answer to whether it ever had one. */
   recorded?(engineSession: string): boolean;
+  /** RW10 X8 (earlier.ts): of an engine session sminos has dropped, whether its statement makes it this member's; absent, it makes none. */
+  ended?(engineSession: string): boolean;
+  /** X9: prepared only for history reads. No argument means this endpoint. */
+  theirsAlone?(machine?: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -204,6 +209,7 @@ export type SessionRanks = {
 };
 
 export type AuthorizeContext = {
+  alone?(member: string, now: number): Promise<(machine?: string) => boolean>;
   ref(): string | null;
   /** The head now, its certificates, and whether it is too old for actions (M2's backstop); null while none is held. */
   org(): { head: OrgState; certificates: Certificates; tooOld: boolean } | null;
@@ -480,13 +486,14 @@ export class Authorizer {
    * with the machine's owners as the head at `now` gives them. Read again, once, when what it rests on moved meanwhile;
    * moved again, it is not `current`.
    */
-  async ranks(member: string, now: number): Promise<SessionRanks> {
+  async ranks(member: string, now: number, history = false): Promise<SessionRanks> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const org = this.ctx.org();
       const ref = this.ctx.ref();
       const before = this.#stamp();
       const current = () => sameStamp(before, this.#stamp());
       const owners = org === null || ref === null ? [] : await machineOwnerMembers(org.head, org.certificates, ref, new Date(now));
+      const alone = history && org ? await this.ctx.alone?.(member, now) : undefined;
       const rights = await this.ctx.rights(member); // P5 O7 M5c: the owners' and the grants', each in the stamp
       if (!current()) continue;
       const records = this.ctx.records;
@@ -502,6 +509,7 @@ export class Authorizer {
           const record = current() ? peekRecord(records, { lane: 'A', session }) : null;
           return record === null ? null : { launch: record.launch ?? null };
         },
+        theirsAlone: name => current() && alone?.(name) === true,
         recorded: (session) => records.knows?.(session) === false || (peekRecord(records, { lane: 'A', session }) ?? peekRecord(records, { lane: 'B', session, appSessionId: '' })) !== null,
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
@@ -583,7 +591,7 @@ export class Authorizer {
     const noStanding = row.target === 'artifact' ? 'grade' : this.#noStanding();
     // An engine host act's engine session is checked against the live row where it runs (actions.ts's context check).
     // UX wave U9 (M1): a completion's act (a pane's answer) is placed by its record, with no status read (targets.ts)
-    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited')), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
+    const placing = { ...reads.placing(!(kind === 'act' && row.executor === 'engine-host'), kind === 'act' && (DRAIN_REPLIES.has(name) || name === 'session.send.waited' || name === WAKING_SEND)), ...(TERMINAL_ROWS.has(name) ? { terminal: reads.terminal } : {}) };
     // P5 O7 M5a: a machine owner stands on every artifact, read before any link is placed; a listing by a session is
     // the session's, which they view as anyone does (the short cut admits artifacts, never a session).
     const shortCut = row.target === 'artifact' && (await reads.owners()).includes(who.member) ? artifactShortCut(name, input, action, reads.held()) : null;

@@ -147,6 +147,8 @@ const MACHINES_SEEN = 'a machine ref (the machine itself, not an address under o
 // Board ticket 934 (Add machine over SSH, Interfaces 6): a run's failure values, §12's placeholders by name
 const SSH_FAILURE_VALUES = "a failure's placeholder name (§12's {name}, {host}, {org}, …) → its text; no id";
 const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
+  'commands.machines.departures.output.told': 'a machine’s ref → what became of it in the org (RW11 H3, main-only)',
+  'commands.machines.departures.output.mark.certified': 'a machine’s ref → the delegation it stood by (RW11 H3, main-only)',
   'commands.org.store.press.input.bound': "what the owner was shown of the record an act is on, the record kind's own fields (the hosted store's H8, main-only)",
   'commands.artifacts.datasetRefreshRequest.output.request.args': TOOL_ARGUMENTS,
   'commands.artifacts.setDefaults.input.spaces': SPACE_SYSTEMS,
@@ -268,6 +270,7 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.session.intent.resolveWorktree.output.intent.launchedBy.action': JSON_OBJECT,
   'commands.session.list.output.sessions[].launchedBy.action': JSON_OBJECT,
   'commands.session.rename.output.record.launchedBy.action': JSON_OBJECT,
+  'commands.session.summaries.output.sessions[].record.launchedBy.action': JSON_OBJECT,
   'commands.session.terminalRecord.output.launchedBy.action': JSON_OBJECT,
   'commands.session.update.output.launchedBy.action': JSON_OBJECT,
   'events.remote.terminal.record.launchedBy.action': JSON_OBJECT,

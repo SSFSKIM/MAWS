@@ -111,6 +111,7 @@ import { sideThreadEvents, startSideThreads } from './side/side-threads';
 import { startSessions, type HeldReplay } from './sessions';
 import { transcriptPathOf, type SessionServiceDeps } from './sessions/context'; // the question sheet's C5: SessionServiceDeps
 import { sessionPoint } from './sessions/point'; // RW6
+import { summariesOf } from './sessions/summaries'; // RW10 G3
 import { trashFor } from './sessions/e2e-trash';
 import { InactiveArchive, scheduleInactiveArchive } from './sessions/inactive-archive';
 import { BootstrapNotes, FileIntentStore } from './sessions/intents';
@@ -259,6 +260,7 @@ export interface SpineRoot {
   // which the endpoint's seam hands lane A's host messages (`EndpointServices.channel`); absent in a run refused the spine.
   channel?: ChannelRecorder;
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
+  wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   // the project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §H): what the machine's
   // endpoint reads of the index (its declared rows and stored statements), which mawsd hands on while the spine is loaded;
   // asked only by mawsd's wiring (src/mawsd/projects-seam.ts), so building a root reads nothing of it
@@ -645,6 +647,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     acquire: (id, reason) => (sessionService ? sessionService.acquire(id, reason) : Promise.reject(new Error(`MAWS cannot reach its sessions this run: ${data.refused}`))),
   });
   parts.push(['sessions', () => sessions.stop()], ['view', () => spineView.stop()]);
+  // RW10 G3: what the endpoint's `summaries` feeds are made from
+  bus.register('session.summaries', (asked, { reader }) => summariesOf(index, sessions.model, asked, reader));
   // P5 O3-D M5b (Interfaces §F): files' admission read for main's mirror of the view on the daemon shape, as the view
   // answers it in process ([] while the index is unavailable)
   bus.register('library.fileLinkedPaths', async ({ appSessionId }) => ({ paths: await spineView.view.fileLinkedPaths(appSessionId as AppSessionId) }));
@@ -762,6 +766,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       ownerChannel: ownerChannel.launches, // P2-C
       ...(sheetLaunches ? { sheet: sheetLaunches } : {}), // the question sheet's C5: a launch's sheet facts
       acquisitions: sessions.model, // P2-A (X16): the digest's availability follows each acquisition
+      released: (appSessionId) => sessions.model.digest(appSessionId)?.released !== undefined, // RW10 G2
       systemRoot: data.systemRoot, // P5 O7 M9: the machine route's managed settings (the tests' seam)
       ...(deps.aboveCeiling === undefined ? {} : { aboveCeiling: deps.aboveCeiling }), // the UX wave (U9, M2)
       // ticket 851, M3 (D9, R4-7); its review (Decision Log 13): the engine host's connection is its welcome while ready
@@ -1085,6 +1090,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
     own: ownFolders(profile, process.execPath, deps.appBundles ?? (() => [])), // U6e (decision 8): no write reaches them
     machine: deps.machine, // RW9 F1
+    sessions: sessionService ?? undefined,
     where: setupGuard.where, // UX wave U6f: the home and platform another machine's outside acts walk under, the folder list's
     // perf-under-load M19: the last missed file event, in mawsd's own directory, so a restart remembers it
     gitMisses: fileMisses(join(profile, DAEMON_FILES.dir, GIT_MISS_FILE)),
@@ -1152,7 +1158,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const root = allSettling(settling);
   return {
     view: spineView.view,
-    ...(sessionService && { wakeWaited: sessionService.wakeWaited }),
+    ...(sessionService && { wakeWaited: sessionService.wakeWaited, wakePressed: sessionService.wakePressed }),
     settled: () => root.settled(),
     busy: () => root.busy(),
     stop: () => stopParts('spine', parts),

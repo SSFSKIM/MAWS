@@ -18,7 +18,7 @@ import { boxed, cancelMessage, dismissMessage, editMessage, sendMessageAgain, ta
 import { rowShown } from './shown';
 import { plainText, waitedText, wordsIn } from './words';
 
-const LABELS: Record<Exclude<LineButton, 'wait'>, string> = { cancel: 'Cancel', again: 'Send again', send: 'Send', edit: 'Edit', dismiss: 'Dismiss' };
+const LABELS: Record<Exclude<LineButton, 'wait'>, string> = { cancel: 'Cancel', again: 'Send again', resume: 'Resume & send', send: 'Send', edit: 'Edit', dismiss: 'Dismiss' };
 const labelOf = (button: LineButton, machine: string | null): string => (button === 'wait' ? `Send when ${machine} is back` : LABELS[button]);
 const BUTTON = 'shrink-0 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint';
 
@@ -104,8 +104,8 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     };
   }, [line.to]);
 
-  const again = async () => {
-    if (typeof resend !== 'function') return sendMessageAgain(client, line);
+  const again = async (resume?: true) => {
+    if (typeof resend !== 'function') return sendMessageAgain(client, line, resume);
     resend(async () => {
       if (!(await takeWords(client, line))) return null;
       boxed(client, line);
@@ -116,8 +116,9 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
     cancel: () => cancelMessage(client, line, give),
     edit: () => editMessage(client, line, give),
     dismiss: () => dismissMessage(client, line),
-    again,
-    send: again,
+    again: () => again(),
+    resume: () => again(true), // RW10 G2
+    send: () => again(),
     wait: () => waitForMachine(client, line),
   };
   const run = (act: () => Promise<void>) => {
@@ -129,7 +130,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   const wait = !line.waitable ? 'main' : !sends ? 'surface' : waitedText(line) === null ? 'not-plain-text' : 'offered';
   const buttons = lineButtons(line, wait === 'offered')
     .map((button) => (button === 'edit' && boxless ? 'dismiss' : button))
-    .filter((button) => (button !== 'again' && button !== 'send') || sends)
+    .filter((button) => (button !== 'again' && button !== 'resume' && button !== 'send') || sends)
     .filter((button) => button !== 'cancel' || !tooLate);
   const failed = line.stands === 'not-sent' || line.stands === 'unknown' || line.stands === 'asks';
   const rests = line.stands === 'taken' || line.stands === 'waits';

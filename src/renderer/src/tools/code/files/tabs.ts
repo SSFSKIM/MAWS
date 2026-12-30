@@ -15,6 +15,7 @@ import { machineFor } from '../../../ipc/machine';
 import { lastInViewOf, panelHost } from '../../../panel/host';
 import { groupForOpen, sideGroups } from '../../../panel/surface-model';
 import { registerUnsaved, useLayout, type LayoutState } from '../../../stores/layout';
+import { useSessions } from '../../../stores/sessions';
 import { paramsHoldFile, repairFileTabs, toRef } from '../../../stores/layout-model';
 import { letGo } from '../../../shell/removal';
 import { documentOf, keyOfDocument } from './documents';
@@ -73,9 +74,10 @@ export function heldFiles(state: LayoutState): HeldFile[] {
   });
 }
 
-/** Whether another tab than this one shows the document: closing this one then loses nothing of it. */
+/** Whether another tab than this one shows the document: closing this one then loses nothing of it. An archived session's tabs are kept for its return, where nobody would look for the text now. */
 export const shownElsewhere = (key: string, tab: { space: SpaceKey; tabId: string }, state: LayoutState = useLayout.getState()): boolean =>
-  heldFiles(state).some((held) => held.key === key && (held.tabId !== tab.tabId || held.space !== tab.space));
+  heldFiles(state).some((held) => held.key === key && (held.tabId !== tab.tabId || held.space !== tab.space) && (held.space === tab.space || !isArchived(sessionOfSpace(held.space))));
+const isArchived = (session: AppSessionId | null): boolean => session !== null && useSessions.getState().records.get(session)?.archived === true;
 
 // A session's own Files tabs, in either place of its space.
 const filesTabs = (state: LayoutState, appSessionId: AppSessionId): PanelTabRef[] =>

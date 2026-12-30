@@ -2,13 +2,13 @@
 // markdown pipeline, inline data images, anything else as JSON), and the raw data one press further.
 import type { ReactNode } from 'react';
 import type { ContentBlock } from '@shared/graph/events';
-import { firstJsonBlock, partsTruncationOf } from '../../model/cells';
+import { firstJsonBlock, partsTruncationOf, TRUNCATE_OVER } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
 import type { Cell, CellDetail } from '../../model/rows';
 import { useDisclosure } from '../context';
 import { Fields, fieldsOf } from './Fields';
 import { isRead, spilledOr, SpillLoader } from './Spill';
-import { CappedMarkdown, Omitted, Output } from './Truncated';
+import { CappedMarkdown, InlineLog, Omitted, Output } from './Truncated';
 
 type Mcp = Extract<CellDetail, { kind: 'mcp' }>;
 
@@ -46,6 +46,7 @@ export function ResultBlocks({ cell, blocks }: { cell: Cell; blocks: ContentBloc
       {blocks.slice(tailFrom).map((block, i) => (
         <ResultBlock key={tailFrom + i} block={block} />
       ))}
+      {tailFrom === cut.head && sizes.some(size => size > TRUNCATE_OVER) && <InlineLog cell={cell} />}
     </>
   );
 }
@@ -64,6 +65,8 @@ export function RawData({ id, data }: { id: string; data: Record<string, unknown
 // `rest` (RW5): only the beginning of it is here, over what becomes of the rest, in the raw data's place
 export function McpDetail({ cell, detail, rest }: { cell: Cell; detail: Mcp; rest?: ReactNode }) {
   const answer = isRead(detail.spill) ? [] : fieldsOf(firstJsonBlock(detail.result));
+  const clipped = typeof detail.result === 'string' ? detail.result.length > TRUNCATE_OVER
+    : answer.length > 0 && detail.result.reduce((n, block) => n + sizeOf(block), 0) > TRUNCATE_OVER;
   return (
     <div className="transcript-mcp">
       <Fields fields={fieldsOf(detail.input)} />
@@ -76,6 +79,7 @@ export function McpDetail({ cell, detail, rest }: { cell: Cell; detail: Mcp; res
       ) : (
         <ResultBlocks cell={cell} blocks={detail.result} />
       )}
+      {clipped && <InlineLog cell={cell} />}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
       {rest ?? <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />}
     </div>

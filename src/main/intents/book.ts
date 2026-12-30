@@ -20,8 +20,10 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { Intent, IntentSend, IntentStands, Remaining } from '@shared/ipc/schema/intent';
 import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS, wordsAfterFiles } from '@shared/intent/words';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { plainWaitedText, WAITS_MS, type Waited } from '@shared/sessions/waited';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
+import type { Departures, Mark } from '../machines/departures';
 import type { Fate } from './fates';
 import { isPlain, type IntentStore, type KeptAttempt, type KeptIntent, type KeptOp, type KeptWait } from './store';
 import { WAITED_SEND, type Point, type Waits } from './waits';
@@ -35,6 +37,8 @@ export interface Attempt {
   readonly pressedAt: number;
   /** The engine session it was pressed in; null where the press knew none. */
   readonly conversation: string | null;
+  /** RW10 G2: the person said to start its session, which a person had stopped there. */
+  readonly resume?: true | undefined;
   /** Whether it may still go: asked in the step in which something of it would leave. One that may not is ended by the asking. */
   open(): boolean;
   /** To another machine: the act's hooks, which write its operation down before a copy goes; and the act, which Cancel then takes back. */
@@ -118,6 +122,8 @@ type Rec = {
   appearance: string | null;
   lane: Intent['lane'];
   attempt: KeptAttempt | null;
+  /** RW11 H3: its machine was removed: the record is this run's alone, for the words in it. */
+  here?: true;
   /** `asks`, `not-sent`: it waited, and the person hasn't decided yet. */
   back: boolean;
   /** Where the conversation stood in the view it was pressed in. */
@@ -307,6 +313,7 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.press !== press || (rec.stands !== 'not-sent' && rec.stands !== 'unknown' && rec.stands !== 'asks') || rec.text === null || rec.hidden || rec.boxing !== null || rec.choosing) return { won: false, press: rec?.press ?? 0 };
     rec.doubt ||= rec.stands === 'unknown';
+    delete rec.here; // its machine is one again: this press is kept as any is
     Object.assign(rec, { stands: 'ready', press: rec.press + 1, pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation, named: this.deps.way(rec.to).named(), back: false, waitable: false, point: this.deps.waits?.point(rec.to, rows) ?? null } satisfies Partial<Rec>);
     this.#held(rec, client);
     this.#say(rec);
@@ -329,7 +336,7 @@ export class IntentBook {
     return open() && out({ plain: true, name: 'laneA.media' });
   }
 
-  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef, remaining?: Remaining | null): Promise<CommandResult<CommandName>> {
+  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef, { remaining, resume }: { remaining?: Remaining | null | undefined; resume?: true | undefined } = {}): Promise<CommandResult<CommandName>> {
     const rec = this.#pressed(id, press, client);
     if (rec === null) return TAKEN_BACK();
     const way = this.deps.way(rec.to);
@@ -345,7 +352,7 @@ export class IntentBook {
     run.uploading = name === 'laneA.media';
     let answer: Awaited<ReturnType<Way['send']>>;
     try {
-      answer = await way.send(name, input, attempt, client);
+      answer = await way.send(name, input, { ...attempt, resume }, client);
     } catch (error) {
       const why = (error as Error).message;
       this.deps.log(`${name} to ${rec.to} failed: ${why}`);
@@ -522,7 +529,7 @@ export class IntentBook {
   }
 
   #onDisk(rec: Rec): boolean {
-    return onDisk(rec) || ((rec.stands === 'landed' || rec.hidden) && this.deps.pinned?.(rec.id) === true);
+    return rec.here !== true && onDisk(rec) || ((rec.stands === 'landed' || rec.hidden) && this.deps.pinned?.(rec.id) === true);
   }
 
   /** Whether a terminal may still say what became of it. */
@@ -622,6 +629,34 @@ export class IntentBook {
     for (const settled of [...this.#settles]) settled();
   }
 
+  /**
+   * RW11 H3: the records of machines the org removed go, in one write with `mark`; how many messages each had that waited
+   * or asked, and are sent to nobody now. A chat's start keeps its own. A message that didn't go, or that nobody can say
+   * went, stays with its window while that has its words (`here`), and leaves the disk, which never had them or loses them.
+   * One enrolled again keeps its records: its ledger still says what became of them.
+   */
+  async departed(told: Departures, mark: Mark): Promise<Map<string, number>> {
+    const unsent = new Map<string, number>();
+    for (const rec of [...this.#recs.values()]) {
+      const machine = isAddress(rec.to) ? machineOf(rec.to) : null;
+      if (machine === null || told.get(machine)?.is !== 'removed' || this.deps.pinned?.(rec.id) === true) continue;
+      if (rec.kind === 'message' && rec.text !== null && !rec.back && !rec.hidden && ['not-sent', 'unknown', 'out'].includes(rec.stands)) {
+        rec.here = true;
+        if (rec.wait !== null && rec.stands !== 'out') this.#forget(rec);
+        continue;
+      }
+      if (!this.#onDisk(rec) && !rec.back) continue;
+      if (rec.stands === 'waits' || rec.back) unsent.set(machine, (unsent.get(machine) ?? 0) + 1);
+      this.#drop(rec);
+    }
+    this.deps.store.mark = mark;
+    await this.#save(true).catch((error: Error) => {
+      this.deps.log(`what became of the messages to a machine that is gone could not be written: ${error.message}`);
+      this.#writeAgain();
+    });
+    return unsent;
+  }
+
   // ---- A message that waits for its machine ------------------------------------------------------------------------------
 
   /** Revisit a failed probe or read on unlock. An unlock during either is not lost to the old answer. */
@@ -697,6 +732,7 @@ export class IntentBook {
       return (this.#stand(rec, before), false);
     }
     Object.assign(rec, { wait: { until, ...under, point: rec.point }, goes, stands: 'waits', why: null, code: null, back: false, waitable: false, attempt: null, run: null, tries: 0, nextAt: 0 } satisfies Partial<Rec>);
+    delete rec.here;
     const { wait } = rec;
     try {
       await this.#save(true); // said only once it is there

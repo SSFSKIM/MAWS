@@ -79,7 +79,9 @@ export interface DaemonServices {
   // the services front's `route` consults after its own connections; the handle answers and closes it (client-port.ts)
   clientPort: { serve(ref: ClientRef, target: PortTarget): RemotePortHandle };
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
+  wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   engineHostLists(capability: string): boolean; // P5 O7 M8: the engine host's welcome on the link lists it now; false while no link is up
+  engineParked?(): boolean; // Search must not wake a resting host to ask if it runs a process.
   engineHostOffers(capability: string): boolean; // RW10 X9: a request for it finds a host that lists it: the one on the link, else the next to start, of this build
   // P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the spine's project channel
   // journal, which the endpoint hands lane A's to-human entries to (sminos's sub-less RL10 host messages): `spineChannel`
@@ -141,6 +143,8 @@ export interface EndpointModule {
   // its policy stands when asked, refuses a session started from another machine in `mode`, which the daemon hands the
   // session service. Absent from a module that has none: every mode is refused
   aboveCeiling?(mode: string): boolean;
+  /** On an enrolled Mac only: sminos's standing, not a grant of remote access. */
+  historyEnded?(conversation: string): Promise<boolean>;
 }
 
 // O10's endpoint module (P5 O10 M10), one for each daemon, loaded when it is needed; `build` is the daemon's build id,
@@ -188,6 +192,10 @@ export class LazyEndpoint implements EndpointModule {
   /** The project registry's M12: the loaded module's read of the org's projects; none while nothing is loaded. */
   get registryRead(): RegistryRead | undefined {
     return this.#module?.registryRead;
+  }
+
+  async historyEnded(conversation: string): Promise<boolean> {
+    return (await this.#loaded())?.historyEnded?.(conversation) ?? false;
   }
 
   /**

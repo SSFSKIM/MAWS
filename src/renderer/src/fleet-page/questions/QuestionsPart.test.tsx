@@ -178,7 +178,7 @@ it('does not say it either while a machine hasn’t reported: it names the machi
   await settle();
   expect(text()).not.toContain('No question waits');
   expect(text()).not.toContain('reported');
-  await waitFor(() => expect(text()).toContain('mini hasn’t reported'), { timeout: 2_500 });
+  await waitFor(() => expect(text()).toContain('No questions here yet. mini hasn’t reported, so one may be waiting there.'), { timeout: 2_500 });
   says();
   expect(text()).not.toContain('reported');
   await settle();
@@ -190,6 +190,18 @@ it('does not say it either while a machine hasn’t reported: it names the machi
   expect(text(), 'before the page has read what came with its word').not.toContain('No question waits');
   await settle();
   expect(lines()).toHaveLength(1);
+});
+
+it('names an older machine that can’t tell what its terminals ask', async () => {
+  const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up' as const, since: T, generation: 1, owner: true, capabilities: ['rl2.feeds'] };
+  const far = addressOf(OTHER_MACHINE, 'far') as AppSessionId;
+  act(() => useMachines.getState().applyRoster([LOCAL, mini]));
+  act(() => useSessions.setState({ listed: new Map([[far, { ...remoteRow(OTHER_MACHINE, 'far'), appId: far, lane: 'A', mine: true, state: 'busy' }]]) }));
+  attention();
+  await opened();
+  act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false, reported: true }));
+  await settle();
+  expect(document.body.textContent).toContain('No questions here yet. Update MAWS on mini to see what its terminals ask.');
 });
 
 describe('a question on no sheet', () => {

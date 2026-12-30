@@ -71,7 +71,7 @@ export function RunningNow({ entry, condition, heard, now }: { entry: MachineSta
 function Session({ listing, terminal, away }: { listing: Listing; terminal: boolean; away: boolean }) {
   const title = useTitle(listing.id);
   const when = useWhen(listing);
-  const agents = useAgents(listing.id);
+  const agents = useAgents(listing.id) ?? 0; // a row says nothing of a number that isn’t known
   const nameOf = useGroupNames();
   const where = [nameOf(listing.group), terminal ? MACHINE.inATerminal : null].filter(Boolean).join(', ');
   const end = !waits(listing) ? when : listing.placed.why === 'error' ? MACHINE.failed(when) : MACHINE.asks(when);

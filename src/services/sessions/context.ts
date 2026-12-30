@@ -67,6 +67,7 @@ export interface SessionServiceDeps {
   // P2-A (X16): where the service publishes each session's acquisition memory (main's read model, so the digest's
   // availability follows it); absent, nothing is published
   acquisitions?: { observeAcquisition(appSessionId: AppSessionId, memory: AcquisitionMemory): void };
+  released?(appSessionId: AppSessionId): boolean; // RW10 G2: its last process ended by MAWS's own release (the digest's `released`)
   timing?: { watchdogMs?: number; stopWaitMs?: number; exitWaitMs?: number /* P2-A */ };
   now?: () => string;
   log?: (message: string) => void;

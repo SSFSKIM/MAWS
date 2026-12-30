@@ -37,15 +37,12 @@ export const ADD = {
   nothingInstalled: (host: string) => `${host} already runs mawsd. Nothing is installed.`,
   install: 'Install',
   enroll: 'Enroll',
-  // A21
-  noClaude: (host: string) => `Claude Code isn’t installed on ${host}`,
-  claudeCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
+  // A21: checked and never installed; the last step has its press (RW11 H2)
+  noClaude: (host: string) => `Claude Code isn’t on ${host} yet. You can install it in the last step.`,
   // the keys (A30)
   keysMatch: 'Keys match',
   // the ends (§13)
-  added: (name: string) => `Added ${name}.`,
   already: (host: string, name: string) => `${host} is already enrolled as ${name}.`,
-  unsynced: 'It connects when it next reads the org.',
   // the questions (A13, A14, §13)
   hostKeyTitle: (origin: string) => `Connect to ${origin} for the first time?`,
   hostKeyBody: 'MAWS hasn’t connected to this machine before. If this is the fingerprint you expect, ssh adds it to your known_hosts and won’t ask again.',
@@ -126,7 +123,7 @@ export const FAILURES: Record<string, Words> = {
   'mac-not-running': { title: (v) => `Open MAWS on ${v.host}, then try again`, fix: null },
   certified: { title: (v) => `${name(v)} is already a machine here`, fix: () => 'It was added through a delegation, which also re-enrolls it.' },
   'other-org': { title: (v) => `${v.host} belongs to another org`, fix: (v) => `It is enrolled in ${v.org ?? ''}. It has to leave that org first, from a Mac signed in there.` },
-  'listed-differs': { title: (v) => `${name(v)} is in your org with another key`, fix: (v) => `If ${v.host} is that machine, remove ${name(v)} under Settings › Org › Machines, then add it again.` },
+  'listed-differs': { title: (v) => `${name(v)} is in your org with another key`, fix: (v) => `If ${v.host} is that machine, drop ${name(v)} under Settings › Org › Machines, then add it again.` },
   'left-enrolled': {
     title: (v) => `${v.host} is enrolled with the hub as ${name(v)}, but your org doesn’t list it`,
     // RW11 H3: ended on the person's press where the hub ends one

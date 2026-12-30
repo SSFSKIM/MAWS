@@ -16,7 +16,7 @@ const snapshot = {
   project: 'p', machine: 'mini', session: S, kind: 'snapshot', sub: 'up-1', n: 0,
   body: {
     rows: [], more: false, subagents: [], streaming: [],
-    presence: { record: { status: 'idle' }, bridge: true, launch: 'L1', capabilities: { sminos: '1.27.16', protocol: 1, engine: '2.1.312', ops: ['deliver', 'interrupt'], reads: [], routes: {}, controls: {} } },
+    presence: { record: { status: 'idle' }, bridge: true, launch: 'L1', capabilities: { sminos: '1.27.16', protocol: 1, engine: '2.1.312', ops: ['deliver', 'interrupt', 'model', 'command', 'compact', 'btw', 'stop-agent', 'tell'], reads: [], routes: {}, controls: {} } },
   },
 };
 
@@ -290,18 +290,28 @@ describe('a Stop and an answer on what was on screen', () => {
   const ENDED = { state: 'refused', message: 'Not stopped: the turn you stopped had already ended on mini' };
   const CHANGED = { outcome: 'refused', code: 'request-changed', message: 'Not answered: the request changed on mini. Review the current request.' };
 
-  it('seals no Stop for a turn or a launch that is gone, and names the turn only to a sminos that compares it', async () => {
+  it('seals no Stop for a turn or a launch that is gone, nor for a sminos that would stop whichever runs', async () => {
     const older = await watched();
     expect(await older.stop({ launch: 'L1', turn: 't1' })).toMatchObject(ENDED);
     expect(await older.stop({ launch: 'L0', turn: 't2' })).toMatchObject(ENDED);
     expect(older.link.acts).toEqual([]);
-    expect(await older.stop({ launch: 'L1', turn: 't2' })).toMatchObject({ state: 'done' });
-    expect(older.link.acts.map((act) => act.request.args)).toEqual([{ session: S }]);
+    for (const pressed of [{ launch: 'L1', turn: 't2' }, { launch: 'L1' }]) expect(await older.stop(pressed)).toEqual({ state: 'refused', code: 'not-offered', message: 'Not stopped: update sminos on mini to stop a turn from here' }); // RW10 G2
+    expect(await older.stop(undefined)).toMatchObject({ state: 'refused', code: 'not-presented' });
+    expect(older.link.acts).toEqual([]);
     older.lane.stop();
     const { link, lane, stop } = await watched({ 'interrupt.turn': { available: true } });
     link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'turn-ended' } });
     expect(await stop({ launch: 'L1', turn: 't2' })).toMatchObject(ENDED);
     expect(link.acts.map((act) => act.request.args)).toEqual([{ session: S, turn: 't2' }]);
+    lane.stop();
+  });
+
+  // RW10 G2: what a control was pressed on goes with it
+  it.each([['laneA.model', { model: 'haiku' }], ['laneA.command', { name: 'compact', args: '' }], ['laneA.compact', {}], ['laneA.btw', { prompt: 'why?' }], ['laneA.stopAgent', { agentId: 'a1' }], ['laneA.tell', { agentId: 'a1', text: 'x' }]] as const)('%s pressed on another launch touches none', async (name, input) => {
+    const { link, lane } = await watched({ model: { available: true } });
+    const press = async (shown?: unknown) => ((await lane.dispatch(link, name, { appSessionId: S, ...input }, { client: { id: 'w', onGone: () => () => {} }, ...(shown !== undefined && { shown }) } as never)) as { value: unknown }).value;
+    for (const shown of [{ launch: 'L0', conversation: S }, { launch: null, conversation: S }, undefined]) expect(await press(shown)).toMatchObject({ state: 'refused', code: 'context' });
+    expect(link.acts).toEqual([]);
     lane.stop();
   });
 

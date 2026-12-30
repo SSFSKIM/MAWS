@@ -11,6 +11,7 @@ import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { RowKey } from '../stores/org-projects';
 import { EMPTY_REGISTRY, registryRecords, type OrgProjects } from '../stores/registry';
+import { UNSAID } from '@shared/sessions/summary';
 import { chooserRowId, chooserRows, groupOf, isListedChooserRow, NO_TOGGLES, sessionBranch, type ChooserInput, type ChooserRow } from './model';
 
 const P = project('p', 0, { name: 'maws' });
@@ -86,6 +87,12 @@ describe('the chooser’s rows', () => {
       expect(rows.map(chooserRowId)).toEqual([opened.appId, mine.appId, local.appId]);
       expect(rows[1]).toEqual({ listed: mine, at: Date.parse(at(6)) });
       expect(isListedChooserRow(rows[0]), 'the record, not its listing').toBe(false);
+    });
+
+    it('keeps with Current branch those whose machine told of that branch', () => { // RW10 G3
+      const onBranch = scoped({ toggles: { ...NO_TOGGLES, currentBranch: true }, branch: 'feature/months' });
+      const told = (branch: string | null) => new Map([[mine.appId, { parts: { ...UNSAID, branch }, digest: null, current: true, at: 0 }]]);
+      expect([told('feature/months'), told('main'), told(null), undefined].map((each) => chooserRows({ ...onBranch, ...(each && { told: each }) }).map(chooserRowId))).toEqual([[mine.appId], [], [], []]);
     });
 
     // m8-4a's task review: another member's session stays behind its row's People toggle in whichever form it is held, and

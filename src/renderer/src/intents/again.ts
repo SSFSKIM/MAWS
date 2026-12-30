@@ -77,8 +77,8 @@ export async function waitForMachine(client: MawsBridge, intent: Intent): Promis
   if (goes !== null) await client.invoke('intent.wait', { id: intent.id, press: intent.press, goes });
 }
 
-/** Settles once the message is this window's to send, or another's: how it goes from there is its line's to say. */
-export async function sendMessageAgain(client: MawsBridge, intent: Intent): Promise<void> {
+/** Settles once the message is this window's to send, or another's: how it goes from there is its line's to say. `resume`: Resume & send (RW10 G2). */
+export async function sendMessageAgain(client: MawsBridge, intent: Intent, resume?: true): Promise<void> {
   const words = wordsIn(intent);
   if (words === null) return;
   const to = intent.to as AppSessionId;
@@ -91,7 +91,7 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt, waitable: false, until: null, back: false };
   // unless main's word of the new press came first, which can already be its end
   if (intentOf(intent.id)?.press !== press) applyIntent(again);
-  void pressAgain(client, again, conversation, go, { back: () => void giveBack(client, intent) });
+  void pressAgain(client, again, conversation, go, { back: () => void giveBack(client, intent) }, resume);
 }
 
 function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean, less: boolean): Go {

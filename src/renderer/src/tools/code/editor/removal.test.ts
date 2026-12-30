@@ -9,6 +9,7 @@ import { discardChat } from '../../../keymap/actions-runtime';
 import { registerPanelTool } from '../../../panel/host';
 import { askBeforeRemoval, letGo } from '../../../shell/removal';
 import { useLayout } from '../../../stores/layout';
+import { useSessions } from '../../../stores/sessions';
 import { heldTabs, HOME } from '../../../stores/spaces';
 import { installDisk } from '../../../test-support/code-disk';
 import { A, B, resetPanelStores } from '../../../test-support/panel';
@@ -130,6 +131,19 @@ describe('a session the person removes', () => {
     disk.files[APP] = 'const a = 2;\n';
     act(() => useViewer.getState().applyChanged({ appSessionId: B, path: APP, kind: 'changed' } as never));
     await waitFor(() => expect(useViewer.getState().entries.get(KEY(APP))?.text).toBe('const a = 2;\n'));
+  });
+
+  it('asks about a file that only an archived session shows besides, where nobody would look for the text', async () => {
+    await edited(B, APP, true);
+    act(() => void openFile(A, APP, null, { keep: true }));
+    act(() => useSessions.setState({ records: new Map([[A, { archived: true } as never]]) }));
+    try {
+      const asked = askBeforeRemoval(B);
+      await answer(APP, 'cancel');
+      expect(await asked).toBeNull();
+    } finally {
+      act(() => useSessions.setState({ records: new Map() }));
+    }
   });
 });
 

@@ -29,6 +29,7 @@ import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { sideInView, toolInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
+import { lastLineOf } from '../sessions/told'; // RW10 G3
 import { unreportedNow, unreportedWords } from '../sidebar/unreported';
 import { sideChildrenShown } from '../side/store';
 import { useCommentCard } from '../side/card/store'; // P2-E1
@@ -36,6 +37,7 @@ import { askSheet } from '../tools/maws/ask/store';
 import { openAnchor, ownerAnchorOf } from './anchor'; // P2-C
 import { connectModNotices } from './mod-notice'; // the mod client repair's U4
 import { focusedSession } from '../composer/ComposerAppKeys';
+import { SIDEBAR } from '../sidebar/copy';
 import { nextNeedsYou } from './derive';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
@@ -62,9 +64,10 @@ function openNextNeedsYou(): void {
   // behind it, when it waits, is opened first, which leaves the page.
   const current = focusedSession();
   const next = nextNeedsYou(rows, current);
-  if (next) return openItem(next.appSessionId, next.oldest, null);
-  const silent = unreportedNow(); // with all of them heard, nothing to go to is said by nothing happening
-  if (silent.length > 0) useNotices.getState().toast({ id: 'attention:unreported', level: 'info', text: unreportedWords(silent), actions: [], dismissible: true });
+  if (next) openItem(next.appSessionId, next.oldest, null);
+  if (next && next.appSessionId !== current) return;
+  const silent = unreportedNow(); // with all of them heard, nothing else to go to is said by nothing happening
+  if (silent.length > 0) useNotices.getState().toast({ id: 'attention:unreported', level: 'info', text: silent[0]!.older === true ? unreportedWords(silent) : SIDEBAR.nothingBut(unreportedWords(silent), rows.length > 0), actions: [], dismissible: true });
 }
 
 function navigate({ appSessionId, attentionId }: EventPayload<'attention.navigate'>): void {
@@ -160,8 +163,9 @@ function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, deliv
   }
   if (attentionId === null) {
     const record = useSessions.getState().records.get(appSessionId);
-    const digest = useSessions.getState().digests.get(appSessionId);
-    useNotices.getState().toast({ level: 'info', text: `${record ? displayTitle(record) : 'A session'} finished${digest?.lastAssistantLine ? ` · ${digest.lastAssistantLine}` : ''}`,
+    const line = lastLineOf(useSessions.getState(), appSessionId);
+    const elsewhere = record ? undefined : useSessions.getState().listed.get(appSessionId); // RW10 G3
+    useNotices.getState().toast({ level: 'info', text: `${record ? displayTitle(record) : elsewhere ? listedTitle(elsewhere) : 'A session'} finished${line ? ` · ${line}` : ''}`,
       actions: [{ label: 'Open', run: () => goToSession(appSessionId) }], dismissible: true });
     return;
   }

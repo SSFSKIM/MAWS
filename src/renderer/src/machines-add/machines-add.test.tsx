@@ -256,9 +256,9 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
     await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
     fireEvent.click(within(picker).getByRole('option', { name: ADD.withCode })); // the person moved on to a code
-    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine' });
+    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine', chat: null });
     await act(async () => answer({ ok: true, run: 9 }));
-    expect(useDialogs.getState().open, 'the code’s sheet stays').toEqual({ kind: 'enrollMachine' });
+    expect(useDialogs.getState().open, 'the code’s sheet stays').toEqual({ kind: 'enrollMachine', chat: null });
     await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 9 }]));
     cleanup();
     useDialogs.setState({ open: null });
@@ -309,7 +309,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(sent('ssh.add.checkName')).toEqual([{ run: 3, name: 'build-box' }]);
     expect(within(sheet).getByText(ADD.willInstall('build-box'))).toBeTruthy();
     expect(within(sheet).getByText(ADD.noClaude('build-box'))).toBeTruthy();
-    expect(within(sheet).getByText(ADD.claudeCommand)).toBeTruthy();
     fireEvent.change(field, { target: { value: 'gpu-1' } });
     expect(await within(sheet).findByText(ORG.enrollRefusals['machine-name-taken'])).toBeTruthy();
     expect((within(sheet).getByRole('button', { name: ADD.install }) as HTMLButtonElement).disabled).toBe(true);
@@ -423,9 +422,11 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.approve }));
     expect(await within(sheet).findByText(ADD.couldNot)).toBeTruthy();
-    act(() => useSshAdd.setState({ status: status({ step: 'done', steps: marks(['done', 'done', 'done', 'done', 'done', 'done']), keys, outcome: { kind: 'added', name: 'build-box', version: 8, synced: true, claude: true } }) }));
-    expect(within(sheet).getByRole('button', { name: ADD.done })).toBeTruthy();
-    expect(within(sheet).queryByText(ADD.couldNot), 'not on Done').toBeNull();
+    act(() => useSshAdd.setState({ status: status({ step: 'done', steps: marks(['done', 'done', 'done', 'done', 'done', 'done']), keys, outcome: { kind: 'added', ref: BOX, name: 'build-box', version: 8, synced: true, claude: true } }) }));
+    expect(await screen.findByText('Added. Waiting for build-box to answer…'), 'the last step, which waits for the machine (RW11 H2)').toBeTruthy();
+    expect(screen.queryByText(ADD.couldNot), 'not on Done').toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'How it went' }));
+    expect(screen.getByText(keys.keyId), 'the keys that matched are still there to read').toBeTruthy();
   });
 
   it('Try again: main’s answer before the new run is heard keeps the sheet until it is', async () => {

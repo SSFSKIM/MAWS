@@ -18,6 +18,7 @@
 // and ask again. An act is refused at once: its sender would not know that it still waits. At most HELD_MAX a channel are
 // held, the rest refused as before, and a channel's end drops its own.
 import type { ActMessage, CallMessage, SubMessage } from 'org-protocol';
+import { WAKES_FIRST } from '@shared/sessions/waking'; // RW10 G2
 import type { Reader } from '@shared/ipc/client';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import type { ArtifactTarget, AuthorizeRequest, Decision, PastFloor, SetupTarget, Who } from './authorize';
@@ -117,7 +118,7 @@ export class Gate {
       .authorize(request, who, now)
       .then((decision) => {
         if (channel.closed) {
-          if (request.name === 'session.send.waited') answer.refused('unavailable'); // retire its pending wake
+          if (WAKES_FIRST.has(request.name)) answer.refused('unavailable'); // retire its pending wake
           return;
         }
         if (!decision.ok && decision.settling === true && request.kind !== 'act' && this.#hold(channel, askedAt + HELD_MS, { decide, refuse: () => answer.refused(decision.reason, decision.pastFloor), over: answer.over ?? (() => false) })) return;
@@ -126,7 +127,7 @@ export class Gate {
       })
       .catch((error: unknown) => {
         this.ctx.log(`endpoint: a \`${request.kind}\` on channel ${channel.key} could not be decided or handed on: ${(error as Error).message}`);
-        if (!channel.closed || request.name === 'session.send.waited') answer.refused('unavailable');
+        if (!channel.closed || WAKES_FIRST.has(request.name)) answer.refused('unavailable');
       });
     decide(askedAt);
   }

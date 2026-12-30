@@ -10,7 +10,7 @@ const hex = (text: string) => Array.from(new TextEncoder().encode(text), (byte) 
 
 export function installImeTrace(textarea: HTMLTextAreaElement, onData: (cb: (data: string) => void) => unknown, enabled: boolean): void {
   if (!enabled) return;
-  const record = (fields: string) => console.info(`${IME_TRACE_PREFIX} ${performance.now().toFixed(1)} ${fields} value=${JSON.stringify(textarea.value)}`);
+  const record = (fields: string) => textarea.closest('[data-setup-terminal]') === null /* a sign-in's code is pasted there */ && console.info(`${IME_TRACE_PREFIX} ${performance.now().toFixed(1)} ${fields} value=${JSON.stringify(textarea.value)}`);
   const on = <E extends Event>(types: string[], describe: (ev: E) => string) => {
     for (const type of types) textarea.addEventListener(type, (ev) => record(`${type} ${describe(ev as E)}`), true);
   };

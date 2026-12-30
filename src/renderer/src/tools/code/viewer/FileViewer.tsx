@@ -52,7 +52,9 @@ import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { EDITOR_COPY, NOTICE_COPY, OPEN_FILE_COPY, VIEWER_COPY } from '../copy';
 import '../code.css';
 import { EditorControls, NARROW, saysDisk, SaveFailure } from '../editor/EditorControls';
+import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { useRemoteStanding } from '../../../lane-b/remote-standing';
+import { GONE, useGone } from '../../../sessions/gone-folder';
 import { useTakesRemoteRoute } from '../files/elsewhere';
 import { describeElement, FILE_TAKE_BOUND_MS, keyboardWaits, releaseKeyboard, traceKeyboard, useKeyboardRequest } from '../files/finder';
 import { openChosenFor } from '../files/open-chosen';
@@ -323,6 +325,7 @@ function NoSessionNotice({ path }: { path: string }) {
 function Refused({ entry }: { entry: ViewerEntry }) {
   const { path, tabId, appSessionId } = entry;
   const place = useNoticePlace(appSessionId, entry.artifact?.machine ?? null); // the branch review: an artifact's view names its machine
+  const gone = useGone(useHeldRecord(appSessionId));
   const canRetry = useViewer.getState().canRetry(entry); // of the entry drawn, which every change of it draws again
   if (entry.needsOpen || entry.offersOpenFile) {
     return (
@@ -342,7 +345,8 @@ function Refused({ entry }: { entry: ViewerEntry }) {
     );
   }
   const failure = entry.failure ?? { code: 'internal' as const, message: entry.error ?? '', refusal: null };
-  const notice = classifyFailure(failure, { ...place, subject: 'file' });
+  const lost = gone !== null && path.startsWith(`${gone.path}/`) ? { gone: GONE.title(gone) } : {};
+  const notice = classifyFailure(failure, { ...place, ...lost, subject: 'file' });
   const [headline, ...further] = notice.lines;
   return (
     <NoticeBox cause={notice.cause}>

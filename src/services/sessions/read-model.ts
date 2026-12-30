@@ -13,7 +13,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { midTurnCountOf } from '@shared/engine/mid-turn';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
-import { applyStatusToDigest, costLedger, costOf, emptyDigest, foldEvents, restoreCost, withoutReleased, type CostLedger, type MessageCalls } from './digest'; // C12: withoutReleased
+import { applyStatusToDigest, costLedger, costOf, emptyDigest, foldEvents, restoreCost, withoutReleased, withSources, type CostLedger, type DigestSources, type MessageCalls } from './digest'; // C12: withoutReleased
 import type { LaunchMode } from '@shared/sessions/select-source';
 import { availabilityOf, type AcquisitionMemory } from './availability'; // P2-A
 
@@ -27,7 +27,7 @@ export interface ReadModelWriter {
   observeRemoved(appSessionId: AppSessionId): void;
   observeProject(p: ProjectRecord): void;
   observeProjectRemoved(id: ProjectId): void;
-  setDigest(d: Omit<SessionDigest, 'revision' | 'availability'>): void; // stub and tests; C4's seed for sessions with no live fold; production digests come from fold(). P2-A: availability is the read model's own
+  setDigest(d: Omit<SessionDigest, 'revision' | 'availability'>, of?: DigestSources): void; // stub and tests; C4's seed for sessions with no live fold; production digests come from fold(). P2-A: availability is the read model's own
   // the digest reducer over a `session.eventBatch`; P5 O3-D M2: `asLive`, a batch of the launch's own stream replayed at
   // a load's barrier before its exited status applies, which is not history (its phase moves as live delivery's would)
   fold(appSessionId: AppSessionId, events: SessionEvent[], options?: { asLive?: boolean }): void;
@@ -69,6 +69,7 @@ export class SessionReadModel {
   // stays live once seen, so its last batch (which may trail its `done` progress) still ends its turn.
   private readonly replays = new Set<AppSessionId>();
   private readonly costAtSeen = new Map<AppSessionId, number>();
+  private readonly digestSources = new Map<AppSessionId, DigestSources>(); // RW10 G3: whose each digest's words are
   private readonly statuses = new Map<AppSessionId, EngineSessionStatus>();
   private readonly attentionById = new Map<AppSessionId, AttentionItem[]>();
   // Debt wave 5: the events main synthesised for each session (`isAppSynthesised`), which nothing journals, kept for a
@@ -230,13 +231,19 @@ export class SessionReadModel {
   private commit(next: Omit<SessionDigest, 'availability'>): void {
     const prev = this.digestsById.get(next.appSessionId);
     const cost = next.cost && { totalUsd: next.cost.totalUsd, sinceSeenUsd: next.cost.totalUsd - (this.costAtSeen.get(next.appSessionId) ?? 0) };
-    const candidate: SessionDigest = { ...next, cost, availability: this.availability(next.appSessionId), revision: prev?.revision ?? 0 };
+    const candidate: SessionDigest = withSources({ ...next, cost, availability: this.availability(next.appSessionId), revision: prev?.revision ?? 0 }, this.sourcesOf(next.appSessionId));
     if (prev && JSON.stringify(prev) === JSON.stringify(candidate)) return;
     const revision = (this.lastRevision.get(next.appSessionId) ?? 0) + 1;
     const committed = { ...candidate, revision };
     this.lastRevision.set(next.appSessionId, revision);
     this.digestsById.set(next.appSessionId, committed);
     this.fire('digest', committed);
+  }
+
+  private sourcesOf(appSessionId: AppSessionId): DigestSources {
+    let sources = this.digestSources.get(appSessionId);
+    if (sources === undefined) this.digestSources.set(appSessionId, (sources = {}));
+    return sources;
   }
 
   // Liveness (digest.ts `foldEvents`): the process table's truth. Unlike the quit guard's set it includes `exiting`: C3's
@@ -309,6 +316,7 @@ export class SessionReadModel {
       this.messageCalls.delete(appSessionId); // P4-R7
       this.replays.delete(appSessionId);
       this.costAtSeen.delete(appSessionId);
+      this.digestSources.delete(appSessionId);
       this.statuses.delete(appSessionId);
       this.attentionById.delete(appSessionId);
       this.appEventsById.delete(appSessionId); // debt wave 5
@@ -323,7 +331,7 @@ export class SessionReadModel {
     observeProjectRemoved: (id) => {
       this.projects.delete(id);
     },
-    setDigest: (d) => {
+    setDigest: (d, of) => {
       // A null cost, context or last line means the writer does not know it (C4's seed for a session with no live
       // process knows neither cost nor context), so the folded value stands. A given cost becomes the live process's
       // running total, unless it is below what the session's processes already cost (a seed after an exit).
@@ -339,6 +347,11 @@ export class SessionReadModel {
       // other phase (a terminal or background job holding it: `foreign`) drops the mark and takes the incoming phase.
       const keepReleased = prev?.released !== undefined && d.released === undefined && d.phase === 'exited';
       if (prev?.released !== undefined && d.released === undefined && !keepReleased) this.clearRelease(d.appSessionId); // C12
+      // RW10 G3: whose what is given is; what stands keeps whose it was
+      const sources = this.sourcesOf(d.appSessionId);
+      if (d.lastAssistantLine !== null) sources.line = of?.line;
+      if (d.activity !== null) sources.activity = of?.activity;
+      if (d.context !== null) sources.context = of?.context;
       this.commit({
         ...d,
         cost: keepCost ? (prev?.cost ?? null) : d.cost,
@@ -360,7 +373,7 @@ export class SessionReadModel {
       if (!messages) this.messageCalls.set(appSessionId, (messages = new Map()));
       const current = this.current(appSessionId);
       const live = this.live(appSessionId) || options?.asLive === true; // P5 O3-D M2
-      this.commit(this.onceReleased(current, foldEvents(current, seen, events, ledger, live, messages))); // C12: onceReleased
+      this.commit(this.onceReleased(current, foldEvents(current, seen, events, ledger, live, messages, this.sourcesOf(appSessionId)))); // C12: onceReleased
       this.settleRestored(appSessionId, ledger);
     },
     applyEngineStatus: (s) => {

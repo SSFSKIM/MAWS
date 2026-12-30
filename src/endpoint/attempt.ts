@@ -20,6 +20,7 @@ import { importSigningKey, type OrgState, type SignedOrgState, type SigningKey }
 import { ATTEMPT_LIFE_S, MACHINE_KEY_PATH, machineAttemptPath, type AttemptEnd, type AttemptStanding } from 'desk-hub/protocol';
 import { admittedRequest, fetchOrgState, HubError, hubRequest, refusalOf, type Credentials, type HubDeps } from './hub-http';
 import { EndpointOrg } from './org-sync';
+import { judgedOwner, ownerEvidence } from './state/owner-note';
 import type { AttemptFile, Authority, EndpointState } from './state/store';
 
 /** What one look at the attempt found: `taken`, the machine changed over; `unknown`, nobody could be asked. */
@@ -115,6 +116,7 @@ export class HeldAttempt {
     const view = this.#aside ?? org;
     // stopped between the state that lists it and the mark: taken here, where nothing is served yet
     if (view.ready && listsAttempt(view.head().state, a, this.#key.pub)) {
+      await state.checkedOwners(); // before the enrollment they are judged by is replaced
       this.#write(this.#mark(a));
       state.removeAttempt();
       this.#key = null;
@@ -157,8 +159,7 @@ export class HeldAttempt {
     // For good: the key or the ref can't be this name's, or the attempt ended. Anything else is asked again.
     if (this.held?.id === a.id && ((response.status === 409 && error !== 'busy') || response.status === 400 || error === 'attempt-ended')) {
       const reason = error === 'ref-taken' || error === 'name-retired' || error === 'attempt-ended' || error === 'attempt-open' ? error : 'key';
-      this.lastRefusal = { keyId: a.machineKey.keyId, reason };
-      this.#destroy(a);
+      if (this.#destroy(a)) this.lastRefusal = { keyId: a.machineKey.keyId, reason };
     }
     throw new KeyRefused(response.status, error);
   }
@@ -234,7 +235,8 @@ export class HeldAttempt {
 
   async #look(): Promise<AttemptWord> {
     const a = this.held as AttemptFile;
-    if (await this.#seams.org.exclusive(async () => this.held === a && this.#resumed(a))) return 'taken';
+    const { org, state } = this.#seams;
+    if (await org.exclusive(async () => (await state.checkedOwners(), this.held === a && this.#resumed(a)))) return 'taken';
     if (this.held?.id !== a.id) return this.#gone(a);
     if (this.held.taken !== undefined) return 'unknown';
     if (a.posted === undefined) {
@@ -297,6 +299,7 @@ export class HeldAttempt {
     if (this.#aside === null || !this.#aside.ready) return;
     const head = this.#aside.head();
     await org.exclusive(async () => {
+      await this.#seams.state.checkedOwners();
       const held = this.held;
       if (held?.id === a.id && this.#key !== null && listsAttempt(head.state, held, this.#key.pub)) this.#take(held, head);
     });
@@ -320,17 +323,19 @@ export class HeldAttempt {
     }
   }
 
-  #ended(a: AttemptFile, tell = false): 'ended' {
-    this.#destroy(a);
+  #ended(a: AttemptFile, tell = false): 'ended' | 'unknown' {
+    if (this.held?.id === a.id && !this.#destroy(a)) return 'unknown';
     this.#seams.log(`endpoint: the attempt to enroll as ${a.name} in ${a.org} ended; its key is destroyed${this.#seams.state.enrolled ? ', and the machine is as it was' : ''}`);
     if (tell) void this.#end(a, true).catch(() => {});
     return 'ended';
   }
 
-  #destroy(a: AttemptFile): void {
-    if (this.held?.id !== a.id) return;
+  /** Destroys it, unless the change to it has begun: its file is then all that can finish that, whatever the hub says since. */
+  #destroy(a: AttemptFile): boolean {
+    if (this.held?.id !== a.id || this.writing) return false;
     this.#seams.state.removeAttempt();
     this.#forget();
+    return true;
   }
 
   #forget(): void {
@@ -390,6 +395,7 @@ export class HeldAttempt {
       state.setLedger(kept === null ? { version: 1, heldKeys: [id], grants: {}, highWater: {} } : { ...kept, heldKeys: [...kept.heldKeys, id] });
     }
     if (state.enrollment?.enrollment !== a.id) state.setEnrollment({ version: 1, state: 'org-listed', name: a.name, ref: a.ref, org: a.org, hub: a.hub, enrollment: a.id, credentials: a.credentials, at: taken.at });
+    if (a.owner !== undefined) state.joinOwner(a.owner);
     if (a.chain !== undefined) state.setOrg(a.chain);
   }
 
@@ -404,9 +410,15 @@ export class HeldAttempt {
         get org() {
           return held()?.chain ?? null;
         },
-        setOrg(chain) {
+        async adoptOrg(chain, seen, told, first) {
+          const { claims } = await ownerEvidence(chain, {}, seen);
           const now = held();
-          if (now !== null && now.taken === undefined) state.setAttempt({ ...now, chain });
+          first?.();
+          if (now !== null && now.taken === undefined) {
+            const owner = judgedOwner(now.owner ?? null, now, chain, seen, claims);
+            state.setAttempt({ ...now, chain, ...(owner !== null && { owner }) });
+          }
+          told?.();
         },
       },
       { log, now: deps.now },

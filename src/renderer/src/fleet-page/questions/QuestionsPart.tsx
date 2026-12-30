@@ -74,7 +74,7 @@ export function QuestionsPart() {
     >
       {row === undefined ? (
         <>
-          <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent.length > 0 ? <UnreportedWords silent={silent} /> : '\u00a0'}</Nothing>
+          <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent.length > 0 ? <>{INBOX.noneYet} <UnreportedWords silent={silent} />{silent[0]!.older === true ? '.' : INBOX.maybeThere}</> : '\u00a0'}</Nothing>
           {/* narrow, the list that says it is not drawn */}
           {away.map((one) => <AwayLine key={one.ref} machine={one.ref} mac={one.mac} n={one.n} className="px-6 text-center @min-[720px]/fleet:hidden" />)}
         </>

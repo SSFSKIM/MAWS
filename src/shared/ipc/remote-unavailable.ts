@@ -24,8 +24,10 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { orgOldWords, readOnlyWords, silentWords } from '@shared/machine/condition';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
+import { PRESSED_WAKES_CAPABILITY } from '@shared/sessions/waking';
 import { gradeOf } from './grades';
-import { PLACES_CAPABILITY } from '../graph/history-place';
+import { RESULTS_CAPABILITY } from './schema/history';
+import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-place';
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
@@ -153,7 +155,12 @@ export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
 export const SAVE_PARTS_CAPABILITY = 'rl2.save-parts';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
-export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
+/** A trust card read by binding, including a registered location outside the machine's home. */
+export const FOLDER_TRUST_CAPABILITY = 'rl2.folders.trust';
+export const folderNeeds = (name: string): string => {
+  if (name === 'folder.trust') return FOLDER_TRUST_CAPABILITY;
+  return name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY;
+};
 /** RW9 F6: and once a chat starts in one, as `session.spawn`'s `folder` and `until` say (./schema/session.ts). */
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
@@ -178,6 +185,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'maws.pane.answer': SESSION_ACTS_CAPABILITY,
   'session.fork': SESSION_ACTS_CAPABILITY, // in place, the machine's owners' (M2)
   'artifacts.undelete': 'rl2.artifact-undelete', // UX wave U10b (M4, §C.3): the undo of an agent's delete, the owners'
+  'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
   // UX wave U5b-2 (M8): the branch read, the commit read and the working-tree read (GIT_READS_CAPABILITY,
@@ -201,6 +209,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'history.result': RESULTS_CAPABILITY,
+  'history.find': PLACES_FIND_CAPABILITY,
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
   'files.writePart': SAVE_PARTS_CAPABILITY,
@@ -233,6 +243,7 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.send': { act: 'send', done: 'sent' },
   'session.steer': { act: 'send', done: 'sent' },
   'session.send.waited': { act: 'send', done: 'sent' },
+  'session.send.waking': { act: 'send', done: 'sent' }, // RW10 G2
   'artifacts.undelete': { act: 'restore', done: 'restored' }, // UX wave U10b (M4)
   // U4b (docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces D; the owner's card 1, built at
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
@@ -361,7 +372,7 @@ export function refusalWords(command: CommandName, machine: string, refusal: str
  */
 export function unsureWords(command: CommandName, machine: string, standing: 'asking' | 'gone'): string {
   const asking = standing === 'asking';
-  if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
+  if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited' || command === 'session.send.waking') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
   if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
   return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }

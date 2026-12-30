@@ -1,24 +1,26 @@
 // The bounded part of X9. An edge names a gap in a branch, optionally inside its next event's
 // text. At the very end it is still a gap, so asking after it again can read new work.
+import { createHash } from 'node:crypto';
 import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import type { FileReader } from './chain-follower';
 import { jsonFloor } from './follow-index';
 import type { HistoryBranch, PlaceSource } from './history-branch';
 
-type Gap = { at: number; offset: number };
-const gap = (at: number, offset = 0): Gap => ({ at, offset });
+export type Gap = { at: number; offset: number };
+export const gap = (at: number, offset = 0): Gap => ({ at, offset });
 const bytes = (item: unknown) => Buffer.byteLength(JSON.stringify(item));
 
-function encode(branch: string, { at, offset }: Gap): HistoryEdge {
+export function encode(branch: string, { at, offset }: Gap): HistoryEdge {
   const b = Buffer.allocUnsafe(8);
   b.writeUInt32BE(at);
   b.writeUInt32BE(offset, 4);
   return (branch + '.' + b.toString('base64url')) as HistoryEdge;
 }
 
-function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
+export function decode(edge: HistoryEdge, branch: string, count: number): Gap | null {
   if (!edge.startsWith(branch + '.')) return null;
   const b = Buffer.from(edge.slice(branch.length + 1), 'base64url');
   if (b.length !== 8) return null;
@@ -82,8 +84,11 @@ function withoutPayload(event: SessionEvent): SessionEvent | null {
   }
 }
 
-export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null): Promise<HistoryAnswer> {
+export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null, reader: FileReader): Promise<HistoryAnswer> {
   const { from, maxBytes } = ask;
+  const session: HistoryStretch['session'] = ask.ended && 'conversation' in ask.of && ask.of.conversation === conversation
+    ? { is: 'ended', at: list.lastMessageAt, title: await list.title(reader) }
+    : { is: 'there', appSessionId };
   const { positions, mark, turns } = list;
   const n = positions.length;
   const stale = { is: 'stale' } as const;
@@ -105,13 +110,19 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       }
       if (!(await source.pages.readAt(wanted, memo))) return null;
     }
+    const event = memo.get(p);
+    // Enrich the window's own copy, never the shared page or live stream.
+    if ((event?.kind === 'subagent.message' || event?.kind === 'notice.posted') && !event.sourceUuid) {
+      const sourceUuid = list.messageAt(p);
+      if (sourceUuid) memo.set(p, { ...event, sourceUuid });
+    }
     return memo.get(p) ?? null;
   };
   const envelope = (start: Gap, end: Gap): HistoryStretch => ({
     is: 'window', conversation, branch: mark, events: [],
     before: start.at === 0 && !start.offset ? null : encode(mark, start),
     after: encode(mark, end), end: end.at === n,
-    session: { is: 'there', appSessionId },
+    session,
   });
   let at: number;
   let offset = 0;
@@ -160,7 +171,15 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
   if ((offset && !('on' in from)) || jsonFloor(event) > room || bytes(event) > room) {
     const text = inside ?? pieceText(event);
     const attached = event.kind === 'user.message' && Array.isArray(event.content) && event.content.some((b) => b.type !== 'text');
-    const omitted = !text || attached ? [{ event: event.id, bytes: bytes(event) }] : undefined;
+    const image = event.kind === 'user.message' && Array.isArray(event.content) ? event.content.find(b => b.type === 'image') : undefined;
+    const data = (image?.source as { data?: unknown } | undefined)?.data;
+    const picture = typeof data === 'string' ? Math.max(0, Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)) : undefined;
+    // The same id can name a rewrite. Only readers asking for X10 get the payload witness;
+    // the previous history schema is strict, also on older app/daemon pairs.
+    const payload = !text || attached ? JSON.stringify(event) : null;
+    const omitted = payload === null ? undefined : [{ event: event.id, bytes: Buffer.byteLength(payload), ...(ask.results && {
+      digest: createHash('sha256').update(payload).digest('hex'), ...(picture !== undefined && { picture }),
+    }) }];
     if (!text) {
       const stub = withoutPayload(event);
       if (!stub) return { is: 'unavailable' };

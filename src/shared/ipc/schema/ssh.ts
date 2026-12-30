@@ -43,11 +43,12 @@ export const SshAddStatusSchema = z
     approval: z.enum(['open', 'cancelled']).nullable(),
     outcome: z
       .discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('added'), name: z.string(), version: z.number().int().positive(), synced: z.boolean(), claude: z.boolean() }),
+        // `ref`: the machine the sheet's last step waits for and looks at (RW11 H2)
+        z.strictObject({ kind: z.literal('added'), ref: MachineRefSchema, name: z.string(), version: z.number().int().positive(), synced: z.boolean(), claude: z.boolean() }),
         // A34: signed and in the signer's slot, and what it waits on (Decision Log 42): the signer posting it again
         // (`retrying`), the hub's use disabled (`blocked`), or a refusal of the hub's the Org page shows (`refused`)
         z.strictObject({ kind: z.literal('pending'), name: z.string(), waits: z.enum(['retrying', 'blocked', 'refused']) }),
-        z.strictObject({ kind: z.literal('already'), name: z.string() }),
+        z.strictObject({ kind: z.literal('already'), ref: MachineRefSchema, name: z.string() }),
         z.strictObject({ kind: z.literal('updated') }),
         z.strictObject({ kind: z.literal('current') }),
       ])

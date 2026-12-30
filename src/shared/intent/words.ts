@@ -26,6 +26,8 @@ export const MOVED_WORDS = 'The conversation may have moved on since you wrote t
 export const STOPPED_WORDS = (machine: string): string => `The session was stopped on ${machine}. Send this now?`;
 export const NOT_STARTED_WORDS = (machine: string): string => `${machine} couldn’t start the session. Send this now?`;
 export const LATE_WORDS = (machine: string): string => notSentWords(`${machine} wasn’t back within 24 hours`);
+/** RW11 H3: the notice for messages that waited for a machine the org removed. */
+export const removedWords = (count: number, name: string): string => `${count === 1 ? `Your message to ${name} was` : `${count} messages to ${name} were`} not sent: the machine was removed from your org.`;
 export const STANDING_WORDS = notSentWords('who can use this session has changed');
 export const NO_LONGER_WORDS = (machine: string): string => notSentWords(`it no longer waits for ${machine}`);
 export const UNREADABLE_WORDS = notSentWords('its words can’t be read any more');
@@ -66,22 +68,25 @@ export function lineWords(intent: Pick<Intent, 'stands' | 'asking' | 'machine' |
   }
 }
 
-export type LineButton = 'cancel' | 'again' | 'send' | 'wait' | 'edit' | 'dismiss';
+export type LineButton = 'cancel' | 'again' | 'resume' | 'send' | 'wait' | 'edit' | 'dismiss';
+/** RW10 G2: the code of one its machine kept back because a person stopped the session there; it starts it only for a press that says so. */
+export const STOPPED_THERE = 'stopped';
 /** What a person can do with it, in order. One whose words are lost can only be let go. `mayWait`: its words are text alone, which can be sent later as they are. */
-export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'>, mayWait: boolean): readonly LineButton[] {
+export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'> & Partial<Pick<Intent, 'code' | 'why' | 'machine'>>, mayWait: boolean): readonly LineButton[] {
   switch (intent.stands) {
     case 'ready':
       return ['cancel'];
     case 'taken':
       return ['dismiss'];
     case 'not-sent':
-      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : ['again', 'edit'];
+      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : [intent.code === STOPPED_THERE ? 'resume' : 'again', 'edit'];
     case 'unknown':
       return intent.text === null ? ['dismiss'] : ['again', 'dismiss'];
     case 'waits':
       return intent.text === null ? ['cancel'] : ['cancel', 'edit'];
     case 'asks':
-      return intent.text === null ? ['dismiss'] : ['send', 'edit'];
+      if (intent.text === null) return ['dismiss'];
+      return [intent.machine != null && intent.why === STOPPED_WORDS(intent.machine) ? 'resume' : 'send', 'edit'];
     default:
       return [];
   }

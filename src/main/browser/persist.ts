@@ -11,6 +11,7 @@ import { BrowserTabIdSchema, BrowserTabSchema } from '@shared/browser/tab';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { forwardedUrl, loopbackPort } from '@shared/machine/loopback-link';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
+import { readMark, type Mark } from '../machines/departures';
 
 const WRITE_INTERVAL_MS = 300;
 
@@ -45,7 +46,12 @@ export const TabsFileSchema = z.strictObject({
   machines: z.record(z.string(), MachineRefSchema).optional(),
 });
 type Written = z.infer<typeof TabsFileSchema>;
-export type TabsFile = Omit<Written, 'tabs' | 'machines'> & { tabs: PersistedTab[]; machines?: Record<AppSessionId, MachineRef> };
+export type TabsFile = Omit<Written, 'tabs' | 'machines'> & { tabs: PersistedTab[]; machines?: Record<AppSessionId, MachineRef>; mark?: Mark };
+
+// RW11 H3: up to where these tabs were told of the org's machines (../machines/departures.ts) is a key of `machines` too,
+// for the same reason: the mark's text after this, its value a ref no machine has.
+const MARK = '@mark ';
+const NO_MACHINE = 'departures-marked' as MachineRef;
 
 /** The hosts beside `localhost` a machine's page can be on. */
 const HOSTS = ['127.0.0.1', '[::1]'] as const;
@@ -59,6 +65,11 @@ function onHost(url: string, host: string, port: number): string {
 
 function fromWritten({ tabs, machines, ...rest }: Written): TabsFile {
   const sessions = { ...machines };
+  let mark: Mark | null = null;
+  for (const key of Object.keys(sessions).filter((key) => key.startsWith(MARK))) {
+    mark = readMark(key.slice(MARK.length));
+    delete sessions[key];
+  }
   const read = tabs.map(({ forward, ...tab }): PersistedTab => {
     const machine = sessions[tab.tabId] ?? forward?.machine;
     delete sessions[tab.tabId];
@@ -67,11 +78,11 @@ function fromWritten({ tabs, machines, ...rest }: Written): TabsFile {
     const url = forward === undefined || loopbackPort(tab.url) !== forward.localPort ? tab.url : onHost(tab.url, host ?? 'localhost', forward.port);
     return machine === undefined ? { ...tab, url } : { ...tab, url, machine };
   });
-  return { ...rest, tabs: read, ...(Object.keys(sessions).length > 0 && { machines: sessions }) };
+  return { ...rest, tabs: read, ...(Object.keys(sessions).length > 0 && { machines: sessions }), ...(mark !== null && { mark }) };
 }
 
-function toWritten({ tabs, machines, ...rest }: TabsFile, local: MachineRef | undefined): Written {
-  const all: Record<string, MachineRef> = { ...machines };
+function toWritten({ tabs, machines, mark, ...rest }: TabsFile, local: MachineRef | undefined): Written {
+  const all: Record<string, MachineRef> = { ...machines, ...(mark !== undefined && { [`${MARK}${JSON.stringify(mark)}`]: NO_MACHINE }) };
   const written = tabs.map(({ machine, ...tab }) => {
     if (machine === undefined) return tab;
     all[tab.tabId] = machine;

@@ -369,7 +369,7 @@ describe('session.spawn on the spine', () => {
     expect(await bus.invoke('session.start', { appSessionId: spawnedId, message: null, options: {} })).toMatchObject({ ok: true, value: { status: 'starting' } });
     expect(await fallbackOf(spawnedId)).toBe('acceptEdits');
     // an acquisition another machine asks for, of a session of this machine's own
-    const acquired = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000c5', opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options: {} } });
+    const acquired = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000c5', opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options: {}, pressed: { conversation: owned } } });
     expect(acquired).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true } } });
     expect(await fallbackOf(localId)).toBe('acceptEdits');
     // a spawn asked in this machine's own window
@@ -396,7 +396,7 @@ describe('session.spawn on the spine', () => {
     writeFileSync(transcript, `${JSON.stringify({ type: 'user', sessionId: owned, uuid: 'u1', message: { role: 'user', content: 'hi' } })}\n`);
     const claim = { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' };
     const acquire = (n: number, options: Record<string, unknown>) =>
-      bus.main('machine.op', { opId: `9b8f3a52-0000-4000-8000-0000000000d${n}`, opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options } });
+      bus.main('machine.op', { opId: `9b8f3a52-0000-4000-8000-0000000000d${n}`, opCreated: new Date().toISOString(), claim, name: 'session.acquire', input: { appSessionId: localId, reason: 'resume', options, pressed: { conversation: owned } } });
     const [card, accepted] = await Promise.all([acquire(1, {}), acquire(2, { trust: 'accepted' })]); // the checkout is not trusted
     expect(card).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { status: 'needs_trust' } } } });
     expect(accepted).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { status: 'ready', launched: true } } } });
@@ -650,6 +650,28 @@ describe('session.spawn on the spine', () => {
       host.answer('session.launch', ((input: { spec: LaunchSpec }) => (swap(path), answer(input))) as never);
       expect(await spawnIn(bus, path, word)).toEqual({ status: 'refused', reason: 'replaced', folder: true });
       expect(host.calls.filter((call) => call.name === 'session.stop')).toHaveLength(1);
+    });
+
+    it('reviews a registered checkout outside home through its binding before the accepted start', { timeout: 20_000 }, async () => {
+      const { bus, launched } = await composed(OPENED);
+      writeFileSync(join(checkout, '.mcp.json'), JSON.stringify({ mcpServers: { build: {} } }));
+      const opened = await bus.main('folder.asked', { command: 'folder.open', input: { path: checkout }, by: ME });
+      if (!opened.ok || opened.value?.status !== 'open') throw new Error(JSON.stringify(opened));
+      const { binding } = opened.value;
+      const entry = await bus.main('folder.asked', { command: 'folder.entry', input: { binding }, by: ME });
+      if (!entry.ok || entry.value?.status !== 'stands') throw new Error(JSON.stringify(entry));
+      const { word } = entry.value;
+      expect(await spawnIn(bus, checkout, word)).toEqual({ status: 'refused', reason: 'untrusted' });
+      expect(await bus.main('machine.setupTrust', { directory: checkout })).toMatchObject({ ok: false, error: { message: expect.stringContaining('outside-home') } });
+      const review = () => bus.main('folder.asked', { command: 'folder.trust', input: { binding }, by: ME });
+      const trust = { directory: checkout, trustKey: checkout, keyKind: 'repo', trusted: false, found: [{ file: '.mcp.json', summary: '1 MCP server: build' }] };
+      expect(await review()).toMatchObject({ ok: true, value: { status: 'read', trust } });
+      expect(launched).toEqual([]);
+      expect(await spawnIn(bus, checkout, word, { trust: 'accepted' })).toMatchObject({ status: 'ok' });
+      expect(launched).toHaveLength(2);
+      for (const spec of launched) expect(runs(spec)).toEqual({ exit: 0, at: checkout });
+      swap(checkout);
+      expect(await review()).toEqual({ ok: true, value: { status: 'refused', reason: 'replaced' } });
     });
 
     it('asks for trust before anything starts, and the bootstrap runs in that folder too', async () => {

@@ -3,6 +3,7 @@
 // `SessionDialogs`; opening another replaces the one shown (an unanswered confirmation answers no).
 import { create } from 'zustand';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { Press } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import type { UpkeepAsk } from '../machine/update'; // RW11 H5
 import type { SetupRequest } from './remote-setup'; // P5 O7 M9
@@ -73,7 +74,8 @@ export type OpenDialog =
   | { kind: 'addProject'; into: string | null }
   | { kind: 'locateProject'; address: ProjectId; path: string }
   | { kind: 'renameProject'; address: ProjectId; name: string }
-  | { kind: 'enrollMachine' } // 2026-12-01: the picker's Enroll with a code…, the Org page's enrollment sheet (EnrollSheet.tsx)
+  | { kind: 'setUpMachine'; machine: MachineRef; press?: Press } // RW11 H2: what is still missing on it, from its page (machine/setup/ReadySheet.tsx)
+  | { kind: 'enrollMachine'; chat?: AddMachineChat | null } // 2026-12-01: the picker's Enroll with a code…, the Org page's enrollment sheet (EnrollSheet.tsx)
   // board 934: Add machine…'s picker (machines-add/Picker.tsx), and the sheet of a run over SSH (machines-add/RunSheet.tsx):
   // `run` the run it shows (null: whichever run main holds, as the Org page's Show… takes it up); Try again starts the
   // run's own target, as main's status says it

@@ -43,6 +43,7 @@ export const commands = [
   'session.operations', // P5 O7 M8: the outcomes the engine host keeps by opId
   'session.steer.sendNow', // UX wave U4a: a message that waits at the next step, sent now through the engine's own request
   'session.send.waited', // RW6: a message that waited on another Mac, the endpoint's to hand over
+  'session.send.waking', // RW10 G2: a Send that starts another machine's session, the endpoint's to hand over
   'session.tellAgent', // the direct tell: the person's text to one of the session's agents, through the built-in mod
   'session.intent.prestart', 'session.intent.prestart.withdraw', // ticket 851, M3: the window's prestart of a New chat's engine
 ] as const;
@@ -51,7 +52,7 @@ export const commands = [
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
 // RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
-export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
   'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',

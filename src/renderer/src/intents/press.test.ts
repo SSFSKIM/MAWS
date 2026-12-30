@@ -149,6 +149,20 @@ it('tells main which rows this window had been given as it was pressed, and agai
   useSessions.setState({ listed: new Map(), listedMachines: new Set() });
 });
 
+// RW10 G2. The defect: a person's choice to start a session that was stopped is asked where nothing can answer it
+it('to a session a person stopped has a line, whoever pressed it, and Resume & send says so once', async () => {
+  const one = pressed(sends, field);
+  void fake.fail('session.send', 'Not sent: the session was stopped on mini', 'internal', { refusal: 'stopped' });
+  await pass(1);
+  expect(one.answer()).toEqual({ line: record()!.id });
+  expect(lines()[0]).toMatchObject({ stands: 'not-sent', code: 'stopped', why: 'Not sent: the session was stopped on mini' });
+  await fake.client.invoke('intent.again', { id: record()!.id, press: 1, pressedAt: Date.now(), conversation: null, rows: null });
+  void pressAgain(fake.client, intentOf(record()!.id)!, null, sends, { back: () => {} }, true);
+  await pass(1);
+  expect(fake.invoked('intent.send')).toMatchObject([{ press: 1 }, { press: 2, resume: true }]);
+  expect(fake.invoked('intent.send')[0]).not.toHaveProperty('resume');
+});
+
 describe('a message still on its way at 300 ms', () => {
   // the defect: words in two places, or in none, at the change
   it('gives its words to the line in the step in which its presser hears', async () => {

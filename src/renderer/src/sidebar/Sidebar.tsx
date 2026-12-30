@@ -42,6 +42,7 @@ import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
+import { listTold } from '../sessions/told'; // RW10 G3
 import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, selectRowRecords, useSessions } from '../stores/sessions';
 import { FleetRow } from '../fleet-page/FleetRow';
 import { NO_PROJECT_WORDS } from '../triage/copy';
@@ -58,7 +59,7 @@ import { AttentionList, FOUR, type Tally } from './AttentionList';
 import { SEARCH_IN_CONVERSATIONS, SIDEBAR } from './copy';
 import { useDrafts } from './drafts';
 import { foldTeam, useFleetView } from '../fleet-page/view';
-import { filterProjectList, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
+import { filterProjectList, listedFacts, listedMatcher, projectList, sessionMatcher, type ProjectEntry, type ProjectKey } from './derive';
 import { holdOrder, useHeldOrder, useHeldPlaces, useHeldSet } from './hold';
 import { HubNotice } from './HubNotice'; // P5 O7 M2
 import { OrgWarning } from './OrgWarning'; // board ticket 1331
@@ -155,6 +156,7 @@ function SidebarBody() {
   const digests = useWhileShown(sessionsStore, (s) => (inProjects ? selectListDigests(s) : NONE));
   const listedSessions = useWhileShown(sessionsStore, (s) => (inProjects ? s.listed : NONE));
   const turnsSeen = useWhileShown(sessionsStore, (s) => (inProjects ? s.turnsSeen : NONE));
+  const told = useWhileShown(sessionsStore, (s) => (inProjects ? listTold(s) : NONE)); // RW10 G3
   const reconnecting = useWhileShown(sessionsStore, (s) => s.reconnecting); // a read of this Mac's sessions is refused
   const projects = useWhileShown(sessionsStore, (s) => s.projects);
   const registry = useWhileShown(sessionsStore, (s) => s.registry);
@@ -287,7 +289,7 @@ function SidebarBody() {
   }, [places, drafts, keepTally]);
 
   // ---- the projects ----
-  const seen = useMemo(() => seenActivity(listedSessions, turnsSeen), [listedSessions, turnsSeen]);
+  const seen = useMemo(() => seenActivity(listedSessions, turnsSeen, told), [listedSessions, turnsSeen, told]);
   // A session of no project in a folder MAWS lists nothing of is in the Attention view alone, so this Mac's own row stands
   // for the chats, and only while there is one. One not started yet counts: a folder on another machine that is no
   // project of it has no other row here. Until this Mac has answered, any draft is filed there for want of its project
@@ -344,7 +346,8 @@ function SidebarBody() {
   // The projects listed past the first ones because something in them waits; under the pointer none comes and none goes
   const raised = useHeldSet(useMemo(() => new Set(Object.keys(rollups).filter((key) => rollups[key].waiting > 0)), [rollups]), holdingProjects, over);
   // Read only by a search, so a session's place moving draws no project again. One put under another project is found there
-  const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
+  const byFacts = useMemo(() => listedFacts({ told }, index), [told, index]);
+  const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query, byFacts) }), [query, projects, byFacts]);
   const matched = useMemo(() => {
     if (!searching) return null;
     const by = new Map<ProjectKey, AppSessionId[]>();

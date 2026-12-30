@@ -1,16 +1,19 @@
 // What each press that @shared/machine/condition names does, the one table of them (docs/doperpowers/specs/
 // 2026-12-30-rw11-h1-machine-page-design.md, "Presses"): a name that isn't here, or isn't offered for the machine now, draws
-// no button, and the page says in words what to do there. RW11's H2 (sign in, install) adds its own.
-// A restart isn't here: it asks what stops before it does anything (./Restart.tsx).
+// no button, and the page says in words what to do there. A restart isn't here: it asks what stops before it does anything
+// (./Restart.tsx).
 import type { Press } from '@shared/machine/condition';
 import { isRestart } from '@shared/machine/press';
 import { LOOK, PRESS_LABELS } from '@shared/machine/update-words';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
+import { openDialog } from '../sessions/dialogs';
+import { useMachines } from '../stores/machines';
 import { useTerminals } from '../stores/terminals';
 import { offerOf, useUpkeep } from '../stores/upkeep';
 import { chatsHeldOn } from './there';
+import { canTypeOn } from './setup/may';
 import { lookOverSsh, openUpdate, updateOffered } from './update';
 
 export interface PressAct {
@@ -34,6 +37,19 @@ export async function checkMachine(machine: MachineRef): Promise<boolean> {
   return result.ok && result.value.answered;
 }
 
+/** RW11 H2: done in a terminal there, with the line typed: the add sheet's last step, opened at that row. */
+const inTerminal = (press: Press, label: string): PressAct => ({
+  label,
+  offered: (machine) => {
+    const entry = useMachines.getState().machines.get(machine);
+    return entry !== undefined && canTypeOn(entry);
+  },
+  async run(machine) {
+    openDialog({ kind: 'setUpMachine', machine, press });
+    return null;
+  },
+});
+
 export const PRESSES: Partial<Record<Press, PressAct>> = {
   try: { label: 'Try now', going: 'Trying…', run: async (machine, name) => ((await checkMachine(machine)) ? null : `${name} still doesn’t answer.`) },
   check: { label: 'Check again', going: 'Checking…', run: async (machine, name) => ((await checkMachine(machine)) ? null : `${name} didn’t answer that check.`) },
@@ -46,6 +62,10 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
     },
   },
   'org-settings': { label: 'Open Org settings', run: async () => openOrg() },
+  'install-claude': inTerminal('install-claude', 'Install Claude Code…'),
+  'sign-in-claude': inTerminal('sign-in-claude', 'Sign in…'),
+  'install-sminos': inTerminal('install-sminos', 'Set up sminos…'),
+  'start-sminos': inTerminal('start-sminos', 'Start sminos…'),
   'update-maws': {
     label: PRESS_LABELS.update,
     going: 'Asking…',

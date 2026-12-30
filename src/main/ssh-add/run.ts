@@ -458,7 +458,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   function already(run: Run, facts: MachineFacts, name: string): void {
     const ref = facts.keys?.ref ?? facts.ref;
     if (ref !== null) record(run, linkOf(run, facts, ref, standing(facts, ref)));
-    done(run, { kind: 'already', name }, ranSteps(run));
+    done(run, { kind: 'already', ref: ref as MachineRef, name }, ranSteps(run)); // it is listed by its ref, so it said one
   }
 
   /** The steps the run went through, up to the one it is at, then Done. */
@@ -708,7 +708,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const facts = run.facts!;
     const c = run.enroll!.candidate!;
     record(run, linkOf(run, facts, c.ref, standing(facts, c.ref)));
-    done(run, { kind: 'added', name: c.name, version, synced, claude: facts.claude !== false });
+    done(run, { kind: 'added', ref: c.ref as MachineRef, name: c.name, version, synced, claude: facts.claude !== false });
   }
 
   /** A30: the machine reads the new state now; a sync that fails or cannot run does not fail the run. */
@@ -750,7 +750,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       const c = e.candidate!;
       const classified = await port.classify(c.ref, c.keyId).catch(() => ({ kind: 'none' }) as const);
       if (current !== run) return;
-      if (classified.kind === 'listed') outcome = { kind: 'added', name: c.name, version: classified.version, synced: false, claude: run.facts?.claude !== false };
+      if (classified.kind === 'listed') outcome = { kind: 'added', ref: c.ref as MachineRef, name: c.name, version: classified.version, synced: false, claude: run.facts?.claude !== false };
       else if (classified.kind === 'pending') outcome = { kind: 'pending', name: c.name, waits: classified.waits };
       left = classified.kind === 'fork' ? 'signed-fork' : e.unproven > 0 ? 'unsure' : 'unsigned';
     }
@@ -765,7 +765,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
         const { ref, keyId, name: as } = e.candidate;
         const again = await port.classify(ref, keyId).catch(() => ({ kind: 'none' }) as const);
         if (current !== run) return;
-        if (again.kind === 'listed') outcome = { kind: 'added', name: as, version: again.version, synced: false, claude: run.facts?.claude !== false };
+        if (again.kind === 'listed') outcome = { kind: 'added', ref: ref as MachineRef, name: as, version: again.version, synced: false, claude: run.facts?.claude !== false };
         else left = 'unsure';
       }
     }

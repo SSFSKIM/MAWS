@@ -23,9 +23,20 @@ const CHAT = addressOf(MINI, 'app-new' as AppSessionId);
 const MESSAGE = '11111111-1111-4111-8111-111111111111';
 const INPUT: ChatStartInput = { tab: 'tab-1', machine: MINI, name: 'mini', message: MESSAGE, pressedAt: 0, spawn: { checkout: '/home/me/secret-folder', permission_mode: 'default', folder: 'w.w', until: 'ready' } };
 
+const apps: App[] = [];
+const writes = new Set<Promise<void>>();
 let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-starts-'))));
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  // A reported outcome and even the rename can precede the last fsync. Stop the producers, then drain
+  // every app's saveStarts before removing the directory (a restart test has two stores).
+  for (const app of apps.splice(0)) {
+    app.starts.stop();
+    app.link?.table.close('closed');
+  }
+  await Promise.all(writes);
+  rmSync(dir, { recursive: true, force: true });
+});
 
 /** The machine: its services' ledger, and the chats it started. */
 class Machine {
@@ -79,6 +90,13 @@ class App {
   readonly #onRemote = new Set<() => void>();
 
   constructor(readonly machine: Machine, up = true) {
+    apps.push(this);
+    const save = this.store.saveStarts;
+    this.store.saveStarts = (now) => {
+      const writing = save(now);
+      writes.add(writing);
+      return writing.finally(() => writes.delete(writing));
+    };
     this.linked(up);
     this.starts = new ChatStarts({
       store: this.store,

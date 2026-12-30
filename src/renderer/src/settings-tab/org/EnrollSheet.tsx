@@ -33,8 +33,11 @@ import { useEffect, useRef, useState } from 'react';
 import { formatClock, formatWeekdayClock } from '@shared/app/date-format';
 import type { EnrollEffect, EnrollStartResult, EnrollUnderWay, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { linuxInstall } from '@shared/machine/install-line';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
+import { ReadySheet } from '../../machine/setup/ReadySheet';
+import type { AddMachineChat } from '../../sessions/dialogs';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { ORG } from '../copy';
@@ -178,6 +181,8 @@ function approveOutcome(result: SignResult): Outcome {
 type Props = {
   /** The machine a re-enrollment replaces; null for a new one. */
   replace: ViewMachine | null;
+  /** RW11 H2: the chat it was opened from, which the machine is offered to at the end. */
+  chat?: AddMachineChat | null;
   /** The running enrollment's generation to take up; null to start one. */
   follow: number | null;
   enrolling: OrgEnrollingStatus;
@@ -187,7 +192,7 @@ type Props = {
   onClose(): void;
 };
 
-export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }: Props) {
+export function EnrollSheet({ replace, chat = null, follow, enrolling, may, signIn, onClose }: Props) {
   const open = useOpen();
   const own = useOwnSignIn(signIn);
   const tokens = useRef(0);
@@ -197,7 +202,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   // An approval in flight, and its answer, each by the generation it was for: shown only beside that run.
   const [approving, setApproving] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<{ generation: number; outcome: Outcome } | null>(null);
-  const [approved, setApproved] = useState<{ generation: number; name: string; version: number } | null>(null);
+  const [approved, setApproved] = useState<{ generation: number; name: string; ref: MachineRef } | null>(null);
 
   const seen = observed(run, enrolling, signIn);
   if (seen !== run) setRun(seen);
@@ -256,7 +261,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
       if (!open.current) return;
       setApproving((current) => (current === asked ? null : current));
       if (!result.ok) failed(result.error);
-      else if (result.value.ok) setApproved({ generation: asked, name: candidate.name, version: result.value.version });
+      else if (result.value.ok) setApproved({ generation: asked, name: candidate.name, ref: candidate.ref as MachineRef });
       else setOutcome({ generation: asked, outcome: approveOutcome(result.value) });
     });
   };
@@ -295,14 +300,17 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
       ? { submit: ORG.endAndStart, can: !ending, act: () => endOther(inTheWay.other), cancel: ORG.close }
       : seen.at === 'choosing'
       ? { submit: mayStart && !choice ? ORG.makeCode : undefined, can: machineName !== '' && (replace === null || effect !== null), act: () => start(), cancel: ORG.cancel }
-      : done !== null
-        ? { submit: ORG.done, can: true, act: onClose, cancel: ORG.close }
-        : seen.at === 'ended' || problem !== null
+      : seen.at === 'ended' || problem !== null
           ? { submit: mayStart ? ORG.startOver : undefined, can: !pending, act: startOver, cancel: ORG.close }
           : { submit: may ? ORG.approve : undefined, can: candidate !== null && !pending, act: approve, cancel: ORG.cancelEnrollment };
   const expires = ours?.expires ?? code?.expires ?? null;
   const rights = useRightsOn(candidate?.ref ?? null);
 
+  // RW11 H2: signed isn't done: the machine is to answer, and to be worked on, as after the way over SSH
+  if (done !== null) {
+    const again = replace !== null;
+    return <ReadySheet machine={done.ref} name={done.name} added={!again} title={again ? ORG.reenrollTitle(done.name) : undefined} lead={again ? ORG.reenrolled(done.name) : undefined} chat={chat} onClose={onClose} />;
+  }
   return (
     <Sheet title={replace === null ? ORG.enrollTitle : ORG.reenrollTitle(replace.name)} width="w-[min(520px,90vw)]" onClose={close}>
       <SheetForm submitLabel={form.submit} submitClass={PRIMARY} canSubmit={form.can} onSubmit={form.act} cancelLabel={form.cancel} pressOnly={inTheWay !== null && !inTheWay.other.mine}>
@@ -346,10 +354,6 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                 </p>
               )}
             </>
-          ) : done !== null ? (
-            <p role="status" className="m-0 text-fg">
-              {ORG.enrollApproved(done.name, done.version)}
-            </p>
           ) : seen.at === 'ended' ? (
             <p className="m-0 text-fg-muted">{seen.why === 'signed-out' ? ORG.enrollSignedOut : ORG.enrollGone}</p>
           ) : inTheWay !== null ? (
@@ -430,10 +434,10 @@ function UnderWay({ name, as, other, failed: line }: { name: string; as: string 
  * is taken up, as the page's Show… does; one an SSH run owns is never (A36: it is that run's, and its keys are compared
  * there).
  */
-export function EnrollNewMachine({ onClose }: { onClose(): void }) {
+export function EnrollNewMachine({ chat, onClose }: { chat: AddMachineChat | null; onClose(): void }) {
   const status = useOrgEnroll((s) => (s.status?.state === 'registered' ? s.status : null));
   const may = useOrgEnroll((s) => enrollRefusal(s) === null);
   const enrolling = status?.enrolling ?? null;
   const [follow] = useState(() => (enrolling !== null && enrolling.replace === null && enrolling.owner === 'sheet' ? enrolling.generation : null));
-  return <EnrollSheet replace={null} follow={follow} enrolling={enrolling} may={may} signIn={status === null ? null : signInOf(status)} onClose={onClose} />;
+  return <EnrollSheet replace={null} chat={chat} follow={follow} enrolling={enrolling} may={may} signIn={status === null ? null : signInOf(status)} onClose={onClose} />;
 }

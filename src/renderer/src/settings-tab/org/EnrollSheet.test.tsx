@@ -89,8 +89,8 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Approve…' }));
     await vi.waitFor(() => expect(sent('org.enroll.approve')).toEqual([{ generation: 1, digest: CANDIDATE.digest }]));
     emit(signing(ROOT, { enrolling: null })); // listed: main's enrollment is done
-    expect(await within(sheet).findByText('Enrolled gpu-box. Signed version 13.')).toBeTruthy();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('Added. Waiting for gpu-box to answer…'), 'signed is not its end (RW11 H2)').toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(sent('org.enroll.cancel')).toEqual([]);
     expect(document.body.innerHTML).not.toContain(CODE);

@@ -22,7 +22,7 @@ const BUT_NOT: Record<Activity, string> = { chat: 'start a chat', session: 'answ
  * How it is with an activity, for the page: what a look found good stands while its age is said beside it and the next
  * look is on its way, and is not known once that one failed.
  */
-const isNow = ({ said }: MachineState, { does }: Condition, each: Activity): 'yes' | 'no' | 'unknown' =>
+export const isNow = ({ said }: MachineState, { does }: Condition, each: Activity): 'yes' | 'no' | 'unknown' =>
   does[each].is === 'yes' && said?.check === 'failed' && said.heard?.facts?.needs[each]?.includes('claude') === true ? 'unknown' : does[each].is;
 
 export interface Head {

@@ -8,6 +8,8 @@ import { FILES_MOVED } from '@shared/ipc/schema/files';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
+import { sayFolder } from '../../../ipc/place';
+import { moveFiles } from '../../../sessions/open-folder';
 import { requestCloseTab } from '../../../keymap/actions-runtime';
 import { folderNotice } from '../../../sessions/folder-words';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
@@ -379,6 +381,37 @@ it('Save writes the text it was pressed for, though an earlier save’s end was 
 
 describe('unsaved text and the chat it was typed beside', () => {
   const tabOf = (chat: AppSessionId) => act(() => useLayout.getState().openTab({ kind: 'file', path: PATH, line: null, appSessionId: chat, machine: OTHER_MACHINE }));
+
+  it('keeps the chat’s own dirty document when the folder moves and the earlier checkout’s tab is gone', async () => {
+    offs.push(connectSideFiles(sideFilesViewer));
+    tabOf(S1);
+    show(S1);
+    await ready(S1);
+    typed(S1, 'first edit');
+    act(() => offs.pop()!());
+    there.checkout = 'c2';
+    choose(FOLDER);
+    act(() => useLayout.getState().openSession(A));
+    tabOf(A);
+    show(A);
+    await ready(A);
+    typed(A, 'keep this');
+    expect(doc(A)).not.toBe(KEY);
+    act(() => offs.pop()!());
+    act(() => {
+      useViewer.getState().setDirty(KEY, false);
+      useLayout.getState().dropSession(S1);
+      useViewer.getState().prune();
+      sayFolder(A, FOLDER, { at: 'refused', reason: 'gone' });
+    });
+    expect(useViewer.getState().entries.has(KEY)).toBe(false);
+    act(() => {
+      moveFiles(A, '/moved');
+      useViewer.getState().prune();
+    });
+    expect([entry(A)?.dirty, textOf(A)]).toEqual([true, 'keep this']);
+    expect(heldTabs(useLayout.getState()).some(({ space, tab }) => space === A && tab.id === KEY)).toBe(true);
+  });
 
   it('goes with the chat into the session it became, which saves it', async () => {
     offs.push(connectSideFiles(sideFilesViewer));
