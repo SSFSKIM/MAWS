@@ -17,7 +17,7 @@ import { Mark } from '../../../ui/Mark';
 import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { CardButton } from '../../../request-card/controls';
-import { useElsewhereMachine } from '../../../lane-b/remote-session';
+import { useOtherMachine } from '../../../open-in/open';
 import { useRemoteUnavailable } from '../../../lane-b/remote-unavailable'; // P5 O7 M8
 import { selectProjectOrder, useSessions } from '../../../stores/sessions';
 import { TranscriptActionsProvider } from '../../../transcript/view/context'; // P2-C3
@@ -107,7 +107,7 @@ function ReadOnly({ questions, answers }: { questions: readonly AskQuestion[]; a
 
 function LiveAsk({ appSessionId, ask, state, directory }: { appSessionId: AppSessionId; ask: SheetAsk; state: SheetStore; directory: string | null }) {
   const projects = useSessions(selectProjectOrder);
-  const elsewhere = useElsewhereMachine(appSessionId);
+  const elsewhere = useOtherMachine(appSessionId);
   const drafts = state.drafts.get(ask.askId);
   const sending = state.submitting === ask.askId;
   const busy = state.submitting !== null; // one answer in flight at a time, across the session's asks (store.ts)

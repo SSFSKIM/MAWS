@@ -492,7 +492,6 @@ describe('a session on a machine that doesn’t offer the answer', () => {
   it('offers nothing of this Mac’s for a file, a folder, a project or a design system of another machine', async () => {
     const remote = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
-    useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-a'), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
     const questions: AskQuestion[] = [
       { id: 'f', question: 'Which file?', modality: 'file' },
       { id: 'd', question: 'Which folder?', modality: 'folder' },

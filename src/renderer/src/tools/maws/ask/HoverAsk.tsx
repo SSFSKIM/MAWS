@@ -7,7 +7,7 @@ import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { runFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../../ipc/client';
-import { useElsewhereMachine } from '../../../lane-b/remote-session';
+import { useOtherMachine } from '../../../open-in/open';
 import { useRemoteUnavailable } from '../../../lane-b/remote-unavailable';
 import { CardButton } from '../../../request-card/controls';
 import { selectProjectOrder, useSessions } from '../../../stores/sessions';
@@ -24,7 +24,7 @@ import { askSheet, canRetry, chooseOption, editDraft, ensureLoaded, loadAsks, re
 export function HoverAsk({ appSessionId, askId }: { appSessionId: AppSessionId; askId: string }) {
   const state = useStore(askSheet(appSessionId));
   const projects = useSessions(selectProjectOrder);
-  const elsewhere = useElsewhereMachine(appSessionId);
+  const elsewhere = useOtherMachine(appSessionId);
   const record = useSessions((s) => s.records.get(appSessionId));
   useEffect(() => ensureLoaded(appSessionId, ipc), [appSessionId]);
   const unavailable = useRemoteUnavailable(appSessionId, 'maws.ask.answer');
