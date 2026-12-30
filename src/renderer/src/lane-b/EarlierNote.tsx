@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
-import type { LaunchTally } from '@shared/ipc/schema/session';
+import type { LaunchTally, OpeningShort } from '@shared/ipc/schema/session';
 import { ipc } from '../ipc/client';
 import { useTranscriptStore } from '../stores/transcript';
 import { readable, useHoldsWhileShown, useWhileShown } from '../app/shown';
@@ -78,6 +78,12 @@ export function agentsNotHere(appSessionId: AppSessionId, tally: LaunchTally | n
     else if (event.kind === 'tasks.snapshot') for (const task of event.tasks) if (of(task.taskType)) here.add(task.taskId);
   }
   return Math.max(0, Object.values(tally.agents).reduce((sum, n) => sum + n, 0) - here.size);
+}
+
+/** Of a sort of thing that is open, how many the host left out for want of room, with `here` of them here; mostly none. */
+export function useLeftOut(appSessionId: AppSessionId, sort: keyof OpeningShort, here: number): number {
+  const all = useHeldInPart(appSessionId) ? partOf(ipc, appSessionId)?.short[sort] : undefined;
+  return all === undefined ? 0 : Math.max(0, all - here);
 }
 
 // ---- The line

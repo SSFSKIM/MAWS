@@ -11,6 +11,7 @@
 // record's. A jump brings the session's transcript to the front first, where its tab is not the one shown.
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { EarlierNote, useLeftOut } from '../lane-b/EarlierNote'; // RW10 G13
 import { sessionsInFront } from '../request-card/show-waiting';
 import { useLayout } from '../stores/layout';
 import { useTranscriptStore } from '../stores/transcript';
@@ -31,6 +32,7 @@ const COMMAND = 'block max-h-[calc(12*1.6em+12px)] w-full overflow-auto rounded-
 export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const blocks = useTranscriptStore((s) => blockedCallsOf(s.entries[appSessionId]).unapproved);
   const shown = blocks.length > 0;
+  const leftOut = useLeftOut(appSessionId, 'blocked', blocks.length); // RW10 G13
   useEffect(() => (shown ? holdSession(appSessionId) : undefined), [shown, appSessionId]);
   if (!shown) return null;
   return (
@@ -43,6 +45,7 @@ export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
       <ul className="flex min-w-0 flex-col gap-3 px-3 pb-3">
         {blocks.map((block) => <BlockedLine key={block.cell} appSessionId={appSessionId} block={block} />)}
       </ul>
+      <EarlierNote appSessionId={appSessionId} count={blocks.length} missing={leftOut} className="px-3 pb-2" />
     </OwnPart>
   );
 }

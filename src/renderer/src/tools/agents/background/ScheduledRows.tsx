@@ -13,6 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { TurnId } from '../../../transcript/model/rows';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatClock, formatDayTime, formatShortDate, formatWeekdayClock } from '@shared/app/date-format';
+import { EarlierNote, useLeftOut } from '../../../lane-b/EarlierNote'; // RW10 G13
 import { useTranscriptStore } from '../../../transcript';
 import { goToCall } from '../../../transcript/far/go';
 import { BACKGROUND_COPY, SCHEDULED_COPY } from '../copy';
@@ -73,6 +74,7 @@ export function ScheduledSection({ appSessionId, session, live, visible, expande
     () => scheduledRows({ created, session: sessionCrons(activity, now), durable, engineSessionId, earlier, live, now }),
     [created, activity, durable, engineSessionId, earlier, live, now],
   );
+  const leftOut = useLeftOut(appSessionId, 'jobs', rows.length); // RW10 G13
   const error = file?.status === 'error' ? file.message : null;
   if (rows.length === 0 && error === null) return null;
   const open = (row: ScheduledRow) => {
@@ -86,6 +88,7 @@ export function ScheduledSection({ appSessionId, session, live, visible, expande
           <ScheduledItem key={key} row={row} now={now} onOpen={open} />
         ))}
       </ul>
+      <EarlierNote appSessionId={appSessionId} count={rows.length} missing={leftOut} className="px-3.5" />
     </Group>
   );
 }
