@@ -61,6 +61,9 @@ const CLAUDE_SH = String.raw`  claude=no
   fi
   say claude "$claude"`;
 
+/** What a release's own node prints of its package.json, for `identityOf`. */
+export const IDENTITY_JS = 'let m = null; try { m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).mawsd ?? null; } catch {} process.stdout.write(JSON.stringify(m))';
+
 /** The script: `more` prints further lines of its own (../upkeep/look.ts), with `say`, `$os`, `$config`, `$profile` and `$current` given. */
 export const probeScript = ({ claude = '', more = '' }: { claude?: string; more?: string } = {}): string => String.raw`probe() {
   say() { printf '%s=%s\n' "$1" "$2"; }
@@ -122,7 +125,7 @@ ${more}
   linger=$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null) && say linger "$linger"
   if [ -L "$current" ]; then
     say installed link
-    identity=$("$current/runtime/bin/node" -e 'let m = null; try { m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).mawsd ?? null; } catch {} process.stdout.write(JSON.stringify(m))' "$current/package.json" 2>/dev/null) && say installed_identity "$identity"
+    identity=$("$current/runtime/bin/node" -e '${IDENTITY_JS}' "$current/package.json" 2>/dev/null) && say installed_identity "$identity"
   elif [ -e "$current" ]; then
     say installed other
   else
@@ -154,7 +157,7 @@ const UNUSUAL: Readonly<Record<string, string>> = {
 };
 const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
 
-function identityOf(json: string | undefined): Identity | null {
+export function identityOf(json: string | undefined): Identity | null {
   if (json === undefined) return null;
   let mawsd: unknown;
   try {

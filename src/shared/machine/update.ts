@@ -76,6 +76,7 @@ export const UNTOLD = [
   'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict',
   'no-service', // there is no such service; the machine's ref and key lie there, so it is the one
   'not-loaded', // a Mac: the person isn't signed in at it, or MAWS wasn't opened since
+  'no-key', // the ref lies there, and the machine's own key can't be read
   'unsupported', 'unusual-home', 'no-user-manager', 'other-profile', 'no-answer', // `no-answer`: the check itself didn't finish
 ] as const;
 export const FoundSchema = z.discriminatedUnion('is', [
