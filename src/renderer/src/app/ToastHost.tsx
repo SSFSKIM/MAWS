@@ -31,7 +31,7 @@ export function ToastHost() {
           onOpenChange={(open) => !open && dismiss(notice.id)}
           className={`flex w-80 items-start gap-2 rounded-md border border-l-2 border-border-strong bg-bg-overlay px-3 py-2 text-ui text-fg ${LEVEL_EDGE[notice.level]}`}
         >
-          <Toast.Description className="min-w-0 flex-1">{notice.text}</Toast.Description>
+          <Toast.Description className="min-w-0 flex-1 [overflow-wrap:anywhere]">{notice.text}</Toast.Description>
           {notice.actions.map((action) => (
             <Toast.Action
               key={action.label}

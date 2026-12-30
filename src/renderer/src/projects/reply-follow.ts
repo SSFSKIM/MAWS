@@ -5,6 +5,8 @@
 // the machine then says closes it, in its words.
 import { useEffect, useRef, type FocusEvent } from 'react';
 import { create } from 'zustand';
+import { plainWaitedText } from '@shared/sessions/waited';
+import { catchingUpWords } from '@shared/machine/view-words';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
@@ -15,6 +17,7 @@ import { watchLaneA } from '../lane-a/watches';
 import { accessGone, useAccessGone } from '../lane-b/access';
 import { isRemoteLaneB, remoteLaneBStateOf, useIsRemoteLaneB, useRemoteLaneB, useRemoteLaneBState } from '../lane-b/remote-session';
 import { sendToSession } from '../session/controls/controls-for';
+import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { STATUS } from './copy';
@@ -69,24 +72,24 @@ export function followToReply(id: AppSessionId): () => void {
 /** Whether what the session takes is known here now: `remote.session` has said since it was last followed. */
 const known = (state: ReturnType<typeof remoteLaneBStateOf>): boolean => state !== null && state.stream !== 'opening' && state.stream !== 'ended';
 const heard = (bridge: LaneAState['bridge'] | undefined): boolean => bridge !== undefined && bridge !== 'starting';
-const settled = (id: AppSessionId): boolean =>
-  accessGone(id) !== null || (isRemoteLaneA(id) ? heard(useLaneA.getState().states.get(id)?.bridge) : known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id));
+// A reopened terminal can report a live bridge just before it vouches for the view. Wait for that
+// same launch to finish catching up, not for an offline machine, a replacement or a refused command.
+const terminalOf = (id: AppSessionId) => useLaneA.getState().states.get(id);
 
 /** Once it is known how the session stands: null; else, in words, that its machine did not say. */
-async function reached(id: AppSessionId): Promise<string | null> {
+async function reached(id: AppSessionId, settled: () => boolean, until: number): Promise<string | null> {
   if (!isRemoteLaneA(id) && !isRemoteLaneB(id)) return null;
-  const until = performance.now() + REACH_MS;
-  await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
-  if (performance.now() < until && settled(id)) return null;
+  if (isRemoteLaneB(id)) await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
+  if (performance.now() < until && settled()) return null;
   return new Promise((resolve) => {
     const end = (words: string | null) => {
       clearTimeout(timer);
       for (const off of offs) off();
       resolve(words);
     };
-    const look = () => settled(id) && end(null);
+    const look = () => settled() && end(null);
     const timer = setTimeout(() => end(STATUS.notReached(remoteMachineName(id))), Math.max(0, until - performance.now()));
-    const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look)];
+    const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look), useAttention.subscribe(look)];
   });
 }
 
@@ -94,11 +97,34 @@ async function reached(id: AppSessionId): Promise<string | null> {
 export async function sendReplyTo(id: AppSessionId, words: string, theirs: () => boolean = () => true): Promise<HumanPromptResult> {
   const done = followToReply(id);
   try {
-    const why = await reached(id);
-    if (why !== null) return { disposition: 'refused', started: false, reason: why };
-    if (!theirs()) return { disposition: 'refused', started: false, reason: STATUS.notSent };
-    // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-    return await sendToSession(id, neutraliseGrant(words), { origin: 'reply' });
+    const until = performance.now() + REACH_MS;
+    // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`).
+    const text = neutraliseGrant(words);
+    if (isRemoteLaneA(id)) {
+      const pressedAt = Date.now();
+      const plain = plainWaitedText(words);
+      let launch: string | null = null;
+      const question = () => terminalOf(id)?.pending.some((p) => p.tool === 'AskUserQuestion') ||
+        selectPendingOf(useAttention.getState(), id).some((item) => item.kind === 'question');
+      const eligible = () => theirs() && isRemoteLaneA(id) && accessGone(id) === null && !question()
+        && (launch === null || terminalOf(id)?.launch === launch);
+      const settled = () => {
+        const state = terminalOf(id);
+        launch ??= state?.launch ?? null; // even a starting bridge or one already live, before intent.begin
+        if (!eligible()) return true;
+        if (!state || !heard(state.bridge)) return false;
+        return !plain || !launch || state.link?.reason !== catchingUpWords(remoteMachineName(id));
+      };
+      // The field can close and its line can take the words before B answers. A press holds its
+      // own watch through laneA.send: the last unwatch would make main forget the live session.
+      const following = { ready: reached(id, settled, until), done: followToReply(id) };
+      const current = () => Date.now() - pressedAt < REACH_MS && performance.now() < until && eligible()
+        && terminalOf(id)?.launch === launch;
+      return await sendToSession(id, text, { origin: 'reply', following, current });
+    }
+    const why = await reached(id, () => accessGone(id) !== null || (known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id)), until);
+    if (why !== null || !theirs()) return { disposition: 'refused', started: false, reason: why ?? STATUS.notSent };
+    return await sendToSession(id, text, { origin: 'reply' });
   } finally {
     done();
   }
