@@ -169,7 +169,7 @@ describe('FileSessionStateStore', () => {
 describe('the owner channel’s launch-spec keys are not stored (P2-C)', () => {
   it('saveLaunchSpec writes neither key, and an older-shaped strict reader still parses the file', async () => {
     const store = new FileSessionStateStore(userData);
-    await store.saveLaunchSpec(ID, { ...spec, appendSystemPrompt: '# Messages to the human (MAWS to-human contract 1)', systemPromptSnapshot: 'off' });
+    await store.saveLaunchSpec(ID, { ...spec, appendSystemPrompt: '# Messages to the human (MAWS to-human contract 1)', systemPromptSnapshot: 'off', enter: ['/bin/sh'] /* RW9 F6 */ });
     const file = JSON.parse(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')) as { launchSpec: Record<string, unknown> };
     expect(file.launchSpec).not.toHaveProperty('appendSystemPrompt');
     expect(file.launchSpec).not.toHaveProperty('systemPromptSnapshot');

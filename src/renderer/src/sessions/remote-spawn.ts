@@ -20,6 +20,7 @@
 //   any remote draft), the tab moves, and the new session's composer sends it once it is open, through the remote send
 //   path (its files go up first, then one `session.send` names their paths there; a failed upload keeps the text with
 //   Send again on the session that started).
+// - RW9 F6: the way of a machine from before `rl2.folders.start`; ./start-chat.ts's is every other's.
 // - A spawn answered `timeout` (the machine took it, no outcome yet) is asked again, by Retry or Send, with the same input,
 //   whatever the text became: main's adapter answers it from the act it still queries, so it starts one session.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -28,19 +29,14 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import { HOME_CHECKOUT, type SessionSpawnInput } from '@shared/ipc/schema/session';
 import type { Location } from '@shared/sessions/intent';
-import { carryArtifactStates } from '../artifacts/registry';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
 import { ipc } from '../ipc/client';
-import { useLayout } from '../stores/layout';
-import { handOver } from '../terminal/before-chat';
-import { handOverDocuments } from '../tools/code/files/documents';
-import { inOneChange } from '../tools/code/files/tabs';
-import { handOverPages } from '../tools/browser/hand-over';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
-import { dropTarget, resetSpawnTargets, restoreHeldAttempts, sameFolder, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
+import { moveToSession } from './move-to-session';
+import { resetSpawnTargets, restoreHeldAttempts, sameFolder, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
 import { useSetup } from './store';
 
 export { chooseSpawnTarget, restoreHeldAttempts, spawnTargetOf, useRemoteSpawn, useSpawnTarget };
@@ -126,7 +122,7 @@ export const SPAWN_WORDS = {
 } as const;
 
 /** A spawn's error in words: the machine's and the link's refusals named, main's own words as they are. */
-function spawnErrorWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string, home = false): string {
+export function spawnErrorWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string, home = false): string {
   const refusal = (error.issues as { refusal?: unknown } | undefined)?.refusal;
   switch (refusal) {
     case 'step-up-cancelled':
@@ -148,7 +144,7 @@ function spawnErrorWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, m
   }
 }
 
-function refusedWords(reason: string, machine: string, home: boolean): string {
+export function refusedWords(reason: string, machine: string, home: boolean): string {
   if (reason === 'unknown-checkout') return home ? SPAWN_WORDS.noHome(machine) : SPAWN_WORDS.unknownCheckout(machine);
   if (reason === 'worktree-exists') return SPAWN_WORDS.worktreeExists(machine);
   return SPAWN_WORDS.refused(machine, reason);
@@ -242,16 +238,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   markSpawnedHere(spawned); // P5 O7 M8: it leads its sidebar group until its first turn ends
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
-  handOverPages(from, spawned, client); // RW9 F5: its browser tabs, before anything asks for the session's
-  carryArtifactStates(from, spawned, () =>
-    // RW9 F3: with the documents its tabs show, unsaved text and all; until both are done no tab holds some of them
-    inOneChange(() => {
-      handOverDocuments(from, spawned);
-      useLayout.getState().handOver(from, spawned);
-    }),
-  );
-  void handOver(from, spawned); // RW9 F5: its terminals there, while the chat's choice still says where
-  dropTarget(from);
+  moveToSession(from, spawned, client);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);
   });

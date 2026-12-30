@@ -73,6 +73,7 @@ export const scmTool: PanelTool<ScmState> = {
   pinnable: true,
   multiInstance: false,
   createState,
+  handOver: ({ ui }, { chat, session, was, now }) => void (ui.getState().session === chat && ui.getState().directory === was && ui.setState({ session, directory: now })), // RW9 F6
   beforeClose: async () => true, // the folds are state the host drops with the tab
   dispose: () => {}, // the watch and the branch read are the mounted page's, released when it unmounts
   render: ScmBody,

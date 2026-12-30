@@ -603,7 +603,11 @@ export class Actions {
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
         // RW9 F3: an act on a folder no session is in goes with who asks, as its reads do (calls.ts' `#folder`)
         // (F5's terminal goes to the pty host with the folder found for them already, above)
-        const asked = decision.folder === undefined || folder !== undefined ? { name: action.action, input } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
+        // RW9 F6: a chat's start in one stays the command it was signed as, which the ledger, its proof and its late outcome read
+        const asked =
+          decision.folder === undefined || folder !== undefined ? { name: action.action, input }
+          : action.action === 'session.spawn' ? { name: action.action, input: { ...action.args, by: decision.folder } }
+          : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
         const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, ...asked, ...kept };
         // the question sheet's C6.1: a sheet act's dispatch that rejects is an outcome the machine never told (`unknown`),
         // held to its completion's check like any other: the door may have run, and nothing is sent again

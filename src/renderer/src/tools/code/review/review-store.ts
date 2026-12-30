@@ -37,7 +37,7 @@ import { checkoutKey, machineFor, pathTarget } from '../../../ipc/machine';
 import { placeOf } from '../../../ipc/place';
 import { usePlaceMark } from '../../../panel/folder-checkout';
 import { unstartedFolder } from '../../../panel/unstarted-folder';
-import { useGit } from '../../../stores/git';
+import { onHandedOver, useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
 import { useSessions } from '../../../stores/sessions';
@@ -87,6 +87,7 @@ export interface ReviewStore {
   // board 951, sweep#5: the transcript key holding the tab's selected turn, kept from the transcript store's eviction
   // (`keep`) until the selection names another key or none, or the tab closes
   keepTurn(tab: object, key: string | null): void;
+  handOver(machine: MachineRef, from: string, to: string): void; // RW9 F6: the scopes read of the directory `from` are drawn for `to` until its own are read
   reset(): void; // tests
 }
 
@@ -271,6 +272,12 @@ export function createReviewStore(
         was?.release();
       },
 
+      handOver(machine, from, to) {
+        const [was, now] = [`${checkoutKey(machine, from)}\0`, `${checkoutKey(machine, to)}\0`];
+        heldDiffs.handOver(was, now);
+        set((s) => ({ onHead: new Map([...s.onHead].flatMap(([key, on]) => (key.startsWith(was) ? [[key, on] as const, [now + key.slice(was.length), on] as const] : [[key, on] as const]))) }));
+      },
+
       reset() {
         epoch += 1;
         heldDiffs.clear();
@@ -291,6 +298,7 @@ export function createReviewStore(
 }
 
 export const useReview = createReviewStore(ipc, { git: useGit, machines: useMachines, sessions: useSessions });
+onHandedOver((machine, from, to) => useReview.getState().handOver(machine, from, to));
 // perf-under-load M7, group C fix (board 951): the store as a surface reads it while shown (`useWhileShown`); a hidden
 // Review hears nothing of a scope another surface keeps current, and reads it once when shown again
 export const reviewRead = readable(useReview);

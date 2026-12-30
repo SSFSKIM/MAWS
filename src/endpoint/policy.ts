@@ -87,12 +87,14 @@ export const SPAWN_FIELDS: ReadonlySet<string> = new Set(['checkout', 'worktree'
  * reads. `ownerSpawn`: the spawn is `session.spawn` asked by a current machine owner, whose `trust` (P5 O7 M9; the
  * registry's schema holds it to `'accepted'`) is then one of its fields, and whose `checkout` may be the home
  * (HOME_CHECKOUT, 2026-11-06: a chat in no project there); for anyone else, and for `sminos.spawn`, the home is no
- * checkout the machine knows.
+ * checkout the machine knows. `here`: the spawn is `session.spawn`, whose start may be asked to a certain folder (RW9
+ * F6): the machine's services find that folder for the member the endpoint judged, so no known checkout is asked for.
  */
-export function spawnRefusal(args: Readonly<Record<string, unknown>>, policy: Policy, settingsMode: () => string, checkouts: CheckoutSource, ownerSpawn = false): 'spec-field' | 'ceiling' | 'unknown-checkout' | null {
-  if (Object.keys(args).some((field) => !SPAWN_FIELDS.has(field) && !(ownerSpawn && field === 'trust'))) return 'spec-field';
+export function spawnRefusal(args: Readonly<Record<string, unknown>>, policy: Policy, settingsMode: () => string, checkouts: CheckoutSource, ownerSpawn = false, here = false): 'spec-field' | 'ceiling' | 'unknown-checkout' | null {
+  if (Object.keys(args).some((field) => !SPAWN_FIELDS.has(field) && !(ownerSpawn && field === 'trust') && !(here && (field === 'folder' || field === 'until')))) return 'spec-field';
   if (aboveCeiling(args.permission_mode, policy, settingsMode)) return 'ceiling';
   if (ownerSpawn && args.checkout === HOME_CHECKOUT) return null;
+  if (here && args.folder !== undefined) return null;
   if (typeof args.checkout !== 'string' || !checkouts.known(args.checkout)) return 'unknown-checkout';
   return null;
 }

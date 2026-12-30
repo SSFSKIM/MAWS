@@ -316,3 +316,68 @@ describe('its checkout', () => {
     expect(await refusal(bindings, after.binding, ME, { repository: true })).toBeNull();
   });
 });
+
+describe('the word a start names a folder by', () => {
+  const word = async (bindings: FolderBindings, path: string, by = ME) => {
+    const answer = await bindings.entry((await opened(bindings, path, by)).binding, by);
+    if ('refused' in answer) throw new Error(answer.refused);
+    return answer.word;
+  };
+  const standing = async (bindings: FolderBindings, text: string, path: string, by = ME) => {
+    const answer = await bindings.standing(text, path, by);
+    return 'refused' in answer ? answer.refused : answer.folder.path;
+  };
+
+  it('finds that folder, a linked worktree and one no project knows alike, across a restart, and says nothing of it', async () => {
+    const main = repo(dir('main'));
+    const linked = join(home, 'linked');
+    git(main, 'worktree', 'add', '-q', '-b', 'other', linked);
+    for (const path of [linked, dir('plain'), home /* no tool reads a home, and a chat starts there */]) {
+      const text = await word(host(), path);
+      expect(text).toMatch(/^[\w-]{16}\.[\w-]{43}$/);
+      expect(await standing(host(), text, path)).toBe(path);
+    }
+  });
+
+  it('refuses another folder in its place, none, a link to it, and another path', async () => {
+    const path = dir('Code', 'site');
+    const bindings = host();
+    const text = await word(bindings, path);
+    expect(await standing(bindings, text, dir('Code', 'other'))).toBe('replaced');
+    swap(path);
+    expect(await standing(bindings, text, path)).toBe('replaced');
+    rmSync(path, { recursive: true });
+    expect(await standing(bindings, text, path)).toBe('gone');
+    symlinkSync(`${path}.was`, path);
+    expect(await standing(bindings, text, path)).toBe('replaced');
+  });
+
+  it('is the person’s and the machine’s, as they were enrolled, and judges the place anew', async () => {
+    const path = dir('site');
+    const text = await word(host(), path);
+    expect(await standing(host(), text, path, { ...ME, enrollment: 'word-2' })).toBe('enrollment');
+    expect(await standing(host({ machine: 'another-machine-ref' }), text, path)).toBe('enrollment');
+    const outside = join(base, 'outside');
+    mkdirSync(outside);
+    projects = [outside];
+    const there = await word(host(), outside);
+    projects = [];
+    expect(await standing(host(), there, outside)).toBe('outside-home');
+  });
+
+  it('refuses what `check` refuses, and gives no word for it', async () => {
+    const path = dir('site');
+    const { binding } = await opened(host(), path);
+    swap(path);
+    expect(await host().entry(binding, ME)).toEqual({ refused: 'replaced' });
+  });
+
+  it('is one run of the host’s where there are no birth times', async () => {
+    const birthless: FolderBindingsDeps['anchor'] = (stat) => ({ ...anchorOf(stat), birth: '0' });
+    const path = dir('site');
+    const bindings = host({ anchor: birthless });
+    const text = await word(bindings, path);
+    expect(await standing(bindings, text, path)).toBe(path);
+    expect(await standing(host({ anchor: birthless }), text, path)).toBe('unconfirmed');
+  });
+});

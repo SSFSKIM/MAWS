@@ -48,6 +48,7 @@ export interface FilesStore {
   applyChanged(event: FilesChanged): void;
   forget(of: (appSessionId: AppSessionId, machine: MachineRef) => boolean): void; // `machine`: where they were read (RW9 F1). RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
   placeMoved(appSessionId: AppSessionId): void; // RW9 F1: the chat's files are somewhere else now: listed and watched there, by whoever draws them
+  handOver(from: AppSessionId, to: AppSessionId): void; // RW9 F6: the chat has started as `to`: what it had listed is drawn for the session until its own is read
   reset(): void; // tests: forget every listing and hold without unwatching
 }
 
@@ -315,6 +316,19 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           put(key, { status: 'loading' });
           list(appSessionId, path === '' ? null : path);
         }
+      },
+
+      handOver(from, to) {
+        set((s) => {
+          const listings = new Map(s.listings);
+          for (const [key, listing] of s.listings) {
+            const cut = key.indexOf('\n');
+            const now = listingKey(to, key.slice(cut + 1));
+            // a folder drawn is watched, and a watch lists it again as it answers
+            if (key.slice(0, cut) === from && listing.status === 'ok' && !listings.has(now)) listings.set(now, listing);
+          }
+          return { listings };
+        });
       },
 
       reset() {

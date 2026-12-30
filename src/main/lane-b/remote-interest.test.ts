@@ -49,7 +49,7 @@ describe('createRemoteInterest', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function harness(value: unknown, laneA: Set<string> = new Set()) {
+  function harness(value: unknown, laneA: Set<string> = new Set(), starting: string[] = []) {
     const store = layout(value);
     const calls: string[] = [];
     const interest = createRemoteInterest({
@@ -58,11 +58,23 @@ describe('createRemoteInterest', () => {
       isRemote: (machine) => machine === MINI,
       isLaneA: (machine, app) => laneA.has(`${machine}/${app}`),
       lingerMs: 10_000,
+      starting: () => starting,
       open: (machine, app) => void calls.push(`open ${machine}/${app}`),
       close: (machine, app) => void calls.push(`close ${machine}/${app}`),
     });
     return { store, calls, interest };
   }
+
+  it('holds a chat just started there with no tab of it, until its first message has gone (RW9 F6)', () => {
+    const starting = [at(MINI, 'new'), at(LOCAL, 'here')];
+    const { calls, interest } = harness(tabs(), new Set(), starting);
+    expect(calls).toEqual([expect.stringContaining('new')]);
+    starting.length = 0;
+    interest.refresh();
+    vi.advanceTimersByTime(10_000);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatch(/close.*new/);
+  });
 
   it('leaves a tab of a session the org rows list as lane A to lane A’s adapter, and lets one go at once when the rows say so', () => {
     const laneA = new Set([`${MINI}/la-1`]);

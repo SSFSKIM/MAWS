@@ -47,6 +47,7 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
     guard: 'a relaunch’s sweep of empty New chats: its candidates are useSetup’s intents as session.intent.list (this Mac’s) answered them, before any chat of this run exists, and no RL2 machine answers session.create (UX wave U13a)',
   },
   'sessions/remote-spawn.ts': { commands: ['session.intent.discard'], guard: 'discards the New chat tab’s own intent, on this Mac, once the session started on the other machine' },
+  'sessions/start-chat.ts': { commands: ['session.intent.discard'], guard: 'as sessions/remote-spawn.ts (RW9 F6)' },
   'composer/dev/ResumeLauncher.tsx': { commands: ['session.launch'], guard: 'a development tool, drawn only under import.meta.env.DEV (app/Diagnostics.tsx)' },
   // the record's acts, from controls a session on another machine is not offered
   'sessions/record-ops.ts': [

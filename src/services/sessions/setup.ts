@@ -38,8 +38,10 @@ import {
   WatchdogFailure,
   type Setup,
 } from './setup-steps';
+import { startFolder } from './start-folder'; // RW9 F6
 import { trustStateOf } from './trust';
 import { mayTrustUnasked, type MadeFolder } from './chat-folders';
+import type { StandingFolder } from '../folders/bindings'; // RW9 F6
 import { openedEvent, sideThreadTitle } from '../side/side-threads'; // E3
 import { inheritOwnerOverride, ownerChannelLaunch, ownerChannelLaunched } from '../owner/launch'; // P2-C (2026-10-09)
 import { launchScopeOf } from './artifact-scope'; // P2-E1
@@ -71,13 +73,13 @@ export interface BootstrapNote {
 export async function runBootstrap(
   s: Setup,
   appSessionId: AppSessionId,
-  input: { cwd: string; additionalDirectories: readonly string[]; gateway: 'gateway' | 'direct'; route?: Route /* P5 O7 M9 */; trustKey: string; note: BootstrapNote },
+  input: { cwd: string; additionalDirectories: readonly string[]; gateway: 'gateway' | 'direct'; route?: Route /* P5 O7 M9 */; trustKey: string; note: BootstrapNote; enter?: string[] /* RW9 F6 */ },
 ): Promise<void> {
   const bootstrapId = randomUUID() as AppSessionId;
   await input.note.put(bootstrapId, s.now());
   setupEvent(s, appSessionId, 'trusting', `Trusting ${input.trustKey}`);
   const fixture = takeReplay(s, 'trusting');
-  const spec = bootstrapSpec({ bootstrapId, cwd: input.cwd, additionalDirectories: input.additionalDirectories, gateway: input.gateway, ...(input.route !== undefined && { route: input.route }), trustKey: input.trustKey, replay: fixture?.path ?? null }, s.settings());
+  const spec = bootstrapSpec({ bootstrapId, cwd: input.cwd, additionalDirectories: input.additionalDirectories, gateway: input.gateway, ...(input.route !== undefined && { route: input.route }), trustKey: input.trustKey, replay: fixture?.path ?? null, ...(input.enter !== undefined && { enter: input.enter }) }, s.settings());
   if (fixture) spec.sessionId = fixture.sessionId; // under replay every launch carries its fixture's pin
   const watch = new LaunchWatch(s, bootstrapId);
   const forget = async () => {
@@ -155,6 +157,7 @@ export interface IntentAttempt {
   route: Route; // the intent's (P5 O7 M9: `route` before the legacy field), or `direct` for this attempt when the relay was down and settings say so
   directFallback: boolean;
   madeFolder?: MadeFolder; // the folder this start made for a chat in no project, which it may trust without asking (chat-folders.ts); never persisted
+  within?: StandingFolder; // RW9 F6: the start is in this folder, or in a new worktree of it, or nothing is started
   adopt?: true; // ticket 851 (D4): this spine asked a prestart for the intent; the launch offers the host its engine
 }
 
@@ -177,6 +180,8 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     // worktree
     const location = run.intent.location!; // the start guards refused an intent with no location (New chat, 2026-10-01)
     let worktree: SessionRecord['worktree'] = null;
+    const within = await startFolder(s, attempt.within, location.kind !== 'directory'); // RW9 F6
+    await within.stands('worktree');
     if (location.kind === 'newWorktree') {
       if (run.intent.progress.worktree === null) {
         run.event('worktree', `Creating worktree ${location.name}`);
@@ -194,6 +199,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
           throw new SetupFailure('worktree', messageOf(error));
         }
         await run.progress({ worktree: { path: info.path, branch: info.branch, head: info.head, createdHere: true } });
+        await within.stands('worktree');
       }
       const w = run.intent.progress.worktree!;
       cwd = w.path;
@@ -223,6 +229,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
         additionalDirectories: intent.additionalDirectories,
         ...attemptRoute(intent, attempt), // P5 O7 M9
         trustKey: trust.trustKey,
+        ...(within.enter !== undefined && { enter: within.enter }), // RW9 F6
         note: { put: async (id, at) => void (await run.progress({ bootstrap: { appSessionId: id, at } })), clear: async () => void (await run.progress({ bootstrap: null })) },
       });
       await run.progress({ trustRecorded: true });
@@ -255,10 +262,11 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     const fixture = takeReplay(s, 'launching');
     if (fixture) await run.progress({ engineSessionId: fixture.sessionId });
     // P2-C start (2026-10-09): the owner channel's decision for this launch (the contract, the flag, the advertisement)
-    const decided = await ownerChannelLaunch(s, intentSpecOf(s, run.intent, attempt, { cwd, mode, attestation: mapping.attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), mawsTools, sminosHome }), { kind: parent !== null ? 'fork' : 'new', transcriptOf: parent });
+    const decided = await ownerChannelLaunch(s, intentSpecOf(s, run.intent, attempt, { cwd, mode, attestation: mapping.attestation, replay: fixture?.path ?? null, browserBackend: s.browserBackend(appSessionId), mawsTools, sminosHome, enter: within.enter }), { kind: parent !== null ? 'fork' : 'new', transcriptOf: parent });
     const spec = decided.spec;
     // P2-C end
     await writeSpawnerProof(s, appSessionId, run.intent.launchedBy); // P5 O12 M11: before the launch that names it
+    await within.stands('launching'); // RW9 F6
     watch = new LaunchWatch(s, appSessionId);
     const answer = await launchOnHost(s, 'launching', { spec, ...launchScopeOf(s.sessions, intent.lineage ?? null) /* P2-E1: a side thread's ancestors' artifacts */ }, attempt.adopt === true);
     if (answer.status === 'relay_unreachable') throw new RelayFailure(answer.health);
@@ -273,6 +281,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     const end = await watch.untilReady();
     if (end.kind === 'timeout') throw new WatchdogFailure();
     if (end.kind === 'exited') throw exitFailure(end.errors);
+    if (within.enter === undefined && location.kind === 'directory') await within.stands('launching'); // RW9 F6
     if (unasked && end.status.trust.recorded !== true) s.log(`the engine did not record trust for ${trust.trustKey}; its next resume asks`);
 
     // binding
@@ -300,11 +309,11 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
 // own lookup, which sets the socket up; the prestart's names the same path and sets up nothing (M3's review, finding 1).
 // The question sheet's C5 (F4): `sminosHome`, the sheet's home for a set whose question tool is the engine's on a host that
 // lists engine.questionSheet (sheetHomeFor), the same at the prestart and at Send.
-export function intentSpecOf(s: Setup, intent: SetupIntent, attempt: IntentAttempt, ctx: { cwd: string; mode: NonNullable<SetupIntent['permissionMode']>; attestation: ReturnType<typeof trustMapping>['attestation']; replay: string | null; browserBackend: string | null; mawsTools: WantedSet['set']; sminosHome: string | null }) {
+export function intentSpecOf(s: Setup, intent: SetupIntent, attempt: IntentAttempt, ctx: { cwd: string; mode: NonNullable<SetupIntent['permissionMode']>; attestation: ReturnType<typeof trustMapping>['attestation']; replay: string | null; browserBackend: string | null; mawsTools: WantedSet['set']; sminosHome: string | null; enter?: string[] | undefined }) {
   const { appSessionId } = intent;
   return intentLaunchSpec(
     { ...intent, permissionMode: ctx.mode, ...attemptRoute(intent, attempt) },
-    { cwd: ctx.cwd, trust: ctx.attestation, replay: ctx.replay, browserBackend: ctx.browserBackend, proofFile: s.spawnerProofs.pathOf(appSessionId) /* P5 O12 M11 */, mawsTools: ctx.mawsTools /* board ticket 421 */, ceiling: launchCeiling(s, appSessionId, intent.launchedBy), sminosHome: ctx.sminosHome },
+    { cwd: ctx.cwd, trust: ctx.attestation, replay: ctx.replay, browserBackend: ctx.browserBackend, proofFile: s.spawnerProofs.pathOf(appSessionId) /* P5 O12 M11 */, mawsTools: ctx.mawsTools /* board ticket 421 */, ceiling: launchCeiling(s, appSessionId, intent.launchedBy), sminosHome: ctx.sminosHome, ...(ctx.enter !== undefined && { enter: ctx.enter }) },
     s.settings(),
   );
 }

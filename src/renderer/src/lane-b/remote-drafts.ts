@@ -90,20 +90,26 @@ const clearedThere = new Set<AppSessionId>();
 const APART = 'maws.draft.apart:';
 /** RW6: the kept version a load answered none for, a message's words: what the box that took none in started from. */
 const underLine = new Map<AppSessionId, string>();
-/** RW6: the version of the session that somebody waits to hear its store has. */
-const hearing = new Map<AppSessionId, { version: string; heard(): void }>();
+/** RW6: the versions of the session that somebody waits to hear its store has. */
+const hearing = new Map<AppSessionId, { version: string; heard(): void }[]>();
 /** `heard` once the session's store has answered that it has that version, now or later; never, where it doesn't come to. */
 export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void): void {
-  hearing.set(appSessionId, { version, heard });
+  hearing.set(appSessionId, [...(hearing.get(appSessionId) ?? []), { version, heard }]);
   hearKept(appSessionId);
 }
 function hearKept(appSessionId: AppSessionId): void {
   const kept = there.get(appSessionId);
   const waiting = hearing.get(appSessionId);
-  if (waiting === undefined || kept === undefined || kept.none || kept.revision !== waiting.version) return;
-  hearing.delete(appSessionId);
-  waiting.heard();
+  if (waiting === undefined || kept === undefined || kept.none) return;
+  const rest = waiting.filter(({ version }) => version !== kept.revision);
+  if (rest.length === 0) hearing.delete(appSessionId);
+  else hearing.set(appSessionId, rest);
+  for (const { version, heard } of waiting) if (version === kept.revision) heard();
 }
+/** RW9 F6: whether files of the draft the session's store has are in this window alone. */
+export const keepsFilesHere = (appSessionId: AppSessionId): boolean => wholeHere.has(appSessionId);
+/** RW9 F6: whether the session's store has yet to answer for the newest draft handed here, or another one stands there. */
+export const draftUnanswered = (appSessionId: AppSessionId): boolean => saves.has(appSessionId) || apart.has(appSessionId);
 /** RW6: the sessions main was told hold words kept in this window alone, so a quit asks first. */
 const unkept = new Set<AppSessionId>();
 function tellUnkept(client: MawsBridge, appSessionId: AppSessionId, held: boolean): void {
@@ -337,9 +343,9 @@ function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | n
   if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt });
   else if (overLink(client, appSessionId)) there.delete(appSessionId); // the machine stamped the clear: read before the next save
   else there.set(appSessionId, { none: true, revision: DRAFT_CLAIM });
-  hearKept(appSessionId);
   if (whole) wholeHere.delete(appSessionId);
   else wholeHere.set(appSessionId, draft!); // the rest stays in this run
+  hearKept(appSessionId);
   if (clearedThere.delete(appSessionId) && draft !== null) toast({ level: 'warning', text: REMOTE_DRAFT_WORDS.clearedThere, actions: [], dismissible: true });
 }
 

@@ -6,6 +6,7 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { project, record } from '../../../../test/support/builders';
 import { FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { ChatStart } from '@shared/ipc/schema/intent';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { addressOf } from '@shared/machine/address';
@@ -22,6 +23,7 @@ import { HOME, spaceKeys } from '../stores/spaces';
 import { useMachines } from '../stores/machines';
 import { rowOfFolder } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
+import { applyStart, forgetStart } from '../stores/starts';
 import { fillStores, openInSidebar, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { CHATS } from '../triage/places';
 import { draftName, useDrafts } from './drafts';
@@ -81,6 +83,17 @@ describe('the title of a draft', () => {
 });
 
 describe('which chats have a row', () => {
+  it('not one whose chat is there already (RW9 F6)', () => {
+    hold(intent(ONE, { draft: text('First idea') }), intent(TWO, { draft: text('Second') }));
+    const started: ChatStart = { tab: ONE, machine: OTHER_MACHINE, name: 'mini', message: 'm', pressedAt: 1, stands: 'going', asking: false, cut: false, session: null, why: null };
+    act(() => applyStart(started));
+    expect(drafts()).toHaveLength(2);
+    cleanup();
+    act(() => applyStart({ ...started, stands: 'started', session: addressOf(OTHER_MACHINE, 'app-9' as AppSessionId) }));
+    expect(drafts().map(({ id }) => id)).toEqual([TWO]);
+    act(() => forgetStart(ONE));
+  });
+
   it('one with a draft, one with a message held back and one with a tab beside it, the one touched last first; one with nothing has none', () => {
     hold(
       intent(ONE, { draft: text('First idea'), updatedAt: '2026-12-22T09:00:00.000Z' }),

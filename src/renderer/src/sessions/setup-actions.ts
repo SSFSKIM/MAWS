@@ -17,6 +17,7 @@ import { ipc } from '../ipc/client';
 import { clearComposer, useComposerStore } from '../stores/composer'; // P2-A; U13a: what waits for a composer
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
+import { holdsWords as startHoldsWords, letGo, startOf } from '../stores/starts'; // RW9 F6
 import { acquireSession, acquisitionWords, dockFor } from './acquire'; // P2-A
 import { heldToast } from './attach';
 import { cleanupTargetAt, confirm, removeWorktreeAction } from './dialogs';
@@ -310,7 +311,7 @@ export function isEmptyDraft(draft: SetupIntent['draft']): boolean {
 export function isBlankChat(appSessionId: AppSessionId): boolean {
   const setup = useSetup.getState();
   const intent = setup.intents.get(appSessionId);
-  if (useSessions.getState().records.has(appSessionId) || isStarting(setup, appSessionId)) return false;
+  if (useSessions.getState().records.has(appSessionId) || isStarting(setup, appSessionId) || startOf(appSessionId) !== undefined) return false;
   if (holdsWork(appSessionId)) return false; // RW9 F2
   if (intent === undefined) return true;
   const liveDoc = liveDraftDoc(appSessionId);
@@ -328,9 +329,19 @@ export async function beforeCloseUnstarted(appSessionId: AppSessionId): Promise<
     toast({ level: 'info', text: 'Starting…', actions: [], dismissible: true });
     return 'kept';
   }
+  if (startKeeps(appSessionId)) return 'kept';
   const ends = holdsWork(appSessionId) ? runningWords(await runningThere(appSessionId)) : [];
   if ((holdsWords(intent) || ends.length > 0) && !(await askDiscard(intent, ends))) return 'kept';
+  if (startKeeps(appSessionId)) return 'kept'; // the chat came while the question stood
+  if (startOf(appSessionId) !== undefined) letGo(appSessionId, ipc); // one not heard of since: its chat, if it comes, has no message
   return (await discardIntent(intent)) ? 'closed' : 'kept';
+}
+
+// RW9 F6: a start on another machine that is under way, or whose chat is there and about to have the words, as one here.
+function startKeeps(appSessionId: AppSessionId): boolean {
+  if (!startHoldsWords(startOf(appSessionId))) return false;
+  toast({ level: 'info', text: 'Starting…', actions: [], dismissible: true });
+  return true;
 }
 
 // Whether something the person wrote in it, or attached, goes with it.

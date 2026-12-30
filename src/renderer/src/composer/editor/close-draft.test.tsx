@@ -4,9 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { at } from '../../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { ChatStart } from '@shared/ipc/schema/intent';
+import { addressOf } from '@shared/machine/address';
 import { closeDialog, useDialogs } from '../../sessions/dialogs';
 import { beforeCloseUnstarted } from '../../sessions/setup-actions';
+import { applyStart, startOf, useStarts } from '../../stores/starts';
 import { ID, intent, putIntent, resetSetupStore } from '../../test-support/setup-intents';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { docOf, paragraph, textNode } from './doc';
@@ -14,7 +18,7 @@ import { Editor, type EditorHandle } from './Editor';
 
 const APP = at(ID); // P5 O6 M2: the page's id of setup-intents' `ID`
 
-beforeEach(() => { resetShellStores(); resetSetupStore(); });
+beforeEach(() => { resetShellStores(); resetSetupStore(); useStarts.setState({ starts: new Map() }); });
 afterEach(() => { cleanup(); closeDialog(); delete (window as { maws?: PreloadBridge }).maws; });
 
 it('confirms closing text typed before the draft writer debounce has saved', async () => {
@@ -60,4 +64,34 @@ it('keeps the stored close guard after empty Enter while the draft is loading', 
   expect(dialog).toBe('confirm');
   expect(outcome).toBe('kept');
   expect(fake.invoked('session.intent.discard')).toEqual([]);
+});
+
+// RW9 F6: a start on another machine, whose first message goes by itself, or whose words are about to be the chat's.
+it('keeps a chat whose start is under way, and one whose chat came while the question stood', async () => {
+  const fake = fakeClient({ 'session.intent.discard': () => ({ leftover: null }), 'intent.startOver': () => undefined });
+  window.maws = fake.client as unknown as PreloadBridge;
+  putIntent(intent({ appSessionId: APP, draft: { doc: docOf([paragraph(textNode('build it'))]), attachments: [], updatedAt: 'v1' } }));
+  const start: ChatStart = { tab: APP, machine: OTHER_MACHINE, name: 'mini', message: 'msg', pressedAt: 1, stands: 'going', asking: false, cut: false, session: null, why: null };
+  applyStart(start);
+  expect(await beforeCloseUnstarted(APP)).toBe('kept');
+  expect(useDialogs.getState().open).toBeNull();
+
+  applyStart({ ...start, asking: true, cut: true });
+  const closing = beforeCloseUnstarted(APP);
+  applyStart({ ...start, cut: true, stands: 'started', session: addressOf(OTHER_MACHINE, 'app-9' as AppSessionId) });
+  const { open } = useDialogs.getState();
+  if (open?.kind !== 'confirm') throw new Error('it asks');
+  open.answer(true);
+  expect(await closing).toBe('kept');
+  expect([fake.invoked('session.intent.discard'), startOf(APP)?.stands]).toEqual([[], 'started']);
+  closeDialog();
+
+  // nothing heard of it: the discard lets go of it first
+  applyStart({ ...start, asking: true, cut: true });
+  const again = beforeCloseUnstarted(APP);
+  const asked = useDialogs.getState().open;
+  if (asked?.kind !== 'confirm') throw new Error('it asks');
+  asked.answer(true);
+  expect(await again).toBe('closed');
+  expect(fake.calls.filter((call) => /startOver|discard/.test(call))).toEqual(['invoke intent.startOver', 'invoke session.intent.discard']);
 });
