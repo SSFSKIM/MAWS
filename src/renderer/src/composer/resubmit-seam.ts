@@ -26,7 +26,6 @@
 // hides the turn it edits); the session's event batches are subscribed only while the rewind is uncertain or unresolved.
 // An edit does not survive a reload (as Codex's does not): nothing in flight resumes on its own.
 import type { SessionEvent } from '@shared/graph/events';
-import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';

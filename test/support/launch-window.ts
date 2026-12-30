@@ -31,8 +31,7 @@ export function openingOf(launchId: string, rows: readonly (readonly SessionEven
   return { launchId, ...marksApart(events as OpeningEvent[]), lastSeq, lastIdx, lightThrough, after: since } as OpeningAnswer;
 }
 export function contentOf(rows: readonly (readonly SessionEvent[])[], { after, through, maxBytes }: { after: number | null; through: number; maxBytes: number }): ContentPage {
-  const light = new LightLaunch(4096);
-  light.push(rows.flat());
+  const light = lightOf(rows);
   const taken: SessionEvent[] = [];
   let bytes = 0;
   for (const all of rows) {
@@ -56,14 +55,20 @@ export function recentOf(launchId: string, rows: readonly (readonly SessionEvent
   return range === null ? null : { launchId, page: contentOf(rows, { ...range, maxBytes }) };
 }
 
+// A host keeps the light form of its launch as it passes: `rows` only grows
+const lights = new WeakMap<object, { rows: number; light: LightLaunch }>();
+function lightOf(rows: readonly (readonly SessionEvent[])[]): LightLaunch {
+  const kept = lights.get(rows) ?? { rows: 0, light: new LightLaunch() };
+  lights.set(rows, kept);
+  for (const row of rows.slice(kept.rows)) kept.light.push(row);
+  kept.rows = rows.length;
+  return kept.light;
+}
+
 /** RW10 G13: what a host answers of a launch to one of the reads above, or to a first answer, a page before it and its tally. `build` is its own; what another build named is not its. */
 export function launchAnswer(name: string, input: unknown, { launchId, rows }: { launchId: string; rows: readonly (readonly SessionEvent[])[] }, build: string, firsts = true): unknown {
   const asked = input as { launchId: string; build?: string; first?: boolean; after?: LaunchPlace & { launchId: string }; before: LaunchPlace; maxBytes: number };
-  const light = () => {
-    const launch = new LightLaunch();
-    launch.push(rows.flat());
-    return launch;
-  };
+  const light = () => lightOf(rows);
   switch (name) {
     case 'session.opening': {
       if (!firsts || asked.first !== true) return { opening: openingOf(launchId, rows, asked.after) };
@@ -259,15 +264,16 @@ export async function playLaunch(seed: number, host: LaunchHost, window: LaunchW
     launches.at(-1)!.rows.push(row);
     host.write(row, row.length > 1 && random() < 0.5 ? [1 + Math.floor(random() * (row.length - 1))] : []);
   };
+  const often = 40 / (size.acts ?? 40); // as much comes between in a long one as in a short one
   begin(0);
   for (let n = Math.floor(left.length * (size.acts === undefined ? random() * 0.8 : 0.9 + random() * 0.08)); n > 0; n -= 1) write(); // of a long one, enough that it is opened from a place on
   void window.open();
   for (let relaunches = 0; left.length > 0; ) {
     const act = random();
-    if (act < 0.75) write();
-    else if (act < 0.8) window.pages.loadOlder();
-    else if (act < 0.83) void window.open();
-    else if (act < 0.86) troubles[Math.floor(random() * troubles.length)]!();
+    if (act >= 0.25) write();
+    else if (act < 0.05 * often) window.pages.loadOlder();
+    else if (act < 0.08 * often) void window.open();
+    else if (act < 0.11 * often) troubles[Math.floor(random() * troubles.length)]!();
     else await new Promise((resolve) => setTimeout(resolve, random() < 0.8 ? 0 : 15 * random()));
     if (left.length === 0 && relaunches === 0 && random() < 0.6) {
       relaunches += 1;

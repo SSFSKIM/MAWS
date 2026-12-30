@@ -554,7 +554,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
       cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
       await stopAll(started);
     }
-    for (const way of ['light', 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
+    for (const way of ['light', 'acts' in size ? 'parts' : 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 120_000);
 
   it('opens a session from its tab: the record and the stream from the launch’s first event, each event at the host’s cursor, then live; the pane’s reads through the manager’s path', async () => {
