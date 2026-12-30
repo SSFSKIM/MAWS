@@ -16,10 +16,12 @@ const EMPTY: Reply = { value: '', sending: false, told: null };
 
 const useReplies = create<{ of: ReadonlyMap<AppSessionId, Reply> }>(() => ({ of: new Map() }));
 export const useReply = (id: AppSessionId): Reply => useReplies((s) => s.of.get(id) ?? EMPTY);
+let writer = 0; // a terminal's press may still be waiting after its line took the words
 const sends = new Map<AppSessionId, object>(); // those that are out
 export const clearReplies = (): void => forgetReplies(() => true);
 /** The replies to the sessions `which` names go, what was written and what became of it: another person is at this Mac. */
 export function forgetReplies(which: (id: AppSessionId) => boolean): void {
+  writer++;
   for (const id of sends.keys()) if (which(id)) sends.delete(id);
   useReplies.setState(({ of }) => ({ of: new Map([...of].filter(([id]) => !which(id))) }));
 }
@@ -60,12 +62,13 @@ export async function sendReply(id: AppSessionId): Promise<string | null> {
   const { value, sending } = useReplies.getState().of.get(id) ?? EMPTY;
   if (sending || value.trim() === '') return null;
   const send = {};
+  const author = writer;
   sends.set(id, send);
   change(id, { sending: true, told: null });
   let end: ReturnType<typeof endOf>;
   let line: string | null = null;
   try {
-    const result = await sendReplyTo(id, value, () => sends.get(id) === send);
+    const result = await sendReplyTo(id, value, () => author === writer);
     end = endOf(result);
     if (result.disposition === 'unconfirmed') line = result.intent ?? null;
   } catch (error) {

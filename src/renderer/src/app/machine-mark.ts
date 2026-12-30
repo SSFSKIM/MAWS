@@ -200,5 +200,6 @@ export const greyWords = (mark: Pick<MachineMark, 'name' | 'words'>): string => 
 /** When a machine that is away was last heard from, beside other words; null where that is not known. */
 export function lastSeen(since: string | null, now: number): string | null {
   const at = since === null ? Number.NaN : Date.parse(since);
-  return Number.isFinite(at) ? `last heard from ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
+  if (!Number.isFinite(at)) return null;
+  return now - at < 60_000 ? 'last heard from just now' : `last heard from ${formatAgo(now - at, { narrow: true })}`;
 }
