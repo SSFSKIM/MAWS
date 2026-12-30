@@ -2,7 +2,7 @@
 // 2026-12-22-hosted-store-h8-app.md, section 6; acceptance 12, 14 and 15): its link while it is awake, its copy at the hub
 // while it is offline, over one memory. Main is the test's: `remote.attention` names the records the store draws, and
 // `org.store.*` is what main would answer. "studio" is a fixture machine; every id and sentence is invented.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreRead } from 'org-protocol';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -32,6 +32,11 @@ import { connectSheetRefusals } from './not-applied';
 import { SheetInPlace } from './SheetInPlace';
 import { openSheet, sheetTool } from './SheetTool';
 
+vi.mock('../../composer/editor/attachments', async (original) => ({
+  ...await original<typeof import('../../composer/editor/attachments')>(),
+  downscaleImage: async () => ({ mediaType: 'image/png', data: 'iVBORw0KGgo=', bytes: 8 }),
+}));
+
 vi.mock('../../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
 
 const W = SHEET_WORDS.store;
@@ -45,7 +50,7 @@ const MIN = 60_000;
 
 const asked = (id: string, row = ROW): AttentionItem => ({ ...item(row, 'async_input', ago(MIN)), id: addressOf(OTHER_MACHINE, `sheet:${S}:${id}` as AttentionId), summary: `Question ${id}?` });
 const machine = (presses: CopiedPress[] = []): WindowMachine => ({ ref: OTHER_MACHINE, name: 'studio', store: true, heard: ago(2 * MIN), silent: false, indexed: true, kinds: [{ kind: 'question', status: { on: true, readOnly: false, set: 4 }, listed: ago(5 * MIN), loading: false, presses }] }) as WindowMachine;
-const studio = (state: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'down', since: ago(3 * MIN), generation: 1, capabilities: ['rl2.sheet'], ...state });
+const studio = (state: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'down', since: ago(3 * MIN), generation: 1, capabilities: ['rl2.sheet', 'rl2.sheet-pictures', 'rl2.paced'], ...state });
 
 let fake: FakeClient;
 let offs: Array<() => void>;
@@ -216,6 +221,80 @@ describe('the sheet once its Mac is back', () => {
     await changed({ untold: [{ press: 'press-0001', machine: OTHER_MACHINE, name: 'studio', kind: 'question', record: S, title: 'Header q1', lines: lines('q1'), at: ago(MIN), fate: { key: 'press-0001', state: 'answered', at: ago(0), end: 'expired' } }] });
     expect(useNotices.getState().notices).toEqual([]);
     expect(memoryOf().acts).toEqual([]);
+  });
+
+  async function pasted() {
+    await linked('q1');
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')], [], false);
+    mountTool();
+    await act(() => fake.reply('sheet.view', view('q1')));
+    draft('q1');
+    const file = new File(['picture'], 'proof.png', { type: 'image/png' });
+    fireEvent.paste(within(card('q1')!).getByRole('textbox'), { clipboardData: { files: [file] } });
+    await waitFor(() => expect(card('q1')!.querySelector('[data-sheet-upload] img')).toBeTruthy());
+    const [path] = memoryOf().drafts.get('q1')!.images;
+    expect(path).toMatch(/^uploads\/store-[a-f0-9]{64}\.png$/);
+    expect(fake.invoked('sheet.upload')).toEqual([]);
+    return path!;
+  }
+
+  it('keeps a paste through a cut, uploading on Send and naming it only after confirmation from the right machine', async () => {
+    const path = await pasted();
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    expect(fake.machines('sheet.upload')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('sheet.put')).toEqual([]);
+    await act(() => fake.fail('sheet.upload', 'The link dropped.', 'host_unavailable'));
+    expect(memoryOf().drafts.get('q1')!.images).toEqual([path]);
+    expect(fake.invoked('sheet.put')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: SHEET_WORDS.sendAgain }));
+    await settle();
+    await act(() => fake.reply('sheet.upload', { ok: true, path }));
+    expect(fake.invoked('sheet.put')).toMatchObject([{ session: S, lines: [{ id: 'q1', images: [path] }] }]);
+    expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('org.store.press')).toEqual([]);
+  });
+
+  it('a Send pressed on the copy after a cut brings the live paste with it', async () => {
+    const path = await pasted();
+    await changed({ records: [{ machine: OTHER_MACHINE, kind: 'question', put: [questionRead(S, { open: ['q1', 'q2'] })], drop: [] }] });
+    await main([asked('q1'), asked('q2')], [{ session: S, row: ROW }]);
+    expect(card('q1')!.querySelector('[data-sheet-upload] img')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    expect(fake.invoked('org.store.upload')).toMatchObject([{ machine: OTHER_MACHINE }]);
+    expect(fake.invoked('org.store.press')).toEqual([]);
+    const hash = path.slice('uploads/store-'.length, -4);
+    await act(() => fake.reply('org.store.upload', { ok: true, sha256: hash }));
+    expect(fake.invoked('org.store.press')).toMatchObject([{ bytes: [hash], lines: [{ images: [path] }] }]);
+    expect(fake.invoked('sheet.put')).toEqual([]);
+  });
+
+  it('a final refusal releases the draft for editing and removal', async () => {
+    await pasted();
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    await act(() => fake.reply('sheet.upload', { ok: false, why: 'You may only read.' }));
+    expect(memoryOf().sending).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: SHEET_WORDS.removeImage(1) }));
+    expect(memoryOf().pictures?.size).toBe(0);
+  });
+
+  it('edits a queued answer using its picture on the live machine after a reload without a hub copy', async () => {
+    await linked('q1');
+    await held([]);
+    await main([asked('q1')], [], false);
+    mountTool();
+    const picture = `uploads/store-${'e'.repeat(64)}.png`;
+    const shown = view('q1');
+    shown.items = [{ part: 'open', question: { ...askedQuestion('q1'), queued: { key: 'asked-0001', kind: 'answer', picks: ['Yes'], text: '', images: [picture], revision: 1, by: 'maws' } } }];
+    await act(() => fake.reply('sheet.view', shown));
+    fireEvent.click(screen.getByRole('button', { name: SHEET_WORDS.edit }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
+    await settle();
+    expect(fake.invoked('sheet.put')).toMatchObject([{ session: S, lines: [{ kind: 'retract' }, { kind: 'answer', images: [picture] }] }]);
+    expect(fake.invoked('org.store.press')).toEqual([]);
   });
 
   it('sends an answer with a picture pasted while the Mac was offline through the hub, which alone has it', async () => {

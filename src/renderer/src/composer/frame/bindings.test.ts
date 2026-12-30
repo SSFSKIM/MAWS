@@ -99,9 +99,19 @@ describe('the frame binds its chips to the setup intent or to the live session',
     });
   });
 
+  it('can save a folder already live after a failed write, even when the answer is late', async () => {
+    const { client, invoke } = bridge({
+      'session.addDirectory': { ok: false, error: { issues: { pending: 'save' } } },
+      'remote.outcome': { ok: true, value: { ok: true, value: { saved: false } } },
+    });
+    const b = liveBindings(status(APP), record(APP), { models: null, directories: ['/a'] }, client);
+    expect(await b.directories.set(['/a', '/a'])).toMatchObject({ ok: false, error: expect.stringContaining('couldn’t be saved') });
+    expect(invoke.mock.calls).toEqual([['session.addDirectory', { appSessionId: APP, directory: '/a' }], ['remote.outcome', { act: 'save' }]]);
+  });
+
   it('applies a live session’s model, effort and directories through C3, and keeps location and branch read-only', async () => {
-    const rulesAnswer = { ok: true, value: { state: { rules: [], workspaceDirectories: ['/a', '/held'], originalCwd: '/work/app-1', managedOnly: false } } };
-    const { client, invoke } = bridge({ 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } }, 'session.listPermissionRules': rulesAnswer });
+    const saved = { ok: true, value: { saved: true } };
+    const { client, invoke } = bridge({ 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } }, 'session.addDirectory': saved });
     const s = { ...status(APP), cwd: '/work/app-1', model: { requested: 'sonnet', resolved: 'claude-sonnet' }, effort: 'medium' as const };
     const refresh = vi.fn();
     const b = liveBindings(s, record(APP), { models: null, directories: ['/a'], git: { repository: true, branch: 'main' }, refresh }, client);
@@ -114,8 +124,7 @@ describe('the frame binds its chips to the setup intent or to the live session',
     expect(invoke.mock.calls).toEqual([
       ['session.setModel', { appSessionId: APP, model: 'haiku' }],
       ['session.setEffort', { appSessionId: APP, effort: 'high' }],
-      ['session.listPermissionRules', { appSessionId: APP }], // read at the change: the engine's list, not the chip's
-      ['session.applyFlagSettings', { appSessionId: APP, settings: { permissions: { additionalDirectories: ['/a', '/held', '/b'] } } }],
+      ['session.addDirectory', { appSessionId: APP, directory: '/b' }],
     ]);
     expect(refresh).toHaveBeenCalledTimes(1); // the chip re-reads the rules afterwards
     expect(b.mode.value).toBe('auto');
@@ -169,8 +178,8 @@ describe('the frame binds its chips to the setup intent or to the live session',
     });
 
     it('a model, mode or directory choice starts the session (chip), then applies as a live one does', async () => {
-      const rulesAnswer = { ok: true, value: { state: { rules: [], workspaceDirectories: ['/a'], originalCwd: '/work/app-1', managedOnly: false } } };
-      const { client, invoke } = bridge({ 'session.acquire': ACQUIRED, 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } }, 'session.setPermissionMode': { ok: true, value: { refusal: null, error: null } }, 'session.listPermissionRules': rulesAnswer });
+      const saved = { ok: true, value: { saved: true } };
+      const { client, invoke } = bridge({ 'session.acquire': ACQUIRED, 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } }, 'session.setPermissionMode': { ok: true, value: { refusal: null, error: null } }, 'session.addDirectory': saved });
       const b = liveBindings(status(APP, { process: 'exited' }), record(APP), {}, client, 'resumable');
       expect(await b.model.set({ model: 'haiku', effort: null })).toEqual({ ok: true });
       expect(await b.mode.set('plan')).toEqual({ ok: true });
@@ -181,8 +190,7 @@ describe('the frame binds its chips to the setup intent or to the live session',
         ['session.acquire', 'chip'],
         ['session.setPermissionMode', null],
         ['session.acquire', 'chip'],
-        ['session.listPermissionRules', null],
-        ['session.applyFlagSettings', null],
+        ['session.addDirectory', null],
       ]);
     });
 

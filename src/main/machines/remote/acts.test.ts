@@ -1,5 +1,5 @@
 // The link's acts (P5 O7 M1, "Acts"): the opId lifecycle against a channel the test plays, with fake timers.
-import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage } from 'org-protocol';
+import { generateSigningKey, isAction, MESSAGE_MAX_BYTES, OP_HORIZON_S, type Action, type DeviceMessage, type EndpointMessage, type SendAs } from 'org-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
@@ -16,6 +16,7 @@ type ManySigner = SignedIn['stepUp']['signActions'];
 
 async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}) {
   const sent: DeviceMessage[] = [];
+  const flows: (SendAs | undefined)[] = [];
   // The current channel, and the capabilities its peer listed in `h2`.
   const channel = { current: true, peer: ['rl2.executor.machine'] as string[], waiting: '' };
   const key = await generateSigningKey();
@@ -50,7 +51,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
   const table = new ActTable({
     machine: REF,
     signedIn: () => signedInNow,
-    send: (message) => (channel.current ? (sent.push(message), true) : false),
+    send: (message, as) => (channel.current ? (sent.push(message), flows.push(as), true) : false),
     waits: (flow) => channel.waiting === flow,
     current: () => channel.current,
     peerCapabilities: () => (channel.current ? channel.peer : null),
@@ -70,7 +71,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     table.onCurrent();
   };
   const signOut = () => void (signedInNow = null);
-  return { table, sent, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
+  return { table, sent, flows, acts, queries, answer, drop, reconnect, signs, batches, channel, signOut };
 }
 
 const settled = async (outcome: Promise<ActOutcome>) => {
@@ -84,10 +85,28 @@ beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-10-28T12:00:00.00
 afterEach(() => void vi.useRealTimers());
 
 describe('an act', () => {
-  it('queries a save after rollback without sending the final part again', async () => {
+  it('orders long and short appends and their queries on one bulk flow per conversation, away from live sends', async () => {
     const h = await harness();
-    h.channel.peer.push('rl2.save-parts');
-    const handle = h.table.act({ action: 'files.writePart', args: { appSessionId: 'app-1' }, requires: 'rl2.save-parts', executor: 'machine', atOnce: true }, null);
+    const append = (conversation: string, display: string) => h.table.act({ action: 'session.history.append', args: { appSessionId: 'app-1', conversation, display, pastedContents: {} }, executor: 'machine', atOnce: true }, null);
+    const first = append('eng-1', 'x'.repeat(256 * 1024));
+    h.table.act({ action: 'session.send.waking', args: { appSessionId: 'app-1', conversation: 'eng-1', content: 'next' } }, null);
+    const second = append('eng-1', 'next');
+    append('eng-2', 'another');
+    h.drop();
+    h.reconnect();
+    const history = h.flows[0]!;
+    expect(history.as).toBe('bulk');
+    expect(h.flows[1]).toMatchObject({ as: 'live' });
+    expect(h.flows[1]!.flow).not.toBe(history.flow);
+    expect(h.flows[2]).toEqual(history);
+    expect(h.flows[3]!.flow).not.toBe(history.flow);
+    for (const { opId } of [first, second]) expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === opId)]).toEqual(history);
+  });
+
+  it.each([['files.writePart', 'rl2.save-parts'], ['session.fork', 'rl2.worktree-fork']])('queries %s after rollback without sending it again', async (action, requires) => {
+    const h = await harness();
+    h.channel.peer.push(requires);
+    const handle = h.table.act({ action, args: { appSessionId: 'app-1' }, requires, executor: 'machine', atOnce: true }, null);
     expect(h.acts()).toHaveLength(1);
     h.drop();
     h.channel.peer = ['rl2.executor.machine'];
@@ -163,6 +182,14 @@ describe('after a lost channel', () => {
     h.answer({ t: 'queried', opId: first, state: 'not-received', ...(said === null ? {} : { ledger: said }) });
     return { h, handle, first };
   };
+
+  it('does not send a second shell command or note even if the original never came', async () => {
+    for (const action of ['session.bash', 'session.memoryAppend']) {
+      const { h, handle } = await lost({ ...SEND, action, atOnce: true });
+      expect(h.acts()).toHaveLength(1);
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+    }
+  });
 
   it('sends a message again as a new operation once the ledger that would have claimed it says it never came, seconds after the press', async () => {
     const { h, handle, first } = await lost(SEND);
@@ -636,7 +663,7 @@ describe('a request-bound answer', () => {
   };
   const ROLLED_BACK = ['rl2.executor.machine'];
 
-  it.each([BOUND, 'rl2.run-acts' /* RW10 G10 */])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
+  it.each([BOUND, 'rl2.composer-acts', 'rl2.run-acts' /* RW10 G10 */])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
     const h = await harness();
     h.channel.peer = [...ROLLED_BACK, requires];
     const handle = h.table.act({ ...ANSWER, requires }, null);

@@ -14,6 +14,7 @@ import { peerLabel } from '@shared/engine/peer-envelope';
 import { MESSAGE, messageArrowWords, peerMessageCopy } from '../../model/copy';
 import { deliveryOf, partiesOf, partyWords, previewOf, reachOf, whoOf, withoutAddress } from '../../model/message';
 import { handedOver } from '@shared/sessions/fate'; // RW10 G7
+import { spawnsOf } from '../../model/spawns';
 import { askedAt, newestNaming } from '../../model/newest';
 import { messageWhole, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions';
@@ -50,6 +51,12 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   const asked = useWhileShown(transcriptStore, (s) => { const state = s.entries[storeKey]?.state; return state === undefined ? null : askedAt(state, row); });
   const owners = useSenderOwners(row.peer?.sender?.owners ?? null);
   const peer = row.peer ?? null;
+  const request = peer?.started?.request;
+  const spawn = useWhileShown(transcriptStore, (s) => {
+    if (!request) return peer?.started ? peer.spawnHint?.target : undefined;
+    const state = s.entries[storeKey]?.state;
+    return state && spawnsOf(state).later.get(request);
+  });
   const parties = partiesOf(row);
   const delivery = deliveryOf(row);
   const words = messageWhole(row);
@@ -79,12 +86,12 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
         <GutterMark name={row.flow} />
         {row.peer?.started === undefined && row.report === undefined && <span className="sr-only">{`${messageArrowWords(row.flow === 'out' ? '→' : '←')} `}</span>}
         <span className="transcript-peer-who">
-          {whoOf(row).map((piece, i) => (piece.party === undefined ? piece.text : <PartyName key={i} party={piece.party} />))}
+          {whoOf(row).map((piece, i) => (piece.party === undefined ? piece.text : <PartyName key={i} party={piece.party} spawn={spawn} />))}
         </span>
         {owners !== null && <Tip content={everyOwner} description={everyOwner}><span className="transcript-faint" data-owners="" tabIndex={everyOwner === null ? undefined : 0}>{owners.label}</span></Tip>}
         {delivery !== null && <FactText tone={delivery.tone}><Tip content={why} description={why}><span className="transcript-peer-state" data-result={peer?.result} tabIndex={why === null ? undefined : 0}>{delivery.text}</span></Tip></FactText>}
         {later >= LATER_MS && <FactText>{MESSAGE.later(Math.floor(later / LATER_MS))}</FactText>}
-        {delivery?.tone !== 'bad' && <NowStanding addresses={parties.flatMap((party) => party.address ?? [])} quiet={!newest} />}
+        {delivery?.tone !== 'bad' && <NowStanding addresses={parties.flatMap((party) => party.address ?? [])} quiet={!newest} spawn={spawn} />}
         {more && <button type="button" className="transcript-peer-more" aria-expanded={open} aria-label={MESSAGE.open} onClick={toggle}><Chevron /></button>}
         {reply !== null && (
           <button type="button" className="transcript-quiet-button transcript-peer-reply" data-on-hover="" aria-expanded={replying} onClick={toggleReply} data-find-skip="">

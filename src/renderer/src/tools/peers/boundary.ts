@@ -6,7 +6,7 @@
 //    so nothing typed in the panel reads as a consent sentence; a command too.
 // 2. The route is chosen from the peer as the window knows it now (`routeOf`), the first that applies: ended, none; the
 //    reader may not read it or not converse, none, in its port's words; a thread no bridge drives now, the wake on this
-//    Mac, and the stopped line on another machine; otherwise its port, `sendToSession` with the peer's target, as its
+//    Mac, and the stopped line on another machine unless it offers a wake; otherwise its port, `sendToSession`, as its
 //    tab's composer sends.
 // 3. A thread's send carries `acquire: 'never'`: where the send seam would start an engine for the record it refuses as
 //    not running, and the boundary takes the wake (this Mac) or the stopped line (elsewhere) instead. The panel never
@@ -50,7 +50,7 @@ export type PeerRoute =
   | { kind: 'closed'; words: string } // the reader may not read it, or may read and not converse
   | { kind: 'wake' } // a thread of this Mac no bridge drives now (M4)
   | { kind: 'stopped'; machine: MachineRef } // a thread of another machine no bridge drives now
-  | { kind: 'port'; thread: boolean };
+  | { kind: 'port'; thread: boolean; wake?: true };
 
 /** A message sminos recorded for the wake, by the id it gave it (M4): pending until its receipt is seen. */
 export type MessageKey = { message: string };
@@ -80,6 +80,8 @@ export function routeOf(peer: Peer): PeerRoute {
   // a thread: its bridge drives it, or MAWS took it over in its tab and runs it now; otherwise stopped
   const process = useSessions.getState().engine.get(peer.target)?.process;
   if (bridgeDrives(peer) || (process !== undefined && RUNNING.has(process))) return { kind: 'port', thread: true };
+  // As in its tab, a stopped terminal on another machine goes by its port, never by the local wake.
+  if (!peer.local && isRemoteLaneA(peer.target) && useLaneA.getState().states.get(peer.target)?.wake) return { kind: 'port', thread: true, wake: true };
   return peer.local ? { kind: 'wake' } : { kind: 'stopped', machine: peer.machine };
 }
 

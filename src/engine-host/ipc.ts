@@ -5,6 +5,8 @@
 // ControlTimeout answers the typed `timeout` HostCommandError), and operations (a receipt now, `session.operation`
 // later, through the OperationTable). Each live launch's events, statuses, queue and broker items leave through its
 // SessionStream. A command naming an `appSessionId` with no session answers the typed `internal` error.
+import { realpath, stat } from 'node:fs/promises';
+import { workspaceDirectoriesOf } from '@shared/sessions/directories';
 import { randomUUID } from 'node:crypto';
 import type { AgentId, AppSessionId, EventId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { AUTO_MODE_REFUSAL_CODES, type AutoModeRefusalCode } from '@shared/graph/enums';
@@ -118,7 +120,7 @@ export const DEADLINE_SHAPES: Record<C3Command, DeadlineShape> = {
   'session.send': 'immediate', 'session.steer': 'immediate', 'session.queue.list': 'immediate', 'session.queue.edit': 'immediate', 'session.queue.remove': 'immediate',
   'session.queue.promote': 'immediate', 'session.queue.hold': 'bounded' /* W1 */, 'session.queue.setPaused': 'immediate', 'session.interrupt': 'bounded', 'session.answer': 'immediate', 'session.bash': 'immediate',
   'session.memoryAppend': 'bounded', 'session.setPermissionMode': 'bounded', 'session.setModel': 'bounded', 'session.setEffort': 'bounded', 'session.setThinking': 'bounded',
-  'session.applyFlagSettings': 'bounded', 'session.stopTask': 'bounded', 'session.rewind': 'bounded', 'session.rewindFiles': 'bounded', 'session.setCwd': 'bounded',
+  'session.applyDirectory': 'bounded', 'session.applyFlagSettings': 'bounded', 'session.stopTask': 'bounded', 'session.rewind': 'bounded', 'session.rewindFiles': 'bounded', 'session.setCwd': 'bounded',
   'session.renameSession': 'bounded',
   'session.generateTitle': 'operation', 'session.reloadPlugins': 'operation', 'session.mcpReconnect': 'operation', 'session.mcpToggle': 'operation', 'session.sideQuestion': 'operation',
   'session.getUsage': 'bounded', 'session.getContextUsage': 'bounded', 'session.getSettings': 'bounded', 'session.listPermissionRules': 'bounded', 'session.getHooksListing': 'bounded',
@@ -506,8 +508,14 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       clearTimeout(timer);
     }
   };
-  const ready = (id: string): { session: EngineSession; client: ControlClient } => {
+  const ready = (id: string, pressed?: CommandInput<'session.mcpAuthenticate'>['pressed']): { session: EngineSession; client: ControlClient } => {
     const session = sessionOf(id);
+    if (pressed) {
+      const status = session.status();
+      if (status.launchId !== pressed.launchId || status.engineSessionId !== pressed.engineSessionId) {
+        throw new HostCommandError({ code: 'internal', message: 'The session changed before sign-in finished.', issues: { refusal: 'context' } });
+      }
+    }
     if (session.lifecycle !== 'ready' || !session.control) throw new Error(`session ${id} is not ready (${session.lifecycle})`);
     return { session, client: session.control };
   };
@@ -934,12 +942,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   handle('session.interrupt', interrupt(false));
   // RL2's request-bound answer: `presentedEventId` binds the answer to its broker item's own event
   handle('session.answer', async ({ appSessionId, requestId, answer, presentedEventId }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1], presentedEventId === undefined ? {} : { presentedEventId }) }));
-  handle('session.bash', async ({ appSessionId, command }) => sessionOf(appSessionId).bash(command));
-  handle('session.memoryAppend', async ({ appSessionId, text, target }) => {
+  handle('session.bash', async ({ appSessionId, command, cwd }) => sessionOf(appSessionId).bash(command, cwd));
+  const append = (overLink: boolean) => async ({ appSessionId, text, target }: CommandInput<'session.memoryAppend'>) => {
     const session = sessionOf(appSessionId);
     session.markUsed(); // C12: a `#` note is use
-    return bounded(() => memoryAppend(session, { text, target }, { budgetMs: BOUNDED_BUDGET_S * 1000 }));
-  });
+    return bounded(() => memoryAppend(session, { text, target }, { overLink, budgetMs: BOUNDED_BUDGET_S * 1000 }));
+  };
+  handle('session.memoryAppend', append(false));
 
   // -- mutations -------------------------------------------------------------------------------------------------------
   handle('session.setPermissionMode', async ({ appSessionId, mode }) =>
@@ -988,6 +997,31 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       await controls.setMaxThinkingTokens(client, { max_thinking_tokens: maxThinkingTokens, thinking_display: display });
     }),
   );
+  // The engine replaces this list. Serialize the read and write on the launch, not in one
+  // window, and keep the client we checked even if the session starts again while we wait.
+  const adding = new WeakMap<EngineSession, Promise<void>>();
+  handle('session.applyDirectory', async ({ appSessionId, directory, context }) => {
+    const { session, client } = ready(appSessionId);
+    const deadline = Date.now() + BOUNDED_BUDGET_S * 1000;
+    const check = () => {
+      const now = session.status();
+      if (now.process !== 'ready' || client !== session.control || (context && (context.launchId !== now.launchId || context.engineSessionId !== now.engineSessionId))) throw new Error('The session changed. Choose the folder again.');
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) throw new Error('The session took too long to read its folders.');
+      return { timeoutMs };
+    };
+    const run = (adding.get(session) ?? Promise.resolve()).then(() => bounded(async () => {
+      const rules = await controls.listPermissionRules(client, {}, check());
+      const held = workspaceDirectoriesOf(rules.state.workspaceDirectories);
+      if (held.length !== rules.state.workspaceDirectories.length) throw new Error('The session’s folders couldn’t be read.');
+      if (await realpath(directory) !== directory || !(await stat(directory)).isDirectory()) throw new Error('The folder changed. Choose it again.');
+      check();
+      if (held.includes(directory)) return;
+      await controls.applyFlagSettings(client, { settings: { permissions: { additionalDirectories: [...held, directory] } } }, check());
+    }));
+    adding.set(session, run.catch(() => {}));
+    return run;
+  });
   handle('session.applyFlagSettings', async ({ appSessionId, settings }) =>
     bounded(async () => {
       const { session, client } = ready(appSessionId);
@@ -1031,9 +1065,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const { id, client } = operation(appSessionId);
     return operations.start(id, 'session.reloadPlugins', client, 'reload_plugins', {});
   });
-  handle('session.mcpReconnect', async ({ appSessionId, serverName }) => {
-    const { id, client } = operation(appSessionId);
-    return operations.start(id, 'session.mcpReconnect', client, 'mcp_reconnect', { serverName });
+  handle('session.mcpReconnect', async ({ appSessionId, serverName, pressed }) => {
+    const { client } = ready(appSessionId, pressed);
+    return operations.start(appSessionId as AppSessionId, 'session.mcpReconnect', client, 'mcp_reconnect', { serverName });
   });
   handle('session.mcpToggle', async ({ appSessionId, serverName, enabled }) => {
     const { id, client } = operation(appSessionId);
@@ -1077,11 +1111,11 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       return { ok: false, message: error.message };
     }
   };
-  handle('session.mcpAuthenticate', async ({ appSessionId, serverName, redirectUri }) =>
-    bounded(() => refusedOr(async () => ({ ok: true as const, answer: await controls.mcpAuthenticate(ready(appSessionId).client, { serverName, ...(redirectUri !== null && { redirectUri }) }) }))),
+  handle('session.mcpAuthenticate', async ({ appSessionId, serverName, redirectUri, pressed }) =>
+    bounded(() => refusedOr(async () => ({ ok: true as const, answer: await controls.mcpAuthenticate(ready(appSessionId, pressed).client, { serverName, ...(redirectUri !== null && { redirectUri }) }) }))),
   );
-  handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl }) =>
-    bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId).client, { serverName, callbackUrl }), { ok: true as const }))),
+  handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl, pressed }) =>
+    bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId, pressed).client, { serverName, callbackUrl }), { ok: true as const }))),
   );
   // Each row with the context window a session in `cwd` would run it with (context-window.ts), worked out at every answer
   // and never cached: the settings it comes from change under a list that does not.
@@ -1496,7 +1530,11 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // that outlasted its exit order's bound across a handover) answers `expired`, and a replay runs nothing
     ledger: OpLedger.open(join(deps.userData, 'supervisor'), SUPERVISOR_FILES.ops, { log, orphanAtOpen: true }),
     // RW6: a Stop that came as a host.op is held to its binding more strictly than this Mac's own window's
-    handler: (name) => (name === 'session.interrupt' ? (input) => interrupt(true)(input as CommandInput<'session.interrupt'>) : own.get(name)),
+    handler: (name) => {
+      if (name === 'session.interrupt') return (input) => interrupt(true)(input as CommandInput<'session.interrupt'>);
+      if (name === 'session.memoryAppend') return (input) => append(true)(input as CommandInput<'session.memoryAppend'>);
+      return own.get(name);
+    },
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();

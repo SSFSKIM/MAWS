@@ -254,7 +254,8 @@ export interface PeerMessage {
   // Tool rows (spec 2026-12-23): a message the sminos plugin's MessageAgent sent, which may name several, and the session
   // its SpawnThread started, whose brief is the message. `parties` is then everyone it names; absent, the one above is
   parties?: MessageParty[];
-  started?: { machine: string | null; outcome: 'started' | 'accepted' | 'failed' | 'unknown' };
+  started?: { machine: string | null; outcome: 'started' | 'accepted' | 'failed' | 'unknown'; request?: string };
+  spawnHint?: { target: string; machine: string; at: string; request?: string }; // G8: from the tool's answer, or sminos's later message
   repaired?: true; // it failed, and a later one of the turn got there
   refs?: RecordedRef[]; // RW10 G7: where a MessageAgent's message stands in the logs it was written in, by which a later step of it is found
 }
