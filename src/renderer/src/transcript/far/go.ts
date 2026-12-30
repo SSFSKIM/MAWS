@@ -164,7 +164,7 @@ useLayout.subscribe((state, before) => {
 export async function locatePlace(tab: AppSessionId, machine: MachineRef, query: string, locate: string): Promise<void> {
   stopGoing(tab);
   const stop = () => { going.delete(tab); setFar(tab, { going: null }); };
-  going.set(tab, { stop, machine });
+  going.set(tab, { machine, stop });
   setFar(tab, { said: null, going: { is: 'finding', share: null } });
   const result = await ipc.invoke('session.search', { query, places: true, locate, ...(machine !== ipc.localMachine && { terminal: true }) }, { machine }).catch(() => null);
   if (going.get(tab)?.stop !== stop) return;
