@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { theirsAlone } from '../../src/endpoint/whose-session';
-import { mintRef } from './fake-services';
-import { HUB } from './sub-harness';
+import { fakeServices, mintRef } from './fake-services';
+import { makeOrg, ORG, HUB, openRemote, sminos, startEndpoint, stopAll, until, waitFor, type Fixture } from './sub-harness';
 import { genesis, iso, memberId, newDevice, revokedDevice, successor, transition } from './org-fixtures';
 
 let dir: string;
@@ -159,7 +159,49 @@ it('a second certificate under the same head can take away the claim, and the de
   expect(await alone()).toBe(false);
 });
 
+it.each([false, true])('a real device reads through a certificate alone only for its sole owner (shared: %s)', async shared => {
+  const started: Fixture[] = [];
+  const path = join(dir, 'mawsd', 'endpoint');
+  const { key, one, two, cert, ref, a, recovery, view } = await setup(shared ? [A, B] : [A], ORG, true, path);
+  const certificates = { certs: [cert], retirements: [] };
+  await view.sync(async () => ({ head: two, chain: [], transitions: [], certificates, more: false }));
+  const services = fakeServices({ profileDir: dir, ref });
+  const org = { ...await makeOrg(), A, a1: a, recovery };
+  try {
+    const f = await startEndpoint(org, started, { key, chain: [one, two], services });
+    const s = await sminos(f, [], ['ownership']);
+    await until(() => f.endpoint.rl10.members.linked(), 'restated');
+    const remote = await openRemote(f, a, A, { certificates });
+    const conversation = '6c000001-0000-4000-8000-0000000000c1';
+    f.host.reads.set('history.window', () => ({ is: 'window', conversation, branch: 'b', before: null, after: 'e', end: true,
+      session: { is: 'ended', at: null, title: null }, events: [] }));
+    await remote.channel.send({ t: 'call', name: 'history.window', id: 'test', input: { of: { conversation }, from: { end: true }, maxBytes: 8192 } });
+    for (let i = 0; i < (shared ? 1 : 2); i++) {
+      const ask = await s.next(m => m.t === 'ownership?', 'sminos read', 1000);
+      s.send({ ...ask, t: 'ownership', standing: 'ended', reason: 'retire', record: 'final', lane: 'B', owners: ['@machine'], named: [], machines: [] });
+    }
+    const out = (await waitFor(remote, m => m.t === 'result' && m.id === 'test', 'page')).output;
+    expect(out).toMatchObject(shared ? { is: 'unavailable' } : { is: 'window', session: { is: 'ended' } });
+  } finally {
+    await stopAll(started);
+  }
+});
+
 it('a delegation with two owners is not one member’s', async () => {
   await setup([A,B], 'test', true);
   expect(await alone()).toBe(false);
+});
+
+// Losing the listing or gaining it rewrites the enrollment's marker outside the adoptions' queue, in answer to the head
+// before: a delivery judged meanwhile, which may hold a removal, is taken all the same.
+it('adopts a delivered state whenever the machine’s listing is written meanwhile', async () => {
+  const { state } = await setup();
+  for (let step = 0; step < 20; step++) {
+    const highWater = 10 + step;
+    const adopting = state.adoptOrg({ ...state.org!, highWater });
+    for (let i = 0; i < step; i++) await Promise.resolve();
+    state.setEnrollment({ ...state.enrollment!, state: step % 2 ? 'org-listed' : 'hub-confirmed' });
+    await adopting;
+    expect(state.org!.highWater).toBe(highWater);
+  }
 });
