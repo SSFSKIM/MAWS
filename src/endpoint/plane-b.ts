@@ -23,7 +23,8 @@
 // stream-catchup.ts), so a remote operation completes and a remote panel follows its session as a local one does.
 //
 // RW5: a `light` subscription's launch goes as one opening in its first state, packed, with the app's own rows as a part
-// of that state (stream-catchup.ts), while the engine host answers for it.
+// of that state (stream-catchup.ts), while the engine host answers for it. RW10 G13: a bounded one to a device that asked
+// `first`, where the engine host answers so, with the launch's tally as another part.
 //
 // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q4, V13): a stopped MAWS-run
 // session's `cards` subscription stays open where both sides listed `rl2.sheet-cards` (`sheetCardsListed`), since its
@@ -34,7 +35,7 @@
 // nothing changes. The probe belongs to the opening that failed: an opening begun while it asks (a status of the session,
 // the link's or the events' return, which SessionStreams opens on) supersedes it, whatever it hears.
 import { ROWS_READ, SessionStreams, type StreamHandle, type StreamSink } from '@shared/host/stream-catchup';
-import { ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { isAppSynthesised } from '@shared/sessions/app-events';
@@ -93,6 +94,7 @@ export class PlaneB implements Plane<SessionSubscription> {
       backlogBytes: ctx.backlogBytes,
       available: false, // none is when the endpoint starts; `onAttachment` says each change
       opens: () => ctx.engineHostLists?.(ENGINE_OPENING_CAPABILITY) === true, // RW5
+      firsts: () => ctx.engineHostLists?.(ENGINE_FIRST_ANSWER_CAPABILITY) === true, // RW10 G13
       inOneBytes: 32 * 1024, // RW5: a third of what a channel starts with on its way (RW7); unpacked, a long return takes a round trip for each such window
       panels: true, // P5 O7 M8: the session's operations and panels' changes, as parts of their own
     });
@@ -102,7 +104,7 @@ export class PlaneB implements Plane<SessionSubscription> {
     const stream: StreamState = { answered: false, openings: 0 };
     this.#states.set(sub, stream);
     const stopped = sub.view === 'cards' && this.#ctx.sheetCardsListed?.(sub.channel) === true ? (reason: 'unavailable' | 'behind') => this.#stopped(sub, reason, stream) : null;
-    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start', light: sub.light }, sinkOf(sub, stopped, stream, () => (this.#unknown.has(sub.session.id) ? 'not-running' : 'service')));
+    const handle = this.#streams.openStream({ app: sub.session.id, cursor: sub.cursor === null ? null : { epoch: sub.cursor.epoch, seq: sub.cursor.seq, ...(sub.cursor.idx === undefined ? {} : { idx: sub.cursor.idx }) }, view: sub.view, from: 'start', light: sub.light, first: sub.first, build: sub.build }, sinkOf(sub, stopped, stream, () => (this.#unknown.has(sub.session.id) ? 'not-running' : 'service')));
     this.#handles.set(sub, handle);
     // Room to send more (credit came, the device took its stream, a hold ended): the journal reads on.
     sub.onRoom = () => this.#streams.room(handle);

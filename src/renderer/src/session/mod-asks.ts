@@ -62,7 +62,7 @@ function trackSelection(client: MawsBridge): { of(appSessionId: AppSessionId): S
       if (kind === 'turn.started') selected.prompted = true;
       else if (kind === 'turn.ended' && selected.prompted) held.delete(appSessionId);
     }
-  }, readAgain(appSessionId) {
+  }, part() {} /* as the whole */, readAgain(appSessionId) {
     if (held.get(appSessionId)?.prompted) held.delete(appSessionId); // the turn it was for may have ended
   } });
   return {

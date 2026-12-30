@@ -383,6 +383,28 @@ describe('by effect, through the channel', () => {
     expect(await send(a, laneB(f, a, 'session.answer', 'app-shared', { requestId: 'rq-perm', answer: allow }))).toBe('ok');
   });
 
+  // RW10 G10: who may only approve answers the plan as it was asked; the mode after it and the conversation are the owners'
+  it('takes manage for a plan’s answer that names a mode or clears the conversation, from who may approve', async () => {
+    const f = await start();
+    const b = await open(f, b1, B);
+    const a = await open(f, a1, A);
+    const answer = (r: Remote, more: Record<string, unknown>) => send(r, laneB(f, r, 'session.answer', 'app-approve', { requestId: 'rq-plan', presentedEventId: 'app-approve:launch-1:1:0', answer: { kind: 'plan', outcome: 'implement', feedback: null, ...more } }));
+    expect(await answer(b, {}), 'admitted, by a step-up').toBe('step-up');
+    for (const more of [{ mode: 'acceptEdits' }, { outcome: 'clear_and_implement' }]) {
+      expect(await answer(b, more)).toBe('grade');
+      expect(await answer(a, more)).toBe('ok');
+    }
+  });
+
+  it('takes converse for Fast and a word to an agent, manage to reload skills', async () => {
+    const f = await start();
+    const b = await open(f, b1, B);
+    expect(await send(b, laneB(f, b, 'session.applyFlagSettings', 'app-shared', { settings: { fastMode: true } }))).toBe('ok');
+    expect(await send(b, laneB(f, b, 'session.tellAgent', 'app-shared', { agentId: 'a1', text: 'also the tests' }))).toBe('ok');
+    expect(await send(b, laneB(f, b, 'session.reloadSkills', 'app-shared', {}))).toBe('grade');
+    expect(await send(b, laneB(f, b, 'session.tellAgent', 'app-orgview', { agentId: 'a1', text: 'also the tests' }))).toBe('grade');
+  });
+
   it('reads nothing of a session the caller holds no rank on, so a refusal can’t tell a private session from none', async () => {
     const f = await start();
     const c = await open(f, c1, C);

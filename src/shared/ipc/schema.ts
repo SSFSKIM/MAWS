@@ -300,6 +300,7 @@ export const HOST_EVENTS = [
   'session.status',
   'session.queue',
   'session.brokerItems',
+  'session.tally',
   'session.catalogChanged',
   'session.operation',
   'session.forgotten',

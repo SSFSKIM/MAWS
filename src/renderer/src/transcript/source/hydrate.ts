@@ -8,6 +8,7 @@ import type { EventId } from '@shared/graph/ids';
 import type { TranscriptSource } from './types';
 
 export interface HydrationSink {
+  start?(): void; // the snapshot is in, and applied next: the source knows by now what its state begins with
   apply(events: SessionEvent[]): void; // one call per batch, in order
   has(id: EventId): boolean; // an id already applied (the reducer's `seen`)
 }
@@ -43,6 +44,7 @@ export function attachSource(source: TranscriptSource, sink: HydrationSink): Att
   const hydrated = source.snapshot().then(
     (snapshot) => {
       if (phase === 'detached') return;
+      sink.start?.();
       applyNew(snapshot);
       phase = 'draining';
       while (buffer.length > 0) applyNew(buffer.shift()!); // a batch arriving during the drain joins the tail

@@ -11,6 +11,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from '../mawsd/client-port';
 import type { MachineParts } from '../mawsd/machine-parts';
+import type { MachineRenew } from '../mawsd/machine-renew';
 
 export interface EndpointServices {
   /** stateDir: <profile>/mawsd/endpoint, 0700; only `unit` binds the tailnet listener by default. */
@@ -98,6 +99,8 @@ export interface EndpointServices {
   channel: { record(entry: NewHostEntry): void };
   /** RW11 H1: what this machine's parts are, `mawsd`'s to know (machine-parts.ts); absent, nothing is known of them. */
   parts?: MachineParts;
+  /** RW11 H5: how the two parts that can be pressed stand, and the press (machine-renew.ts); absent, there is none to press. */
+  renew?: MachineRenew;
   log(line: string): void;
 }
 

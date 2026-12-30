@@ -20,7 +20,7 @@ import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { awayReason, linkFault, linkingWords, removedWords, silentWords, type HubAccess, type LinkWhy } from '@shared/machine/condition';
+import { awayReason, linkFault, linkingWords, removedWords, silentWords, UNDER_WAY_MS, type HubAccess, type LinkWhy } from '@shared/machine/condition';
 import { lastWord, phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
@@ -54,9 +54,9 @@ export const selectShownOffline = (state: Pick<MachinesStore, 'machines'>, machi
 /** The phase now, for an act's handler (a render follows `useLinkPhase`). */
 export const linkPhaseNow = (machine: MachineRef): LinkPhase => phaseOf(useMachines.getState().machines.get(machine), Date.now());
 
-// The phase clock: the time phases are read at. Only a reconnecting machine's phase changes with time alone, at its
-// `since` plus the minute, so the clock moves only then, by one timer armed for the earliest such moment while anything
-// reads it (no tick), and armed again at each roster change. A link that goes down after the clock last moved has its
+// The phase clock: the time phases are read at. Two things change with time alone: a reconnecting machine's phase, at its
+// `since` plus the minute, and a restart that is told as under way (RW11 H5), at its end. So the clock moves only then, by
+// one timer armed for the earliest such moment while anything reads it (no tick), and armed again at each roster change. A link that goes down after the clock last moved has its
 // `since` after it, so it reads reconnecting until its own timer moves the clock.
 let clock = Date.now();
 const readers = new Set<() => void>();
@@ -68,9 +68,9 @@ function arm(): void {
   timer = null;
   let next: number | null = null;
   for (const entry of useMachines.getState().machines.values()) {
-    if (phaseOf(entry, clock) !== 'reconnecting') continue;
-    const at = Date.parse(entry.since) + REMOTE_ACT_PENDING_MS;
-    next = next === null ? at : Math.min(next, at);
+    const moves = (entry.pressed ?? []).map(({ at }) => Date.parse(at) + UNDER_WAY_MS).filter((at) => at > clock);
+    if (phaseOf(entry, clock) === 'reconnecting') moves.push(Date.parse(entry.since) + REMOTE_ACT_PENDING_MS);
+    for (const at of moves) next = next === null ? at : Math.min(next, at);
   }
   if (next === null) return;
   timer = setTimeout(() => {

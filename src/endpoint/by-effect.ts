@@ -10,6 +10,7 @@
 // `/clear`, `/rewind`, `/resume` and every other command take `manage`. A command is read behind leading whitespace and
 // in every text block of a structured message, the highest grade winning, so neither hides one.
 import type { Grade, SessionRank } from '@shared/ipc/grades';
+import { managesSession } from '@shared/sessions/plan-next-mode';
 
 export const NO_RULE = 'no-rule';
 
@@ -60,10 +61,13 @@ const words: EffectRule = (input) => textGrade(input.content);
 /** Event kinds whose answer only says something back: a question, or a MAWS ask (E1 M4b). Every other request executes. */
 export const QUESTION_REQUESTS: ReadonlySet<string> = new Set(['question.requested', 'maws.ask.opened']);
 
-/** An answer takes the pending request's grade: a question `converse`; a permission, plan, dialog or elicitation `approve`. */
+/**
+ * An answer takes the pending request's grade: a question `converse`; a permission, plan, dialog or elicitation `approve`.
+ * RW10 G10: a plan's answer that names the next mode, or clears the conversation, takes what the chip and `/clear` take.
+ */
 const answer: EffectRule = async (input, reads) => {
   const kind = (input.answer as { kind?: unknown } | undefined)?.kind;
-  if (kind !== 'question') return 'approve';
+  if (kind !== 'question') return managesSession(input.answer as object) ? 'manage' : 'approve';
   const pending = await reads.pendingKind(input.appSessionId as string, input.requestId as string);
   return pending === null || QUESTION_REQUESTS.has(pending) ? 'converse' : 'approve';
 };
@@ -74,6 +78,14 @@ const acquire: EffectRule = (input) => {
   if (options === undefined) return 'converse';
   if (typeof options !== 'object' || options === null) return 'manage';
   return Object.keys(options).every((key) => key === 'model' || key === 'effort') ? 'converse' : 'manage';
+};
+
+/** `session.applyFlagSettings` with Fast and nothing else: on, off, or back to the default. */
+export const isFastAlone = (input: unknown): boolean => {
+  const settings = (input as { settings?: unknown } | null)?.settings;
+  if (typeof settings !== 'object' || settings === null || Object.keys(settings).join() !== 'fastMode') return false;
+  const { fastMode } = settings as { fastMode?: unknown };
+  return fastMode === null || typeof fastMode === 'boolean';
 };
 
 export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = {
@@ -103,7 +115,8 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'session.ui.draftEdit': (input) => (input.key === undefined ? 'converse' : NO_RULE), // the mod client repair's U2: as promptEdit
   'session.ui.clientPress': NO_RULE,
   'session.ui.clientMessage': NO_RULE,
-  'session.applyFlagSettings': NO_RULE,
+  // RW10 G10: its row takes Fast alone (offers.ts), as `/fast` is graded; any other flag has no rule.
+  'session.applyFlagSettings': (input) => (isFastAlone(input) ? 'converse' : NO_RULE),
   // The UX wave (U9, M1): offered as an unarchive alone (its row's `accepts`, offers.ts); whatever the patch, it takes the
   // record's owners' rank, never lower (a reader's own fields are `session.reader.update`, offered at `list`).
   'session.update': () => 'manage',
@@ -140,9 +153,11 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   // is never read; the whole model (`sheet.read`) and an upload are offered to nobody (N11, N13).
   'sheet.list': NO_RULE,
   'sheet.read': NO_RULE,
+  'sheet.picture': () => 'view',
   'sheet.body': () => 'view',
   'sheet.put': () => 'converse',
   'sheet.upload': NO_RULE,
+  'sheet.uploadPart': () => 'converse',
   // The question sheet's C9, Track V (E4): a video's bytes are this machine's windows' alone, offered to nobody
   'sheet.file': NO_RULE,
   // C11: a session's previous questions are this machine's alone (its §8.4), offered to nobody

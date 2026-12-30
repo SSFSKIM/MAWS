@@ -8,8 +8,7 @@
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md Z15, Z6): a session of
 // another machine gets that machine's host. It says `by: 'maws'` and mints keys as this one does; a Send is `sheet.put`
 // at the machine (main's adapter makes it one act there and answers it in the sheet's own terms), a body `sheet.body`
-// there, a body the machine could not send to this device `{ kind: 'too-large' }`. It has no `saveImage` (a paste is not
-// offered for another machine in this unit). MAWS issue 1077: a reference's Open file opens its file at that machine, as
+// there, a body the machine could not send to this device `{ kind: 'too-large' }`. A paste stays with the draft until Send. MAWS issue 1077: a reference's Open file opens its file at that machine, as
 // the transcript opens that session's files and the path link below does (U6f), through the window's registered `openFile`.
 //
 // MAWS issue 1073: a path link naming no reference opens as the transcript's path link does, through the window's registered
@@ -32,10 +31,10 @@
 // bound: anything else is `gone`, whatever kind an answer declared. A read the card ended answers `failed` at once and
 // asks for no further page; a page already asked of main may finish there (the bridge has no cancel), and its answer is
 // let go. The loop is the board's (R/task-board-app/host.ts) written again on purpose (E14). Another machine's session's
-// host reads no file (M7's): its card draws a picture as its chip and a video as its name.
+// host reads a picture in pages (on an older machine, through sheet.body), never a recording.
 //
 // The question sheet's C11: this Mac's host has the record's history, the session's previous questions; another
-// machine's has none, so its sheet draws no line for them.
+// machine's names where to read them.
 import type { AttachedFileLoad } from '@shared/attached-files/host';
 import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, boundOf, isVideo, kindOfBytes, type AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
@@ -43,6 +42,8 @@ import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
+import { SHEET_PICTURE_BYTES } from '@shared/ipc/schema/sheet';
+import { pressUploadName } from '@shared/sheet/store';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../composer/editor/attachments';
 import { ipc } from '../../ipc/client';
@@ -52,8 +53,8 @@ import { registeredActions } from '../../transcript/view/registry';
 
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
 
-export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc, held = appSessionId !== null): SheetHost {
-  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client, held);
+export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBridge = ipc, held = appSessionId !== null, paged = false): SheetHost {
+  if (appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine) return remoteSheetHost(appSessionId, machineOf(appSessionId), client, held, paged);
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
@@ -225,11 +226,51 @@ const openPathFor =
   (path, line, { main, agent, conversation }) =>
     registeredActions().openFile(path, line, appSessionId, { main, ...(agent !== undefined && { agent, ...(here && conversation !== undefined && { conversation: conversation as SessionId }) }) });
 
+async function hashOf(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// The reference's hash is the version. Nothing is drawn before the last page proves it.
+async function readRemotePicture(client: MawsBridge, machine: MachineRef, session: string, ref: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  let whole: Uint8Array<ArrayBuffer> | undefined;
+  let offset = 0;
+  while (!whole || offset < whole.length) {
+    if (signal.aborted) return FAILED;
+    const result = await untilEnded(client.invoke('sheet.picture', { session, ref, offset }, { machine }), signal);
+    if (result === 'ended' || !result.ok) return FAILED;
+    const page = result.value;
+    if (!page.ok || page.mediaType !== kind || page.bytes > boundOf(kind)) return GONE;
+    whole ??= new Uint8Array(page.bytes);
+    const bytes = bytesOf(page.data);
+    if (page.offset !== offset || page.bytes !== whole.length || !bytes.length || bytes.length > ATTACHED_PAGE_BYTES || offset + bytes.length > whole.length) return FAILED;
+    whole.set(bytes, offset);
+    offset += bytes.length;
+  }
+  return await hashOf(whole) === ref && !signal.aborted ? urlOf([whole], kind) : FAILED;
+}
+
 // Z15: another machine's session's host.
-function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge, held: boolean): SheetHost {
+function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client: MawsBridge, held: boolean, paged: boolean): SheetHost {
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
+    saveImage: async (_session, image) => {
+      try {
+        const scaled = await downscaleImage(new Blob([image.bytes as BlobPart], { type: image.mediaType }), image.mediaType);
+        if (scaled.bytes > SHEET_PICTURE_BYTES) return { ok: false, why: 'The picture is larger than 5 MiB.' };
+        const picture = { mediaType: scaled.mediaType as SheetImageType, data: scaled.data };
+        const hash = await hashOf(bytesOf(scaled.data));
+        return { ok: true, path: pressUploadName(hash, picture.mediaType), picture };
+      } catch {
+        return { ok: false, why: 'This picture could not be read.' };
+      }
+    },
+    file: (session, { sha256, kind }, signal) => {
+      if (isVideo(kind)) return Promise.resolve(GONE);
+      if (paged) return readRemotePicture(client, machine, session, sha256, kind, signal);
+      return readPicture(() => client.invoke('sheet.body', { session, of: { ref: sha256 } }, { machine }), kind, signal);
+    },
     // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again,
     // and one whose answer did not come (`timeout`) is not said to be unsent
     send: async (session, lines) => {

@@ -31,6 +31,7 @@ import { heldRecord } from '../../lane-a/terminal-records';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
 import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, remoteViewOf, useIsRemoteLaneB, useRemoteLaneBState, useRemoteView } from '../../lane-b/remote-session'; // P5 O7 M2
+import { useRemoteStanding } from '../../lane-b/remote-standing'; // RW10 G10
 import { useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { closedWords, noteOwnPrompt, noteOwnQueued, readerGradeOf, useReaderGrade, useWhomToAsk, whomToAsk } from '../../sessions/share/reader';
@@ -126,6 +127,8 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
   useRemoteLaneBState(appSessionId);
   useRemoteView(appSessionId); // RW4: a view not known to be current closes its requests' answers
   useAttention((s) => isAddress(appSessionId) && s.offline.has(machineOf(appSessionId))); // RW10 G1: a request answered with no watch, while its machine is reached
+  useRemoteStanding(appSessionId); // RW10 G10: what its machine takes (a word to an agent, a plan's next mode), and whose the session is
+  useSessions((s) => s.listed.get(appSessionId)?.mine);
   useReaderGrade(appSessionId); // board 525: a refusal at the member's grade closes the port; subscribed so it renders again
   useWhomToAsk(appSessionId);
   return controlsFor(record, laneA, { appSessionId, client: options.client ?? ipc, ...(options.frame && { frame: options.frame }) });

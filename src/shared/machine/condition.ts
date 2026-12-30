@@ -6,11 +6,16 @@
 // Three rules hold for all of it. A sentence rests on what its own part said, and what nobody said is not known, never
 // well and never broken. What isn't live is told with its time and closes nothing. Of what is in the way, the first by
 // what it blocks is the one a surface leads with.
+//
+// A restart that was asked for from here (RW11 H5) is told as what is under way, for as long as nothing else is known of it
+// and no longer than UNDER_WAY_MS; what its question and the page say of it is ./restart-words'.
 import { formatAgo } from '../app/date-format';
 import type { LinkPhase } from '../ipc/remote-unavailable';
 import type { MachineState } from '../ipc/schema/machines';
 import type { OrgStatus } from '../ipc/schema/org';
 import { phaseOf, silentWords } from './link-phase';
+import { partOf, type Pressed, type RestartPress } from './press';
+import { MACHINE_RESTART_CAPABILITY, type RestartPart } from './restart';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type Activity, type MachineFacts, type Part, type PartSays } from './says';
 
 export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
@@ -25,7 +30,7 @@ export const NOTHING_KNOWN: LinkWhy = { here: false, incompatible: false, hub: n
 /** Where the way ends, where the app isn't allowed, what doesn't work there, what sminos lacks, and what only the picture of it lacks. */
 export type FaultKind = 'route' | 'permission' | 'service' | 'bridge' | 'view';
 /** What a press may be, by name; the window says what each does, and a name with nothing behind it draws no button. */
-export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'update-maws' | 'restart-chats' | 'restart-terminals' | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
+export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'update-maws' | RestartPress | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
 export type FaultName =
   | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old'
   | 'chats' | 'terminals' | 'claude-missing' | 'claude-signed-out' | 'sminos-missing' | 'sminos-stopped' | 'sminos-apart'
@@ -68,6 +73,24 @@ export interface Condition {
 export const LOOK_STANDS_MS = 60_000;
 /** When what a look found was so, once that is a while ago; null: it stands, or isn't a look's. */
 export const lookedThen = (says: PartSays | undefined, now: number): string | null => (says?.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null);
+
+/** How long a restart is told as under way for want of another word; then the machine is told as it is. */
+export const UNDER_WAY_MS = 5 * 60_000;
+type Asked = Pick<MachineState, 'pressed' | 'said'>;
+/** The restart asked of the part whose end nobody said yet, however long ago it was asked. */
+export const askedOf = ({ pressed }: Pick<Asked, 'pressed'>, part: RestartPart): Pressed | null => pressed?.find(({ press, stands }) => press !== 'end-older-terminals' && partOf(press) === part && (stands === 'sent' || stands === 'taken')) ?? null;
+/** Chats' part can't write what is asked, by its own word. */
+const cantWrite = ({ said }: Asked): boolean => said?.heard?.facts?.parts.chats?.why === 'record';
+/** Whether the restart of the part waits for a quiet moment, which the machine took it for: one that can't write what is asked serves on until then. */
+export const waits = (entry: Asked, part: RestartPart): boolean => part === 'chats' && askedOf(entry, part)?.stands === 'taken' && cantWrite(entry);
+const isUnderWay = (entry: Asked, part: RestartPart, now: number): boolean => {
+  const asked = askedOf(entry, part);
+  return asked !== null && now - Date.parse(asked.at) < UNDER_WAY_MS && !waits(entry, part);
+};
+/** A restart of chats that was given up for a reason that still stands. */
+const notYet = (entry: Asked, part: RestartPart): boolean => part === 'chats' && cantWrite(entry) && entry.pressed?.some(({ press, stands, why }) => press === 'restart-chats' && stands === 'undone' && why !== undefined) === true;
+/** Whether main is to look, while the machine's page is open, what has become of a restart that waits there or was given up. */
+export const looksAfter = (entry: Asked): boolean => waits(entry, 'chats') || notYet(entry, 'chats');
 
 const START: readonly Activity[] = ['chat', 'session', 'terminal'];
 const DOING: Record<Activity, { one: string; many: boolean }> = {
@@ -143,31 +166,39 @@ export function awayReason(phase: LinkPhase, machine: string, why: LinkWhy = NOT
 export const linkingWords = (phase: LinkPhase, machine: string): string | null => (phase === 'connecting' ? `Connecting to ${machine}…` : phase === 'reconnecting' ? `Reconnecting to ${machine}…` : null);
 
 type There = Fault['there'];
+/** A restart by hand looks for no room itself. */
+const there = (machine: string): string => `see that the disk of ${machine} has room, and run this there`;
+export const restartThere = (machine: string): NonNullable<There> => ({ words: `If that doesn’t help, ${there(machine)}:`, line: LINES.maws });
 const HOSTS = {
-  chats: { runs: 'runs chats', short: 'chats', press: 'restart-chats', record: LINES.chats },
-  terminals: { runs: 'runs terminals', short: 'terminals', press: 'restart-terminals', record: LINES.maws },
-} as const;
+  chats: { runs: 'runs chats', short: 'chats', press: 'restart-chats', mends: ['stopped', 'record'], record: LINES.chats },
+  terminals: { runs: 'runs terminals', short: 'terminals', press: 'restart-terminals', mends: ['stopped', 'other-build'], record: LINES.maws },
+} as const satisfies Record<RestartPart, { mends: readonly PartSays['why'][] } & Record<string, unknown>>;
 
-function hostFault(part: 'chats' | 'terminals', { is, why }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
+/** `restart`: a restart of it from here is under way, waits there for its moment, can't be yet, or can be asked for; null: it is none of this Mac's. */
+function hostFault(part: RestartPart, { is, why }: PartSays, machine: string, blocks: readonly Activity[], restart: 'under-way' | 'waits' | 'not-yet' | 'offered' | null): Fault | null {
   if (is === 'ok' || is === 'unknown') return null;
-  const { runs, short, press, record } = HOSTS[part];
+  const { runs, short, press, mends, record } = HOSTS[part];
   const it = `The part of MAWS that ${runs} on ${machine}`;
+  if (restart === 'under-way' && is !== 'restarting') return fault(part, 'service', blocks, `${it} is being restarted`, 'restarting', why === 'record' ? { why } : {});
+  const presses: readonly Press[] = restart === 'offered' && (mends as readonly PartSays['why'][]).includes(why) ? [press, 'check'] : ['check'];
   if (is === 'restarting') return fault(part, 'service', blocks, `${it} is restarting`, 'restarting');
   if (why === 'other-build') {
     return fault(part, 'service', blocks, `Another version of MAWS on ${machine} still ${runs}, and this one waits for it`, 'waits for another MAWS', {
-      presses: [press, 'check'], there: { words: 'It goes on by itself once the other version has nothing left to run.', line: null },
+      ...(why !== undefined && { why }), presses, there: { words: 'It goes on by itself once the other version has nothing left to run.', line: null },
     });
   }
   const [words, row] =
     why === 'stopped' ? [`${it} has stopped`, `${short} have stopped`]
-    : why === 'record' ? [`${it} takes nothing from here until it is restarted`, `${short} need a restart`]
+    : why === 'record' ? [`${short.charAt(0).toUpperCase()}${short.slice(1)} on ${machine} need a restart`, `${short} need a restart`]
     : why === 'no-answer' ? [`${it} doesn’t answer it`, `${short} don’t answer`]
     : [`${it} doesn’t work`, `${short} don’t work`];
-  const there: There =
-    why === 'record' ? { words: `To restart it, run this on ${machine}:`, line: record }
-    : why === 'stopped' ? { words: `To start it again, run this on ${machine}. What runs there goes on:`, line: LINES.maws }
-    : { words: `Restarting ${machine} mends it.`, line: null }; // something holds its place that only the machine can end
-  return fault(part, 'service', blocks, words, row, { ...(why !== undefined && { why }), presses: [press, 'check'], there });
+  const toDo: There =
+    restart === 'waits' || restart === 'not-yet' ? null
+    : why === 'record' ? { words: `To restart them, ${there(machine)}:`, line: record }
+    // what takes up the chats again without room to write ends them
+    : why === 'stopped' ? { words: `To start it again, ${part === 'chats' ? there(machine) : `run this on ${machine}`}. What runs there goes on:`, line: LINES.maws }
+    : { words: `${why === 'no-answer' ? 'It is tried again by itself. ' : ''}Restarting ${machine} mends it.`, line: null }; // something holds its place that only the machine can end
+  return fault(part, 'service', blocks, words, row, { ...(why !== undefined && { why }), presses, there: toDo });
 }
 
 function claudeFault({ is, settings }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
@@ -270,8 +301,9 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
     found.set(part, told);
     faults.push(told);
   };
-  tell('chats', parts.chats, (says, on) => hostFault('chats', says, machine, on));
-  tell('terminals', parts.terminals, (says, on) => hostFault('terminals', says, machine, on));
+  const restart = (part: RestartPart) => (isUnderWay(entry, part, now) ? 'under-way' : waits(entry, part) ? 'waits' : notYet(entry, part) ? 'not-yet' : mayRestart(entry, live) ? 'offered' : null);
+  tell('chats', parts.chats, (says, on) => hostFault('chats', says, machine, on, restart('chats')));
+  tell('terminals', parts.terminals, (says, on) => hostFault('terminals', says, machine, on, restart('terminals')));
   tell('claude', claude, (says, on) => claudeFault(says, machine, on));
   tell('sminos', parts.sminos, (says, on) => sminosFault(says, machine, on, facts?.platform, claude?.settings));
 
@@ -294,6 +326,12 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   faults.sort((a, b) => weight(a) - weight(b));
   return { ...base, does, faults, first: faults[0] ?? null, parts: claude === undefined ? parts : { ...parts, claude } };
 }
+
+/** Whether this person may ask a restart of it: by its own word now, and where it takes one. */
+const mayRestart = ({ said, capabilities }: MachineState, live: boolean): boolean => live && said?.heard?.may?.manage === true && capabilities?.includes(MACHINE_RESTART_CAPABILITY) === true;
+/** Whether terminals of an older service can be ended from here, by who may use the terminals there too, since nobody else is told of one. They work, so they are no fault, and only the machine's page tells of them. */
+export const endsOlder = (entry: MachineState, { phase, parts }: Condition): boolean =>
+  entry.said?.heard?.older === true && parts.terminals?.is === 'ok' && entry.said.heard.may?.terminal === true && mayRestart(entry, phase === 'up' && entry.said.heard.live);
 
 /**
  * Whether what runs there is told only as it was last heard, of a machine that is reached: the part that knows of it has

@@ -4,7 +4,7 @@ import { GRACE_MS } from '@shared/intent/words';
 import { MoreSchema, REMOTE_UPLOAD_PART_BYTES, type SavePart } from '@shared/ipc/schema/files';
 import type { ActHandle, ActOutcome, RemoteLink } from './link';
 
-export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle): Promise<ActOutcome & { interrupted?: true }> {
+export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle, mode: 'effect' | 'stage' = 'effect'): Promise<ActOutcome & { interrupted?: true }> {
   const bytes = body.length;
   const id = randomUUID();
   const sha256 = createHash('sha256').update(body).digest('hex');
@@ -43,7 +43,9 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       const handle = make(part, next === bytes);
       if (next === bytes) {
         // The commit still needs an answer, but a long interruption cancels any following act (a caption).
-        const answer = await handle.outcome;
+        // A content-addressed staging is not the Send. Release its draft on a long cut even while the query continues.
+        const answer = await (mode === 'stage' ? Promise.race([handle.outcome, cut]) : handle.outcome);
+        if (answer === null) return interrupted;
         return expired || (lost !== null && now() - lost > GRACE_MS) ? { ...answer, interrupted: true } : answer;
       }
       const answer = await Promise.race([handle.outcome, cut]);
@@ -51,7 +53,8 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       if (answer.state !== 'done') return answer;
       const more = MoreSchema.safeParse(answer.result);
       if (!more.success || more.data.offset !== next) {
-        if ((answer.result as { status?: unknown } | null)?.status === 'refused') return answer;
+        const result = answer.result as { status?: unknown; ok?: unknown } | null;
+        if (result?.status === 'refused' || result?.ok === false) return answer;
         return interrupted;
       }
       offset = next;

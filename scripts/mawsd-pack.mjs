@@ -11,6 +11,7 @@
 //                                T23), which mawsd serves from one directory above its own entry; a tree without its
 //                                index.html is refused unless --no-page packs without it (a mawsd of such a pack reads
 //                                `no-bundle`), for the callers that pack what a main-only or an e2e build made
+//   mods/maws-tell/**            the built-in mod a person's word to an agent goes through, which every engine is given
 //   node_modules/…               the production closure of the externals the bundle guard allows (node-pty alone: zod
 //                                and the MCP SDK are bundled since acceptance 14's margin fix), copied from the
 //                                installed tree as Node would resolve them; on Linux, only as it loads there
@@ -289,6 +290,7 @@ export async function pack({
   let release;
   try {
     cpSync(join(root, 'out', 'main'), join(staged, 'out', 'main'), { recursive: true });
+    cpSync(join(root, 'mods', 'maws-tell'), join(staged, 'mods', 'maws-tell'), { recursive: true }); // src/engine-host/launch.ts `tellModDir`
     if (page) cpSync(join(root, 'out', 'sheet-page'), join(staged, 'out', 'sheet-page'), { recursive: true });
     for (const dir of closure(root, EXTERNALS)) {
       // each package without its own node_modules: what it needs from there is in the closure, under its own path

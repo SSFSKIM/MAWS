@@ -463,7 +463,7 @@ export class PressRoad {
           }
           files.set(sha256, path);
         }
-        const staged = await this.#handOver(handed, sweep, null, (j) => kind.stage!(j.press, files));
+        const staged = await this.#handOver(handed, sweep, null, (j, h) => kind.stage!(j.press, files, () => this.#on(sweep) && j.holds(h.kept)));
         if ('ended' in staged) return 'ended';
         // `stage` handed over is settled before anything else, the scratch it reads removed only after it
         const done = 'gave' in staged ? await settled(staged.gave) : null;

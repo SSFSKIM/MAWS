@@ -159,7 +159,11 @@ for (const carrier of ['relay', 'direct'] as const) {
       expect(remote.doc.attrs.attachments).toEqual([]);
       // The durable record precedes the message on the wire. Cut within the route's propagation delay, before a reply.
       const file = join(profile, 'intents', 'intents.json');
-      const sending = () => (JSON.parse(readFileSync(file, 'utf8')) as { intents: { draft: string; stands: string; attempt?: { name: string } }[] }).intents.some((m) => m.stands === 'out' && m.draft === remote.updatedAt && m.attempt?.name === 'session.send');
+      const record = () => (JSON.parse(readFileSync(file, 'utf8')) as { intents: { draft: string; stands: string; attempt?: { name: string } }[] }).intents.find((m) => m.draft === remote.updatedAt);
+      const sending = () => {
+        const message = record();
+        return message?.stands === 'out' && message.attempt?.name === 'session.send';
+      };
       await quoting(expect.poll(sending, { timeout: 60_000, intervals: [5] }).toBe(true), said);
       route.cut();
       await s.linkIs('not up');
@@ -167,6 +171,9 @@ for (const carrier of ['relay', 'direct'] as const) {
       await held.a!.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
       await held.a!.cleanup();
       held.a = null;
+      // A cut between recording and transmitting the send can settle it as definitely not sent
+      // before quit. Only an unresolved send keeps a record and recovers onto a message line.
+      const onLine = record() !== undefined;
       route.restore();
       await s.launch();
       await s.moved(app);
@@ -178,18 +185,30 @@ for (const carrier of ['relay', 'direct'] as const) {
         const size = (saved: unknown) => (saved as Saved | null)?.doc?.attrs?.attachments?.[0]?.data.length ?? 0;
         return [Math.max(0, ...local.value.intents.map((i) => size(i.draft))), Math.max(0, ...lines.value.intents.map((i) => size(i.doc)))];
       });
-      await quoting(expect.poll(copies, { timeout: 30_000, message: 'the local intent and the recovered message both have all the bytes' }).toEqual([bytes * 4 / 3, bytes * 4 / 3]), said);
       const send = main(s.page).getByRole('button', { name: 'Send again', exact: true });
-      await expect(send).toBeVisible({ timeout: 30_000 });
-      await s.shot('recovered');
+      if (onLine) {
+        await quoting(expect.poll(copies, { timeout: 30_000, message: 'the local intent and the recovered message both have all the bytes' }).toEqual([bytes * 4 / 3, bytes * 4 / 3]), said);
+        await expect(send).toBeVisible({ timeout: 30_000 });
+      } else {
+        await quoting(expect(main(s.page).getByRole('status', { name: 'Your message' })).toContainText('wasn’t sent', { timeout: 30_000 }), said);
+        await expect(composerOf(s.page)).toHaveText('Read the whole file.');
+        await expect(main(s.page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
+        expect(await copies()).toEqual([bytes * 4 / 3, 0]);
+      }
+      await s.shot(onLine ? 'recovered' : 'returned');
       expect(await s.written(app)).toHaveLength(0);
-      await send.click();
+      if (onLine) await send.click();
+      else {
+        await composerOf(s.page).click();
+        await s.page.keyboard.press('Enter');
+      }
       await quoting(expect.poll(async () => (await s.written(app)).length, { timeout: 60_000 }).toBe(1), said);
       const { journalPath } = await b.request<{ journalPath: string }>('session.status', { appSessionId: app });
       const sent = readFileSync(journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { type: string; message?: { content: unknown } } }).filter((r) => r.direction === 'out' && r.frame.type === 'user');
       expect(sent).toHaveLength(1);
       const blocks = sent[0]!.frame.message!.content as { type: string; source?: { data: string }; text?: string }[];
-      expect(blocks.find((block) => block.type === 'text')?.text).toContain('Read the whole file.');
+      expect(blocks.map((block) => block.text).join('').match(/Read the whole file\./g)).toHaveLength(1);
+      expect(blocks.filter((block) => block.type === 'document')).toHaveLength(1);
       const sentPdf = Buffer.from(blocks.find((block) => block.type === 'document')?.source?.data ?? '', 'base64');
       expect(sentPdf.length).toBe(bytes);
       expect(sentPdf.subarray(-7).toString()).toBe('\n%%EOF\n');

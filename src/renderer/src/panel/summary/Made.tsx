@@ -15,6 +15,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { SLOW_TICK_MS, useTicker } from '../../tools/agents/subagents/shared';
 import { openArtifactInPanel } from '../../tools/artifacts/ArtifactsTool';
 import { openFile } from '../../tools/code/open-file';
+import { EarlierNote, useHeldInPart } from '../../lane-b/EarlierNote'; // RW10 G13
 import { Mark } from '../../ui/Mark';
 import { Standing } from '../../ui/standing';
 import { CARDS_COPY } from '../copy';
@@ -43,12 +44,14 @@ export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const more = useCardChoice(appSessionId, 'made-all', false);
   const now = useTicker(made.length > 0, SLOW_TICK_MS);
   const failed = listed && !offline && unread !== null;
-  if (made.length === 0 && !failed) return null; // nothing made, or not read yet: no card is drawn for either
+  const inPart = useHeldInPart(appSessionId); // RW10 G13: what was made earlier isn't known
+  if (made.length === 0 && !failed && !inPart) return null; // nothing made, or not read yet: no card is drawn for either
   const over = made.length > ROWS + 1 ? made.length - ROWS : 0;
   return (
     <CardFrame title={COPY.title} right={made.length > 0 ? made.length : null} onInside={setInside}>
       {(more.open || over === 0 ? made : made.slice(0, ROWS)).map((one) => <MadeRow key={one.id} appSessionId={appSessionId} made={one} now={now} />)}
       {over > 0 && !more.open && <MoreButton expanded={false} onClick={more.onToggle}>{COPY.earlier(over)}</MoreButton>}
+      {(more.open || over === 0) && <EarlierNote appSessionId={appSessionId} count={all.length} onLoad={() => setInside(false)} className="pr-2 pl-[29px]" />}
       {failed && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: unread, retry: () => refreshLibrary() }} />}
     </CardFrame>
   );

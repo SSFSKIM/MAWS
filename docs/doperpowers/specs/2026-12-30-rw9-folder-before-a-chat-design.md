@@ -30,7 +30,7 @@ At Recomposition the coordinator draws at least two paths no child was given.
 
 Read on `40251e4257`; nothing measured yet.
 
-- **On this Mac Files works already.** A chat not started yet has a setup intent, and the files service reads its folder from that (`src/services/files/allowlist.ts`). A terminal there has no directory of its own to start in (found by Recomposition: F8). It has a space and a row (`src/renderer/src/sidebar/drafts.ts`).
+- **On this Mac Files and the Git tools work already.** A chat not started yet has a setup intent, and the files service reads its folder from that (`src/services/files/allowlist.ts`). A terminal there had no directory of its own to start in (found by Recomposition, given by F8). It has a space and a row (`src/renderer/src/sidebar/drafts.ts`).
 - **For another machine it doesn't.** The choice of machine and folder is only in the window's memory (`src/renderer/src/sessions/remote-spawn.ts`, `SpawnTarget`). Every remote file and Git call must name a session the host knows (`src/endpoint/offers.ts`). So the tools beside such a chat are empty.
 - **On Send the space is already handed to the new session** (`useLayout.handOver`), the tabs with it.
 - Terminals, port forwards, the folder browser, Add project and a spawn need the machine, not a session. A terminal is adopted by a pair of session id and tab label that the host doesn't check against a session.
@@ -148,10 +148,28 @@ This document gets one architectural review. F1 gets a spec of its own and a rev
 | F5 | direct | `5ac96d8b8c` | #1380, #1382, #1385, #1388, #1394 | landed | [Report](2026-12-30-rw9-f5-report.md). Terminal, forwarding and the hand-over at Send landed, played end to end on a Linux host. Typed keys while a machine is away: sent only if it is back within 5 s, as a message is, else let go, and the tab says so, in sessions too (#1388). Another machine's pages keep their real address, in storage of that machine's own (#1394); a form that crosses between a site and such a page loses the tab's earlier history |
 | F6 | direct | `c95d1d5ab3` | #1389 | landed | [Report](2026-12-30-rw9-f6-report.md). The start answers when the chat is ready; the message is asked about apart. After a quit, or a link gone for over 5 s, it waits in the box. First sign of a press within 40 ms. A file sent with the first message goes by the session's path, as every session's does. No Linux host played in the app, and the engine there was the recorded one: F7's |
 | F7 | direct | `155afa0213` | #1420 | landed | [Proof](../ledgers/2026-12-30-rw9-f7-integrated-proof.md), `23efb17558`: nothing in the wrong folder, nothing twice, no text lost, on Mac–Mac, Linux–Linux and Mac–Linux. The first message's files go to the folder the chat was started in since #1406 |
-| F8 | direct | `24dadee4f1` | #1436, #1440 | in-flight | The three journeys and what they found (`b2cc01c46a`) are in; the terminal in a chat of this Mac is in its last checks |
+| F8 | direct | `24dadee4f1` | #1436, #1440 | landed | The three journeys and what they found (`b2cc01c46a`), then the terminal in a chat of this Mac (`2e5a829d32`). A chat in no project says as before that it starts with the first message, since its folder is made at Send. Left: discarded right after a reload, before this Mac's shells are found, such a chat leaves its shell running |
 | F9 | direct | `24dadee4f1` | #1432 | landed | `ff4d397183`. 6 of the review's 13 findings. Shipped with, and logged: a subfolder replaced by an identical copy before a session saves a file begun in it |
-| F10 | direct | `24dadee4f1` | #1433 | in-flight | After F9. 5 of the 13. Shipped with, and logged: a known project's folder replaced within the second before its start is pressed starts by path, as before RW9 |
+| F10 | direct | `24dadee4f1` | #1433 | landed | `87a4253fa6`. 5 of the 13. A signed-out Mac keeps its writer's chats in sight and holds Send; another member who signs in sees none of them. Shipped with, and logged: a known project's folder replaced within the second before its start is pressed starts by path, as before RW9 |
 
 ## Outcomes & Retrospective
 
-Pending: written after Recomposition verifies Parent-Level Acceptance.
+**What stands.** A person picks a machine and a folder in New chat and works there at once: files, Git, a terminal and the pages served there, over the direct route and the relay, with a Mac or a Linux host. No session is made for it. The first message starts one chat in exactly that folder, and everything open beside it goes on.
+
+**Parent-Level Acceptance** is met, each point played: 1 to 4 on two Macs' daemons, on two Linux hosts and from a Mac to a Linux host; 5 and 6 by hand on both routes ([F7's proof](../ledgers/2026-12-30-rw9-f7-integrated-proof.md)). No tool's median is more than 22 ms over the same tool in a session.
+
+**Recomposition ran twice.** The first drew three journeys no part was given (three places of one name on three machines; a folder and a session in one checkout; MAWS replaced on either side with a folder open) and one review of the whole unit. They found 13 faults, and one thing missing: a chat on this Mac had no terminal. All became F8 to F10 or were mended with the journeys (#1436). On master with all of it (`2e5a829d32`) 14 of the 15 scenes of folders passed at once; in the fifteenth the app had lost nothing, and the scene asked too much: a send known not to have gone, which is not kept as a message across a quit, came back into the box with its words and its file, where the scene looked for a message line. It now holds both endings (#1445).
+
+**What the parts had missed** lay mostly between them, and half of it in sessions too: a terminal made shorter while a program wrote stopped following its output for good; an archived tab counted as a file's holder; words were chosen for another cause than the one that held.
+
+**What kept returning** was one mistake: working out where something belongs from a bare path or from the chat's id. It was behind the review's findings on F2, most of F9 and the first review of F8. What ended it is a rule: a tab keeps the machine and the chat it was opened for, and nothing is re-pointed.
+
+**Left, and known:**
+
+- A folder replaced and then put back asks for "Open this one"; a right given back while the chat is in front is noticed on coming back to it.
+- A new worktree made at Send, a known project's folder replaced within the second before its start, and a subfolder replaced before a session's save go by path, as before RW9.
+- Keys typed into a link that died in silence can arrive up to about 21 s later. A terminal pinned from a chat isn't restored after a restart of the app.
+- PDF export from a Linux host saves nothing. `lvh.me` names don't reach another machine's page.
+- A save in a session whose worktree is gone names the wrong reason, above a notice that names the right one.
+- A signed-out Mac says why Send is held, with no button there to sign in (RW11's H4).
+- Not played: a real network between two homes with a folder open, and a window at its normal frame rate on Linux.

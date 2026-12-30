@@ -110,7 +110,7 @@ function createStoreDiagnosticsStore(client: MawsBridge, options: { flushMs?: nu
           if (followed?.appSessionId === state.appSessionId && state.agentId === null) set({ followed: { ...followed, state } });
         }),
         // every session's: a diagnostics surface, off in the scene (M3). A row followed reads its own history.
-        listenToLaunch(client, {}, { events: ({ how, appSessionId, events }) => void (how !== 'whole' && addEvents(appSessionId, events)), readAgain() {} }),
+        listenToLaunch(client, {}, { events: ({ how, appSessionId, events }) => void (how !== 'whole' && addEvents(appSessionId, events)), part() {}, readAgain() {} }),
       ];
 
       const readState = () => {

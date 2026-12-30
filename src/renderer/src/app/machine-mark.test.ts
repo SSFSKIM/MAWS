@@ -3,12 +3,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
+import { addressOf } from '@shared/machine/address';
+import { UNDER_WAY_MS } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
-import { phaseOf, useLinkPhase, useLinkWords } from './machine-mark';
+import { phaseOf, useAwayReason, useLinkPhase, useLinkWords, useMachineMark, usePhaseClock } from './machine-mark';
 
 const THIRD_MACHINE = 'ThirdMachineRef0000000' as MachineRef;
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
@@ -65,6 +67,16 @@ describe('the words of a link that is not up', () => {
 
 describe('the phase as time passes', () => {
   beforeEach(() => vi.useFakeTimers({ now: NOW }));
+
+  it('moves at the end of the time a restart is told as under way, and says of a silence in it what it says of any', () => {
+    roster(studio({ state: 'down', since: ago(REMOTE_ACT_PENDING_MS), pressed: [{ press: 'restart-terminals', at: ago(120_000), stands: 'taken' }] }));
+    const { result, unmount } = renderHook(() => ({ clock: usePhaseClock(), words: useLinkWords(OTHER_MACHINE, 'Studio'), why: useAwayReason(OTHER_MACHINE, 'Studio'), short: useMachineMark(addressOf(OTHER_MACHINE, 'b1')).short }));
+    const silent = { words: 'Studio doesn’t answer', why: 'Studio doesn’t answer', short: 'doesn’t answer' };
+    expect(result.current).toEqual({ clock: NOW, ...silent });
+    act(() => void vi.advanceTimersByTime(UNDER_WAY_MS - 120_000));
+    expect(result.current).toEqual({ clock: NOW + UNDER_WAY_MS - 120_000, ...silent });
+    unmount();
+  });
 
   it('turns a reconnecting machine offline at since plus the minute, by one timer', () => {
     roster(studio({ state: 'down', since: ago(10_000) }));
