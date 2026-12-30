@@ -144,12 +144,13 @@ export class MachineRestart {
     if (fault === null || renew === null || (fault.ends === 'told' && terminals.length === 0)) {
       return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && known), goesOn: true } };
     }
+    const asked = renew.renewing(of) && { asked: true as const }; // a page that waits for it learns here that it was given up
     if (of === 'terminals') {
       const stops = fault.ends === 'told' ? terminals : [];
-      return { can: 'yes', start: this.#word(of, fault, stops), stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole && placed), goesOn: whole } };
+      return { can: 'yes', start: this.#word(of, fault, stops), ...asked, stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole && placed), goesOn: whole } };
     }
     const why = fault.older ? 'older' : renew.room();
-    return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };
+    return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), ...asked, stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };
   }
 
   /**
