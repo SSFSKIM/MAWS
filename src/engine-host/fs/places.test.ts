@@ -308,6 +308,28 @@ describe('history.window', () => {
     client.stop();
   });
 
+  it('keeps the exact agent and workflow links, not their reports, when a result is too large', async () => {
+    for (const [name, launch, kept = launch] of [
+      ['Agent', { agentId: 'child' }],
+      ['Task', { agentId: 'later', isAsync: true }],
+      ['Workflow', { status: 'async_launched', taskId: 'task', runId: 'run' }],
+      ['Workflow', { status: 'failed', taskId: 'task', runId: 'run' }, null],
+      ['Agent', { agentId: '"'.repeat(5000) }, null], // fits in characters but not as JSON; never cut an id
+    ] as const) {
+      const call = { type: 'assistant', uuid: 'b', parentUuid: 'a', message: { role: 'assistant', id: 'api', content: [
+        { type: 'tool_use', id: 'tool', name, input: { prompt: 'go' } },
+      ] } };
+      const report = 'x'.repeat(9000);
+      const result = { ...user('c', 'b', [{ type: 'tool_result', tool_use_id: 'tool', content: report }]), toolUseResult: { ...launch, report, other: 'not a link' } };
+      const client = setup(new MemoryFileReader(lines(user('a', null), call, result)));
+      const page = await client.page(after(await client.page(place('b'))));
+      expect(page.events).toMatchObject([{ kind: 'tool.result', toolUseId: 'tool', content: '' }]);
+      expect(page.events.find(e => e.kind === 'tool.result')?.structured).toEqual(kept);
+      expect(page.omitted?.[0]?.event).toBe(page.events[0]?.id);
+      client.stop();
+    }
+  });
+
   it('omits oversized media by name and keeps every word beside it', async () => {
     const file = new MemoryFileReader(lines(user('a', null, [{ type: 'image', data: 'x'.repeat(9000) }, { type: 'text', text: 'hello' }])));
     const { page, stop } = setup(file);
