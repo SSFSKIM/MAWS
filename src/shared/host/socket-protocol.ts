@@ -275,6 +275,8 @@ export const ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY = 'engine.requestBoundAnswer
 // `session.opening` and `session.content`. Read by the services front for a window here (`session.open`) and by the
 // endpoint for a device's `light` subscription: with none that lists it, both read the launch as they did before.
 export const ENGINE_OPENING_CAPABILITY = 'engine.opening';
+/** RW10 G13: bounded openings, pages and tallies, only for a reader that asks for first. */
+export const ENGINE_FIRST_ANSWER_CAPABILITY = 'engine.first-answer';
 // RW6 (docs/doperpowers/specs/2026-12-28-rw6-wait-report.md): on the engine host's welcome, that it takes
 // `session.send.waited`. The endpoint states that a message may wait for an app session (`session.stated`'s `waits`) only
 // where the engine host lists it, and hands no other one the command.

@@ -171,3 +171,18 @@ describe('ipc schema', () => {
     expect(layout.storedAttachTabsSchema(local).parse(value)).toEqual(value);
   });
 });
+
+it('a first answer is opt-in; going back binds both the launch and the build that placed its events', () => {
+  const ask = { appSessionId: 's' };
+  const before = { seq: 10, idx: 1 };
+  const legacy = { launchId: 'L', events: [], light: [], lightThrough: null, lastSeq: 10 };
+  const read = session.commands['session.opening'];
+  expect(read.input.parse(ask)).toEqual(ask);
+  expect(read.output.parse({ opening: legacy })).toEqual({ opening: legacy });
+  expect(read.input.parse({ ...ask, first: true })).toMatchObject({ first: true });
+  const first = { ...legacy, kind: 'first', build: 'b', from: before, short: { work: 513 }, olderMessageKnown: false };
+  expect(read.output.parse({ opening: first })).toEqual({ opening: first });
+  const page = { ...ask, launchId: 'L', before, maxBytes: 4096 };
+  expect(session.commands['session.earlier'].input.safeParse(page).success).toBe(false);
+  expect(session.commands['session.earlier'].input.parse({ ...page, build: 'b' })).toMatchObject(page);
+});

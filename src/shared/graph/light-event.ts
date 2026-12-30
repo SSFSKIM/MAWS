@@ -67,6 +67,13 @@ export function marked(events: readonly SessionEvent[], light: readonly { at: nu
 
 /** The most an opening's events may come to, as JSON. */
 export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+// RW10 G13. UTF-8 JSON, including the marks. A page may spend its newest bytes on content.
+export const FIRST_ANSWER_BYTES = 384 * 1024;
+export const WITNESS_BYTES = 128 * 1024;
+export const EARLIER_CONTENT_BYTES = 256 * 1024;
+export const SMALLEST_EVENT_BYTES = 2 * 1024;
+export const FIRST_ROWS_BYTES = 64 * 1024;
+export const FIRST_ANSWER_CAPABILITY = 'rl2.first-answer';
 /** One read of the content an opening leaves light, unless its reader asks for a larger one. */
 export const CONTENT_STEP = 1024 * 1024;
 
