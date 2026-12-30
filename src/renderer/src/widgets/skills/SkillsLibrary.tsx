@@ -144,6 +144,7 @@ export interface SkillDetailExtras {
   actions?: ReactNode;
   alert?: ReactNode;
   note?: ReactNode;
+  onMachines?: ReactNode; // RW10 G11 P6: which of the person's other machines have it
 }
 export function SkillDetail({ row, onBack, onUse, backTo = S.list, extras = {} }: { row: SkillRow; onBack(): void; onUse?(name: string): void; backTo?: string; extras?: SkillDetailExtras }) {
   const root = useRef<HTMLDivElement>(null);
@@ -185,6 +186,7 @@ export function SkillDetail({ row, onBack, onUse, backTo = S.list, extras = {} }
         ))}
       </dl>
       {extras.note != null && <p data-skill-note className="m-0 max-w-[640px] text-ui-sm text-fg-muted">{extras.note}</p>}
+      {extras.onMachines}
     </div>
   );
 }

@@ -769,7 +769,8 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
   // member it does not know as no page.
   // RW11 H1: one of the person's other machines; a build before it reads it as no page. RW10 G11: `view`, its setup beside
   // this Mac's, written only for that, since a build before it reads a member it doesn't know as no page either.
-  z.strictObject({ kind: z.literal('machine'), ref: MachineRefSchema, view: z.literal('customize').optional() }),
+  z.strictObject({ kind: z.literal('machine'), ref: MachineRefSchema, view: z.literal('customize').optional(),
+    add: z.enum(['all', 'plugins', 'skills', 'connectors']).optional() /* RW10 G11 P6: Discover for that machine, at this kind; written with `view` alone */ }),
   z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable(), machine: MachineRefSchema.optional() }),
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;

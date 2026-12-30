@@ -74,7 +74,7 @@ export function hostOf(address: string): string | null {
 }
 
 /** An address whose every part may be said: no query, no fragment, nobody's name, no part that looks random. */
-export const plainAddress = (address: string): boolean => hostOf(address) !== null && !/[?#]/.test(address) && plainText(address, 2048) !== null;
+export const plainAddress = (address: string): boolean => hostOf(address) !== null && !new URL(address).username && !new URL(address).password && !/[?#]/.test(address) && plainText(address, 2048) !== null;
 
 /** What by its name is a key, whatever its value looks like. */
 const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
@@ -119,6 +119,12 @@ export function scriptOf(command: string, folders: readonly string[]): { path: s
   return /^[\p{L}\p{N}_.@+/-]+$/u.test(below) && !below.split('/').includes('..') && plainText(below, 1024) !== null ? { path: word!, below } : null;
 }
 
+/** A command must actually name this file as its script. Never a profile or credentials file. */
+export function scriptPath(path: string): boolean {
+  return /^[\p{L}\p{N}_.@+/-]+$/u.test(path) && path.split('/').every((part) => part !== '' && !part.startsWith('.')) &&
+    !/^(?:settings(?:\.local)?\.json|CLAUDE\.md|managed-settings\.json)$/i.test(path) && plainText(path, 1024) !== null;
+}
+
 // ── Claude Code's settings ──
 
 export type SettingForm = 'boolean' | 'number' | 'word';
@@ -144,9 +150,9 @@ export const PLAIN_SETTINGS: ReadonlyMap<string, SettingForm> = new Map([
     autoConnectIde autoInstallIdeExtension claudeInChromeDefaultEnabled copyFullResponse copyOnSelect defaultToAgentsView externalEditorContext leftArrowOpensAgents
     permissionExplainerEnabled prStatusFooterEnabled showNotificationPreviews`),
 ]);
-/** Of those, the ones Claude Code keeps in its own file (`.claude.json`) and not in `settings.json`. */
+/** Of those, the ones Claude Code keeps in `.claude.json` unless overridden in `settings.json`. */
 export const GLOBAL_SETTINGS: ReadonlySet<string> = new Set(`autoConnectIde autoInstallIdeExtension claudeInChromeDefaultEnabled copyFullResponse copyOnSelect defaultToAgentsView
-  diffTool externalEditorContext leftArrowOpensAgents permissionExplainerEnabled prStatusFooterEnabled showNotificationPreviews teammateDefaultModel`.trim().split(/\s+/));
+  diffTool externalEditorContext leftArrowOpensAgents permissionExplainerEnabled prStatusFooterEnabled respectGitignore workflowSizeGuideline showNotificationPreviews teammateDefaultModel`.trim().split(/\s+/));
 /** Settings read by their parts, each part a setting of its own. */
 export const NESTED_SETTINGS: ReadonlySet<string> = new Set(['permissions', 'sandbox', 'sandbox.network', 'sandbox.filesystem', 'sandbox.credentials', 'worktree', 'attribution']);
 /** Lists that are compared entry by entry. */

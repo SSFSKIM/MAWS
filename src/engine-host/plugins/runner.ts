@@ -90,6 +90,7 @@ interface Operation {
   target: string;
   binary: string; // the engine binary the sheet named: the probe's real path when the owner confirmed
   state: 'queued' | 'running' | 'ended';
+  config?: { stage?: string; before(): Promise<void> };
   abort: 'cancelled' | 'stopped' | null; // asked while running, whether or not its CLI was spawned yet
   group: OwnedGroup | null; // while its CLI's process group is owned
   latest: PluginsOperationEvent | null; // E10: its last event, which a connecting client is sent again (null while queued)
@@ -258,7 +259,20 @@ export class PluginsRunner {
     return this.quietly({ action, input: { name, scope: 'user' }, argv, cwd, binary, check, stdin: json, read: ({ code, stderr }) => (code === 0 ? { ok: true, result: {} } : { ok: false, error: { code: 'cli_failed', message: stderr, failureCode: null, shownCommand: null } }) }, ref);
   }
 
-  private quietly(given: Pick<Operation, 'action' | 'input' | 'argv' | 'cwd' | 'binary' | 'check' | 'stdin' | 'read'>, ref: (opId: string) => void): Promise<PluginsOutcome> {
+  /** RW10 G11 P5: /config in the mutation queue. Nothing it prints goes to events or replay. */
+  async config(line: string, cwd: string, binary: string, before: () => Promise<void>, stage: string | undefined, ref: (opId: string) => void): Promise<string | null> {
+    let text: string | null = null;
+    let halted: unknown;
+    const config = { ...(stage && { stage }), before: async () => {
+      try { await before(); } catch (error) { halted = error; throw error; }
+    } };
+    await this.quietly({ action: 'update', input: { plugin: '' }, argv: ['-p', line, '--no-session-persistence'], cwd, binary, check: null, stdin: null, config,
+      read: ({ stdout, code }) => { if (code === 0) text = stdout; return { ok: true, result: {} }; } }, ref);
+    if (halted !== undefined) throw halted;
+    return text;
+  }
+
+  private quietly(given: Pick<Operation, 'config' | 'action' | 'input' | 'argv' | 'cwd' | 'binary' | 'check' | 'stdin' | 'read'>, ref: (opId: string) => void): Promise<PluginsOutcome> {
     if (this.closed) return Promise.reject(new Error('the engine host is stopping: no plugin operation starts'));
     return new Promise((told) => {
       const op: Operation = { ...given, opId: randomUUID(), target: '', state: 'queued', abort: null, group: null, latest: null, values: null, told };
@@ -437,6 +451,13 @@ export class PluginsRunner {
     if (afterStat) return afterStat;
     if (!isDirectory) return { failed: 'spawn_failed', message: `no directory at ${cwd}` };
     const env = pluginsEnvironment(await this.deps.captureEnv());
+    if (op?.config) {
+      if (op.config.stage) {
+        env.CLAUDE_CONFIG_DIR = op.config.stage;
+        env.HOME = op.config.stage;
+      }
+      await op.config.before();
+    }
     const afterEnv = aborted();
     if (afterEnv) return afterEnv;
     return new Promise<Ended>((resolve) => {

@@ -16,6 +16,7 @@ import { ItemImage } from '../image/ItemImage';
 import { catalogSeedOf } from '../image/tile';
 import { catalogKey, installRequestOf } from './add';
 import { DISCOVER as D } from './copy';
+import { installedFor, useWhose } from './whose';
 import { addable, cardContentsWords, metricWords, trustOf } from './present';
 
 export const CARD_HEIGHT = 'h-36';
@@ -55,17 +56,18 @@ export function AddButton({ item, tab, variant = 'icon' }: { item: CatalogItem; 
   const { ops, ask } = useManage();
   const key = catalogKey(item);
   const request = installRequestOf(item, tab);
+  const whose = useWhose();
   const busy = ops.entries.get(key)?.state.phase === 'working';
   if (request === null) return null;
   const open = () => ask(key, request);
   if (variant === 'text')
     return (
       <button type="button" data-catalog-add disabled={busy} onClick={open} className="inline-flex h-7 shrink-0 items-center rounded-md border border-fg bg-fg px-3 text-ui text-bg outline-accent hover:bg-fg-muted focus-visible:outline-2 disabled:border-fg-faint disabled:bg-fg-faint">
-        {D.add}
+        {whose === null ? D.add : D.addTo(whose.name)}
       </button>
     );
   return (
-    <IconButton label={D.addName(item.name)} data-catalog-add unavailable={busy ? D.adding : null} onClick={open} className="border border-border bg-bg">
+    <IconButton label={whose === null ? D.addName(item.name) : D.addNameTo(item.name, whose.name)} data-catalog-add unavailable={busy ? D.adding : null} onClick={open} className="border border-border bg-bg">
       <PlusIcon />
     </IconButton>
   );
@@ -74,9 +76,11 @@ export function AddButton({ item, tab, variant = 'icon' }: { item: CatalogItem; 
 // An installed item's mark: the check alone, "Installed" its name and tooltip, focusable so the keyboard reaches the
 // tooltip (word cut G278).
 export function InstalledMark() {
+  const whose = useWhose();
+  const words = whose === null ? D.installed : D.installedOn(whose.name);
   return (
-    <Tip content={D.installed}>
-      <span role="img" aria-label={D.installed} tabIndex={0} data-catalog-installed className="inline-flex h-7 shrink-0 items-center rounded-sm text-fg-muted outline-accent focus-visible:outline-2">
+    <Tip content={words}>
+      <span role="img" aria-label={words} tabIndex={0} data-catalog-installed className="inline-flex h-7 shrink-0 items-center rounded-sm text-fg-muted outline-accent focus-visible:outline-2">
         <CheckIcon />
       </span>
     </Tip>
@@ -87,7 +91,8 @@ export function CatalogCard({ item, tab, kindWord = false, onOpen }: { item: Cat
   const { ops } = useManage();
   const lined = ops.entries.has(catalogKey(item));
   const metric = metricWords(item);
-  const here = item.installed === 'here';
+  const installed = installedFor(useWhose(), item);
+  const here = installed === 'here';
   // the name the plugin installs as, where it differs from the one drawn, is the name's tooltip, the name taking the
   // keyboard (rule 5); otherwise the system's tooltip gives the whole of a name cut short
   const installName = item.installName && item.installName !== item.name ? item.installName : null;
@@ -106,7 +111,7 @@ export function CatalogCard({ item, tab, kindWord = false, onOpen }: { item: Cat
   return (
     <li
       data-catalog-card={item.id}
-      data-installed={item.installed}
+      data-installed={installed}
       data-install-name={item.install.kind === 'plugin' ? item.install.pluginName : undefined}
       data-install-marketplace={item.install.kind === 'plugin' ? item.install.marketplaceName : undefined}
       className={`relative flex ${lined ? CARD_HEIGHT_WITH_LINE : CARD_HEIGHT} min-w-0 flex-col gap-1 rounded-lg border border-border bg-bg-raised p-3 hover:border-border-strong`}
@@ -147,7 +152,7 @@ export function CatalogCard({ item, tab, kindWord = false, onOpen }: { item: Cat
         {here ? <InstalledMark /> : addable(item) && <AddButton item={item} tab={tab} />}
       </div>
       {/* one line when the card also says where it is installed, so the byline's two lines still fit the fixed height */}
-      <p data-catalog-description="" className={`relative m-0 ${item.installed === 'elsewhere' ? 'line-clamp-1' : 'line-clamp-2'} text-ui-sm text-fg-muted [overflow-wrap:anywhere]`}>{item.description ?? ''}</p>
+      <p data-catalog-description="" className={`relative m-0 ${installed === 'elsewhere' ? 'line-clamp-1' : 'line-clamp-2'} text-ui-sm text-fg-muted [overflow-wrap:anywhere]`}>{item.description ?? ''}</p>
       <p className="relative m-0 mt-auto flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-faint">
         <span data-catalog-components className="truncate">
           {cardContentsWords(item, tab)}
@@ -161,7 +166,7 @@ export function CatalogCard({ item, tab, kindWord = false, onOpen }: { item: Cat
           </>
         )}
       </p>
-      {item.installed === 'elsewhere' && <p className="relative m-0 truncate text-ui-sm text-fg-faint">{D.installedElsewhere}</p>}
+      {installed === 'elsewhere' && <p className="relative m-0 truncate text-ui-sm text-fg-faint">{D.installedElsewhere}</p>}
       <div className="relative truncate text-ui-sm empty:hidden">
         <OperationLine opKey={catalogKey(item)} />
       </div>

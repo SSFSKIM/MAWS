@@ -990,6 +990,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   });
   parts.push(['machine settings', offMachineChanged]);
   bus.register('machineSettings.get', () => ({ settings: machineSettings.state(), version: machineRevision, ...defaults() }));
+  bus.register('customization.applyMaws', async ({ key, folder, item }) => {
+    const env = await engineEnv();
+    if ((env.CLAUDE_CONFIG_DIR || join(env.HOME || deps.home, '.claude')) !== folder) return { is: 'changed' as const };
+    return machineSettings.customize?.(key, item) ?? { is: 'not-begun' as const };
+  });
   bus.register('machineSettings.set', async ({ patch, defaultRoute, mawsTools }) => {
     if ((defaultRoute === undefined && mawsTools === undefined) || Object.keys(patch).length > 0) await machineSettings.update(patch);
     if (defaultRoute !== undefined) await machineSettings.setDefaultRoute(defaultRoute);

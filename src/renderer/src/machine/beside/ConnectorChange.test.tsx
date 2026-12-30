@@ -24,7 +24,7 @@ const studio = (capabilities: string[]): MachineState => ({
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform: 'darwin', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } },
 });
 const line = (over: Partial<Listed>): Listed => ({ do: 'connector-add', id: 'linear', at: 0, group: 'asked', ticked: true, from: 'mcp.linear.app/mcp', runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...over });
-const changing = (over: Partial<Changing>): Changing => ({ sent: AT, stands: 'going', over: null, things: [{ do: 'connector-signin', id: 'notes', end: null }], now: 0, stopping: false, also: [], ...over });
+const changing = (over: Partial<Changing>): Changing => ({ op: 'sent-op', sent: AT, stands: 'going', over: null, things: [{ do: 'connector-signin', id: 'notes', end: null }], now: 0, stopping: false, also: [], ...over });
 
 let fake: ReturnType<typeof fakeClient>;
 beforeEach(() => {

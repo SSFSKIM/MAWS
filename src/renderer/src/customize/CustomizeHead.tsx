@@ -62,23 +62,7 @@ export function CustomizeHead({ view, show, inDetail, onView, onShow, project, l
         </div>
       </div>
       <div data-customize-row="show" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-sm/customize:flex-col @max-sm/customize:items-stretch">
-        <span className="flex shrink-0 grow-[9999] items-center gap-2">
-          <span className="text-ui-sm text-fg-muted">{PAGE.show}</span>
-          <ToggleGroup.Root
-            type="single"
-            aria-label={PAGE.showGroup}
-            value={show}
-            // a press of the value shown emits '' (Radix's single group unpressing it): that value, its list again
-            onValueChange={(next) => onShow(next === '' ? show : (next as CustomizeShow))}
-            className="flex flex-nowrap items-center gap-1"
-          >
-            {SHOWS.map((value) => (
-              <ToggleGroup.Item key={value} value={value} className={CHOICE}>
-                {PAGE.choice[value]}
-              </ToggleGroup.Item>
-            ))}
-          </ToggleGroup.Root>
-        </span>
+        <ShowChoice show={show} onShow={onShow} />
         {!inDetail && (
           <span data-customize-tools className="flex min-w-0 max-w-full grow items-center @max-sm/customize:w-full">
             <Tools view={view} show={show} />
@@ -86,6 +70,29 @@ export function CustomizeHead({ view, show, inDetail, onView, onShow, project, l
         )}
       </div>
     </header>
+  );
+}
+
+/** "Show:" and its four choices; another machine's Discover has them too (../machine/beside/AddPage.tsx). */
+export function ShowChoice({ show, onShow }: { show: CustomizeShow; onShow(show: CustomizeShow): void }) {
+  return (
+    <span className="flex shrink-0 grow-[9999] items-center gap-2">
+      <span className="text-ui-sm text-fg-muted">{PAGE.show}</span>
+      <ToggleGroup.Root
+        type="single"
+        aria-label={PAGE.showGroup}
+        value={show}
+        // a press of the value shown emits '' (Radix's single group unpressing it): that value, its list again
+        onValueChange={(next) => onShow(next === '' ? show : (next as CustomizeShow))}
+        className="flex flex-nowrap items-center gap-1"
+      >
+        {SHOWS.map((value) => (
+          <ToggleGroup.Item key={value} value={value} className={CHOICE}>
+            {PAGE.choice[value]}
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup.Root>
+    </span>
   );
 }
 

@@ -16,7 +16,7 @@
 // dialog here: the reads (`usePluginsLibrary`), the detail's selection (`useLibrarySelection`) and the list with its
 // detail (`PluginsList`); `LibraryBody` is the dialog that only the session uses.
 import { useQueryClient } from '@tanstack/react-query';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandOutput } from '@shared/ipc/schema';
@@ -193,12 +193,13 @@ export function useLibrarySelection(identities: readonly PluginIdentity[], fallb
 }
 
 /** My items as both draw it: the loaded line and the list, or a plugin's detail in its place (the list kept beneath). */
-export function PluginsList({ library, session, selection, beforeStart = false, search }: {
+export function PluginsList({ library, session, selection, beforeStart = false, search, onMachines }: {
   library: PluginsLibraryReads;
   session: PluginSession | null;
   selection: LibrarySelection;
   beforeStart?: boolean; // an unstarted tab's: its loaded line says "Not observed yet" alone
   search?: { text: string; clear(): void }; // Customize's one text, in the library store's place (UX wave U11c)
+  onMachines?(plugin: PluginIdentity): ReactNode; // RW10 G11 P6: Customize's
 }) {
   const { installed, identities, manifests, loadedIds, retryList } = library;
   const marketplaces = library.marketplaces.data?.marketplaces;
@@ -209,7 +210,7 @@ export function PluginsList({ library, session, selection, beforeStart = false, 
   return (
     <>
       {detail && (
-        <PluginDetail key={detail.id} appSessionId={appSessionId} availability={session?.availability ?? null} identity={detail} loaded={loaded} loadedIds={loadedIds} reloads={reloads} allowAcquire={session?.allowAcquire ?? false} listManifests={manifests} marketplaces={marketplaces} listError={installed.error} backTo={L.myItems} onBack={close} />
+        <PluginDetail key={detail.id} onMachines={onMachines?.(detail)} appSessionId={appSessionId} availability={session?.availability ?? null} identity={detail} loaded={loaded} loadedIds={loadedIds} reloads={reloads} allowAcquire={session?.allowAcquire ?? false} listManifests={manifests} marketplaces={marketplaces} listError={installed.error} backTo={L.myItems} onBack={close} />
       )}
       <div className={detail !== null ? 'hidden' : 'contents'}>
         {session ? (

@@ -19,6 +19,8 @@ export const grades = {
   'customization.connectors': 'internal', // their keys are in it: main's alone
   'customization.options': 'internal', // a value can be a key: main's alone, for a list its person makes
   'customization.applied': 'internal',
+  'customization.applySettings': 'internal',
+  'customization.applyMaws': 'internal',
   'customization.applyFiles': 'internal',
   'customization.text': 'internal', // the endpoint's
 } as const satisfies CommandGrades<'customization'>;

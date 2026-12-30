@@ -14,7 +14,7 @@
 // "On latest version" is only a changeable installation's, so it never takes a read-only one's reason out of reach.
 // A version not reported is a blank in the byline (P698).
 import { DropdownMenu } from 'radix-ui';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { Availability } from '@shared/ipc/schema/session';
@@ -55,6 +55,7 @@ export interface PluginDetailProps {
   marketplaces: readonly Marketplace[] | undefined; // the list's read of the marketplaces: what its icon is asked with (UX wave U11c)
   listError?: string | null; // the installed list's later failed read: what the detail shows is the last list read (E8's rule)
   backTo?: string; // the view Back returns to: My items, or Browse for an installed card opened there
+  onMachines?: ReactNode; // RW10 G11 P6: Customize's, which of the person's other machines have it
   onBack(): void;
 }
 
@@ -65,7 +66,7 @@ const ITEM = 'flex h-7 cursor-default items-center rounded-sm px-2 outline-none 
 
 type Change = Extract<PluginsAction, 'update' | 'uninstall' | 'enable' | 'disable'>;
 
-export function PluginDetail({ appSessionId, availability, identity, loaded, loadedIds, reloads, allowAcquire = true, listManifests, marketplaces, listError = null, backTo = L.myItems, onBack }: PluginDetailProps) {
+export function PluginDetail({ appSessionId, availability, identity, loaded, loadedIds, reloads, allowAcquire = true, listManifests, marketplaces, listError = null, backTo = L.myItems, onMachines, onBack }: PluginDetailProps) {
   const { ask, cwd, ops } = useManage();
   const now = useNow();
   const root = useRef<HTMLDivElement>(null);
@@ -194,6 +195,7 @@ export function PluginDetail({ appSessionId, availability, identity, loaded, loa
             {selected === OTHER_PROJECTS && <OtherProjects installations={others} />}
             {view?.description && <p className="m-0 text-ui text-fg [overflow-wrap:anywhere] whitespace-pre-line">{view.description}</p>}
             <Facts appSessionId={appSessionId} availability={availability} identity={identity} loaded={loaded} loadedIds={loadedIds} reloads={reloads} allowAcquire={allowAcquire} now={now} />
+            {onMachines}
             {installation.errors.length > 0 && (
               <ul className="m-0 list-none p-0 text-ui-sm text-danger">
                 {installation.errors.map((error, i) => (
@@ -254,7 +256,7 @@ const goneName = (key: string): string => {
 // known list without it reads "Not loaded yet" and, when the plugin is enabled here, offers Reload (ready)
 // or the loaded line's Refresh, with A's line for a session that cannot start; no list reads "Not observed yet". The
 // last init's problems for this plugin beneath.
-type FactsProps = Omit<PluginDetailProps, 'onBack' | 'listManifests' | 'marketplaces' | 'backTo'> & { now: number };
+type FactsProps = Omit<PluginDetailProps, 'onMachines' | 'onBack' | 'listManifests' | 'marketplaces' | 'backTo'> & { now: number };
 
 function Facts(props: FactsProps) {
   return (

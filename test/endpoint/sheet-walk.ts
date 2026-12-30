@@ -321,7 +321,7 @@ function inputFor(name: string, id: string, appId: string): unknown {
     case 'delivery.connect':
       return { artifactId: WALK_ARTIFACT, target: 'drive', runId: 'a7000000-0000-4000-8000-00000000a1c1' };
     case 'machine.customize':
-      return { key: 'a'.repeat(64), folder: '/walk/.claude', items: [{ do: 'plugin-off', id: 'a@b', was: 'absent' }] };
+      return { key: 'a'.repeat(64), folder: '/walk/.claude', items: [{ do: 'plugin-off', id: 'a@b', was: 'absent' }, { do: 'variable-put', id: 'name', was: 'absent', json: '"one"' }] };
     case 'machine.customizePart':
       return { part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'YQ==', bytes: 1, offset: 0 } };
     case 'machine.customizedText':

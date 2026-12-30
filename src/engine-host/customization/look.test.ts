@@ -182,6 +182,18 @@ describe('what a machine says of its setup', () => {
     expect(second!.file!.mark).toBe(first!.file!.mark);
   });
 
+  it('the same script under each machine’s own config folder is not a fresh difference after copying', async () => {
+    const run = async (config: string) => {
+      await file('settings.json', { statusLine: { type: 'command', command: 'sh ' + join(config, 'hooks/line.sh') } }, config);
+      await file('hooks/line.sh', 'echo ok', config);
+      return (await look({ env: { CLAUDE_CONFIG_DIR: config } })).settings.runs[0]!;
+    };
+    const here = await run(join(root, 'custom'));
+    const there = await run(join(home, '.claude'));
+    expect(there.mark).toBe(here.mark);
+    expect(there.file!.mark).toBe(here.file!.mark);
+  });
+
   it('begins nothing more of a look whose time is over', async () => {
     const asked: string[] = [];
     let ended: AbortSignal | undefined;

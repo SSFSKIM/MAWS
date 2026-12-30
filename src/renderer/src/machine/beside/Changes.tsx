@@ -2,7 +2,7 @@
 // went there (src/main/machines/setups.ts). It is asked while it goes and this page is on screen, and once as the page opens.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Changing, ChangingInput, Thing } from '@shared/customized/list';
-import type { MachineRef } from '@shared/machine/ref';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { SECONDARY } from '../../sessions/ui';
@@ -17,31 +17,39 @@ import { CHANGE, endOf, keptOf, nameOf, type EndPart, type Left } from './change
 
 const ASK_MS = 1_000;
 /** Beside how far it is: end it, or open the page of its sign-in once more. By when it was sent, so that no other list is meant. */
-type Asks = Pick<ChangingInput, 'stop' | 'open'>;
+type Asks = Pick<ChangingInput, 'stop' | 'open' | 'op'>;
 
 /** `over`: one came to its end that the page's look doesn't know of yet, told once of each. `look`: when the page's look was made, since the one after a list tells what came with it. */
-export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(how?: Asks): Promise<void> } {
-  const [changing, setChanging] = useState<Changing | null>(null);
+export function useChanging({ ref: machine, bound }: Pick<MachineState, 'ref' | 'bound'>, able: boolean, look: string | null, over: () => void, follow?: 'active' | { op: string }): { changing: Changing | null; unknown: boolean; ask(how?: Asks): Promise<void> } {
+  // The machine page wants the latest. A result sheet wants one press. Ready adopts an active list on reopening.
+  const active = follow === 'active';
+  const pinned = typeof follow === 'object' ? follow.op : undefined;
+  const [status, setStatus] = useState<{ changing: Changing | null; unknown: boolean }>({ changing: null, unknown: false });
   const shown = useShown();
   const last = useRef<{ stands: Changing['stands'] | null; told: string | null; look: string | null; over: () => void }>({ stands: null, told: null, look, over });
   useEffect(() => void Object.assign(last.current, { over, look }));
-  const asks = useRef({ made: 0, heard: 0, out: 0 });
+  const asks = useRef({ made: 0, heard: 0, out: 0, active: undefined as string | undefined });
   const ask = useCallback(async (how: Asks = {}) => {
     const at = asks.current;
     const mine = (at.made += 1);
     at.out += 1;
-    const answer = await ipc.invoke('customization.changing', { machine, ...how });
+    if (how.op !== undefined) at.active = how.op;
+    const op = pinned ?? at.active;
+    const answer = await ipc.invoke('customization.changing', { machine, bound, ...how, op });
     at.out -= 1;
-    if (mine < at.heard || !answer.ok) return; // a later one was answered first
+    if (mine < at.heard || op !== (pinned ?? at.active)) return; // a later one was answered first
     at.heard = mine;
-    const { value } = answer;
+    const record = answer.ok ? answer.value : null;
+    if (active && op === undefined && record?.stands === 'going') at.active = record.op;
+    const expected = pinned ?? at.active;
+    const value = expected === undefined ? (active ? null : record) : record?.op === expected ? record : null;
     const { stands, told, look: seen } = last.current;
-    const ended = value !== null && value.stands !== 'going' && value.sent !== told && (stands === 'going' || (seen !== null && value.over !== null && Date.parse(seen) < Date.parse(value.over)));
-    Object.assign(last.current, { stands: value?.stands ?? null, ...(ended && { told: value.sent }) });
-    setChanging(value);
+    const ended = value !== null && value.stands !== 'going' && value.op !== told && (stands === 'going' || (seen !== null && value.over !== null && Date.parse(seen) < Date.parse(value.over)));
+    Object.assign(last.current, { stands: value?.stands ?? null, ...(ended && { told: value.op }) });
+    setStatus({ changing: value, unknown: expected !== undefined && value === null });
     if (ended) last.current.over();
-  }, [machine]);
-  const going = changing?.stands === 'going';
+  }, [machine, bound, pinned, active]);
+  const going = status.changing?.stands === 'going';
   useEffect(() => {
     if (!able || !shown) return;
     void ask();
@@ -54,7 +62,7 @@ export function useChanging(machine: MachineRef, able: boolean, look: string | n
     at.heard = 0;
     return () => void (at.heard = Infinity); // an answer that comes after the page is nobody's
   }, []);
-  return { changing: able ? changing : null, ask };
+  return { changing: able ? status.changing : null, unknown: able && status.unknown, ask };
 }
 
 const Warning = () => <Mark className="size-3.5 shrink-0 text-warning"><path d="M10 3.2 17.4 16H2.6ZM10 8.2v3.6M10 13.9h.01" /></Mark>;
