@@ -286,6 +286,16 @@ export function SessionHoverCard({ record, children }: { record: SessionRecord; 
   return <SidebarHoverCard label={displayTitle(record)} content={<QueryClientProvider client={queryClient}><Body appSessionId={record.appId} reply={reply} /></QueryClientProvider>} closesOnActivate>{children}</SidebarHoverCard>;
 }
 
+// The glyph already distinguishes work last heard of from work known to be running. The lines underneath
+// can outlive the link too. Put the qualifier first so it survives truncation, once for both lines.
+function Activity({ doing, behind, offline, compacting }: { doing: string | null | undefined; behind: string | null; offline: boolean; compacting?: boolean }) {
+  if (offline && (doing || behind)) return <p data-testid="hover-activity" className="m-0 line-clamp-2 text-fg-muted">Last reported: {[doing, behind].filter(Boolean).join(' · ')}</p>;
+  return <>
+    {doing && <p data-testid="hover-activity" className={`m-0 truncate ${compacting ? 'text-compaction' : 'text-fg-muted'}`}>{doing}</p>}
+    {behind !== null && <p data-testid="hover-behind" className="m-0 truncate text-fg-muted">{behind}</p>}
+  </>;
+}
+
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 
 // Where the session runs: its branch, the worktree's folder its tooltip when it is in one (the word cut, W73), the
@@ -383,12 +393,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
           {SIDE_COPY.lineage.of(record.lineage.kind, parentTitle)}
         </p>
       )}
-      {doing && (
-        <p data-testid="hover-activity" className={`m-0 truncate ${compacting ? 'text-compaction' : 'text-fg-muted'}`}>
-          {doing}
-        </p>
-      )}
-      {behind !== null && <p data-testid="hover-behind" className="m-0 truncate text-fg-muted">{behind}</p>}
+      <Activity doing={doing} behind={behind} offline={machine.offline} compacting={compacting} />
       {line !== null && (
         <p data-testid="hover-answer" className="m-0 line-clamp-3 break-words">
           {plainLine(line)}
@@ -462,8 +467,7 @@ function ListedBody({ appId, reply }: { appId: AppSessionId; reply: QuickReplySt
       <ReachLine address={appId} />
       {tooOld && <p data-testid="hover-too-old" className="m-0 text-fg-muted">{CARD.tooOld(machine.name)}</p>}
       {branch !== null && <p data-testid="hover-place" className="m-0 truncate text-fg-muted">{`⎇ ${branch}`}</p>}
-      {doing !== null && <p data-testid="hover-activity" className="m-0 truncate text-fg-muted">{doing}</p>}
-      {behind !== null && <p data-testid="hover-behind" className="m-0 truncate text-fg-muted">{behind}</p>}
+      <Activity doing={doing} behind={behind} offline={machine.offline} />
       {line !== null && <p data-testid="hover-answer" className="m-0 line-clamp-3 break-words">{plainLine(line)}</p>}
       {waiting === null ? (
         <Wants appId={appId} words={line} />
