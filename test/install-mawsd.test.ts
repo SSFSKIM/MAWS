@@ -1,8 +1,8 @@
 // The public line, as a pipe, with the release host and the unit manager replaced. The archive is real:
 // its runtime leaves evidence of even one instruction executed before an integrity or platform check.
 import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -48,34 +48,53 @@ echo '{"ok":true,"change":"same","release":{"release":"${release}"}}'`);
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-function run(args = [sha, day], refuse = '', cut = false) {
+async function run(args = [sha, day], refuse = '', cut = false) {
   const manifest = { version: 1, commit: sha, committedAt: day + 'T10:00:00.000Z', order: 123, packs: { 'linux-x64': pack, 'linux-arm64': { ...pack, file: pack.file.replace('x64', 'arm64'), sha256: 'f'.repeat(64) } } };
   writeFileSync(join(home, 'manifest'), JSON.stringify(manifest, null, 2) + '\n');
   const src = readFileSync(script, 'utf8');
-  const ran = spawnSync('/bin/sh', ['-s', '--', ...args], { detached: true, input: cut ? src.slice(0, -10) : src, encoding: 'utf8', timeout: 5000, env: { HOME: home, PATH: home + ':/usr/bin:/bin', REFUSE: refuse } });
-  return { status: ran.status, text: ran.stdout + ran.stderr, executed: existsSync(join(home, 'ran')) };
+  const child = spawn('/bin/sh', ['-s', '--', ...args], { detached: true, timeout: 5000, env: { HOME: home, PATH: home + ':/usr/bin:/bin', REFUSE: refuse } });
+  let text = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { text += String(chunk); });
+  child.stdin.end(cut ? src.slice(0, -10) : src);
+  const status = await new Promise<number | null>((resolve, reject) => child.once('error', reject).once('close', resolve));
+  return { status, text, executed: existsSync(join(home, 'ran')) };
 }
 
-it.each([['sha256', '0'.repeat(64)], ['bytes', 4], ['glibc', '2.32'], ['release', '../bad'], ['unpackedBytes', 90000000000000]])('rejects the wrong %s before running any of the download', (field, value) => {
+it.each([['sha256', '0'.repeat(64)], ['bytes', 4], ['glibc', '2.32'], ['release', '../bad'], ['unpackedBytes', 90000000000000]])('rejects the wrong %s before running any of the download', async (field, value) => {
   Object.assign(pack, { [field]: value });
-  const result = run();
+  const result = await run();
   expect(result.status).toBe(1);
   expect(result.executed).toBe(false);
   expect(result.text).toMatch(/download|space|glibc|manifest/i);
 });
-it('cuts before the end cannot start even the first download', () => {
-  expect(run([], '', true).status).not.toBe(0);
+it('cuts before the end cannot start even the first download', async () => {
+  expect((await run([], '', true)).status).not.toBe(0);
   expect(existsSync(join(home, 'requests'))).toBe(false);
 });
-it.each([[true], [false]])('installs without sudo and gives the next command without a tty, pinned: %s', (pinned) => {
-  const ran = run(pinned ? [sha, day] : []);
+it.each([[true], [false]])('installs without sudo and gives the next command without a tty, pinned: %s', async (pinned) => {
+  const ran = await run(pinned ? [sha, day] : []);
   expect(ran.text).toContain('mawsd enroll');
   expect(ran.status).toBe(0);
   expect(readFileSync(join(home, 'ran'), 'utf8')).toMatch(/install .*--unprivileged --if-newer/);
   expect(readFileSync(join(home, 'requests'), 'utf8').includes('branch=master')).toBe(!pinned);
 });
-it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/]])('explains an install refusal: %s', (why, words) => {
-  const ran = run(undefined, why);
+it('a second run with the right service already active does not restart it or need space for another download', async () => {
+  const root = join(home, '.local/share/maws/mawsd');
+  mkdirSync(join(root, 'releases'), { recursive: true });
+  symlinkSync(join(home, release), join(root, 'releases', release));
+  symlinkSync('releases/' + release, join(root, 'current'));
+  const bin = join(home, '.config/MAWS/mawsd/bin');
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(join(home, 'wrapper'), join(bin, 'mawsd'));
+  stub('df', 'echo 0');
+  const ran = await run();
+  expect(ran.text).toContain('/mawsd/bin/mawsd enroll');
+  expect(ran.status).toBe(0);
+  expect(readFileSync(join(home, 'requests'), 'utf8')).not.toContain('.tar.gz');
+});
+
+it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/]])('explains an install refusal: %s', async (why, words) => {
+  const ran = await run(undefined, why);
   expect(ran.status).toBe(1);
   expect(ran.text).toMatch(words);
 });

@@ -83,48 +83,65 @@
     split(have,a,"[.]"); split(need,b,"[.]")
     exit !(have ~ /^[0-9]+[.][0-9]+$/ && (a[1]+0>b[1]+0 || (a[1]+0==b[1]+0 && a[2]+0>=b[2]+0)))
   }' || fail "Update Linux to glibc $floor or newer and try again."
-  df -Pk "$tmp" | awk -v size="$bytes" -v unpacked="$unpacked" 'END {exit !($4*1024 >= size + 2*unpacked)}' ||
-    fail 'Free space in your home directory for the download and two unpacked copies, then try again.'
-  printf 'Downloading MAWS for Linux (%s)…\n' "$arch"
-  get "$base/$file" >"$tmp/pack" || fail "$missing"
-  [ "$(wc -c <"$tmp/pack" | tr -d ' ')" = "$bytes" ] || fail "$bad"
-  actual=$(sha256sum <"$tmp/pack") || fail "$bad"
-  [ "${actual%% *}" = "$sum" ] || fail "$bad"
-  tar -xzf "$tmp/pack" -C "$tmp" || fail "$bad"
-  node=$tmp/$release/runtime/bin/node
-  cli=$tmp/$release/out/main/mawsd.js
+
   case ${XDG_CONFIG_HOME:-} in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
   wrapper=$config/MAWS/mawsd/bin/mawsd
-
-  # Once activation starts, let it finish (or roll back under the install lock) even on ^C or
-  # loss of the controlling terminal. The shell waits before handling a trapped signal.
-  if ! setsid -w "$node" "$cli" install --json --unprivileged --if-newer </dev/null >"$tmp/answer" 2>"$tmp/diagnostic"; then
-    case $(cat "$tmp/answer") in
-      *'"reason":"newer"'*) fail 'This machine has a newer MAWS; update the other Mac and try again.' ;;
-      *'"reason":"incomparable"'*|*'"reason":"unknown-release"'*) fail "MAWS can’t compare these builds; use the same build on both machines." ;;
-      *'"reason":"no-user-manager"'*) fail "$manager" ;;
-      *'"reason":"linger"'*) fail "Ask an admin to run loginctl enable-linger $(id -un) so MAWS can keep running after logout." ;;
-      *'"reason":"other-profile"'*) fail 'Another MAWS profile may be in use; check your systemd user service before trying again.' ;;
-      *'"reason":"busy"'*) fail 'Another installation is in progress; wait for it to finish and try again.' ;;
-      *) fail "MAWS couldn’t finish installing; check your home directory and try again." ;;
-    esac
-  fi
-
-  # A successful install is not proof of a running service. Require the wrapper to report
-  # this release’s commit, as Add over SSH does.
   commit=${release%-*}
   commit=${commit##*-}
-  tries=30
-  until "$wrapper" status --json >"$tmp/status" 2>/dev/null &&
-    "$node" -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(s.running === true && s.build?.commit === process.argv[1] ? 0 : 1)' "$commit" <"$tmp/status"; do
-    tries=$((tries - 1))
-    [ "$tries" -gt 0 ] || fail "MAWS didn’t start this build; check systemctl --user status mawsd.service and try again."
-    sleep 1
-  done
+  running() {
+    "$wrapper" status --json >"$tmp/status" 2>/dev/null &&
+      "$node" -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(s.running === true && s.build?.commit === process.argv[1] ? 0 : 1)' "$commit" <"$tmp/status"
+  }
+  activate() {
+    df -Pk "$tmp" | awk -v size="$bytes" -v unpacked="$unpacked" 'END {exit !($4*1024 >= size + 2*unpacked)}' ||
+      fail 'Free space in your home directory for the download and two unpacked copies, then try again.'
+    printf 'Downloading MAWS for Linux (%s)…\n' "$arch"
+    get "$base/$file" >"$tmp/pack" || fail "$missing"
+    [ "$(wc -c <"$tmp/pack" | tr -d ' ')" = "$bytes" ] || fail "$bad"
+    actual=$(sha256sum <"$tmp/pack") || fail "$bad"
+    [ "${actual%% *}" = "$sum" ] || fail "$bad"
+    tar -xzf "$tmp/pack" -C "$tmp" || fail "$bad"
+    node=$tmp/$release/runtime/bin/node
+    cli=$tmp/$release/out/main/mawsd.js
+
+    # Once activation starts, let it finish (or roll back under the install lock) even on ^C or
+    # loss of the controlling terminal. The shell waits before handling a trapped signal.
+    if ! setsid -w "$node" "$cli" install --json --unprivileged --if-newer </dev/null >"$tmp/answer" 2>"$tmp/diagnostic"; then
+      case $(cat "$tmp/answer") in
+        *'"reason":"newer"'*) fail 'This machine has a newer MAWS; update the other Mac and try again.' ;;
+        *'"reason":"incomparable"'*|*'"reason":"unknown-release"'*) fail "MAWS can’t compare these builds; use the same build on both machines." ;;
+        *'"reason":"no-user-manager"'*) fail "$manager" ;;
+        *'"reason":"linger"'*) fail "Ask an admin to run loginctl enable-linger $(id -un) so MAWS can keep running after logout." ;;
+        *'"reason":"other-profile"'*) fail 'Another MAWS profile may be in use; check your systemd user service before trying again.' ;;
+        *'"reason":"busy"'*) fail 'Another installation is in progress; wait for it to finish and try again.' ;;
+        *) fail "MAWS couldn’t finish installing; check your home directory and try again." ;;
+      esac
+    fi
+  }
+
+  # A second run must not restart an already running service (install --if-newer deliberately
+  # restarts even a matching release to repair an interrupted activation).
+  current=$HOME/.local/share/maws/mawsd/current
+  node=$current/runtime/bin/node
+  if [ "$(readlink "$current" 2>/dev/null || :)" != "releases/$release" ] ||
+      ! systemctl --user is-active --quiet mawsd.service || ! systemctl --user is-enabled --quiet mawsd.service ||
+      ! running; then
+    activate
+    tries=30
+    until running; do
+      tries=$((tries - 1))
+      [ "$tries" -gt 0 ] || fail "MAWS didn’t start this build; check systemctl --user status mawsd.service and try again."
+      sleep 1
+    done
+  fi
   rm -rf -- "$tmp"
   trap - EXIT HUP INT TERM
   if ( : </dev/tty ) 2>/dev/null; then
     exec "$wrapper" enroll </dev/tty
   fi
-  printf '%s\n' 'MAWS is installed. In a terminal on this machine, run mawsd enroll.'
+  # The installer links ~/.local/bin/mawsd only when that directory exists and the name is free.
+  case "$wrapper" in
+    *[!A-Za-z0-9_./-]*) wrapper=$(printf "'%s'" "$(printf '%s' "$wrapper" | sed "s/'/'\\\\''/g")") ;;
+  esac
+  printf 'MAWS is installed. In a terminal on this machine, run %s enroll\n' "$wrapper"
 }
