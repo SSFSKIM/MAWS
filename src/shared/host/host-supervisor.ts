@@ -44,7 +44,7 @@ import { clientGoneRelay, type ClientGoneRelay } from './client-refs'; // P5 O1 
 import { createDetachedTransport, HANDOVER_GRACE_MS, refusedOn, type DetachedEvents, type DetachedTransport, type DetachedTransportOptions, type ExitInfo, type HandoverAnswer, type HostLink, type Proc, type Welcomed } from './detached-transport'; // E10
 import { MainDocRelay, type RelayPort } from './doc-relay'; // P3-A M5
 import { CompletionRoutes, pidOfStartedAtKey, startedAtKey, startedAtOfKey, type CompletionRoute, type StartedAtKey } from './completion-routes'; // P5 O16 M3b fix wave 3
-import { DocumentsClosedSchema, HOLDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL_V2, type ServerRefuse } from './socket-protocol'; // P3-A M5
+import { DocumentsClosedSchema, ENGINE_SPACES_CAPABILITY, HOLDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL_V2, type ServerRefuse } from './socket-protocol'; // P3-A M5
 
 // The hosts a client reaches, and how a command is sent to one (main's router re-exports both).
 export type HostOwner = Exclude<Owner, 'main'>;
@@ -678,7 +678,14 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     // P5 O2 M3: a forwarded `client` never reaches a protocol-2 link, whose strict `req` refuses it (P5 Decision Log 42)
     const forwarded = host.peer?.major !== SOCKET_PROTOCOL_V2 ? pending.forwardedClient : null;
     const request = forwarded ? { ...pending.request, client: forwarded } : pending.request;
-    port.postMessage(request);
+    // The local editor may have been open across a host replacement. Negotiate with the host that
+    // actually gets this write. Remote edits travel inside host.artifactOp, never through this fallback.
+    if (request.t === 'req' && request.name === 'spaces.setInstructions' && host.peer && !host.peer.capabilities.includes(ENGINE_SPACES_CAPABILITY)
+      && typeof request.input === 'object' && request.input !== null && 'expectedDigest' in request.input) {
+      const { expectedDigest, ...input } = request.input;
+      void expectedDigest;
+      port.postMessage({ ...request, input });
+    } else port.postMessage(request);
     // P5 O16 M3b fix wave 2: a stop-all ends the host it is written to whatever it answers, so that link's close is
     // deliberate; a draining link keeps its `replace` (its host may have detached rows only a successor can reach)
     // (fix wave 3: the engine host's link alone; one carried by main's machine link marks nothing there)

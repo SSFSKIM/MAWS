@@ -7,7 +7,7 @@
 // Every write joins the document service's group-commit batch inside a savepoint (`service.inBatch`, or a write's
 // `inFrame`), so an operation's rows commit together, with the documents' rows of that turn, and nothing is answered or
 // announced before the commit (Decision Log 26).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
@@ -732,10 +732,20 @@ export class ArtifactStore {
     return row ? toSpace(row) : null;
   }
 
-  async createSpace(input: { name: string; linkedDir?: string }): Promise<Space> {
+  async createSpace(input: { name: string; linkedDir?: string; moveArtifactId?: string }): Promise<Space> {
     const id = randomUUID();
-    await this.service.inBatch(() => this.storage.db.prepare('INSERT INTO spaces (id, name, linkedDir, createdAt) VALUES (?, ?, ?, ?)').run(id, input.name, input.linkedDir ?? null, this.now()));
+    const { moveArtifactId } = input;
+    // One savepoint: a lost answer never leaves the client a move to finish on a later connection.
+    await this.service.inBatch(() => {
+      const at = this.now();
+      this.storage.db.prepare('INSERT INTO spaces (id, name, linkedDir, createdAt) VALUES (?, ?, ?, ?)').run(id, input.name, input.linkedDir ?? null, at);
+      if (moveArtifactId !== undefined) {
+        this.requireLive(moveArtifactId);
+        this.storage.db.prepare('UPDATE artifacts SET spaceId = ?, updatedAt = ? WHERE id = ?').run(id, at, moveArtifactId);
+      }
+    });
     this.emitSpace(id, 'created');
+    if (moveArtifactId !== undefined) this.emit(moveArtifactId, 'updated');
     return this.getSpace(id)!;
   }
 
@@ -777,9 +787,14 @@ export class ArtifactStore {
   }
 
   // Sets a Space's text ('' removes it), announced as the Space updated.
-  async setSpaceInstructions(spaceId: string, text: string): Promise<void> {
-    this.requireSpace(spaceId);
-    await this.service.inBatch(() => this.writeInstructionsInFrame(spaceId, text));
+  async setSpaceInstructions(spaceId: string, text: string, expectedDigest?: string): Promise<void> {
+    await this.service.inBatch(() => {
+      this.requireSpace(spaceId);
+      if (expectedDigest !== undefined && createHash('sha256').update(this.spaceInstructions(spaceId)?.text ?? '').digest('hex') !== expectedDigest) {
+        throw new ArtifactStoreError('invalid', 'The instructions changed. Copy your draft, then reopen the instructions to see the latest text.');
+      }
+      this.writeInstructionsInFrame(spaceId, text);
+    });
     this.emitSpace(spaceId, 'updated');
   }
 

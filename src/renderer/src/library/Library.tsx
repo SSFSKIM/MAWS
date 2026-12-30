@@ -17,23 +17,24 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ChevronLeftIcon } from '../app/IconButton';
 import { useNow } from '../app/use-now';
 import { LIBRARY_PAGE as P } from './copy';
-import { useLibraryDialog } from './dialogs';
+import { closeLibraryDialog, useLibraryDialog } from './dialogs';
 import { dateGroups, spaceGroups, type RowGroup } from './groups';
 import { LibraryHeader } from './LibraryHeader';
 import { MakeChoiceContext, useMakeChoiceState } from './MakeSomethingNew';
 import { DeleteSheet, InUseSheet, RenameSheet } from './RowMenu';
 import { Rows, type Line } from './Rows';
-import { DeleteSpaceSheet, NewSpaceSheet, RenameSpaceSheet, SpaceInstructionsMark, SpaceInstructionsSheet, SpaceMenu } from './SpaceDialogs';
+import { useOwnsSpaces, useSpacePlace } from './space-place';
+import { DeleteSpaceSheet, LinkSpaceSheet, NewSpaceSheet, RenameSpaceSheet, SpaceInstructionsMark, SpaceInstructionsSheet, SpaceMenu } from './SpaceDialogs';
 import { refreshLibrary, useLibraryList, useLibrarySpaces, type LibraryList, type LibraryRead } from './store';
 import { currentSpaceOf, filterOf, useLibraryView, useSetLibraryView, type LibraryViewState } from './view';
 
 // The read's answer, or while it has none yet the last answer shown of the same machine's library (P5 O7 M5a fix wave 1:
 // another machine's rows are never shown, or acted on, as this one's while its own list is read or refused).
-function useKeptList(read: LibraryRead<LibraryList>, machine: MachineRef | null): LibraryList | undefined {
-  const [kept, setKept] = useState({ machine, list: read.value });
-  if (kept.machine !== machine) setKept({ machine, list: read.value });
-  else if (read.value !== undefined && read.value !== kept.list) setKept({ machine, list: read.value });
-  return read.value ?? (kept.machine === machine ? kept.list : undefined);
+function useKeptList(read: LibraryRead<LibraryList>, machine: MachineRef | null, owns: boolean): LibraryList | undefined {
+  const [kept, setKept] = useState({ machine, owns, list: read.value });
+  const same = kept.machine === machine && kept.owns === owns;
+  if (!same || (read.value !== undefined && read.value !== kept.list)) setKept({ machine, owns, list: read.value });
+  return read.value ?? (same ? kept.list : undefined);
 }
 
 function linesOf(view: LibraryViewState, read: LibraryRead<LibraryList>, list: LibraryList | undefined, spaces: LibrarySpace[] | undefined, now: number): Line[] {
@@ -107,6 +108,15 @@ function SpaceBar({ space }: { space: LibrarySpace }) {
 
 function LibraryDialogs() {
   const open = useLibraryDialog((s) => s.open);
+  const machine = open && 'place' in open ? open.place.machine : ipc.localMachine;
+  const { place } = useSpacePlace(machine);
+  // Losing the link is not losing the library. Keep this owner's draft, not a former owner's.
+  const closed = !useOwnsSpaces(machine);
+  const online = place !== null;
+  useEffect(() => {
+    if (closed && open) closeLibraryDialog(open);
+  }, [closed, open]);
+  if (closed) return null;
   switch (open?.kind) {
     case undefined:
       return null;
@@ -117,13 +127,15 @@ function LibraryDialogs() {
     case 'inUse':
       return <InUseSheet key={open.artifact.id} dialog={open} />;
     case 'newSpace':
-      return <NewSpaceSheet key={open.moveArtifact?.id ?? ''} dialog={open} />;
+      return <NewSpaceSheet key={`${machine}:${open.moveArtifact?.id ?? ''}`} dialog={open} online={online} />;
+    case 'linkSpace':
+      return <LinkSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'renameSpace':
-      return <RenameSpaceSheet key={open.space.id} dialog={open} />;
+      return <RenameSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'spaceInstructions':
-      return <SpaceInstructionsSheet key={open.space.id} dialog={open} />;
+      return <SpaceInstructionsSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'deleteSpace':
-      return <DeleteSpaceSheet key={open.space.id} dialog={open} />;
+      return <DeleteSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
   }
 }
 
@@ -139,11 +151,13 @@ function focusSearch(event: KeyboardEvent<HTMLDivElement>): void {
 }
 
 export function Library() {
-  const view = useLibraryView(useShallow((s) => s));
+  const selected = useLibraryView(useShallow((s) => s));
+  const owns = useOwnsSpaces(selected.machine ?? ipc.localMachine);
+  const view = !owns && (selected.view === 'general' || selected.view === 'bySpace') ? { ...selected, view: 'all' as const, spaceId: null } : selected;
   const setLibraryView = useSetLibraryView();
   const machine = view.machine ?? undefined;
   const read = useLibraryList(filterOf(view), machine);
-  const list = useKeptList(read, view.machine);
+  const list = useKeptList(read, view.machine, owns);
   const spacesRead = useLibrarySpaces(machine);
   const spaces = spacesRead.value;
   const now = useNow();
@@ -158,7 +172,7 @@ export function Library() {
 
   return (
     <div data-library className="flex h-full min-h-0 flex-col bg-bg" onKeyDown={focusSearch}>
-      <LibraryHeader counts={list?.counts} />
+      <LibraryHeader counts={list?.counts} view={view.view} owns={owns} />
       {narrowedTo && <SpaceBar space={narrowedTo} />}
       <MakeChoiceContext.Provider value={makeChoice}>
         <Rows machine={machine ?? ipc.localMachine} lines={linesOf(view, read, list, spaces, now)} />

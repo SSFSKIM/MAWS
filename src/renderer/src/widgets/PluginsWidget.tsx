@@ -40,6 +40,7 @@ import { PluginDetail } from './plugins/PluginDetail';
 import { usePluginsEnv, usePluginsRead, type PluginsReadResult } from './plugins/read';
 import { useReloads } from './plugins/reload';
 import { SESSION_UNAVAILABLE, type PluginSession } from './plugins/session';
+import { BuiltInMods } from './plugins/BuiltInMods';
 import { WidgetFrame } from './WidgetFrame';
 import { openDiscover } from '../customize/open';
 import { machineOf } from '@shared/machine/address';
@@ -97,7 +98,8 @@ export function PluginsWidget({ appSessionId, close }: { appSessionId: AppSessio
   if (machineOf(appSessionId) !== ipc.localMachine) {
     return (
       <WidgetFrame appSessionId={appSessionId} title={WIDGET_TITLE.plugins} command="plugins" state="ready" error={null} close={close}>
-        <p className="m-0 text-fg-muted">{PLUGIN_MANAGEMENT.otherMachine}</p>
+        <BuiltInMods appSessionId={appSessionId} search="" />
+        <p className="m-0 text-ui-sm text-fg-muted">{PLUGIN_MANAGEMENT.otherMachine}</p>
       </WidgetFrame>
     );
   }

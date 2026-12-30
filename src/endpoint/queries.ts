@@ -51,7 +51,7 @@ import type { RemoteChannel } from './channels';
 import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
-import type { SessionSafe } from './session-safe';
+import { sendArtifactAnswer, type SessionSafe } from './session-safe';
 import { outcomeAsSeen } from './sheet-handover';
 import { judgedOnce } from './judged-once';
 import { LEDGER_NAMES, ledgerName } from './ledger-names';
@@ -104,7 +104,7 @@ export type QueriesContext = {
 // C8 (M4's fix round): `kept`, a sheet put's latest evidence of the record's keeper (the door's `moved`), judged as an answer's
 type Answer = { state: string; ledger?: string | null; outcome?: unknown; fateUnknown?: true; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; kept?: SheetKept; name: string } | null | 'unplaceable' | 'class' };
 /** A reply, or (a sheet act's) the step that makes it as it is sent, which may hand back a later step. */
-type Reply = QueriedMessage | (() => QueriedMessage | Promise<Reply>);
+type Reply = QueriedMessage | { message: QueriedMessage; stands: () => boolean } | (() => QueriedMessage | Promise<Reply>);
 
 const REVEALING: ReadonlySet<string> = new Set(['done', 'refused', 'in-progress']);
 const SILENT: ReadonlySet<string> = new Set(['not-received', 'expired', 'unavailable']);
@@ -125,7 +125,8 @@ export class Queries {
       try {
         const made = typeof reply === 'function' ? reply() : reply;
         if (made instanceof Promise) return void made.then(settle, failed);
-        channel.send(made);
+        if ('stands' in made) sendArtifactAnswer(channel, made.message, made.stands);
+        else channel.send(made);
       } catch (error) {
         failed(error);
       }
@@ -181,6 +182,7 @@ export class Queries {
     if (answer.fateUnknown === true && sheet !== undefined) return this.#sheetReply(channel, sheet, kept, () => queried({ state: 'unavailable' }), queried);
     if (outcome === null) return queried({ state: 'unavailable' });
     const reply = (shown: unknown) => queried({ state: answer.state as QueriedMessage['state'], ...(shown === undefined ? {} : { outcome: writeOutcome(channel, shown) }) });
+    if (artifact && decision.stands) return { message: reply(outcome), stands: decision.stands };
     // C8 (M4's fix round): a sheet act's outcome names a successor, or any session, only as the asker may see it
     return sheet === undefined ? reply(outcome) : this.#sheetReply(channel, sheet, kept, (step) => reply(outcomeAsSeen(step, outcome, classFloor(channel.clientClass, 'view'))), queried);
   }

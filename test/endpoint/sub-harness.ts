@@ -428,7 +428,7 @@ export class FakeEngineHost {
 
   /** An artifact write the ledger ran: recorded with the input its handler received, then run. */
   #artifactRun(name: string, input: unknown, run: () => unknown): unknown {
-    if (name.startsWith('artifacts.')) this.artifactRuns.push({ name, input });
+    if (name.startsWith('artifacts.') || name.startsWith('spaces.')) this.artifactRuns.push({ name, input });
     return run();
   }
 

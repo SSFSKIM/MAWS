@@ -50,6 +50,7 @@ import type { RemoteLibraryFiles } from '../library/files';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { createRemoteArtifactFeed } from './remote-artifact-feed';
+import { SPACE_WRITES, isSpaceWrite } from '@shared/ipc/names/spaces';
 import type { CopiedFile } from '../file-frames';
 import { fetchInto, fetchToFile, openCopy, type ArtifactSource } from './remote-copy';
 import { readInPages } from './remote-files-read';
@@ -63,6 +64,7 @@ export const ARTIFACT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>([
 ]);
 /** Writes offered as engine-host acts under the `artifact` rule. */
 export const ARTIFACT_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
+  ...SPACE_WRITES,
   'artifacts.update', 'artifacts.delete', 'artifacts.duplicate', 'artifacts.saveVersion', 'artifacts.nameVersion', 'artifacts.restore',
   'artifacts.pruneVersions', 'artifacts.acceptSuggestion', 'artifacts.rejectSuggestion', 'artifacts.uploadAsset', 'artifacts.copyAsset',
   'artifacts.rereadDatasetFile', 'artifacts.create',
@@ -111,7 +113,7 @@ export interface RemoteArtifactsDeps {
 export interface RemoteArtifacts {
   handles(name: CommandName): boolean;
   /** `client`: the window that asked, where a document's port goes (P5 O7 M5b). */
-  dispatch(link: RemoteLink, name: CommandName, fields: Record<string, unknown>, client?: ClientRef): Promise<CommandResult<CommandName>>;
+  dispatch(link: RemoteLink, name: CommandName, fields: Record<string, unknown>, client?: ClientRef, pending?: () => void): Promise<CommandResult<CommandName>>;
   /** `remote.openCopy`, main's handler's; UX wave U6f: for the caller that asked (absent: no page). */
   openCopy(input: CommandInput<'remote.openCopy'>, client?: ClientRef): Promise<CommandResult<'remote.openCopy'>>;
   /**
@@ -173,20 +175,25 @@ export function createRemoteArtifacts(deps: RemoteArtifactsDeps): RemoteArtifact
     return null;
   }
 
-  async function act(link: RemoteLink, name: CommandName, fields: Record<string, unknown>): Promise<Result> {
+  async function act(link: RemoteLink, name: CommandName, fields: Record<string, unknown>, pending?: () => void): Promise<Result> {
     const refused = refusal(link, name, fields);
     if (refused !== null) return refused;
     recordRequest(link.machine, fields);
     const deadline = deps.now() + deps.pendingMs;
-    const handle = link.act({ action: name, args: fields, executor: 'engine-host', sendBy: deadline, requires: REMOTE_NEEDS[name] ?? 'rl2.artifacts' });
+    const space = isSpaceWrite(name);
+    const immediate = space || (name === 'artifacts.update' && 'spaceId' in fields);
+    if (immediate && link.peerCapabilities() === null) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+    const handle = link.act({ action: name, args: fields, executor: 'engine-host', ...(immediate && { atOnce: true }), ...(space && { stepUp: 'required' }), sendBy: deadline, requires: REMOTE_NEEDS[name] ?? 'rl2.artifacts' });
     // taken: the endpoint accepted it, so a refusal after is the engine host's (an older one's `unknown_command`)
     let taken = handle.progress() === 'accepted';
     const off = handle.onProgress((progress) => void (taken ||= progress === 'accepted'));
-    const outcome = await deps.bounded(handle, deadline);
+    let outcome = await deps.bounded(handle, deadline);
     off();
     if (outcome === 'pending') {
       deps.log(`lane B: ${name} on ${link.name} (${handle.opId}) unconfirmed at the pending bound; still querying`);
-      return pendingResult(name, link.name);
+      if (!pending) return pendingResult(name, link.name);
+      pending();
+      outcome = await handle.outcome;
     }
     if (outcome.state === 'refused' && outcome.reason === 'unavailable' && taken) return failure('host_unavailable', predatesArtifactOp(link.name));
     const result = outcomeAsResult(name, link.name, outcome);
@@ -232,10 +239,10 @@ export function createRemoteArtifacts(deps: RemoteArtifactsDeps): RemoteArtifact
 
   return {
     handles: (name) => ARTIFACT_CALLS.has(name) || ARTIFACT_ACTS.has(name) || ANSWERED_HERE.has(name),
-    async dispatch(link, name, fields, client) {
+    async dispatch(link, name, fields, client, pending) {
       if (name === 'artifacts.open') return openDocument(link, fields, client);
       if (name === 'session.capabilities') return capabilities(link, fields);
-      if (ARTIFACT_ACTS.has(name)) return act(link, name, fields);
+      if (ARTIFACT_ACTS.has(name)) return act(link, name, fields, pending);
       return call(link, name, fields);
     },
     async openCopy(input, client) {

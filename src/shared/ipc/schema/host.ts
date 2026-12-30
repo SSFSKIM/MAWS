@@ -5,6 +5,7 @@
 // main's own facts) and the two actions behind the Settings and Diagnostics rows and the banners (`host.restart`,
 // `host.openLog`). The main-owned half never crosses the socket, so only the engine-host half is in the wire fingerprint.
 import * as z from 'zod';
+import { SPACE_WRITES } from '../names/spaces';
 import { AppSessionIdSchema } from '../../graph/ids';
 import { IpcErrorSchema } from '../errors';
 import { HostStateSchema, JsonValueSchema, LaunchContextSchema, type CommandSpec } from './common';
@@ -129,6 +130,7 @@ export const HostOpInputSchema = z.strictObject({
 // each keyed by artifact and naming no session. The endpoint's offer rows with the `artifact` target and kind `act` are
 // exactly these (test/endpoint/artifact-rows.test.ts holds the two together). A read is a call, never an act.
 export const ARTIFACT_OP_COMMANDS = [
+  ...SPACE_WRITES,
   'artifacts.update',
   'artifacts.delete',
   'artifacts.duplicate',

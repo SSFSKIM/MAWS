@@ -8,6 +8,8 @@ import { Dialog } from 'radix-ui';
 import { create } from 'zustand';
 import { Backdrop } from '../sessions/scrim'; // board 523 (U11a): the one scrim
 import type { AppSessionId } from '@shared/graph/ids';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { ipc } from '../ipc/client';
 import { useComposerStore } from '../stores/composer';
 import { slashWidget, useRegisteredWidgets } from './mentions/widgets';
 
@@ -56,6 +58,9 @@ export function WidgetDialogHost() {
   const widget = open ? slashWidget(open.name) : null;
   if (!open || !widget) return null;
   const Widget = widget.component;
+  // A remote chat has only its To-human switch here, not the full plugin library.
+  const chatMod = open.name === 'plugins' && isAddress(open.appSessionId) && machineOf(open.appSessionId) !== ipc.localMachine;
+  const size = chatMod ? 'utility' : widget.size ?? 'utility';
   return (
     <Dialog.Root open onOpenChange={(next) => !next && closeWidgetDialog()}>
       <Dialog.Portal>
@@ -73,8 +78,8 @@ export function WidgetDialogHost() {
           onEscapeKeyDown={(event) => {
             if (event.isComposing || clearsFirst(event.target)) event.preventDefault();
           }}
-          data-widget-size={widget.size ?? 'utility'}
-          className={`fixed top-1/2 left-1/2 z-50 flex ${WIDGET_DIALOG_BOX[widget.size ?? 'utility']} -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border-strong bg-bg-overlay p-3 text-ui text-fg shadow-composer outline-none`}
+          data-widget-size={size}
+          className={`fixed top-1/2 left-1/2 z-50 flex ${WIDGET_DIALOG_BOX[size]} -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border-strong bg-bg-overlay p-3 text-ui text-fg shadow-composer outline-none`}
           // P2-B end
         >
           <Dialog.Title className="sr-only">{widget.title}</Dialog.Title>
