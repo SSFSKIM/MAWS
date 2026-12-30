@@ -99,3 +99,6 @@ export const MawsRowSchema = z.strictObject({ key: Name, value: Plain.nullable()
 export type MawsRow = z.infer<typeof MawsRowSchema>;
 export const CustomizedSchema = z.strictObject({ look: LookSchema, maws: z.strictObject({ read: z.boolean(), rows: z.array(MawsRowSchema).max(64), connectors: z.array(ConnectorRowSchema).max(LOOK_BOUNDS.rows) /* those of its chats alone */ }) });
 export type Customized = z.infer<typeof CustomizedSchema>;
+
+/** A value said as its mark, under the look's key (./marks.ts makes one). */
+export type Marks = (place: readonly string[], value: unknown) => string;

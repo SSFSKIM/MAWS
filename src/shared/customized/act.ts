@@ -6,8 +6,7 @@
 // What comes back is a word of a closed list for each item, and nothing that a program there printed; the one text is the
 // command a marketplace asks to run, which has to be read before it is agreed to.
 import * as z from 'zod';
-import { LOOK_BOUNDS, type Look } from './contract';
-import type { Marks } from './marks';
+import { LOOK_BOUNDS, type Look, type Marks } from './contract';
 
 /** The endpoint takes `MACHINE_CUSTOMIZE_ACT` and answers `MACHINE_CUSTOMIZING_CALL`; asked of nobody who didn't list it. */
 export const MACHINE_CUSTOMIZE_CAPABILITY = 'rl2.machine-customize';

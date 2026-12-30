@@ -84,7 +84,7 @@ it('has one thing alone for a press on its row, whatever the comparison thinks o
   for (const act of ['marketplace-update', 'marketplace-remove'] as const) expect(one(act, 'tools')).toEqual([['asked', act, 'tools']]);
   expect(one('marketplace-add', 'alone')).toEqual([['asked', 'marketplace-add', 'alone']]);
   // what isn't so there, or isn't shown at all, is no line
-  for (const thing of [['plugin-remove', 'off@tools'], ['plugin-add', 'both@tools'], ['plugin-on', 'nobody@tools'], ['marketplace-add', 'tools'], ['marketplace-remove', 'alone'], ['plugin-remove', 'tools']] as const) expect(one(...thing)).toEqual([]);
+  for (const [act, id] of [['plugin-remove', 'off@tools'], ['plugin-add', 'both@tools'], ['plugin-on', 'nobody@tools'], ['marketplace-add', 'tools'], ['marketplace-remove', 'alone'], ['plugin-remove', 'tools']] as const) expect(one(act, id)).toEqual([]);
 });
 
 it('names what comes with a plugin and isn’t there', () => {

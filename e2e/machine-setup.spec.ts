@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pipeTo, type LoopbackPipe } from '../test/support/loopback-pipe';
-import { writePluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
+import { stubCalls, writePluginCliStub, type PluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
@@ -71,7 +71,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
   return { ...pipe, close: async () => { await pipe.close(); server.close(); } };
 }
 
-interface Stage { scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
+interface Stage { there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
 async function stage(direct: boolean, without?: string): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
@@ -100,7 +100,7 @@ async function stage(direct: boolean, without?: string): Promise<Stage> {
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
     await showView(a.page, 'Projects');
-    return { scene, a, page: a.page, root, claude, count, stop };
+    return { there, scene, a, page: a.page, root, claude, count, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -223,6 +223,112 @@ for (const direct of [false, true]) {
     }
   });
 }
+
+test(`what this Mac has is added on ${NAME} on one press, told as it goes and after a cut, and what only ${NAME} has stays`, async () => {
+  test.setTimeout(600_000);
+  const s = await stage(false);
+  const { page, scene, there } = s;
+  const sheet = (name: string) => page.getByRole('dialog', { name });
+  const mutations = () => stubCalls(there).filter(([kind, verb, more]) => kind === 'plugin' && (verb === 'marketplace' ? more !== 'list' : verb !== 'list')).map((argv) => argv.filter((word) => !word.startsWith('-') && word !== 'user').slice(1).join(' '));
+  const has = () => Object.fromEntries(there.state().installed.map(({ id, version, enabled }) => [id, `${version}${enabled ? '' : ' off'}`]));
+  const change = (over: (state: StubState) => void) => { const state = there.state(); over(state); there.setState(state); };
+  const row = (name: string) => part(page, 'plugins').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
+  try {
+    const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'] }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
+    change((state) => {
+      state.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
+      state.marketplaces[0]!.plugins.find(({ name }) => name === 'code-review')!.version = '1.4.0';
+    });
+    const before = has();
+
+    await test.step('the list says what goes, from where, and what runs there', async () => {
+      await open(page);
+      await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+      const list = sheet(`Make ${NAME} like this Mac`);
+      await expect(list).toContainText(`3 things go to ${NAME}. What only ${NAME} has stays as it is.`, { timeout: 60_000 });
+      await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Plugin from github.com/cartographers/plugins');
+      await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Runs code there: hooks and a server');
+      await expect(list.getByRole('listitem').filter({ hasText: 'code-review' })).toContainText('1.2.0 to the newest in its marketplace, 1.4.0 or later');
+      await expect(list.getByRole('listitem').filter({ hasText: 'sketch-kit' })).toContainText('Turned on');
+      expect(mutations(), 'nothing before the press').toEqual([]);
+      await picture(page, 'list');
+    });
+
+    await test.step('under way, through a cut of the link', async () => {
+      there.hold(true);
+      const at = Date.now();
+      await sheet(`Make ${NAME} like this Mac`).getByRole('button', { name: `Change ${NAME}` }).click();
+      await expect(head(page)).toHaveText(`${NAME} is being changed`, { timeout: 60_000 });
+      await expect.poll(() => mutations().length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await picture(page, 'under-way');
+      scene.aHub.cut();
+      await expect(setup(page)).toContainText(`${NAME} doesn’t answer now. What came of it is said once it is back.`, { timeout: 90_000 });
+      there.hold(false);
+      await expect.poll(() => Object.keys(has()).length, { timeout: 60_000, message: 'it goes on there' }).toBe(Object.keys(before).length + 2);
+      scene.aHub.restore();
+      await expect(setup(page)).toContainText('All 3 things were done at', { timeout: 120_000 });
+      test.info().annotations.push({ type: 'figure', description: `three things with a cut of the link took ${Date.now() - at} ms` });
+      await expect(part(page, 'done')).toContainText('tile-core came with them');
+      await picture(page, 'came-of-it');
+    });
+
+    await test.step(`Claude Code on ${NAME} lists them, each was asked for once, and what only it had is as it was`, async () => {
+      expect(has()).toEqual({ ...before, 'code-review@tide-tools': '1.4.0', 'sketch-kit@tide-tools': '2.1.0', 'map-review@cartographers': '0.4.0', 'tile-core@cartographers': '1.0.0' });
+      expect([...mutations()].sort()).toEqual(['enable sketch-kit@tide-tools', 'install map-review@cartographers', 'marketplace add cartographers/plugins', 'update code-review@tide-tools']);
+      await expect(row('sheet-export')).toContainText(`only on ${NAME}`);
+      await expect(setup(page).getByRole('button', { name: 'Make it like this Mac…' }), 'nothing is left to bring').toHaveCount(0);
+    });
+
+    await test.step('one thing from its row', async () => {
+      await row('sheet-export').hover();
+      await row('sheet-export').getByRole('button', { name: 'Turn off sheet-export' }).click();
+      await sheet(`Turn off sheet-export on ${NAME}`).getByRole('button', { name: 'Turn off' }).click();
+      await expect(setup(page)).toContainText('sheet-export was turned off at', { timeout: 60_000 });
+      expect(has()['sheet-export@tide-tools']).toBe('1.0.0 off');
+    });
+
+    await test.step('what somebody changed there since it was looked at is left', async () => {
+      await expect(row('sheet-export').getByRole('button', { name: 'Turn on sheet-export' })).toBeAttached({ timeout: 60_000 });
+      change((state) => void (state.installed.find(({ id }) => id === 'sheet-export@tide-tools')!.version = '1.1.0'));
+      const asked = mutations().length;
+      await row('sheet-export').hover();
+      await row('sheet-export').getByRole('button', { name: 'More for sheet-export' }).click();
+      await page.getByRole('menuitem', { name: 'Remove…' }).click();
+      await picture(page, 'remove');
+      await sheet(`Remove sheet-export from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
+      await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`, { timeout: 60_000 });
+      expect([has()['sheet-export@tide-tools'], mutations().length]).toEqual(['1.1.0 off', asked]);
+    });
+
+    await test.step('a marketplace’s command is read before it runs', async () => {
+      change((state) => {
+        state.installed = state.installed.filter(({ id }) => id !== 'pr-review@tide-tools');
+        state.fail = { install: { failureCode: 'command_source_refused', message: 'It asks to run a command', shownCommand: { sha256: 'c'.repeat(64), command: 'npm ci --ignore-scripts' } } };
+      });
+      await setup(page).getByRole('button', { name: 'Look again' }).click();
+      await expect(row('pr-review')).toContainText(`not on ${NAME}`, { timeout: 60_000 });
+      await row('pr-review').hover();
+      await row('pr-review').getByRole('button', { name: 'Add pr-review' }).click();
+      await sheet(`Add pr-review to ${NAME}`).getByRole('button', { name: `Add to ${NAME}` }).click();
+      await page.getByRole('button', { name: 'Read the command of pr-review' }).click({ timeout: 60_000 });
+      await expect(sheet(`Add pr-review to ${NAME}`)).toContainText('npm ci --ignore-scripts');
+      await picture(page, 'command');
+      expect(has()['pr-review@tide-tools']).toBeUndefined();
+      await sheet(`Add pr-review to ${NAME}`).getByRole('button', { name: `Add to ${NAME}` }).click();
+      await expect(setup(page)).toContainText('pr-review was added at', { timeout: 60_000 });
+      expect(has()['pr-review@tide-tools']).toBe('1.0.3');
+    });
+    expect(scene.b.log()).not.toContain(PLANTED);
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] asked there: ${JSON.stringify(mutations())}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    for (const { description } of test.info().annotations) console.log(`[machine-setup] ${description}`);
+    await s.stop();
+  }
+});
 
 test('a machine that can’t say it says so, and its page works', async () => {
   test.setTimeout(300_000);

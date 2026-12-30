@@ -70,7 +70,7 @@ function pluginTree(plugin, version) {
   if (plugin.manifest === false) return { LICENSE: 'Apache-2.0\n', 'README.md': `# ${plugin.name}\n` };
   const front = (fields) => `---\n${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n`;
   return {
-    '.claude-plugin/plugin.json': pretty({ name: plugin.name, ...(version ? { version } : {}), ...(plugin.description ? { description: plugin.description } : {}), author: { name: plugin.author || 'MAWS stub' } }),
+    '.claude-plugin/plugin.json': pretty({ name: plugin.name, ...(version ? { version } : {}), ...(plugin.description ? { description: plugin.description } : {}), author: { name: plugin.author || 'MAWS stub' }, ...(plugin.dependencies ? { dependencies: plugin.dependencies } : {}) }),
     [`commands/${plugin.name}-hello.md`]: `${front({ description: `Says hello from ${plugin.name}` })}Hello.\n`,
     [`skills/${plugin.name}-skill/SKILL.md`]: `${front({ name: `${plugin.name}-skill`, description: `The skill ${plugin.name} brings` })}Use it.\n`,
     [`agents/${plugin.name}-helper.md`]: `${front({ name: `${plugin.name}-helper`, description: `Helps with ${plugin.name}` })}You help.\n`,
@@ -259,7 +259,8 @@ function run(argv, input, ctx) {
         entry = { name: manifest.name, source: 'directory', path: source.path, plugins: manifest.plugins };
       } else {
         const { name, ...rest } = source;
-        entry = { name, ...rest, plugins: [] };
+        const there = (state.published || []).find((m) => ['repo', 'url'].some((at) => rest[at] !== undefined && m[at] === rest[at]));
+        entry = { ...rest, name: there ? there.name : name, plugins: there ? there.plugins : [] };
       }
       const where = scope === 'user' ? 'user' : scope;
       if (state.marketplaces.some((m) => m.name === entry.name)) {
