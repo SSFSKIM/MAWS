@@ -34,7 +34,8 @@ export interface BrowserHandlerDeps {
   views: Pick<ViewManager, 'place' | 'cover'>;
   navigator: Pick<Navigator, 'navigate' | 'zoom' | 'find' | 'dismiss' | 'devtools'>;
   downloads: Pick<Downloads, 'reveal'>;
-  history: Pick<BrowserHistoryStore, 'suggest'>;
+  history: Pick<BrowserHistoryStore, 'suggest' | 'suggestElsewhere'>;
+  storageOf?(machine: MachineRef): string | null; // RW9 F5: where another machine's pages are kept (machine-storage.ts)
   bookmarks: Pick<BrowserBookmarksStore, 'suggest'>; // cua #90: an imported profile's bookmarks, suggested first
   // cua #90 start: the bookmarks bar's chips and menus, the sender's app window (where a menu pops), the bar's icons
   bar: Pick<BookmarkBar, 'open' | 'menu'>;
@@ -88,7 +89,7 @@ function suggestionsOr(read: () => BrowserSuggestion[], what: string): BrowserSu
   }
 }
 
-export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, now = Date.now, openExternal, writeImage }: BrowserHandlerDeps): void {
+export function registerBrowserHandlers({ store, views, navigator, downloads, history, bookmarks, bar, windowOf, favicons, avatars, profiles, register, sessions, storageOf, now = Date.now, openExternal, writeImage }: BrowserHandlerDeps): void {
   // P5 O7 M3: the three that name a session are answered for a session of any machine (the router's
   // BROWSER_TOOL_HERE_FOR_ANY_MACHINE): the store keys it by its session key (machines.ts: the bare id here, the address
   // for another machine's), and the answer says the bare id again for the invoke's machine; a list of every session is
@@ -139,10 +140,10 @@ export function registerBrowserHandlers({ store, views, navigator, downloads, hi
   register('browser.tabs.revealDownload', knownTabs(({ tabId }) => downloads.reveal(tabId)));
   // The address field's suggestions; a failing index suggests nothing and the field still navigates (Design §15). cua #90:
   // the partition's bookmarks first, each store failing alone.
-  register('browser.history.suggest', ({ partition, query }) => ({
+  register('browser.history.suggest', ({ partition, query, machine }) => ({
     suggestions: mergeSuggestions(
       suggestionsOr(() => bookmarks.suggest(partition, query, BOOKMARK_SUGGESTIONS_MAX), 'bookmark'),
-      suggestionsOr(() => history.suggest(partition, query), 'history'),
+      suggestionsOr(() => (machine === undefined || machine === sessions?.local ? history.suggest(partition, query) : history.suggestElsewhere(partition, storageOf?.(machine as MachineRef) ?? null, query)), 'history'),
     ),
   }));
   register('browser.profiles.list', () => ({ profiles: avatars.list(profiles()) })); // cua #90: with the names and the avatar

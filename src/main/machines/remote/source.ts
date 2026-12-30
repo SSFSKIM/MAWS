@@ -76,7 +76,7 @@ export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now
       }
     }
     const owners = await machineOwners(head, ref, certificates, now);
-    enrolled.set(ref as MachineRef, JSON.stringify([signedIn.identity.org, signedIn.identity.member, owners]));
+    enrolled.set(ref as MachineRef, JSON.stringify([signedIn.identity.org, signedIn.identity.member, owners, [...keys].sort()]));
     roster.push({ ref: ref as MachineRef, name: name ?? ref, ...(owners === null ? {} : { owner: ownerMembers(head, owners).includes(signedIn.identity.member) }) });
   }
   return roster.sort((a, b) => a.ref.localeCompare(b.ref));

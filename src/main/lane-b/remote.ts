@@ -304,6 +304,7 @@ export interface RemoteLaneB {
     granted: RemoteForwards['granted'];
     connect: RemoteForwards['connect'];
     release: RemoteForwards['release'];
+    refusal: RemoteForwards['refusal'];
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join'>;
@@ -1601,6 +1602,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       granted: (machine, port) => forwards.granted(machine, port),
       connect: (machine, port, near, opened) => forwards.connect(machine, port, near, opened),
       release: (machine, port) => forwards.release(machine, port),
+      refusal: (machine, port) => forwards.refusal(machine, port),
     },
     spawnsKept: () => spawns.kept(),
     chooserRead(machine, read, startedAt, answeredAt) {

@@ -30,7 +30,7 @@ import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
 import { SessionMachines, type EmitFrom } from './machines';
-import { MachineStorage } from './machine-storage';
+import { MachineStorage, PARTITION_PREFIX } from './machine-storage';
 import { MemorySampler, unseenSuspendMs } from './memory';
 import { Navigator } from './navigation';
 import { Partitions, readProfiles, tabPartition, type BrowserProfile } from './partition';
@@ -172,7 +172,6 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
         forwards: remote.forwards,
         storages,
         local: remote.local,
-        openerLost: ({ tab: { appSessionId, tabId } }) => void emit('browser.notice', { appSessionId, tabId, kind: 'openerLost' }),
         log: (line) => console.warn(line),
       })
     : null;
@@ -182,13 +181,23 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       ses.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'], types: ['mainFrame'] }, (details, callback) => {
         const sent = forwarded.sent(details, ses.cookies);
         if (sent === undefined) return callback({});
-        void sent.then(callback, () => callback({ cancel: true }));
+        void Promise.resolve(sent).then(callback, () => callback({ cancel: true }));
       }),
     );
   }
+  // what was visited on a machine goes with what its pages stored; a failing index keeps nothing else from going
+  const forgetVisits = (forget: () => unknown) => {
+    try {
+      forget();
+    } catch (error) {
+      console.warn('[browser] visits to a machine’s pages could not be deleted:', error instanceof Error ? error.message : error);
+    }
+  };
   storages?.onRetired((partition) => {
     for (const entry of store.all()) if (entry.storage === partition && entry.view) store.suspend(entry.tab.tabId);
+    forgetVisits(() => data.history.removePartition(partition));
   });
+  if (storages) forgetVisits(() => data.history.removeImportedExcept(PARTITION_PREFIX, storages.partitions()));
   const stopEnrolled = remote?.onEnrolled((enrolled) => storages!.settle(enrolled));
   // the machine's proxy asks whoever comes to it for its secret: a page's request, and one with no page behind it
   const answerProxy = (event: Electron.Event, _contents: unknown, _details: unknown, asked: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => {
@@ -221,7 +230,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     agent: { owns: (entry) => cua.downloads.owns(entry), started: (entry, download) => cua.downloads.started(entry, download) },
   });
   const favicons = new Favicons((partition, url, init) => partitions.session(partition).fetch(url, init));
-  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url) }) });
+  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), mayFetch: (entry: TabEntry, icon: string) => forwarded.mayFetch(entry, icon) }) });
   const childPreferences = tabWebPreferences();
   // RW9 F5: the page of a link, or of a tab, in the system browser: another machine's through a port of this Mac's
   const openExternal = (tab: BrowserTab, url: string): void => {
@@ -252,6 +261,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     store, views, navigator, downloads, history: data.history, profiles, register,
     bookmarks: data.bookmarks, bar, windowOf, favicons, avatars: new ProfileAvatars(userData), // cua #90
     ...(machines && { sessions: machines }), // P5 O7 M3
+    ...(storages && { storageOf: (machine: MachineRef) => storages.existing(machine) }), // RW9 F5
     openExternal,
     // U12a: Copy screenshot's write, as a PNG (Electron 44's clipboard is the W3C-modelled one: `write` of items by type)
     writeImage: (image) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]),

@@ -1193,6 +1193,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
         granted: remoteLaneB.forward.granted,
         connect: remoteLaneB.forward.connect,
         release: remoteLaneB.forward.release,
+        refusal: remoteLaneB.forward.refusal,
       },
       onEnrolled: (listener) => machines.onEnrolled(listener),
       nameOf: (machine) => machines.remote(machine)?.name ?? machine,

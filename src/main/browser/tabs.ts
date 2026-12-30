@@ -40,6 +40,7 @@ import { TabInputSeam } from './input';
 import { readHistory, readScroll, restoreHistory, scrollAfterLoad, scrollIfAtTop, type PageHistory, type ScrollOffsets } from './page-state'; // M8
 import type { PersistedTab, TabsFile } from './persist';
 
+const SHOWN_IN_MAX = 200; // addresses `TabEntry.shownIn` keeps; Chromium keeps 50 entries of a tab's history
 const REQUEST_ID_MS = 10_000; // a repeated requestId within this answers the first call's tab (Design §2)
 
 // The pane that owns a tab's placement (Design §3): its token, its surface, the window it reported from and its rect.
@@ -77,6 +78,9 @@ export interface TabEntry {
   committedUrl: string | null;
   // RW9 F5: the partition the view was made in: the tab's own, or the storage of the machine whose pages it shows.
   storage: string;
+  // RW9 F5: the partition each address of the tab's history was last shown in, the latest last: what a page's forms held
+  // goes back into the page of the machine it was typed for, and no other's at the same address (`fitting`).
+  shownIn: Map<string, string>;
   // RW9 F5: while a page goes into another storage: what the tab showed before, to go back to if nothing comes of it (a
   // Stop, a download); null once the page has committed or failed.
   crossing: { from: PageHistory | null } | null;
@@ -277,7 +281,7 @@ export class TabStore {
       this.suspending.delete(entry);
     }
     if (this.entries.get(tabId) !== entry || entry.view !== view || view.webContents.isDestroyed() || !this.isUnseen(entry, periodMs, this.now())) return false;
-    const history = readHistory(view.webContents);
+    const history = this.historyOf(entry);
     this.suspend(tabId);
     entry.unseen = { history, scroll };
     return true;
@@ -551,30 +555,51 @@ export class TabStore {
   // behind it. A form's post (`load`) keeps its body and loses that history: Electron restores no body.
   cross(tabId: string, url: string, load?: LoadURLOptions): boolean {
     const entry = this.require(tabId);
-    const from = entry.view && !entry.view.webContents.isDestroyed() ? readHistory(entry.view.webContents) : null;
+    const from = this.historyOf(entry);
     if (!this.renewView(entry, this.storageOf(entry, url), from)) return false;
     if (from === null || load !== undefined) return this.navigateView(entry, url, load);
     const behind = from.entries.slice(0, from.index + (from.entries[from.index]!.url === url ? 0 : 1)).filter((entry) => entry.url !== 'about:blank');
-    return this.showHistory(entry, { entries: [...behind, { url, title: '' }], index: behind.length });
+    return this.showHistory(entry, { ...from, entries: [...behind, { url, title: '' }], index: behind.length });
   }
 
   // Back, Forward or a page's own history move to an entry that belongs in another partition than the view.
   travel(tabId: string, index: number): boolean {
     const entry = this.require(tabId);
-    const from = entry.view ? readHistory(entry.view.webContents) : null;
+    const from = this.historyOf(entry);
     const target = from?.entries[index];
     if (from === null || target === undefined || !this.renewView(entry, this.storageOf(entry, target.url), from)) return false;
-    return this.showHistory(entry, { entries: from.entries, index });
+    return this.showHistory(entry, { ...from, index });
   }
 
   storageOf(entry: TabEntry, url: string): string {
     return this.deps.storageFor?.(entry, url) ?? entry.tab.partition;
   }
 
-  // A new view in `storage` in the old one's place, with its placement and, when the page had it, the keyboard.
+  private historyOf({ view, storage }: TabEntry): PageHistory | null {
+    const history = view && !view.webContents.isDestroyed() ? readHistory(view.webContents) : null;
+    return history && { ...history, storage };
+  }
+
+  // The history as it goes into a view: an entry shown in another storage than it belongs in now (the tab means another
+  // machine since, or the machine's storage was deleted) goes without its page state, which holds what was typed there.
+  private fitting(entry: TabEntry, history: PageHistory): PageHistory {
+    const own = ({ url }: PageHistory['entries'][number]) => (entry.shownIn.get(url) ?? history.storage ?? entry.tab.partition) === this.storageOf(entry, url);
+    return { ...history, entries: history.entries.map((past) => (own(past) ? past : { url: past.url, title: past.title })) };
+  }
+
+  private shown(entry: TabEntry, url: string): void {
+    entry.shownIn.delete(url);
+    entry.shownIn.set(url, entry.storage);
+    if (entry.shownIn.size > SHOWN_IN_MAX) entry.shownIn.delete(entry.shownIn.keys().next().value!);
+  }
+
+  // A new view in `storage` in the old one's place, with its placement and, when the page had it, the keyboard. A page that
+  // could speak to the one that opened it no longer can, and the tab says so.
   private renewView(entry: TabEntry, storage: string, from: PageHistory | null): boolean {
     const { view } = entry;
-    const focused = view !== null && !view.webContents.isDestroyed() && view.webContents.isFocused?.() === true;
+    const live = view !== null && !view.webContents.isDestroyed();
+    const focused = live && view.webContents.isFocused?.() === true;
+    const opener = live && Boolean(view.webContents.opener);
     entry.crossing = { from };
     this.destroyView(entry);
     this.update(entry.tab.tabId, { find: null, unresponsive: false, memoryKiB: null });
@@ -582,6 +607,7 @@ export class TabStore {
     const made = this.createViewFor(entry);
     if (!made) entry.crossing = null;
     else if (focused) entry.view!.webContents.focus();
+    if (opener) this.deps.emit('browser.notice', { appSessionId: entry.tab.appSessionId, tabId: entry.tab.tabId, kind: 'openerLost' });
     return made;
   }
 
@@ -589,7 +615,7 @@ export class TabStore {
     const { url } = history.entries[history.index]!;
     this.beginNavigation(entry.tab.tabId, { url });
     try {
-      restoreHistory(entry.view!.webContents, history).catch(() => {}); // a failure arrives as did-fail-load
+      restoreHistory(entry.view!.webContents, this.fitting(entry, history)).catch(() => {}); // a failure arrives as did-fail-load
       return true;
     } catch (error) {
       console.warn('[browser] a tab’s history could not be carried over; loading its address:', error instanceof Error ? error.message : error);
@@ -621,6 +647,7 @@ export class TabStore {
     const entry = this.require(tabId);
     entry.committed = true;
     entry.committedUrl = url;
+    this.shown(entry, url);
     entry.pending = null;
     entry.crossing = null;
     entry.typed = false; // M8: a new document holds nothing the person typed
@@ -632,6 +659,7 @@ export class TabStore {
   navigatedInPage(tabId: string, { url, canGoBack, canGoForward, loading }: { url: string; canGoBack: boolean; canGoForward: boolean; loading: boolean }): void {
     const entry = this.require(tabId);
     entry.committedUrl = url;
+    this.shown(entry, url);
     entry.pending = null;
     this.update(tabId, { url, canGoBack, canGoForward, loading });
   }
@@ -706,7 +734,10 @@ export class TabStore {
     if (!this.ensureView(entry, url, opener)) return false; // E11: a tab suspended for room loads later without `load`
     entry.unseen = null;
     const history = back?.history;
-    if (back && history && history.entries[history.index]!.url === url) return this.restoreView(entry, history, back.scroll);
+    if (back && history && history.entries[history.index]!.url === url) {
+      const fits = this.fitting(entry, history);
+      return this.restoreView(entry, fits, fits.entries[fits.index] === history.entries[history.index] ? back.scroll : null);
+    }
     return this.navigateView(entry, url, load);
   }
 
@@ -900,7 +931,7 @@ export class TabStore {
 
   private blankEntry(tab: BrowserTab): TabEntry {
     return {
-      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, storage: tab.partition, crossing: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
+      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, storage: tab.partition, shownIn: new Map(), crossing: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
       hiddenAt: this.now(), typed: false, unseen: null, // M8
     };
   }

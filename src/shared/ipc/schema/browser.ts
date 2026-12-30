@@ -243,7 +243,8 @@ export const commands = {
   'browser.view.cover': { input: z.strictObject({ covered: z.boolean() }), output: z.void(), owner: 'main' },
   'browser.control.handBack': { input: TabOnly, output: z.void(), owner: 'main' },
   'browser.history.suggest': {
-    input: z.strictObject({ partition: BrowserPartitionSchema, query: z.string() }),
+    // `machine` (RW9 F5): whose `localhost` the tab means; its pages are suggested, and no other machine's. Absent: this one's
+    input: z.strictObject({ partition: BrowserPartitionSchema, query: z.string(), machine: MachineRefSchema.optional() }),
     // cua #90: `kind`, a bookmark of the partition (at most 3, first) or a history row
     output: z.strictObject({
       suggestions: z.array(z.strictObject({ url: z.string(), title: z.string().nullable(), kind: z.enum(['history', 'bookmark']) })).max(BROWSER_SUGGESTIONS_MAX),

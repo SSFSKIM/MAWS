@@ -4,7 +4,10 @@
 // or a newer app's file) drops visits and suggests nothing rather than failing the navigation that fed it. The agent
 // never reads this table in P1.
 import { BROWSER_SUGGESTIONS_MAX } from '@shared/browser/tab';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import type { BrowserDb } from './db';
+
+const SUGGEST_PAGE = 200; // rows read at a time where some are passed over
 
 export interface BrowserSuggestion {
   url: string;
@@ -37,16 +40,33 @@ export class BrowserHistoryStore {
   // Rows whose URL or title holds `query` (ASCII case-insensitively, SQLite's LIKE), typed most first, then visited
   // most, then the latest; an empty query answers the most recent.
   suggest(partition: string, query: string, limit = BROWSER_SUGGESTIONS_MAX): BrowserSuggestion[] {
+    return this.rows([partition], query, limit, 0).map(({ url, title }) => ({ url, title }));
+  }
+
+  // RW9 F5: for a tab that means another machine by `localhost`: the partition's rows without its own loopback pages, and
+  // that machine's, kept under its storage (null: it has none), ranked as one.
+  suggestElsewhere(partition: string, storage: string | null, query: string, limit = BROWSER_SUGGESTIONS_MAX): BrowserSuggestion[] {
+    const kept: BrowserSuggestion[] = [];
+    for (let skip = 0; ; skip += SUGGEST_PAGE) {
+      const rows = this.rows(storage === null ? [partition] : [partition, storage], query, SUGGEST_PAGE, skip);
+      for (const row of rows) {
+        if (row.partition === partition && isLoopbackLink(row.url)) continue;
+        if (kept.push({ url: row.url, title: row.title }) === limit) return kept;
+      }
+      if (rows.length < SUGGEST_PAGE) return kept;
+    }
+  }
+
+  private rows(partitions: readonly string[], query: string, limit: number, skip: number): (BrowserSuggestion & { partition: string })[] {
     if (this.db.inert) return [];
-    const rows =
-      query === ''
-        ? this.db.all<BrowserSuggestion>('SELECT url, title FROM browser_history WHERE partition = ? ORDER BY last_visit_ms DESC LIMIT ?', partition, limit)
-        : this.db.all<BrowserSuggestion>(
-            `SELECT url, title FROM browser_history WHERE partition = ?1 AND (url LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\')
-             ORDER BY typed_count DESC, visit_count DESC, last_visit_ms DESC LIMIT ?3`,
-            partition, likePattern(query), limit,
-          );
-    return rows.map(({ url, title }) => ({ url, title }));
+    const of = JSON.stringify(partitions);
+    return query === ''
+      ? this.db.all('SELECT partition, url, title FROM browser_history WHERE partition IN (SELECT value FROM json_each(?)) ORDER BY last_visit_ms DESC LIMIT ? OFFSET ?', of, limit, skip)
+      : this.db.all(
+          `SELECT partition, url, title FROM browser_history WHERE partition IN (SELECT value FROM json_each(?1)) AND (url LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\')
+           ORDER BY typed_count DESC, visit_count DESC, last_visit_ms DESC LIMIT ?3 OFFSET ?4`,
+          of, likePattern(query), limit, skip,
+        );
   }
 
   // E4b's "Remove imported profile".

@@ -2262,6 +2262,11 @@ createServer((req, res) => {
       + '</script>');
   }
   if (req.url === '/sign-in') return res.writeHead(302, { 'Set-Cookie': 'round=trip; Path=/; HttpOnly', Location: signIn }).end();
+  if (req.url === '/form') {
+    let sent = '';
+    req.on('data', (chunk) => { sent += chunk; });
+    return req.on('end', () => res.end('<title>Sent</title><p>Sent ' + req.method + ' ' + req.headers['content-type'] + ' ' + sent.trim() + '</p>'));
+  }
   if (req.url.startsWith('/back?')) return res.end('<title>Signed in</title><p>Back with ' + (req.headers.cookie ?? 'no cookie') + '</p>');
   res.end('<title>Dev server</title><h1>Served from ' + process.cwd() + '</h1><p>' + req.url + '</p><a id="next" href="http://localhost:' + port + '/next">next</a>');
 }).listen(Number(port), '127.0.0.1', () => console.log('ready at http://localhost:' + port + '/'));
@@ -2336,7 +2341,26 @@ for (const carrier of ['relay', 'direct'] as const) {
           await invoke(page, 'settings.set', { theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           await page.waitForTimeout(300);
+          // the page is a view of its own over the window, which a picture of the window leaves blank: laid where it is
+          const shown = await a!.app.evaluate(async ({ BrowserWindow }) => {
+            for (const window of BrowserWindow.getAllWindows())
+              for (const child of window.contentView.children as Electron.WebContentsView[]) {
+                if (child.webContents === undefined || !/^http:/.test(child.webContents.getURL()) || !child.getVisible()) continue;
+                const image = await child.webContents.capturePage().catch(() => null);
+                if (image !== null && !image.isEmpty()) return { bounds: child.getBounds(), url: image.toDataURL() };
+              }
+            return null;
+          });
+          await page.evaluate((view) => {
+            if (view === null) return;
+            const { x, y, width, height } = view.bounds;
+            const image = Object.assign(document.createElement('img'), { id: 'e2e-page', src: view.url });
+            image.style.cssText = `position:fixed;z-index:1;pointer-events:none;left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+            document.body.append(image);
+            return image.decode();
+          }, shown);
           await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+          await page.evaluate(() => document.getElementById('e2e-page')?.remove());
         }
       };
       const took: Record<string, number> = {};
@@ -2410,7 +2434,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         [took.folderKeyMedian, took.folderKeyP95] = (await echoes(terminal)) as [number, number];
       });
 
-      type Tab = { tabId: string; url: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown };
+      type Tab = { tabId: string; url: string; title: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown };
       let owner: { chat: string; machine?: MachineRef } = { chat: (await invoke<{ intents: { appSessionId: string }[] }>(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId };
       const tabNow = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs[0];
       const address = () => web().getByRole('combobox', { name: 'Address' });
@@ -2487,7 +2511,11 @@ for (const carrier of ['relay', 'direct'] as const) {
           if (req.url === '/on') return void res.writeHead(302, { Location: `http://localhost:${port}/back?code=1` }).end();
           res.setHeader('Set-Cookie', 'who=A; Path=/');
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.end('<title>Sign in</title><p>Who are you?</p><a id="on" href="/on">Go on</a>');
+          const there = `http://localhost:${port}`;
+          res.end(`<title>Sign in</title><p>Who are you?</p><a id="on" href="/on">Go on</a>
+            <button id="pop" style="display:block;width:200px;height:60px" onclick="window.open('${there}/next')">Open</button>
+            <form id="text" method="post" enctype="text/plain" action="${there}/form"><input name="who" value="A"></form>
+            <form id="file" method="post" enctype="multipart/form-data" action="${there}/form"><input type="file" name="made"></form>`);
         });
         await new Promise<void>((done) => signIn!.listen(signInPort, '127.0.0.1', done));
         await goTo(`localhost:${port}/front`);
@@ -2513,6 +2541,39 @@ for (const carrier of ['relay', 'direct'] as const) {
         await pageSays('Who are you?', 'the page’s own Back crosses as well', elsewhere);
         expect(visits.slice(0, 2), 'the site keeps its own cookie and got none of B’s').toEqual(['/ no cookie', '/on who=A']);
         expect(visits.filter((visit) => visit.includes('round'))).toEqual([]);
+        never();
+      });
+
+      await test.step('between a site and B’s page: a form keeps what it sends or isn’t sent; a pop-up that must leave its opener says so', async () => {
+        const elsewhere = `http://${SIGN_IN}:${signInPort}/`;
+        await inPage('document.getElementById("text").submit()', elsewhere);
+        await pageSays('Sent POST text/plain who=A', 'the form, its method and its type');
+        await goTo(elsewhere);
+        await pageSays('Who are you?', 'the site', elsewhere);
+        await expect.poll(async () => (await tabNow())!.title, { timeout: 30_000 }).toBe('Sign in');
+        await inPage('const files = new DataTransfer(); files.items.add(new File(["made here"], "made.txt")); document.querySelector("#file input").files = files.files; document.getElementById("file").submit()', elsewhere);
+        await quoting(expect(web().getByRole('heading', { name: 'This form was not sent' })).toBeVisible({ timeout: 30_000 }), said);
+        await picture('10-form-not-sent');
+        await web().getByRole('button', { name: 'Back to the form' }).click();
+        await pageSays('Who are you?', 'the form again', elsewhere);
+        expect(askedAs().filter((line) => line.endsWith(' /form')), 'the file’s form reached nobody').toHaveLength(1);
+        await expect.poll(async () => (await tabNow())!.title, { timeout: 30_000 }).toBe('Sign in');
+        // the person's own press, which a page needs before it may open anything; one before the page is painted is dropped
+        const listed = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs;
+        await expect(async () => {
+          await a!.app.evaluate(async ({ webContents }, origin) => {
+            const site = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin))!;
+            const { x, y } = (await site.executeJavaScript('(({ x, y }) => ({ x, y }))(document.getElementById("pop").getBoundingClientRect())')) as { x: number; y: number };
+            for (const type of ['mouseDown', 'mouseUp'] as const) site.sendInputEvent({ type, x: Math.round(x) + 20, y: Math.round(y) + 20, button: 'left', clickCount: 1 });
+          }, elsewhere);
+          await expect.poll(async () => (await listed()).length, { timeout: 2_000 }).toBe(2);
+        }).toPass({ timeout: 30_000 });
+        await pageSays('/next', 'B’s page, in a tab of its own');
+        await quoting(expect(web().getByText('This page can’t talk to the page that opened it')).toBeVisible({ timeout: 30_000 }), said);
+        await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
+        await picture('11-popup-without-its-opener');
+        const popup = (await listed()).at(-1)!;
+        await invoke(page, 'browser.tabs.close', { tabId: popup.tabId });
         never();
         await goTo(`localhost:${port}`);
         await pageSays(`Served from ${folder}`, 'B’s page');

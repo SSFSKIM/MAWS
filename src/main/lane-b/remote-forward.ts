@@ -25,7 +25,7 @@
 //   act's forward is kept past a close, so opening the same port again asks nothing while the endpoint still knows it.
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
+import { ipcError, type IpcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import type { LocalListener } from '../forwards';
@@ -71,6 +71,8 @@ export interface RemoteForwards {
   granted(machine: MachineRef, port: number): boolean;
   /** A connection to a port already granted; `opened` once the machine took it. Reset when there is no grant. */
   connect(machine: MachineRef, port: number, near: NearEnd, opened?: () => void): void;
+  /** Why the machine let no more connections to the port through, until it is opened again; null: it did, or was not asked. */
+  refusal(machine: MachineRef, port: number): IpcError | null;
   /** Resets what `connect` carries to the port; the grant and a listener stay. */
   release(machine: MachineRef, port: number): void;
   /** The roster changed: the forwards of a machine whose link is no longer the one they were made on close. */
@@ -88,6 +90,8 @@ type Forward = {
   opening: Promise<CommandResult<CommandName>> | null;
   grant: Grant | null;
   granting: Promise<Grant | CommandResult<CommandName>> | null;
+  /** The machine's last no, said before the connections that met it are reset. */
+  refused: IpcError | null;
   streams: Set<RemoteStream>;
   /** `connect`'s ends, which `release` resets. */
   near: Set<NearEnd>;
@@ -121,7 +125,10 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
       if (typeof forward !== 'string') return failure('internal', `${NAME}: ${fwd.link.name} answered no forward`);
       fwd.grant = { op: handle.opId, forward };
       return fwd.grant;
-    })().finally(() => (fwd.granting = null));
+    })().then((made) => {
+      fwd.refused = 'ok' in made && !made.ok ? made.error : null;
+      return made;
+    }).finally(() => (fwd.granting = null));
     return fwd.granting;
   }
 
@@ -237,8 +244,11 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
           finish();
           if (reason === 'closed') return void drain(socket);
           if (reason === 'unknown' && !renewed && fwd.generation === generation && !admission.settled()) return void redial(fwd, socket, grant, admission);
+          const over = reason === 'removed' || reason === 'grade' || reason === 'not-offered';
+          const no = over ? refusalError(NAME, fwd.link.name, { code: reason === 'removed' ? 'grade' : reason }) : null; // withdrawn: the right is gone
+          if (no !== null && !no.ok) fwd.refused = no.error;
           socket.resetAndDestroy();
-          if (reason === 'removed' || reason === 'grade' || reason === 'not-offered') {
+          if (over) {
             deps.log(`lane B: the forward of port ${fwd.port} on ${fwd.link.name} ended (${reason})`);
             closeForward(fwd, true);
           }
@@ -281,7 +291,7 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
       closeForward(held, true);
       held = undefined;
     }
-    const mine: Forward = held ?? { machine, port, link, listener: null, opening: null, grant: null, granting: null, streams: new Set(), near: new Set(), generation: 0, waiting: 0 };
+    const mine: Forward = held ?? { machine, port, link, listener: null, opening: null, grant: null, granting: null, refused: null, streams: new Set(), near: new Set(), generation: 0, waiting: 0 };
     forwards.set(key, mine);
     watch(link);
     return mine;
@@ -336,6 +346,7 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
       near.once('close', () => fwd.near.delete(near));
       void connection(fwd, near, opened);
     },
+    refusal: (machine, port) => forwards.get(keyOf(machine, port))?.refused ?? null,
     release(machine, port) {
       for (const near of forwards.get(keyOf(machine, port))?.near ?? []) near.resetAndDestroy();
     },

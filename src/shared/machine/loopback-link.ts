@@ -53,7 +53,7 @@ export function isLoopbackLink(url: string): boolean {
 export function loopbackPort(url: string): number | null {
   const parsed = parse(url);
   if (parsed === null || !Object.hasOwn(DEFAULT_PORTS, parsed.protocol) || !FORWARDABLE_HOSTS.has(hostOf(parsed))) return null;
-  return parsed.port === '' ? DEFAULT_PORTS[parsed.protocol] : Number(parsed.port);
+  return parsed.port === '' ? DEFAULT_PORTS[parsed.protocol] : Number(parsed.port) || null; // port 0 is no server's
 }
 
 /** The link with `0.0.0.0` and `[::]`, by which a server says it listens everywhere, as `localhost`, by which it is asked; any other link as it is. */

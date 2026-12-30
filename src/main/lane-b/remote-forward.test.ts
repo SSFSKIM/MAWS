@@ -3,6 +3,7 @@
 // (the link's end, a renewal that fails its grade).
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forwardRefusal } from '@shared/browser/forward-refusal';
 import type { CommandResult, CommandName } from '@shared/ipc/schema';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import { joinedEnds } from '../browser/machine-proxy';
@@ -218,5 +219,30 @@ describe('forwarded ports (P5 O7 M3)', () => {
     await sleep(100);
     expect(l.link.acts).toHaveLength(2);
     expect(l.link.streams).toHaveLength(1);
+  });
+
+  // the browser says it in the tab in place of the reset (src/main/browser/forwarded.ts)
+  it.each([
+    ['a forward it forgot is not made again', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('unknown')],
+    ['the right is taken away', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('removed')],
+    ['the grade no longer reaches', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('grade')],
+  ])('keeps the machine’s no for whoever asks when %s, before the connection is reset, until the port is opened again', async (_what, end) => {
+    let answer: ActOutcome = GRANTED;
+    const l = lab({}, (act) => act.settle(answer));
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
+    const { near, far } = joinedEnds();
+    let atReset: unknown;
+    far.on('close', () => (atReset = l.forwards.refusal(MINI, PORT)));
+    answer = FAILED_GRADE;
+    l.forwards.connect(MINI, PORT, near);
+    await until(() => l.link.streams.length === 1);
+    end(l);
+    await until(() => atReset !== undefined);
+    expect(forwardRefusal(atReset as never)).toBe('grade');
+    expect(l.forwards.granted(MINI, PORT)).toBe(false);
+    answer = GRANTED;
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
   });
 });

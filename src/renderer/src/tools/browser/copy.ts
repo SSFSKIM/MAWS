@@ -50,6 +50,9 @@ export const BROWSER_COPY = {
     reason === 'oom' ? 'The page ran out of memory' : reason === 'killed' ? 'The page’s process was ended' : `The page’s process stopped (${reason})`,
   viewFailedHeading: 'This page could not be opened',
   viewFailed: (message: string) => message,
+  unsentHeading: 'This form was not sent',
+  unsent: 'It has a file that can’t be carried between this Mac and the other machine',
+  unsentBack: 'Back to the form',
 
   // ---- the chrome (Task 3.3; Design §4) ----
   tabs: 'Browser tabs',

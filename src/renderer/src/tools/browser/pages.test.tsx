@@ -57,6 +57,14 @@ describe('the pages', () => {
     expect(navigations()).toEqual([{ tabId: T1, to: 'reload' }]); // main's reload asks for the port again
   });
 
+  it('a form that couldn’t be carried whole to or from another machine: that it wasn’t sent, and the way back to it', () => {
+    show({ failed: { message: 'm', unsent: true } });
+    expect(screen.getByRole('heading', { name: BROWSER_COPY.unsentHeading })).toBeTruthy();
+    expect(screen.getByText(BROWSER_COPY.unsent)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.unsentBack }));
+    expect(navigations()).toEqual([{ tabId: T1, to: 'back' }]);
+  });
+
   it('an address no port can be opened for offers nothing to try', () => {
     named();
     show({ url: 'http://app.localhost:3000/', failed: { message: 'm', forward: { machine: OTHER_MACHINE, port: null, why: 'unnamed' } } });

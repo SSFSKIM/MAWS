@@ -32,6 +32,17 @@ export function ViewFailedPage({ tabId, failed }: { tabId: string; failed: NonNu
       </button>
     </div>
   );
+  if (failed.unsent) {
+    return (
+      <PageFrame page="failed" heading={BROWSER_COPY.unsentHeading} summary={BROWSER_COPY.unsent}>
+        <div className="mt-3">
+          <button type="button" className={PAGE_BUTTON} onClick={() => navigate(tabId, 'back')}>
+            {BROWSER_COPY.unsentBack}
+          </button>
+        </div>
+      </PageFrame>
+    );
+  }
   if (forward === undefined) {
     return (
       <PageFrame page="failed" heading={BROWSER_COPY.viewFailedHeading} summary={BROWSER_COPY.viewFailed(message)}>

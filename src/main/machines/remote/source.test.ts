@@ -144,8 +144,20 @@ describe('the roster', () => {
     await held.view.advance([renamed], []);
     await until(() => heard.length > before);
     expect(heard.at(-1), 'a name says nothing of it').toEqual(mine);
-    session.set({ ...held, identity: { ...held.identity, member: 'another' } });
+    // enrolled anew in place: its name and owners as they were, its key another
+    const { pub } = await generateSigningKey();
+    const old = renamed.state.machines[0]!.pub;
+    const oldId = await keyId(old);
+    const anew = await successor(renamed, [o.a1], (s) => {
+      s.retired.push({ keyId: oldId, pub: old, notAfter: s.issued, holder: { machine: o.MINI } });
+      s.machines[0].pub = pub;
+    });
+    await held.view.advance([anew], []);
     await until(() => heard.at(-1)?.get(o.MINI) !== mine.get(o.MINI));
+    expect(heard.at(-1)!.get(o.LIVE)).toBe(mine.get(o.LIVE));
+    const now = heard.at(-1)!;
+    session.set({ ...held, identity: { ...held.identity, member: 'another' } });
+    await until(() => heard.at(-1)?.get(o.MINI) !== now.get(o.MINI));
     expect(heard.at(-1)!.size).toBe(2);
   });
 

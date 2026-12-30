@@ -46,7 +46,7 @@ class FakeWebContents extends EventEmitter {
 // A cancellable Electron event.
 const cancellable = <T extends object>(fields: T) => ({ ...fields, preventDefault: vi.fn() });
 
-function harness(options: { historyThrows?: boolean; storageFor?: (entry: TabEntry, url: string) => string } = {}) {
+function harness(options: { historyThrows?: boolean; mayFetch?: (entry: TabEntry, icon: string) => boolean; storageFor?: (entry: TabEntry, url: string) => string } = {}) {
   const emitted: { name: EventName; payload: unknown }[] = [];
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload });
   let ids = 0;
@@ -72,7 +72,7 @@ function harness(options: { historyThrows?: boolean; storageFor?: (entry: TabEnt
   };
   const favicons = { resolve: vi.fn(() => Promise.resolve<string | null>(null)) };
   const seam = { line: vi.fn(), openExternal: vi.fn() };
-  const navigator = new Navigator({ store, history, favicons, emit, seam, now: () => clock });
+  const navigator = new Navigator({ store, history, favicons, emit, seam, now: () => clock, ...(options.mayFetch && { mayFetch: options.mayFetch }) });
   store.onViewCreated((entry) => navigator.attach(entry));
   const open = (url: string | null = 'https://a.test/') => store.open({ appSessionId: A, url, select: true }).tab.tabId;
   const wc = (tabId: string) => store.entry(tabId)!.view!.webContents as unknown as FakeWebContents;
@@ -137,6 +137,20 @@ describe('navigation: the view\'s own events into the tab (E4a Design §5, §7)'
     expect(h.tab(id)).toMatchObject({ loading: false, crashed: null });
     h.store.close(id);
     expect(() => commit(wc, 'https://a.test/late')).not.toThrow();
+  });
+
+  // RW9 F5
+  it('keeps a visit to another machine’s page, and its title, under its storage, and every other under the person’s profile; asks for no icon that isn’t the page’s to name', () => {
+    const THERE = 'persist:maws-machine-0123456789abcdef';
+    const h = harness({ storageFor: () => THERE, mayFetch: (_entry, icon) => !icon.includes('localhost') });
+    const id = h.open('http://localhost:5173/');
+    commit(h.wc(id), 'http://localhost:5173/');
+    h.wc(id).emit('page-title-updated', {}, 'B’s page');
+    commit(h.wc(id), 'https://login.test/'); // a sign-in in a pop-up beside its opener
+    expect(h.history.visit.mock.calls.map(([partition, url]) => [partition, url])).toEqual([[THERE, 'http://localhost:5173/'], [DEFAULT_PARTITION, 'https://login.test/']]);
+    expect(h.history.setTitle.mock.calls).toEqual([[THERE, 'http://localhost:5173/', 'B’s page']]);
+    h.wc(id).emit('page-favicon-updated', {}, ['http://localhost:9000/i.png', 'https://login.test/i.png']);
+    expect(h.favicons.resolve).toHaveBeenLastCalledWith(THERE, ['https://login.test/i.png'], 'https://login.test/');
   });
 
   it('history: http(s) commits only; a typed navigation counts as typed once; a failing index drops the visit', () => {

@@ -22,6 +22,7 @@
 import type { Certificate, WebContents } from 'electron';
 import { isExtensionPage, type BrowserTab } from '@shared/browser/tab';
 import { validateBrowserUrl } from '@shared/browser/url';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserHistoryStore } from './data/history';
 import type { Favicons } from './favicon';
@@ -55,6 +56,7 @@ export interface NavigatorDeps {
   emit: BrowserEmit;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
   refused?(entry: TabEntry, url: string): BrowserTab['failed']; // RW9 F5: why the browser itself refused this load (forwarded.ts)
+  mayFetch?(entry: TabEntry, icon: string): boolean; // RW9 F5: whether main may ask for an icon the page names (forwarded.ts)
   now?(): number;
 }
 
@@ -269,15 +271,14 @@ export class Navigator {
       store.update(tabId, { title });
       // the title is the committed document's, never a pending navigation's target (whose row it would mislabel), nor
       // an error page's raised after a failed load (`committed` false), which would relabel the last good page's row
-      const { partition } = entry.tab;
       const url = entry.committedUrl;
-      if (entry.committed && url !== null && validateBrowserUrl(url).ok) this.safely(() => this.deps.history.setTitle(partition, url, title));
+      if (entry.committed && url !== null && validateBrowserUrl(url).ok) this.safely(() => this.deps.history.setTitle(visitedIn(entry, url), url, title));
     });
     wc.on('page-favicon-updated', (_event, favicons) => {
       if (!live() || entry.tab.internal) return; // cua #90: an internal tab shows its extension's icon
       const request = (this.faviconRequests.get(entry) ?? 0) + 1;
       this.faviconRequests.set(entry, request);
-      void this.deps.favicons.resolve(entry.storage, favicons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
+      void this.deps.favicons.resolve(entry.storage, favicons.filter((icon) => this.deps.mayFetch?.(entry, icon) !== false), entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
         if (live() && this.faviconRequests.get(entry) === request) store.update(tabId, { favicon });
       });
     });
@@ -382,8 +383,7 @@ export class Navigator {
 
   private visit(entry: TabEntry, url: string, typed: boolean): void {
     if (!validateBrowserUrl(url).ok) return; // about:blank never reaches the history
-    const { partition } = entry.tab;
-    this.safely(() => this.deps.history.visit(partition, url, { typed, at: this.now() }));
+    this.safely(() => this.deps.history.visit(visitedIn(entry, url), url, { typed, at: this.now() }));
   }
 
   // History is a convenience: a failing index drops the write, never the navigation that fed it (Design §15).
@@ -395,6 +395,10 @@ export class Navigator {
     }
   }
 }
+
+// RW9 F5: the partition a visit is kept under: another machine's page under its storage, whose `localhost` is not the
+// person's own and which it goes with (index.ts); every other under the person's profile.
+const visitedIn = (entry: TabEntry, url: string): string => (isLoopbackLink(url) ? entry.storage : entry.tab.partition);
 
 const historyFlags = (wc: WebContents) => ({ canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward() });
 

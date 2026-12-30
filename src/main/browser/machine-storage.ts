@@ -5,8 +5,8 @@
 // loopback hosts through that machine's proxy (machine-proxy.ts) and everything else directly.
 //
 // `<userData>/browser/machines.json` names each storage by a random key, with the machine and `whose` it is: this Mac's
-// member and the machine's owners in the org's state when it was made. A machine that has left the org, was enrolled for
-// others or is seen by another member here gets a new key, and the old one's data is deleted (`settle`): what is loaded at
+// member, the machine's owners and its key in the org's state when it was made. A machine that has left the org, was
+// enrolled anew or for others, or is seen by another member here gets a new key, and the old one's data is deleted (`settle`): what is loaded at
 // once, the directory at the next start (`sweep`), since Electron can't delete a live session's. Nothing is settled while
 // nobody is signed in: the org's state then says nothing of its machines.
 import { randomBytes } from 'node:crypto';
@@ -21,7 +21,7 @@ import type { Enrolled } from '../machines/remote/source';
 import { startMachineProxy, type Credentials, type MachineProxy } from './machine-proxy';
 
 const DIR_PREFIX = 'maws-machine-';
-const PARTITION_PREFIX = `persist:${DIR_PREFIX}`;
+export const PARTITION_PREFIX = `persist:${DIR_PREFIX}`;
 const KEY = /^[0-9a-f]{16}$/;
 
 const FileSchema = z.object({ version: z.literal(1), storages: z.array(z.object({ key: z.string().regex(KEY), machine: MachineRefSchema, whose: z.string().nullable() })) });
@@ -59,6 +59,17 @@ export class MachineStorage {
       this.#write();
     }
     return `${PARTITION_PREFIX}${storage.key}`;
+  }
+
+  /** The partition of the machine's pages, when it has one. */
+  existing(machine: MachineRef): string | null {
+    const storage = this.#storages.find((held) => held.machine === machine);
+    return storage === undefined ? null : `${PARTITION_PREFIX}${storage.key}`;
+  }
+
+  /** Every machine's partition. */
+  partitions(): string[] {
+    return this.#storages.map(({ key }) => `${PARTITION_PREFIX}${key}`);
   }
 
   /** The machine whose pages the partition holds; null for any other partition. */

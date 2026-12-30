@@ -41,6 +41,7 @@ describe('the storage of another machine’s pages', () => {
   it.each([
     ['left the org', enrolled([C, ME])],
     ['was enrolled for others', enrolled([B, '["org","me",["you"]]'], [C, ME])],
+    ['was enrolled anew, with another key', enrolled([B, '["org","me",["me"],["new"]]'], [C, ME])],
     ['is seen by another member', enrolled([B, '["org","you",["me"]]'], [C, ME])],
   ])('is deleted when the machine %s: its pages close, what is loaded is cleared, and its directory goes at the next start', async (_what, now) => {
     const first = start();
@@ -72,6 +73,7 @@ describe('the storage of another machine’s pages', () => {
     first.settle(enrolled([B, ME]));
     expect(first.partitionOf(B)).toBe(made);
     const again = start();
+    expect([again.existing(B), again.existing(C), again.partitions()]).toEqual([made, null, [made]]);
     again.settle(enrolled([B, '["org","you",["me"]]']));
     expect(again.partitionOf(B)).not.toBe(made);
   });

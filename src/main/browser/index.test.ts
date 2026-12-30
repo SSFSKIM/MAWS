@@ -58,7 +58,7 @@ vi.mock('electron', () => ({
       getUserAgent: () => 'UA Electron/1',
       setUserAgent: () => {},
       webRequest: { onBeforeRequest: (listener: typeof fakes.request) => void (fakes.request = listener), onBeforeSendHeaders: () => {} },
-      setProxy: async () => {},
+      setProxy: async () => {}, clearStorageData: async () => {}, clearCache: async () => {}, clearAuthCache: async () => {}, closeAllConnections: async () => {},
       cookies: {},
       getPreloadScripts: () => [],
       registerPreloadScript: () => {},
@@ -100,7 +100,11 @@ function fakeIndex(known: string[], unavailable: string | null = null) {
 function fakeData() {
   const told: unknown[][] = [];
   const data = {
-    history: { visit: () => {}, setTitle: () => {}, suggest: () => [] },
+    history: {
+      visit: () => {}, setTitle: () => {}, suggest: () => [],
+      removePartition: (partition: string) => void told.push(['history', partition]),
+      removeImportedExcept: (prefix: string, keep: string[]) => void told.push(['history but', prefix, keep]),
+    },
     reattach: (sessions: Iterable<string> | null) => void told.push(['reattach', sessions === null ? null : [...sessions]]),
     sessionChanged: (appSessionId: string, removed: boolean) => void told.push(['changed', appSessionId, removed]),
   };
@@ -354,18 +358,22 @@ describe('startBrowser: a session on another machine', () => {
       },
       granted: () => live,
       release: () => {},
+      refusal: () => null,
       connect: () => {},
       open: async () => (await listen(++listens)) as never,
     };
+    let enrolled: (now: Map<never, string>) => void = () => {};
+    const { data, told } = fakeData();
     const browser = start(fakeIndex([A]).index, {
+      data,
       register: ((name: string, handler: Handler) => void handlers.set(name, handler)) as never,
       emit: ((name: string, payload: unknown) => void here.push([name, payload])) as never,
-      remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards, onEnrolled: () => () => {}, nameOf: () => 'Other' },
+      remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards, onEnrolled: (listener) => ((enrolled = listener as never), () => {}), nameOf: () => 'Other' },
     });
     const call = (name: string, input: unknown, target: unknown) => handlers.get(name)!(input, { ...contextOf(fakes.win.webContents), target });
     let requests = 0;
     const request = (url: string, webContents: unknown) => new Promise((resolve) => fakes.request!({ id: ++requests, url, resourceType: 'mainFrame', webContents }, resolve));
-    return { file, browser, call, here, fromThere, opens, request };
+    return { file, browser, call, here, fromThere, opens, request, told, settled: (...of: [never, string][]) => enrolled(new Map(of)) };
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const changed = (events: Array<[unknown, string, unknown]>) =>
@@ -413,6 +421,19 @@ describe('startBrowser: a session on another machine', () => {
     ]);
     l.browser.stop();
     expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
+  });
+
+  it('forgets what was visited on a machine with what its pages stored: when it goes, and at a start what one before left', async () => {
+    const l = lab();
+    expect(l.told).toContainEqual(['history but', 'persist:maws-machine-', []]);
+    l.settled([OTHER, 'mine']);
+    l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL);
+    const { storage } = l.browser.store.entry(FORWARDED.tabId)!;
+    expect(storage).toMatch(/^persist:maws-machine-/);
+    l.settled([OTHER, 'enrolled anew']);
+    expect(l.told).toContainEqual(['history', storage]);
+    expect(l.browser.store.entry(FORWARDED.tabId)!.view).toBeNull();
+    l.browser.stop();
   });
 
   it('loads a restored tab by the partition’s rule, which opens its port again for the page as it is', async () => {

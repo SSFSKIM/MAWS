@@ -8,6 +8,7 @@ import type { Session, WebContents, WebContentsView } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { DEFAULT_PARTITION } from '@shared/browser/tab';
+import type { IpcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { forwardedTabs, OWN_PORTS_MAX, withMachines, type BrowserForwards } from './forwarded';
@@ -20,9 +21,11 @@ const OTHER = 'OtherMachineRef0000' as MachineRef;
 const THIRD = 'ThirdMachineRef0000' as MachineRef;
 const WEB = 'https://example.com/';
 const PAGE = 'http://localhost:5173/';
-type Entry = { url: string; title: string };
+type Entry = { url: string; title: string; pageState?: string };
 type Granted = CommandResult<CommandName>;
 const YES: Granted = { ok: true, value: undefined };
+
+const originOf = (url: string) => new URL(url).origin;
 
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -64,6 +67,7 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
   const asked: [MachineRef, number][] = [];
   const released: [MachineRef, number][] = [];
   const lost: string[] = [];
+  const refusals = new Map<string, IpcError>(); // a port's, by its machine
   let clock = 1_000_000;
   const forwards: BrowserForwards = {
     async grant(machine, port) {
@@ -74,14 +78,15 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
     },
     granted: (machine, port) => live.has(`${machine} ${port}`),
     release: (machine, port) => void released.push([machine, port]),
+    refusal: (machine, port) => refusals.get(`${machine} ${port}`) ?? null,
     open: async (machine, port) => (await answer(machine, port)).ok ? { ok: true, value: { localPort: 50000 + port } } : ({ ok: false, error: { code: 'internal', message: 'no' } } as never),
   };
   const storages = new MachineStorage({ userData, allowed: () => true, connect: () => {}, log: () => {}, startProxy: async () => ({ port: 1, credentials: { username: 'u', password: 'p' }, close: () => {} }) });
   const opened = new Set<string>();
   const store: TabStore = new TabStore({
-    emit: () => {},
+    emit: (name, payload) => void (name === 'browser.notice' && (payload as { kind: string }).kind === 'openerLost' && lost.push((payload as { tabId: string }).tabId)),
     createView: (tab, adopted?: WebContents, partition = tab.partition) => {
-      if (!opened.has(partition)) storages.prepare({ setProxy: async () => {} } as unknown as Session, partition);
+      if (!opened.has(partition)) storages.prepare({ setProxy: async () => {}, clearStorageData: async () => {}, clearCache: async () => {}, clearAuthCache: async () => {}, closeAllConnections: async () => {} } as unknown as Session, partition);
       opened.add(partition);
       return { webContents: adopted ?? contents(partition) } as unknown as WebContentsView;
     },
@@ -90,7 +95,7 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
     schedule: () => {},
     machineOf: (id) => (id === S ? OTHER : undefined),
   });
-  const forwarded = forwardedTabs({ store, forwards, storages, local: LOCAL, openerLost: (entry) => void lost.push(entry.tab.tabId), log: () => {}, now: () => clock });
+  const forwarded = forwardedTabs({ store, forwards, storages, local: LOCAL, log: () => {}, now: () => clock });
   const open = (url: string | null, more: { machine?: MachineRef; appSessionId?: AppSessionId } = {}) => store.open({ appSessionId: S, url, select: true, ...more }).tab.tabId;
   const entry = (tabId: string) => store.require(tabId);
   const page = (tabId: string) => entry(tabId).view!.webContents as unknown as Contents;
@@ -116,7 +121,14 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
   const machines = (tabId: string) => storages.machineOf(entry(tabId).storage);
   const why = (tabId: string, url: string) => forwarded.refused(entry(tabId), url)?.forward;
-  return { store, forwarded, storages, live, asked, released, lost, open, entry, page, ask, commit, show, settle, machines, why, userData, pass: (ms: number) => void (clock += ms), used: (tabId: string) => entry(tabId).input.emit({ kind: 'key', source: 'human', at: clock, activation: true } as never) };
+  /** A page's form on its way: let through to its headers, which say the type of its body, and stopped there. */
+  const send = async (tabId: string, url: string, uploadData: object[], type: string, id = ++requests) => {
+    expect(await ask(tabId, url, { id, from: originOf(entry(tabId).tab.url), method: 'POST', uploadData })).toBeUndefined();
+    const details = { id, url, method: 'POST', requestHeaders: { 'Content-Type': type }, webContents: page(tabId) as unknown as WebContents };
+    expect(await forwarded.sent(details, { get: async () => [] })).toEqual({ cancel: true });
+    await settle();
+  };
+  return { store, forwarded, storages, refusals, send, live, asked, released, lost, open, entry, page, ask, commit, show, settle, machines, why, userData, pass: (ms: number) => void (clock += ms), used: (tabId: string) => entry(tabId).input.emit({ kind: 'key', source: 'human', at: clock, activation: true } as never) };
 }
 
 describe('a page of a tab of another machine is that machine’s or is not shown', () => {
@@ -221,6 +233,39 @@ describe('who opens a port', () => {
     expect(w.asked).toHaveLength(1);
   });
 
+  it('is no way for a site in another tab of the machine to a port it never had; one asked for there is not asked of the machine again', async () => {
+    const w = world();
+    await w.show(w.open(PAGE), PAGE);
+    const site = w.open(WEB);
+    await w.show(site, WEB);
+    expect(await w.ask(site, PAGE, { from: 'https://example.com' })).toEqual({ cancel: true });
+    expect(w.why(site, PAGE)?.why).toBe('unasked');
+    const other = w.open('http://localhost:5173/other');
+    expect(await w.ask(other, 'http://localhost:5173/other')).toBeUndefined();
+  });
+
+  it('lets a sign-in in a pop-up come back by itself to the port of the page that opened it', async () => {
+    const w = world();
+    const app = w.open(PAGE);
+    await w.show(app, PAGE);
+    const popup = w.store.adoptChild(w.entry(app), { url: 'https://login.example/', select: true, webContents: contents(w.entry(app).storage, {}) as unknown as WebContents }).tab.tabId;
+    await w.show(popup, 'https://login.example/');
+    expect(await w.ask(popup, 'http://localhost:9200/', { from: 'https://login.example' })).toEqual({ cancel: true });
+    expect(await w.ask(popup, 'http://localhost:5173/back?code=1', { from: 'https://login.example' })).toBeUndefined();
+    expect(w.asked).toEqual([[OTHER, 5173]]);
+  });
+
+  it('says the machine’s no for a port that was open, where the load came to a reset', async () => {
+    const w = world();
+    const id = w.open(PAGE);
+    await w.show(id, PAGE);
+    expect(await w.ask(id, PAGE)).toBeUndefined();
+    expect(w.forwarded.refused(w.entry(id), PAGE)).toBeNull(); // nothing listens
+    w.refusals.set(`${OTHER} 5173`, { code: 'internal', message: 'refused grade', issues: { refusal: 'grade' } });
+    expect(w.why(id, PAGE)).toEqual({ machine: OTHER, port: 5173, why: 'grade' });
+    expect(w.forwarded.refused(w.entry(id), WEB)).toBeNull();
+  });
+
   it('ends a port with the last tab that asked for it: closed, unloaded, or set to this Mac', async () => {
     const w = world();
     const [one, two, three] = [w.open(PAGE), w.open('http://localhost:5173/two'), w.open('http://localhost:8000/')];
@@ -283,12 +328,27 @@ describe('what a page of the machine asks besides', () => {
     expect(w.asked).toHaveLength(1);
   });
 
-  it('is a site’s own business where the site is in the person’s storage, as in any tab', async () => {
+  it('reaches neither machine for a site, whose tab’s localhost is not this Mac’s; in a tab of this Mac it is the site’s own business', async () => {
     const w = world();
     const id = w.open(WEB);
     await w.show(id, WEB);
-    expect(await w.ask(id, 'http://127.0.0.1:44950/fonts', { kind: 'xhr', from: 'https://example.com' })).toBeUndefined();
+    const asks: [string, string][] = [['http://127.0.0.1:44950/fonts', 'xhr'], ['ws://localhost:5173/', 'webSocket'], ['http://127.0.0.2/', 'image'], [PAGE, 'subFrame']];
+    for (const [url, kind] of asks) expect(await w.ask(id, url, { kind, from: 'https://example.com' }), url).toEqual({ cancel: true });
+    expect(await w.ask(id, 'https://cdn.example/x.js', { kind: 'script', from: 'https://example.com' })).toBeUndefined();
+    const mine = w.open(WEB, { machine: LOCAL });
+    await w.show(mine, WEB);
+    for (const [url, kind] of asks) expect(await w.ask(mine, url, { kind, from: 'https://example.com' }), url).toBeUndefined();
     expect(w.asked).toEqual([]);
+  });
+
+  it('has its icon fetched by main from its own machine alone', async () => {
+    const { w, id } = await page();
+    const icon = 'http://localhost:9000/icon.png';
+    const [site, mine] = [w.open(WEB), w.open(WEB, { machine: LOCAL })];
+    await w.show(site, WEB);
+    await w.show(mine, WEB);
+    expect([id, site, mine].map((tab) => w.forwarded.mayFetch(w.entry(tab), icon))).toEqual([true, false, true]);
+    expect(w.forwarded.mayFetch(w.entry(site), 'https://example.com/icon.png')).toBe(true);
   });
 
   it('with no tab behind it reaches the ports in use, and only for the machine’s own', async () => {
@@ -335,12 +395,68 @@ describe('from one storage into another', () => {
     expect(await w.ask(id, PAGE)).toBeUndefined();
   });
 
-  it('keeps what a form sends', async () => {
+  it.each([
+    ['its fields', [{ bytes: Buffer.from('a=b') }], 'multipart/form-data; boundary=----WebKitFormBoundaryAb12'],
+    ['plain text', [{ bytes: Buffer.from('a=b\r\n') }], 'text/plain'],
+    ['nothing at all', [], 'application/x-www-form-urlencoded'],
+  ])('keeps what a form sends, and its type: %s', async (_what, parts, type) => {
     const { w, id } = await both();
-    const bytes = Buffer.from('------WebKitFormBoundaryAb12\r\nContent-Disposition: form-data; name="a"\r\n\r\nb\r\n------WebKitFormBoundaryAb12--\r\n');
-    expect(await w.ask(id, 'http://localhost:5173/callback', { from: 'https://example.com', method: 'POST', uploadData: [{ bytes }] })).toEqual({ cancel: true });
+    await w.send(id, 'http://localhost:5173/callback', parts, type);
+    expect(w.page(id).loadURL.mock.calls).toEqual([['http://localhost:5173/callback', { postData: parts.map(({ bytes }) => ({ type: 'rawData', bytes })), extraHeaders: `content-type: ${type}` }]]);
+  });
+
+  it.each([
+    ['made by the page', { type: 'blob', blobUUID: '1' }],
+    ['that is gone', { file: '/nowhere/at/all.txt' }],
+  ])('sends no part of a form with a file %s, and says so', async (_what, part) => {
+    const { w, id } = await both();
+    const url = 'http://localhost:5173/upload';
+    expect(await w.ask(id, url, { from: 'https://example.com', method: 'POST', uploadData: [{ bytes: Buffer.from('x') }, part] })).toEqual({ cancel: true });
     await w.settle();
-    expect(w.page(id).loadURL.mock.calls).toEqual([['http://localhost:5173/callback', { postData: [{ type: 'rawData', bytes }], extraHeaders: 'content-type: multipart/form-data; boundary=----WebKitFormBoundaryAb12' }]]);
+    expect([w.machines(id), w.page(id).loadURL.mock.calls]).toEqual([null, []]);
+    expect(w.forwarded.refused(w.entry(id), url)).toMatchObject({ unsent: true });
+  });
+
+  it('lets nothing go out of the wrong storage that has gone on since it was asked', async () => {
+    const { w, id } = await both();
+    const details = { id: 4000, url: PAGE, method: 'POST', requestHeaders: {}, webContents: w.page(id) as unknown as WebContents };
+    expect(await w.forwarded.sent(details, { get: async () => [] })).toEqual({ cancel: true });
+  });
+
+  it('gives a page what was typed in it only on the machine it was typed for: not once the tab means another, nor once the storage is gone', async () => {
+    const states = (w: ReturnType<typeof world>, id: string) => w.page(id).history.entries.map(({ url, pageState }) => [url, pageState]);
+    const typed = async () => {
+      const w = world();
+      const id = w.open(PAGE);
+      await w.show(id, PAGE);
+      w.page(id).history.entries[0]!.pageState = 'typed on B';
+      await w.ask(id, WEB, { from: 'http://localhost:5173' });
+      await w.settle();
+      await w.show(id, WEB);
+      w.page(id).history.entries[1]!.pageState = 'typed at the site';
+      return { w, id };
+    };
+    const kept = await typed();
+    kept.w.store.travel(kept.id, 0);
+    expect(states(kept.w, kept.id)).toEqual([[PAGE, 'typed on B'], [WEB, 'typed at the site']]);
+    for (const [machine, change] of [[THIRD, (w: ReturnType<typeof world>, id: string) => w.store.update(id, { machine: THIRD })], [null, (w: ReturnType<typeof world>, id: string) => w.store.update(id, { machine: LOCAL })], [OTHER, (w: ReturnType<typeof world>) => w.storages.settle(new Map())]] as const) {
+      const { w, id } = await typed();
+      change(w, id);
+      w.store.travel(id, 0);
+      expect(w.machines(id)).toBe(machine);
+      expect(states(w, id)).toEqual([[PAGE, undefined], [WEB, 'typed at the site']]);
+    }
+    // a tab unloaded unseen, its page state kept in memory
+    const w = world();
+    const id = w.open(PAGE);
+    await w.show(id, PAGE);
+    w.page(id).history.entries[0]!.pageState = 'typed on B';
+    const { entries, index } = w.page(id).history;
+    w.store.suspend(id);
+    w.entry(id).unseen = { history: { entries, index, storage: w.storages.partitionOf(OTHER) }, scroll: { x: 0, y: 9 } };
+    w.storages.settle(new Map());
+    w.store.resume(id);
+    expect(states(w, id)).toEqual([[PAGE, undefined]]);
   });
 
   it('goes back to the page it left when nothing comes of it: stopped, or a file', async () => {
@@ -358,7 +474,8 @@ describe('from one storage into another', () => {
     const cookies = { get: async () => [['strict', 'strict'], ['lax', 'lax'], ['plain', 'unspecified'], ['none', 'no_restriction']].map(([name, sameSite]) => ({ name, value: '1', sameSite })) } as never;
     const headers = { Cookie: 'strict=1; lax=1; plain=1; none=1', 'Sec-Fetch-Site': 'none', Accept: '*/*' };
     const crossed = async (method: string) => {
-      await w.ask(id, 'http://localhost:5173/act', { from: 'https://example.com', referrer: 'https://example.com/form', method });
+      if (method === 'POST') await w.send(id, 'http://localhost:5173/act', [{ bytes: Buffer.from('a=b') }], 'text/plain');
+      else await w.ask(id, 'http://localhost:5173/act', { from: 'https://example.com', referrer: 'https://example.com/form' });
       await w.settle();
       await w.ask(id, 'http://localhost:5173/act', { id: 5000 + method.length });
       return w.forwarded.sent({ id: 5000 + method.length, url: 'http://localhost:5173/act', method, requestHeaders: headers }, cookies);
@@ -388,6 +505,26 @@ describe('from one storage into another', () => {
     expect(await w.ask(there, PAGE, { from: 'https://example.com' })).toEqual({ cancel: true });
     await w.settle();
     expect([w.machines(there), w.lost]).toEqual([OTHER, [there]]);
+  });
+
+  it('gives a pop-up the localhost it is set to, and says once that it lost its opener, by whatever way it crosses', async () => {
+    const w = world();
+    const app = w.open(PAGE);
+    await w.show(app, PAGE);
+    const child = () => w.store.adoptChild(w.entry(app), { url: PAGE, select: true, webContents: contents(w.entry(app).storage, {}) as unknown as WebContents }).tab.tabId;
+    const set = child();
+    await w.show(set, PAGE);
+    w.store.update(set, { machine: LOCAL });
+    w.store.load(set, PAGE);
+    expect([w.entry(set).storage, w.lost]).toEqual([DEFAULT_PARTITION, [set]]);
+    expect(await w.ask(set, PAGE)).toBeUndefined();
+    const site = w.open(WEB);
+    await w.show(site, WEB);
+    const typed = w.store.adoptChild(w.entry(site), { url: WEB, select: true, webContents: contents(DEFAULT_PARTITION, {}) as unknown as WebContents }).tab.tabId;
+    await w.show(typed, WEB);
+    w.store.load(typed, PAGE);
+    w.store.load(typed, WEB);
+    expect(w.lost).toEqual([set, typed]);
   });
 });
 
