@@ -287,7 +287,11 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   underLine.set(appSessionId, draft.updatedAt);
   const doc = draft.doc as ComposerDoc | null;
   if (over(record)) void clearDraftVersion(client, appSessionId, draft.updatedAt);
-  else if (record.text === null && doc !== null) void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
+  else if (record.text === null && doc !== null) {
+    // A recovered media claim may still be awaiting its answer. Give main both versions until it knows.
+    const remaining = boxWords(withoutFiles(doc));
+    void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...(record.less ? remaining : boxWords(doc)), ...(record.stands === 'out' && !record.less && { remaining }) });
+  }
   return null;
 }
 

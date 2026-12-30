@@ -30,6 +30,16 @@ function lab(invoke = vi.fn<Invoke>(async (name, input) => ({ ok: true, value: n
 }
 
 describe('machine.op', () => {
+  it.each(['files.writePart', 'files.writeOutsidePart'])('a rolled-back endpoint still knows how to place a terminal %s query', async (name) => {
+    const { ops, reopen, invoke, file } = lab(vi.fn<Invoke>(async () => ({ ok: true, value: { status: 'ok', hash: 'a'.repeat(64) } })));
+    const part = { id: 'abcdefgh12345678', data: 'dGVzdHRleHQ=', offset: 0, bytes: 8, sha256: 'a'.repeat(64) };
+    const input = { opId: 'op-save', opCreated: now(), claim: CLAIM, name, input: { appSessionId: 'app-1', path: '/p', expectedHash: 'a'.repeat(64), ...(name === 'files.writeOutsidePart' && { real: '/p' }), part } };
+    expect(await ops.op(input, CONTEXT)).toMatchObject({ state: 'done' });
+    expect(invoke.mock.calls[0]?.[0]).toBe(name);
+    expect(readFileSync(file, 'utf8')).not.toContain(part.data);
+    expect(reopen().opQuery({ opId: input.opId, opCreated: input.opCreated, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', ...CLAIM, target: 'app-1', name: 'files.write' });
+  });
+
   it('claims and runs a machine-owned act once, and replays a finished op’s answer, across a reopen', async () => {
     const { ops, reopen, invoke } = lab();
     const input = { opId: 'op-1', opCreated: now(), claim: CLAIM, name: 'session.rename', input: { appSessionId: 'app-1', title: 'New' } };

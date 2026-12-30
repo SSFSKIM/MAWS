@@ -18,6 +18,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { ipcError } from '@shared/ipc/errors';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
 import type { HumanPromptOptions, HumanPromptResult } from '../../composer/submit/send-human-prompt';
@@ -30,8 +31,10 @@ import { heldRecord } from '../../lane-a/terminal-records';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
 import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, remoteViewOf, useIsRemoteLaneB, useRemoteLaneBState, useRemoteView } from '../../lane-b/remote-session'; // P5 O7 M2
+import { useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { closedWords, noteOwnPrompt, noteOwnQueued, readerGradeOf, useReaderGrade, useWhomToAsk, whomToAsk } from '../../sessions/share/reader';
+import { unwatchedControls } from './asked'; // RW10 G1
 import { FILES_MAX, LANE_A_WORDS, laneAControls } from './lane-a';
 import { laneBControls, type LaneBFrame, type LaneBInputs } from './lane-b';
 import type { Capability, ControlResult, SessionControls } from './types';
@@ -79,7 +82,9 @@ function gated(controls: SessionControls | null, appSessionId: AppSessionId): Se
 function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs: LaneBInputs): SessionControls | null {
   const { appSessionId, client } = inputs;
   if (record === null && isRemoteLaneA(appSessionId)) {
-    return laneAControls(laneA ?? startingRemoteState(appSessionId), heldRecord(appSessionId), { appSessionId, client, git: inputs.frame?.reads?.git ?? null, remote: { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) } });
+    const remote = { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) };
+    const port = laneAControls(laneA ?? startingRemoteState(appSessionId), heldRecord(appSessionId), { appSessionId, client, git: inputs.frame?.reads?.git ?? null, remote });
+    return laneA === null || (laneA.bridge === 'starting' && laneA.moving !== true) ? unwatchedControls(port, { appSessionId, client, remote }) : port; // RW10 G1
   }
   if (heldElsewhere(record)) return bridged(laneA) ? laneAControls(laneA, record, { appSessionId, client }) : null;
   if (isRemoteLaneB(appSessionId)) return laneBControls(record, { ...inputs, remote: { state: remoteLaneBStateOf(appSessionId) } }); // P5 O7 M2
@@ -120,6 +125,7 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
   useIsRemoteLaneB(appSessionId); // P5 O7 M2: another machine's lane B session takes main's overlay; subscribed so its state renders again
   useRemoteLaneBState(appSessionId);
   useRemoteView(appSessionId); // RW4: a view not known to be current closes its requests' answers
+  useAttention((s) => isAddress(appSessionId) && s.offline.has(machineOf(appSessionId))); // RW10 G1: a request answered with no watch, while its machine is reached
   useReaderGrade(appSessionId); // board 525: a refusal at the member's grade closes the port; subscribed so it renders again
   useWhomToAsk(appSessionId);
   return controlsFor(record, laneA, { appSessionId, client: options.client ?? ipc, ...(options.frame && { frame: options.frame }) });
@@ -129,8 +135,8 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
 export const heldWords = (appSessionId: AppSessionId): string => `Held by ${holderWords(useSessions.getState().records.get(appSessionId)?.holder ?? { kind: 'none' })}`;
 
 /** RW6: how words from outside a composer go, by their press: the session's port's send, or a refusal naming who holds it. */
-export const portSends = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions): Go => async (press) => {
-  const controls = sessionControls(appSessionId, client);
+export const portSends = (client: MawsBridge, appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, shown?: SessionControls | null): Go => async (press) => {
+  const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;
   if (controls === null) return { disposition: 'refused', started: false, reason: heldWords(appSessionId) };
   return controls.send(content, { ...options, press, current: () => !press.gone() && (options.current?.() ?? true) });
 };
@@ -141,8 +147,11 @@ export const portSends = (client: MawsBridge, appSessionId: AppSessionId, conten
  * where nobody can say whether they arrived, the words are the message's line's (`unconfirmed`, with its `intent`), and
  * the caller lets them go as it does for a sent one.
  */
-export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc): Promise<HumanPromptResult> {
-  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: typeof content !== 'string' && content.some((block) => (block as { type: string }).type !== 'text') && drivenByBridge(appSessionId) }, portSends(client, appSessionId, content, options));
+export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc, shown?: SessionControls | null): Promise<HumanPromptResult> {
+  const media = typeof content !== 'string' && content.some((block) => block.type !== 'text');
+  // Bind remote media before waiting for main or a previous press. A comment may already have waited for its screenshot.
+  const bound = shown === undefined && media && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : shown;
+  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, portSends(client, appSessionId, content, options, media ? bound : undefined));
   if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
   if (answer.error !== undefined) throw answer.error;
   return answer.result;

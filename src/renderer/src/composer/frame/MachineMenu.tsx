@@ -252,7 +252,7 @@ const firstItem = (list: HTMLElement | null): HTMLElement | null => list?.queryS
 // The submenu: the search field, the machines it matches, the wait, and Add machine…. It mounts as the submenu opens, so
 // each opening starts with an empty search, the field holding the keyboard.
 function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, onTab }: { field: RefObject<HTMLInputElement | null>; choices: SpawnTarget[] | null; asking: boolean; chosen: string | null; refusal: string | null; onChoose(target: SpawnTarget): void; onAdd(): void; onTab(back: boolean): void }) {
-  const roster = useMachines((s) => s.roster); // not read yet, or not readable, is never "none"
+  const roster = useMachines((s) => (s.roster === 'answered' && !s.whole ? 'unread' : s.roster)); // not read yet, or not readable, is never "none"
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const q = query.trim().toLowerCase();

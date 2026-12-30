@@ -51,7 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set(), left: new Map() });
+  useMachines.setState({ roster: 'unread', whole: false, machines: new Map(), loaded: new Set(), left: new Map() });
   useTerminals.setState({ terminals: [] });
   useHubAccess.setState({ access: null });
   delete (window as { maws?: PreloadBridge }).maws;
@@ -222,6 +222,9 @@ describe('what it says of a machine', () => {
     page();
     expect(head()).toBe('Reading your machines…');
     expect(checks()).toBe(0);
+    act(() => useMachines.getState().applyRoster([HERE], true));
+    expect(head(), 'the org’s machines are not among them yet').toBe('Reading your machines…');
+    useMachines.setState({ roster: 'unread' });
     act(() => useMachines.getState().rosterFailed());
     expect(head(), 'a read that failed says nothing of the machine').toBe('Couldn’t read your machines');
     act(() => roster(studio()));

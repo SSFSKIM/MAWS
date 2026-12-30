@@ -100,6 +100,8 @@ export function reachAddresses(table: NodeJS.Dict<NetworkInterfaceInfo[]>): stri
 }
 
 export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
+  /** RW10 G1: once `machines` follows from the org session as it is now. */
+  settled(): Promise<void>;
   link(machine: MachineRef): RemoteLink | null;
   probeAll(reason: ProbeReason): void;
   /** P5 O15 M2b §F: every link's `wake`. */
@@ -180,6 +182,7 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
 
   return {
     machines: () => roster,
+    settled: () => recompute,
     onChanged(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

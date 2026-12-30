@@ -84,6 +84,21 @@ beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-10-28T12:00:00.00
 afterEach(() => void vi.useRealTimers());
 
 describe('an act', () => {
+  it('queries a save after rollback without sending the final part again', async () => {
+    const h = await harness();
+    h.channel.peer.push('rl2.save-parts');
+    const handle = h.table.act({ action: 'files.writePart', args: { appSessionId: 'app-1' }, requires: 'rl2.save-parts', executor: 'machine', atOnce: true }, null);
+    expect(h.acts()).toHaveLength(1);
+    h.drop();
+    h.channel.peer = ['rl2.executor.machine'];
+    h.reconnect();
+    expect(h.acts()).toHaveLength(1);
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'machine' }]);
+    const outcome = { state: 'done', result: { status: 'ok', hash: 'a'.repeat(64) } };
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome });
+    expect(await settled(handle.outcome)).toEqual(outcome);
+  });
+
   it('is built from the session, sent, accepted and done', async () => {
     const h = await harness();
     const handle = h.table.act(SEND, null);
