@@ -228,4 +228,5 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *Which answer.* Main gives back the operation's own name and keeps its end for open sheets for a day. A missing answer is not known. Ready follows an active one through its end even when reopened; the machine's own page shows the latest.
 - *The wire doesn't change:* the list and the page's place are the window's and main's own, and nothing new crosses to a machine.
 - *Review, round 1:* all eight fixed. 1–2 and 5: the target and route; 3–4 and 7: private looks, ticks and late answers; 6 and 8: each operation's end and progress on reopening.
+- *Review, round 2:* closed with three fixes. Discover checks the listing even for a plugin installed here, Cancel follows the list being sent rather than the last preview, and two looks by the same owner share one answer.
 - *Not proven yet:* the scene with a plugin added on both, its page and Discover for X (`e2e/machine-setup.spec.ts`) is written and waits for the pool, with the pictures beside drawings 08 and 09.

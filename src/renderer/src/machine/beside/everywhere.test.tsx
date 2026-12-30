@@ -177,6 +177,23 @@ describe('a thing’s own page', () => {
     expect(useLooks.getState().seen.size).toBe(0);
   });
 
+  it('shares one pending look between the machine page and a sheet for the same owner', async () => {
+    const entry = studio();
+    roster(entry);
+    let finish!: (answer: unknown) => void;
+    const pending = new Promise((done) => void (finish = done));
+    read = () => pending;
+    const page = lookAt(OTHER_MACHINE);
+    roster(studio()); // an ordinary roster update
+    const sheet = freshLook(entry);
+    const answer = { is: 'read', at: AT, beside: drawn() };
+    finish(answer);
+    expect(await page).toEqual(answer);
+    expect(await sheet).toEqual(answer);
+    expect(askedOf('customization.beside')).toEqual(['studio']);
+    expect(useLooks.getState().out.size).toBe(0);
+  });
+
   it('an old failure cannot finish a newer look or erase the next owner’s comparison', async () => {
     roster(studio({ bound: 'first' }));
     const finish: ((answer: unknown) => void)[] = [];
@@ -187,12 +204,13 @@ describe('a thing’s own page', () => {
     finish[0]!({ is: 'unread', why: 'gone' });
     await old;
     expect(useLooks.getState().out.has(OTHER_MACHINE)).toBe(true);
+    roster(studio({ bound: 'third' }));
     const last = lookAt(OTHER_MACHINE);
     finish[2]!({ is: 'read', at: AT, beside: drawn() });
     await last;
     finish[1]!({ is: 'unread', why: 'gone' });
     await middle;
-    expect(useLooks.getState().seen.get(OTHER_MACHINE)?.under).toBe('second');
+    expect(useLooks.getState().seen.get(OTHER_MACHINE)?.under).toBe('third');
     expect(useLooks.getState().why.size).toBe(0);
   });
 

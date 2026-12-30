@@ -19,7 +19,7 @@ interface Seen { read: Read; at: number; under: string | undefined }
 interface Looks {
   seen: ReadonlyMap<MachineRef, Seen>;
   /** Those that are being looked at. */
-  out: ReadonlyMap<MachineRef, symbol>;
+  out: ReadonlyMap<MachineRef, Promise<BesideAnswer>>;
   /** Why the last look of one saw nothing. */
   why: ReadonlyMap<MachineRef, Why>;
 }
@@ -36,18 +36,21 @@ const without = <T,>(of: ReadonlyMap<MachineRef, T>, machine: MachineRef): Reado
 export async function lookAt(machine: MachineRef, entry: Owner | undefined = useMachines.getState().machines.get(machine)): Promise<BesideAnswer> {
   const gone = { is: 'unread', why: 'gone' } as const;
   if (entry === undefined || !stillOwn(entry)) return gone;
+  const pending = useLooks.getState().out.get(machine);
+  if (pending !== undefined) return pending;
   const under = entry.bound;
-  const request = Symbol();
+  const request = ipc.invoke('customization.beside', { machine, bound: under }).then((answer): BesideAnswer => {
+    if (useLooks.getState().out.get(machine) !== request || !stillOwn(entry)) return gone;
+    const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
+    useLooks.setState(({ seen, out, why }) => ({
+      out: without(out, machine),
+      ...(said.is === 'read' ? { seen: new Map([...seen, [machine, { read: said, at: Date.now(), under }]]), why: without(why, machine) }
+        : { why: new Map([...why, [machine, said.why]]), ...((said.why === 'gone' || said.why === 'not-offered') && { seen: without(seen, machine) }) }),
+    }));
+    return said;
+  });
   useLooks.setState(({ out }) => ({ out: new Map([...out, [machine, request]]) }));
-  const answer = await ipc.invoke('customization.beside', { machine, bound: under });
-  if (useLooks.getState().out.get(machine) !== request || !stillOwn(entry)) return gone;
-  const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
-  useLooks.setState(({ seen, out, why }) => ({
-    out: without(out, machine),
-    ...(said.is === 'read' ? { seen: new Map([...seen, [machine, { read: said, at: Date.now(), under }]]), why: without(why, machine) }
-      : { why: new Map([...why, [machine, said.why]]), ...((said.why === 'gone' || said.why === 'not-offered') && { seen: without(seen, machine) }) }),
-  }));
-  return said;
+  return request;
 }
 useMachines.subscribe(({ machines }, before) => {
   if (machines === before.machines) return;
