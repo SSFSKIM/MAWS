@@ -7,7 +7,8 @@
 # the UX wave's engine, which the sign-in spike ran on (the U11a document's Proof, P1; its e2e case is deleted, and no
 # gate provisions this version now); its line read from that manifest and matched against the installed binary, 2026-11-12.
 # 2.1.337 (TESTED_ENGINE_VERSION from P5-E337, spikes/protocol-probe/findings-p5-e337-engine.txt) is for
-# a rig that provisions the tested engine; its lines read from that manifest, 2026-12-06, after the manifest's signature
+# a rig that provisions the tested engine and for the Discover group's custom connector, which needs `add-json <name> -`;
+# its lines read from that manifest, 2026-12-06, after the manifest's signature
 # (`manifest.json.raw-sig.json`, RSASSA-PKCS1-v1_5-SHA512 over "claude-code-manifest-v1\0" and the manifest's bytes)
 # verified against the release key 2.1.337 itself embeds (SPKI sha256 89a24e2e…2e9896, the sidecar's publicKeySha256);
 # the darwin-arm64 line is also the hash of the binary the bundle reading was carved from. 2.1.309's linux-x64 line is

@@ -7,7 +7,7 @@ import { sep } from 'node:path';
 import * as z from 'zod';
 import type { AvailablePlugin, InstalledPlugin, PluginSourceRef, PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
-import { holdsValueSlot, isMcpEntryAdd, MCP_MASK, mcpShownCommand, mcpValueSlotsOf, type McpAction, type McpActionInputs, type McpEntryAdd } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpEntryAdd, MCP_MASK, mcpByHand, mcpValueSlotsOf, type McpAction, type McpActionInputs, type McpEntryAdd } from '@shared/plugins/cli';
 
 export interface CliRun {
   stdout: string;
@@ -71,7 +71,8 @@ export const CUSTOM_ADD_WORDS = {
   configured: (name: string, scope: string) => `${name} is already configured here (${scope} scope). Nothing was added.`,
   heldByApp: (name: string) => `${name} is held by MAWS’s own list (Settings › Sessions › MCP servers). Nothing was added.`,
   unread: 'Not every configuration here could be read, so the name can’t be checked. Nothing was added.',
-  withheld: (code: number | null, command: string) => `Claude Code exited ${code === null ? 'on a signal' : code}. Its message repeats a header or variable value, so it is not shown. To read it, run this in a terminal with your values in place of ${MCP_MASK}: ${command}`,
+  withheld: (code: number | null, { entry, command }: ReturnType<typeof mcpByHand>) => `Claude Code exited ${code === null ? 'on a signal' : code}. Its message repeats a header or variable value, so it is not shown. To read it, save this as entry.json with your values in place of ${MCP_MASK}: ${entry} Then run in a terminal: ${command}`,
+  tooOld: (version: string) => `Adding a custom connector needs Claude Code ${ADD_JSON_STDIN_VERSION} or later, which takes its values without showing them to other programs. This one is ${version}. Nothing was added.`,
   spawnWithheld: 'The command could not be started. The system’s message repeats a header or variable value, so it is not shown.',
   readback: (code: number | null) => `Claude Code exited ${code === null ? 'on a signal' : code}. It could not read its configuration file back after writing it, and its message may quote that file, so it is not shown. The connector may have been added: check the list before adding it again.`, // R10
 } as const;
@@ -93,6 +94,8 @@ export function withheldLine(raw: string, slots: readonly string[]): 'readback' 
 
 /** The check before the run could not be made, or its read of the configuration was not whole: nothing was added. */
 export const CONFIGURATION_UNREAD: Failed = failed('spawn_failed', CUSTOM_ADD_WORDS.unread, 'configuration_unread');
+/** An engine that would take the entry only on its command line: it isn't started. */
+export const tooOldForEntry = (version: string): Failed => failed('spawn_failed', CUSTOM_ADD_WORDS.tooOld(version), 'engine_too_old');
 /** A spawn's failure whose system message repeats a value slot's content. */
 export const SPAWN_WITHHELD: Failed = failed('spawn_failed', CUSTOM_ADD_WORDS.spawnWithheld, 'message_withheld');
 
@@ -114,7 +117,7 @@ function customAddOutcome(input: McpEntryAdd, run: CliRun): PluginsOutcome {
   if (raw === undefined) return noResult(run);
   const withheld = withheldLine(raw, mcpValueSlotsOf(input));
   if (withheld === 'readback') return failed('cli_failed', CUSTOM_ADD_WORDS.readback(run.code), 'readback_unconfirmed');
-  if (withheld === 'value') return failed('cli_failed', CUSTOM_ADD_WORDS.withheld(run.code, mcpShownCommand(input)), 'message_withheld');
+  if (withheld === 'value') return failed('cli_failed', CUSTOM_ADD_WORDS.withheld(run.code, mcpByHand(input)), 'message_withheld');
   return failed('cli_failed', raw.trim());
 }
 

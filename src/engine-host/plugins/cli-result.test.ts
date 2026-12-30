@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mcpShownCommand, type McpEntry } from '../../shared/plugins/cli';
+import { mcpByHand, type McpEntry } from '../../shared/plugins/cli';
 import { availableOf, CUSTOM_ADD_WORDS, installedOf, listing, marketplacesOf, mutationOutcome, mcpOutcome, nameCheckOutcome, pluginRowsOf } from './cli-result';
 
 const INSTALLED = '{"command":"install","outcome":"ok","plugin":"e8-probe@e8-scratch","pluginId":"e8-probe@e8-scratch","scope":"user","message":"Successfully installed plugin: e8-probe@e8-scratch (scope: user)"}';
@@ -145,7 +145,7 @@ describe('the outcome of a custom add', () => {
   const http: McpEntry = { type: 'http', url: 'https://files.example.test/mcp', headers: [{ name: 'X-Files-Key', value: 'value-two' }] };
   const input = (entry: McpEntry = stdio, name = 'files-probe') => ({ name, scope: 'user' as const, entry });
   const failed = (stderr: string, entry: McpEntry = stdio, name = 'files-probe', code = 1) => mcpOutcome('mcp-add', input(entry, name), { stdout: '', stderr, code });
-  const withheld = (entry: McpEntry = stdio, name = 'files-probe', code = 1) => ({ ok: false, error: { code: 'cli_failed', message: CUSTOM_ADD_WORDS.withheld(code, mcpShownCommand(input(entry, name))), failureCode: 'message_withheld', shownCommand: null } });
+  const withheld = (entry: McpEntry = stdio, name = 'files-probe', code = 1) => ({ ok: false, error: { code: 'cli_failed', message: CUSTOM_ADD_WORDS.withheld(code, mcpByHand(input(entry, name))), failureCode: 'message_withheld', shownCommand: null } });
 
   it('withholds a line holding a value as written, and one holding it as JSON escapes it, with the exit code and the shown command', () => {
     expect(failed('refused because of value-one, try again\n')).toEqual(withheld());
