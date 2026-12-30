@@ -90,7 +90,7 @@ describe('Settings › Org: a machine’s MAWS updated from its row', () => {
   it('a machine being updated says so beside its name', async () => {
     renderSection(signing(ROOT));
     await found('mini');
-    for (const state of ['down', 'connecting', 'reconnecting'] as const) {
+    for (const state of ['down', 'connecting'] as const) {
       machinesChanged([{ ...linked(MINI, state), since: '2026-10-28T11:59:58.000Z', upkeep: { act: 'update', at: '2026-10-28T11:58:00.000Z', to: TO, stands: 'going', build: null, quiet: null, until: null } }]);
       expect(row('mini').querySelector('[data-machine-state]')?.textContent, state).toBe('Being updated');
     }

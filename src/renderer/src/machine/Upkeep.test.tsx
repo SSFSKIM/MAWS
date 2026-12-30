@@ -186,6 +186,9 @@ describe('a run', () => {
     expect(box()).toContain('it needs 212 MB free');
     expect(screen.getAllByRole('button', { name: 'Update MAWS…' }).map((b) => b.closest('[data-machine-upkeep]') !== null), 'to try again, where it is said').toEqual([true]);
     expect(box()).not.toContain('3 bytes free');
+    status([offer()], [run({ end: { is: 'refused', why: 'another-key', step: 'checking', values: {}, technical: '' } })]);
+    expect(box(), 'asking again wouldn’t help').toMatch(/isn’t the one your org has\.Dismiss$/);
+    status([offer()], [run({ end: { is: 'refused', why: 'no-room', step: 'checking', values: {}, technical: 'df: 3 bytes free' } })]);
     await press('Technical details');
     expect(box()).toContain('df: 3 bytes free');
     await press('Dismiss');

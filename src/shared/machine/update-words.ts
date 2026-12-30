@@ -12,7 +12,7 @@
 import type { MachineState } from '../ipc/schema/machines';
 import { atTime } from './at-time';
 import { orgOldWords, readOnlyWords, type Fault } from './condition';
-import type { ASK_REFUSALS, Barred, Begun, Build, Finding, Found, RunEnd, UpdateFacts, UpkeepAct, UpkeepRefusal, UpkeepRun, UpkeepStep, Way } from './update';
+import { BARRED, type ASK_REFUSALS, type Barred, type Begun, type Build, type Finding, type Found, type RunEnd, type UpdateFacts, type UpkeepAct, type UpkeepRefusal, type UpkeepRun, type UpkeepStep, type Way } from './update';
 
 type There = Fault['there'];
 type Act = UpkeepRun['act'];
@@ -234,6 +234,11 @@ function refusal(why: UpkeepRefusal, act: Act, machine: string, host: string, va
       return { words: `The connection to ${host} ended. Try again.` };
   }
 }
+
+// what no other try changes: another machine is there, or one that isn't updated from here
+const FOR_GOOD: ReadonlySet<UpkeepRefusal> = new Set<UpkeepRefusal>([...BARRED, 'another-ref', 'another-key', 'newer', 'incomparable', 'unknown-release', 'unsupported', 'old-glibc', 'other-profile', 'unusual-home', 'no-pack']);
+/** Whether asking again can help with how a run ended. */
+export const helpsAgain = (end: RunEnd | null): boolean => end?.is === 'refused' && !FOR_GOOD.has(end.why);
 
 /** `title`: what wasn't done. `there`, where it is given, is said in place of `words`: it is the same with a line to run. */
 export interface Told { title: string | null; words: string; there: There }

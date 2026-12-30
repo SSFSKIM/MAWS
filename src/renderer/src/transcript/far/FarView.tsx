@@ -14,6 +14,7 @@ import { Mark } from '../../ui/Mark';
 import { QuietSpinner } from '../../ui/spinner';
 import { VOLATILE } from '../../lane-a/view/keep-place';
 import { silentWords } from '@shared/machine/condition';
+import type { MachineRef } from '@shared/machine/ref';
 import { useLinkWords } from '../../app/machine-mark';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
@@ -197,7 +198,7 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   const promptAuthor = usePromptAuthor(tab);
   const now = useSessions(() => conversationIn(tab));
   const machine = nameOfMachine(window.machine);
-  const link = useLinkWords(window.machine, machine);
+  const link = useLinkWords(window.machine as MachineRef, machine);
   const ended = state.session.is === 'ended';
   const presents = !ended && window.held.conversation === now && window.machine === machineFor(tab); // the present is of the same conversation, on the same machine
   const apart = useOnwards(tab, window, root, list, presents && !agent);

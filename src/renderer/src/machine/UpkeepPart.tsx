@@ -6,7 +6,7 @@ import { useState, type ReactNode } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { Condition } from '@shared/machine/condition';
 import type { Finding, UpkeepRun } from '@shared/machine/update';
-import { endWords, foundWords, PRESS_LABELS, RUNNING, standsWords, stepsOf } from '@shared/machine/update-words';
+import { endWords, foundWords, helpsAgain, PRESS_LABELS, RUNNING, standsWords, stepsOf } from '@shared/machine/update-words';
 import { useShown } from '../app/shown';
 import { ChevronDownIcon } from '../app/IconButton';
 import { ipc } from '../ipc/client';
@@ -30,7 +30,7 @@ export const useFinding = ({ ref }: MachineState, { phase }: Condition): Finding
 export const useAgain = ({ ref }: MachineState, { first }: Condition): boolean =>
   useUpkeep((s) => {
     const run = runOf(s, ref);
-    return run?.act === 'update' && run.end?.is === 'refused' && first?.name !== 'older' && updateOffered(s, ref);
+    return run?.act === 'update' && helpsAgain(run.end) && first?.name !== 'older' && updateOffered(s, ref);
   });
 
 export function UpkeepPart({ entry, condition, now }: { entry: MachineState; condition: Condition; now: number }) {
