@@ -1046,6 +1046,7 @@ export class EditorController {
     if (!navigating) {
       const transcript = useTranscriptStore.getState();
       this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
+      for (const text of useComposerStore.getState().uncertain.get(this.inputs.appSessionId) ?? []) this.recalls.push({ source: 'session', prefill: { text } });
     }
     const next = historyNavigation(this.nav, direction, this.recalls.length, doc);
     this.nav = next.nav;
@@ -1076,6 +1077,7 @@ export class EditorController {
     if (recalling === null) {
       const transcript = useTranscriptStore.getState();
       this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
+      for (const text of useComposerStore.getState().uncertain.get(this.inputs.appSessionId) ?? []) this.recalls.push({ source: 'session', prefill: { text } });
     }
     const draft = recalling === null ? editor.getJSON() : (this.nav.draft ?? emptyDoc());
     this.nav = { index: null, draft: null };

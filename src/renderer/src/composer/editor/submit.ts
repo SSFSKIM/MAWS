@@ -8,7 +8,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SendUpload } from '@shared/ipc/schema/files'; // P5 O7 M8
-import { DEFAULT_MEMORY_TARGET, type MemoryTarget } from '../../stores/composer';
+import { DEFAULT_MEMORY_TARGET, useComposerStore, type MemoryTarget } from '../../stores/composer';
 import { toast, useNotices } from '../../stores/notices';
 import { runBash } from '../modes/bash';
 import { appendMemory } from '../modes/memory';
@@ -55,13 +55,21 @@ const sizeCheck = (s: Serialized): boolean => {
 
 // The mode's own dispatch: bash, memory, or a prompt sent (or steered with priority 'next').
 export async function dispatchByMode(client: MawsBridge, appSessionId: AppSessionId, s: Serialized, how: 'send' | 'steer', target: MemoryTarget | null): Promise<string | null> {
+  // No Retry and no second Enter on a command or note that may already have landed. Keep the
+  // words for deliberate recall here, not in the other machine's shared prompt history.
+  const failed = ({ error, unsure }: { error: string; unsure: boolean }): string | null => {
+    if (!unsure || !isRemoteLaneB(appSessionId)) return error;
+    useComposerStore.setState(({ uncertain }) => ({ uncertain: new Map(uncertain).set(appSessionId, [...(uncertain.get(appSessionId) ?? []).slice(-9), s.display]) }));
+    warn(`${error}: ${s.display} · ↑ to recall`);
+    return null;
+  };
   if (s.mode === 'bash') {
     const ran = await runBash(client, appSessionId, s.text);
-    return ran.ok ? null : ran.error;
+    return ran.ok ? null : failed(ran);
   }
   if (s.mode === 'memory') {
     const saved = await appendMemory(client, appSessionId, s.text, target ?? DEFAULT_MEMORY_TARGET);
-    if (!saved.ok) return saved.error;
+    if (!saved.ok) return failed(saved);
     toast({ level: 'info', text: `Saved to ${saved.path}`, actions: [], dismissible: true });
     return null;
   }

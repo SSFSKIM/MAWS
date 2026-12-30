@@ -88,7 +88,6 @@ import { attachedIn } from '../test-support/attach'; // UX wave U6b-5a
 import { ON_THIS_MAC, STALE_UPLOADS } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1); M8: STALE_UPLOADS
 import { UPLOAD_KEPT_MS } from '@shared/ipc/schema/files'; // P5 O7 M8
 import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote'; // P5 O7 M8
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable'; // P5 O7 M8 review
 import { resetEffectiveEfforts } from './effective-effort'; // W3
 import { registerSlashWidget } from './mentions/widgets'; // W3
 import { closeWidgetDialog, useWidgetDialog } from './WidgetDialog'; // W3
@@ -2574,14 +2573,43 @@ describe('a lane B session on another machine', () => {
     }
   });
 
-  // P5 O7 M8 ("The offer audit and its contract"): `!` and `#` are declared not offered on another machine: typed into a
-  // ready session's box, Run and Save to memory are greyed with the declared words, and Enter dispatches nothing
-  it('greys `#`’s Save to memory with the declared reason, and Enter runs nothing', async () => {
+  function composerRights(capabilities: string[], rights: ('spawn' | 'shell' | 'machine-admin')[] = []) {
+    act(() => useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, m]) => [ref, { ...m, capabilities, rights }])) })));
+  }
+
+  it('names the machine and folder before Run and never offers a lost result as a second command', async () => {
+    composerRights(['rl2.composer-acts'], ['shell']);
+    mount([{ index: 0, id: R }]);
+    await type('!pwd');
+    await waitFor(() => expect(document.body.textContent).toContain('Bash · mini'));
+    expect(document.body.textContent).toContain('/work/app-r');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.bash')).toBe(1));
+    await act(() => remote.fail('session.bash', 'checking', 'timeout', { pending: 'command1' }));
+    await waitFor(() => expect(remote.pending('remote.outcome')).toBe(1));
+    await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: 'mini can’t say whether the command ran', issues: { unknown: 'lost' } } }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    expect(noticesOf()).toEqual([[expect.stringContaining('mini can’t say whether the command ran: !pwd'), []]]);
+    await key(editorOf(), { key: 'ArrowUp' });
+    await waitFor(() => expect(editorOf().editor.getText()).toBe('!pwd'));
+    expect(remote.invoked('session.bash')).toHaveLength(1);
+  });
+
+  it('says why a member without shell cannot run a command', async () => {
+    composerRights(['rl2.composer-acts']);
+    mount([{ index: 0, id: R }]);
+    await type('!pwd');
+    await waitFor(() => expect(accessibleDescription(primary())).toMatch(/shell.*mini/));
+    expect(greyed(primary())).toBe(true);
+  });
+
+  it('greys Save to memory on an older machine, and Enter runs nothing', async () => {
+    composerRights([]);
     mount([{ index: 0, id: R }]);
     await type('#remember this');
     await waitFor(() => expect(primary().textContent).toBe('Save to memory'));
     expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toBe(REMOTE_UNAVAILABLE['session.memoryAppend']);
+    expect(accessibleDescription(primary())).toMatch(/Update MAWS on mini/);
     await key(editorOf(), { key: 'Enter' });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(remote.invoked('session.memoryAppend')).toEqual([]);
@@ -2592,6 +2620,7 @@ describe('a lane B session on another machine', () => {
   // to the page, and a refusal never took it back: the person's next keys (select-all, Backspace) reached nothing and
   // the box stayed in its greyed mode. The keyboard comes back to the box, and clearing it is a plain Send again.
   it('gives the keyboard back to the box after the greyed Enter, so clearing the text leaves `!`', async () => {
+    composerRights([]);
     mount([{ index: 0, id: R }]);
     const box = editorOf();
     // Chromium's blur of a contenteditable that stops being editable (jsdom keeps the focus there)

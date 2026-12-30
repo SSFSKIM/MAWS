@@ -1767,6 +1767,16 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+it('a shell command leaves on its own channel, once, and a lost answer stays unknown', async () => {
+  const l = lab();
+  l.link.relink(['rl2.composer-acts']);
+  await live(l);
+  l.link.onAct = settleWith({ state: 'unknown', reason: 'closed' });
+  const result = await l.cmd('session.bash', { appSessionId: APP, command: 'pwd' });
+  expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.bash', atOnce: true, requires: 'rl2.composer-acts', context: { launchId: 'L1' } }]);
+  expect(result).toMatchObject({ ok: false, error: { message: expect.stringMatching(/whether.*ran/) } });
+});
+
 // RW10 G10: what `rl2.run-acts` opens
 describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2.run-acts`)', () => {
   const ACTS: Array<[string, Record<string, unknown>]> = [['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], ['session.applyFlagSettings', { settings: { fastMode: true } }], ['session.reloadSkills', {}]];
@@ -2185,9 +2195,10 @@ describe('an act pressed on what has ended', () => {
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
+    ['session.bash', { command: 'pwd' }], ['session.memoryAppend', { text: 'hello', target: { kind: 'project', path: null } }],
     ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();

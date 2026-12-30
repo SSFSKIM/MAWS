@@ -106,7 +106,7 @@ import { WAITED_LOOK_MS, WAITS_MS, WAITS_SKEW_MS, plainWaitedText, type WaitedWh
 import { standingOf, type StandingContext } from './standing';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
-import { ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
+import { ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
@@ -816,6 +816,11 @@ export class Actions {
     // taken again, once, when it moved meanwhile (authorize's own rule), `unavailable` when it moved again.
     if (decision.stands?.() === false) return this.#again(m, refuse);
     accept();
+    // The host can change under an open channel. An older one would accept a user's file by path.
+    if ((action.action === 'session.bash' || action.action === 'session.memoryAppend') && !this.ctx.engineHostLists?.(ENGINE_COMPOSER_ACTS_CAPABILITY)) {
+      if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'refused', reason: 'unavailable' }));
+      return;
+    }
     // RW1: a Stop bound to its turn goes only to an engine host that checks the binding, asked now, after
     // every await; an older one would refuse the field, and nothing is sent to it unbound in its place (an artifact
     // write's `predates` rule: accepted, then refused `unavailable`, unrun, so the device can say why)

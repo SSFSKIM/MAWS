@@ -610,9 +610,9 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     if (!decided.enabled) return false;
     // P2-A: `!` and `#` on a record with no ready process acquire it first; a card they meet docks without their text,
     // which stays in the draft (never sent to the model as a prompt by the card's continuation)
-    if (useSessions.getState().engine.get(appSessionId)?.process !== 'ready' && record !== null && !(await acquireBeforeMode(client, appSessionId, retry))) return false;
+    if (!remoteB && useSessions.getState().engine.get(appSessionId)?.process !== 'ready' && record !== null && !(await acquireBeforeMode(client, appSessionId, retry))) return false;
     const target = memoryTargetOf(useComposerStore.getState(), appSessionId);
-    return submitSerialized(client, appSessionId, s, 'send', target, { retry });
+    return submitSerialized(client, appSessionId, s, 'send', target, remoteB ? {} : { retry });
   };
 
   // The plain stop (the Stop button): nothing runs after it (W1). The UX wave, U9 (S-01): followed, so a failed one says so

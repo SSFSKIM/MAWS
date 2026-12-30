@@ -64,6 +64,8 @@ const ACTS: Record<string, Record<string, unknown>> = {
   'session.tellAgent': at({ agentId: 'a1', text: 'also the tests' }),
   'session.applyFlagSettings': at({ settings: { fastMode: true } }),
   'session.reloadSkills': at(),
+  'session.bash': at({ command: 'pwd' }),
+  'session.memoryAppend': at({ text: 'a note', target: { kind: 'project', path: null } }),
   'session.sideQuestion': at({ question: 'why?' }),
   'session.mcpToggle': at({ serverName: 'files', enabled: false }),
   'session.mcpReconnect': at({ serverName: 'files' }),
@@ -104,6 +106,22 @@ const ran = (f: Fixture, name: string) => f.host.calls.some((c) => (c.name === '
 const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-target', 'no-rule', 'malformed', 'class'];
 
 describe('lane B’s offer rows (M2)', () => {
+  it('withdraws shell and memory together with an older host and checks again just before each dispatch', async () => {
+    const { f, a, s } = await setup();
+    expect(a.channel.peer.capabilities).toContain('rl2.composer-acts');
+    f.services.engineHostLists = () => false;
+    const older = await openRemote(f, org.b1, org.B);
+    expect(older.channel.peer.capabilities).not.toContain('rl2.composer-acts');
+    expect(older.channel.peer.capabilities).toContain('rl2.composer-updating');
+    for (const name of ['session.bash', 'session.memoryAppend']) {
+      const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
+      const press = a.device.action({ machine: f.ref, action: name, args: ACTS[name], session: APP, context });
+      expect(await act(a, press)).toBe('ok');
+      await waitFor(a, (m) => m.t === 'done' && m.opId === press.opId, 'the refusal');
+      expect(ran(f, name)).toBe(false);
+    }
+  });
+
   it('admit each read for a caller who views the session, and refuse it for one who doesn’t', async () => {
     const { f, a, b } = await setup();
     for (const [name, input] of Object.entries(CALLS)) {

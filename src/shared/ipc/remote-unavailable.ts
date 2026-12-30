@@ -11,7 +11,7 @@
 // anything of another lane's surface is declared):
 // - the session's lifecycle and its record, which the machine's own app runs (launch, stop, start, take over, delete, the
 //   setup intent, replays): a remote session starts from "+ Session" and resumes by a send;
-// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, the working
+// - the composer's machine-side extras with no remote route yet (the working
 //   directory, the prompt history's append);
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
 // - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
@@ -55,8 +55,6 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'session.replay.launch': notYet('replays'),
   'session.replay.control': notYet('replays'),
   // the composer's extras
-  'session.bash': notYet('! shell commands'),
-  'session.memoryAppend': notYet('# memory notes'),
   'session.setCwd': notYet('changing the working directory'),
   'session.history.append': notYet('adding to the prompt history'),
   // per window (P5 O8 M6a: a member's drafts are offered, kept per member on the machine)
@@ -109,6 +107,7 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
  * that one flag alone), Reload skills, and a plan's answer that names the mode after it.
  */
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
+export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -190,6 +189,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
+  'session.bash': COMPOSER_ACTS_CAPABILITY,
+  'session.memoryAppend': COMPOSER_ACTS_CAPABILITY,
   'session.tellAgent': RUN_ACTS_CAPABILITY,
   'session.applyFlagSettings': RUN_ACTS_CAPABILITY,
   'session.reloadSkills': RUN_ACTS_CAPABILITY,
@@ -254,6 +255,8 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
   'session.steer.cancel': { act: 'take back', done: 'taken back' },
   'session.steer.sendNow': { act: 'send now', done: 'sent now' },
+  'session.bash': { act: 'run a shell command', done: 'run', noun: 'Running a shell command', closes: true },
+  'session.memoryAppend': { act: 'save a memory note', done: 'saved', noun: 'Saving a memory note', closes: true },
   'session.tellAgent': { act: 'write to this agent', done: 'sent', noun: 'Writing to this agent' },
   'session.applyFlagSettings': { act: 'change Fast', done: 'changed', noun: 'Fast' },
   'session.reloadSkills': { act: 'reload skills', done: 'reloaded', noun: 'Reload skills' },
@@ -277,6 +280,9 @@ export type RemoteStanding = {
   machine: string; // the machine's name
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
+  shell?: boolean;
+  admin?: boolean;
+  manages?: boolean;
   owner: boolean | null; // MachineState.owner; null while not known
   away?: string; // RW11 H1: why the machine is away, for a sentence's reason (condition.ts's `awayReason`); without it, that it doesn't answer
   kept?: string; // RW5: why no Send, Stop or answer goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
@@ -299,11 +305,14 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const act = label ?? words?.act;
   const { machine, phase, capabilities } = standing;
   const needs = REMOTE_NEEDS[command];
+  if (needs === COMPOSER_ACTS_CAPABILITY && capabilities?.includes('rl2.composer-updating')) return capitalised(refusalReason(command, machine, 'host-older'));
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
-  if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
+  if (command === 'session.bash' && standing.shell === false) return `You need shell access on ${machine} to run a command there.`;
+  if (command === 'session.memoryAppend' && standing.manages === false) return 'Only the session’s owners can save a memory note.';
+  if (standing.kept !== undefined && (ANSWERS.has(command) || needs === COMPOSER_ACTS_CAPABILITY)) return standing.kept;
   if (command === 'session.fork' && standing.owner === false) return `Only ${machine}’s owners can fork a session there.`;
   if (command === 'artifacts.undelete' && standing.owner === false) return `Only ${machine}’s owners can restore an artifact there.`; // UX wave U10b
   if ((OUTSIDE_ACTS as readonly string[]).includes(command) && !outsideOffer(standing.owner)) return `Only ${machine}’s owners can ${act} there.`; // UX wave U6f (decision 13)
@@ -335,6 +344,7 @@ export function refusalReason(command: CommandName, machine: string, refusal: st
     case 'protected':
       return `the file is in a folder macOS protects on ${machine}`;
     case 'grade': {
+      if (command === 'session.bash') return `you need shell access on ${machine} and permission to send messages in this session`;
       const grade = refusedAt(command);
       if (grade === 'spawn') return `you can’t start sessions on ${machine}`;
       if (grade === 'manage') return 'only the session’s owners can';
@@ -381,6 +391,8 @@ export function refusalWords(command: CommandName, machine: string, refusal: str
 export function unsureWords(command: CommandName, machine: string, standing: 'asking' | 'gone'): string {
   const asking = standing === 'asking';
   if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited' || command === 'session.send.waking') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
+  if (command === 'session.bash') return asking ? `Checking whether the command ran on ${machine}…` : `${machine} can’t say whether the command ran`;
+  if (command === 'session.memoryAppend') return asking ? `Checking whether the note was saved on ${machine}…` : `${machine} can’t say whether the note was saved`;
   if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
   return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }

@@ -3,6 +3,7 @@
 // The target menu lists the memory dialog's files: the project and user files, and every other listed file by path, a
 // file that does not exist yet offered as a new file (the host creates a missing folder inside a listed memory folder).
 // A refusal that still arrives keeps the text and shows the host's message.
+import { isUnsure, untilKnown } from '../../lane-b/late-outcome';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { MemoryTarget } from '../../stores/composer';
@@ -36,7 +37,7 @@ export function memoryTargetLabel(target: MemoryTarget, files: readonly MemoryFi
   return target.kind === 'project' ? 'Project memory' : 'User memory';
 }
 
-export async function appendMemory(client: MawsBridge, appSessionId: AppSessionId, text: string, target: MemoryTarget): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
-  const result = await client.invoke('session.memoryAppend', { appSessionId, text, target });
-  return result.ok ? { ok: true, path: result.value.path } : { ok: false, error: result.error.message };
+export async function appendMemory(client: MawsBridge, appSessionId: AppSessionId, text: string, target: MemoryTarget): Promise<{ ok: true; path: string } | { ok: false; error: string; unsure: boolean }> {
+  const result = await untilKnown(client, await client.invoke('session.memoryAppend', { appSessionId, text, target }));
+  return result.ok ? { ok: true, path: result.value.path } : { ok: false, error: result.error.message, unsure: isUnsure(result.error) };
 }
