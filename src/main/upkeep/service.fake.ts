@@ -110,7 +110,8 @@ esac`);
       mkdirSync(join(state, 'proc', String(pid)), { recursive: true });
       exe(`proc/${pid}/exe`, readlinkSync(join(state, 'exe')));
       set(`proc/${pid}/environ`, get('environ'));
-      if (hangs !== null) (set('says', `${says}\n`), set('hangs', hangs));
+      set('says', `${says}\n`);
+      if (hangs !== null) set('hangs', hangs);
     },
     stops: () => (set('pid', 0), set('active', 'inactive'), set('sub', 'dead')),
     process: (pid: number) => (os === 'Linux' ? hex(pid) : `${pid}@Wed_Dec_30_16_51_${pid}_2026`),

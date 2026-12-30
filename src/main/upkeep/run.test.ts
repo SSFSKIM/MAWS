@@ -28,6 +28,9 @@ const finding = async (): Promise<Finding> => {
 /** A session whose commands go through `mid` first. */
 const through = (mid: (command: string, run: () => ReturnType<SshSession['run']>) => ReturnType<SshSession['run']>) => (session: SshSession): SshSession => ({ ...session, run: (command, options) => mid(JSON.stringify(command), () => session.run(command, options)) });
 
+/** What the nth installer was told was confirmed. */
+const told = (n: number) => JSON.parse(/ --update (\{.*?\})/.exec(w.installs()[n]!)![1]!) as Record<string, unknown>;
+
 describe('the question of an update', () => {
   it('says from what to what, which way and what it stops, by the machine’s own ids', async () => {
     w = await world();
@@ -72,9 +75,9 @@ describe('an update', () => {
     expect(w.prompts).toHaveLength(1);
     expect(w.prompts[0]).toMatch(/^Update MAWS on mini\n/);
     for (const named of [M, APP.sha!]) expect(w.prompts[0]).toContain(named);
-    const confirmed = JSON.parse(w.installs()[0]!.split('--update ')[1]!);
+    const confirmed = told(0);
     expect(confirmed).toEqual({ ref: M, key: expect.any(String), ran: OLD, asked: APP.sha });
-    expect(w.prompts[0]).toContain(confirmed.key);
+    expect(w.prompts[0]).toContain(confirmed.key as string);
     expect(w.installs()).toHaveLength(1);
     expect(upkeep()).toMatchObject({ stands: 'in' });
     w.says(NOW);
@@ -213,7 +216,7 @@ describe('an update', () => {
     expect(await w.ended()).toEqual({ is: 'in' });
     expect(fetched).toBe(0);
     expect(w.installs()).toHaveLength(2);
-    expect(JSON.parse(w.installs()[1]!.split('--update ')[1]!)).toMatchObject({ ran: OLD, asked: APP.sha });
+    expect(told(1)).toMatchObject({ ran: OLD, asked: APP.sha });
   });
 
   it.each<[object, object]>([
@@ -478,7 +481,7 @@ describe('a look', () => {
     expect(press).toMatchObject({ act: 'update', facts: { from: { version: '0.25.0', commit: OLD_SHA.slice(0, 12) }, to: TO, ends: null, way: { by: 'ssh' } } });
     await w.runs.begin(M, press!.question);
     expect(await w.ended()).toEqual({ is: 'in' });
-    expect(JSON.parse(w.installs()[0]!.split('--update ')[1]!)).toMatchObject({ ran: OLD });
+    expect(told(0)).toMatchObject({ ran: OLD });
   });
   it('offers no press to one who doesn’t own it, and says why', async () => {
     w = await world({ state: { ...SILENT, owner: false }, owners: false });

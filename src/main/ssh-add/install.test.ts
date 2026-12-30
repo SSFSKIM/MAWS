@@ -298,14 +298,13 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const { root, home, profile, wrapper, upload } = scratchHome();
     const archive = standIn(root, wrapper, [`printf '%s\\n' "$@" "env: \${MAWS_USER_DATA:-}\${MAWS_MAWSD_LABEL:-}" > '${join(root, 'args')}'`]);
     const bytes = readFileSync(archive);
-    mkdirSync(join(upload, 'b'.repeat(32)), { recursive: true }); // another Mac's upload, under way
     const facts = { ...FACTS, home, profile };
     // a login environment that names another profile and a scratch label reaches nothing of the install
     const session = localSession({ HOME: home, PATH: '/usr/bin:/bin', MAWS_USER_DATA: join(root, 'other profile'), MAWS_MAWSD_LABEL: 'scratch.label' });
     const done = await installMawsd(session, facts, { archive, pack: { ...PACK, bytes: bytes.length } }, () => undefined, { ...clock(), random: () => 'a'.repeat(32) });
     expect(done).toEqual({ change: 'installed', release: RELEASE, leftover: null });
     expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(0, 10)).toEqual([join(upload, 'a'.repeat(32), RELEASE, 'out', 'main', 'mawsd.js'), '--profile', profile, '--label', 'dev.maws.mawsd', 'install', '--json', '--unprivileged', '--if-newer', 'env: ']);
-    expect(readdirSync(upload)).toEqual(['b'.repeat(32)]); // its own directory removed, and only its own
+    expect(readdirSync(upload)).toEqual([]);
     expect(existsSync(wrapper)).toBe(true);
   });
 

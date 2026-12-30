@@ -316,7 +316,7 @@ describe('the command', () => {
     expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'unchanged' } } });
   });
   it('takes since when the machine waits, in seconds of its own running', async () => {
-    const up = Number(existsSync('/proc/uptime') ? readFileSync('/proc/uptime', 'utf8').split(' ')[0] : 0);
+    const up = Number(existsSync('/proc/uptime') ? Number.parseInt(readFileSync('/proc/uptime', 'utf8'), 10) : 0);
     expect(await cli(['--update', JSON.stringify(confirmed()), '--since', 'soon'])).toMatchObject({ code: 1, said: null });
     if (up > 2 * (UPDATE_LASTS_MS / 1_000)) expect(await cli(['--update', JSON.stringify(confirmed()), '--since', String(up - 700)])).toMatchObject({ code: 1, said: { reason: 'late' } });
     untouched();

@@ -1,5 +1,5 @@
 // The record of an update, a start or a restart over SSH, on a real disk, through a quit of this app at every step.
-import { readFileSync, rmSync, mkdtempSync, statSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, rmSync, mkdtempSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
