@@ -1722,7 +1722,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
-    if (name === 'session.delete' || name === 'session.worktree.remove') return answered(link, name, (pending) => machineAct(link, name, fields, deadline, { atOnce: true, pending }));
+    if (name === 'session.delete' || name === 'session.worktree.remove') return answered(link, name, (pending) => machineAct(link, name, fields, deadline, { atOnce: true, pending, answerMs: budgetedMs(link.budgets, name) ?? 0 }));
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
     if (name === 'files.write') return save(link, name, fields);
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
