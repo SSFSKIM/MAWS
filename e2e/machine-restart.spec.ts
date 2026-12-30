@@ -7,7 +7,7 @@
 // MAWS_MACHINE_RESTART_SMALL_DIR: a folder with a short path on a filesystem of its own, of 400 MB or more, for the
 // journey about a full disk. MAWS_MACHINE_RESTART_OLD_ROOT: a checkout, built, from before `rl2.machine-restart`.
 // MAWS_MACHINE_RESTART_PICTURES: a folder that gets the pictures as files.
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { isAlive } from './support/processes';
 import { acts, entry, exchange, fill, head, NAME, olderBuild, openChat, openPage, part, picture, pressed, question, roomIn, row, said, shown, Stage, FOLDER, write, type StageOptions } from './support/machine-restart';
@@ -15,6 +15,7 @@ import { openSurface } from './support/shell';
 import { shownTerminal, terminalRows } from './support/remote-page';
 
 test.skip(process.env.MAWS_MACHINE_RESTART_E2E !== '1', 'runs under pnpm e2e:machine-restart (MAWS_MACHINE_RESTART_E2E=1)');
+test.afterEach(() => rmSync(test.info().outputPath('older'), { recursive: true, force: true })); // olderBuild's: a whole build, which no report needs
 
 const WELL = `You can work on ${NAME}`;
 const STOPPED = `The part of MAWS that runs chats on ${NAME} has stopped`;
