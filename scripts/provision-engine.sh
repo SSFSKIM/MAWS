@@ -6,11 +6,12 @@
 # its --version checked. A checksum that differs stops the job, naming the checksum it saw; nothing unverified is cached.
 # Prints `export MAWS_E2E_ENGINE_BIN=<path>` (so `eval "$(scripts/provision-engine.sh 2.1.309)"` provisions a shell),
 # and in a GitHub Actions job also writes it to $GITHUB_ENV for the steps after. Diagnostics go to stderr.
-#   scripts/provision-engine.sh <version>
+#   scripts/provision-engine.sh <version> [<variable, for a second engine beside the first>]
 # The tests and a manual check may move it: MAWS_ENGINE_CACHE (default ~/Library/Caches/maws-engine),
 # MAWS_ENGINE_DOWNLOAD_BASE, MAWS_ENGINE_CHECKSUMS, MAWS_ENGINE_PLATFORM.
 set -euo pipefail
-version=${1:?usage: scripts/provision-engine.sh <version>}
+version=${1:?usage: scripts/provision-engine.sh <version> [<variable>]}
+variable=${2:-MAWS_E2E_ENGINE_BIN}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 base=${MAWS_ENGINE_DOWNLOAD_BASE:-https://downloads.claude.ai/claude-code-releases}
 checksums=${MAWS_ENGINE_CHECKSUMS:-$repo/scripts/engine-checksums.txt}
@@ -48,5 +49,5 @@ fi
 
 reported=$("$bin" --version 2>/dev/null) || fail "$bin does not answer --version"
 [[ $(grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' <<<"$reported" | head -1) == "$version" ]] || fail "$bin reports $reported, not $version"
-printf 'export MAWS_E2E_ENGINE_BIN=%q\n' "$bin"
-if [[ -n ${GITHUB_ENV:-} ]]; then echo "MAWS_E2E_ENGINE_BIN=$bin" >>"$GITHUB_ENV"; fi
+printf 'export %s=%q\n' "$variable" "$bin"
+if [[ -n ${GITHUB_ENV:-} ]]; then echo "$variable=$bin" >>"$GITHUB_ENV"; fi

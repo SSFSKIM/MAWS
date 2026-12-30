@@ -9,25 +9,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const REAL_ENGINE_VERSION = '2.1.309';
-export const PROVISION_COMMAND = `eval "$(scripts/provision-engine.sh ${REAL_ENGINE_VERSION})"`;
+// A custom connector's add needs a Claude Code that reads the entry from standard input (ADD_JSON_STDIN_VERSION), which
+// the group's pinned one is not: that case runs this one, provisioned beside it.
+export const ENTRY_ENGINE_VERSION = '2.1.337';
+type Pinned = typeof REAL_ENGINE_VERSION | typeof ENTRY_ENGINE_VERSION;
+const VARIABLE = { [REAL_ENGINE_VERSION]: 'MAWS_E2E_ENGINE_BIN', [ENTRY_ENGINE_VERSION]: 'MAWS_E2E_ENTRY_ENGINE_BIN' } as const;
 
 export interface RealEngine {
   bin: string;
   version: string; // the version token the binary reports
-}
-
-export function realEngineCandidate(env: Record<string, string | undefined>, home: string): string {
-  return env.MAWS_E2E_ENGINE_BIN || join(home, '.local/share/claude/versions', REAL_ENGINE_VERSION);
-}
-
-// `versionOf` answers the binary's `--version` output, or null when nothing at that path answers it.
-export function verifyRealEngine(bin: string, versionOf: (bin: string) => string | null): RealEngine {
-  const output = versionOf(bin);
-  const version = output === null ? null : (/\d+\.\d+\.\d+\S*/.exec(output)?.[0] ?? null);
-  const provision = `Provision it from the repository root with ${PROVISION_COMMAND}, or set MAWS_E2E_ENGINE_BIN to a ${REAL_ENGINE_VERSION} binary.`;
-  if (version === null) throw new Error(`The Discover e2e group runs the real engine ${REAL_ENGINE_VERSION}, and no engine answers --version at ${bin}. ${provision}`);
-  if (version !== REAL_ENGINE_VERSION) throw new Error(`The Discover e2e group runs the real engine ${REAL_ENGINE_VERSION}; ${bin} is ${version}, not ${REAL_ENGINE_VERSION}. ${provision}`);
-  return { bin, version };
 }
 
 function versionOf(bin: string): string | null {
@@ -38,9 +28,17 @@ function versionOf(bin: string): string | null {
   }
 }
 
+function verified(pinned: Pinned): RealEngine {
+  const variable = VARIABLE[pinned];
+  const bin = process.env[variable] || join(homedir(), '.local/share/claude/versions', pinned);
+  const version = /\d+\.\d+\.\d+\S*/.exec(versionOf(bin) ?? '')?.[0] ?? null;
+  if (version === pinned) return { bin, version };
+  throw new Error(`The Discover e2e group runs the real engine ${pinned} here, and ${version === null ? `no engine answers --version at ${bin}` : `${bin} is ${version}`}. Provision it from the repository root with eval "$(scripts/provision-engine.sh ${pinned} ${variable})", or set ${variable} to a ${pinned} binary.`);
+}
+
 // Resolved and verified once per worker, when a test first asks (never at import, so collecting a spec costs nothing).
-let resolved: RealEngine | null = null;
-export function realEngine(): RealEngine {
-  resolved ??= verifyRealEngine(realEngineCandidate(process.env, homedir()), versionOf);
-  return resolved;
+const resolved = new Map<Pinned, RealEngine>();
+export function realEngine(pinned: Pinned = REAL_ENGINE_VERSION): RealEngine {
+  if (!resolved.has(pinned)) resolved.set(pinned, verified(pinned));
+  return resolved.get(pinned)!;
 }
