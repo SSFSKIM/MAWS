@@ -108,10 +108,12 @@ const DOES: Record<UpkeepAct, [words: (machine: string) => string, short: string
 /**
  * The update, start or restart over SSH that is under way: while its run goes on, and from when it could begin there for as
  * long as the machine hasn't answered since. Never longer than UNDER_WAY_MS from then: a silence that lasts is told as one.
+ * Where nobody knows whether anything still goes on there, a machine that answers is told as it is, and only its silence as this.
  */
-export function doingOf({ name, upkeep }: Pick<MachineState, 'name' | 'upkeep'>, now: number): UnderWay | null {
+export function doingOf({ name, state, upkeep }: Pick<MachineState, 'name' | 'state' | 'upkeep'>, now: number): UnderWay | null {
   if (upkeep === undefined || (upkeep.stands !== 'going' && upkeep.quiet === null)) return null;
   if (upkeep.quiet !== null && now - Date.parse(upkeep.quiet) >= UNDER_WAY_MS) return null;
+  if (upkeep.stands === 'unknown' && state === 'up') return null;
   const [words, short] = DOES[upkeep.act];
   return { act: upkeep.act, words: words(name), short };
 }

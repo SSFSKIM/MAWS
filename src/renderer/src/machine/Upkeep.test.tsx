@@ -252,9 +252,10 @@ describe('a run', () => {
   });
 
   it('that was broken off gives way to what the machine says of it once it does', () => {
-    page(studio(upkeep({ stands: 'unknown', until: iso(-10) })));
+    page(studio(upkeep({ stands: 'unknown', quiet: iso(1), until: iso(-10) })));
     status([offer()], [run({ end: { is: 'refused', why: 'broken-off', step: 'acting', values: {}, technical: 'killed' } })]);
-    expect(box()).toMatch(/isn’t known yet.*Either version may run there now/);
+    expect(box(), 'said once').toMatch(/^The update of studio was broken off.*Either version may run there now/);
+    expect(head(), 'it answers').not.toContain('being updated');
     roster(studio(upkeep({ stands: 'done', build: NEW })));
     status([], [run({ end: { is: 'refused', why: 'broken-off', step: 'acting', values: {}, technical: 'killed' } })]);
     expect(box()).toBe('studio runs MAWS 1.24.0 now, as you asked at 10:43 AM.Dismiss');
