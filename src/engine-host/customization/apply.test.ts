@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { EndSchema, marketplaceWord, pluginWord, type Item } from '@shared/customized/act';
+import { EndSchema, marketplaceWord, pluginWord, type PluginItem as Item } from '@shared/customized/act';
 import { marksUnder } from '@shared/customized/marks';
 import { commandLine, configureLine, optionsLine } from '@shared/plugins/cli';
 import type { StubPlugin, StubState } from '../../../test/support/plugin-cli-stub';

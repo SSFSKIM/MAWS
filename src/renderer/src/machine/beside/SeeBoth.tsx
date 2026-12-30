@@ -30,7 +30,7 @@ export function Both({ machine, name, question, at, of, seen }: { machine: Machi
   if (hunks!.length === 0) return <p role="status" className="m-0 py-1.5 text-ui-sm text-fg-muted">{BOTH.same}</p>;
   const legend = BOTH.legend(name);
   return (
-    <section aria-label={BOTH.title(of)} className="py-1.5" data-setup-both="">
+    <div className="py-1.5" data-setup-both="">
       <p className="m-0 mb-1.5 flex gap-4 text-ui-sm text-fg-muted">
         <span><span aria-hidden className="font-mono text-danger">−</span> {legend.there}</span>
         <span><span aria-hidden className="font-mono text-success">+</span> {legend.here}</span>
@@ -38,6 +38,6 @@ export function Both({ machine, name, question, at, of, seen }: { machine: Machi
       <div tabIndex={0} aria-label={BOTH.title(of)} role="region" className="max-h-[34vh] overflow-auto rounded-sm outline-focus focus-visible:outline-2 [&_.transcript-diff]:max-h-none! [&_.transcript-diff]:overflow-visible!">
         <Suspense fallback={null}><EditDiff hunks={hunks!} cell={null} whole /></Suspense>
       </div>
-    </section>
+    </div>
   );
 }

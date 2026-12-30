@@ -17,7 +17,7 @@ export const nameOf = ({ do: act, id }: Thing): string => (isFileDo(act) ? fileN
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
 /** What each row offers, by its key; the one it is most likely opened for first. `files`: the machine's name, where it takes skills and instructions. */
-export function actsOf(beside: Beside, files: string | null): ReadonlyMap<string, Act[]> {
+export function actsOf(beside: Beside, files: string | null = null): ReadonlyMap<string, Act[]> {
   const { plugins, marketplaces } = beside;
   const acts = (id: string, ...all: Exclude<Do, FileDo>[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
   const options = (here: { options?: true | undefined } | null): Exclude<Do, FileDo>[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
@@ -35,7 +35,7 @@ export function actsOf(beside: Beside, files: string | null): ReadonlyMap<string
   ]);
 }
 /** Whether the whole list would have a line (main makes it: src/main/machines/setup-list.ts). */
-export const anyToList = (beside: Beside, files: boolean): boolean => (files && anyFiles(beside)) || anyPlugins(beside);
+export const anyToList = (beside: Beside, files = false): boolean => (files && anyFiles(beside)) || anyPlugins(beside);
 const anyPlugins = ({ plugins, marketplaces }: Beside): boolean => plugins.rows.some(({ is, here, there, values }) => here !== null && (is === 'absent' || (is === 'different' && there !== null && (here.version !== there.version || here.on !== there.on || (values.length > 0 && here.options === true))))) || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
 
 export const CHANGE = {
