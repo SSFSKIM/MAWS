@@ -38,11 +38,13 @@ At Recomposition the coordinator picks two rows no part names as its example.
 | A picture on a question | the right to answer that question | never |
 | Fold lines' summaries | view, of the conversation | never |
 
-Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is pinned as G2 has it. `!` is one operation: an unknown end stays unknown and it isn't run again by itself. It doesn't wait for a machine that is away.
+Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is pinned as G2 has it. `!` is one operation: an unknown end stays unknown and it isn't run again by itself. It doesn't wait for a machine that is away. The command's text and folder are shown before it runs, as here, with X named.
 
-**Two rights that were too wide.** [binding — found here, unsafe today]
+**Two rights that were too wide.** [binding — found here, unsafe today; approved 30 December, for older apps too]
 - *Clear context and implement* is an answer, so `approve` was enough to clear a conversation. It now takes manage, from any app.
 - *The prompt history* (↑) of a session is read with view, and answers with every prompt of the whole folder, those of other people's sessions and of terminals there too, with what was pasted. X's owners keep that. Anyone else gets the prompts of that session.
+
+**Deleting from afar.** [binding — ruled 30 December] For who owns both the session and X. A conversation goes to X's Trash and can be put back; where X has none, the dialog says so. A worktree's removal isn't undone: its dialog says what X reads at that moment (files not committed, commits not pushed, another session or a terminal in it), and X refuses when any of it is different as the press arrives. Neither waits for a machine that is away.
 
 **What is picked where.** [binding — else X acts on something else than the person saw] A question that asks for a file, a folder, a repository or a design system is about X. Its picker shows X's, or a file from here goes as its bytes (X10) and X is told where it lies there. A path, a repository or an id of this Mac never crosses as X's own.
 
@@ -82,7 +84,7 @@ Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is
 | 25 | Change the working directory | no control here either |
 | 26, 27 | Compact, rewind, edit, rename, pin, archive | done: G2, UX wave |
 | 28 | Fork into a new worktree | **P6** |
-| 29 | Delete conversation…, Remove worktree… | **P6**, if ruled |
+| 29 | Delete conversation…, Remove worktree… | **P6** |
 | 29 | Stop a session that is re-attaching | limit: "It ends by itself, or on X" in the words it has |
 | 30, 31, 34, 35, 36, 37 | New chat, export, review, source control, terminal, preview | done: RW9, UX wave. New chat's further folders, tools and worktree on X are RW9's and RW11's |
 | 33 | A link to a file outside the session's folders | deferred by the parent. Opening in X's Finder: limit, "on X, not on this Mac" |
@@ -105,21 +107,21 @@ Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is
 
 ## Parts
 
-All `direct`, all required but P6's second half. Each stands alone on master and carries its own offers, words, pictures and scene.
+All `direct`, all required. Each stands alone on master and carries its own offers, words, pictures and scene.
 
 **P1 · A running session's acts.** Rows 16, 19, 40, 45. A Linux release carries the `maws-tell` mod. *Acceptance:* a running and a finished agent get the words themselves, in plan mode and on an older engine through the parent, as here; a plan is implemented in each mode the card names; a member who may only approve sees neither the modes nor Clear and is refused by X if an older app sends them. `high`.
 
-**P2 · `!`, `#` and further folders.** Row 25. *Acceptance:* output comes back into the conversation as here; an answer lost on the way never runs a command twice; a member with converse and no shell reads why; a note to the person's own memory can't be had by naming its path; a folder outside the home, behind a link or protected is refused, and two added at once are both there. Starts with `#` and folders; `!` after the coordinator's word. `high`.
+**P2 · `!`, `#` and further folders.** Row 25. *Acceptance:* output comes back into the conversation as here; an answer lost on the way never runs a command twice; a member with converse and no shell reads why; a note to the person's own memory can't be had by naming its path; a folder outside the home, behind a link or protected is refused, and two added at once are both there. `high`.
 
-**P3 · Pictures and files on questions.** Rows 21, 22, 23. *Acceptance:* a picture pasted into an answer over the live link is there when X's agent reads it, once, and stays with the draft when the link goes; a picked file of X's, a dropped one of this Mac's, a repository and a design system each arrive as what was shown. `medium`, `high` for the upload.
+**P3 · Pictures and files on questions.** Rows 21, 22, 23. The question's pickers (row 21) go first, before every other part: closed with words at once, then built. *Acceptance:* a picture pasted into an answer over the live link is there when X's agent reads it, once, and stays with the draft when the link goes; a picked file of X's, a dropped one of this Mac's, a repository and a design system each arrive as what was shown. `medium`, `high` for the upload.
 
 **P4 · Side threads.** Row 41, under the four bounds ruled in #686 (the pane is a surface that holds a session, by the tab's own path, and lets go). *Acceptance:* a comment and a promoted `/btw` open a thread on X beside the chat; closing, switching and a cut link leave no hold behind; the same thread in a tab and the pane is held once; no path of this Mac's crosses, and the form says what becomes of a picture before the send. `high`.
 
 **P5 · What is said and read.** Rows 13, 14, 20, 44, 46, 47 and the "+" rows. *Acceptance:* by row. Consent for a sign-in comes to this Mac's browser and ends on X, also when cancelled. `medium`, `high` for the history's right.
 
-**P6 · Worktrees and deletion.** Rows 28, 29. Fork into a new worktree as here, names checked on X. *Conditional on a ruling:* Delete conversation… (to X's Trash) and Remove worktree…, by an owner of the session and of X, in today's dialogs with X named. `high`.
+**P6 · Worktrees and deletion.** Rows 28, 29. Fork into a new worktree as here, names checked on X; and Delete conversation… and Remove worktree…, last and each in a pull request or commit of its own, so that the owner can take the choice back. *Acceptance:* a trashed conversation can be put back on X; a worktree changed between the dialog and the press stays. `high`.
 
-**Order.** P1, then P2, P3 and P5 beside each other; P4 and P6 after P1, whose acts they build on. P1 and P5 share `lane-b.ts` and the word list; whoever lands second merges.
+**Order.** P1, then P2, P3 and P5 beside each other; P4 and P6 after P1, whose acts they build on. Deletion is last. P1 and P5 share `lane-b.ts` and the word list; whoever lands second merges.
 
 ## Out of scope
 
@@ -127,16 +129,16 @@ X's own setup (G11). Terminal sessions (G8, G9). Mobile and web. Another machine
 
 ## Tracking
 
-> **Approved baseline commit:** — (the coordinator objects or not)
+> **Approved baseline commit:** `8ba3ffe34f`, on master `5d14a04ad5`
 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
 | P1 | — | — | not-dispatched |
-| P2 | — | — | not-dispatched; `!` waits for a word |
+| P2 | — | — | not-dispatched |
 | P3 | — | — | not-dispatched |
 | P4 | — | — | not-dispatched |
 | P5 | — | — | not-dispatched |
-| P6 | — | — | not-dispatched; deletion waits for a ruling |
+| P6 | — | — | not-dispatched |
 
 ## Outcomes & Retrospective
 
