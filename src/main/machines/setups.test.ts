@@ -1,14 +1,19 @@
 // A list of changes to another machine's setup (RW10 G11, P2) under cuts, quits and lost answers, over the link's own act
 // table, the record on a real disk, and a machine this file plays: what reached it, how often, and what the window is told.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceMessage } from 'org-protocol';
 import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, type End } from '@shared/customized/act';
+import { connectorWord, MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { beside } from '@shared/customized/beside';
+import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
+import { marksUnder } from '@shared/customized/marks';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { MachineRef } from '@shared/machine/ref';
@@ -19,6 +24,7 @@ import type { HeldLook } from './customized';
 import { ActTable, type ActHandle, type ActRequest } from './remote/acts';
 import type { CallResult } from './remote/link';
 import { timingOf } from './remote/timing';
+import type { OwnConnector } from './setup-connectors';
 import { createMachineSetups, MACHINE_SETUPS_FILE, type Given, type MachineSetups } from './setups';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
@@ -89,6 +95,8 @@ class App {
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [];
   options: PluginOption[] = [];
+  connectors: OwnConnector[] = [];
+  readonly opened: string[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
   readonly setups: MachineSetups;
   readonly logs: string[] = [];
@@ -101,7 +109,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -416,5 +424,76 @@ describe('while it goes', () => {
     app.bound = { is: 'none' };
     app.setups.departures.tell(new Map([[MINI, 'removed']]) as never, null as never);
     expect(kept().lists).toEqual([]);
+  });
+});
+
+describe('connectors', () => {
+  const SECRET = 'PLANTED-header';
+  const URL_ = 'https://mcp.linear.app/mcp';
+  const mark = marksUnder(KEY);
+  function withConnectors(app: App, theirs: Record<string, Record<string, unknown>>): App {
+    const rows = (all: Record<string, Record<string, unknown>>) => ({ read: true, rows: Object.entries(all).map(([id, entry]) => connectorRow('connector', id, entry, mark)) });
+    const [here, there] = [side([]), side([])];
+    here.look.connectors = rows({ linear: { type: 'http', url: URL_, headers: { Authorization: SECRET } } });
+    there.look.connectors = rows(theirs);
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    app.connectors = [{ id: 'linear', word: connectorWord(mark, here.look.connectors.rows[0]), entry: { type: 'http', url: URL_, headers: [{ name: 'Authorization', value: SECRET }] } }];
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    return app;
+  }
+
+  it('a value goes only by its own tick or as it was typed, and is in no answer and no record', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.machine.ends = [DONE];
+    const list = await app.list();
+    expect(list).toMatchObject({ is: 'list', things: [{ do: 'connector-add', id: 'linear', ticked: true, from: 'mcp.linear.app/mcp', options: [{ name: 'header Authorization', is: 'either' }] }] });
+    const change = async (options: Given[]) => {
+      const answering = app.setups.change(MINI, await app.question(), [0], options);
+      await settle();
+      return ChangeAnswerSchema.parse(await answering);
+    };
+    await change([]);
+    expect(app.machine.asked.at(-1)!.items).toEqual([{ do: 'connector-add', id: 'linear', was: 'absent', entry: { type: 'http', url: URL_, headers: [] } }]);
+    expect(await app.changing()).toMatchObject({ things: [{ asks: true, end: DONE }] });
+    await change([{ at: 0, name: 'header Authorization' }]);
+    expect(app.machine.asked.at(-1)!.items).toMatchObject([{ entry: { headers: [{ name: 'Authorization', value: SECRET }] } }]);
+    await change([{ at: 0, name: 'header Authorization', value: 'typed' }]);
+    expect(app.machine.asked.at(-1)!.items).toMatchObject([{ entry: { headers: [{ name: 'Authorization', value: 'typed' }] } }]);
+    expect(await change([{ at: 0, name: 'header Other' }])).toEqual({ is: 'refused', why: 'changed' });
+    expect(JSON.stringify([list, await app.changing(), app.logs]) + readFileSync(file(), 'utf8')).not.toMatch(/PLANTED|typed/);
+  });
+
+  it('is offered to no machine that takes none, and one changed here since is looked at anew', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.connectors = [{ ...app.connectors[0]!, word: 'A'.repeat(22) }];
+    expect(await app.list()).toEqual({ is: 'none', why: 'look' });
+    app.link!.peers.pop();
+    expect(await app.list()).toEqual({ is: 'none', why: 'nothing' });
+  });
+
+  it('a sign-in’s page opens once this Mac can hear what it comes back with, and is written down nowhere', async () => {
+    const machine = new Machine();
+    machine.how = 'silent';
+    const theirs = { linear: { type: 'http', url: URL_ } };
+    const app = withConnectors(new App(machine), theirs);
+    const list = await app.list({ do: 'connector-signin', id: 'linear' });
+    expect(list).toMatchObject({ things: [{ do: 'connector-signin', id: 'linear', from: 'mcp.linear.app' }] });
+    machine.far = { known: true, ends: [], at: 0 };
+    vi.useRealTimers(); // it listens on this machine for a while
+    const other = createServer().listen(0, '127.0.0.1');
+    await once(other, 'listening');
+    const back = `http://localhost:${(other.address() as AddressInfo).port}/callback`;
+    const url = `https://sign.example/authorize?redirect_uri=${encodeURIComponent(back)}&state=s`;
+    app.link!.answers.set(MACHINE_CUSTOMIZING_CALL, () => ({ ok: true, output: { ...(machine.far as object), visit: { url, back } } }) as CallResult);
+    const answer = await app.setups.change(MINI, (list as { question: string }).question, [0]);
+    expect(answer).toEqual({ is: 'sent' });
+    await expect.poll(async () => (await app.changing())?.visit).toBe('port');
+    expect(app.opened).toEqual([]);
+    await new Promise((resolve) => other.close(resolve));
+    const { sent } = (await app.changing())!;
+    expect(ChangingSchema.parse(await app.setups.changing(MINI, undefined, sent)).visit).toBe('open');
+    expect(app.opened).toEqual([url]);
+    app.quit();
+    expect(readFileSync(file(), 'utf8')).not.toContain('sign.example');
   });
 });

@@ -146,7 +146,7 @@ export class Customizer {
       }
       const { at } = work;
       if (at !== null && work.signIns.has(at) && asked?.at !== at) {
-        return this.ctx.dispatch('engine-host', 'customization.applyVisit', { op, at, ...(came !== undefined && { came }) }).then((answer) => (answer.ok ? answer.value.visit : null), () => null)
+        return this.ctx.dispatch('engine-host', 'customization.applyVisit', { op, at, ...(came !== undefined && { came }) }).then((answer) => (answer.ok ? (answer.value as { visit: Visit | null }).visit : null), () => null)
           .then((visit) => this.customizing(member, { op }, { at, visit }));
       }
       const visit = at !== null && asked?.at === at ? asked.visit : null;
