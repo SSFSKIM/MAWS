@@ -215,10 +215,8 @@ describe('a session tab of another machine through an outage', () => {
     act(() => rememberRemoteDraft(TERMINAL, docOf([paragraph({ type: 'text', text: 'and run' }), paragraph({ type: 'text', text: 'the tests' })])));
     act(() => useIntents.setState((s) => ({ intents: new Map(s.intents) })));
     expect(wrote()).toBe('and run\nthe tests');
-    const writeText = vi.fn(async (_text: string) => {});
-    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    vi.unstubAllGlobals();
     expect(writeText.mock.calls).toEqual([['and run\nthe tests']]);
     expect(statusLine()?.textContent).toBe('Studio is no longer one of your machines');
     act(() => useHubAccess.setState({ standing: 'signed-out' }));
