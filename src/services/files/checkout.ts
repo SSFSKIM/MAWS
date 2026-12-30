@@ -15,17 +15,12 @@ import { under } from './allowlist';
 
 /** The word for the checkout `real` is in, or null for a file that is a root of its own. */
 export async function checkoutOf(real: string, roots: readonly string[]): Promise<string | null> {
-  const root = roots.filter((folder) => folder !== real && under(folder, real)).sort((a, b) => a.length - b.length)[0];
-  const top = (await repositoryOf(real)) ?? root;
+  const top = (await repositoryOf(real)) ?? roots.filter((root) => root !== real && under(root, real)).sort((a, b) => a.length - b.length)[0];
   if (top === undefined) return null;
-  // A chat may open a subfolder of the checkout or a folder above a nested repository.
-  // Its session saves with only this word, so include each directory from the outermost of the two.
-  const outer = root !== undefined && root.length < top.length ? root : top;
-  const folders = [outer];
-  for (let at = dirname(real); at !== outer; at = dirname(at)) {
-    if (at === sep) throw new Error(FILES_MOVED);
-    folders.push(at);
-  }
+  // A chat can open any ancestor, even one above a nested checkout. The session keeps only
+  // this word, which must also agree between readers entering the same checkout at different roots.
+  const folders: string[] = [];
+  for (let at = dirname(real); at !== sep; at = dirname(at)) folders.push(at);
   const stats = await Promise.all(folders.map((path) => lstat(path, { bigint: true })));
   const word = [top];
   for (const stat of stats) {
