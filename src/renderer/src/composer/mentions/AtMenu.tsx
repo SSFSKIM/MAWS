@@ -25,8 +25,10 @@ import { GroupLabel, Listbox, useDebounced, useListKeys, type PopupItem, type Po
 
 const FILE_LIMIT = 30;
 const ROW_LIMIT = 40;
-type Row = PopupItem & { item: AtItem | null }; // null: the searching row
+type Row = PopupItem & { item: AtItem | null }; // null: a note about the file list
 const SEARCHING: Row = { key: 'files:searching', disabled: true, item: null, apply: () => {} };
+
+const UNREAD: Row = { ...SEARCHING, key: 'files:unread' };
 
 function insertMention(editor: Editor, range: Range, id: string, kind: 'file' | 'agent') {
   editor
@@ -68,10 +70,10 @@ const rootsFor = (cwd: string, additional: readonly string[], query: string) => 
 // P5 O7 M4: the search is made from the composer's session (another machine's checkout is read by its session).
 // UX wave U8c-2 (M4 decision 8): the items are kept with the folder they were listed for, and shown only while that is
 // the folder asked about, so a list of the folder the agent left is never offered for the one it is in now.
-function useFiles(appSessionId: AppSessionId, cwd: string, additional: readonly string[], query: string): AtItem[] | null {
+function useFiles(appSessionId: AppSessionId, cwd: string, additional: readonly string[], query: string): Row[] | null {
   const machine = machineOf(appSessionId);
   const settled = useDebounced(query, 80);
-  const [files, setFiles] = useState<{ query: string | null; roots: string[]; items: AtItem[] }>({ query: null, roots: [], items: [] });
+  const [files, setFiles] = useState<{ query: string | null; roots: string[]; items: Row[] }>({ query: null, roots: [], items: [] });
   useEffect(() => {
     let live = true;
     const pathMode = PATH_MODE.test(settled);
@@ -80,7 +82,7 @@ function useFiles(appSessionId: AppSessionId, cwd: string, additional: readonly 
     void Promise.all(
       roots.map(async (root) => {
         const result = await ipc.invoke('git.lsFiles', { directory: root, query: q, limit: FILE_LIMIT }, pathTarget(machine, appSessionId));
-        if (!result.ok) return [];
+        if (!result.ok) return null;
         // board ticket 739: a path that holds a control character, the root's included, is offered by no row: its mention
         // would name no file
         return result.value.paths.flatMap((path): AtItem[] => {
@@ -92,8 +94,10 @@ function useFiles(appSessionId: AppSessionId, cwd: string, additional: readonly 
       }),
     ).then((lists) => {
       if (!live) return;
-      const all = lists.flat();
-      setFiles({ query: settled, roots, items: [...all.filter((f) => f.group === 'files' && !f.directory), ...all.filter((f) => f.group === 'files' && f.directory)] });
+      const all = lists.flatMap((list) => list ?? []);
+      const items = [...all.filter((f) => f.group === 'files' && !f.directory), ...all.filter((f) => f.group === 'files' && f.directory)].map(rowOf);
+      if (lists.includes(null)) items.unshift(UNREAD);
+      setFiles({ query: settled, roots, items });
     });
     return () => {
       live = false;
@@ -144,7 +148,7 @@ export function AtMenu(props: PopupProps) {
   // P5 O7 M4 (fix wave 1): a chat to start on another machine is offered none of this Mac's files
   const files = useFiles(appSessionId, searchesFiles ? cwd : '', searchesFiles ? additionalDirectories : NO_DIRECTORIES, props.query);
   const others = useMemo(() => atItems(catalog, props.query), [catalog, props.query]);
-  const rows = useMemo(() => (files === null ? [SEARCHING, ...others.slice(0, ROW_LIMIT - 1).map(rowOf)] : [...files, ...others].slice(0, ROW_LIMIT).map(rowOf)), [files, others]);
+  const rows = useMemo(() => [...(files ?? [SEARCHING]), ...others.map(rowOf)].slice(0, ROW_LIMIT), [files, others]);
   const { active, setActive, choose } = useListKeys(props, rows);
   const menuId = useId(); // one per open menu, so two message boxes' menus (split panes) never share an id
   if (rows.length === 0) return null;
@@ -158,7 +162,9 @@ export function AtMenu(props: PopupProps) {
           <div key={group} role="group" aria-label={label}>
             <GroupLabel>{label}</GroupLabel>
             {inGroup.map(({ row, index }) =>
-              row.item === null ? (
+              row.key === UNREAD.key ? (
+                <div key={row.key} id={optionId(index)} role="option" aria-selected={index === active} aria-disabled className="px-2 py-1 text-ui-sm text-fg-muted">Couldn’t read the list of files.</div>
+              ) : row.item === null ? (
                 <div key={row.key} id={optionId(index)} role="option" aria-label={SEARCHING_FILES_NAME} aria-selected={index === active} aria-disabled aria-busy className={`flex h-7 items-center rounded-sm px-2 ${index === active ? 'bg-bg-active' : ''}`}>
                   <QuietSpinner label={SEARCHING_FILES_NAME} />
                 </div>

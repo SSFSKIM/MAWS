@@ -11,7 +11,7 @@
 // click, only the rows a holder follows now can hide it (Decision Log 52).
 import { useLayoutEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { ipc } from '../../ipc/client';
+import { openWebLink } from '../../tools/browser/local-link';
 import { startInlineEdit } from '../../composer/resubmit-seam';
 import { useComposerStore } from '../../stores/composer';
 import { newestUserUuid, type UserRow } from '../../composer/edit-prefill';
@@ -106,7 +106,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   );
 }
 
-function AutoModeServerFallback({ payload, busy, submit, bindKeys }: DialogProps & { payload: AutoModeServerFallbackPayload }) {
+function AutoModeServerFallback({ item, payload, busy, submit, bindKeys }: DialogProps & { payload: AutoModeServerFallbackPayload }) {
   const answer = (result: 'continue' | 'interrupt', what: string) => submit(toAnswer({ kind: 'dialog', dialogKind: 'auto_mode_server_fallback', result }), what);
   const proceed = () => answer('continue', 'Continued');
   const stop = () => answer('interrupt', 'Stopped');
@@ -120,7 +120,7 @@ function AutoModeServerFallback({ payload, busy, submit, bindKeys }: DialogProps
       ))}
       {payload.gatewayHost && <Muted>{payload.gatewayHost}</Muted>}
       <Controls>
-        <CardButton onClick={() => void ipc.invoke('layout.openExternal', { url: payload.helpUrl })} className="mr-auto border-transparent text-fg-muted">
+        <CardButton onClick={() => openWebLink(payload.helpUrl, item.appSessionId, { external: true })} className="mr-auto border-transparent text-fg-muted">
           Learn more
         </CardButton>
         <CardButton disabled={busy} onClick={stop}>

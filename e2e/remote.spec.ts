@@ -107,7 +107,8 @@ const IMAGE_REPLY = 'B saw the picture.';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; // 1×1
 // M4: a text file dropped into the composer, which goes up to B; the message A sends with it, and B's answer
 const DROPPED = { name: 'dropped-notes.txt', content: 'Dropped on A, uploaded to B.\n' };
-const UPLOAD_TEXT = 'Read the file I dropped.';
+const PICKED = { name: 'picked-notes.txt', content: 'Selected on A, uploaded to B.\n' };
+const UPLOAD_TEXT = 'Read the two files.';
 const UPLOAD_REPLY = 'B read the dropped file.';
 // M4: B's checkout, a git repository whose `.smns` names sminos's project (so its org project is `smns:<PROJECT>`)
 const A_PROJECT = 'remote-project'; // the org project's name, and the directory name of A's own checkout of it
@@ -450,21 +451,31 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(chatText(page, IMAGE_REPLY).first()).toBeVisible({ timeout: 60_000 });
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
 
-    await test.step('M4: a dropped text file goes up to B’s desk-uploads, and the message names its path there', async () => {
+    await test.step('A dropped and a picked file arrive as bytes on B, and the message names their paths there', async () => {
       await composerOf(page).click();
       await dropTextFile(page, DROPPED);
+      const path = join(root, PICKED.name);
+      writeFileSync(path, PICKED.content);
+      await a!.app.evaluate((_electron, file) => void (process.env.MAWS_E2E_PICK_PATHS = file), path);
+      await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
+      await page.getByRole('menuitem', { name: 'Files and folders…' }).click();
+      await expect(main(page).getByRole('list', { name: 'attachments' }).getByText(PICKED.name)).toBeVisible();
+      await a!.app.evaluate(() => void delete process.env.MAWS_E2E_PICK_PATHS);
+      await composerOf(page).click();
       await page.keyboard.type(UPLOAD_TEXT);
       await page.keyboard.press('Enter');
-      let mention: string | null = null;
       await expect
-        .poll(async () => (mention = (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null), {
+        .poll(async () => (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null, {
           timeout: 60_000,
           message: `B's transcript records a message naming the upload's path on B\n${mainSaid(page)}`,
         })
         .not.toBeNull();
       expect(JSON.stringify(await writtenOnB()), 'the text went with it').toContain(UPLOAD_TEXT);
-      expect(uploadedFiles(checkout, app), 'one file under B’s desk-uploads for the session').toHaveLength(1);
-      expect(readFileSync(join(checkout, mention!), 'utf8'), 'the named path holds the dropped bytes').toBe(DROPPED.content);
+      const files = uploadedFiles(checkout, app).map((name) => join('.claude', 'desk-uploads', app, name));
+      const sent = JSON.stringify(await writtenOnB());
+      expect(sent).not.toContain(path);
+      expect(files.map((file) => readFileSync(join(checkout, file), 'utf8')).sort()).toEqual([DROPPED.content, PICKED.content]);
+      for (const file of files) expect(sent).toContain('@' + file);
       await expect(chatText(page, UPLOAD_REPLY).first()).toBeVisible({ timeout: 60_000 });
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     });

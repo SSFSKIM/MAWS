@@ -32,6 +32,7 @@ import { registerPanelTool } from '../panel/host'; // UX wave U6b-1
 import { filesTool } from '../tools/code/files/FilesTool'; // UX wave U6b-1
 import { ipcSource, useTranscriptStore } from '../transcript';
 import { builder, uuid } from '../transcript/model/test-events';
+import { browserTool } from '../tools/browser/BrowserTool';
 import { RequestCard, type Placement } from './RequestCard';
 import { fixtureRequest, itemFor, permission, syntheticRequest, type RequestEvent } from './test-requests';
 import { accessibleDescription } from '../test-support/accessible-text'; // board ticket 815
@@ -287,6 +288,24 @@ describe('edit prompt restores the initiating prompt', () => {
 });
 
 describe('request card placements and delivery states', () => {
+  it.each(['Learn more', 'Open'])('opens the session machine’s loopback address from %s rather than this Mac’s', async (label) => {
+    const id = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+    const url = 'http://localhost:5173/help';
+    const event = (label === 'Open'
+      ? { ...elicitation, mode: 'url', payload: { message: 'Connect', url } }
+      : { ...refusal, dialogKind: 'auto_mode_server_fallback', payload: { title: 'Continue?', paragraphs: ['Details'], helpUrl: url } }) as RequestEvent;
+    useLayout.setState({ hydrated: true });
+    const unregister = registerPanelTool(browserTool);
+    try {
+      render(<Pane><Card event={event} placement="end" item={itemFor(event, id)} /></Pane>);
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+      expect(fake.invoked('layout.openExternal')).toEqual([]);
+      await waitFor(() => expect(fake.invoked('browser.tabs.open')).toContainEqual(expect.objectContaining({ url, machine: OTHER_MACHINE })));
+    } finally {
+      unregister();
+    }
+  });
+
   it('opens links and files from a standalone plan in the requesting session', async () => {
     mount({ ...plan, plan: '[Website](https://example.com)\n\n[Source](/r/app.ts#L7)' } as RequestEvent, 'end');
     fireEvent.click(await screen.findByRole('link', { name: 'Website' }));

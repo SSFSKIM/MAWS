@@ -2086,6 +2086,18 @@ describe('a lane B session on another machine', () => {
     offIntents = connectIntents(ipc);
   };
 
+  it('asks the local picker for upload bytes, never passing the other machine’s directory', async () => {
+    mount([{ index: 0, id: R }]);
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: 'Files and folders…' }));
+    await waitFor(() => expect(remote.invoked('layout.pickFiles')).toHaveLength(1));
+    expect(remote.invoked('layout.pickFiles')).toEqual([{ kind: 'files', multiple: true, directory: null, upload: true }]);
+    await act(() => remote.reply('layout.pickFiles', { files: [{ path: '/Users/me/log', name: 'log', data: 'YWJj', bytes: 3, mediaType: null }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('log'));
+    expect(editorOf().editor.getText()).not.toContain('/Users/me');
+  });
+
   it('keeps the words while the machine has not answered, and clears them once it took the message', async () => {
     mount([{ index: 0, id: R }]);
     await type('over there');
