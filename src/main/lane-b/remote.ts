@@ -61,8 +61,7 @@
 //   device's window report per machine (./remote-windows.ts); Connect and Sign in with a listener for their consent's
 //   redirect, and the client port's answers (./remote-port.ts); Send to on the machine.
 // - P5 O7 M8 ("The sitting's failures"; Interfaces §U): the MAWS ask's answer, the side question's clear and Reload
-//   plugins are engine-host acts (an answer resumes a released session first, as a send does, and never waits behind
-//   one); the sign-in by a server's name (`connectors.signInServer`) a consent's `machine` act. An operation's receipt
+//   plugins are engine-host acts (an answer never waits behind a send); the sign-in by a server's name (`connectors.signInServer`) a consent's `machine` act. An operation's receipt
 //   (`{opId}`) is handed to the session's fold, which asks the machine for its completion at each opening until it comes
 //   (./remote-session.ts). A task list's read names the session it is of (`fs.tasks`' `appSessionId`: the input's, the
 //   page's, else the open session whose list it is). An unfollow goes for a named agent; the session-wide one, which the
@@ -86,7 +85,7 @@
 //   chooser, its two reads timed where the router routes them (`routeLaneB`).
 // - The UX wave (U4b, docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C): sending a
 //   waiting message now is an engine-host act behind `rl2.send-now`, never behind a send; it, taking a waiting message
-//   back and a pane's answer act on a live launch alone and never resume a session (`LIVE_ONLY`); and a Send now the
+//   back and a pane's answer act on a live launch alone and never resume a session; and a Send now the
 //   endpoint accepted and an earlier engine host refused `unavailable` says so (`host-older`), apart from the endpoint's
 //   own `unavailable`.
 // - The UX wave (U5b-2, M8; docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md §D, decision 14): the
@@ -99,6 +98,9 @@
 //   session's folders. A keyed read (`files.read` with `named`) and the four outside acts are handed, with their caller,
 //   to ./remote-outside-files.ts, which alone decides when a request becomes an outside act; the copy route reads a
 //   session's file through the same read.
+// - RW10 G2 (docs/doperpowers/specs/2026-12-30-rw10-pressed-acts-report.md): what a press may start there and what it
+//   belongs to. A send starts the session, as one operation (`wakingSend`); a setting only where it was pressed on that
+//   conversation shown at rest; everything else is its launch's, starts nothing and reaches no successor (`engineAct`).
 // - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q3): a session's
 //   sheet there, its five names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
 //   on a channel whose endpoint lists `rl2.sheet`; `sheet.read`, `sheet.upload` and `sheet.session` take the manager's
