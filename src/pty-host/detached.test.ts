@@ -2,7 +2,7 @@
 // the real pty table (real node-pty, over a scratch shell home), a live pty counts in the welcome and `exit now` ends it
 // through its ladder. The lock, the token, the refusals and the pty frames are the shared socket host's
 // (@shared/host/socket-server.test.ts, engine-host/detached.test.ts).
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { PTY_FRAMES_CAPABILITY, SOCKET_PROTOCOL, splitLines } from '@shared/host
 import { WIRE_MINOR } from '@shared/ipc/wire';
 import { writeScratchShellHome } from '../../test/support/shell-home';
 import { buildIdOf, isAlive } from '../engine-host/supervisor-files';
+import { anchorOf } from '../services/index/anchor';
 import { startPtyHost } from './detached';
 import { terminalEnvironment } from './env';
 import { PTY_HOST_FILES, ptyHostSocketPath } from './files';
@@ -30,6 +31,7 @@ let dir: string;
 let modulePath: string;
 const hosts: SocketHost[] = [];
 const sockets: Socket[] = [];
+let started: PtyTable;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'maws-ptyd-'));
@@ -53,6 +55,7 @@ async function start() {
     table = ptys;
     on('pty.spawn', (input) => ptys.spawn(input));
     on('pty.list', async () => ptys.list());
+    started = ptys;
   };
   const host = await startPtyHost('test', register, { dir, modulePath, log: () => {}, table: () => table! }, { exit });
   if (host) hosts.push(host);
@@ -111,5 +114,13 @@ describe('the pty host in socket mode', () => {
     expect(welcomed.messages).toContainEqual({ t: 'evt', name: 'pty.exit', payload: { ptyId, exitCode: 0, signal: 1 } }); // SIGHUP, the ladder's first rung
     expect(existsSync(join(dir, 'host.lock'))).toBe(false);
     expect(existsSync(join(dir, 'host.sock'))).toBe(false);
+  });
+
+  it('counts a terminal opened before a chat, so an update never takes a host that runs one for empty', async () => {
+    await start();
+    const path = realpathSync.native(root);
+    const opened = await started.spawnIn({ chat: 'chat-before', label: 't1', cols: 80, rows: 24, folder: { path, anchor: anchorOf(lstatSync(path, { bigint: true })) } });
+    expect(opened).toMatchObject({ status: 'started' });
+    expect((await connect()).welcome).toMatchObject({ liveSessions: 1, rows: 1 });
   });
 });

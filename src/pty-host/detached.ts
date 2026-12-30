@@ -41,7 +41,7 @@ export function startPtyHost(hostVersion: string, register: HostRegister, opts: 
       badToken: 'close', // nothing before the token (P5 O2 M3, RL §5.11)
       capabilities: PEER_CAPABILITIES.ptyHost, // P5 O3-D
       counts: () => {
-        const { ptys } = opts.table().list();
+        const { ptys } = opts.table().all(); // those no session has too: a host that says nothing lives in it is replaced
         return { liveSessions: ptys.filter((pty) => pty.alive).length, rows: ptys.length };
       },
       shutdown: () => opts.table().shutdown(),
