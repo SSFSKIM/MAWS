@@ -48,8 +48,9 @@ export function seamAt(tab: AppSessionId, window: FarWindow, scroller: HTMLEleme
   return { seam: meeting.is === 'light' ? 'waiting' : meeting.is, row };
 }
 
-/** Whether the reader is in the middle of something in the window that a change under them would end. */
+/** Whether the reader is in the middle of something in the window that a change under them would end: a selection, words being written, a search. */
 function busy(root: HTMLElement): boolean {
+  if (root.querySelector('[data-transcript-find]') !== null) return true;
   const selection = document.getSelection();
   if (selection !== null && !selection.isCollapsed && root.contains(selection.anchorNode)) return true;
   const active = document.activeElement;

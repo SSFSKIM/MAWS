@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { VOLATILE } from '../../lane-a/view/keep-place';
 import { useTranscriptStore } from '../../stores/transcript';
-import type { CellId, TurnId } from '../model/rows';
+import type { CellId, RowId, TurnId } from '../model/rows';
 import { forgetTranscriptScroll } from '../view/scroll-carry';
 import type { NoPlace } from './copy';
 import type { FarWindow } from './window';
@@ -18,6 +18,8 @@ export interface Landing {
   turnId?: TurnId;
   words?: string;
   view?: 'report';
+  /** Find went to it, and its own marks and bar are about to say so: the row it is in, which takes no keyboard. */
+  found?: { target: RowId | CellId; turnId: TurnId };
 }
 
 export interface FarOpen {
@@ -55,15 +57,15 @@ export function setFar(tab: AppSessionId, patch: Partial<FarTab>): void {
   });
 }
 
-const letGo = (open: FarOpen | null) => {
-  if (open === null) return;
-  open.window.close();
+export function discard(window: FarWindow): void {
+  window.close();
   // once nothing draws it: what left the tree in this commit still reads its rows
   setTimeout(() => {
-    useTranscriptStore.getState().drop(open.window.key);
-    forgetTranscriptScroll(open.window.key);
+    useTranscriptStore.getState().drop(window.key);
+    forgetTranscriptScroll(window.key);
   });
-};
+}
+const letGo = (open: FarOpen | null) => open !== null && discard(open.window);
 
 /** The last thing the present shows, by which something new is told. */
 export const lastOf = (tab: AppSessionId): string | null => useTranscriptStore.getState().entries[tab]?.rows.findLast((row) => !VOLATILE.test(row.id))?.id ?? null;
@@ -75,10 +77,10 @@ export function openFar(tab: AppSessionId, window: FarWindow, landing: Landing |
   letGo(before.open);
 }
 
-export function openFarAgent(tab: AppSessionId, window: FarWindow, title: string | null): void {
+export function openFarAgent(tab: AppSessionId, window: FarWindow, title: string | null, landing: Landing | null = null): void {
   const { open, agent } = farOf(tab);
   if (open === null) return window.close();
-  setFar(tab, { agent: { window, landing: null, title }, said: null });
+  setFar(tab, { agent: { window, landing, title }, said: null });
   letGo(agent);
 }
 

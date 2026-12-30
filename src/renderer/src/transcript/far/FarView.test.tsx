@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
@@ -18,6 +19,7 @@ import { preloadOf } from '../../test-support/preload-of';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../../test-support/shell-stores';
 import { chunksSettled } from '../lazy';
 import { builder, parent, task, tool } from '../model/test-events';
+import { paneControlsIn } from '../view/pane-controls';
 import { registerTranscriptActions } from '../view/registry';
 import { Transcript } from '../view/Transcript';
 import { setHistoryHost } from './ask';
@@ -357,5 +359,88 @@ describe('the seam (P4)', () => {
     fireEvent.click(within(far()).getByRole('button', { name: 'Back to now' }));
     await settle();
     expect(tops(under())).toEqual(at);
+  });
+});
+
+// RW10 P7 as the person meets it
+describe('Find past what is loaded', () => {
+  const words = (n: number) => ([4, 40, 41].includes(n) ? `answer ${n}: a gauge` : `answer ${n}`);
+  const spoken = (from: number, to: number) => {
+    const b = builder();
+    for (let n = 1; n <= to; n++) {
+      b.turn(`u${n}`);
+      b.text(`m${n}`, 0, words(n));
+      b.end([`u${n}`]);
+    }
+    return b.events.slice((from - 1) * 4).map((event) => ({ ...event, sessionId: C }));
+  };
+  const bar = (root: ParentNode = document) => root.querySelector<HTMLElement>('[data-transcript-find]');
+  const field = () => bar()!.querySelector('input')!;
+  const count = () => bar()!.querySelector('[role="status"]')!.firstChild!.textContent;
+  const press = (name: string) => act(async () => void fireEvent.click(within(bar()!).getByText(name)));
+  const enter = (shiftKey = false) => act(async () => void fireEvent.keyDown(field(), { key: 'Enter', shiftKey }));
+  async function find(query: string) {
+    act(() => paneControlsIn(under())!.find!.open());
+    await waitFor(() => expect(bar()).not.toBeNull(), { timeout: 5000 });
+    fireEvent.change(field(), { target: { value: query } });
+    await waitFor(() => expect(count()).toMatch(/ \/ |^0$/), { timeout: 2000 });
+  }
+  beforeEach(async () => {
+    host.keep(C, spoken(1, 60), APP);
+    const source = { key: APP, subscribe: () => () => {}, snapshot: () => Promise.resolve(spoken(56, 60)), older: { state: createStore(() => ({ more: true, loadingOlder: false, olderFailed: null, revision: 0 })), loadOlder: () => {} } };
+    render(<StrictMode><WithFar tab={APP}><Transcript source={source} variant="session" navigationKeys /></WithFar></StrictMode>);
+    await waitFor(() => expect(useTranscriptStore.getState().entries[APP]?.phase).toBe('live'));
+  });
+
+  it('goes to the match in a far window, whose bar has the words, the match and the keyboard', async () => {
+    await find('gauge');
+    expect(count()).toBe('0');
+    await press('Search earlier messages');
+    await waitFor(() => expect(far()).not.toBeNull());
+    await waitFor(() => expect(bar(far())).not.toBeNull());
+    expect(bar(under())).toBeNull();
+    expect(document.querySelectorAll('[data-transcript-find]').length).toBe(1);
+    expect(field().value).toBe('gauge');
+    expect(document.activeElement).toBe(field());
+    await waitFor(() => expect(count()).toBe('2 / 2')); // the answers of 40 and 41
+    // on from its first, and again
+    await enter(true);
+    expect(count()).toBe('1 / 2');
+    await enter(true);
+    await waitFor(() => expect(farRows().map((row) => row.id)).toContain('text:m4:0'));
+    await waitFor(() => expect(count()).toMatch(/^1 \/ /));
+    expect(document.activeElement).toBe(field());
+    await enter(true);
+    await waitFor(() => expect(bar()!.textContent).toContain('Nothing earlier matches'));
+    // Esc closes it, and the window has the keyboard
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    await waitFor(() => expect(bar()).toBeNull());
+    expect(document.activeElement).toBe(far());
+  });
+
+  it('is the present again, with its bar, at a match there', async () => {
+    await go('u20');
+    act(() => paneControlsIn(far())!.find!.open());
+    await waitFor(() => expect(bar(far())).not.toBeNull());
+    fireEvent.change(field(), { target: { value: 'answer 58' } });
+    await waitFor(() => expect(count()).toBe('0'), { timeout: 2000 });
+    await enter();
+    await waitFor(() => expect(far()).toBeNull());
+    await waitFor(() => expect(bar(under())).not.toBeNull());
+    await waitFor(() => expect(count()).toBe('1 / 1'));
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('says the share searched while it looks, and Esc ends it', async () => {
+    host.findStep = 8;
+    host.findDelayMs = 60;
+    await find('gyroscope');
+    await press('Search earlier messages');
+    await waitFor(() => expect(bar()!.textContent).toMatch(/Searching earlier messages…\d+%/));
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    await waitFor(() => expect(bar()!.textContent).toContain('Search earlier messages'));
+    const { length } = host.searches;
+    await settle(200);
+    expect(host.searches.length).toBe(length);
   });
 });

@@ -1,7 +1,9 @@
-// The one ask a far window makes (RW10 X9): `history.window` on the machine a conversation is on. Everything here takes it
-// as a `HistoryHost`, so that the tests and the harness stand a synthetic one in its place.
-import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, type HistoryAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
+// The two asks about history that isn't loaded (RW10 X9), on the machine a conversation is on: `history.window`, a stretch
+// of it, and `history.find`, the next match in it. Everything here takes them as a `HistoryHost`, so that the tests and
+// the harness stand a synthetic one in its place.
+import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, PLACES_FIND_CAPABILITY, type HistoryAnswer, type HistoryFindAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
 import type { AgentId } from '@shared/graph/ids';
+import type { HistoryFindInput } from '@shared/ipc/schema/history';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
@@ -11,13 +13,17 @@ export interface HistoryAsk {
   agent?: AgentId; // one of its agents' own transcript; absent: the conversation's
   from: HistoryFrom;
 }
+type Unheard = { is: 'away' } | { is: 'older' };
 /** `away`: no answer came, and another ask may bring one. `older`: the machine's MAWS doesn't serve it. */
-export type HistoryHeard = HistoryAnswer | { is: 'away' } | { is: 'older' };
+export type HistoryHeard = HistoryAnswer | Unheard;
+export type FindHeard = HistoryFindAnswer | Unheard;
 
 export interface HistoryHost {
   ask(machine: string, ask: HistoryAsk): Promise<HistoryHeard>;
+  find(machine: string, ask: HistoryFindInput): Promise<FindHeard>;
   /** Whether the machine serves the ask; null while only an ask can tell. */
   serves(machine: string): boolean | null;
+  finds(machine: string): boolean | null;
   /** Tells `then`, once, that an ask that found the machine `away` is worth making again. */
   back(machine: string, then: () => void): () => void;
 }
@@ -28,19 +34,28 @@ const AGAIN_MS = 2_000;
 
 const refusalOf = (error: { issues?: unknown }) => (error.issues as { refusal?: unknown } | null | undefined)?.refusal;
 
+const unheard = (machine: string, error: { code: string; issues?: unknown }): Unheard => {
+  if (refusalOf(error) === 'not-offered') return { is: 'older' };
+  // This Mac's own host is of another build when it doesn't know the command, and then says no more than that it failed
+  return machine === ipc.localMachine && error.code !== 'host_unavailable' ? { is: 'older' } : { is: 'away' };
+};
+const lists = (machine: string, capability: string): boolean | null => {
+  if (machine === ipc.localMachine) return null;
+  const state = useMachines.getState().machines.get(machine as MachineRef);
+  return state?.state === 'up' && state.capabilities !== undefined ? state.capabilities.includes(capability) : null;
+};
+
 export const ipcHistory: HistoryHost = {
   async ask(machine, { of, agent, from }) {
     const result = await ipc.invoke('history.window', { of, from, maxBytes: WINDOW_BYTES, ...(agent !== undefined && { agent }) }, { machine: machine as MachineRef });
-    if (result.ok) return result.value;
-    if (refusalOf(result.error) === 'not-offered') return { is: 'older' };
-    // This Mac's own host is of another build when it doesn't know the command, and then says no more than that it failed
-    return machine === ipc.localMachine && result.error.code !== 'host_unavailable' ? { is: 'older' } : { is: 'away' };
+    return result.ok ? result.value : unheard(machine, result.error);
   },
-  serves(machine) {
-    if (machine === ipc.localMachine) return null;
-    const state = useMachines.getState().machines.get(machine as MachineRef);
-    return state?.state === 'up' && state.capabilities !== undefined ? state.capabilities.includes(PLACES_CAPABILITY) : null;
+  async find(machine, ask) {
+    const result = await ipc.invoke('history.find', ask, { machine: machine as MachineRef });
+    return result.ok ? result.value : unheard(machine, result.error);
   },
+  serves: (machine) => lists(machine, PLACES_CAPABILITY),
+  finds: (machine) => lists(machine, PLACES_FIND_CAPABILITY),
   back(machine, then) {
     const up = () => (machine === ipc.localMachine ? 'up' : useMachines.getState().machines.get(machine as MachineRef)?.state);
     let timer: ReturnType<typeof setTimeout> | undefined;

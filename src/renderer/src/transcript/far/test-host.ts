@@ -1,10 +1,11 @@
-// A host of synthetic conversations, as `history.window` answers for them, for the far window's tests and the harness: one
+// A host of synthetic conversations, as `history.window` and `history.find` answer for them, for the far window's tests and the harness: one
 // ordered list of messages per conversation, cut into answers of `turns` turns, with a branch mark that a rewind or a
 // restart changes and edges good for that mark alone.
 import type { SessionEvent } from '@shared/graph/events';
-import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryFrom, type HistoryPiece } from '@shared/graph/history-place';
+import { pieceText, withPieceText, type HistoryAnswer, type HistoryFindAnswer, type HistoryEdge, type HistoryFrom, type HistoryPiece } from '@shared/graph/history-place';
 import type { AgentId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
-import type { HistoryAsk, HistoryHeard, HistoryHost } from './ask';
+import type { HistoryFindInput } from '@shared/ipc/schema/history';
+import type { FindHeard, HistoryAsk, HistoryHeard, HistoryHost } from './ask';
 
 export interface Kept {
   events: SessionEvent[];
@@ -20,7 +21,16 @@ export class TestHost implements HistoryHost {
   readonly asked: { machine: string; ask: HistoryAsk }[] = [];
   /** Answers given before the list's own are, in order. */
   readonly first: (HistoryHeard | (() => HistoryHeard | Promise<HistoryHeard>))[] = [];
+  readonly searches: { machine: string; ask: HistoryFindInput }[] = [];
+  readonly firstFinds: (FindHeard | (() => FindHeard | Promise<FindHeard>))[] = [];
   served: boolean | null = true;
+  found: boolean | null = true;
+  /** Events one ask searches. */
+  findStep = Infinity;
+  findDelayMs = 0;
+  /** Asks to find that were under way at one time, at most. */
+  atOnce = 0;
+  private underWay = 0;
   up = true;
   /** Characters of one text past which it comes in parts. */
   textBound = Infinity;
@@ -60,6 +70,7 @@ export class TestHost implements HistoryHost {
   }
 
   serves = (): boolean | null => this.served;
+  finds = (): boolean | null => this.found;
   back = (_machine: string, then: () => void): (() => void) => {
     this.waiting.add(then);
     return () => void this.waiting.delete(then);
@@ -76,6 +87,56 @@ export class TestHost implements HistoryHost {
     const answer = this.answer(found[0], found[1], ask.from, ask.agent ?? null);
     return answer.is === 'gone' && answer.why === 'absent' && 'appSessionId' in ask.of ? { is: 'gone', why: 'not-here' } : answer;
   };
+
+  find = async (machine: string, ask: HistoryFindInput): Promise<FindHeard> => {
+    this.searches.push({ machine, ask });
+    this.atOnce = Math.max(this.atOnce, (this.underWay += 1));
+    await new Promise((resolve) => (this.findDelayMs > 0 ? setTimeout(resolve, this.findDelayMs) : resolve(null)));
+    this.underWay -= 1;
+    if (!this.up) return { is: 'away' };
+    const given = this.firstFinds.shift();
+    if (given !== undefined) return typeof given === 'function' ? given() : given;
+    const conversation = 'conversation' in ask.of ? ask.of.conversation : null;
+    const kept = conversation === null ? undefined : this.conversations.get(conversation);
+    return kept === undefined ? { is: 'unavailable' } : this.search(conversation!, kept, ask);
+  };
+
+  /** The next of the words, each occurrence once; those of a thought too, which a window draws and Find doesn't search. */
+  private search(conversation: SessionId, kept: Kept, { agent, words, direction, from }: HistoryFindInput): HistoryFindAnswer {
+    const list = agent === undefined ? kept.events : kept.agents.get(agent);
+    if (list === undefined) return { is: 'unavailable' };
+    const branch = `b${kept.branch}`;
+    if (!('end' in from) && from.branch !== branch) return { is: 'stale' };
+    const earlier = direction === 'earlier';
+    let [at, offset] = [list.length, 0]; // the gap before an event, or inside one
+    if ('edge' in from) {
+      const [where, characters = '0'] = String(from.edge).split('/');
+      [at, offset] = [where === 'end' ? list.length : Number(where), Number(characters)];
+    } else if ('place' in from) {
+      const of = (event: SessionEvent) => 'messageUuid' in event && event.messageUuid === from.place.message;
+      at = earlier ? list.findIndex(of) : list.findLastIndex(of) + 1;
+      if (at < 0 || !list.some(of)) return { is: 'gone', why: kept.gone.get(from.place.message) ?? 'absent' };
+    }
+    const answer = (match: Extract<HistoryFindAnswer, { is: 'searched' }>['match']): HistoryFindAnswer => {
+      const done = offset === 0 && at === (earlier ? 0 : list.length);
+      return { is: 'searched', conversation, branch, match, next: edgeAt(offset === 0 ? at : `${at}/${offset}`), done, share: (earlier ? list.length - at : at) / list.length };
+    };
+    for (let looked = 0; looked < this.findStep; looked += 1) {
+      const i = earlier && offset === 0 ? at - 1 : at;
+      const event = list[i];
+      if (event === undefined) break;
+      const text = (event.kind === 'user.message' || event.kind === 'assistant.block.complete' ? pieceText(event) : null)?.toLowerCase() ?? '';
+      const start = earlier ? (offset === 0 ? text.lastIndexOf(words.toLowerCase()) : offset < words.length ? -1 : text.lastIndexOf(words.toLowerCase(), offset - words.length)) : text.indexOf(words.toLowerCase(), offset);
+      if (start < 0) {
+        [at, offset] = [earlier ? i : i + 1, 0];
+        continue;
+      }
+      const end = start + words.length;
+      [at, offset] = earlier ? [i, start] : end === text.length ? [i + 1, 0] : [i, end];
+      return answer({ conversation, message: (event as { messageUuid: MessageUuid }).messageUuid, words, ...(event.kind === 'assistant.block.complete' && { block: event.blockIndex }), start, end, edge: edgeAt(text.length > this.textBound ? `${i}/${start}` : i) });
+    }
+    return answer(null);
+  }
 
   private answer(conversation: string, kept: Kept, from: HistoryFrom, agent: AgentId | null): HistoryAnswer {
     const list = agent === null ? kept.events : kept.agents.get(agent);

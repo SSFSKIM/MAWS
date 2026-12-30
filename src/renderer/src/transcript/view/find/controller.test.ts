@@ -16,6 +16,7 @@ import { TEST_MACHINE } from '../../../../../../test/support/machine';
 import type { OlderPagesView } from '../../../lane-a/view/older-pages';
 import { liveMarkedRowIds, mirrorRows } from '../../../owner/view/mirror';
 import { itemFor, type RequestEvent } from '../../../request-card/test-requests';
+import { createStore } from 'zustand/vanilla';
 import { useAttention } from '../../../stores/attention';
 import { createTranscriptStore } from '../../../stores/transcript';
 import { queueOnly, turnDerivations } from '../../model/derive';
@@ -25,6 +26,7 @@ import type { Row, RowId } from '../../model/rows';
 import { api, BASH_RESULT, builder, request, tool, uuid, type Builder } from '../../model/test-events';
 import type { TranscriptSource } from '../../source/types';
 import { Disclosures } from '../context';
+import type { FindBeyond, FoundBeyond } from '../find-beyond';
 import type { TranscriptListHandle } from '../Transcript';
 import type { PassClock } from './pass';
 import { FIND_PART } from './scope';
@@ -115,6 +117,7 @@ function drawnScope(scope: string, words: string): Element {
 interface Options {
   clock?: PassClock;
   pages?: FindPages | null;
+  beyond?: FindBeyond;
   frame?: () => Promise<void>;
   drawn?: (store: ReturnType<typeof createTranscriptStore>) => readonly Row[];
   reveal?: (range: Range, open: (disclosure: string) => void, stale: () => boolean, resolve: () => Range | null) => void | Promise<void>;
@@ -168,6 +171,7 @@ async function harness(events: SessionEvent[], options: Options = {}) {
     drawn: () => options.drawn?.(store) ?? store.getState().entries[KEY].rows,
     mounted: (row) => elements.get(row) ?? null,
     pages: () => options.pages ?? null,
+    beyond: () => options.beyond ?? null,
     queueOnly: options.queueOnly ?? (() => false),
     clock: options.clock ?? { now: () => 0, yield: () => Promise.resolve() },
     frame: options.frame ?? (() => Promise.resolve()),
@@ -993,5 +997,146 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     expect(rows().map((row) => row.id), 'the page renamed the window’s first rows').not.toEqual(expect.arrayContaining(before));
     expect(pager.asks, 'nothing the page brought matched: the next page is asked').toBe(2);
     expect(controller.state()).toMatchObject({ phase: 'walking', total: 1, current: 1 });
+  });
+});
+
+// RW10 P7: past what is loaded, the one who knows where the rest is does the looking
+describe('a search past what is loaded', () => {
+  const threeMatches = () => {
+    const b = builder();
+    answered(b, 'u1', 'The gauge reads north.', 'm1');
+    answered(b, 'u2', 'A gauge, and another gauge.', 'm2');
+    return b.events;
+  };
+  const older = (more = true) => {
+    const state = createStore<OlderPagesView>(() => ({ more, loadingOlder: false, olderFailed: null, source: {} }) as unknown as OlderPagesView);
+    const loadOlder = vi.fn(() => state.setState({ loadingOlder: true }));
+    return { controller: { state, loadOlder } as unknown as FindPages, loadOlder };
+  };
+  function elsewhere(onward = true) {
+    const asks: { words: string; direction: string; told(share: number): void; answer(found: FoundBeyond): Promise<void>; ended: AbortSignal }[] = [];
+    const beyond: FindBeyond = {
+      onward,
+      search: (words, direction, told, ended) => new Promise((resolve) => asks.push({ words, direction, told, ended, answer: async (found) => (resolve(found), void (await vi.advanceTimersByTimeAsync(0))) })),
+    };
+    return { beyond, asks };
+  }
+
+  it('is what “Search earlier messages” asks for: nothing between is loaded, and the bar closes once another has the match', async () => {
+    const { beyond, asks } = elsewhere(false);
+    const pages = older();
+    const { controller } = await harness(threeMatches(), { beyond, pages: pages.controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    expect(controller.state()).toMatchObject({ phase: 'walking', direction: 'earlier', share: null, total: 3 });
+    expect(asks).toMatchObject([{ words: 'gauge', direction: 'earlier' }]);
+    asks[0]!.told(0.4);
+    expect(controller.state().share).toBe(0.4);
+    await asks[0]!.answer('there');
+    expect(controller.state().open).toBe(false);
+    expect(pages.loadOlder).not.toHaveBeenCalled();
+  });
+
+  it('says that nothing earlier matches, or who doesn’t answer', async () => {
+    const { beyond, asks } = elsewhere(false);
+    const { controller } = await harness(threeMatches(), { beyond, pages: older().controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    await asks[0]!.answer('none');
+    expect(controller.state()).toMatchObject({ phase: 'ready', note: { none: 'earlier' }, current: 1 });
+    controller.step(1);
+    expect(controller.state()).toMatchObject({ note: null, current: 2 });
+    controller.searchEarlier();
+    await asks[1]!.answer({ away: 'Mini' });
+    expect(controller.state()).toMatchObject({ phase: 'ready', note: { away: 'Mini' } });
+  });
+
+  it('loads what lies between where the machine can’t look', async () => {
+    const { beyond, asks } = elsewhere(false);
+    const pages = older();
+    const { controller } = await harness(threeMatches(), { beyond, pages: pages.controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    await asks[0]!.answer('unserved');
+    expect(controller.state()).toMatchObject({ phase: 'walking', share: null });
+    expect(pages.loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it('is called off by a closed bar, by new words and by its stop, and a late answer changes nothing', async () => {
+    const { beyond, asks } = elsewhere();
+    const { controller } = await harness(threeMatches(), { beyond, pages: older().controller });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    controller.stopEarlier();
+    expect(asks[0]!.ended.aborted).toBe(true);
+    expect(controller.state().phase).toBe('ready');
+    controller.searchEarlier();
+    controller.setQuery('gauges');
+    expect(asks[1]!.ended.aborted).toBe(true);
+    await search(controller, 'gauge');
+    controller.searchEarlier();
+    controller.close();
+    expect(asks[2]!.ended.aborted).toBe(true);
+    controller.open();
+    await search(controller, 'north');
+    await asks[2]!.answer('there');
+    expect(controller.state()).toMatchObject({ open: true, total: 1 });
+  });
+
+  it('goes on from a step past either end where that is asked for, once at a time, and starts over once told there is none', async () => {
+    const { beyond, asks } = elsewhere();
+    const { controller } = await harness(threeMatches(), { beyond });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.step(-1);
+    expect(asks).toMatchObject([{ direction: 'earlier' }]);
+    controller.step(-1);
+    expect(asks.length).toBe(1);
+    await asks[0]!.answer('none');
+    expect(controller.state()).toMatchObject({ current: 1, note: { none: 'earlier' } });
+    controller.step(-1);
+    expect(controller.state()).toMatchObject({ current: 3, note: null });
+    controller.step(1);
+    expect(asks[1]).toMatchObject({ direction: 'later' });
+    controller.step(-1); // another way after all
+    expect(asks[1]!.ended.aborted).toBe(true);
+    expect(controller.state()).toMatchObject({ phase: 'ready', current: 2 });
+    controller.step(1);
+    controller.step(1);
+    await asks[2]!.answer('unserved');
+    expect(controller.state(), 'nowhere to look: it starts over').toMatchObject({ current: 1, note: null });
+  });
+
+  it('goes on from a step with nothing found in what is loaded', async () => {
+    const { beyond, asks } = elsewhere();
+    const { controller } = await harness(threeMatches(), { beyond });
+    controller.open();
+    await search(controller, 'anemometer');
+    controller.step(1);
+    expect(asks).toMatchObject([{ words: 'anemometer', direction: 'later' }]);
+  });
+
+  it('starts over at a step in the present, as ever', async () => {
+    const { beyond, asks } = elsewhere(false);
+    const { controller } = await harness(threeMatches(), { beyond });
+    controller.open();
+    await search(controller, 'gauge');
+    controller.step(-1);
+    expect(asks).toEqual([]);
+    expect(controller.state().current).toBe(3);
+  });
+
+  it('comes to a transcript at the match it was found at, whatever is in view, and steps on from there', async () => {
+    const { controller, viewFrom } = await harness(threeMatches());
+    viewFrom(text('m1'));
+    controller.arrive('gauge', { row: text('m2'), scope: 'text', nth: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controller.state()).toMatchObject({ open: true, query: 'gauge', phase: 'ready', total: 3, current: 3 });
+    controller.step(-1);
+    expect(controller.state().current).toBe(2);
   });
 });

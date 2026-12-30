@@ -1276,7 +1276,8 @@ button.transcript-list-foot:focus-visible { outline-width: 2px; outline-style: s
 .transcript-find-earlier { flex: none; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--fg); font-size: var(--text-ui-sm); line-height: 18px; white-space: nowrap; }
 .transcript-find-earlier:hover { background: var(--bg-hover); }
 .transcript-find-earlier:focus-visible { outline: 2px solid var(--focus); }
-.transcript-find-searching { padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); white-space: nowrap; }
+.transcript-find-searching { min-width: 0; overflow: hidden; padding: 0 6px; text-overflow: ellipsis; color: var(--fg-muted); font-size: var(--text-ui-sm); white-space: nowrap; }
+.transcript-find-share { margin-left: auto; padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; }
 
 /* Keep the report’s message labels distinct from both a heading and ordinary
    commentary. A record fold and a tool fold share feedback, including focus. */

@@ -16,10 +16,12 @@ import { VOLATILE } from '../../lane-a/view/keep-place';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
 import { NO_ACTIONS, type TranscriptActions } from '../view/context';
+import { FindBeyondProvider } from '../view/find-beyond';
 import { useRegisteredActions } from '../view/registry';
 import { mountedList, transcriptScrollOf, type TranscriptScroll } from '../view/scroll-carry';
 import { Transcript, type TranscriptListHandle } from '../view/Transcript';
 import { LIVE_LINE_ALONE, useViewLane } from '../view/TranscriptSlot';
+import { beyondOf } from './beyond';
 import { FAR, noPlaceWords } from './copy';
 import { conversationIn, goToAgent, nameOfMachine } from './go';
 import { handOver, rowsInView, seamAt } from './seam';
@@ -189,6 +191,7 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   const state = useStore(window.state);
   const phase = useTranscriptStore((store) => store.entries[key]?.phase);
   const registered = useRegisteredActions();
+  const beyond = useMemo(() => beyondOf(tab, window), [tab, window]);
   const ownerLane = useViewLane(tab);
   const promptAuthor = usePromptAuthor(tab);
   const now = useSessions(() => conversationIn(tab));
@@ -212,6 +215,10 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
     const view = landing?.view ?? store.entries[tab]?.state.ui.view;
     if (view !== undefined) store.setView(key, view);
     if (transcriptScrollOf(key) !== null) return void root.current?.focus({ preventScroll: true });
+    if (landing?.found !== undefined) {
+      store.jumpTo(key, landing.found.target, { align: 'center', turnId: landing.found.turnId, focus: false });
+      return void root.current?.focus({ preventScroll: true });
+    }
     if (landing !== null && store.landAt(key, landing, { near: true })) return;
     list.current?.scrollToIndex((store.entries[key]?.rows.length ?? 1) - 1, 'end');
     root.current?.focus({ preventScroll: true });
@@ -255,22 +262,24 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
           <span role="status" data-far-note="">{trouble}</span>
         </div>
       </header>
-      <Transcript
-        source={window}
-        place={key}
-        variant={window.agentId === undefined ? 'session' : 'child'}
-        actions={actions}
-        acts="none"
-        atRest
-        browserActivity={false}
-        className="flex-1"
-        handle={list}
-        ownerLane={ownerLane}
-        promptAuthor={promptAuthor}
-        summaries={LIVE_LINE_ALONE}
-        navigationKeys
-        history={{ foot }}
-      />
+      <FindBeyondProvider value={beyond}>
+        <Transcript
+          source={window}
+          place={key}
+          variant={window.agentId === undefined ? 'session' : 'child'}
+          actions={actions}
+          acts="none"
+          atRest
+          browserActivity={false}
+          className="flex-1"
+          handle={list}
+          ownerLane={ownerLane}
+          promptAuthor={promptAuthor}
+          summaries={LIVE_LINE_ALONE}
+          navigationKeys
+          history={{ foot }}
+        />
+      </FindBeyondProvider>
       {!ended && <BackToNow tab={tab} />}
     </section>
   );
