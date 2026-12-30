@@ -29,6 +29,15 @@ export function Output({ text, className }: { text: string; className?: string }
   );
 }
 
+// A single clipped result has its marker inside the text. Keep the way to the middle outside
+// the scroller, just as for a loaded spill; a partial result has its own loader instead.
+export function InlineLog({ cell }: { cell: Cell }) {
+  const openFullLog = useGiven('openFullLog');
+  const session = useRowSession();
+  if (!openFullLog || cell.large || ('spill' in cell.detail && cell.detail.spill)) return null;
+  return <div className="transcript-spill"><button type="button" onClick={() => openFullLog(cell, session)}>{DETAIL.openFullLog}</button></div>;
+}
+
 // Where a detail stopped rendering a result made of parts (blocks, diff lines): what was left out, and the route to it.
 export function Omitted({ cell, text }: { cell: Cell; text: string }) {
   const openFullLog = useGiven('openFullLog');

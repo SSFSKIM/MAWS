@@ -1,4 +1,4 @@
-// One transient tab per session and result. The local file goes through fs.readSpill. On another machine only
+// A transient tab per file reference, or an independent snapshot of inline output. Local files go through fs.readSpill. On another machine only
 // the reference can be read: the path, if reported, is for the person. Pages follow the bytes actually answered
 // (log-model.ts), pinned to one version even when paging backwards. The host drops every Log tab at restart.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -12,12 +12,13 @@ import type { PanelTool, PanelToolContext } from '../../../panel/tool';
 import { agentWorkClient } from '../client';
 import { LOG_COPY } from '../copy';
 import { AGENT_TOOL_IDS } from '../tool-ids';
-import { atEnd, earlierRead, formatBytes, LOG_PAGE_BYTES, nextRead, NO_PAGES, refreshRead, withPage, type LogPages, type PageRead } from './log-model';
+import { atEnd, earlierRead, formatBytes, inlinePage, LOG_PAGE_BYTES, nextRead, NO_PAGES, refreshRead, withPage, type LogPages, type PageRead } from './log-model';
 import { machineFor } from '../../../ipc/machine';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ResultRef } from '@shared/ipc/schema/history';
 import { ipc } from '../../../ipc/client';
 import { readResult, ResultError } from '../../../transcript/source/result';
+import type { Cell } from '../../../transcript/model/rows';
 
 // A remote job may have a reference before it has a path.
 export interface LogParams {
@@ -25,6 +26,7 @@ export interface LogParams {
   title: string;
   ref?: ResultRef;
   machine?: MachineRef;
+  inline?: string;
 }
 
 // The snapshot the body renders. `restored`: a tab from before a restart (the host's
@@ -38,6 +40,7 @@ export interface LogState extends LogPages {
   error: string | null;
   retry: PageRead | null;
   byRef: boolean;
+  inline: boolean;
   scrollTop: number;
 }
 
@@ -55,6 +58,7 @@ export class LogHandle {
   private disposed = false;
   private readonly machine: MachineRef;
   private readonly ref: ResultRef | undefined;
+  private readonly inline: string | undefined;
   private version?: string;
 
   constructor(
@@ -66,10 +70,11 @@ export class LogHandle {
     const path = params?.path ?? null;
     this.machine = params?.machine ?? machineFor(appSessionId);
     this.ref = params?.ref;
-    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, retry: null, byRef: !!this.ref, scrollTop: 0 };
+    this.inline = params?.inline;
+    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, retry: null, byRef: !!this.ref, inline: this.inline !== undefined, scrollTop: 0 };
     this.key = restored ? null : keyOf(appSessionId, this.machine, path, this.ref);
     if (this.key !== null) openTabs.set(this.key, instanceId);
-    if (!restored && (path !== null || this.ref)) void this.read(nextRead(this.state));
+    if (!restored && (path !== null || this.ref || this.inline !== undefined)) void this.read(nextRead(this.state));
   }
 
   subscribe = (listener: () => void) => {
@@ -87,6 +92,10 @@ export class LogHandle {
   private async read(target: PageRead | null): Promise<void> {
     const { path } = this.state;
     if (target === null || this.state.loading || this.disposed) return;
+    if (this.inline !== undefined) {
+      this.update(withPage(this.state, target.index, inlinePage(this.inline, target.offset)));
+      return;
+    }
     this.update({ loading: true });
     try {
       const range = { offset: target.offset, length: LOG_PAGE_BYTES };
@@ -128,6 +137,26 @@ export class LogHandle {
   };
 }
 
+// A snapshot of the result that was opened. No path, no later lookup by tool id (a replay or
+// another conversation may have reused it), and independent of whether the source still has the row.
+export function openInlineLog(appSessionId: AppSessionId, { detail, label }: Cell): void {
+  let inline: string;
+  switch (detail.kind) {
+    case 'shell': inline = [detail.stdout, detail.stderr].filter(Boolean).join('\n'); break;
+    case 'read': inline = detail.preview ?? ''; break;
+    case 'web':
+    case 'search': inline = detail.output; break;
+    case 'generic':
+    case 'mcp':
+      inline = typeof detail.result === 'string' ? detail.result : detail.result.map(block =>
+        block.type === 'text' && typeof block.text === 'string' ? block.text : JSON.stringify(block, null, 2)
+      ).join('\n');
+      break;
+    default: return;
+  }
+  panelHost.addTool<LogParams>(AGENT_TOOL_IDS.log, { appSessionId, params: { title: label, path: null, inline } });
+}
+
 export function openLog(appSessionId: AppSessionId, path: string | null, title: string, ref?: ResultRef, machine = machineFor(appSessionId)): string {
   const key = keyOf(appSessionId, machine, path, ref);
   const open = key === null ? undefined : openTabs.get(key);
@@ -149,7 +178,7 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
   useEffect(() => setTitle(suffix), [setTitle, suffix]);
 
   if (s.restored) return <Standing state={{ kind: 'nothing', title: LOG_COPY.notRestored }} />;
-  if (s.path === null && !s.byRef) return <Standing state={{ kind: 'nothing', title: LOG_COPY.noFile }} />;
+  if (s.path === null && !s.byRef && !s.inline) return <Standing state={{ kind: 'nothing', title: LOG_COPY.noFile }} />;
   const refused = s.error !== null && s.window === null;
   return (
     <div data-log className="flex h-full min-h-0 flex-col">
@@ -163,7 +192,7 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
           )}
           {/* the word cut (T241): Refresh is the circular arrow, its word its name and tooltip; a press while a read is out
               does nothing (a named glyph is never `disabled`, which would take it out of the keyboard) */}
-          {!refused && (!s.byRef || s.error === null) && (
+          {!s.inline && !refused && (!s.byRef || s.error === null) && (
             <NamedGlyph label={LOG_COPY.refresh} aria-busy={s.loading || undefined} onClick={() => !s.loading && void state.refresh()}>
               <Icon className="size-3.5">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
@@ -247,7 +276,7 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
           <button type="button" disabled={end || s.loading} onClick={() => void state.loadMore()} className={ACTION}>
             {LOG_COPY.loadMore}
           </button>
-          {end && <span className="text-ui-sm text-fg-muted">{LOG_COPY.endOfFile}</span>}
+          {end && !s.inline && <span className="text-ui-sm text-fg-muted">{LOG_COPY.endOfFile}</span>}
         </div>
       )}
     </div>

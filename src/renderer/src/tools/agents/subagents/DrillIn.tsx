@@ -84,7 +84,8 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
   const remote = listedA && !recorded; // controls-for's rule: a listed lane A row with no record here
   const machine = isAddress(appSessionId) ? machineOf(appSessionId) : null;
   const supports = useMachines(s => machine !== null && s.machines.get(machine)?.capabilities?.includes(RESULTS_CAPABILITY));
-  const ended = supports && node && isEnded(node.status) ? node.conversation ?? conversationIn(appSessionId) : null;
+  // Earlier holds agents known only from their sidecars: no live status, but the same need for bounded history.
+  const ended = supports && node && node.status !== 'running' ? node.conversation ?? conversationIn(appSessionId) : null;
   const source = useMemo(() => (gap === null && !remote && !ended ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote, ended]);
   useAgentLookup(source?.key ?? null, appSessionId); // a sibling named from the session's task graph (board 951: again after an eviction); `ipcSource` names its key
   const registered = useRegisteredActions();

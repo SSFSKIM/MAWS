@@ -16,6 +16,7 @@ import { ReadDetail } from './ReadDetail';
 import { SearchDetail } from './SearchDetail';
 import { ShellDetail } from './ShellDetail';
 import { WebDetail } from './WebDetail';
+import { InlineLog } from './Truncated';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -65,6 +66,7 @@ export function CellDetailView({ cell, turnId }: { cell: Cell; turnId: TurnId | 
   return (
     <div className="transcript-cell-detail">
       <Body cell={cell} />
+      {(cell.detail.kind === 'read' || cell.detail.kind === 'search' || cell.detail.kind === 'web') && cell.detail.truncated && <InlineLog cell={cell} />}
       {cell.toolUseId !== null && <SafeguardLine cell={cell} turnId={turnId} />}
     </div>
   );

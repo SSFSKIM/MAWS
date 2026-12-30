@@ -1,7 +1,7 @@
 // The Log tool (C8b execution document, M3; Interfaces *Log paging*): pages over a fake `fs.readSpill` that ends each
 // page on a UTF-8 character boundary as C4 does, so the offset chain follows the answered `length`; the four-page
 // window; Refresh; the refusal; `openLog`'s one tab per session and path; and `openFullLog`'s routes by the cell's kind,
-// the no-file state among them.
+// including results held only in the transcript.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
@@ -289,9 +289,27 @@ describe('log tool: openLog and openFullLog', () => {
     expect(logTabs(A).map((t) => usePanelHost.getState().titles[t.id])).toEqual(['a.txt', 'b.txt']);
   });
 
-  it('openFullLog on a truncated shell cell without a spill opens the no-file state', () => {
-    act(() => agentTranscriptActions.openFullLog(cell(shell({ truncated: { shownHead: 10, shownTail: 10, omittedBytes: 116_000 } }), 'Ran a long build')));
-    expect(logTabs(A).map((t) => logOf(t.id))).toEqual([expect.objectContaining({ path: null, title: 'Ran a long build' })]);
+  it('openFullLog pages a live inline result independent of its source, including the middle and stderr', async () => {
+    const stdout = 'a'.repeat(LOG_PAGE_BYTES - 1) + '𐀀\nmiddle of build\n' + 'b'.repeat(LOG_PAGE_BYTES * 4);
+    const stderr = 'build failed';
+    const result = cell(shell({ stdout, stderr }), 'Ran a long build');
+    act(() => agentTranscriptActions.openFullLog(result, remote));
+    render(<HostedBody tabId={logTabs(remote)[0]!.id} />);
+    await act(async () => {});
+    expect(pages()).toHaveLength(1);
+    expect(pages()[0]!.textContent!.length).toBeLessThan(stdout.length);
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    const text = () => pages().map(page => page.textContent).join('');
+    const first = text();
+    await click('Load more');
+    expect(text()).toContain('𐀀\nmiddle of build\n');
+    for (let n = 0; n < 12 && !button('Load more').disabled; n++) await click('Load more');
+    expect(button('Load more').disabled).toBe(true);
+    expect(text().endsWith('\n' + stderr)).toBe(true);
+    expect(pages().length).toBeLessThanOrEqual(LOG_WINDOW_PAGES);
+    await click('Show earlier');
+    if (screen.queryByRole('button', { name: 'Show earlier' })) await click('Show earlier');
+    expect(pages()[0]!.textContent).toBe(first);
     expect(spill.readSpill).not.toHaveBeenCalled();
   });
 

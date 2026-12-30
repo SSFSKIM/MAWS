@@ -61,7 +61,7 @@ export interface TaskNode {
   report: string | null; // the report a background agent handed back through `SubagentHandback`, as the parent received it, or the last words its end carried
   reason: string | null;
   outputFile: string | null;
-  conversation?: SessionId; // X10: the shell's own, not the one now in the tab
+  conversation?: SessionId; // X10: the shell or agent's own, not the one now in the tab
   outputAgent?: AgentId;
   isBackground: boolean | null; // the start event's, then task.updated.patch.isBackground; null for a node with no start event
   // The UX wave's U8b (M5): the subagent that started this task, from its start or a listing (the first named is kept);
@@ -529,12 +529,12 @@ export function setStopping(graph: TaskGraph, taskId: TaskId, stopping: boolean)
 
 // The sidecars (`fs.subagents`): a node per entry the graph lacks, `unknown` unless the sidecar says `stoppedByUser`
 // (the one status fact a sidecar carries); every agent gains the disk-only facts and keeps its wire ones.
-export function mergeSidecars(graph: TaskGraph, agents: SubagentEntry[]): TaskGraph {
+export function mergeSidecars(graph: TaskGraph, agents: SubagentEntry[], conversation?: SessionId | null): TaskGraph {
   const draft = new Draft(graph);
   for (const entry of agents) {
     const taskId = entry.agentId as unknown as TaskId;
     const meta = entry.meta;
-    if (!draft.get(taskId)) draft.put({ ...blankNode(taskId, 'agent', 'unknown'), provenance: { wire: false, disk: true, snapshot: false } });
+    if (!draft.get(taskId)) draft.put({ ...blankNode(taskId, 'agent', 'unknown'), ...(conversation && { conversation }), provenance: { wire: false, disk: true, snapshot: false } });
     const current = draft.get(taskId)!;
     const agent = current.agent ?? blankAgent();
     const transcript = agent.transcript && agent.transcript.path === entry.transcriptPath && agent.transcript.size === entry.size && agent.transcript.mtimeMs === entry.mtimeMs

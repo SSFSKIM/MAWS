@@ -11,6 +11,8 @@ import { item } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 import { useAttention } from '../../stores/attention';
+import { registerPanelTool, instanceOf } from '../../panel/host';
+import { logTool, type LogHandle } from '../../tools/agents/log/LogTool';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -151,6 +153,64 @@ describe('a far window over its tab', () => {
     await waitFor(() => expect(host.asked.some(({ ask }) => 'before' in ask.from)).toBe(true));
     expect(host.asked.every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === other && ask.agent === child)).toBe(true);
     expect(fake.invoked('fs.agentEvents')).toHaveLength(0);
+  });
+
+  it('reopens a panel child at the visible message after a stale edge and scrolls both ways', async () => {
+    const child = 'side' as AgentId;
+    const other = 'earlier' as SessionId;
+    const history = new TestHost(24);
+    offs.push(setHistoryHost(history));
+    history.keep(other, []).agents.set(child, talk(1, 72).map(e => ({ ...e, agentId: child, sessionId: other })));
+    render(<EndedAgent tab={APP} machine={TEST_MACHINE} conversation={other} agent={child} />);
+    await screen.findByText('answer 72');
+    await settle();
+    const scroller = scrollerIn(document.body);
+    await wheel(document.body, 300 - scroller.scrollTop);
+    const asked = history.asked.length;
+    history.restart();
+    await wheel(document.body, 135 - scroller.scrollTop); // the first message of the window is out of view
+    await settle();
+    const renewed = history.asked.flatMap(({ ask }) => 'around' in ask.from ? [ask.from.around] : []);
+    expect(renewed).toHaveLength(1);
+    const before = history.asked[asked]?.ask.from;
+    if (!before || !('before' in before)) throw new Error('no older edge');
+    expect(renewed[0]?.message).not.toBe('u' + (Number(before.before) / 4 + 1));
+    await wheel(document.body, -10_000);
+    await waitFor(() => expect(history.asked.some(({ ask }) => 'before' in ask.from && ask.from.branch === 'b101')).toBe(true));
+    await wheel(document.body, 10_000);
+    await waitFor(() => expect(history.asked.some(({ ask }) => 'after' in ask.from && ask.from.branch === 'b101')).toBe(true));
+    for (let i = 0; i < 3 && !screen.queryByText('answer 72'); i++) await wheel(document.body, 10_000);
+    await screen.findByText('answer 72');
+    expect(history.asked.every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === other && ask.agent === child)).toBe(true);
+  });
+
+  it.each(['Bash', 'otherTool', 'mcp__docs__search', 'Grep', 'Read', 'WebSearch'])('opens the middle of a loaded inline %s result without another read', async (name) => {
+    offs.push(registerPanelTool(logTool));
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('one', name, { command: 'build', query: 'q', pattern: 'p', file_path: '/repo/work' });
+    b.result('one', '');
+    b.end(['u1']);
+    const events = b.events.map(e => ({ ...e, sessionId: C }));
+    const stub = events.find(e => e.kind === 'tool.result')!;
+    const text = 'a'.repeat(40_000) + '\nmissing middle\n' + 'z'.repeat(40_000);
+    const content = JSON.stringify({ ...stub, content: name.startsWith('mcp') ? [{ type: 'text', text }] : text });
+    const bytes = Buffer.byteLength(content);
+    host.first.push({ is: 'window', branch: 'b1', conversation: C, session: { is: 'there', appSessionId: APP }, before: null, after: null, end: true,
+      events, omitted: [{ event: stub.id, bytes }] });
+    await shown(talk(8, 9));
+    await go('u1');
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open full result' }));
+    await act(() => fake.reply('history.result', { is: 'part', offset: 0, length: bytes, bytes, content, version: 'v1', truncated: false }));
+    await waitFor(() => expect(far().querySelector('[data-omitted]')).not.toBeNull());
+    expect(far().textContent?.includes('missing middle')).toBe(false);
+    fireEvent.click(within(far()).getByRole('button', { name: 'Open full log' }));
+    const tab = useLayout.getState().panelBySession.get(APP)?.activeTabId;
+    const log = tab ? instanceOf(tab)?.state as LogHandle : null;
+    expect(log?.snapshot().pages.get(0)?.text).toBe(text);
+    expect(fake.invoked('history.result')).toHaveLength(1);
+    expect(fake.invoked('fs.readSpill')).toHaveLength(0);
   });
 
   it('asks for an omitted picture by the window’s branch and event, resuming after a cut', async () => {
