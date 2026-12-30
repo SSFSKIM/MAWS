@@ -262,6 +262,9 @@ test('RW10 G7: what became of a message', async () => {
       there.must(['say', '--to', '@writer', 'to-an-older-sender'], reader);
       await came('an answer beside a report it cannot read arrives', '1', () => String(here.held(writer, 'to-an-older-sender')), 90_000);
     }));
+  } catch (error) {
+    wrong.push(`The journey ended here, the steps after it not made: ${error instanceof Error ? error.message : String(error)}`);
+    throw error;
   } finally {
     writeFileSync(join(OUT, 'account.md'), `# What became of a message, ${process.platform}\n\nMAWS ${process.env.RW_MAWS_PIN}, sminos ${process.env.RW_SMINOS_PIN}, the older ${process.env.RW_SMINOS_OLD_PIN}\n\n${account.join('\n')}\n\n${wrong.length ? `Wrong:\n\n${wrong.map((w) => `- ${w}`).join('\n')}` : 'Every step as expected.'}\n`);
   }
