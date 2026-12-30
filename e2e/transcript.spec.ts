@@ -664,6 +664,7 @@ test('an omitted picture says what will be loaded, before the bytes come', async
   await load.scrollIntoViewIfNeeded();
   await settle(page, 300);
   await expect(load).toBeInViewport();
+  expect(await load.evaluate(button => button.getBoundingClientRect().left - button.closest('[data-user-content]')!.getBoundingClientRect().left)).toBe(0);
   for (const theme of ['light', 'dark']) {
     await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
     await page.screenshot({ path: testInfo.outputPath(`x10-picture-${theme}.png`), scale: 'css', animations: 'disabled' });
