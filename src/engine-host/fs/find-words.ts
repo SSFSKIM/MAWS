@@ -128,7 +128,8 @@ export function findWords(event: SessionEvent, result: ToolRecord['result']): Se
 }
 
 // Micromark can take seconds on deep nesting. Read exceptionally dense syntax
-// literally instead (a table's bars cost little, 30 ms for a slice full of them, and don't count); the client passes over a candidate not drawn. Across slice
+// literally instead; the client passes over a candidate not drawn. A table's
+// bars don't count: a slice full of them takes some 30 ms. Across slice
 // boundaries a link or fence may likewise be read as literal punctuation.
 export function projection(part: SearchText, start: number, end: number) {
   const words = part.text.slice(start, end);
