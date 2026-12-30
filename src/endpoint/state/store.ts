@@ -311,6 +311,14 @@ const AttemptSchema = z.strictObject({
   taken: z.strictObject({ at: Iso, grants: z.boolean() }).optional(),
 });
 
+/**
+ * RW11 H3: the org's state dropped the machine (`at`, its version), under the enrollment it then had. Written before that
+ * state is, and before the grants end; `told`, the hub heard that it is on disk. It speaks for that enrollment alone, and
+ * only while the head doesn't list the ref: a recovery may say that the state was forged. Not one of the enrollment's set:
+ * a build before this one leaves it be.
+ */
+const RemovedSchema = z.strictObject({ version: z.literal(1), enrollment: z.string().min(1), at: z.number().int().positive(), told: z.boolean() });
+
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({
   version: z.literal(1),
@@ -392,6 +400,7 @@ export type HandedOffFile = z.infer<typeof HandedOffSchema>;
 export type DelegationFile = z.infer<typeof DelegationSchema>;
 export type ProvisioningFile = z.infer<typeof ProvisioningSchema>;
 export type AttemptFile = z.infer<typeof AttemptSchema>;
+export type RemovedFile = z.infer<typeof RemovedSchema>;
 export type RetirementFile = z.infer<typeof RetirementSchema>;
 export type ProjectsKeptFile = z.infer<typeof ProjectsKeptSchema>;
 export type ProjectsHeldFile = z.infer<typeof ProjectsHeldSchema>;
@@ -419,6 +428,7 @@ export const FILES = {
   delegation: 'delegation.json',
   provisioning: 'provisioning.json',
   attempt: 'attempt.json', // RW11 H3: an enrollment under way, and nothing else's
+  removed: 'removed.json', // RW11 H3: the org dropped the machine
   retirement: 'retirement.json',
   authority: 'records-authority.json',
   handedOff: 'handed-off.json', // P5 O12 M11
@@ -465,6 +475,7 @@ export class EndpointState {
   #provisioning: ProvisioningFile | null = null;
   #retirement: RetirementFile | null = null;
   #attempt: AttemptFile | null = null;
+  #removed: RemovedFile | null = null;
   #authority: Authority | null = null;
   #projects: ProjectsKeptFile = NO_PROJECTS_KEPT;
   #projectsHeld: ProjectsHeldFile['machines'] = {};
@@ -519,6 +530,7 @@ export class EndpointState {
       const authority = read(FILES.authority, AuthoritySchema);
       // an attempt is beside the machine in force: one this build cannot read is no reason to refuse that
       const attempt = checkPrivateFile(join(dir, FILES.attempt), options.uid) ? (AttemptSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.attempt), 'utf8'))).data ?? null) : null;
+      const removed = checkPrivateFile(join(dir, FILES.removed), options.uid) ? (RemovedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.removed), 'utf8'))).data ?? null) : null;
       const projects = read(FILES.projects, ProjectsKeptSchema);
       const projectsHeld = read(FILES.projectsHeld, ProjectsHeldSchema);
 
@@ -557,6 +569,7 @@ export class EndpointState {
       state.#provisioning = provisioning;
       state.#retirement = retirement;
       state.#attempt = attempt;
+      state.#removed = removed;
       state.#authority = authority === null ? null : { org: authority.org, hub: authority.hub, recoveryPub: authority.recoveryPub };
       state.#projects = projects ?? NO_PROJECTS_KEPT;
       state.#projectsHeld = projectsHeld?.machines ?? {};
@@ -613,6 +626,12 @@ export class EndpointState {
   /** The enrollment under way (never logged, never sent on), or null. */
   get attempt(): AttemptFile | null {
     return this.#attempt;
+  }
+  /** The org dropped the machine under the enrollment it holds, and the head still doesn't list it; else null (RW11 H3). */
+  get removed(): RemovedFile | null {
+    const [removed, enrollment, head] = [this.#removed, this.#enrollment, this.#org?.head ?? null];
+    if (removed === null || enrollment === null || head === null || removed.enrollment !== enrollment.enrollment) return null;
+    return head.state.machines.some((m) => m.ref === enrollment.ref) ? null : removed;
   }
   /** `retire`'s record while a retirement is under way, or null. */
   get retirement(): RetirementFile | null {
@@ -756,10 +775,11 @@ export class EndpointState {
   /**
    * Writes what an adoption made of the org file held as it began. It runs in the adoptions' queue, as an enrollment's
    * writes do, so the org file stands; the enrollment's listing marker is written outside it, in answer to the head
-   * before, and the owners are then judged again under the record as it is. `told` runs in the step that writes: nobody
-   * meets the head before those who follow it.
+   * before, and the owners are then judged again under the record as it is. `first` and `told` run in the step that writes,
+   * before and after it: what has to be on disk no later than the state is, and nobody meets the head before those who
+   * follow it.
    */
-  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[], told: () => void = () => {}): Promise<void> {
+  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[], told: () => void = () => {}, first: () => void = () => {}): Promise<void> {
     const { org } = this;
     for (;;) {
       const before = (await this.checkedOwners()) ?? (org?.head ? await ownerEvidence(org, {}) : null);
@@ -769,6 +789,7 @@ export class EndpointState {
       if (enrollment !== this.enrollment) continue;
       this.#judgeAttempt(org, before?.claims);
       this.#judgeAttempt(value, facts.claims, beforePruning);
+      first();
       this.setOrg(value, beforePruning, facts.claims);
       return told();
     }
@@ -923,6 +944,10 @@ export class EndpointState {
     removeFile(this.dir, FILES.attempt);
     this.#attempt = null;
   }
+  setRemoved(value: RemovedFile): void {
+    this.#write(FILES.removed, RemovedSchema.parse(value));
+    this.#removed = value;
+  }
   setRetirement(value: RetirementFile): void {
     this.#write(FILES.retirement, RetirementSchema.parse(value));
     this.#retirement = value;
@@ -1005,6 +1030,7 @@ export class EndpointState {
     this.#delegation = null;
     this.#provisioning = null;
     this.#attempt = null;
+    this.#removed = null;
     this.#retirement = null;
     return { aside, keyIds: [...ids] };
   }

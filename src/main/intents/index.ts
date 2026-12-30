@@ -6,7 +6,8 @@ import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { ChatStartInput } from '@shared/ipc/schema/intent';
 import type { MainHandler } from '../ipc/router';
-import { STILL_WAITS_WORDS } from '@shared/intent/words';
+import { removedWords, STILL_WAITS_WORDS } from '@shared/intent/words';
+import type { DepartureStore } from '../machines/departures';
 import { hasEnded, IntentBook, type Won } from './book';
 import { ChatStarts } from './starts';
 import { intentStore } from './store';
@@ -27,10 +28,12 @@ export interface IntentsDeps {
   emit<N extends 'intent.changed' | 'intent.gone' | 'intent.startChanged' | 'intent.startGone'>(name: N, payload: EventPayload<N>): void;
   /** RW9 F6: what `starting` answers may be another now. */
   startsChanged?(): void;
+  /** Tells the person something they asked for did not happen. */
+  notify(text: string): void;
   log(line: string): void;
 }
 
-export function startIntents(deps: IntentsDeps): { book: IntentBook; starting(): string[]; stop(): ReturnType<IntentBook['stop']> } {
+export function startIntents(deps: IntentsDeps): { book: IntentBook; departures: DepartureStore; starting(): string[]; stop(): ReturnType<IntentBook['stop']> } {
   const now = () => Date.now();
   const here = { ...deps.here, now };
   const docs = new Map<string, unknown>(); // by record, the document last said
@@ -99,6 +102,14 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; starting():
   register('intent.unkept', ({ to, held }, { client }) => book.unkept(client, to, held));
   return {
     book,
+    departures: {
+      name: 'the messages sent',
+      mark: () => ready.then(() => store.mark ?? null),
+      async tell(told, mark) {
+        await ready;
+        for (const [ref, count] of await book.departed(told, mark)) deps.notify(removedWords(count, told.get(ref)!.name));
+      },
+    },
     starting: () => starts.started(),
     stop: () => {
       starts.stop();

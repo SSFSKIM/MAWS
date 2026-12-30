@@ -69,6 +69,7 @@
 // `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { MACHINE_DEPARTURE_PATH } from 'desk-hub/protocol';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
@@ -92,8 +93,8 @@ import { HeldAttempt } from './attempt';
 import { current, delegationLapsed, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { Freshness } from './freshness';
 import { Gate } from './gate';
-import { acceptGrant, dropRevokedGrants, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
-import type { HubDeps } from './hub-http';
+import { acceptGrant, dropRevokedGrants, endGrantsOfRemoved, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
+import { hubRequest, type HubDeps } from './hub-http';
 import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
@@ -674,6 +675,7 @@ export class Endpoint implements EndpointModule {
         stopped: () => {
           this.#syncRl10();
           void this.#attempt?.look(); // RW11 H3: the credential refused may be the one its attempt took the place of
+          void this.#syncAfter(); // or a removed machine's, which still reads the chain up to its removal
         },
         refusal: (refusal) => {
           log(`endpoint: the hub refused a \`${refusal.frame}\` frame: ${refusal.status} ${refusal.error}`);
@@ -1328,7 +1330,13 @@ export class Endpoint implements EndpointModule {
     this.#services = services;
     const log = (line: string) => services.log(line);
     const state = EndpointState.open(services.machine.stateDir, { log, now: this.deps.now });
-    const org = new EndpointOrg(state, { log, now: this.deps.now });
+    const org = new EndpointOrg(state, {
+      log,
+      now: this.deps.now,
+      adopting: (previous, adopted) => {
+        if (endGrantsOfRemoved(state, previous, adopted)) log(`endpoint: the org removed this machine: every grant on it ended`);
+      },
+    });
     org.onAdopted((change) => this.#adopted(change));
     org.onCertificates(() => {
       // P5 O7 M5b: a certificate set moves every decision taken under the one before (the machine's owners read through it),
@@ -1530,9 +1538,9 @@ export class Endpoint implements EndpointModule {
     return !!held?.current() && (held.statement.standing === 'never' || held.statement.standing === 'ended');
   }
 
-  /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning included. */
+  /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning and a machine the org removed (RW11 H3) included. */
   enrollment(): EnrollmentState | null {
-    return this.#state?.enrolled ? current(this.#state) : null;
+    return this.#state?.enrolled && this.#state.removed === null ? current(this.#state) : null;
   }
 
   cli(command: string, args: readonly string[], secret?: string): Promise<{ code: number; out: string }> {
@@ -1666,8 +1674,24 @@ export class Endpoint implements EndpointModule {
       // Judged again after every read: a delegation that expired since the last change is noticed here.
       void this.#judge();
       this.#ensureLink();
+      void this.#sayRemoved();
     });
     return this.#syncing;
+  }
+
+  /** RW11 H3: the hub told that the machine has its removal on disk, which ends its credential there; again after each read until it heard. */
+  async #sayRemoved(): Promise<void> {
+    const state = this.#state;
+    const [removed, enrollment] = [state?.removed ?? null, state?.enrollment ?? null];
+    if (state === null || removed === null || enrollment === null || removed.told || this.#stopped) return;
+    try {
+      const response = await hubRequest(this.deps, enrollment.hub, MACHINE_DEPARTURE_PATH, { credentials: enrollment.credentials, method: 'DELETE' });
+      await response.body?.cancel();
+      // A refusal says the same: the credential is over (an older hub's was with the row), or was never a removed machine's.
+      if (response.status === 200 || response.status === 401 || response.status === 403) if (state.removed?.enrollment === removed.enrollment) state.setRemoved({ ...removed, told: true });
+    } catch {
+      // asked again after the next read
+    }
   }
 
   /** A read of the hub's org state that begins after this call (`#syncAfter`): `mawsd endpoint sync`'s (P5 O7 M10). */

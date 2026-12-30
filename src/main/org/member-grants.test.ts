@@ -119,3 +119,23 @@ describe('the member’s grants', () => {
     expect(grants.granted(w.m2.ref)).toBe(true);
   });
 });
+
+// RW11 H3: ../machines/departures.ts tells it.
+it('a machine removed takes the member’s grant there along, across a relaunch, and one enrolled again keeps it until it is read', async () => {
+  const w = await World.make();
+  let h = await start(w);
+  h.answers.push({ ok: true, output: { members: [entry(w.A, ['spawn'])] } }, { ok: true, output: { members: [entry(w.A, ['spawn'])] } });
+  await h.read(w.m1.ref);
+  await h.read(w.m2.ref);
+  expect(await h.grants.departures.mark()).toBeNull();
+  const mark = { version: 4, hash: 'h', certified: {} };
+  await h.grants.departures.tell(new Map([[w.m1.ref, { is: 'removed', name: 'mini' }], [w.m2.ref, { is: 'enrolled', name: 'studio' }]]), mark);
+  for (const relaunched of [false, true]) {
+    if (relaunched) {
+      await h.grants.close();
+      running.splice(0);
+      h = await start(w, h.files);
+    }
+    expect([await h.grants.departures.mark(), h.grants.granted(w.m1.ref), h.grants.granted(w.m2.ref)]).toEqual([mark, false, true]);
+  }
+});

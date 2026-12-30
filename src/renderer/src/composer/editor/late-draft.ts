@@ -7,7 +7,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { Draft } from '@shared/ipc/schema/session';
 import { whenKept } from '../../lane-b/remote-drafts';
 import { attachmentsOf, docOf, paragraph, type ComposerDoc } from './doc';
-import { docOfDraft, draftOf, hasWords } from './drafts';
+import { docOfDraft, draftOf, hasWords, leaveWritten } from './drafts';
+import { plainTextOf } from './serialize';
 import { UNREAD, type Unread } from './unread';
 
 /** How long after the stored draft could not be read, or taken by a box, it is read again. */
@@ -110,7 +111,9 @@ function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unrea
       reader.port.took?.(stored);
       // a message's files come back whole, and files alone bring no empty line with them
       const content = all.filter(hasWords).flatMap((doc) => doc.content ?? []);
-      const draft = draftOf(docOf(content.length > 0 ? content : [paragraph()], all.flatMap(attachmentsOf)), new Date().toISOString(), { whole: back.length > 0 });
+      const doc = docOf(content.length > 0 ? content : [paragraph()], all.flatMap(attachmentsOf));
+      const draft = draftOf(doc, new Date().toISOString(), { whole: back.length > 0 });
+      leaveWritten(id, plainTextOf(doc)); // RW11 H3: as the box that closed would have
       void reader.port.save(draft);
       if (draft !== null) untilKept(id, draft.updatedAt, held); // the port's own answer may say only that it took the save in hand
     } else if (stored !== null) untilKept(id, stored.updatedAt, held);
@@ -153,6 +156,11 @@ export const takeReturned = (id: AppSessionId): Returned[] => readers.get(id)?.b
 export const holdsWordsHere = (id: AppSessionId): boolean => {
   const reader = readers.get(id);
   return reader !== undefined && (reader.left !== null || reader.back.length > 0);
+};
+/** RW11 H3: those words, read where they wait. */
+export const wordsWaiting = (id: AppSessionId): ComposerDoc[] => {
+  const reader = readers.get(id);
+  return reader === undefined ? [] : [...reader.back.map(({ doc }) => doc), ...(reader.left === null ? [] : [reader.left])];
 };
 /** The words left, for the session's next box. */
 export function takeLeft(id: AppSessionId): ComposerDoc | null {

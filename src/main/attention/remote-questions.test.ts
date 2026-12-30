@@ -51,3 +51,17 @@ describe('a question of a record another session keeps (the question sheet’s C
     expect(questionOf(`${MINI}/${item!.id}`)).toBe(`${SESSION}:q1`);
   });
 });
+
+// RW11 H3: ../machines/departures.ts tells it.
+it('a machine removed or enrolled again has nothing remembered, in one write with the mark, which is no machine', async () => {
+  const [other, third] = ['OtherMachineRef0000000', 'ThirdMachineRef0000000'] as MachineRef[];
+  const file = scratch();
+  const store = openRemoteQuestions(file);
+  expect(store.departures.mark()).toBeNull();
+  for (const machine of [MINI, other, third]) store.add(machine, `${SESSION}:q1`);
+  const mark = { version: 4, hash: 'h', certified: {} };
+  await store.departures.tell(new Map([[MINI, { is: 'removed', name: 'mini' }], [other, { is: 'enrolled', name: 'other' }]]), mark);
+  const again = openRemoteQuestions(file);
+  expect([again.departures.mark(), again.known(MINI), again.known(other), again.has(third, `${SESSION}:q1`), again.known('@mark' as MachineRef)]).toEqual([mark, false, false, true, false]);
+  expect(Object.values((JSON.parse(readFileSync(file, 'utf8')) as { machines: Record<string, string[]> }).machines).every((held) => held.every((one) => typeof one === 'string'))).toBe(true); // as a build from before reads it
+});

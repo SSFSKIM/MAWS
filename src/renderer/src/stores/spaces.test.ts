@@ -9,8 +9,8 @@ import { at, OTHER_MACHINE, TEST_MACHINE as M } from '../../../../test/support/m
 import { sideGroups, surfaceTabs } from '../panel/surface-model';
 import * as model from './layout-model';
 import {
-  before, chatId, closed, frontIn, handedOver, heldTabs, heldToolIds, HOME, moved, moveRefusal, openGuest, openSide, placed, placeOfTab, reopened, replacedTool, retargetedAll, reveal, settled, shownEverywhere, shownKey, sideInView, sideOf,
-  spaceKeys, stripOfSpace, toolRefs, visit, withoutSession, withoutTools, withSpace, writeMain, writeSpace, type Held, type Place, type SpaceKey,
+  before, chatId, closed, frontIn, handedOver, heldTabs, heldToolIds, HOME, moved, moveRefusal, openGuest, openSide, placed, placeOfTab, reopened, replacedTool, retargetedAll, reveal, sessionsOn, settled, shownEverywhere, shownKey, sideInView, sideOf,
+  spaceKeys, stripOfSpace, toolRefs, visit, withoutMachine, withoutSession, withoutTools, withSpace, writeMain, writeSpace, type Held, type Place, type SpaceKey,
 } from './spaces';
 import { BLANK } from './spaces-stored';
 
@@ -600,5 +600,28 @@ describe('any order of acts', () => {
         if (state.mainPins === was.mainPins && state.panelPinned === was.panelPinned) for (const [key, parked] of was.spaces) expect(state.spaces.get(key), `act ${i}: ${key} as it was`).toBe(parked);
       }
     }
+  });
+});
+
+describe('a machine the org removed (RW11 H3), once its sessions went', () => {
+  const gone = addressOf(OTHER_MACHINE, 'x' as AppSessionId);
+  const there = (path: string): TabRef => ({ id: `file:${OTHER_MACHINE}:${path}`, kind: 'file', path, line: null, appSessionId: null, machine: OTHER_MACHINE, pinned: false });
+  const browsing: TabRef = { id: 'browser:1', kind: 'browser', appSessionId: gone, browserTabId: 'b_aaaaaaaaaaaa' as never, pinned: false };
+  const state = space(A, [there('/r/guest.ts'), file('/r/mine.ts', A)], [browsing], space(gone));
+
+  it('is named by its sessions, wherever they are', () => {
+    expect([sessionsOn(state, OTHER_MACHINE), sessionsOn(state, M)]).toEqual([[gone], [A]]);
+  });
+
+  it('has no tab of its files, or of its sessions’ pages, in another’s space, but one with the person’s edits', () => {
+    const left = withoutSession(state, gone);
+    expect(heldTabs(sound(withoutMachine(left, OTHER_MACHINE, () => false))).map(({ tab }) => tab.id)).toEqual([chatId(A), `file:${M}:/r/mine.ts`]);
+    expect(inMain(sound(withoutMachine(left, OTHER_MACHINE, (key, tab) => key === A && tab.id.endsWith('guest.ts'))))).toEqual([chatId(A), `file:${OTHER_MACHINE}:/r/guest.ts`, `file:${M}:/r/mine.ts`]);
+  });
+
+  it('has none of its rows open', () => {
+    const rows = [`machine:${OTHER_MACHINE}`, `machine:${M}`, addressOf(OTHER_MACHINE, 'p' as never), addressOf(M, 'p' as never), 'remote:github.com/a/b'];
+    const open = { ...state, regions: { ...state.regions, sidebar: { ...state.regions.sidebar, expandedProjects: rows as never } } };
+    expect(withoutMachine(open, OTHER_MACHINE, () => false).regions.sidebar.expandedProjects).toEqual([rows[1], rows[3], rows[4]]);
   });
 });

@@ -22,6 +22,7 @@ import type { WakeSource } from '../net/wake';
 import { emit, emitFrom } from '../ipc/events';
 import type { MainContext, MainHandler, RemoteDispatch } from '../ipc/router';
 import { configuredMachines } from './config';
+import { createDepartures, type DepartureStore } from './departures';
 import { KNOWN_MACHINES_FILE } from './known-machines';
 import { createLocalLink } from './local-link';
 import { createConnectionManager, type ConnectionManagerDeps } from './manager';
@@ -44,7 +45,7 @@ export interface MachinesDeps {
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
   wake: WakeSource; // P5 O15 M2b: main's wake notices and unlocks
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
-  register<N extends 'machines.list' | 'machines.check'>(name: N, handler: MainHandler<N>): void;
+  register<N extends 'machines.list' | 'machines.departures' | 'machines.check'>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
@@ -55,6 +56,7 @@ export interface Machines {
   linked(machine: MachineRef): boolean; // a profile this app reaches by its socket, up or not (ConnectionManager.linked)
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void; // the roster changed: links were created or closed
   onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void; // RW9 F5: whose each machine of the roster is (remote/source.ts)
+  departures: { add(store: DepartureStore): void }; // RW11 H3: what this Mac keeps of other machines joins here (departures.ts)
   /** RW11 H1: what the machines say of themselves is followed from here on, for whom and under which keys as given (./said.ts). */
   followSaid(whose: Pick<MachineSaidDeps, 'bound' | 'boundAt' | 'onBound'>): void;
   /** Each event a session of another machine says to the windows, for what it tells of the machine. */
@@ -97,6 +99,9 @@ export function startMachines(deps: MachinesDeps): Machines {
     emit('machines.changed', listed());
   });
   deps.register('machines.list', listed);
+  const departures = createDepartures({ session: deps.session, local, log });
+  departures.onMoved(() => void emit('machines.departuresChanged', {}));
+  deps.register('machines.departures', ({ mark }) => departures.since(mark));
   deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine as MachineRef)) ?? false }));
   // P5 O7 M7: the remote bench's handle on the links (MAWS_E2E=1, unpackaged), read through Playwright's app.evaluate
   const removeBenchSeam = installRemoteBenchSeam(env, packaged, { machines: () => remote.machines(), link: (ref) => remote.link(ref) });
@@ -111,8 +116,10 @@ export function startMachines(deps: MachinesDeps): Machines {
       return () => void remoteListeners.delete(listener);
     },
     onEnrolled: (listener) => remote.onEnrolled(listener),
+    departures,
     followSaid({ bound, boundAt, onBound }) {
-      said ??= createMachinesSaid({
+      if (said !== null) return;
+      said = createMachinesSaid({
         file: join(userData, MACHINE_SAID_FILE),
         remote: (machine) => remote.link(machine),
         onRemote(listener) {
@@ -122,10 +129,12 @@ export function startMachines(deps: MachinesDeps): Machines {
         },
         bound, boundAt, onBound, changed: () => manager.moved(), now: Date.now, log,
       });
+      departures.add(said.departures); // RW11 H3
       manager.moved();
     },
     heard: (machine, name, payload) => said?.heard(machine, name, payload),
     async stop() {
+      departures.close();
       offWake();
       offUnlock();
       app.off('browser-window-focus', onFocus);
