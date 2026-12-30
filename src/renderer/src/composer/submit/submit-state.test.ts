@@ -231,7 +231,7 @@ describe('a send carrying documents while a turn runs', () => {
 // more than 300 ms reads "Stopping…" and is disabled until it settles, whatever the draft; in its machine's offline phase
 // Send and Stop are disabled with UC-7.5's sentence (while it connects or reconnects nothing here changes: main holds the act).
 describe('Stopping…, and the offline phase of another machine', () => {
-  const offline = { send: 'Send is unavailable while mini is offline.', stop: 'Stop is unavailable while mini is offline.' };
+  const offline = { send: 'Send is unavailable while mini doesn’t answer.', stop: 'Stop is unavailable while mini doesn’t answer.' };
 
   it('reads Stopping…, disabled, while a Stop is on its way, whatever the turn or the draft', () => {
     expect(row({ status: turning, empty: true, stopping: true })).toEqual(['stop', 'Stopping…', false, 'Stopping…', false]);
@@ -252,7 +252,7 @@ describe('Stopping…, and the offline phase of another machine', () => {
   // RW6: the defect: a message that could wait for the machine can't be written to it at all, or a Stop is offered that can't go
   it('opens Send for what can wait, on a terminal session too, and leaves Stop and what holds the session as they are', () => {
     const waits = { offline, waits: true };
-    const driven = { running: true, send: { available: false, reason: 'mini isn’t reachable' } as const, stop: { available: false, reason: 'mini isn’t reachable' } as const };
+    const driven = { running: true, send: { available: false, reason: 'mini doesn’t answer' } as const, stop: { available: false, reason: 'mini doesn’t answer' } as const };
     expect(row({ status: turning, empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);
     expect(row({ status: null, availability: 'usable', empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);
     expect(row({ status: null, availability: 'foreign_held', heldBy: 'terminal · 42', driven, empty: false, ...waits })).toEqual(['send', 'Send', true, null, false]);

@@ -10,6 +10,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
+import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { fillStores, resetShellStores, scenarioFile } from '../test-support/shell-stores';
@@ -125,6 +126,8 @@ describe('a machine that has not reported', () => {
     fireEvent.pointerOver(screen.getByText(NOTHING), { pointerType: 'mouse' });
     pass(FIRST_WORD_MS);
     expect(line()).toBe('mini hasn’t reported');
+    fireEvent.click(screen.getByRole('button', { name: 'mini' })); // its name leads to its page
+    expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE });
   });
 
   it('moves no row under the pointer', () => {

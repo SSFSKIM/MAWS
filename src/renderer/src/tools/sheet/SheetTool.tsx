@@ -30,6 +30,7 @@ import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Mark } from '../../ui/Mark';
 import { Standing, type StandingState } from '../../ui/standing';
 import { useMachineMark } from '../../app/machine-mark';
+import { awayFrom } from '../../panel/session-standing';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
@@ -128,7 +129,7 @@ function useNoSheet(appSessionId: AppSessionId, shown: 'none' | 'unreadable' | '
   const capabilities = useMachines((s) => s.machines.get(mark.machine)?.capabilities);
   const heard = useSheets((s) => s.remote.has(mark.machine));
   if (shown === 'unreadable') return { kind: 'not-offered', title: STANDING.unreadable, why: SHEET_WORDS.unreadable };
-  if (!mark.local && mark.offline) return { kind: 'away', machine: mark.name, since: mark.since, returns: STANDING.returns };
+  if (!mark.local && mark.offline) return awayFrom(mark, STANDING.returns);
   if (shown === 'reading') return { kind: 'reading', what: STANDING.reading };
   if (!mark.local && capabilities !== undefined) {
     if (!capabilities.includes(SHEET_CAPABILITY)) return { kind: 'not-offered', title: STANDING.notServed(mark.name), why: STANDING.update(mark.name) };

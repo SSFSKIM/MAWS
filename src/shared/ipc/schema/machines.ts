@@ -39,7 +39,7 @@ export const MachineStateSchema = z.strictObject({
   owner: z.boolean().optional(),
   // Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 6):
   // the build text this RL2 machine's endpoint named in its handshake (`<version>+<commit>`), while its link is up, which
-  // §10's Update mawsd compares with this app's. Main-to-renderer only.
+  // §10's Update mawsd compares with this app's. RW11 H1: on the local machine this app's own. Main-to-renderer only.
   build: z.string().optional(),
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): what another machine said of itself, for
   // ../../machine/condition, which makes every sentence of it. `heard`: its last statement and when, in this Mac's time;

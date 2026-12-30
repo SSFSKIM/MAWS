@@ -97,7 +97,7 @@ export const SUMMARY_COPY = {
   listedMachine: 'Machine',
   listedProject: 'Project',
   listedState: 'State',
-  machineOffline: (machine: string) => `${machine} · offline`, // the Environment card's machine row says it so too
+  machineAt: (machine: string, short: string | null) => (short === null ? machine : `${machine} · ${short}`), // the Environment card's machine row says it so too
   runsOutside: (machine: string) => `Runs outside MAWS on ${machine}, so this window holds no record of it.`,
   // 2026-12-23: why its machine gave no record of it (`useTerminalStanding`); a held one draws the cards instead
   noRecord: {

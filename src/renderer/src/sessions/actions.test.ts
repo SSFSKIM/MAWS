@@ -180,7 +180,7 @@ describe('the session and project entries', () => {
 
     it('leaves an offline machine’s checkout as it is, and says so first', async () => {
       roster('down');
-      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again. Its folder on Studio stays listed while that machine is offline.');
+      await removeAndConfirm('Its 2 sessions leave the lists too. Nothing on disk is deleted, and you can add the project again. Its folder on Studio stays listed until that machine answers.');
       await waitFor(() => expect(fake.invoked('session.projects.remove')).toEqual([{ id: 'p1' }]));
       expect(fake.machines('session.projects.remove')).toEqual([TEST_MACHINE]);
     });

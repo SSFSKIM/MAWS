@@ -19,12 +19,14 @@ import { ipc } from '../../ipc/client';
 import { accessibleDescription } from '../../test-support/accessible-text';
 import { useDialogs } from '../../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../../sessions/remote-spawn';
-import { SETUP_WORDS } from '../../sessions/remote-setup';
 import { SessionDialogs } from '../../sessions/SessionDialogs';
 import { ORG } from '../../settings-tab/copy';
 import { EnrollNewMachine } from '../../settings-tab/org/EnrollSheet';
 import { REGISTERED, ROOT, signing, VIEW } from '../../settings-tab/org/test-support';
 import type { MachineRef } from '@shared/machine/ref';
+import { atTime } from '@shared/machine/page-words';
+import { MACHINE } from '../../machine/copy';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useOrgEnroll } from '../../stores/org-enroll';
 import { useSessions } from '../../stores/sessions';
@@ -79,6 +81,7 @@ afterEach(() => {
   useSessions.setState({ projects: new Map(), unstarted: new Map(), registry: { projects: [], keys: {}, moved: {}, removals: [], seen: {} } });
   useOrgEnroll.setState({ status: null, view: null });
   useDialogs.setState({ open: null });
+  useLayout.setState({ destination: null });
 });
 
 describe('the machine menu', () => {
@@ -110,19 +113,18 @@ describe('the machine menu', () => {
     expect(screen.getByRole('button', { name: 'Machine This Mac' })).toBeTruthy();
   });
 
-  it('falls back to no place on a machine with no checkout of the local project, and greys one where the member can’t start sessions, with why in the row', async () => {
+  it('falls back to no place on a machine with no checkout of the local project, and one where the member can’t start chats says so in its row, which leads to its page', async () => {
     useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'vm', { rights: ['shell'] })]);
     vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { projects: [theirs({ org: undefined })], revision: 1 } } as never); // no checkout of this project
     view();
     const user = userEvent.setup();
     const machines = await openMachines(user);
     const closed = await within(machines).findByRole('menuitem', { name: 'vm' });
-    expect(closed.getAttribute('aria-disabled')).toBe('true');
-    expect(closed.textContent, 'the reason shown in the row, not only a tooltip').toBe(`vm${SETUP_WORDS.noSpawn('vm')}`);
-    expect(accessibleDescription(closed)).toBe(SETUP_WORDS.noSpawn('vm'));
+    expect(closed.textContent, 'the reason shown in the row, not only a tooltip').toBe('vmYou can’t start chats on vmSee why ›');
+    expect(accessibleDescription(closed)).toBe('You can’t start chats on vm');
     await user.click(closed);
-    expect([spawnTargetOf(TAB, KEY), screen.queryByRole('menu', { name: MACHINE_WORDS.machines }) !== null], 'choosing it does nothing, the menu open').toEqual([null, true]);
-    await user.click(within(machines).getByRole('menuitemradio', { name: 'mini' }));
+    expect([spawnTargetOf(TAB, KEY), useLayout.getState().destination], 'nothing is chosen').toEqual([null, { kind: 'machine', ref: THIRD }]);
+    await user.click(await within(await openMachines(user)).findByRole('menuitemradio', { name: 'mini' }));
     expect(spawnTargetOf(TAB, KEY)).toEqual({ machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null });
     expect(useDialogs.getState().open).toBeNull(); // no sheet: the project chip offers mini's places
   });
@@ -270,11 +272,54 @@ describe('the machine menu', () => {
     expect(within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add }).getAttribute('aria-disabled')).toBeNull();
   });
 
+  it('lists a machine that doesn’t answer with when it was last heard from, and asks it nothing', async () => {
+    const at = new Date(Date.now() - 3 * 60_000);
+    useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini', { state: 'down', carrier: undefined, since: at.toISOString() }), up(THIRD, 'vm', { state: 'connecting', carrier: undefined, generation: 0 })]);
+    const invoke = vi.spyOn(ipc, 'invoke');
+    view();
+    const machines = await openMachines(userEvent.setup());
+    const silent = await within(machines).findByRole('menuitem', { name: 'mini' });
+    expect(accessibleDescription(silent)).toBe(`Doesn’t answer. Last heard from at ${atTime(at.getTime(), Date.now())}.`);
+    const coming = within(machines).getByRole('menuitemradio', { name: 'vm' });
+    expect(accessibleDescription(coming), 'one on its way can be chosen').toBe('Connecting to vm…');
+    expect(within(machines).getAllByText(/^See why/)).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a machine whose Claude Code was signed out at the last look says so, is looked at again, and can be chosen all the same', async () => {
+    const heard = { at: new Date().toISOString(), live: true, may: { chat: true, terminal: true, folder: true }, facts: { parts: { chats: { is: 'ok' }, claude: { is: 'signed-out', looked: new Date().toISOString() } }, needs: { chat: ['chats', 'claude'] } } };
+    useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini', { rights: ['spawn'], said: { heard } } as unknown as Partial<MachineState>)]);
+    const invoke = vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { answered: true } } as never);
+    view(null);
+    const user = userEvent.setup();
+    const machines = await openMachines(user);
+    const row = await within(machines).findByRole('menuitemradio', { name: 'mini' });
+    expect(accessibleDescription(row)).toBe('Claude Code on mini isn’t signed in');
+    expect(within(machines).getByRole('menuitem', { name: 'See why: mini' })).toBeTruthy();
+    expect(invoke.mock.calls.filter(([name]) => name === 'machines.check')).toEqual([['machines.check', { machine: OTHER_MACHINE }]]);
+    await user.click(row);
+    expect(spawnTargetOf(TAB, null)?.machine).toBe(OTHER_MACHINE);
+  });
+
+  it('while the person’s machines aren’t read, says that and never that there are none', async () => {
+    useMachines.setState({ roster: 'unread', machines: new Map() });
+    useOrgEnroll.setState(ADMIN);
+    view(null);
+    const user = userEvent.setup();
+    const machines = await openMachines(user);
+    expect(await within(machines).findByText(MACHINE.notYet)).toBeTruthy();
+    act(() => useMachines.getState().rosterFailed());
+    expect(within(machines).getByText(MACHINE_WORDS.unread)).toBeTruthy();
+    expect(within(machines).queryByText(MACHINE_WORDS.none)).toBeNull();
+    act(() => useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini')]));
+    expect(await within(machines).findByRole('menuitemradio', { name: 'mini' }), 'read while the menu is open').toBeTruthy();
+  });
+
   it('names the machine the chat is set to while it is away, and offers this Mac', async () => {
     useOrgEnroll.setState({ status: null, view: null });
     act(() => useMachines.getState().applyRoster([LOCAL, { ...up(OTHER_MACHINE, 'mini'), state: 'down' } as never]));
-    const { container } = view();
-    expect(container.textContent).toBe('');
+    view();
+    expect(screen.getByRole('button', { name: 'Machine This Mac' }), 'its one other machine is away, and the menu says why').toBeTruthy();
     act(() => useRemoteSpawn.getState().choose(TAB, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY }));
     const user = userEvent.setup();
     await user.click(within(await openMenu(user, 'mini')).getByRole('menuitemradio', { name: 'This Mac' }));

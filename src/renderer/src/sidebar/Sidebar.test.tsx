@@ -819,17 +819,17 @@ describe('the sidebar across machines', () => {
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 
-  it('marks another machine’s rows with @name; offline, greys them in place, "offline" where the chip was, and an org row only when all its machines are', () => {
+  it('marks another machine’s rows with @name; offline, greys them in place, the machine still named, and an org row only when all its machines are', () => {
     fill();
     opened('repo:maws');
     render(<Sidebar />);
-    expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'Studio']);
+    expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'No project on Studio']);
     expect([chip('Studio build'), chip('Sidebar pass')]).toEqual(['@Studio', null]);
     act(() => roster('down'));
-    expect(projectRows()).toEqual(['MAWS', 'notes, machine offline', 'tmp, machine offline', 'No project', 'Studio, machine offline']); // the order unchanged
-    const offline = row('Studio build, machine offline');
+    expect(projectRows()).toEqual(['MAWS', 'notes, Studio doesn’t answer', 'tmp, Studio doesn’t answer', 'No project', 'No project on Studio, Studio doesn’t answer']); // the order unchanged
+    const offline = row('Studio build, Studio doesn’t answer');
     expect(offline.dataset.offline).toBe('true');
-    expect(chip('Studio build, machine offline')).toBe('offline');
+    expect(chip('Studio build, Studio doesn’t answer'), 'why is the machine’s own row’s to say').toBe('@Studio');
     expect(offline.querySelector('[data-session-title]')!.className).toContain('text-fg-faint');
     expect(row('Sidebar pass').dataset.offline).toBeUndefined();
     expect(row('MAWS').dataset.offline).toBeUndefined();
@@ -867,7 +867,7 @@ describe('listed rows from another machine', () => {
     expect(mark('Studio build').getAttribute('aria-label')).toBe('Running');
     expect(mark('Studio build').querySelector('.animate-spin')).not.toBeNull();
     act(() => roster('down'));
-    const still = mark('Studio build, machine offline');
+    const still = mark('Studio build, Studio doesn’t answer');
     expect([still.getAttribute('aria-label'), still.querySelector('.animate-spin'), still.className.includes('text-fg-faint')]).toEqual(['Running when last heard', null, true]);
   });
 
@@ -1070,7 +1070,7 @@ describe('owners and the People toggle', () => {
     render(<Sidebar />);
     expect(drawn(row('MAWS'))).toEqual(['Sidebar pass']);
     expandAll(STUDIO_ROW);
-    expect(drawn(row('Studio'))).toEqual(['Theirs elsewhere']); // restored
+    expect(drawn(row('No project on Studio'))).toEqual(['Theirs elsewhere']); // restored
     expandAll();
 
     const show = within(row('MAWS')).getByRole('button', { name: 'Show people’s sessions in MAWS' });
@@ -1088,11 +1088,11 @@ describe('owners and the People toggle', () => {
     expect(within(menu).getByRole('menuitemcheckbox', { name: /Show people’s sessions/ }).getAttribute('aria-checked')).toBe('true');
     await userEvent.keyboard('{Escape}');
 
-    fireEvent.contextMenu(row('Studio'));
+    fireEvent.contextMenu(row('No project on Studio'));
     const item = within(await screen.findByRole('menu')).getByRole('menuitemcheckbox', { name: /Show people’s sessions/ });
     expect(item.getAttribute('aria-checked')).toBe('true');
     await userEvent.click(item);
-    expect(within(row('Studio')).getByLabelText('1 other')).toBeTruthy();
+    expect(within(row('No project on Studio')).getByLabelText('1 other')).toBeTruthy();
     await vi.waitFor(() => expect(fake.invoked('layout.set').at(-1)).toEqual({ key: 'sidebar.people', value: { version: 1, on: [ORG] } }));
   });
 });

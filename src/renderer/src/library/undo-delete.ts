@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { AppSessionId } from '@shared/graph/ids';
 import { disabledWords } from '@shared/ipc/remote-unavailable';
 import type { MachineRef } from '@shared/machine/ref';
-import { useLinkPhase } from '../app/machine-mark';
+import { useAwayReason, useLinkPhase } from '../app/machine-mark';
 import { subscribeDeletedReplicas, unsentWhileDeleted } from '../artifacts/deleted-replicas';
 import { sessionArtifactMachine } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
@@ -82,8 +82,9 @@ export function useMachineUndoUnavailable(machine: MachineRef): string | null {
   const phase = useLinkPhase(machine);
   const listed = useMachines((s) => s.machines.get(machine)?.capabilities?.join('\n'));
   const owner = useMachines((s) => s.machines.get(machine)?.owner ?? null);
+  const away = useAwayReason(machine, name);
   if (local) return null;
-  return disabledWords('artifacts.undelete', { machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner });
+  return disabledWords('artifacts.undelete', { machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner, away });
 }
 
 /** Whether a replica of the artifact waiting for its restore holds an edit the host never acknowledged (the notice's

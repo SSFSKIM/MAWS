@@ -7,6 +7,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
+import { removedWords } from '@shared/machine/condition';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { useMachineMark, type MachineMark } from '../app/machine-mark';
 import { useTerminalStanding } from '../lane-a/terminal-records';
@@ -28,7 +29,7 @@ export interface StandingWords { // a tool's copy.ts gives it untyped: the node 
 export interface SessionStandingFacts {
   session: AppSessionId | null;
   record: SessionRecord | null;
-  mark: Pick<MachineMark, 'local' | 'name' | 'offline' | 'since'>;
+  mark: AwayMark & Pick<MachineMark, 'local' | 'offline'>;
   terminal: TerminalStanding | null; // of a session a terminal holds on another machine, whether that machine gave its record
   unstarted: boolean; // nothing was sent in it yet
 }
@@ -54,15 +55,20 @@ export function useRecordOwed(session: AppSessionId | null): TerminalStanding | 
   return said ?? (listed && session !== null && isAddress(session) && machineOf(session) !== ipc.localMachine ? 'reading' : null);
 }
 
+type AwayMark = Pick<MachineMark, 'name' | 'phase' | 'since' | 'words'>;
+/** What stands in place of a surface whose machine is away. One that let this Mac go is not waited for. */
+export const awayFrom = ({ name, phase, since, words }: AwayMark, returns: string): StandingState =>
+  phase === 'removed' ? { kind: 'nothing', title: words ?? removedWords(name) } : { kind: 'away', machine: name, ...(words !== null && { words }), since, returns };
+
 /** Why there is no folder; null when there is one. */
 export function sessionStanding(facts: SessionStandingFacts, words: StandingWords): StandingState | null {
   const { session, record, mark } = facts;
   if (session === null) return { kind: 'nothing', title: words.open };
   if (record !== null) return workingFolder(record).path === '' ? { kind: 'nothing', title: SESSION_STANDING.noFolder, detail: words.none } : null;
-  if (!mark.local && mark.offline) return { kind: 'away', machine: mark.name, since: mark.since, returns: SESSION_STANDING.returns(words.subject) };
+  if (!mark.local && mark.offline) return awayFrom(mark, SESSION_STANDING.returns(words.subject));
   switch (facts.terminal) {
     case 'away':
-      return { kind: 'away', machine: mark.name, since: mark.since, returns: SESSION_STANDING.returns(words.subject) };
+      return awayFrom(mark, SESSION_STANDING.returns(words.subject));
     case 'too-old':
       return { kind: 'not-offered', title: SESSION_STANDING.tooOld(words.subject, mark.name), why: SUMMARY_COPY.noRecord['too-old'](mark.name) };
     case 'no-access':

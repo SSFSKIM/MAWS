@@ -1,20 +1,19 @@
 // "+ Session"'s machine menu (P5 O7 M4, docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The machine menu",
 // A5 and P5 Decision Log 108): beside the project chip of a New chat tab, where its session will run. This Mac by
-// default; the menu, asked when it opens, offers each RL2 machine that is up and holds a checkout of the same org project
+// default; the menu, asked when it opens, offers each of the person's machines, and says which holds a checkout of the same org project
 // (sessions/remote-spawn.ts), by name. Another machine chosen, the chip names it and Send starts the session there
 // (`session.spawn`); the word cut (C67) took the line under the row that said so again. The word cut (C71): while the
 // other machines are asked, a quiet spinner under the list.
 // P5 O7 M9 ("Remote setup"): a machine with no checkout of the project is offered too, to set it up there (the sheet,
-// RemoteSetupSheet.tsx, chooses the machine once the folder is registered); one whose owners alone could, or that predates
-// the setup, is listed greyed with why (sessions/remote-setup.ts).
+// RemoteSetupSheet.tsx, chooses the machine once the folder is registered); RW11 H1: one where no chat can be started now says why and leads to its page.
 // 2026-11-06 (the owner's ruling: the machine first, the place following it): the menu opens with or without a project
-// and lists every up RL2 machine, one where the member can't start sessions greyed with why. A machine chosen with a
+// and lists every machine of the person's. A machine chosen with a
 // local project takes that project's checkout there when it holds one; otherwise its place is the project chip's to
 // choose (ProjectRow.tsx), there: its projects, a new project ("New project", RemoteSetupSheet.tsx) or its home.
 // 2026-12-01 (the owner's ruling): two levels. The first reads This Mac and Remote machine ›, which names the remote once
 // one is chosen, so it always says what is chosen; the submenu searches the machines by name and ends with Add machine…,
 // the one way to add a machine from here: the Org page's enrollment sheet (settings-tab/org/EnrollSheet.tsx), greyed
-// with the page's reason for someone who may not enroll. The chip shows while the app reaches an RL2 machine, or while
+// with the page's reason for someone who may not enroll. The chip shows while the person has another machine, or while
 // this Mac may enroll one, so the first can be added from here.
 // Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A1, A2): Add machine…
 // opens the picker (machines-add/Picker.tsx), carrying this chat, in place of the enrollment sheet; its last row,
@@ -25,9 +24,14 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { available } from '../../keymap/shell-navigation';
 import { openDialog } from '../../sessions/dialogs';
 import { chooseSpawnTarget, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
-import { readMachines, tabProject, type MachineChoice } from '../../sessions/remote-setup';
+import { closedNow } from '@shared/machine/condition';
+import { closedFor, conditionNow, useCondition } from '../../machine/condition';
+import { MACHINE } from '../../machine/copy';
+import { ClosedMachine, SeeWhy, useMenuWords } from '../../machine/in-menu';
+import { checkMachine } from '../../machine/presses';
+import { readMachines, tabProject } from '../../sessions/remote-setup';
 import { useSessions } from '../../stores/sessions';
-import { useMachines } from '../../stores/machines';
+import { isListed, useMachines } from '../../stores/machines';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
@@ -48,6 +52,7 @@ export const MACHINE_WORDS = {
   search: 'Search machines',
   searchHint: 'Search machines…',
   none: 'No other machines',
+  unread: 'Couldn’t read your machines',
   noMatch: 'No machine matches',
   add: 'Add machine…',
   looking: 'Looking for this project on other machines…', // the quiet spinner's name (C71)
@@ -56,8 +61,14 @@ export const MACHINE_WORDS = {
 const LOCAL = 'local'; // This Mac's radio value (no machine ref is it)
 const OPEN_KEYS = ['ArrowRight', 'Enter', ' ']; // a submenu row's (Radix's SUB_OPEN_KEYS, left to right)
 
-// Whether this app reaches any machine over RL2 now (the org's other machines; a socket-linked profile is not one).
-const useReachesRl2 = (): boolean => useMachines((s) => [...s.machines.values()].some((m) => !m.local && m.state === 'up' && (m.carrier === 'direct' || m.carrier === 'relay')));
+// The person's other machines, whatever their state, as one text: which they are, and whether a chat can be begun there,
+// since one that comes back is read for the project's checkout then
+const useOthers = (): string => useMachines((s) => [...s.machines.values()].filter(isListed).map(({ ref, state }) => `${ref}${state === 'up' && closedFor(ref, 'chat') === null ? '+' : ''}`).join());
+
+/** One whose Claude Code was missing or signed out at the last look is looked at again as the menu opens: a person may have mended it since. */
+function lookAgain(): void {
+  for (const machine of useMachines.getState().machines.values()) if (isListed(machine) && conditionNow(machine.ref)?.faults.some(({ name }) => name === 'claude-missing' || name === 'claude-signed-out')) void checkMachine(machine.ref);
+}
 
 const MENU = 'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] rounded-md border border-border-strong bg-bg-overlay text-ui text-fg';
 const ITEM = 'flex min-h-7 w-full cursor-default items-center gap-2 rounded-sm px-2 py-1 text-left outline-none select-none data-highlighted:bg-bg-hover';
@@ -76,7 +87,7 @@ const Next = ({ shown }: { shown: boolean }) => (
 );
 
 export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: { appSessionId: AppSessionId; projectId: ProjectId | null; projectKey: string | null; disabled: string | null }) {
-  const reaches = useReachesRl2();
+  const others = useOthers();
   const refusal = useOrgEnroll(enrollRefusal); // null: this Mac may enroll a machine
   const chosen = useSpawnTarget(appSessionId, projectKey);
   const registry = useWhileShown(sessionsStore, (s) => s.unstarted.get(appSessionId)?.registry ?? null); // the project registry's M11
@@ -89,7 +100,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   const leaving = useRef<boolean | null>(null); // Tab's way out of the search, as from the chip: back (Shift+Tab) or not
   const localLine = useId();
   const remoteLine = useId();
-  const [choices, setChoices] = useState<MachineChoice[] | null>(null); // null while asked
+  const [choices, setChoices] = useState<SpawnTarget[] | null>(null); // null while asked
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -97,9 +108,9 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
     return () => {
       live = false;
     };
-  }, [open, projectId, registry]);
+  }, [open, projectId, registry, others]);
   // RW9 F2: a chat set to a machine names it while the machine is away too, and can be set to this Mac
-  if (!reaches && refusal !== null && chosen === null) {
+  if (others === '' && refusal !== null && chosen === null) {
     // hidden, it forgets its menu: shown again, it opens only when pressed, and asks again
     if (open || sub || choices !== null) {
       setOpen(false);
@@ -131,7 +142,10 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
       open={open}
       onOpenChange={(next) => {
         if (next && disabled !== null) return; // greyed: its press opens nothing (board ticket 815)
-        if (next) setChoices(null); // asked again at each opening
+        if (next) {
+          setChoices(null); // asked again at each opening
+          lookAgain();
+        }
         else setSub(false);
         setOpen(next);
       }}
@@ -232,17 +246,17 @@ function tabFrom(from: HTMLElement, back: boolean): HTMLElement | null {
   return (at < 0 ? null : stops[back ? at - 1 : at + 1]) ?? null;
 }
 
-const nameOf = (choice: MachineChoice): string => (choice.kind === 'ready' ? choice.target.name : choice.name);
 // The first item under the search field: where ↓ from the field lands, and where ↑ goes back to it.
 const firstItem = (list: HTMLElement | null): HTMLElement | null => list?.querySelector<HTMLElement>('[role^="menuitem"]') ?? null;
 
 // The submenu: the search field, the machines it matches, the wait, and Add machine…. It mounts as the submenu opens, so
 // each opening starts with an empty search, the field holding the keyboard.
-function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, onTab }: { field: RefObject<HTMLInputElement | null>; choices: MachineChoice[] | null; asking: boolean; chosen: string | null; refusal: string | null; onChoose(target: SpawnTarget): void; onAdd(): void; onTab(back: boolean): void }) {
+function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, onTab }: { field: RefObject<HTMLInputElement | null>; choices: SpawnTarget[] | null; asking: boolean; chosen: string | null; refusal: string | null; onChoose(target: SpawnTarget): void; onAdd(): void; onTab(back: boolean): void }) {
+  const roster = useMachines((s) => s.roster); // not read yet, or not readable, is never "none"
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const q = query.trim().toLowerCase();
-  const shown = (choices ?? []).filter((choice) => nameOf(choice).toLowerCase().includes(q));
+  const shown = (choices ?? []).filter((choice) => choice.name.toLowerCase().includes(q));
   // The field's keys are its own, its letters not the menu's typeahead; ↓ goes into the list, Tab leaves the menu as a
   // field's Tab leaves it, and Esc and ← at the field's start are the menu's (← closes the submenu, as on its rows).
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -279,23 +293,14 @@ function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, on
       />
       <div ref={list} onKeyDownCapture={listKeys} className="flex min-h-0 flex-col overflow-y-auto p-1">
         <DropdownMenu.RadioGroup value={chosen ?? ''}>
-          {shown.map((choice) =>
-            choice.kind === 'ready' ? (
-              <DropdownMenu.RadioItem key={choice.target.machine} value={choice.target.machine} textValue={choice.target.name} onSelect={() => onChoose(choice.target)} className={ITEM}>
-                <span className="min-w-0 truncate">{choice.target.name}</span>
-                <Check on={chosen === choice.target.machine} />
-              </DropdownMenu.RadioItem>
-            ) : (
-              <ClosedItem key={choice.machine} label={choice.name} line={choice.words} />
-            ),
-          )}
+          {shown.map((target) => <OtherMachine key={target.machine} target={target} chosen={chosen === target.machine} onChoose={onChoose} />)}
         </DropdownMenu.RadioGroup>
         {choices === null && asking && (
           <div className={`${NOTE} flex`}>
             <QuietSpinner label={MACHINE_WORDS.looking} />
           </div>
         )}
-        {choices !== null && shown.length === 0 && <p className={`${NOTE} m-0`}>{choices.length === 0 ? MACHINE_WORDS.none : MACHINE_WORDS.noMatch}</p>}
+        {choices !== null && shown.length === 0 && <p className={`${NOTE} m-0`}>{choices.length > 0 ? MACHINE_WORDS.noMatch : roster === 'answered' ? MACHINE_WORDS.none : roster === 'unread' ? MACHINE.notYet : MACHINE_WORDS.unread}</p>}
         <DropdownMenu.Separator className="my-1 h-px bg-border" />
         {refusal === null ? (
           <DropdownMenu.Item textValue={MACHINE_WORDS.add} onSelect={onAdd} className={ITEM}>
@@ -310,14 +315,41 @@ function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, on
   );
 }
 
+/**
+ * One of the person's machines, as it is now: to choose; with what a look found missing there, which closes nothing, under
+ * its name; or closed to chats, with why, its row the way to its page.
+ */
+function OtherMachine({ target, chosen, onChoose }: { target: SpawnTarget; chosen: boolean; onChoose(target: SpawnTarget): void }) {
+  const { machine, name } = target;
+  const lineId = useId();
+  const [opened] = useState(Date.now);
+  const found = useCondition(machine, opened);
+  const closed = found === null ? null : closedNow(found.condition, 'chat');
+  const told = found === null || found.condition.does.chat.is === 'yes' ? null : found.condition.does.chat.why;
+  const words = useMenuWords(found?.entry, closed ?? told);
+  const line = words ?? found?.condition.linking ?? null;
+  if (closed !== null) return <ClosedMachine machine={machine} name={name} line={words!} mark={chosen ? <Check on /> : null} className={ITEM} />;
+  return (
+    <div role="none" className="flex items-stretch">
+      <DropdownMenu.RadioItem value={machine} textValue={name} aria-label={name} aria-describedby={line === null ? undefined : lineId} onSelect={() => onChoose(target)} className={`${ITEM} min-w-0`}>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate">{name}</span>
+          {line !== null && <span id={lineId} className="text-ui-sm whitespace-normal text-fg-muted">{line}</span>}
+        </span>
+        <Check on={chosen} />
+      </DropdownMenu.RadioItem>
+      {words !== null && <SeeWhy machine={machine} name={name} className={ITEM} />}
+    </div>
+  );
+}
+
 const Plus = () => (
   <span aria-hidden className="w-3 shrink-0 text-center">
     +
   </span>
 );
 
-// A row that can't be chosen, its reason in the item itself (P5 O7 M9's greyed machines, and Add machine… for someone
-// who may not enroll): in the menu's keyboard, so its reason is reached, named by its label and described by the reason;
+// A row that can't be chosen, its reason in the item itself (Add machine… for someone who may not enroll): in the menu's keyboard, so its reason is reached, named by its label and described by the reason;
 // choosing it does nothing and keeps the menu open. `lead` before the label; the reason then starts under the label.
 function ClosedItem({ label, line, lead = null }: { label: string; line: string; lead?: ReactNode }) {
   const lineId = useId();

@@ -8,7 +8,9 @@ import type { Counts, PlacementKey } from '../triage/groups';
 import type { GroupKey } from '../triage/places';
 import { Tip } from '../ui/tip';
 import type { AttentionLists } from './arrange';
+import { SeeMachine } from '../machine/See';
 import { SIDEBAR } from './copy';
+import type { Silent } from './unreported';
 import { Caption, clearOfHeadings, Heading, RowList, SHOW_MORE, WordRow } from './RowList';
 import { ARCHIVED, listNodeId, moreNodeId } from './tree';
 
@@ -21,7 +23,7 @@ export interface AttentionListProps {
   unlisted: number; // how many need the person and are not in the held list yet
   open: ReadonlySet<PlacementKey>;
   nameOf(key: GroupKey): string;
-  unreported: readonly string[]; // the machines it can't speak for, by name
+  unreported: readonly Silent[]; // the machines it can't speak for
   reconnecting: boolean; // this machine's sessions could not be read
   onToggle(id: string): void;
   onMore(id: string): void;
@@ -30,21 +32,22 @@ export interface AttentionListProps {
 const LINE = 'm-0 px-2 pt-0.5 pb-2 text-ui-sm text-fg-muted';
 
 /** Said, never why: a machine that is off, asleep or out of reach is silent alike. */
-function Unreported({ names }: { names: readonly string[] }) {
-  if (names.length === 1) {
+function Unreported({ silent }: { silent: readonly Silent[] }) {
+  const [only] = silent;
+  if (silent.length === 1) {
     // a long name gives way, never what is said of it
     return (
       <p data-unreported className={`${LINE} flex`}>
-        <span className="min-w-0 truncate">{names[0]}</span>
+        <SeeMachine machine={only!.ref} className="min-w-0 truncate">{only!.name}</SeeMachine>
         <span className="shrink-0 whitespace-pre"> {SIDEBAR.hasNotReported}</span>
       </p>
     );
   }
-  const all = names.join(', ');
+  const all = silent.map(({ name }) => name).join(', ');
   return (
     <p data-unreported className={LINE}>
       <Tip side="bottom" content={all} description={all}>
-        <span tabIndex={0}>{SIDEBAR.haveNotReported(names.length)}</span>
+        <span tabIndex={0}>{SIDEBAR.haveNotReported(silent.length)}</span>
       </Tip>
     </p>
   );
@@ -70,7 +73,7 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, unreported
     });
   const more = (key: PlacementKey, level: number) => lists[key].more > 0 && <WordRow id={moreNodeId(key)} label={SHOW_MORE} level={level} onPress={onMore} />;
   const body = (key: (typeof FOUR)[number]) => {
-    const silent = key === 'attention' && unreported.length > 0 && <Unreported names={unreported} />;
+    const silent = key === 'attention' && unreported.length > 0 && <Unreported silent={unreported} />;
     if (key === 'attention' && lists.attention.groups.length === 0) {
       const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : silent ? null : SIDEBAR.nothing;
       return words === null ? silent : <p className={LINE}>{words}</p>;

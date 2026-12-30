@@ -28,6 +28,8 @@ export const MACHINE_SAID_FILE = 'machine-said.json';
 export const CHECK_MS = 40_000;
 /** A press on a machine that couldn't be reached is looked at when it answers within this. */
 export const WANTED_MS = 60_000;
+/** How long a try of the link is waited for before it is said to have come to nothing. */
+export const TRY_MS = 15_000;
 
 export interface MachineSaidDeps {
   file: string;
@@ -46,7 +48,7 @@ export interface MachineSaidDeps {
 export interface MachinesSaid {
   /** What the machine said, as this person may see it now. */
   of(machine: MachineRef): MachineSaid | undefined;
-  /** A person asks: one look, or a try of the link and the look once it answers. Whether an answer came. */
+  /** A person asks: one look, or a try of the link and the look once it answers. Whether the machine answered. */
   check(machine: MachineRef): Promise<boolean>;
   /** Every event that a session of another machine says to this app's windows. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
@@ -57,7 +59,7 @@ type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay;
 type Following = {
   link: RemoteLink; sub: Subscription | null; again: Retry; refusedOn: readonly string[] | null;
   channel: number; under: string | null | Promise<string | null>;
-  checks: number; failed: boolean; wanted: number; barred: boolean;
+  checks: number; failed: boolean; wanted: number; barred: boolean; tries: Set<(answered: boolean | Promise<boolean>) => void>;
   off(): void;
 };
 /** `looked`: the last look that said how the sign-in is, which settles what was met before it; by this Mac's clock, the others by the machine's. */
@@ -272,12 +274,15 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   }
 
   function attach(machine: MachineRef, link: RemoteLink): void {
-    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, barred: noRight(link), off: () => offs.forEach((off) => off()) };
+    const follows: Following = { link, sub: null, again: ownerOf(link).retry({ backoffMs: deps.feedRetryMs ?? [1000, 30_000] }), refusedOn: null, channel: 0, under: null, checks: 0, failed: false, wanted: 0, barred: noRight(link), tries: new Set(), off: () => offs.forEach((off) => off()) };
     const current = () => {
       follows.channel += 1;
       follows.under = deps.boundAt(machine);
       follow(machine, follows);
-      if (follows.wanted > deps.now()) void ask(machine, follows);
+      const looks = follows.wanted > deps.now() && link.peerCapabilities()?.includes(MACHINE_SAYS_CAPABILITY) === true;
+      follows.wanted = 0;
+      const answered = looks ? ask(machine, follows) : true;
+      for (const tried of [...follows.tries]) tried(answered);
     };
     const offs = [
       link.onChannel((event) => {
@@ -316,6 +321,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     follows.off();
     follows.again.stop();
     follows.sub?.close();
+    for (const tried of [...follows.tries]) tried(false);
     if (unlive(machine, follows.link)) keep();
   }
 
@@ -323,7 +329,6 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   async function ask(machine: MachineRef, follows: Following): Promise<boolean> {
     const { channel } = follows;
-    follows.wanted = 0;
     follows.checks += 1;
     tell();
     const answer = await follows.link.call(MACHINE_CHECK_CALL, null, { oneChannel: true, timeoutMs: CHECK_MS }).catch(() => null);
@@ -354,9 +359,21 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       if (follows === undefined || stopped) return false;
       const peers = follows.link.peerCapabilities();
       if (peers?.includes(MACHINE_SAYS_CAPABILITY) === true) return ask(machine, follows);
-      if (peers === null) follows.wanted = deps.now() + WANTED_MS;
-      follows.link.probe('person');
-      return false;
+      if (peers !== null) {
+        follows.link.probe('person'); // it says nothing of itself: whether it is there is all there is to ask
+        return true;
+      }
+      follows.wanted = deps.now() + WANTED_MS;
+      return new Promise<boolean>((resolve) => {
+        const tried = (answered: boolean | Promise<boolean>) => {
+          clearTimeout(timer);
+          follows.tries.delete(tried);
+          resolve(answered);
+        };
+        const timer = setTimeout(() => tried(false), TRY_MS);
+        follows.tries.add(tried);
+        follows.link.probe('person');
+      });
     },
     heard(machine, name, payload) {
       if (name === 'session.changed') {

@@ -91,7 +91,7 @@ describe('renderer ipc client', () => {
       expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('intent.send', asked, LOCAL);
       const heard = vi.fn();
       const offHeard = onCommandRefused(heard);
-      const error = { code: 'internal', message: 'Not sent: Studio is offline' };
+      const error = { code: 'internal', message: 'Not sent: Studio doesn’t answer' };
       const { bridge: refusing } = fakeBridge({ ok: true, value: { ok: false, error } });
       expect(await createClient(() => refusing).invoke('intent.send', asked)).toEqual({ ok: true, value: { ok: false, error } });
       offHeard();

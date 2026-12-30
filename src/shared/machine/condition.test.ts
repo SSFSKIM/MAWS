@@ -2,7 +2,7 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { closedNow, conditionOf, faultWords, rowWords, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, faultWords, NOTHING_KNOWN, rowWords, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
 import type { MachineRef } from './ref';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type MachineFacts, type MachineMay, type Part, type PartSays } from './says';
@@ -189,8 +189,19 @@ describe('when a machine was last heard from', () => {
     const down = machine(DOWN);
     expect(lastWord(down, 5, ago(DAY))).toBe(5);
     expect(lastWord(down, null, ago(9 * DAY))).toBe(NOW - DAY);
+    expect(lastWord(down, null, ago(1_000)), 'no row is younger than the last word').toBe(NOW - 1_000);
     expect(lastWord({ ...down, generation: 0 }, null, ago(9 * DAY))).toBe(NOW - 9 * DAY);
     expect(lastWord({ ...down, generation: 0 }, null, undefined)).toBeNull();
     expect(lastWord(machine(), null, ago(DAY))).toBeNull();
   });
+});
+
+describe('why it is away, within another sentence', () => {
+  it.each([
+    ['silent', 'offline', {}, 'studio doesn’t answer'],
+    ['the hub’s sign-in ended', 'offline', { hub: 'expired' }, 'studio doesn’t answer'],
+    ['this Mac’s own network', 'offline', { here: true }, 'this Mac is offline'],
+    ['an answer it can’t read', 'offline', { incompatible: true }, 'this MAWS can’t read what studio answers'],
+    ['removed there', 'removed', {}, 'this Mac isn’t allowed on studio'],
+  ] as const)('%s', (_what, phase, why, words) => expect(awayReason(phase, 'studio', { ...NOTHING_KNOWN, ...why })).toBe(words));
 });

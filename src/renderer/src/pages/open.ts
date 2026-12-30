@@ -7,11 +7,13 @@ import { useLayout } from '../stores/layout';
 import { placeOfTab } from '../stores/spaces';
 import type { PageKind } from './place';
 
-export const PAGE_KINDS: readonly PageKind[] = ['taskBoard', 'projects', 'pulls', 'library', 'customize']; // in the sidebar's order
+/** Those that can be opened at nothing in particular; a machine's page is opened at its machine alone. */
+export type StartKind = Exclude<PageKind, 'machine'>;
+export const PAGE_KINDS: readonly StartKind[] = ['taskBoard', 'projects', 'pulls', 'library', 'customize']; // in the sidebar's order
 export const pageToolId = (kind: PageKind): string => `page-${kind}`;
 
 /** What a page shows when it is opened at nothing in particular. */
-export const START: { [K in PageKind]: Extract<Destination, { kind: K }> } = {
+export const START: { [K in StartKind]: Extract<Destination, { kind: K }> } = {
   taskBoard: { kind: 'taskBoard', task: null },
   projects: { kind: 'projects' },
   pulls: { kind: 'pulls' },

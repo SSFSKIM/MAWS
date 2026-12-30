@@ -45,7 +45,7 @@ export const duplicateArtifact = (artifactId: string, machine: MachineRef, clien
 export const deleteArtifact = (artifactId: string, machine: MachineRef, client: MawsBridge = ipc) => run(client, 'artifacts.delete', { artifactId }, nothing, { machine });
 // UX wave U10b (M5, §C.4): undo an agent's delete on the artifact's machine. Resolves null once the artifact is live
 // again, else the sentence an act that ended without its effect leaves: this Mac's store's sentence after "Not restored:";
-// another machine's as main words it (`refusalWords`, `failureWords`: "Not restored: <machine> is offline", …).
+// another machine's as main words it (`refusalWords`, `failureWords`: "Not restored: <machine> doesn’t answer", …).
 export async function undeleteArtifact(artifactId: string, machine: MachineRef, client: MawsBridge = ipc): Promise<string | null> {
   const result = await client.invoke('artifacts.undelete', { artifactId }, { machine });
   if (result.ok) return null;

@@ -14,6 +14,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
+import { silentWords } from '@shared/machine/condition';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { QuietSpinner } from '../../ui/spinner';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -46,7 +47,7 @@ function emptyWords(why: Unserved | null, live: boolean, machine: string): { wor
   const reading = { words: LANE_A_WORDS.agentReading(machine), reading: true };
   if (why === null) return live ? { words: LANE_A_WORDS.agentNoRows, reading: false } : reading;
   if (why.kind === 'refused') return { words: why.reason, reading: false };
-  return why.reason === 'offline' ? { words: LANE_A_WORDS.agentOffline(machine), reading: false } : reading;
+  return why.reason === 'offline' ? { words: silentWords(machine), reading: false } : reading;
 }
 
 /** When this pane first drew each streaming block, on its clock: a live thinking label ticks from it. */

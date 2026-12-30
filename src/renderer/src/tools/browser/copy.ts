@@ -1,6 +1,7 @@
 // Every sentence the Browser tool, its main tab and its pane show (E4a execution document, Design §4, §5, §13 and §16).
 // Codex's words where the document quotes them (`browserSidebar.*` and `thread.browser.*` in its readable source), MAWS's
 // own elsewhere. The Settings section keeps its own (`settings-tab/copy.ts`).
+import { silentWords } from '@shared/machine/condition';
 import type { LoadErrorKind } from '@shared/browser/errors';
 
 const UNREADABLE = 'Couldn’t read Chrome’s bookmarks file'; // cua #90: the profile popover's line for a failed bookmarks read
@@ -172,7 +173,7 @@ export const BROWSER_COPY = {
     mark: (machine: string) => machine,
     markTitle: (machine: string, port: number) => `Port ${port} on ${machine}`,
     failedHeading: (port: number, machine: string) => `Couldn’t open port ${port} on ${machine}`,
-    unreachable: (machine: string) => `${machine} isn’t reachable from this Mac right now`,
+    unavailable: (machine: string) => `${machine} can’t open ports right now`, // it answers, and the link is up
     notAllowed: (machine: string) => `This Mac isn’t allowed to open ports on ${machine}`,
     notOffered: (machine: string) => `${machine} runs a version of MAWS that can’t forward ports`,
     cancelled: 'Opening the port was cancelled',
@@ -205,7 +206,6 @@ export const BROWSER_COPY = {
       removed: 'You can’t view the agent’s browser of this session', // refused, from the start or since
       class: 'This device can’t view the agent’s browser',
       closed: (machine: string) => `The connection to ${machine} closed`,
-      noLink: (machine: string) => `${machine} isn’t reachable from this Mac`,
       window: 'The view was closed',
       failed: (machine: string) => `The agent’s browser on ${machine} stopped`, // it was shown here before
       notShown: (machine: string) => `Could not show the agent’s browser on ${machine}`, // … and never was
@@ -235,7 +235,7 @@ export const BROWSER_COPY = {
       cancelled: 'Couldn’t take control: the confirmation was cancelled',
       expired: 'Couldn’t take control: the request expired',
       notOffered: (machine: string) => `Couldn’t take control: ${machine} doesn’t offer it`,
-      unreachable: (machine: string) => `Couldn’t take control: ${machine} isn’t reachable`,
+      unreachable: (machine: string) => `Couldn’t take control: ${silentWords(machine)}`,
       unavailable: (machine: string) => `Couldn’t take control: the agent’s browser on ${machine} is unavailable`,
     },
     controlRevoked: 'Control was taken back',

@@ -393,7 +393,7 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
     setListing({ state: 'stopped', orgKey: null });
     expect(where()).toBe('EnvironmentMac mini');
     act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'down', since: '2026-10-28T10:00:00Z', generation: 1 }]));
-    expect(where()).toBe('EnvironmentMac mini · offline');
+    expect(where()).toBe('EnvironmentMac mini · doesn’t answer');
     expect(stands()).toBe('away');
   });
 });

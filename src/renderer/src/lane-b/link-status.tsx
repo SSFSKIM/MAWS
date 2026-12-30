@@ -16,9 +16,13 @@ import { createContext, useEffect, useState } from 'react';
 import { formatAgo } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
+import type { RemoteView } from '@shared/ipc/schema/remote';
+import type { MachineRef } from '@shared/machine/ref';
 import { savedWords, viewLine } from '@shared/machine/view-words';
 import { useMachineMark } from '../app/machine-mark';
 import { useNowEvery } from '../app/use-now';
+import { useCondition } from '../machine/condition';
+import { SeeMachine } from '../machine/See';
 import { useSessions } from '../stores/sessions';
 import { useAccessGone } from './access';
 import { useRemoteView } from './remote-session';
@@ -35,13 +39,15 @@ export function usePaneToKeep(appSessionId: AppSessionId): boolean {
 
 /**
  * What the tab of a session says above it: its link's phase, else, once it stands, what keeps its view from being current.
- * `gone`: why nothing of it is shown any more, said in the pane's place.
+ * `gone`: why nothing of it is shown any more, said in the pane's place. `see`: the machine, where it is what is in the way.
  */
-export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; machine: string; words: string | null; gone: string | null } {
-  const { phase, name: machine, words: link } = useMachineMark(appSessionId);
+export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; machine: string; words: string | null; gone: string | null; see: MachineRef | null } {
+  const { machine: ref, phase, name: machine, words: link, short } = useMachineMark(appSessionId);
   const gone = useAccessGone(appSessionId);
   const view = useRemoteView(appSessionId);
-  const line = view === null ? null : viewLine(view, machine);
+  const service = useServiceWords(appSessionId, ref, view);
+  const viewed = view === null ? null : viewLine(view, machine);
+  const line = viewed === null || service === null ? viewed : { ...viewed, words: service };
   const afterMs = line?.afterMs ?? 0;
   const wait = line !== null && afterMs > 0 ? line.words : null;
   const [stood, setStood] = useState<string | null>(null);
@@ -54,7 +60,14 @@ export function useLinkLine(appSessionId: AppSessionId): { phase: LinkPhase; mac
     };
   }, [wait, afterMs]);
   const said = line === null || (wait !== null && stood !== wait) ? null : line.words;
-  return { phase, machine, words: gone === null ? (link ?? said) : null, gone };
+  return { phase, machine, words: gone === null ? (link ?? said) : null, gone, see: short !== null || (link === null && said !== null && view?.reason === 'service') ? ref : null };
+}
+
+/** What the machine itself says is in the way of a session whose service there doesn't answer; null where it doesn't, or can't, say. */
+function useServiceWords(appSessionId: AppSessionId, machine: MachineRef, view: RemoteView | null): string | null {
+  const terminal = useSessions((s) => s.listed.get(appSessionId)?.lane === 'A');
+  const doing = useCondition(machine)?.condition.does[terminal ? 'session' : 'chat'];
+  return view?.reason === 'service' && doing?.is === 'no' && (doing.why?.kind === 'service' || doing.why?.kind === 'bridge') ? doing.why.words : null;
 }
 
 /** RW5: from when what is shown of the session is, where that is this Mac's copy of it. */
@@ -75,19 +88,21 @@ export function useTabLine(appSessionId: AppSessionId): ReturnType<typeof useLin
 }
 
 /** The words in one line above the kept pane. */
-export function LinkStatusLine({ phase, words }: { phase: LinkPhase; words: string }) {
+export function LinkStatusLine({ phase, words, see = null }: { phase: LinkPhase; words: string; see?: MachineRef | null }) {
   return (
     <div role="status" data-link-phase={phase} data-link-words="line" className="flex shrink-0 items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
-      <span className="min-w-0 flex-1">{words}</span>
+      <span className="min-w-0">{words}</span>
+      {see !== null && <>{' '}<SeeMachine machine={see} className="shrink-0" /></>}
     </div>
   );
 }
 
 /** The words in the middle of a tab that has no pane to keep, or whose access was taken away. */
-export function LinkMiddleWords({ phase, words }: { phase: LinkPhase; words: string }) {
+export function LinkMiddleWords({ phase, words, see = null }: { phase: LinkPhase; words: string; see?: MachineRef | null }) {
   return (
-    <p role="status" data-link-phase={phase} data-link-words="middle" className="m-0 flex h-full items-center justify-center p-6 text-ui text-fg-muted">
-      {words}
+    <p role="status" data-link-phase={phase} data-link-words="middle" className="m-0 flex h-full flex-wrap content-center items-baseline justify-center gap-x-2 p-6 text-ui text-fg-muted">
+      <span className="min-w-0">{words}</span>
+      {see !== null && <>{' '}<SeeMachine machine={see} className="shrink-0" /></>}
     </p>
   );
 }
