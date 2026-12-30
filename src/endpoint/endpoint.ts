@@ -1152,7 +1152,12 @@ export class Endpoint implements EndpointModule {
           const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
           if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
         });
-        const link = services.onUpstream(changed);
+        // mawsd reports the current generation synchronously on attachment.
+        let generation: number | undefined;
+        const link = services.onUpstream(status => {
+          if (!status.connected || (generation !== undefined && generation !== status.generation)) changed();
+          generation = status.generation;
+        });
         return () => { off(); link(); };
       },
       stillAdmitted: (channel) => this.channels.stillAdmitted(channel),

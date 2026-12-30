@@ -29,6 +29,12 @@ async function setup(options: { older?: boolean; shared?: boolean; detached?: bo
     owners: options.shared ? [org.A, org.B] : [org.A],
     sheetBindings: { ready: () => true, of: () => options.detached ? null : { engineSessionId: session, appSessionId: 'old' } },
   });
+  // mawsd immediately tells a listener the current engine generation.
+  const subscribe = f.services.onUpstream;
+  f.services.onUpstream = listener => {
+    listener({ connected: true, generation: 1 });
+    return subscribe(listener);
+  };
   const s = await sminos(f, [], options.older ? [] : ['ownership']);
   await until(() => f.endpoint.rl10.members.linked(), 'restated');
   const remote = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.light-opening'] });

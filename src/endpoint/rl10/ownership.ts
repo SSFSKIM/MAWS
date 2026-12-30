@@ -32,7 +32,8 @@ export class OwnershipReads {
     if (!UUID.test(session) || !this.current(session)) return Promise.resolve(null);
     const found = this.#waiting.get(session);
     if (found) return found.promise;
-    const { promise, resolve } = Promise.withResolvers<OwnershipRead | null>();
+    let resolve!: Pending['resolve'];
+    const promise = new Promise<OwnershipRead | null>(done => { resolve = done; });
     const timer = setTimeout(() => this.#finish(session, null), 240).unref(); // includes time behind another ask
     this.#waiting.set(session, { session, id: randomUUID(), timer, promise, resolve });
     this.#pump();
