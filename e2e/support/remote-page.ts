@@ -26,7 +26,7 @@ export const mainLines = new WeakMap<Page, string[]>();
 export function keepMainLines(launch: MawsLaunch): void {
   const lines: string[] = [];
   mainLines.set(launch.page, lines);
-  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|^quit-guard: /.test(line)));
+  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|\[intents\] wait: |^quit-guard: /.test(line)));
   launch.app.process().stdout?.on('data', keep);
   launch.app.process().stderr?.on('data', keep);
 }

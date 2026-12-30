@@ -46,6 +46,7 @@ export const waitingOf = (raised: readonly LaneARaised[], marks: Marks): LaneARa
 
 interface Session {
   raised: LaneARaised[];
+  launch: string | null; // RW10 X8: the one that raised them
   fresh: boolean; // whether the last view's stream held a current snapshot
   seen: Map<string, string>; // a request the bridge stamped no time to: when it was first seen
   told: string; // the entries last told, as JSON
@@ -71,7 +72,7 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
   const tell = (appId: AppSessionId, s: Session) => {
     const entries = waitingOf(s.raised, s.marks).map((raised) => {
       const at = typeof raised.t === 'number' && Number.isFinite(raised.t) ? new Date(raised.t).toISOString() : s.seen.get(raised.request)!;
-      return entryOf(appId, raised, at);
+      return { ...entryOf(appId, raised, at), ...(s.launch !== null && { launch: s.launch }) };
     });
     const told = JSON.stringify(entries);
     if (told === s.told) return;
@@ -100,7 +101,7 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
   return {
     update(appId, view) {
       let s = sessions.get(appId);
-      if (!s) sessions.set(appId, (s = { raised: [], fresh: false, seen: new Map(), told: '[]', grace: null, marks: new Map(), graces: new Map() }));
+      if (!s) sessions.set(appId, (s = { raised: [], launch: null, fresh: false, seen: new Map(), told: '[]', grace: null, marks: new Map(), graces: new Map() }));
       const session = s;
       if (view === null || view.state.bridge !== 'live') {
         settle(session);
@@ -125,6 +126,12 @@ export function laneAAttention(deps: LaneAAttentionDeps): LaneAAttention {
         return;
       }
       settle(session);
+      if (session.launch !== view.launch) {
+        // RW10 X8: another process asks its own, whatever ids the last one used
+        session.seen.clear();
+        forget(session);
+        session.launch = view.launch;
+      }
       const at = new Date(now()).toISOString();
       const pending = new Set(view.state.pending.map((r) => r.request));
       for (const request of [...session.seen.keys()]) if (!pending.has(request)) session.seen.delete(request);

@@ -189,7 +189,9 @@ export class Subscription implements StreamSource {
   }
 
   /** RW7 (X6): what opens a view that is not on screen, to its first ready mark, and its state go with the bulk; what happens in it later, and all of one that is, does not. */
+  // RW11 H1: what the machine says of itself fits one frame and goes at once: it waits here, where it can be taken back, and nowhere behind
   get sendAs(): SendAs {
+    if (this.message.feed === 'machine') return { flow: `sub:${this.id}`, as: 'live' };
     return { flow: `sub:${this.id}`, as: this.message.as === 'bulk' && (!this.#opened || this.#out[0]?.message.t === 'snap') ? 'bulk' : 'live', stream: true };
   }
 
@@ -485,12 +487,15 @@ export class Subscriptions {
 
   constructor(ctx: SubscriptionsContext) {
     this.#ctx = ctx;
+    // RW10 X8: once sminos's word is whole again, no record is an answer
+    const offSettled = ctx.records.onSettled?.(() => this.#ctx.planes.feeds.accessChanged?.()) ?? (() => {});
     // One listener, in this order: the re-check holds the session's subscriptions, then the plane refreshes what it
     // carries of the record, which so waits behind the hold (not on the order listeners were registered in).
-    this.#off = ctx.records.onChange((target) => {
+    const offRecords = ctx.records.onChange((target) => {
       this.recheck(target);
       this.#ctx.planes[target.lane].recordChanged?.(target);
     });
+    this.#off = () => (offSettled(), offRecords());
   }
 
   /** The channel's `sub` route: registered now, then `authorized` (the gate, which calls `start` or `refused`). */

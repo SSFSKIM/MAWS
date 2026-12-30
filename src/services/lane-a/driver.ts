@@ -148,6 +148,7 @@ export interface SessionHold {
 export interface LaneAView {
   state: LaneAState;
   fresh: boolean;
+  launch: string | null; // RW10 X8: the child whose stream this is, which raised what it lists; `state.launch` is the last probe's
   tool: MainTool | null;
 }
 export type LaneAListener = (appId: AppSessionId, view: LaneAView | null) => void;
@@ -196,6 +197,7 @@ interface Session {
   idle: boolean; // the engine's record of the holder says that nothing runs in the session
   idleAt: string | null; // since when it says so, or last did
   holder: string; // the holder, as an origin (`holderOrigin`): a new process holding the same session is probed again
+  streamed: string | null; // RW10 X8: the launch whose snapshot the fold holds
   child: { holder: string; launch: string | null } | null; // U8d: whose agents are held: their stream's probe (the header)
   launches: Map<string, string>; // U8d: the holder each launch of the session is, tied one to one (the header)
   socket: { path: string; fits: boolean };
@@ -519,6 +521,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
             if (line.type !== 'snapshot') return stateEnded(s, stream, 'the stream did not open with a snapshot');
             if (pid !== null && typeof line.pid === 'number' && line.pid !== pid) return stateEnded(s, stream, 'the stream opened on another bridge child than its probe found');
             s.snapshotted = true;
+            s.streamed = launch;
             s.fold.snapshot(line);
             s.child = { holder, launch }; // its agents replace the last child's
             s.agents.snapshot(line.agents);
@@ -837,7 +840,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   // Main's own consumers (M6), told on each change of the state, of the stream's currency or of the main loop's tool.
   function tell(s: Session): void {
     const state = stateOf(s);
-    const view = state === null ? null : { state, fresh: s.stream !== null && s.snapshotted, tool: s.fold.mainTool() };
+    const view = state === null ? null : { state, fresh: s.stream !== null && s.snapshotted, launch: s.streamed, tool: s.fold.mainTool() };
     for (const listener of listeners) listener(s.appId, view);
   }
 
@@ -857,6 +860,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       idleAt: idleSince(hold, null),
       holder,
       child: null,
+      streamed: null,
       launches: new Map(),
       socket: home === null ? { path: '', fits: false } : bridgeSocket(home, hold.engineSessionId),
       status: null,

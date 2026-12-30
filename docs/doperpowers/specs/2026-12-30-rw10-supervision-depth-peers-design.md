@@ -141,11 +141,18 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 - **Purpose.** Skills, plugins, connectors and engine settings of a machine the person owns, seen and changed from here.
 - **Edges.** After G10, and RW11's H1 for the page it starts from. **Required** since the owner's answer; G12's proof may run before it and G11 then proves itself. Its machine is chosen as in RW11's page of a machine.
 
+### G13 · An opening that doesn't grow with the conversation — direct (MAWS)
+
+- **Purpose.** Opening a session on another machine takes the same time however long it has run.
+- **Why.** Measured by G4 on hosted Macs, 100 Mbit/s and 40 ms, 20 samples a cell, press to newest work on screen, median: 3 MB of ordinary work 330 ms direct and 368 by relay; 30 MB 837 and 1082; 30 MB dense 1351 and 1475. Bandwidth isn't the cause: with no limit, 30 MB dense still takes 1277. Past the light form's bound (`OPENING_MAX_BYTES`, 16 MB) the whole history is read: 100 MB dense 21 s, 300 MB ordinary 68 s (one sample each, a pool machine). Conversations on the owner's Mac that were worked in over more than a day are 36 MB at the median and 309 MB at p90. Every stage before the page works on the whole launch, while the page draws about ten rows.
+- **Acceptance.** 3, 30 and 300 MB in one launch open within about 100 ms of each other, at or near the parent's target, over both routes, the first opening after a launch of the app included; the bytes that come down are bounded by a constant. Nothing lost or doubled where the first answer, the live events and X9's older pages meet, through a reconnect and an engine restart. What a reader of the launch folds from old events (open requests, tools and tasks at work, queued words, mode, model, usage, the plan) is there from the first answer, from an account the host keeps and never rebuilds by reading the launch at each opening.
+- **Edges.** After G4's places (X9). Lands before G4's Find and ended conversations. **Contracts:** X4, X6, X9. **Required.**
+
 ### G12 · One proof of it all — direct
 
 - **Purpose.** Find what falls between the parts.
 - **Acceptance.** Parent-Level Acceptance as one repeatable journey on hosted machines: a Mac reading another Mac, and a Mac reading a Linux host, each over both routes, both kinds, with faults and old peers, twenty sessions on two machines, and the costs at rest beside today's. An agent's steps are witnessed on the route they really take, not from the app's. What it finds is mended.
-- **Edges.** Blocked by G1 to G10. **Required.**
+- **Edges.** Blocked by G1 to G10 and G13. **Required.**
 
 ## Ordering
 
@@ -171,18 +178,19 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| G1 | direct | `1778c5c78b` | `rw10-g1` | in-flight | |
+| G1 | direct | `1778c5c78b` | [X8 #1402](https://github.com/SSFSKIM/MAWS/pull/1402); `rw10-g1b` | in-flight | X8 landed (`05234eb630`). Its screens next, then the full rule for sessions sminos has dropped (`theirsAlone`), which also closes the earlier title that `session.get` and `session.terminalRecord` still give |
 | G2 | direct | `1778c5c78b` | `rw10-g2` | in-flight | |
-| G3 | direct | — | — | not-dispatched | G1's X8 |
-| G4 | spec | `1778c5c78b` | `rw10-g4` | in-flight | |
+| G3 | direct | `05234eb630` | #1412; `rw10-g3` | in-flight | The list of folders is cut by its reader (`9f0152c652`); the rows next |
+| G4 | spec | `1778c5c78b` | `rw10-g4` | in-flight | Places first, then G13, then Find and ended conversations |
 | G5 | direct | — | — | not-dispatched | G1's X8, G4 |
-| G6 | direct | — | — | not-dispatched | G1's X8 |
-| G7 | spec | `1778c5c78b` | `rw10-g7` | in-flight | |
+| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411 | in-flight | A paste too large is refused in words (`d437b19fa2`). Its reads stand on X9 |
+| G7 | spec | `1778c5c78b` | doperpowers #1102, #1103; `rw10-g7` | in-flight | sminos's parts landed (1.160.0, 1.161.0); MAWS's next |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
-| G9 | direct | — | — | not-dispatched | G1's X8 |
+| G9 | direct | `05234eb630` | #1410; doperpowers #1105 | in-flight | |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
 | G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
-| G12 | direct | — | — | not-dispatched | G1–G10 |
+| G12 | direct | — | — | not-dispatched | G1–G10, G13 |
+| G13 | direct | `05234eb630` | with G4 | in-flight | Its design comes before its code and gets one architectural read |
 
 ## Outcomes & Retrospective
 

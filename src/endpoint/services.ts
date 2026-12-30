@@ -10,6 +10,7 @@ import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import type { RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from '../mawsd/client-port';
+import type { MachineParts } from '../mawsd/machine-parts';
 
 export interface EndpointServices {
   /** stateDir: <profile>/mawsd/endpoint, 0700; only `unit` binds the tailnet listener by default. */
@@ -87,6 +88,8 @@ export interface EndpointServices {
    * does: `dispatch('machine', 'channel.history', …)` and `onEvent`'s `channel.changed`.
    */
   channel: { record(entry: NewHostEntry): void };
+  /** RW11 H1: what this machine's parts are, `mawsd`'s to know (machine-parts.ts); absent, nothing is known of them. */
+  parts?: MachineParts;
   log(line: string): void;
 }
 

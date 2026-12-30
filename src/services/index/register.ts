@@ -16,7 +16,7 @@ const setupLocate = (directory: string | null) => locate(directory, () => null);
 
 // `setup` (P5 O7 M9): where a remote setup's registration is checked again (src/services/machine/setup.ts).
 export function registerIndexHandlers(index: Index, { register }: Pick<ServicesBus, 'register'>, setup: SetupGuard = thisGuard()): void {
-  register('session.search', ({ query, sessions }) => ({ hits: index.sessionSearch.search(query, undefined, sessions as AppSessionId[] | undefined), indexing: index.sessionSearch.indexing(), incomplete: index.sessionSearch.incomplete() }));
+  register('session.search', ({ query, sessions, within }) => ({ hits: index.sessionSearch.search(query, undefined, sessions as AppSessionId[] | undefined, within), indexing: index.sessionSearch.indexing(), incomplete: index.sessionSearch.incomplete() }));
   // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): `context.reader` (the endpoint's,
   // written by mawsd's services front alone) routes the reads and the drafts to that reader's state; none is 'owner'.
   register('session.list', ({ includeArchived }, { reader }) => ({ sessions: index.sessions.list({ includeArchived }, reader), revision: index.revision }));

@@ -113,6 +113,7 @@ import { BY_EFFECT, NO_RULE, QUESTION_REQUESTS, type EffectReads } from './by-ef
 import { machineOwnerMembers } from './grants';
 import { higher, isMachineGrade, isRoutingClass, isSessionRank, owns, rankAtLeast, sessionRank } from './grades';
 import { OFFERS, TERMINAL_ROWS, type OfferRow, type Offers } from './offers';
+import { sessionOf } from './whose-session';
 import { aboveCeiling, MachineSetup, SETUP_DIRECTORY_COMMANDS, spawnRefusal, type Policy } from './policy';
 import { readerOf } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
@@ -187,6 +188,14 @@ export type SessionRanks = {
    * placement or once not `current`. A ranks object without it owns nothing.
    */
   owns?(placement: Placement | LaneASession | SheetPlacement): boolean;
+  /**
+   * RW10 X8 (whose-session.ts): the launch of the terminal session sminos holds under an engine session (`launch` null: its
+   * bridge names none), a fact of the session and never of the member; null for none, or once not `current`. A ranks
+   * object without it knows of none.
+   */
+  terminal?(engineSession: string): { launch: string | null } | null;
+  /** RW10 X8: whether sminos holds a record of an engine session now, of either lane, or can't be told to hold none; no answer to whether it ever had one. */
+  recorded?(engineSession: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -354,9 +363,13 @@ class Reads implements EffectReads {
   async holdsArtifact(artifact: Pick<PlacedArtifact, 'sessions' | 'orphan'>, grade: SessionRank): Promise<boolean> {
     const owners = await this.owners();
     const member = this.who.member;
-    // 2026-12-23: a linked session a terminal holds is ranked on that record (at most one of the two lanes has one)
-    const holds = (record: SessionRecord | null) => rankAtLeast(sessionRank(record, member, owners), grade);
-    return holdsArtifact(artifact, owners.includes(member), (s) => holds(this.record(s.target, s.launchedBy)) || holds(this.record({ lane: 'A', session: s.target.session })));
+    // each read here whatever its kind, so that a record of the other kind arriving mid-decision moves it
+    const held = (s: PlacedArtifact['sessions'][number]) => {
+      const terminal = this.record({ lane: 'A', session: s.target.session });
+      const target = sessionOf(s.target, terminal !== null);
+      return target.lane === 'A' ? terminal : this.record(target, s.launchedBy);
+    };
+    return holdsArtifact(artifact, owners.includes(member), (s) => rankAtLeast(sessionRank(held(s), member, owners), grade));
   }
 
   /** 2026-12-23 (targets.ts' `terminal`): whether `engineSession` is a terminal session's the asker holds `view` on. */
@@ -485,6 +498,11 @@ export class Authorizer {
           placement !== null && current() && (recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined) !== null || (placement.target.lane === 'B' && peekRecord(records, { ...placement.target, appSessionId: '' }) !== null)),
         // the question sheet's C6.3 (V2): ownership, read where `holds` reads
         owns: (placement) => placement !== null && current() && owns(recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined), member, owners),
+        terminal: (session) => {
+          const record = current() ? peekRecord(records, { lane: 'A', session }) : null;
+          return record === null ? null : { launch: record.launch ?? null };
+        },
+        recorded: (session) => records.knows?.(session) === false || (peekRecord(records, { lane: 'A', session }) ?? peekRecord(records, { lane: 'B', session, appSessionId: '' })) !== null,
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
       };
