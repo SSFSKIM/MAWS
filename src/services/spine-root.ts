@@ -1090,6 +1090,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
     own: ownFolders(profile, process.execPath, deps.appBundles ?? (() => [])), // U6e (decision 8): no write reaches them
     machine: deps.machine, // RW9 F1
+    sessions: sessionService ?? undefined,
     where: setupGuard.where, // UX wave U6f: the home and platform another machine's outside acts walk under, the folder list's
     // perf-under-load M19: the last missed file event, in mawsd's own directory, so a restart remembers it
     gitMisses: fileMisses(join(profile, DAEMON_FILES.dir, GIT_MISS_FILE)),

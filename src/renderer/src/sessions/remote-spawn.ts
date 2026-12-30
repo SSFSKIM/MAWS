@@ -33,10 +33,12 @@ import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
 import { ipc } from '../ipc/client';
+import { chatVisible, sameChatReader } from './chat-member';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
 import { moveToSession } from './move-to-session';
 import { resetSpawnTargets, restoreHeldAttempts, sameFolder, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
+import { useUnsent } from './start-chat';
 import { useSetup } from './store';
 
 export { chooseSpawnTarget, restoreHeldAttempts, spawnTargetOf, useRemoteSpawn, useSpawnTarget };
@@ -178,10 +180,13 @@ export type SpawnOutcome = { started: true; note?: string } | { started: false; 
 /** Starts the session on the target's machine and moves the tab there. */
 export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge = ipc): Promise<SpawnOutcome> {
   const { from, target, s, doc } = request;
+  const current = sameChatReader();
+  const changed = { started: false, words: SPAWN_WORDS.cancelled, again: null } as const;
   // board ticket 854: the request's intent and mode were drawn before the press; the spawn waits for the tab's intent
   // writes made before it and reads the intent they left (the mode the request names stands for an intent that chose
   // none, the person's default). With none on its way it goes on in the same tick, as before.
   if (writingIntent(from)) await intentWritesSettled(from);
+  if (!current() || !chatVisible(from, true)) return changed;
   const settled = useSetup.getState().intents.get(from);
   const intent = settled ?? request.intent;
   const mode = settled?.permissionMode ?? request.mode;
@@ -193,7 +198,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   // a check on the start the machine took, under its attempt key; "Start a new session", or an attempt the person left
   // for another place: the next key, a new start
   const attempt = request.fresh === true || held?.left === true ? (held?.attempt ?? 0) + 1 : (asked?.attempt ?? 0);
-  const again = request.fresh === true || asked?.open !== true ? null : asked.input;
+  const again = asked?.open === true && (request.fresh !== true || asked.spawned !== undefined) ? asked.input : null;
   const wasUnknown = request.fresh !== true && asked?.unknown === true;
   const key = attempt === 0 ? from : addressOf(machineOf(from), `${bareOf(from)}~${attempt}` as AppSessionId); // an attempt key only
   const attached = attachmentsOf(doc).length > 0;
@@ -202,6 +207,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   // a check on a start that carried one leaves an edit since in the message box, unsent.
   const handed = again === null ? attached : again.brief === undefined;
   const editKept = again?.brief !== undefined && (attached || text !== again.brief);
+  if (asked?.spawned !== undefined) return finishSpawn(request, client, asked.spawned, handed ? 'unsent' : editKept ? 'edit' : 'brief');
   const brief = !handed ? text : null;
   const input: SessionSpawnInput = again ?? {
     checkout,
@@ -214,15 +220,19 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
     ...(target.trust === 'accepted' && { trust: 'accepted' as const }), // P5 O7 M9
   };
   setSpawning(from, again === null ? SPAWN_WORDS.starting(target.name) : SPAWN_WORDS.checking(target.name, editKept));
-  unconfirmed.set(from, { target, input, attempt, open: true, unknown: wasUnknown }); // before it is asked: a reload meanwhile keeps it
+  const pending = { target, input, attempt, open: true, unknown: wasUnknown };
+  unconfirmed.set(from, pending); // before it is asked: a reload meanwhile keeps it
   let spawned: AppSessionId;
   try {
     const result = await client.invoke('session.spawn', input, { machine: target.machine, from: key }); // main keeps the attempt by its key
+    if (!current()) {
+      if (result.ok && result.value.status === 'ok') unconfirmed.keepSuccess(from, pending, result.value.appSessionId);
+      return changed;
+    }
     const unknown = !result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'unknown';
     const timedOut = !result.ok && result.error.code === 'timeout';
     // started: the tab moves on (below); otherwise the attempt stays the tab's, open while main may hold it
-    if (result.ok && result.value.status === 'ok') unconfirmed.delete(from);
-    else unconfirmed.set(from, { target, input, attempt, open: unknown || timedOut, unknown: unknown || (timedOut && wasUnknown) });
+    if (!result.ok || result.value.status !== 'ok') unconfirmed.set(from, { target, input, attempt, open: unknown || timedOut, unknown: unknown || (timedOut && wasUnknown) });
     if (!result.ok && result.error.code === 'timeout') return { started: false, words: SPAWN_WORDS.unconfirmed(target.name, editKept), again: 'check' };
     // An unknown is asked again at the next ask (main queries the same op), never started anew silently: asked again and
     // still unknown, the person may choose to start a new session.
@@ -235,12 +245,18 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   } finally {
     setSpawning(from, null);
   }
+  return finishSpawn(request, client, spawned, handed ? 'send' : editKept ? 'edit' : 'brief');
+}
+
+function finishSpawn({ from, target, doc }: SpawnRequest, client: MawsBridge, spawned: AppSessionId, message: 'brief' | 'edit' | 'send' | 'unsent'): SpawnOutcome {
+  unconfirmed.delete(from);
   markSpawnedHere(spawned); // P5 O7 M8: it leads its sidebar group until its first turn ends
-  if (handed || editKept) rememberRemoteDraft(spawned, doc);
-  if (handed) queueFirstSend(spawned);
+  if (message !== 'brief') rememberRemoteDraft(spawned, doc);
+  if (message === 'send') queueFirstSend(spawned);
+  if (message === 'unsent') useUnsent.setState((s) => ({ unsent: new Map(s.unsent).set(spawned, { machine: target.name, why: null, at: Date.now() }) }));
   moveToSession(from, spawned, client);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);
   });
-  return editKept ? { started: true, note: SPAWN_WORDS.editKept(target.name) } : { started: true };
+  return message === 'edit' ? { started: true, note: SPAWN_WORDS.editKept(target.name) } : { started: true };
 }

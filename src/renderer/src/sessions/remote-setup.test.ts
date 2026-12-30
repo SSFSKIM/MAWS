@@ -201,7 +201,7 @@ describe('the setup’s reads and its act', () => {
       'session.trust.check': trustOf(),
       'session.projects.addFolder': { project: projectOn(OTHER_MACHINE, 'app', '/Users/mini/Developer/GitHub/app'), location: { kind: 'directory', path: '/Users/mini/Developer/GitHub/app/sub' } },
     });
-    await expect(checkTrust(OTHER_MACHINE, 'mini', '/Users/mini/Developer/GitHub/app/sub', fake.client)).resolves.toEqual({ ok: true, trust: trustOf() });
+    await expect(checkTrust(OTHER_MACHINE, 'mini', '/Users/mini/Developer/GitHub/app/sub', undefined, fake.client)).resolves.toEqual({ ok: true, trust: trustOf() });
     await expect(registerFolder(OTHER_MACHINE, 'mini', '/Users/mini/Developer/GitHub/app/sub', fake.client)).resolves.toEqual({ ok: true, checkout: '/Users/mini/Developer/GitHub/app', label: projectOn(OTHER_MACHINE, 'app', '/').name });
     expect(fake.invoked('session.trust.check')).toEqual([{ directory: '/Users/mini/Developer/GitHub/app/sub' }]);
     expect(fake.invoked('session.projects.addFolder')).toEqual([{ directory: '/Users/mini/Developer/GitHub/app/sub' }]);

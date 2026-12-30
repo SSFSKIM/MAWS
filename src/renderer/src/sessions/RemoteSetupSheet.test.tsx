@@ -16,6 +16,7 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerCloseGuard, workOf } from '../keymap/actions-runtime';
 import { panelHost, registerPanelTool } from '../panel/host';
 import { useLayout } from '../stores/layout';
+import { useMachines } from '../stores/machines';
 import { intent, MESSAGE, putIntent } from '../test-support/setup-intents';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { closeDialog, openDialog, useDialogs } from './dialogs';
@@ -57,6 +58,52 @@ afterEach(() => {
   act(() => closeDialog());
   cleanup();
   delete (window as { maws?: PreloadBridge }).maws;
+});
+
+describe('reviewing trust after Send in a registered folder outside home', () => {
+  const path = '/Volumes/Work/app';
+  const folder = { path, id: 'id-app', binding: 'f1.app' };
+  const target = { machine: OTHER_MACHINE, name: 'mini', checkout: path, key: KEY, folder };
+  const review = (capabilities: string[]) => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-12-30T00:00:00Z', generation: 1, carrier: 'relay', capabilities }]);
+    const then = vi.fn();
+    act(() => openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: TAB, target, then } }));
+    return then;
+  };
+  afterEach(() => useMachines.setState(useMachines.getInitialState()));
+
+  it('shows what that binding would load and keeps it for the accepted start', async () => {
+    const trust = trustOf({ directory: path, trustKey: path, found: [{ file: '.mcp.json', summary: '1 MCP server: build' }] });
+    install({ 'folder.trust': { status: 'read', trust } });
+    const retry = review(['rl2.folders', 'rl2.folders.start', 'rl2.folders.trust']);
+    expect(fake.invoked('session.trust.check')).toEqual([]);
+    expect(fake.invoked('folder.trust')).toEqual([{ binding: folder.binding }]);
+    expect(fake.machines('folder.trust')).toEqual([OTHER_MACHINE]);
+    const accept = await screen.findByRole('button', { name: SETUP_WORDS.trustAndStart });
+    expect(screen.getByRole('dialog').textContent).toContain('1 MCP server: build');
+    expect(retry).not.toHaveBeenCalled();
+    fireEvent.click(accept);
+    expect(spawnTargetOf(TAB, KEY)).toEqual({ ...target, trust: 'accepted' });
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it('does not ask by path if the folder was replaced', async () => {
+    install({ 'folder.trust': { status: 'refused', reason: 'replaced' } });
+    const retry = review(['rl2.folders', 'rl2.folders.start', 'rl2.folders.trust']);
+    expect((await screen.findByRole('alert')).textContent).toContain(folderNotice('replaced', 'mini').title);
+    expect(fake.invoked('session.trust.check')).toEqual([]);
+    expect(screen.queryByRole('button', { name: SETUP_WORDS.trustAndStart })).toBeNull();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('keeps the home-only trust read and its words on an older machine', async () => {
+    install();
+    review(['rl2.folders', 'rl2.folders.start']);
+    expect(fake.invoked('folder.trust')).toEqual([]);
+    expect(fake.invoked('session.trust.check')).toEqual([{ directory: path }]);
+    await act(() => fake.fail('session.trust.check', 'outside-home', 'internal', { refusal: 'outside-home' }));
+    expect(screen.getByRole('alert').textContent).toBe(SETUP_WORDS.outsideHome('mini'));
+  });
 });
 
 describe('setting a project up on another machine', () => {

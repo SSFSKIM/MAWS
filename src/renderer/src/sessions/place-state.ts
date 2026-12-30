@@ -23,7 +23,7 @@ export type PlaceState = { machine: MachineRef; name: string; path: string | nul
   | { is: 'waiting' }
   | { is: 'away'; words: string; since: string | null } // `words`: what is known to keep the link down
   | { is: 'left'; words: string; signIn: boolean } // no machine of this Mac's any more; `signIn`: signing in brings it back
-  | { is: 'no'; what: FolderReason | NoFolder; older?: true } // `older`: its MAWS opens no folder before a chat
+  | { is: 'no'; what: FolderReason | NoFolder; older?: true; spawnOnly?: true } // `older`: its MAWS opens no folder before a chat
 );
 
 /** A path as the person writes it, from the home it is under, of either system. */
@@ -35,8 +35,8 @@ type Roster = Pick<ReturnType<typeof useMachines.getState>, 'roster' | 'machines
 function leftOf({ roster, machines }: Roster, standing: OrgStanding | null, machine: MachineRef, name: string): { words: string; signIn: boolean } | null {
   const entry = machines.get(machine);
   if (entry?.refusal === 'removed') return { words: GONE_WORDS.device(name), signIn: false };
-  if (entry !== undefined || roster !== 'answered') return null;
   if (standing === 'signed-out') return { words: PLACE_LEFT.signedOut(name), signIn: true };
+  if (entry !== undefined || roster !== 'answered') return null;
   if (standing === 'removed') return { words: GONE_WORDS.removed, signIn: false };
   const namesake = [...machines.values()].some((other) => other.name === name);
   return { words: namesake ? PLACE_LEFT.namesake(name) : GONE_WORDS.left(name), signIn: false };
@@ -62,7 +62,12 @@ function stateOf(tab: AppSessionId, roster: Roster, phase: ReturnType<typeof lin
   if (target.checkout === null) return { ...base, is: 'no', what: 'choose', ...(opensFolders(machine) === false && { older: true as const }) };
   if (target.checkout === HOME_CHECKOUT) return { ...base, is: 'no', what: 'home' };
   const said = folderStandingOf(tab);
-  if (said?.at === 'refused') return { ...base, is: 'no', what: said.reason };
+  if (said?.at === 'refused') {
+    // A path picked from the machine's projects, never opened as a folder, needs only a spawn grant.
+    // The machine still checks the checkout and the grant. A binding whose owner changed has no such fallback.
+    const spawnOnly = said.reason === 'owners-only' && target.folder === undefined && roster.machines.get(machine)?.rights?.includes('spawn') !== false;
+    return { ...base, is: 'no', what: said.reason, ...(spawnOnly && { spawnOnly: true as const }) };
+  }
   if (said?.at === 'unreached') return { ...base, is: 'no', what: 'unreached' };
   if (said?.at === 'opening') return { ...base, is: 'waiting' };
   const place = placeOf(tab);
@@ -96,4 +101,4 @@ export function usePlaceState(tab: AppSessionId): PlaceState | null {
 // whose files aren't shown (an older machine, a home, MAWS's own) still starts a chat.
 const HOLDS_SEND: ReadonlySet<string> = new Set<FolderReason | NoFolder>(['gone', 'replaced', 'unconfirmed', 'unreadable', 'enrollment', 'no-folder', 'outside-home', 'symlink-escape', 'owners-only', 'protected']);
 /** Whether nothing may be sent into the place as it stands. */
-export const holdsSend = (state: PlaceState | null): boolean => state !== null && (state.is === 'away' || state.is === 'left' || (state.is === 'no' && HOLDS_SEND.has(state.what)));
+export const holdsSend = (state: PlaceState | null): boolean => state !== null && (state.is === 'away' || state.is === 'left' || (state.is === 'no' && !state.spawnOnly && HOLDS_SEND.has(state.what)));

@@ -12,6 +12,7 @@ import type { SessionSpawnInput } from '@shared/ipc/schema/session';
 import { ElsewhereSchema, type Elsewhere } from '@shared/machine/folder-binding';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { ipc } from '../ipc/client';
+import { chatVisible, chooseForReader } from './chat-member';
 import { holdIntentWrite } from './intent-writes';
 import { useSetup } from './store';
 
@@ -39,13 +40,19 @@ const UNCONFIRMED = 'maws.spawn.unconfirmed:';
 // `left` (the final review): the person chose another place (or machine) while it was held: the attempt is theirs no more
 // (no reload restores its place, no Send asks after it), but its number is kept, so the next start takes the next key and
 // main, which answers a key it still holds with that key's own attempt, never takes it for the old one.
-export type Unconfirmed = { target: SpawnTarget; input: SessionSpawnInput; attempt: number; open: boolean; unknown: boolean; left?: true };
+// A success delivered while the writer was away stays open for their next Send, even if the machine has since
+// upgraded to folder starts. That check uses `spawned` here: main already let go of its answer.
+export type Unconfirmed = { target: SpawnTarget; input: SessionSpawnInput; attempt: number; open: boolean; unknown: boolean; left?: true; spawned?: AppSessionId };
 export const unconfirmed = {
   get(tab: AppSessionId): Unconfirmed | null {
     const kept = sessionStorage.getItem(UNCONFIRMED + tab);
-    return kept === null ? null : (JSON.parse(kept) as Unconfirmed);
+    return kept === null || !chatVisible(tab, true) ? null : (JSON.parse(kept) as Unconfirmed);
   },
   set: (tab: AppSessionId, value: Unconfirmed) => sessionStorage.setItem(UNCONFIRMED + tab, JSON.stringify(value)),
+  keepSuccess(tab: AppSessionId, asked: Unconfirmed, spawned: AppSessionId): void {
+    // No read as the new member, and never bring back an attempt the writer left or replaced.
+    if (sessionStorage.getItem(UNCONFIRMED + tab) === JSON.stringify(asked)) unconfirmed.set(tab, { ...asked, spawned });
+  },
   delete: (tab: AppSessionId) => sessionStorage.removeItem(UNCONFIRMED + tab),
   clear() {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith(UNCONFIRMED)) sessionStorage.removeItem(key);
@@ -71,9 +78,10 @@ export const samePlace = (a: SpawnTarget, b: SpawnTarget | null): boolean => b !
 export const sameFolder = (a: SpawnTarget, b: SpawnTarget | null): boolean => b !== null && samePlace(a, b) && (a.folder === undefined || b.folder === undefined || a.folder.id === b.folder.id);
 
 export const useRemoteSpawn = create<RemoteSpawnStore>()((set) => ({
-  chosen: heldTargets(),
+  chosen: new Map(),
   spawning: new Map(),
   choose(tab, target) {
+    if (target !== null ? !chooseForReader(tab) : !chatVisible(tab)) return;
     // another machine chosen (or this Mac), or 2026-11-06 another place there: the held attempt is the person's to leave,
     // so a reload restores, and the next Send asks after, only the place the chip names
     const held = unconfirmed.get(tab);
@@ -91,6 +99,7 @@ export const useRemoteSpawn = create<RemoteSpawnStore>()((set) => ({
 /** The tab's choice forgotten here alone: its chat runs elsewhere now, and its intent goes. */
 export function dropTarget(tab: AppSessionId): void {
   heldThere.delete(tab);
+  writing.delete(tab);
   useRemoteSpawn.setState((s) => {
     if (!s.chosen.has(tab)) return s;
     const chosen = new Map(s.chosen);
@@ -113,13 +122,13 @@ const elsewhereOf = ({ trust: _trust, ...elsewhere }: SpawnTarget): Elsewhere =>
 const same = (a: Elsewhere | undefined, b: Elsewhere | undefined): boolean =>
   a === b || (a !== undefined && b !== undefined && JSON.stringify(ElsewhereSchema.parse(a)) === JSON.stringify(ElsewhereSchema.parse(b)));
 const heldThere = new Set<AppSessionId>(); // the tabs whose intent was seen to hold a choice, so one without it says it was left
-const writing = new Map<AppSessionId, number>(); // the tabs whose choice is on its way to the intent, by the latest write
+const writing = new Map<AppSessionId, symbol>(); // the tabs whose choice is on its way to the intent, by the latest write
 
 async function keep(tab: AppSessionId, target: SpawnTarget | null): Promise<void> {
   const elsewhere = target === null ? undefined : elsewhereOf(target);
   const intent = useSetup.getState().intents.get(tab);
   if (intent !== undefined && !writing.has(tab) && same(intent.elsewhere, elsewhere)) return;
-  const write = (writing.get(tab) ?? 0) + 1;
+  const write = Symbol();
   writing.set(tab, write);
   const asked = ipc.invoke('session.intent.patch', { appSessionId: tab, patch: { elsewhere: elsewhere ?? null } });
   // a start on this Mac waits until the intent says this Mac again; one on another machine is given the choice itself
@@ -150,8 +159,13 @@ export function connectElsewhere(): () => void {
   const all = (intents: ReadonlyMap<AppSessionId, SetupIntent>, before?: ReadonlyMap<AppSessionId, SetupIntent>) => {
     for (const [tab, intent] of intents) if (before?.get(tab) !== intent) take(intent);
   };
+  restoreHeldAttempts();
   all(useSetup.getState().intents);
-  return useSetup.subscribe((s, was) => void (s.intents !== was.intents && all(s.intents, was.intents)));
+  return useSetup.subscribe((s, was) => {
+    // A discard elsewhere also forgets the writer. Don't leave their attempt for the next reader to claim.
+    if (s.removed !== was.removed) for (const tab of s.removed) if (!was.removed.has(tab)) unconfirmed.delete(tab);
+    if (s.intents !== was.intents) all(s.intents, was.intents);
+  });
 }
 
 /** The machines of the attempts still held, chosen again (what loading the page does; tests: a reload). */

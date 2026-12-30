@@ -124,6 +124,10 @@ describe('the remote setup’s rows', () => {
     expect(reached(f, from, 'session.spawn')).toEqual([]);
     expect(await admitted(b, await stepped(f, b, 'session.spawn', spawn))).toEqual({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
     expect(f.spine.claimed.at(-1)).toMatchObject({ name: 'session.spawn', input: spawn });
+    const project = { ...spawn, until: 'ready' };
+    expect(await admitted(b, await stepped(f, b, 'session.spawn', project))).toEqual({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
+    expect(f.spine.claimed.at(-1)).toMatchObject({ name: 'session.spawn', input: project });
+    expect(await act(b, await stepped(f, b, 'session.spawn', { ...project, checkout: '/elsewhere' }))).toBe('unknown-checkout');
     expect(await admitted(a, await stepped(f, a, 'session.spawn', { ...spawn, trust: 'accepted' }))).toEqual({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
     expect(f.spine.claimed.at(-1)).toMatchObject({ name: 'session.spawn', input: { ...spawn, trust: 'accepted' } });
     // still the spawn guard's otherwise: a checkout the machine doesn't know
