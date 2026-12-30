@@ -19,6 +19,12 @@ describe('the app’s rows of an older page', () => {
   it('are all there are at the launch’s beginning', async () => {
     expect(await minutes(page([4, 5], 4, true), [row(1), row(9)])).toEqual([1, 9]);
   });
+  it('keeps the last page retryable until the side threads have been read, even on a rejected read', async () => {
+    const last = page([1], 1, true);
+    expect(await minutes(last, null)).toBe('host_unavailable');
+    expect(await withOlderRows(Promise.resolve(last), Promise.reject(new Error('link')))).toMatchObject({ ok: false });
+    expect(await minutes(last, [])).toBeUndefined(); // successfully read an empty list
+  });
   it('are left out where they can’t be read, and of a page that isn’t there', async () => {
     expect(await minutes(page([4], 4), null)).toBeUndefined();
     expect(await minutes({ ok: true, value: { page: null } } as CommandResult<CommandName>, [row(1)])).toBeUndefined();

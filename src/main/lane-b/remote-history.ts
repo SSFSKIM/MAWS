@@ -181,10 +181,13 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
   const total = typeof input.limit === 'number' ? input.limit : null;
   const events: SessionEvent[] = [];
   let cursor = typeof input.afterSeq === 'number' ? input.afterSeq : 0;
+  // A gap told separately marks its place for the transcript, not coverage for other readers.
+  let skipped = false;
   let lost = false;
   const gaps: Array<[string, { seq: number }]> = []; // said once the read answers: one started again says its own
   for (;;) {
     if (page.omitted !== undefined) {
+      skipped = true;
       const seq = page.omitted.seq ?? page.lastSeq;
       const launch = deps.launch();
       deps.log(`${said}: row ${seq} alone is past the channel's budget; left out${launch === null ? '' : ', a gap at its place'}`);
@@ -195,7 +198,7 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
     lost ||= page.historyUnavailable === true;
     const full = total !== null && events.length >= total;
     if (page.complete || page.lastSeq <= cursor || full) {
-      const value: Events = { events, lastSeq: Math.max(cursor, page.lastSeq), complete: page.complete && !full, ...(lost && { historyUnavailable: true as const }), ...(earlier !== undefined && { earlier }), ...(olderMessage !== undefined && { olderMessage }) };
+      const value: Events = { events, lastSeq: Math.max(cursor, page.lastSeq), complete: page.complete && !full && !skipped, ...((lost || (skipped && events.length === 0)) && { historyUnavailable: true as const }), ...(earlier !== undefined && { earlier }), ...(olderMessage !== undefined && { olderMessage }) };
       for (const [launch, at] of gaps) deps.gap(launch, at);
       return { ok: true, value } as Result;
     }
@@ -229,6 +232,8 @@ async function readWhole(link: RemoteLink, input: Record<string, unknown>, deps:
   let cursor = typeof input.afterSeq === 'number' ? input.afterSeq : null;
   let lastSeq = cursor ?? 0;
   let size = Math.min(most, total ?? most);
+  // A gap told separately marks its place for the transcript, not coverage for other readers.
+  let skipped = false;
   let lost = false;
   let earlier: Events['earlier']; // ticket 777: the first page's cursor into the transcript before the launch
   let olderMessage: Events['olderMessage']; // and what it says of that history
@@ -254,6 +259,7 @@ async function readWhole(link: RemoteLink, input: Record<string, unknown>, deps:
       const seq = (cursor ?? 0) + 1;
       const launch = deps.launch();
       deps.log(`${said}: row ${seq} alone is too large for the channel; left out${launch === null ? '' : ', a gap at its place'}`);
+      skipped = true;
       leftOut.push(launch === null ? null : [launch, { seq }]);
       cursor = lastSeq = seq;
       continue;
@@ -281,7 +287,7 @@ async function readWhole(link: RemoteLink, input: Record<string, unknown>, deps:
     const full = total !== null && events.length >= total;
     // a subagent's slice of a page may hold none of its events while the launch reads on
     if (page.complete || (page.events.length === 0 && agentId === undefined) || !advanced || full) {
-      const value: Events = { events, lastSeq, complete: page.complete && !full, ...(lost && { historyUnavailable: true as const }), ...(earlier !== undefined && { earlier }), ...(olderMessage !== undefined && { olderMessage }) };
+      const value: Events = { events, lastSeq, complete: page.complete && !full && !skipped, ...((lost || (skipped && events.length === 0)) && { historyUnavailable: true as const }), ...(earlier !== undefined && { earlier }), ...(olderMessage !== undefined && { olderMessage }) };
       return { ok: true, value } as Result;
     }
     cursor = page.lastSeq;

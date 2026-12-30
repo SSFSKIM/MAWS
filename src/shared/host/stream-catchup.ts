@@ -89,6 +89,7 @@
 // replaces it replaces whole, on a return too. Its places are good for the build that gave them, which goes with every ask
 // (`build`); an engine host that knows nothing of it can't go on from them, so the stream starts over.
 import type { SessionEvent } from '../graph/events';
+import { basisOf, type OpeningBasis } from '../graph/opening-basis';
 import type { OpeningAnswer } from '../ipc/schema/session';
 import { sanitiseListId } from '../engine/task-list';
 import { beginsAt, firstRows } from './first-rows';
@@ -276,7 +277,8 @@ class Stream implements StreamHandle {
   asking: { held: Array<[name: string, payload: Record<string, unknown>]>; bytes: number } | null = null;
   /** The opening the reader can go on from. A cursor carries the build but not the time of the original cut:
    * on a fresh channel we send at most the newest share, and main still knows the exact cutoff. */
-  basis: { build: string | null; rowsSince: number | null } | null;
+  basis: OpeningBasis | null;
+  rowsSince: number | null = null;
   /** RW5: reads of the app's rows started outside an opening, so an older answer never replaces a newer one, and the latest answered. */
   rowReads = 0;
   rowsRead = 0;
@@ -293,12 +295,15 @@ class Stream implements StreamHandle {
     public first: boolean,
     build: string | null,
   ) {
-    this.basis = light && cursor !== null ? { build, rowsSince: null } : null;
+    this.basis = cursor !== null && (light || build !== null) ? basisOf(app, { launchId: cursor.epoch, build }) : null;
   }
 
   /** Adopt the same facts whether an opening came at subscription, on request or during catch-up. */
   adopt(opening: OpeningAnswer): void {
-    if (!opening.after) this.basis = { build: opening.build ?? null, rowsSince: beginsAt(opening) };
+    if (!opening.after) {
+      this.basis = basisOf(this.app, opening);
+      this.rowsSince = beginsAt(opening);
+    }
     this.epoch = opening.launchId;
   }
 }
@@ -322,7 +327,7 @@ export class SessionStreams {
   /** A stream of `request.app` for `sink`: answered (`subbed`, or `end`), then streamed. */
   openStream(request: OpenStream, sink: StreamSink): StreamHandle {
     const light = request.light === true && request.view === 'full';
-    const stream = new Stream(sink, request.app, request.view, request.cursor, request.from, light, light && request.first === true, request.build ?? null);
+    const stream = new Stream(sink, request.app, request.view, request.cursor, request.from, light, request.first === true, request.build ?? null);
     this.#streams.add(stream);
     void this.#open(stream, 'open');
     return stream;
@@ -537,7 +542,10 @@ export class SessionStreams {
       sink.subbed(mode, this.#at(stream));
       stream.answered = true;
       stream.lost = mode === 'missing';
-      if (mode !== 'replay') stream.basis = null;
+      if (mode !== 'replay') {
+        stream.basis = null;
+        stream.rowsSince = null;
+      }
       if (reset) sink.reset?.();
     }
     sink.snap(this.#at(stream), this.#forReader(stream, { status, ...state }), 'state');
@@ -570,7 +578,7 @@ export class SessionStreams {
 
   /** Every first-protocol state is bounded, including whole and after, journal fallback, updates and repairs. */
   #forReader(stream: Stream, values: Partial<Record<StreamPart, unknown>>): Partial<Record<StreamPart, unknown>> {
-    if (Array.isArray(values.rows) && (stream.basis?.build != null || this.#first(stream))) return { ...values, rows: firstRows(values.rows as SessionEvent[], stream.basis?.rowsSince ?? null) };
+    if (Array.isArray(values.rows) && (stream.basis?.build != null || this.#first(stream))) return { ...values, rows: firstRows(values.rows as SessionEvent[], stream.rowsSince) };
     return values;
   }
 
@@ -1109,6 +1117,7 @@ export class SessionStreams {
         this.#told(stream, opening, {}, this.#isShort(opening));
         this.#release(stream);
         this.#ready(stream);
+        this.#tellAsked(stream);
         return void this.#pump(stream);
       }
       if (stream.basis.build !== null) return void this.#open(stream, 'missing');

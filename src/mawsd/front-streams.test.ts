@@ -91,6 +91,42 @@ const cursorOf = (event: SessionEvent) => {
 };
 
 describe('a front client’s session streams', () => {
+  const notice = (host: FakeEngineHost, seq: number, text = 'hello') => ({ ...host.event(host.session('s1'), seq, 0), kind: 'notice.posted', text, level: 'info', key: null } as SessionEvent);
+
+  it('revalidates a bounded cursor on a fresh follow, before replay or another window ask', async () => {
+    const { host, client } = lab({ opens: () => true, firsts: () => true });
+    const s = host.add('s1');
+    const cursor = { launchId: s.launchId, seq: 1, idx: 0, build: 'displaced' };
+    host.write('s1', [notice(host, 1)]);
+    host.write('s1', [notice(host, 2)]);
+    const c = client();
+    expect(await c.request('session.follow', { sessions: [{ appSessionId: 's1', cursor }], live: true })).toMatchObject({ ok: true });
+    expect(c.events().filter((m) => m.name === 'session.opened').map((m) => m.payload.opening)).toEqual([null]);
+    expect(c.batched('s1')).toEqual([]);
+    expect(s.launchId).toBe(cursor.launchId);
+  });
+
+  it('answers an open queued behind a local overflow recovery even if no more events come', async () => {
+    const host = new FakeEngineHost();
+    host.add('s1');
+    host.write('s1', [notice(host, 1)]);
+    const streams = new FrontStreams({
+      read: async (name, input) => host.answer(name, input),
+      liveSessions: async () => ['s1'], opens: () => true, firsts: () => true, rows: async () => [], log() {},
+    });
+    cleanups.push(() => streams.stop());
+    host.hosts.onRaw('engine-host', ({ name, payload }) => streams.liveEvent(name, payload));
+    const client = streams.follower(() => {});
+    await client.follow({ sessions: [], live: true });
+    expect(await client.open('s1', true)).toBe(true);
+    streams.relinked();
+    host.write('s1', [notice(host, 2, 'x'.repeat(2_100_000))]);
+    let told = false;
+    void client.open('s1', true).then((yes) => (told = yes));
+    await new Promise<void>((done) => setImmediate(done));
+    expect(told).toBe(true);
+  });
+
   it('sends a stream’s replace-whole parts, its status first, before the first replayed event, then the events after the cursor', async () => {
     const { host, client } = lab();
     host.add('s1');

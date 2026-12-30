@@ -10,7 +10,7 @@ import type { SpineView } from '@shared/spine/view';
 import { startPortAnswers } from '../client/port-answers';
 import type { DaemonStatusWatch } from '../hosts';
 import { clientOfId } from '../ipc/clients';
-import type { FilesChanged } from '@shared/ipc/schema/files';
+import type { EventPayload } from '@shared/ipc/schema';
 import { createMirrorSpineView } from './spine-mirror';
 import { installDaemonE2eSeams } from './daemon-e2e-seams';
 import { createWatchReplay, type WatchReplay, type WatchReplayOptions } from './watch-replay';
@@ -20,7 +20,7 @@ export interface DaemonSpineOptions {
   daemon: DaemonStatusWatch;
   port: ClientPort; // main's Electron port
   browserSocket(): string | null; // this app's cua socket directory, once the browser runs
-  emit(name: 'files.changed', payload: FilesChanged): void; // P5 O3-E: main's emit, for the watch replay's invalidations
+  emit<N extends 'files.changed' | 'session.opened'>(name: N, payload: EventPayload<N>): void; // P5 O3-E: main's emit, for the watch replay's invalidations
   budgetsMs?: WatchReplayOptions['budgetsMs']; // the machine host's (COMMAND_BUDGETS_MS): the watch replay answers a page within git.watch's
 }
 
@@ -36,7 +36,7 @@ export interface DaemonSpine {
 
 export function startDaemonSpine({ hosts, daemon, port, browserSocket, emit, budgetsMs }: DaemonSpineOptions): DaemonSpine {
   const log = (line: string) => console.log(line);
-  const mirror = createMirrorSpineView({ hosts, spineRefused: () => daemon.status()?.spine?.refused ?? null, onDaemonStatus: daemon.onStatus, browserSocket, log });
+  const mirror = createMirrorSpineView({ hosts, spineRefused: () => daemon.status()?.spine?.refused ?? null, onDaemonStatus: daemon.onStatus, browserSocket, reset: (appSessionId) => emit('session.opened', { appSessionId, opening: null, rows: [] }), log });
   const stopAnswers = startPortAnswers({ hosts, port, clientOfId, log });
   // the spine's state (a load the lock refused, one that succeeded after) changes at no host transition: host.status
   // reads it from the daemon's status, read again at each change of the mirror's availability

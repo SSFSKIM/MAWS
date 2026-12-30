@@ -100,6 +100,7 @@ import { marked, marksApart, OPENING_MAX_BYTES, spelled, type OpeningEvent } fro
 import { LightLaunch, type FirstOpening, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch';
 import { OpeningSchema, type LaunchTally, type OpeningAnswer } from '@shared/ipc/schema/session';
 import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
+import { basisOf, samePlaces, type OpeningBasis } from '@shared/graph/opening-basis';
 import { HeldMessages } from '@shared/graph/takes-back';
 import { beginsAt, firstRows } from '@shared/host/first-rows';
 import { sanitiseListId } from '@shared/engine/task-list';
@@ -235,11 +236,9 @@ export interface KeptApp {
 }
 /** RW5: the launch as it is held here, with what its opening said of the transcript before it. */
 export interface HeldLaunch {
-  launchId: string;
+  basis: OpeningBasis;
   launch: LightLaunch;
   before: { earlier?: EventId; olderMessage?: true; olderMessageKnown?: boolean };
-  /** RW10 G13: the engine host's build that placed its events, where the machine bounds an opening; null where it told all of it. */
-  build: string | null;
   /** RW10 G13: of one held from a place on. The time of the cut stays with the copy across channel changes. */
   messages: HeldMessages | null;
   rowsSince: number | null;
@@ -250,7 +249,7 @@ export interface HeldLaunch {
 }
 /** RW5: an opening as it was read: its events marked, but for those this build can't read (`unread`, the first one's place). */
 interface ReadOpening {
-  launchId: string;
+  basis: OpeningBasis;
   events: OpeningEvent[];
   after: LaunchPlace | null;
   lightThrough: number | null;
@@ -358,7 +357,7 @@ export class RemoteSession {
     // of a session a send kept followed too, whose own last record and place count for no more than what may be kept
     const { record, launch, rows, cursor, history } = kept ?? { record: null, launch: null, rows: [], cursor: null, history: null };
     this.state.record = record;
-    this.state.launch = launch?.launchId ?? null;
+    this.state.launch = launch?.basis.launchId ?? null;
     [this.#held, this.#rows, this.#cursor, this.#history] = [launch, rows, cursor, history];
   }
 
@@ -850,7 +849,7 @@ export class RemoteSession {
         this.#ended(reason, why);
       },
     };
-    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const, first: true as const, build: this.#held?.build ?? null }) }, sink);
+    this.#sub = this.#view.subscribe({ session: { lane: 'B', id: this.state.app }, view: 'full', cursor: this.#cursor, ...(this.#unlit ? {} : { light: true as const, first: true as const, build: this.#held?.basis.build ?? null }) }, sink);
     // RW10 G13: from one that bounds its openings it is read once what comes first is painted
     if (this.#held === null && this.#cursor === null && this.#mayOpen() && !peerLists(this.link, FIRST_ANSWER_CAPABILITY)) this.#recent = this.#deps.recentContent?.() ?? null; // of this opening, whatever became of the last
     if (this.state.record !== null) this.#deps.subscribed?.();
@@ -889,7 +888,7 @@ export class RemoteSession {
 
   /** RW10 G13: the app's own rows as the machine has them now, for a page of an older launch. */
   olderRows(read: () => Promise<readonly SessionEvent[] | null>): Promise<readonly SessionEvent[] | null> {
-    this.#olderRows ??= read();
+    this.#olderRows ??= read().catch(() => null);
     const asked = this.#olderRows;
     return asked.then((rows) => {
       if (rows === null && this.#olderRows === asked) this.#olderRows = null;
@@ -913,21 +912,23 @@ export class RemoteSession {
     if (this.#windows === 'nothing') this.#windows = 'unsure';
   }
 
-  /**
-   * The machine has the launch `launchId` no more, or can't give its content, or its engine host doesn't know a cursor
-   * into the history before it (null: whichever is held): what is held of it is asked for anew.
-   */
-  lost(launchId: string | null): void {
-    if (!this.#running || this.#held === null || (launchId !== null && this.#held.launchId !== launchId)) return;
-    this.#held = null;
-    this.#windows = 'unsure';
-    if (this.#sub !== null) this.#reopen();
+  /** A negative read can retire only the copy it was issued against, even across a
+   * resubscription or a replacement with the very same launch and build. */
+  lossOf(asked?: OpeningBasis): () => void {
+    const basis = this.#held?.basis;
+    const token = this.#token;
+    return () => {
+      if (!this.#running || this.#token !== token || !basis || this.#held?.basis !== basis || (asked && !samePlaces(basis, asked))) return;
+      this.#held = null;
+      this.#windows = 'unsure';
+      if (this.#sub !== null) this.#reopen();
+    };
   }
 
   #tell(): boolean {
     this.#flush();
     if (this.#held === null) return this.#refuse(); // what was on its way ended it (`#yield`)
-    const { launchId, launch, before, gaps, build } = this.#held;
+    const { basis: { launchId, build }, launch, before, gaps } = this.#held;
     const text = build === null ? launch.text() : launch.first();
     if ('text' in text && text.bytes > OPENING_MAX_BYTES) return this.#refuse(); // it grew past what one carries: read as before
     if (this.#windows !== 'here') this.#rowsOwed = []; // the opening has them
@@ -961,23 +962,23 @@ export class RemoteSession {
   }
 
   /** An opening the stream brought: held, and what of it the windows lack told. False when they have to ask again. */
-  #take({ launchId, events: opened, after, lightThrough, before, bounded, unread }: ReadOpening): boolean {
+  #take({ basis, events: opened, after, lightThrough, before, bounded, unread }: ReadOpening): boolean {
     const held = this.#held;
-    const build = after === null ? (bounded?.build ?? null) : (held?.build ?? null);
-    const since = held?.launchId === launchId ? held.launch.place : null;
-    if (after !== null && (since === null || (bounded?.build ?? null) !== build)) {
+    const { launchId, build } = basis;
+    const since = held?.basis.launchId === launchId ? held.launch.place : null;
+    if (after !== null && !samePlaces(held?.basis ?? null, basis)) {
       this.#held = null;
       this.#windows = 'unsure';
       this.#reopen(); // what it goes on from is not held
       return false;
     }
     // RW10 G13: what replaces the launch as it was held has a gap to it, or is of another build's places
-    const replaces = after === null && (bounded?.kind === 'first' || (since !== null && (build !== null || held!.build !== null)));
+    const replaces = after === null && (bounded?.kind === 'first' || (since !== null && (build !== null || held!.basis.build !== null)));
     if (after === null) {
       const launch = bounded ? LightLaunch.of(bounded) : new LightLaunch();
       if (!bounded) launch.push(opened, lightThrough);
       const messages = bounded?.from ? new HeldMessages(bounded.from, opened) : null;
-      this.#held = { launchId, launch, build, messages, rowsSince: bounded ? beginsAt(bounded) : null, before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [] };
+      this.#held = { basis, launch, messages, rowsSince: bounded ? beginsAt(bounded) : null, before, over: opened.some((event) => event.kind === 'process.exited'), gaps: [] };
     }
     const copy = this.#held!;
     const here = this.#windows === 'here';
@@ -1002,7 +1003,7 @@ export class RemoteSession {
     return follows;
   }
 
-  #tellSince({ launchId, launch, build }: HeldLaunch, since: LaunchPlace | null): void {
+  #tellSince({ basis: { launchId, build }, launch }: HeldLaunch, since: LaunchPlace | null): void {
     const opening = launch.opening(since);
     const { events: told, light } = marksApart(opening.events);
     if (light.length > 0) return this.#sayOpened(launchId, opening, { after: since ?? { seq: 0, idx: -1 }, ...(build !== null && { build, kind: 'after' as const }) }, this.#rowsOwed.splice(0)); // placed among its events there
@@ -1037,10 +1038,10 @@ export class RemoteSession {
       return null;
     });
     if (unread !== null) this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: an opening holds events that don't read, the first at ${JSON.stringify(unread)}; a gap there`);
-    const { launchId, light, lightThrough, after, earlier, olderMessage, olderMessageKnown } = frame.value;
+    const { light, lightThrough, after, earlier, olderMessage, olderMessageKnown } = frame.value;
     const events = marked(read as SessionEvent[], light.filter(({ at }) => read[at] != null)).filter((event) => event !== null);
     return {
-      launchId,
+      basis: basisOf(this.state.app, frame.value),
       events,
       after: after ?? null,
       lightThrough,
@@ -1218,7 +1219,7 @@ export class RemoteSession {
       if (this.#deps.attentionFed?.() !== true) this.#emit('attention.changed', { appSessionId: app, items });
       this.#deps.attentionChanged?.();
     }
-    if (Array.isArray(value.rows)) this.#readRows(value.rows, opening?.after === null && (opening.bounded !== null || this.#held?.build != null));
+    if (Array.isArray(value.rows)) this.#readRows(value.rows, opening?.after === null && (opening.bounded !== null || this.#held?.basis.build != null));
     if (value.tally !== undefined) { // RW10 G13
       delete this.#lastParts.tally;
       if (value.tally !== null) this.#lastParts.tally = this.#emit('session.tally', { appSessionId: app, tally: value.tally })?.tally;
@@ -1438,7 +1439,7 @@ export class RemoteSession {
 
   /** Live and packed continuations have the same effect on what the copy can answer. */
   #append(held: HeldLaunch, batch: OpeningEvent[], lightThrough: number | null = null): void {
-    const { messages, launchId } = held;
+    const { messages, basis: { launchId } } = held;
     held.launch.push(batch, lightThrough);
     held.over ||= batch.some((event) => event.kind === 'process.exited');
     if (messages === null) return;

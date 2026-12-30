@@ -418,9 +418,11 @@ describe('the spine mirror (Interfaces §F)', () => {
     };
     opened('one', 3, 0);
     opened('one', 7, 2, { seq: 3, idx: 0 });
-    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', seq: 7, idx: 2 } }], live: true });
+    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', build: 'one', seq: 7, idx: 2 } }], live: true });
+    host.fire('session.eventBatch', { appSessionId: A, events: [{ id: `${A}:LA:8:0`, seq: 8 }] });
+    expect(followAgain()).toMatchObject({ sessions: [{ cursor: { build: 'one', seq: 8, idx: 0 } }] });
     opened('two', 7, 0);
-    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', seq: 7, idx: 0 } }], live: true });
+    expect(followAgain()).toEqual({ sessions: [{ appSessionId: A, cursor: { launchId: 'LA', build: 'two', seq: 7, idx: 0 } }], live: true });
   });
 
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 8): the app's bundle, one

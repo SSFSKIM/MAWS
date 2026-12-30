@@ -12,10 +12,12 @@ function rowsOf({ from, events, beginning }: EarlierPage, rows: readonly Session
   return first === undefined ? [...rows] : rows.filter((row) => Date.parse(row.at) >= Date.parse(first.at));
 }
 
-/** `page`'s answer with its rows; as it was where they can't be read, since the next page has them again. */
+/** An intermediate page can borrow the next page's rows. At the beginning there is no next page. */
 export async function withOlderRows(page: Promise<CommandResult<CommandName>>, rows: Promise<readonly SessionEvent[] | null>): Promise<CommandResult<CommandName>> {
   const [answer, known] = await Promise.all([page, rows.catch(() => null)]);
-  if (!answer.ok || known === null || known.length === 0) return answer;
+  if (!answer.ok) return answer;
   const { page: read } = answer.value as CommandOutput<'session.earlier'>;
-  return read === null ? answer : { ok: true, value: { page: { ...read, rows: rowsOf(read, known) } } };
+  if (read === null || known?.length === 0) return answer;
+  if (known === null) return read.beginning ? { ok: false, error: { code: 'host_unavailable', message: 'Couldn’t read the session’s side threads' } } : answer;
+  return { ok: true, value: { page: { ...read, rows: rowsOf(read, known) } } };
 }

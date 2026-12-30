@@ -154,6 +154,7 @@ import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
 import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
+import { basisOf } from '@shared/graph/opening-basis';
 import { RemoteSession, type KeptApp, type ReadHistory, type RemoteSessionTiming } from './remote-session';
 import type { KeptSessions } from '../sessions/kept'; // RW5
 import { ownerOf } from '../machines/remote/owner';
@@ -1427,14 +1428,19 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
    * out, as `session.events` leaves it). A machine that has the launch no more, or whose engine host can't give its
    * content, is answered null, on which the window opens the session again, and what is held here of the launch goes.
    */
+  function lossOf(session: RemoteSession | undefined, fields: Fields) {
+    return session?.lossOf(basisOf(String(fields.appSessionId), { launchId: String(fields.launchId), build: typeof fields.build === 'string' ? fields.build : null }));
+  }
+
   async function content(link: RemoteLink, fields: Fields): Promise<CommandResult<CommandName>> {
     const app = String(fields.appSessionId);
+    const lost = lossOf(laneNow(link, app)?.session, fields);
     const maxBytes = Math.min(Number(fields.maxBytes), HISTORY_PAGE_BYTES);
     const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app), 'bulk' /* RW7: as older history is, on screen too */), 'session.content', { ...fields, maxBytes }), false);
     const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
     const gone = answer.ok ? (answer.value as CommandOutput<'session.content'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
     if (!gone) return answer;
-    laneNow(link, app)?.session.lost(String(fields.launchId));
+    lost?.();
     return { ok: true, value: { page: null } };
   }
 
@@ -1446,6 +1452,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const app = String(fields.appSessionId);
     const turn = inTurn(link, () => shown(link.machine, app), 'bulk');
     const session = laneNow(link, app)?.session;
+    const lost = lossOf(session, fields);
     const rows = session?.olderRows(async () => {
       const read = await dispatchOverLink(turn, 'session.appEvents', { appSessionId: app });
       return read.ok ? (read.value as CommandOutput<'session.appEvents'>).events : null;
@@ -1457,7 +1464,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const refusal = answer.ok ? null : (answer.error.issues as { refusal?: unknown } | undefined)?.refusal;
     const gone = answer.ok ? (answer.value as CommandOutput<'session.earlier'>).page === null : answer.error.code === 'unknown_command' || refusal === 'not-offered';
     if (!gone) return answer;
-    laneNow(link, app)?.session.lost(String(fields.launchId));
+    lost?.();
     return { ok: true, value: { page: null } };
   }
 
@@ -1535,6 +1542,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           carried: (sent) => void (bytes += sent),
           log: deps.log,
         });
+      const lost = laneNow(link, app)?.session.lossOf();
       const answer = await readHistory(link, app, read, fields.before === undefined && fields.seek === undefined);
       if (answer.ok) {
         const value = answer.value as CommandOutput<'session.events'>;
@@ -1542,7 +1550,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         if (newest && value.lastSeq === 0) laneNow(link, app)?.session.read({ events: value, bytes });
       }
       // RW5: the window starts over from the launch held here, whose own cursor is the engine host's run that is gone
-      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) laneNow(link, app)?.session.lost(null);
+      else if (fields.before !== undefined && answer.error.message.includes(UNKNOWN_CURSOR)) lost?.();
       return answer;
     }
     if (name === 'session.open') {

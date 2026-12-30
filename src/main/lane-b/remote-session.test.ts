@@ -942,6 +942,7 @@ describe('the launch held here', () => {
       const l = light();
       await first(l);
       const row = { ...said(1), id: `${APP}:side:1`, seq: null, kind: 'side.thread.summarised', childAppSessionId: 'app-2', text: 'Done', isError: false, turns: 1 } as unknown as SessionEvent;
+      await l.session.olderRows(async () => { throw new Error('connection gone'); }).catch(() => null);
       const read = vi.fn(async () => [row]);
       expect(await l.session.olderRows(read)).toEqual([row]);
       expect(await l.session.olderRows(read)).toEqual([row]);

@@ -112,7 +112,7 @@ class ClientFollower implements Follower {
     for (const [app, cursor] of named) {
       const kept = this.#streams.get(app);
       if (kept !== undefined) kept.auto = false;
-      else this.#open(app, cursor === null ? null : { epoch: cursor.launchId, seq: cursor.seq, idx: cursor.idx }, false, 'now');
+      else this.#open(app, cursor === null ? null : { epoch: cursor.launchId, seq: cursor.seq, idx: cursor.idx }, false, 'now', cursor?.build);
     }
     if (input.live) await this.#openLive('now');
     return { streams: await Promise.all([...this.#streams.values()].map((stream) => (before.has(stream) ? stream.now() : stream.opened))) };
@@ -166,10 +166,10 @@ class ClientFollower implements Follower {
     for (const app of live) if (!this.#streams.has(app)) this.#open(app, null, true, from);
   }
 
-  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now'): void {
+  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now', build?: string): void {
     const stream = new ClientStream(app, auto, this.post, this.options.log);
     this.#streams.set(app, stream);
-    stream.handle = this.core.openStream({ app, cursor, view: 'full', from }, stream);
+    stream.handle = this.core.openStream({ app, cursor, view: 'full', from, ...(build !== undefined && { first: true, build }) }, stream);
   }
 
   #close(app: string): void {

@@ -645,7 +645,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       let rolled = false;
       const journal = journalOf(stream, record.held, record.complete);
       const known = () => (record.held.length === 0 && !stream.held.whole ? ((rolled = true), Promise.resolve(null)) : journal());
-      const seam = await deps.diskSeam(id, known, 'older').catch(() => null);
+      const seam = await deps.diskSeam(id, known, 'older');
       placed = placedAt(id, cursor); // by the first page's own read meanwhile (`withEarlier`)
       if (placed === null) {
         if (still() === null || rolled) {
@@ -667,21 +667,21 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
     // RW4: the page is in hand, so it waits FIRST_SEAM_WAIT_MS for its seam, not for a long transcript to be read. The read
     // goes on past it and places the cursor the page left with, unless an older page's ask has.
-    const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
+    const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<EventId>((resolve) => (timer = setTimeout(() => resolve(SEAM_READING), FIRST_SEAM_WAIT_MS)));
-    const seam = await Promise.race([placing, late]);
-    clearTimeout(timer);
+    const seam = await Promise.race([placing, late]).finally(() => clearTimeout(timer));
     // a relaunch or a rebind during the reads: the seam is no longer this page's, and the page carries none
     if (seam === null || streams.get(id) !== stream || (deps.diskTranscript?.(id) ?? null) !== transcript) return page;
     let earlier = seam;
     if (seam === SEAM_READING) {
       const record = { launchId: stream.launchId, transcript, held, complete: page.complete };
       const cursor = (earlier = issueReading(id, record));
+      // A failure after the deadline leaves the reading cursor unplaced: beforeReading can retry it.
       void placing.then((read) => {
         if (held.length === 0 && !stream.held.whole) return; // as `beforeReading`: the launch's first message rolled out
         if (read !== null && read !== SEAM_READING && readings.get(id)?.get(cursor) === record && issuing(id, record.launchId, transcript) !== null) place(id, cursor, record, read);
-      });
+      }, () => {});
     }
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
@@ -773,7 +773,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (page?.beginning) {
       // This is a read after paint. An unread follow may still be catching up:
       // leave its RW4 cursor and don't pass off an unknown answer as a no.
-      const seam = await deps.diskSeam?.(id, async () => stream.messages, retry ? 'older' : 'first').catch(() => null);
+      const seam = await deps.diskSeam?.(id, async () => stream.messages, retry ? 'older' : 'first');
       page.olderMessageKnown = seam !== SEAM_READING;
       if (seam === SEAM_READING) page.earlier = issueReading(id, { launchId, transcript, held: stream.messages, complete: true });
       else if (seam) {

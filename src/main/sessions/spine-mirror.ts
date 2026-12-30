@@ -42,7 +42,7 @@ import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import { eventPosition } from '@shared/host/stream-catchup';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, ProjectRecord, SessionDigest } from '@shared/ipc/schema';
-import type { StreamCursor } from '@shared/ipc/schema/session';
+import { basisOf, type OpeningBasis } from '@shared/graph/opening-basis';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { AcquireOutcome } from '@shared/sessions/setup';
 import { bundleOf } from '@shared/files/bundle'; // UX wave U6e
@@ -60,6 +60,7 @@ export interface SpineMirrorOptions {
   // bundle is told beside it, one of MAWS's own folders the files service never writes; `process.execPath` unless a suite
   // names another
   execPath?: string;
+  reset?(appSessionId: AppSessionId): void; // a front too old to validate a cursor
   retryMs?: number; // the first backoff after a snapshot failed (doubling to RETRY_MAX_MS)
   log(line: string): void;
 }
@@ -91,7 +92,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
   const triage = new Map<string, TriageEntry>();
   let mode: 'index' | 'scenario' = 'index';
   const statuses = new Map<AppSessionId, EngineSessionStatus>();
-  const cursors = new Map<AppSessionId, StreamCursor>();
+  const cursors = new Map<AppSessionId, { basis: OpeningBasis; seq: number; idx: number }>();
 
   const listeners: { [E in keyof SpineViewEvents]: Set<SpineViewEvents[E]> } = {
     availability: new Set(), record: new Set(), projects: new Set(), digest: new Set(), attention: new Set(), engine: new Set(), intent: new Set(), visible: new Set(),
@@ -305,9 +306,25 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       if (!answer.ok) log(`[spine-mirror] machine.client: ${answer.error.code} ${answer.error.message}`);
     });
     const gen = generation;
-    const sessions = [...statuses].filter(([, status]) => status.process !== 'exited').map(([appSessionId]) => ({ appSessionId, cursor: cursors.get(appSessionId) ?? null }));
+    const sessions = [...statuses].filter(([, status]) => status.process !== 'exited').map(([appSessionId]) => {
+      const at = cursors.get(appSessionId);
+      if (!at) return { appSessionId, cursor: null };
+      const { basis: { launchId, build }, seq, idx } = at;
+      return { appSessionId, cursor: { launchId, seq, idx, ...(build !== null && { build }) } };
+    });
     const asked = new Map(statuses); // the statuses this follow answers for: one heard since is newer than its answer
-    void hosts.dispatch('machine', 'session.follow', { sessions, live: true }).then((answer) => {
+    void hosts.dispatch('machine', 'session.follow', { sessions, live: true }).then(async (answer) => {
+      if (gen !== generation || stopped) return;
+      if (!answer.ok && answer.error.code === 'invalid_input' && sessions.some(({ cursor }) => cursor?.build !== undefined)) {
+        // A pre-G13 front refuses the whole command. Never retry with just the build stripped.
+        const legacy = sessions.map(({ appSessionId, cursor }) => ({ appSessionId, cursor: cursor?.build === undefined ? cursor : null }));
+        const following = hosts.dispatch('machine', 'session.follow', { sessions: legacy, live: true });
+        for (const { appSessionId, cursor } of sessions) if (cursor?.build !== undefined) {
+          cursors.delete(appSessionId);
+          options.reset?.(appSessionId);
+        }
+        answer = await following;
+      }
       if (!answer.ok) return log(`[spine-mirror] session.follow: ${answer.error.code} ${answer.error.message}`);
       if (gen !== generation || stopped) return;
       for (const stream of (answer.value as CommandOutput<'session.follow'>).streams) {
@@ -332,15 +349,16 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
       // A cursor still at its status's row (`idx` -1: no event of the launch received yet) takes the launch's first event
       // received, wherever it is: a stream replaying the launch from its start sends rows below that status's
       // `lastEventSeq`, and the cursor goes by what was received.
-      if (cursor && cursor.launchId === at.launch && cursor.idx >= 0 && (at.seq < cursor.seq || (at.seq === cursor.seq && at.idx <= cursor.idx))) continue;
-      cursors.set(appSessionId, { launchId: at.launch, seq: at.seq, idx: at.idx });
+      if (cursor && cursor.basis.launchId === at.launch && cursor.idx >= 0 && (at.seq < cursor.seq || (at.seq === cursor.seq && at.idx <= cursor.idx))) continue;
+      const basis = cursor?.basis.launchId === at.launch ? cursor.basis : basisOf(appSessionId, { launchId: at.launch });
+      cursors.set(appSessionId, { basis, seq: at.seq, idx: at.idx });
     }
   };
 
   // A status heard, or (in launch mode scenario) read: a launch new to the mirror opens its cursor at its last journaled row
   function takeStatus(id: AppSessionId, status: EngineSessionStatus): void {
     const cursor = cursors.get(id);
-    if (cursor?.launchId !== status.launchId) cursors.set(id, { launchId: status.launchId, seq: status.lastEventSeq, idx: -1 });
+    if (cursor?.basis.launchId !== status.launchId) cursors.set(id, { basis: basisOf(id, status), seq: status.lastEventSeq, idx: -1 });
     statuses.set(id, status);
     fire('engine', id, status);
   }
@@ -442,7 +460,7 @@ export function createMirrorSpineView(options: SpineMirrorOptions): SpineMirror 
     hosts.onEvent('session.opened', ({ appSessionId, opening }) => {
       const id = appSessionId as AppSessionId;
       if (opening === null) cursors.delete(id);
-      else if (opening.build !== undefined) cursors.set(id, { launchId: opening.launchId, seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
+      else if (opening.build !== undefined) cursors.set(id, { basis: basisOf(id, opening), seq: opening.lastSeq, idx: opening.lastIdx ?? -1 });
     }),
     hosts.onStreaming('machine', () => {
       generation += 1;
