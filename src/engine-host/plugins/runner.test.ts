@@ -171,13 +171,13 @@ describe('PluginsRunner mutations', () => {
     const reloads: string[] = [];
     const target: ReloadTarget = { id: 'a' as AppSessionId, directory: cwd, reload: async () => (reloads.push('a'), { commands: [], agents: [], plugins: [], error_count: 0 }) };
     const { runner, events, done } = make({ reloadTargets: () => [target] });
-    const own = await runner.start('marketplace-update', { name: 'm' }, cwd, bin);
+    const own = await runner.start('marketplace-add', { source: 'me/m' }, cwd, bin); // which reloads nothing
     const order: string[] = [];
     let id = '';
     const outcome = await runner.one('install', { plugin: 'p@m' }, cwd, bin, async () => (order.push(...calls()), null), (opId) => { id = opId; });
     await done(own.opId);
     expect(outcome).toMatchObject({ ok: true });
-    expect(order, 'checked once the one before it was over').toEqual(['plugin marketplace update m --json']);
+    expect(order, 'checked once the one before it was over').toEqual(['plugin marketplace add me/m --json']);
     expect(events.some((event) => event.opId === id || JSON.stringify(event).includes('p@m'))).toBe(false);
     const halted = { ok: false as const, error: { code: 'spawn_failed' as const, message: '', failureCode: null, shownCommand: null } };
     expect(await runner.one('install', { plugin: 'p@m' }, cwd, bin, async () => halted, () => {})).toEqual(halted);

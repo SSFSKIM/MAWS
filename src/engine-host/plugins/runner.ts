@@ -24,7 +24,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { PluginsOperationEvent, PluginsOutcome } from '@shared/ipc/schema/plugins';
-import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import { compareVersions } from '../engine-compat';
 import { CONFIGURATION_UNREAD, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
@@ -242,10 +242,10 @@ export class PluginsRunner {
    * says it, since what the CLI prints there is told to nobody, and no session is reloaded after it (`reloadAll` does that
    * once for a whole list). `ref` hears the operation's id at once, for a cancel.
    */
-  async one<A extends PluginsAction>(action: A, input: RunnerActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
+  async one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
     if (this.closed) throw new Error('the engine host is stopping: no plugin operation starts');
     return new Promise((told) => {
-      const op: Operation = { opId: randomUUID(), action, input, argv: runnerCommandLine(action, input), cwd, target: '', binary, state: 'queued', abort: null, group: null, latest: null, values: null, check, stdin: null, told };
+      const op: Operation = { opId: randomUUID(), action, input: input as RunnerActionInputs[A], argv: runnerCommandLine(action, input as RunnerActionInputs[A]), cwd, target: '', binary, state: 'queued', abort: null, group: null, latest: null, values: null, check, stdin: null, told };
       this.hold(() => this.operations.set(op.opId, op));
       ref(op.opId);
       this.queue = this.queue.then(() => this.run(op)).catch(() => this.finish(op, { ok: false, error: { code: 'no_result', message: 'the run failed', failureCode: null, shownCommand: null } }));

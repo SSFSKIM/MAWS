@@ -110,7 +110,7 @@ import { FIRST_ANSWER_BYTES, marksApart, OPENING_MAX_BYTES } from '@shared/graph
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 import { registerApply } from './customization/apply'; // RW10 G11
-import { registerLook } from './customization/look'; // RW10 G11
+import { registerLook, type LookDeps } from './customization/look'; // RW10 G11
 
 export type DeadlineShape = 'immediate' | 'bounded' | 'operation';
 type C3Command = (typeof C3_SESSION_COMMANDS)[number] | (typeof C3_ENGINE_COMMANDS)[number];
@@ -1416,7 +1416,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // an operation beside `session.reloadPlugins`.
   const inventoryDeps = { userData: deps.userData, captureEnv };
   registerCustomizationInventory(on, inventoryDeps);
-  const lookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd), listMarketplaces: () => listMarketplaces(cwd) }) }; // RW10 G11
+  const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd), listMarketplaces: () => listMarketplaces(cwd) }) }; // RW10 G11
   registerLook(on, lookDeps);
   registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {

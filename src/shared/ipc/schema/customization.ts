@@ -4,6 +4,7 @@ import * as z from 'zod';
 import { EndSchema, ItemSchema } from '../../customized/act';
 import { BesideSchema } from '../../customized/beside';
 import { LookInputSchema, LookSchema } from '../../customized/contract';
+import { ChangeAnswerSchema, ChangeInputSchema, ChangingInputSchema, ChangingSchema, ListAnswerSchema, ListInputSchema } from '../../customized/list';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
 
@@ -112,6 +113,10 @@ export const commands = {
   'customization.applied': { input: z.void(), output: z.void(), owner: 'engine-host' },
   // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
   'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },
+  // P2: a list of changes to it, made from that look and held by main; its press; and how far the last one is (src/main/machines/setups.ts)
+  'customization.list': { input: ListInputSchema, output: ListAnswerSchema, owner: 'main' },
+  'customization.change': { input: ChangeInputSchema, output: ChangeAnswerSchema, owner: 'main' },
+  'customization.changing': { input: ChangingInputSchema, output: ChangingSchema.nullable(), owner: 'main' },
   'customization.skillFile': { input: z.strictObject({ cwd: AbsolutePath.nullable(), path: AbsolutePath, app: z.enum(SKILL_FILE_APPS) }), output: SkillFileOutputSchema, owner: 'main' }, // UX wave U11
 } as const satisfies Record<`customization.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 export const events = {} as const;

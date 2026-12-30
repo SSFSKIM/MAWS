@@ -30,7 +30,7 @@ function lab() {
       return s.here ? { ok: true, value: lookOf(input.key, 'https://mcp.linear.test/mine', 'mine') } : { ok: false, error: { code: 'unknown_command', message: 'PLANTED' } };
     }) as never,
   });
-  return { s, link, beside: () => beside(MINI) };
+  return { s, link, beside: () => beside.look(MINI), held: () => beside.held(MINI) };
 }
 
 it('asks both under one key, a new one for each look, and gives the window no mark of either', async () => {

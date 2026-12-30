@@ -1,13 +1,14 @@
 // Another machine's setup beside this Mac's (RW10 G11; docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md):
 // both state theirs now, under a key made here for this one look, and what the two come to goes to the window.
 //
-// - The key and the marks made under it are in no log, in no answer to the window and in nothing kept: they go with the look.
+// - The key and the marks made under it are in no log, in no answer to the window and in no file. The last look of a machine
+//   is held here for what may be changed by it (./setups.ts), and goes with the next one, or once it isn't the person's.
 // - This Mac is read first, since the other one is asked about the programs this one's setup starts.
 // - It is asked, and told, only while the person owns the machine themselves, and they and the machine are those it was
 //   asked under (../keep/binding.ts, which knows no owners).
 // - A failure is told by a word of this file. An error's own text can quote what is configured, so it isn't passed on.
 import { randomBytes } from 'node:crypto';
-import { beside, programsOf } from '@shared/customized/beside';
+import { beside, programsOf, type Beside } from '@shared/customized/beside';
 import { CustomizedSchema, LOOK_BOUNDS, MACHINE_CUSTOMIZED_CALL, MACHINE_CUSTOMIZED_CAPABILITY, type Customized, type LookInput } from '@shared/customized/contract';
 import { marksUnder } from '@shared/customized/marks';
 import { mawsOf } from '@shared/customized/maws';
@@ -31,7 +32,15 @@ export interface CustomizedDeps {
   log(line: string): void;
 }
 
-export function createCustomized(deps: CustomizedDeps): (machine: MachineRef) => Promise<BesideAnswer> {
+/** A look as main holds it; `at` is what the window has it by. */
+export interface HeldLook { at: string; key: string; binding: string; here: Customized; there: Customized; beside: Beside }
+export interface CustomizedLooks {
+  look(machine: MachineRef): Promise<BesideAnswer>;
+  held(machine: MachineRef): HeldLook | null;
+}
+
+export function createCustomized(deps: CustomizedDeps): CustomizedLooks {
+  const held = new Map<MachineRef, HeldLook>();
   const under = new Map<string, Promise<BesideAnswer>>(); // two windows on one page make one look
   const unread = (why: Extract<BesideAnswer, { is: 'unread' }>['why']): BesideAnswer => ({ is: 'unread', why });
 
@@ -49,16 +58,20 @@ export function createCustomized(deps: CustomizedDeps): (machine: MachineRef) =>
     if (!(await still(machine, binding))) return unread('gone'); // the names of programs here are for a machine of the person's
     const input: LookInput = { key, programs: programsOf(here, LOOK_BOUNDS.programs) };
     const answer = await link.call(MACHINE_CUSTOMIZED_CALL, input, { oneChannel: true, timeoutMs: LOOK_MS });
-    if (!(await still(machine, binding))) return unread('gone');
+    if (!(await still(machine, binding))) { held.delete(machine); return unread('gone'); }
     if (!answer.ok) {
       const { code } = answer.error;
       return unread(NOT_THEIRS.includes(code) ? 'gone' : code === 'not-offered' ? 'not-offered' : code === 'offline' || code === 'timeout' ? 'offline' : 'there');
     }
     const there = readTolerant(CustomizedSchema, answer.output);
-    return there.ok ? { is: 'read', at: new Date(deps.now()).toISOString(), beside: beside(here, there.value) } : unread('there');
+    if (!there.ok) return unread('there');
+    const said = beside(here, there.value);
+    const at = new Date(deps.now()).toISOString();
+    held.set(machine, { at, key, binding, here, there: there.value, beside: said });
+    return { is: 'read', at, beside: said };
   }
 
-  return async (machine) => {
+  return { held: (machine) => held.get(machine) ?? null, look: async (machine) => {
     const link = deps.remote(machine);
     const peers = link?.peerCapabilities() ?? null;
     if (link === null || peers === null) return unread('offline');
@@ -72,5 +85,5 @@ export function createCustomized(deps: CustomizedDeps): (machine: MachineRef) =>
     }).finally(() => under.delete(id));
     under.set(id, running);
     return running;
-  };
+  } };
 }

@@ -32,7 +32,8 @@ import { createMachinePresses, MACHINE_PRESSES_FILE, type MachinePresses } from 
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
-import { createRemoteSource, type Enrolled } from './remote/source';
+import { createRemoteSource, ownsItself, type Enrolled } from './remote/source';
+import { createMachineSetups, MACHINE_SETUPS_FILE, type MachineSetups } from './setups';
 import { createMachinesSaid, MACHINE_SAID_FILE, type MachineSaidDeps, type MachinesSaid } from './said';
 
 export interface MachinesDeps {
@@ -48,7 +49,7 @@ export interface MachinesDeps {
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
   wake: WakeSource; // P5 O15 M2b: main's wake notices and unlocks
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
-  register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | 'customization.beside'>(name: N, handler: MainHandler<N>): void;
+  register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | `customization.${'beside' | 'list' | 'change' | 'changing'}`>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   invokeOwn(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // RW10 G11: main's own calls, a main-only command's among them
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
@@ -74,6 +75,7 @@ export function startMachines(deps: MachinesDeps): Machines {
   const remote = createRemoteSource({ session: deps.session, local, userData, log, linkDeps: { budgets: deps.budgets, reach: deps.reach, ...deps.linkDeps } });
   let said: MachinesSaid | null = null;
   let presses: MachinePresses | null = null;
+  let setups: MachineSetups | null = null;
   const manager = createConnectionManager({
     said: (machine) => said?.of(machine),
     pressed: (machine) => presses?.of(machine),
@@ -146,10 +148,23 @@ export function startMachines(deps: MachinesDeps): Machines {
           },
         }));
         // RW10 G11: another machine's setup beside this Mac's, asked of both as the page does
-        const besideNow = createCustomized({ ...shared, mine: (machine) => ownsItself(deps.session, machine), ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
-        deps.register('customization.beside', ({ machine }) => besideNow(machine as MachineRef));
+        const looks = createCustomized({ ...shared, mine: (machine) => ownsItself(deps.session, machine), ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
+        deps.register('customization.beside', ({ machine }) => looks.look(machine as MachineRef));
+        // P2: and what is changed there by it
+        const changes = (setups = createMachineSetups({
+          ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held,
+          mine: (machine) => ownsItself(deps.session, machine),
+          mineNow: (machine) => remote.machines().some(({ ref, mine }) => ref === machine && mine === true),
+          async marketplaces(folder) {
+            const answer = await deps.invokeOwn('marketplaces.list', { cwd: folder }, { client: mainClient, target: local }) as CommandResult<'marketplaces.list'>;
+            return answer.ok ? answer.value.marketplaces : null;
+          },
+        }));
+        deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
+        deps.register('customization.change', ({ machine, question, ticked }) => changes.change(machine as MachineRef, question, ticked));
+        deps.register('customization.changing', ({ machine, stop }) => changes.changing(machine as MachineRef, stop === true));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
-        for (const store of [said.departures, presses.departures]) departures.add(store); // RW11 H3
+        for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3
       }
       manager.moved();
     },
@@ -161,6 +176,7 @@ export function startMachines(deps: MachinesDeps): Machines {
       app.off('browser-window-focus', onFocus);
       removeBenchSeam();
       presses?.stop();
+      setups?.stop();
       said?.stop();
       manager.close();
       remote.close();
