@@ -183,7 +183,7 @@ function CommitFileFailure({ target, path }: { target: DiffTarget; path: string 
   const load = useReview((s) => fileDiffOf(s, target, path));
   const mark = usePlaceMark(target.session ?? null);
   if (load?.status !== 'error') return null;
-  return <>{commitFailure(load, mark.offline, mark.local ? null : mark.name, mark.name).message}</>;
+  return <>{commitFailure(load, mark.offline, mark.local ? null : mark.name, mark.name, mark.words ?? undefined).message}</>;
 }
 
 function FoldMark({ folded }: { folded: boolean }) {

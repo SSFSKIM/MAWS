@@ -28,11 +28,12 @@
 //   where the frame stopped (what it held unread let go), and its stream closes; the media element asks again with a Range
 //   when it plays on. An idle stream keeps its slot while nothing waits. Only a frame's load (`respond`) gives way: a body
 //   read through `fetch` (an asset's download, whose reader resumes nothing) is never cut (M5b's milestone review).
-// - Every request ends: `503` "<machine> is offline" while the link is down (at the request, or before the answer came),
+// - Every request ends: `503` "<machine> doesn't answer" while the link is down (at the request, or before the answer came),
 //   `504` when nothing opened within OPEN_TIMEOUT_MS of the request, a refusal as the HTTP status it means (REFUSAL_STATUS),
 //   and the app's stop ends whatever is still in flight. A stream lost with its channel before its answer is opened again
 //   on the next, within the same bound (a GET or a HEAD asked twice is the same answer).
 import { artifactUrl, machineOfArtifactUrl } from '@shared/artifacts/scheme';
+import { removedWords, silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import type { RemoteLink, RemoteStream } from '../machines/remote/link';
 import type { StreamOpened, StreamRequest } from '../machines/remote/streams';
@@ -51,7 +52,7 @@ export const OPEN_TIMEOUT_MS = 30_000;
  */
 export const IDLE_MS = 2_000;
 
-export const offline = (machine: string) => `${machine} is offline`;
+export const offline = silentWords;
 export const notAnswered = (machine: string) => `${machine} didn’t answer in time`;
 export const notOffered = (machine: string) => `${machine} doesn’t offer this`;
 
@@ -63,7 +64,7 @@ const REFUSAL_STATUS: ReadonlyMap<string, readonly [number, (machine: string) =>
   ['unavailable', [502, (m) => `${m} couldn’t serve this`]],
   ['not-offered', [501, notOffered]],
   // the link's end
-  ['removed', [503, offline]],
+  ['removed', [503, removedWords]],
   ['closed', [503, offline]],
   ['carrier', [503, offline]],
 ]);

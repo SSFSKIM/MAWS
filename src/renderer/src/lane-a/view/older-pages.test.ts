@@ -95,7 +95,7 @@ describe('paging older rows in', () => {
     });
     expect(plane.current.asked).toHaveLength(1);
     await act(async () => {
-      plane.current.listener.unanswered!({ kind: 'rows' }, 'mini isn’t reachable');
+      plane.current.listener.unanswered!({ kind: 'rows' }, 'mini doesn’t answer');
       await settle();
       await settle();
     });

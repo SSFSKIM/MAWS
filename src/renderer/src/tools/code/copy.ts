@@ -230,7 +230,7 @@ export const REVIEW_COPY = {
   // UX wave U5b-2 (§H's refusals told apart, for a commit's diff; §I): `null` names this Mac's service
   // The word cut: this Mac's form (N54) and a refusal (N56) without the wire's words
   commitNeedsReads: (machine: string | null) => (machine === null ? 'Diff unavailable: this Mac’s MAWS needs updating' : `Diff unavailable: ${machine} runs an older MAWS`),
-  commitOffline: (machine: string) => `Diff unavailable: ${machine} is offline`,
+  commitOffline: (why: string) => `Diff unavailable: ${why}`,
   commitRefused: (machine: string) => `Diff unavailable: ${machine} refused it`,
   refused: (message: string) => `Refused: ${message}`, // a diff tab's path outside the session's directories
   unknownRef: 'unknown ref',

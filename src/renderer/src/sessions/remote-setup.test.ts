@@ -50,28 +50,29 @@ describe('the machines the menu offers', () => {
     });
     hereWith();
     expect(await readMachines(HERE, fake.client)).toEqual([
-      { kind: 'ready', target: { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null } },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: '/home/vm/src/app', key: KEY } },
+      { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null },
+      { machine: THIRD, name: 'vm', checkout: '/home/vm/src/app', key: KEY },
     ]);
     const failing = fakeClient({});
     const read = readMachines(HERE, failing.client);
     await vi.waitFor(() => expect(failing.pending('session.projects.list')).toBe(2));
     await failing.fail('session.projects.list', 'unreachable', 'host_unavailable');
     await failing.reply('session.projects.list', { projects: [projectOn(THIRD, 'app', '/srv/app', { discovered: true })], revision: 1 }); // a discovered project is no checkout
-    expect((await read).map((choice) => choice.kind === 'ready' && choice.target.checkout)).toEqual([null, null]);
+    expect((await read).map((choice) => choice.checkout)).toEqual([null, null]);
   });
 
-  it('asks only the up RL2 machines, and greys one where the member’s rights are known and hold no spawn', async () => {
+  it('lists each machine of the person’s, whatever is in its way, and no other profile’s socket; only one a chat can start on is asked for its projects', async () => {
     useMachines.getState().applyRoster([
       machine(OTHER_MACHINE, 'mini', { rights: ['shell'] }),
       machine(THIRD, 'vm', { rights: ['spawn'] }),
       machine('DownMachineRef00000000' as MachineRef, 'away', { state: 'down' }),
       machine('SocketMachineRef000000' as MachineRef, 'profile-b', { carrier: 'socket' }),
     ]);
-    expect(await readMachines(null, fakeClient({}).client)).toEqual([
-      { kind: 'closed', machine: OTHER_MACHINE, name: 'mini', words: SETUP_WORDS.noSpawn('mini') },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: null, key: null } },
-    ]);
+    hereWith();
+    const fake = fakeClient({ 'session.projects.list': () => ({ projects: [], revision: 1 }) });
+    const invoke = vi.spyOn(fake.client, 'invoke');
+    expect((await readMachines(HERE, fake.client)).map(({ name, checkout }) => [name, checkout])).toEqual([['mini', null], ['vm', null], ['away', null]]);
+    expect(invoke.mock.calls.map(([, , on]) => on)).toEqual([{ machine: THIRD }]);
   });
 
   // The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §J; design §6): a project the
@@ -84,8 +85,8 @@ describe('the machines the menu offers', () => {
     });
     const fake = fakeClient({});
     expect(await readMachines(HERE, fake.client)).toEqual([
-      { kind: 'ready', target: { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null } },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: '/home/vm/app', key: KEY } },
+      { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null },
+      { machine: THIRD, name: 'vm', checkout: '/home/vm/app', key: KEY },
     ]);
     expect(fake.invoked('session.projects.list')).toEqual([]);
     expect(knownCheckouts(HERE).sort()).toEqual(['/Users/mini/app', '/Users/owner/app', '/home/vm/app']);
@@ -109,8 +110,8 @@ describe('the machines the menu offers', () => {
       },
     });
     expect(await readMachines(SECOND, fakeClient({}).client)).toEqual([
-      { kind: 'ready', target: { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null } },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: '/home/vm/app-fork', key: KEY } },
+      { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null },
+      { machine: THIRD, name: 'vm', checkout: '/home/vm/app-fork', key: KEY },
     ]);
     expect(knownCheckouts(SECOND)).toContain('/home/vm/app-fork');
     expect(knownCheckouts(SECOND)).not.toContain('/Users/mini/app');
@@ -124,8 +125,8 @@ describe('a New chat in a project with no folder here (the project registry)', (
     useSessions.setState({ registry: { ...EMPTY_REGISTRY, projects: [{ id: P, name: 'scrape', hub: true, renamable: true, locations: [location(OTHER_MACHINE, 'p-a', '/srv/a'), location(THIRD, 'p-b', '/srv/b', { state: 'replaced' })] }] } });
     const fake = fakeClient({});
     expect(await readMachines({ registry: P }, fake.client)).toEqual([
-      { kind: 'ready', target: { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/a', key: null, label: 'scrape', registry: P } },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: null, key: null } }, // replaced there: no place in it
+      { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/a', key: null, label: 'scrape', registry: P },
+      { machine: THIRD, name: 'vm', checkout: null, key: null }, // replaced there: no place in it
     ]);
     expect(fake.invoked('session.projects.list')).toEqual([]);
     expect(knownCheckouts({ registry: P }).sort()).toEqual(['/srv/a', '/srv/b']);

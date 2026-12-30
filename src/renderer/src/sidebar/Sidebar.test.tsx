@@ -826,10 +826,10 @@ describe('the sidebar across machines', () => {
     expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'No project on Studio']);
     expect([chip('Studio build'), chip('Sidebar pass')]).toEqual(['@Studio', null]);
     act(() => roster('down'));
-    expect(projectRows()).toEqual(['MAWS', 'notes, machine offline', 'tmp, machine offline', 'No project', 'No project on Studio, machine offline']); // the order unchanged
-    const offline = row('Studio build, machine offline');
+    expect(projectRows()).toEqual(['MAWS', 'notes, Studio doesn’t answer', 'tmp, Studio doesn’t answer', 'No project', 'No project on Studio, Studio doesn’t answer']); // the order unchanged
+    const offline = row('Studio build, Studio doesn’t answer');
     expect(offline.dataset.offline).toBe('true');
-    expect(chip('Studio build, machine offline')).toBe('offline');
+    expect(chip('Studio build, Studio doesn’t answer')).toBe('doesn’t answer');
     expect(offline.querySelector('[data-session-title]')!.className).toContain('text-fg-faint');
     expect(row('Sidebar pass').dataset.offline).toBeUndefined();
     expect(row('MAWS').dataset.offline).toBeUndefined();
@@ -867,7 +867,7 @@ describe('listed rows from another machine', () => {
     expect(mark('Studio build').getAttribute('aria-label')).toBe('Running');
     expect(mark('Studio build').querySelector('.animate-spin')).not.toBeNull();
     act(() => roster('down'));
-    const still = mark('Studio build, machine offline');
+    const still = mark('Studio build, Studio doesn’t answer');
     expect([still.getAttribute('aria-label'), still.querySelector('.animate-spin'), still.className.includes('text-fg-faint')]).toEqual(['Running when last heard', null, true]);
   });
 

@@ -41,7 +41,7 @@ describe('Add project’s machine', () => {
 
     act(() => useMachines.getState().applyRoster([HERE, studio('down')]));
     expect(add().disabled).toBe(true);
-    expect(sheet.getByRole('alert').textContent).toBe(REGISTRY.machineGone('studio'));
+    expect(sheet.getByRole('alert').textContent).toBe(REGISTRY.machineGone('studio doesn’t answer'));
     expect((sheet.getByRole('radio', { name: REGISTRY.thisMac }) as HTMLInputElement).checked).toBe(false); // not chosen for the person
     expect((sheet.getByPlaceholderText(REGISTRY.folderPlaceholder) as HTMLInputElement).value).toBe('/srv/scrape');
     fireEvent.submit(add().closest('form')!);

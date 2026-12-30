@@ -18,6 +18,6 @@ describe('a refusal of a project act', () => {
   it('takes the code its words start with, from the machine or through lane B, else the error code', () => {
     expect(actRefusal({ code: 'invalid_input', message: 'unknown-project: abc is in no verified projects record' })).toEqual({ ok: false, code: 'unknown-project', text: 'unknown-project: abc is in no verified projects record' });
     expect(actRefusal({ code: 'internal', message: 'session.projects.link: refused not-offered by machine mini', issues: { refusal: 'not-offered' } })).toEqual({ ok: false, code: 'not-offered', text: 'session.projects.link: refused not-offered by machine mini' });
-    expect(actRefusal({ code: 'host_unavailable', message: 'Not sent: mini is offline' })).toEqual({ ok: false, code: 'host_unavailable', text: 'Not sent: mini is offline' });
+    expect(actRefusal({ code: 'host_unavailable', message: 'Not sent: mini doesn’t answer' })).toEqual({ ok: false, code: 'host_unavailable', text: 'Not sent: mini doesn’t answer' });
   });
 });

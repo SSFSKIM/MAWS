@@ -52,7 +52,8 @@ describe('the outside acts over the link', () => {
     const open = (standing: RemoteStanding) => disabledWords('files.chooseOutside', standing);
     expect(open(out({ capabilities: ['rl2.session-acts'] }))).toBe('Can’t open a file on studio yet. Update MAWS on studio and try again.');
     expect(open(out({ capabilities: ['rl2.session-acts'], owner: false }))).toBe('Can’t open a file on studio yet. Update MAWS on studio and try again.');
-    expect(open(out({ phase: 'offline', capabilities: null }))).toBe('Open File is unavailable while studio is offline.');
+    expect(open(out({ phase: 'offline', capabilities: null }))).toBe('Open File is unavailable while studio doesn’t answer.');
+    expect(open(out({ phase: 'offline', capabilities: null, away: 'this Mac is offline' }))).toBe('Open File is unavailable while this Mac is offline.');
     expect(open(out({ phase: 'connecting', capabilities: null }))).toBe('Connecting to studio…');
     expect(open(out({ phase: 'reconnecting', capabilities: null }))).toBe('Reconnecting to studio…');
     expect(open(out({ owner: false }))).toBe('Only studio’s owners can open a file there.');
@@ -66,13 +67,14 @@ describe('refusalWords: an act that ended without its effect', () => {
   const words = (refusal: string, command: Parameters<typeof refusalWords>[0] = 'session.rename') => refusalWords(command, M, refusal);
 
   it('answers each row of UC-7.5’s second table', () => {
-    expect(words('offline')).toBe('Not renamed: Loft is offline');
+    expect(words('offline')).toBe('Not renamed: Loft doesn’t answer');
     expect(words('not-sent', 'session.archive')).toBe('Not archived: Loft never got it');
     expect(words('not-offered', 'session.update')).toBe('Not unarchived: update MAWS on Loft and try again');
     expect(words('owners-only', 'session.fork')).toBe('Not forked: only Loft’s owners can');
     expect(words('step-up', 'session.fork')).toBe('Not forked: the confirmation was cancelled');
-    expect(words('read-only', 'attention.acknowledge')).toBe('Not dismissed: Loft is in read-only mode');
-    for (const busy of ['unavailable', 'restart', 'busy', 'state-too-old']) expect(words(busy, 'session.interrupt'), busy).toBe('Not stopped: Loft is busy; try again in a moment');
+    expect(words('read-only', 'attention.acknowledge')).toBe('Not dismissed: Loft is set read-only');
+    for (const busy of ['unavailable', 'restart', 'busy']) expect(words(busy, 'session.interrupt'), busy).toBe('Not stopped: Loft is busy; try again in a moment');
+    expect(words('state-too-old')).toBe('Not renamed: Loft hasn’t had the org’s state for a month');
     expect(words('no-target', 'session.send')).toBe('Not sent: Loft refused it (no-target)');
   });
 

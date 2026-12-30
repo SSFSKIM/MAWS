@@ -4,8 +4,7 @@
 export const REGISTRY = {
   // §J.3
   machines: (names: readonly string[]) => names.join(' · '),
-  offline: 'offline',
-  offlineSince: (time: string) => `offline since ${time}`,
+  lastHeard: (away: string, time: string) => `${away}, last heard from ${time}`,
   missing: (machine: string) => `folder not found on ${machine}`,
   locate: 'Locate…',
   remove: 'Remove',
@@ -49,7 +48,7 @@ export const REGISTRY = {
   adding: (machine: string) => `Adding it on ${machine}…`,
   addingRemote: (machine: string) => `Adding it on ${machine}; confirm with Touch ID…`,
   notOwner: (machine: string) => `Only ${machine}’s owners can change its projects`,
-  machineGone: (machine: string) => `${machine} isn’t reachable now; choose another machine`,
+  machineGone: (why: string) => `${why}; choose another machine`,
   locateTitle: (folder: string, machine: string) => `Locate ${folder} on ${machine}`,
   locateHint: (path: string) => `Was at ${path}`, // the word cut (W142)
   locating: (machine: string) => `Pointing it at the folder on ${machine}…`,

@@ -1,5 +1,5 @@
 // One machine's row on the Org page (P5 O8 M4b, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M4b's "At its
-// end"): its name, whether it is up, its owners by name and its key id; its actions; and its rights.
+// end"): its name, what is wrong with it and the way to its page, its owners by name and its key id; its actions; and its rights.
 //
 // - Actions. Grant… where `mayGrant` says (Fork B: this device's step-up key may sign a grant there, an owner's or an
 //   admin's for an org-owned machine, root or not). Owners…, Re-enroll… (an admin's: the mint is) and Drop… while this
@@ -12,8 +12,8 @@
 // - The read reads the machine's ledger, so it runs when the row opens, when a sheet of its opens, at its
 //   `org.grants.changed` and when the sign-in changes; never at each `org.changed`. Only the latest read lands, and none
 //   once the sign-in it was made under has ended; the sheets close with that sign-in too.
-// - The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1): Up is a green dot named and tipped "Up",
-//   any other state its word (G171); the key waits behind a chevron (G171); the actions are one "…" menu (G173); rights
+// - RW11 H1: what is wrong is the one place's short words, and nothing says that all is well. The word cut
+//   (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1): the key waits behind a chevron (G171); the actions are one "…" menu (G173); rights
 //   read in the page's words (G174); a machine nobody was granted rights on says nothing of it (G175); a certified
 //   machine reads "Via delegation" (G176).
 // - Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, §10): Update mawsd, a
@@ -24,13 +24,14 @@ import { formatClock, formatDayTime } from '@shared/app/date-format';
 import type { GrantsView, OrgChange, OrgEnrollingStatus, OrgView } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
-import { useMachines } from '../../stores/machines';
+import { NOT_LINKED, rowWords, type Condition } from '@shared/machine/condition';
+import { useCondition } from '../../machine/condition';
+import { SeeMachine } from '../../machine/See';
 import { linkOf, useSshAdd } from '../../stores/ssh-add';
 import { ADD } from '../../machines-add/copy';
 import { startRun } from '../../machines-add/start';
 import { ORG } from '../copy';
-import { Tip } from '../../ui/tip';
-import { Chip, Setting, TEXT_ACTION, WORD_OWNER } from '../parts';
+import { Chip, Setting, TEXT_ACTION } from '../parts';
 import { RowMenu } from '../row-menu';
 import { GrantSheet, RegrantSheet, type GrantDraft } from './GrantSheet';
 import { Disclosure, DisclosureChevron, failed, inWords, machineRowId, memberName, OUTCOME_UNKNOWN, OutcomeLine, Unread, useDisclosed, type Outcome, type ViewMachine } from './parts';
@@ -87,8 +88,15 @@ type RowProps = {
   reenroll(follow: number | null): void;
 };
 
+const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+/** What the sidebar's row says of it; this Mac's own network too, which nothing else says here. */
+const stateWords = (condition: Condition): string | null => {
+  const words = rowWords(condition);
+  return words !== null ? capital(words) : condition.first?.name === 'here' ? condition.first.words : null;
+};
+
 export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenroll }: RowProps) {
-  const linked = useMachines((s) => s.machines.get(machine.ref as MachineRef)?.state ?? 'unknown');
+  const found = useCondition(machine.ref as MachineRef);
   const offersUpdate = useSshAdd((s) => linkOf(s, machine.ref)?.update === true);
   const grants = useGrantsView(machine.ref, signIn);
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -111,18 +119,11 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
   };
   const grant = (draft: GrantDraft | null) => signIn !== null && open({ at: 'grant', draft, signIn });
   const owners = (owned: ViewMachine['owners']): string => (owned === 'org' ? ORG.ownedByOrg : ORG.ownedBy(inWords(owned.map((id) => memberName(view.members, id)))));
+  const state = thisMac ? null : found === null ? capital(NOT_LINKED) : (found.condition.linking?.replace(` to ${found.entry.name}`, '') ?? stateWords(found.condition)); // beside its name
   return (
     <div id={machineRowId(ref)} tabIndex={-1} className="rounded-sm outline-accent data-sought:outline-2">
-      <Setting label={name}>
-        {linked === 'up' ? (
-          <Tip content={ORG.machineState.up}>
-            <span role="img" aria-label={ORG.machineState.up} tabIndex={0} className={`inline-flex size-4 cursor-default items-center justify-center ${WORD_OWNER}`}>
-              <span aria-hidden className="size-2 rounded-full bg-success" />
-            </span>
-          </Tip>
-        ) : (
-          <span className="text-fg-muted">{ORG.machineState[linked]}</span>
-        )}
+      <Setting label={<SeeMachine machine={ref as MachineRef}>{name}</SeeMachine>}>
+        {state !== null && <span data-machine-state="" className="text-fg-muted">{state}</span>}
         {thisMac && <Chip>{ORG.thisMacMark}</Chip>}
         <span className="text-fg-muted">{owners(machine.owners)}</span>
         {offersUpdate && (

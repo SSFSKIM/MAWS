@@ -8,6 +8,7 @@
 // spinner does, so a quick read shows none, and their room is taken from the start.
 import { useEffect, useState, type ReactNode } from 'react';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
+import { silentWords } from '@shared/machine/condition';
 import { QUIET_MS } from './spinner';
 
 export const SLOW_MS = 15_000;
@@ -21,22 +22,21 @@ export type StandingState =
   | { kind: 'reading'; what: string; held?: number; retry?: (() => void) | null } // what is being read, "Reading the files of this session"
   | { kind: 'nothing'; title: string; detail?: string; act?: StandingAct | null }
   | { kind: 'failed'; title: string; reason: string | null; retry: (() => void) | null }
-  | { kind: 'away'; machine: string; words?: string /* RW9 F2: what is known to keep it away, for "<machine> is offline" */; since: string | null; returns: string; retry?: (() => void) | null } // `returns`: "Files open again when it is back"
+  | { kind: 'away'; machine: string; words?: string /* RW9 F2: what is known to keep it away, for "<machine> doesn’t answer" */; since: string | null; returns: string; retry?: (() => void) | null } // `returns`: "Files open again when it is back"
   | { kind: 'not-offered'; title: string; why: string; act?: StandingAct | null };
 
 export const STANDING_COPY = {
   retry: 'Try again',
   slow: 'This is taking longer than usual.',
-  offline: (machine: string) => `${machine} is offline`,
-  lastSeen: (when: string) => `Last seen ${when}.`,
+  lastHeard: (when: string) => `Last heard from ${when}.`,
 } as const;
 
-/** When a machine was last seen, in words a person places: the time today, the day before that; null where unknown. */
+/** When a machine was last heard from, in words a person places: the time today, the day before that; null where unknown. */
 export function lastSeen(since: string | null, now: number = Date.now()): string | null {
   const at = since === null ? NaN : Date.parse(since);
   if (Number.isNaN(at)) return null;
   const sameDay = new Date(at).toDateString() === new Date(now).toDateString();
-  return STANDING_COPY.lastSeen(sameDay ? `at ${formatClock(at)}` : formatDayTime(at));
+  return STANDING_COPY.lastHeard(sameDay ? `at ${formatClock(at)}` : formatDayTime(at));
 }
 
 /** The button of a state, for a notice drawn as one. */
@@ -64,7 +64,7 @@ function wordsOf(state: Exclude<StandingState, { kind: 'reading' }>): { title: s
     case 'failed':
       return { title: state.title, detail: state.reason, act: again(state.retry) };
     case 'away':
-      return { title: state.words ?? STANDING_COPY.offline(state.machine), detail: [lastSeen(state.since), state.returns].filter(Boolean).join(' '), act: again(state.retry) };
+      return { title: state.words ?? silentWords(state.machine), detail: [lastSeen(state.since), state.returns].filter(Boolean).join(' '), act: again(state.retry) };
     case 'not-offered':
       return { title: state.title, detail: state.why, act: state.act ?? null };
   }

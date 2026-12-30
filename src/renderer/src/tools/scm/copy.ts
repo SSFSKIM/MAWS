@@ -17,7 +17,6 @@ export const SCM_COPY = {
   // UX wave U5b-2 (M10): the page. Counts print with the locale's thousands separator (§I).
   count: (n: number) => formatCount(n),
   worktree: 'worktree',
-  offline: 'offline',
   uncommitted: 'Uncommitted',
   review: 'Review ›',
   conflicts: (n: number) => `· ${formatCount(n)} ${n === 1 ? 'conflict' : 'conflicts'}`, // frames' S14
@@ -34,7 +33,7 @@ export const SCM_COPY = {
   age: (n: number, unit: 'm' | 'h' | 'd') => `${n}${unit}`, // "12m", "2h", "3d" (frames' S12): the one format
   // A failed read's sentence, under the bare "Commits" heading, which the word cut (N68 to N71) no longer repeats
   commitsOlder: (machine: string | null) => (machine === null ? 'Unavailable: this Mac’s MAWS service is older than this window' : `Unavailable: ${machine} runs an older MAWS`),
-  commitsOffline: (machine: string) => `Unavailable while ${machine} is offline`,
+  commitsOffline: (why: string) => `Unavailable while ${why}`,
   commitsRefused: (machine: string) => `Unavailable: ${machine} refused`,
   commitsFailed: (message: string) => `Unavailable: ${message}`,
   pullRequest: 'Pull request',

@@ -3,6 +3,7 @@
 // without its first message, that it wasn't sent.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ChatStart } from '@shared/ipc/schema/intent';
+import { silentWords } from '@shared/machine/condition';
 import { elsewhereFor, reasonOf } from '../ipc/place';
 import { useChatStart } from '../stores/starts';
 import { CloseIcon } from '../ui/icons';
@@ -13,7 +14,7 @@ import { dropUnsent, startsAtHome, useUnsent } from './start-chat';
 
 export const START_WORDS = {
   away: (machine: string) => `It isn’t known yet whether the chat started on ${machine}. If it did, your message waits for your Send`,
-  unreached: (machine: string) => `Not started: ${machine} can’t be reached`,
+  unreached: (machine: string) => `Not started: ${silentWords(machine)}`,
   folder: (title: string, detail?: string) => `Not started. ${title}${/[?.]$/.test(title) ? '' : '.'}${detail === undefined ? '' : ` ${detail}`}`,
   unknown: (machine: string) => `Couldn’t find out whether the chat started on ${machine}. Look there first: starting another may leave two`,
   again: 'Try again',

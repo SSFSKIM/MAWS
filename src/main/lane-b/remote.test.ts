@@ -483,7 +483,7 @@ describe('a Stop bound to what the window showed', () => {
     it('ends with the link it was pressed on, and stops nothing on the next one', async () => {
       const l = await pressed();
       l.link.lose();
-      expect(await l.stopping).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
+      expect(await l.stopping).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini doesn’t answer', issues: { refusal: 'offline' } } });
       l.link.relink();
       l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, opened(5, M));
       await vi.advanceTimersByTimeAsync(5_000);
@@ -513,8 +513,8 @@ describe('a Stop bound to what the window showed', () => {
     const sub = await live(l);
     sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
     l.link.lose();
-    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini is offline', issues: { refusal: 'offline' } } });
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: mini doesn’t answer', issues: { refusal: 'offline' } } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'rq-1', response: { kind: 'permission', decision: 'allow' } })).toMatchObject({ ok: false, error: { message: 'Not answered: mini doesn’t answer', issues: { refusal: 'offline' } } });
     expect(l.link.acts).toEqual([]);
   });
 
@@ -665,7 +665,7 @@ describe('sends', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts[1].request).toMatchObject({ action: 'session.send', sendBy: made + 1000 });
     await vi.advanceTimersByTimeAsync(100);
-    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await sending).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini doesn’t answer', issues: { refusal: 'offline' } } });
     expect(l.link.acts[1].settled).toEqual({ state: 'refused', reason: 'offline' });
 
     // A resume whose first status comes only at the bound: the send is not made at all.
@@ -1652,7 +1652,7 @@ describe('the session acts (`rl2.session-acts`)', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     expect(answered).toBe(false);
     l.link.acts[0].settle({ state: 'refused', reason: 'offline' });
-    expect(await archiving).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not archived: mini is offline', issues: { refusal: 'offline' } } });
+    expect(await archiving).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not archived: mini doesn’t answer', issues: { refusal: 'offline' } } });
   });
 });
 

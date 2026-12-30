@@ -11,6 +11,7 @@ import { selectShownOffline, usePhaseClock } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
 import { useAttention } from '../stores/attention';
 import { useMachines, type MachinesStore } from '../stores/machines';
+import { sameValue } from '../stores/same';
 import { useSessions, type SessionsState } from '../stores/sessions';
 
 /** How long a machine has to report after the roster first names it: links come up within seconds of a start. */
@@ -31,8 +32,9 @@ export function unreported(roster: Roster, reported: ReadonlySet<MachineRef>, li
   });
 }
 
-/** The names of those machines, followed in a render; `still`: no line comes or goes, since it would move the rows under a pointer. */
-export function useUnreported(still: boolean): readonly string[] {
+export type Silent = Pick<MachineState, 'ref' | 'name'>;
+/** Those machines, followed in a render; `still`: no line comes or goes, since it would move the rows under a pointer. */
+export function useUnreported(still: boolean): readonly Silent[] {
   const machines = useMachines((s) => s.machines);
   const named = useMachines((s) => s.named);
   const reported = useWhileShown(attentionStore, (s) => s.reported);
@@ -46,9 +48,9 @@ export function useUnreported(still: boolean): readonly string[] {
     const timer = setTimeout(() => setClock(Date.now()), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
-  const names = unreported({ machines, named }, reported, listed, now).map((machine) => machine.name);
-  const [drawn, setDrawn] = useState<readonly string[]>(names);
-  if (names.join('\n') === drawn.join('\n') || (still && (names.length === 0) !== (drawn.length === 0))) return drawn;
+  const names = unreported({ machines, named }, reported, listed, now).map(({ ref, name }): Silent => ({ ref, name }));
+  const [drawn, setDrawn] = useState<readonly Silent[]>(names);
+  if (sameValue(names, drawn) || (still && (names.length === 0) !== (drawn.length === 0))) return drawn;
   setDrawn(names);
   return names;
 }

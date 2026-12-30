@@ -12,6 +12,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
+import { silentWords } from '@shared/machine/condition';
+import { linkWordsNow } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { closeDialog } from '../sessions/dialogs';
 import { Sheet, SheetForm } from '../sessions/Sheet';
@@ -49,7 +51,7 @@ export function machineChoices(machines: ReadonlyMap<MachineRef, MachineState>, 
  * another machine than the one chosen (review 1, finding 3).
  */
 function pickedMachine(choices: readonly MachineChoice[], ref: MachineRef, name: string): MachineChoice {
-  return choices.find((c) => c.ref === ref) ?? { ref, name, local: false, serves: false, closed: REGISTRY.machineGone(name) };
+  return choices.find((c) => c.ref === ref) ?? { ref, name, local: false, serves: false, closed: REGISTRY.machineGone(linkWordsNow(ref, name) ?? silentWords(name)) };
 }
 
 /** The act's input (§G): `into` a chosen project, else `own` for a separate project inside another's folder; nothing more to a machine that predates them. */

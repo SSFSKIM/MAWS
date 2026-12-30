@@ -12,7 +12,7 @@ export function SeeMachine({ machine, children, className = '' }: { machine: Mac
   const name = useMachines((s) => (s.machines.get(machine)?.local === false ? s.machines.get(machine)!.name : null));
   if (name === null) return children === undefined ? null : <>{children}</>;
   return (
-    <button type="button" data-see-machine="" aria-label={children === undefined ? undefined : MACHINE.see(name)} onClick={() => openMachine(machine)} className={`${LINK} ${className}`}>
+    <button type="button" data-see-machine="" title={children === undefined ? undefined : MACHINE.see(name)} onClick={() => openMachine(machine)} className={`${LINK} ${className}`}>
       {children ?? MACHINE.see(name)}
     </button>
   );
@@ -21,5 +21,5 @@ export function SeeMachine({ machine, children, className = '' }: { machine: Mac
 /** The same beside words of the machine's link, only where the machine itself is in the way: not while its link is on its way, nor for this Mac's own network. */
 export function SeeAway({ machine, className }: { machine: MachineRef; className?: string }) {
   const phase = useLinkPhase(machine);
-  return useMachines((s) => shortOf(s, machine, phase)) === null ? null : <SeeMachine machine={machine} className={className} />;
+  return useMachines((s) => shortOf(s, machine, phase)) === null ? null : <>{' '}<SeeMachine machine={machine} className={className} /></>;
 }

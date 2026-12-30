@@ -491,9 +491,9 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     l.direct.dead = true;
     l.carriers.at(-1)!.carrier.close('dropped');
     await until(() => stateNow(l)?.link?.state === 'down', 'the link down past its grace', 10_000);
-    expect(stateNow(l)!.link).toMatchObject({ carrier: null, reason: 'mini isn’t reachable' });
+    expect(stateNow(l)!.link).toMatchObject({ carrier: null, reason: 'mini doesn’t answer' });
     const sent = l.plane.rpcs.length;
-    expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-1' })).toEqual({ state: 'refused', code: 'offline', message: 'mini isn’t reachable' });
+    expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-1' })).toEqual({ state: 'refused', code: 'offline', message: 'mini doesn’t answer' });
     expect(await l.cmd('laneA.send', { appSessionId: 'la-1', text: 'hello?' })).toMatchObject({ key: null, state: 'refused', code: 'offline' });
     expect(l.plane.rpcs).toHaveLength(sent);
     l.direct.dead = false;

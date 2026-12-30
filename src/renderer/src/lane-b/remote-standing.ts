@@ -10,7 +10,7 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
 import { keptWords } from '@shared/machine/view-words';
-import { linkPhaseNow, useLinkPhase } from '../app/machine-mark';
+import { awayReasonNow, linkPhaseNow, useAwayReason, useLinkPhase } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
@@ -19,12 +19,14 @@ import { isOverRl2, remoteViewOf, useIsOverRl2, useRemoteView } from './remote-s
 const NONE = '' as MachineRef; // an id that names no machine: no roster entry, so the phase reads up
 const machineOfSession = (appSessionId: AppSessionId): MachineRef | null => (isAddress(appSessionId) ? machineOf(appSessionId) : null);
 
+const nameOf = (machine: MachineRef): string => machineName(useMachines.getState().machines, machine, ipc.localMachine);
+
 /** The session's machine's standing now, or null for a session not reached over RL2. */
 export function remoteStandingOf(appSessionId: AppSessionId): RemoteStanding | null {
   const machine = machineOfSession(appSessionId);
   if (machine === null || !isOverRl2(appSessionId)) return null;
   const entry = useMachines.getState().machines.get(machine);
-  return withKept({ machine: machineName(useMachines.getState().machines, machine, ipc.localMachine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null }, remoteViewOf(appSessionId));
+  return withKept({ machine: nameOf(machine), phase: linkPhaseNow(machine), capabilities: entry?.capabilities ?? null, owner: entry?.owner ?? null, away: awayReasonNow(machine, nameOf(machine)) }, remoteViewOf(appSessionId));
 }
 
 /** RW5: with why nothing acts on what the tab shows, while that is what was kept of the session. */
@@ -41,8 +43,9 @@ export function useRemoteStanding(appSessionId: AppSessionId): RemoteStanding | 
   const phase = useLinkPhase(machine ?? NONE);
   const listed = useMachines((s) => (machine === null ? undefined : s.machines.get(machine)?.capabilities?.join('\n')));
   const owner = useMachines((s) => (machine === null ? null : (s.machines.get(machine)?.owner ?? null)));
+  const away = useAwayReason(machine ?? NONE, name);
   const view = useRemoteView(appSessionId);
-  return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner }, view) : null), [remote, machine, name, phase, listed, owner, view]);
+  return useMemo(() => (remote && machine !== null ? withKept({ machine: name, phase, capabilities: listed === undefined ? null : listed.split('\n').filter(Boolean), owner, away }, view) : null), [remote, machine, name, phase, listed, owner, away, view]);
 }
 
 /**

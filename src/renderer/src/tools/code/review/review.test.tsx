@@ -1678,7 +1678,7 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     main().state.commits = () => (fails ? ({ ok: false, error: { code: 'host_unavailable', message: 'the link dropped' } } as never) : commitAnswer(SHA));
     openCommitted(SHA);
     render(<TestHost />);
-    await waitFor(() => expect(document.querySelector('[data-review-unavailable]')?.textContent).toBe('Diff unavailable: This Mac is offlineRetry'));
+    await waitFor(() => expect(document.querySelector('[data-review-unavailable]')?.textContent).toBe('Diff unavailable: This Mac doesn’t answerRetry'));
     fails = false;
     fireEvent.click(document.querySelector<HTMLButtonElement>('[data-review-retry]')!);
     await waitFor(() => expect(paths()).toEqual(['src/committed.ts', 'src/app.ts']));

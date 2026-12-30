@@ -39,6 +39,7 @@ import { REMOTE_NEEDS } from '@shared/ipc/remote-unavailable'; // UX wave U10b
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { REMOTE_INLINE_MAX_BYTES, type RemoteCopySource } from '@shared/ipc/schema/remote';
 import { SESSION_CAPABILITY_TOOLS } from '@shared/ipc/schema/session-capabilities';
+import { silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactMachines } from '../artifacts/machines';
 import { createRemoteDocuments, DOCUMENT_OPEN_MS } from '../artifacts/remote-open';
@@ -73,7 +74,7 @@ const ANSWERED_HERE: ReadonlySet<CommandName> = new Set<CommandName>(['artifacts
 export const COPY_BETWEEN_MACHINES = 'an asset can’t be copied between machines yet';
 export const predatesArtifactOp = (machine: string) => `${machine}’s engine host predates remote artifact edits; it is replaced when idle`;
 export const predatesCapabilities = (machine: string) => `${machine} predates session capabilities; update it`;
-export const offline = (machine: string) => `${machine} is offline`;
+export const offline = silentWords;
 
 export interface RemoteArtifactsDeps {
   remote(machine: MachineRef): RemoteLink | null;

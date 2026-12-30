@@ -85,7 +85,7 @@ async function opened(read: unknown) {
 
 describe('find over another machine’s session (decision 33; acceptance 21)', () => {
   it('counts and steps through what the store holds, and "Search earlier messages" ends at the page the link could not carry', async () => {
-    const { fake, transcript, controller, close } = await opened({ ok: false, code: 'failed', message: 'mini isn’t reachable' });
+    const { fake, transcript, controller, close } = await opened({ ok: false, code: 'failed', message: 'mini doesn’t answer' });
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 1, earlier: true });
     controller.step(1);
     expect(controller.state().current).toBe(2);
@@ -93,7 +93,7 @@ describe('find over another machine’s session (decision 33; acceptance 21)', (
     expect(controller.state().phase).toBe('walking');
     await tasks(); // the read's answer, then the pager's failure: no look of find's waits for it
     expect(rowReads(fake)).toHaveLength(1);
-    expect(transcript.state.getState().olderFailed).toBe('mini isn’t reachable');
+    expect(transcript.state.getState().olderFailed).toBe('mini doesn’t answer');
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 2, earlier: true });
     close();
   });

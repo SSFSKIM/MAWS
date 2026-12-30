@@ -437,7 +437,7 @@ describe('while its machine takes no keys', () => {
     roster('down');
     expect(line()).toBe('Reconnecting to studio… Keys typed now aren’t sent.');
     roster('down', Date.now() - 61_000);
-    expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent.');
+    expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. See studio');
     keys(true);
     expect(line()).toBeNull();
   });

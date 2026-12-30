@@ -241,6 +241,6 @@ describe('a refusal there, in words', () => {
     vi.mocked(owner.connect).mockRejectedValueOnce(new ArtifactCommandError({ code: 'host_unavailable', message: 'connectors.connect: machine mini is not reachable' }));
     fireEvent.click(screen.getByRole('button', { name: 'Connect MAWS to wiki' }));
     await flush();
-    expect(text('[data-connector-server-refusal]')).toBe(` · ${W.offline('mini')}`);
+    expect(text('[data-connector-server-refusal]')).toBe(` · ${W.unavailable('mini')}`);
   });
 });

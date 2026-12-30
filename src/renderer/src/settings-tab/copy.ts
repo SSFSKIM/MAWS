@@ -638,7 +638,6 @@ export const ORG = {
   pairDevice: 'Pair a device…',
   pairingUntil: (time: string) => `Pairing a device until ${time}`,
   pairingShow: 'Show…',
-  machineState: { up: 'Up', connecting: 'Connecting…', down: 'Offline', unknown: 'Not connected' },
   ownedBy: (names: string) => `Owned by ${names}`,
   ownedByOrg: 'Owned by the org',
   formerMember: 'a former member',

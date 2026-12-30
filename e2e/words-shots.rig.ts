@@ -3938,12 +3938,6 @@ async function orgM1(app: ElectronApplication, page: Page, harnessBuilt: boolean
     await at('machines');
     await openMenu(studio, trigger(studio));
   }, { check: menuShows(page, trigger(studio), [ORG.grant, ORG.ownersAction, ORG.reenroll, ORG.drop], studio), after: () => closeMenu(page) });
-  const up = group('machines').locator('[role="img"][tabindex="0"]');
-  const upWord = group('machines').getByText(ORG.machineState.up, { exact: true });
-  await shot(page, m1({ id: 'm1-org-up-tip', title: 'Settings, Org, a machine’s Up dot', how: 'Settings, Org, Machines; Tab to this machine’s dot', state: 'The green dot holding the keyboard, Up its tooltip', folders: ['settings-tab/org', 'ui'] }), async () => {
-    await at('machines');
-    await focusTip(page, up, upWord);
-  }, { check: tipShown(page, up, 'the Up dot', upWord) });
   const firstMachine = group('machines').getByRole('group', { name: firstSeeded.name, exact: true });
   const key = chevron(() => firstMachine, CUT_ORG.keyDetails);
   await shot(page, m1({ id: 'm1-org-key-open', title: 'Settings, Org, a machine’s key open', how: 'Settings, Org, Machines; the chevron on the first machine', state: 'The machine’s key id, out from behind the chevron', folders: ['settings-tab/org'] }), async () => {
