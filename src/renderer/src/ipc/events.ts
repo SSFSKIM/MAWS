@@ -276,7 +276,8 @@ export function connectShell(
       // RW5: what it was doing as it was last seen says nothing of now; its stream brings the status, before the mark
       if (word.view?.kept === true && remoteViewOf(word.appSessionId)?.kept !== true) sessions().forgetStatuses(machineOf(word.appSessionId), (appSessionId) => appSessionId !== word.appSessionId);
       applyRemoteView(word);
-      if (word.view?.state === 'current' && word.view.verifies && !word.view.kept && word.watch !== undefined) resumeRemoteDraft(client, word.appSessionId);
+      // Only terminal streams name a watch. Both lanes can have a draft stranded by the cut.
+      if (word.view?.state === 'current' && word.view.verifies && !word.view.kept) resumeRemoteDraft(client, word.appSessionId);
       if (word.watch !== undefined || word.view?.reason !== 'removed') return;
       flushNow(); // what came before it is not applied after
       forgetSessionContent(word.appSessionId, stores);

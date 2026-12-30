@@ -58,6 +58,7 @@ import { QuietSpinner } from '../ui/spinner';
 import { AskBody } from './variants/Ask'; // E1 M4b
 import { CardButton, Controls, Muted, TONE_CLASS } from './controls';
 import { ALLOW_ONCE, DENY, useDelivery, usePointerOnly } from './delivery';
+import { latePermission } from './receipts';
 import { HoverPreview } from './preview/HoverPreview';
 import { proposedChange, proposedFilePath } from './preview/proposed';
 import { useProposedFile } from './preview/use-proposed-file';
@@ -121,6 +122,7 @@ const CARRIED: Capability = { available: true }; // no port: today's delivery pa
 connectAnswers({
   send: (item, answer, presented) => answerSession(item, answer, undefined, presented),
   terminalOnly: terminalOnlyNow,
+  latePermission,
   reload: (item) => {
     if (!restateRemoteRequest(item)) void useAttention.getState().loadRequest(ipc, item);
   },
