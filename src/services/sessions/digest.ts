@@ -149,12 +149,18 @@ export function foldDigest(prev: SessionDigest, event: SessionEvent): SessionDig
   return foldWithLedger(prev, event, foldCost(costLedger(prev), event), new Map());
 }
 
+/** RW10 G3: that an agent of the session's own started or finished, which the engine host says as that agent's. */
+const ofOwnAgent = (event: SessionEvent): boolean =>
+  (event.kind === 'subagent.started' || event.kind === 'subagent.finished') && event.parentToolUseId === null && event.agentId === (event.taskId as string);
+/** With no process there is no agent of it that runs. */
+const withoutAgents = (d: SessionDigest): SessionDigest => (d.childAgents.active === 0 ? d : { ...d, childAgents: { ...d.childAgents, active: 0 } });
+
 // `ledger` is the session's cost ledger after this event (`foldCost`).
 function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLedger, messages: MessageCalls): SessionDigest {
   const pending = REQUESTED.has(event.kind) ? 1 : RESOLVED.has(event.kind) ? -1 : 0;
   const d = pending === 0 ? prev : { ...prev, pendingRequests: Math.max(0, prev.pendingRequests + pending) };
 
-  if (event.agentId !== null || event.parentToolUseId !== null) return d; // child traffic
+  if ((event.agentId !== null || event.parentToolUseId !== null) && !ofOwnAgent(event)) return d; // child traffic
 
   switch (event.kind) {
     case 'turn.started':
@@ -219,7 +225,7 @@ function foldWithLedger(prev: SessionDigest, event: SessionEvent, ledger: CostLe
     case 'subagent.finished':
       return { ...d, childAgents: { active: Math.max(0, d.childAgents.active - 1), done: d.childAgents.done + 1 } };
     case 'process.exited':
-      if (d.background !== undefined) return foldWithLedger(withBackground(d, null), event, ledger, messages); // it ends with the process
+      if (d.background !== undefined || d.childAgents.active > 0) return foldWithLedger(withoutAgents(withBackground(d, null)), event, ledger, messages); // it ends with the process
       // C12: a release under the memory budget reads idle with the released mark (an existing mark kept); E10: so does
       // the supervisor's idle release, with no limit
       if (event.reason === 'budget' && event.budget !== null) return { ...d, phase: 'idle', activity: null, pendingRequests: 0, released: d.released ?? { at: event.at, reason: 'budget', limitKiB: event.budget.limitKiB } };
@@ -274,7 +280,8 @@ export function foldEvents(
 // E10: the supervisor's idle release (exit reason `idle`) too, its mark with no limit.
 export function applyStatusToDigest(d: SessionDigest, status: EngineSessionStatus): SessionDigest {
   const tasks = status.process === 'exited' ? [] : status.backgroundTasks.filter((task) => !task.ambient);
-  return phaseOfStatus(withBackground(d, tasks.length === 0 ? null : { waiting: tasks.filter((task) => task.waiting === true).length }), status);
+  const next = withBackground(d, tasks.length === 0 ? null : { waiting: tasks.filter((task) => task.waiting === true).length });
+  return phaseOfStatus(status.process === 'exited' ? withoutAgents(next) : next, status);
 }
 
 /** The digest with the work that goes on in the background; null for none, the field then left out. */
