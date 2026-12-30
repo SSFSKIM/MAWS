@@ -59,6 +59,7 @@ export interface HarnessApi {
 }
 
 export interface PlaceState {
+  picture?: number; // one prompt in the next answer has an omitted picture, its size in bytes
   /** What the next asks get, one each, before the conversation's own answer. */
   answers?: (PlaceGone['why'] | 'unavailable' | { reading: number })[];
   up?: boolean; // whether the machine answers at all

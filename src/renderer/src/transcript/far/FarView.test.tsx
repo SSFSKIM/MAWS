@@ -21,6 +21,7 @@ import { builder, parent, task, tool } from '../model/test-events';
 import { registerTranscriptActions } from '../view/registry';
 import { Transcript } from '../view/Transcript';
 import { setHistoryHost } from './ask';
+import { EndedAgent } from './FarView';
 import { WithFar } from './FarLayer';
 import { goToPlace } from './go';
 import { farOf, leaveFar } from './store';
@@ -139,6 +140,40 @@ async function wheel(root: HTMLElement, by: number) {
 }
 
 describe('a far window over its tab', () => {
+  it('an ended agent opened in the panel reads its own end and earlier pages, not the current session', async () => {
+    const child = 'side' as AgentId;
+    const other = 'earlier' as SessionId;
+    host.keep(other, []).agents.set(child, talk(1, 16).map(e => ({ ...e, agentId: child, sessionId: other })));
+    render(<EndedAgent tab={APP} machine={TEST_MACHINE} conversation={other} agent={child} />);
+    await screen.findByText('answer 16');
+    expect(host.asked[0]?.ask).toMatchObject({ of: { conversation: other }, from: { end: true }, agent: child });
+    await wheel(document.body, -1200);
+    await waitFor(() => expect(host.asked.some(({ ask }) => 'before' in ask.from)).toBe(true));
+    expect(host.asked.every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === other && ask.agent === child)).toBe(true);
+    expect(fake.invoked('fs.agentEvents')).toHaveLength(0);
+  });
+
+  it('asks for an omitted picture by the window’s branch and event, resuming after a cut', async () => {
+    const events = talk(1, 2);
+    const user = events.find(e => e.kind === 'user.message')!;
+    if (user.kind !== 'user.message') throw new Error('no user');
+    const body = JSON.stringify({ ...user, content: [{ type: 'text', text: 'caption' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }] });
+    const bytes = Buffer.byteLength(body);
+    host.first.push({ is: 'window', branch: 'b1', conversation: C, session: { is: 'there', appSessionId: APP }, before: null, after: null, end: true,
+      events, omitted: [{ event: user.id, bytes, picture: 9 }] });
+    await shown(talk(8, 9));
+    await go('u1');
+    fireEvent.click(await screen.findByRole('button', { name: /Load picture/ }));
+    await waitFor(() => expect(fake.invoked('history.result')).toHaveLength(1));
+    expect(fake.invoked('history.result')[0]).toMatchObject({ of: { conversation: C }, item: { is: 'event', event: user.id }, branch: 'b1', offset: 0 });
+    await act(() => fake.reply('history.result', { is: 'part', offset: 0, length: 10, bytes, content: body.slice(0, 10), version: 'v1', truncated: true }));
+    await act(() => fake.fail('history.result', 'cut', 'host_unavailable'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fake.invoked('history.result')[2]).toMatchObject({ offset: 10, version: 'v1' }));
+    await act(() => fake.reply('history.result', { is: 'part', offset: 10, length: bytes - 10, bytes, content: body.slice(10), version: 'v1', truncated: false }));
+    await waitFor(() => expect(far().querySelector('img[src="data:image/png;base64,iVBORw0KGgo="]')).not.toBeNull());
+  });
+
   it('covers the present, which stays and hears, says what it is, and lands on the message', async () => {
     host.keep(C, talk(1, 40));
     await shown(talk(36, 40));

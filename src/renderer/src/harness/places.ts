@@ -33,7 +33,15 @@ export class HarnessPlaces {
     useLayout.getState().openSession(this.tab);
   }
 
-  change({ answers = [], up, ended, wrote, waits }: PlaceState): void {
+  change({ answers = [], up, ended, wrote, waits, picture }: PlaceState): void {
+    if (picture !== undefined) this.host.first.push(async () => {
+      const { machine, ask } = this.host.asked.at(-1)!;
+      const answer = await this.host.ask(machine, ask);
+      if (answer.is !== 'window') return answer;
+      const prompts = answer.events.filter(event => event.kind === 'user.message' && event.agentId === null);
+      const prompt = prompts[Math.floor(prompts.length / 2)];
+      return !prompt ? answer : { ...answer, omitted: [{ event: prompt.id, bytes: Math.ceil(picture * 4 / 3), picture }] };
+    });
     const kept = this.host.conversations.get(CONVERSATION)!;
     for (const answer of answers) this.host.first.push(typeof answer === 'object' ? { is: 'reading', share: answer.reading } : answer === 'unavailable' ? { is: 'unavailable' } : { is: 'gone', why: answer });
     if (up === false) this.host.cut();

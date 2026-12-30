@@ -55,7 +55,7 @@ export function setFar(tab: AppSessionId, patch: Partial<FarTab>): void {
   });
 }
 
-const letGo = (open: FarOpen | null) => {
+export const letGo = (open: FarOpen | null) => {
   if (open === null) return;
   open.window.close();
   // once nothing draws it: what left the tree in this commit still reads its rows

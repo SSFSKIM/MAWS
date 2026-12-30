@@ -17,8 +17,10 @@ import { CONTENT_MAX_BYTES, type ContentPage, type OpeningAnswer } from '@shared
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
+import { machineOf, isAddress } from '@shared/machine/address';
+import { EventReading, ResultError } from './result';
 import { liveEventIdOf } from '@shared/graph/event-id';
-import { CONTENT_STEP, isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+import { CONTENT_STEP, isLight, isUndrawn, marked, unmarked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
@@ -67,6 +69,7 @@ export class LaunchPages implements OlderPages {
     private readonly read: ReadContent,
     private readonly step = CONTENT_STEP,
     private readonly readRecent: ReadRecent | null = null,
+    private readonly result?: (event: LightEvent, current: () => boolean) => Promise<SessionEvent | null>,
   ) {
     pager.state.subscribe(() => this.tell());
   }
@@ -335,6 +338,12 @@ export class LaunchPages implements OlderPages {
   private async alone(event: LightEvent): Promise<void> {
     const page = await this.page(event.seq! - 1, event.seq!, CONTENT_MAX_BYTES);
     this.take(page.events);
+    if (this.result && (this.unread.has(event.id) || this.heads.has(event.id))) {
+      const generation = this.generation;
+      const whole = await this.result(event, () => generation === this.generation);
+      if (generation !== this.generation) throw STALE;
+      if (whole) this.replace([whole]);
+    }
     if (this.unread.has(event.id)) this.replace([asShort(event)]);
   }
 
@@ -396,7 +405,7 @@ function bytesOf(event: LightEvent): number {
 }
 
 /** The pages of an app session. */
-export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke'>, appSessionId: AppSessionId): LaunchPages =>
+export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke'> & Partial<Pick<MawsBridge, 'localMachine'>>, appSessionId: AppSessionId): LaunchPages =>
   new LaunchPages(pager, async (range) => {
     const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
     if (result.ok) return result.value.page;
@@ -405,4 +414,34 @@ export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invok
   }, CONTENT_STEP, async () => {
     const result = await client.invoke('session.recentContent', { appSessionId, maxBytes: CONTENT_STEP });
     return result.ok ? result.value.recent : null; // the reader's own step asks as ever
-  });
+  }, isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine ? launchResult(client, appSessionId) : undefined);
+
+// The id of a live event names a launch, not a disk occurrence. Read by the call or prompt the launch
+// named; import its content alone, never its position or its authority to answer a request.
+function launchResult(client: Pick<MawsBridge, 'invoke'>, app: AppSessionId) {
+  const reading = new WeakMap<LightEvent, EventReading>();
+  return async (event: LightEvent, current: () => boolean): Promise<SessionEvent | null> => {
+    const item = event.kind === 'tool.result' || event.kind === 'tool.use'
+      ? { is: 'call' as const, kind: event.kind, toolUseId: event.toolUseId }
+      : event.kind === 'user.message' && event.messageUuid ? { is: 'message' as const, message: event.messageUuid } : null;
+    if (!item) return null;
+    const body = reading.get(event) ?? new EventReading();
+    const ref = { of: { conversation: event.sessionId }, agent: event.agentId ?? undefined, item };
+    let whole;
+    try {
+      whole = await body.read(client, machineOf(app), ref, current);
+    } catch (error) {
+      if (error instanceof ResultError && error.retry) {
+        reading.set(event, body);
+        throw error;
+      }
+      return null;
+    }
+    reading.delete(event);
+    const held = unmarked(event);
+    if (held.kind === 'tool.result' && whole.kind === held.kind && whole.toolUseId === held.toolUseId) return { ...held, content: whole.content, structured: whole.structured };
+    if (held.kind === 'tool.use' && whole.kind === held.kind && whole.toolUseId === held.toolUseId && whole.toolName === held.toolName) return { ...held, input: whole.input };
+    if (held.kind === 'user.message' && whole.kind === held.kind && whole.messageUuid === held.messageUuid) return { ...held, content: whole.content };
+    return null;
+  };
+}

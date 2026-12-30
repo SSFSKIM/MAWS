@@ -14,7 +14,7 @@ import { open, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { HistoryAnswer, HistoryOf } from '@shared/graph/history-place';
-import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import type { HistoryWindowInput, ResultAnswer, ResultRead } from '@shared/ipc/schema/history';
 import { Places } from './places';
 import type { SessionEvent } from '@shared/graph/events';
 import { FOLLOW_RECOVERED, FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
@@ -1277,7 +1277,17 @@ export class FsService {
     return later.length === 1 ? later[0]! : id;
   }
 
-  async historyWindow(ask: HistoryWindowInput): Promise<HistoryAnswer> {
+  historyResult(read: ResultRead): Promise<ResultAnswer> {
+    return this.readHistory({ of: { ...read.of, exact: true }, agent: read.agent, from: { end: true }, maxBytes: read.length }, read);
+  }
+
+  historyWindow(ask: HistoryWindowInput): Promise<HistoryAnswer> {
+    return this.readHistory(ask);
+  }
+
+  private readHistory(ask: HistoryWindowInput): Promise<HistoryAnswer>;
+  private readHistory(ask: HistoryWindowInput, read: ResultRead): Promise<ResultAnswer>;
+  private async readHistory(ask: HistoryWindowInput, read?: ResultRead): Promise<HistoryAnswer | ResultAnswer> {
     const conversation = this.conversationOf(ask.of);
     if (!conversation || this.stopped || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
     const appSessionId = this.bindings.appIdOf(conversation);
@@ -1300,7 +1310,7 @@ export class FsService {
       const existing = appSessionId === null ? undefined : this.follows.get(followKey(appSessionId, ask.agent ?? null)) ?? (agent === null ? this.follows.get(historyKey(appSessionId)) : undefined);
       // Unbound: an internal key for the quiet Follow constructor only. Never registered, sent or used to place a session.
       const owner = appSessionId ?? (conversation as string as AppSessionId);
-      const answer = await this.places.window(ask, {
+      const file: Parameters<Places['window']>[1] = {
         conversation, appSessionId, path, open: () => this.openReader(() => path),
         live: existing?.location.path === path ? existing.follow : undefined,
         options: {
@@ -1309,7 +1319,8 @@ export class FsService {
           runs: word => this.conversationRun(owner, conversation, word),
           subagents: subagentLookup(() => this.agents.get(conversation) ?? [], this.subagentReader),
         },
-      });
+      };
+      const answer = await (read ? this.places.window(ask, file, { read, paths: this.paths, transcript }) : this.places.window(ask, file));
       if (this.conversationOf(ask.of) !== conversation || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
       return answer;
     } catch {

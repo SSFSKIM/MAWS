@@ -160,7 +160,10 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
   if ((offset && !('on' in from)) || jsonFloor(event) > room || bytes(event) > room) {
     const text = inside ?? pieceText(event);
     const attached = event.kind === 'user.message' && Array.isArray(event.content) && event.content.some((b) => b.type !== 'text');
-    const omitted = !text || attached ? [{ event: event.id, bytes: bytes(event) }] : undefined;
+    const image = event.kind === 'user.message' && Array.isArray(event.content) ? event.content.find(b => b.type === 'image') : undefined;
+    const data = (image?.source as { data?: unknown } | undefined)?.data;
+    const picture = typeof data === 'string' ? Math.max(0, Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)) : undefined;
+    const omitted = !text || attached ? [{ event: event.id, bytes: bytes(event), ...(picture !== undefined && { picture }) }] : undefined;
     if (!text) {
       const stub = withoutPayload(event);
       if (!stub) return { is: 'unavailable' };

@@ -6,6 +6,7 @@
 import { PLACES_CAPABILITY } from '@shared/graph/history-place';
 
 export const ENDPOINT_CAPABILITIES = [
+  'rl2.results', // X10
   PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',

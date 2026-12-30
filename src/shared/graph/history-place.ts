@@ -84,7 +84,7 @@ export const HistoryStretchSchema = z.strictObject({
   branch: z.string().min(1),
   events: z.array(SessionEventSchema),
   pieces: z.array(HistoryPieceSchema).optional(),
-  omitted: z.array(z.strictObject({ event: EventIdSchema, bytes: z.number().int().positive() })).optional(), // a result, picture or file past the bound
+  omitted: z.array(z.strictObject({ event: EventIdSchema, bytes: z.number().int().positive(), picture: z.number().int().nonnegative().optional() })).optional(), // a result, picture or file past the bound
   before: HistoryEdgeSchema.nullable(),
   after: HistoryEdgeSchema.nullable(),
   end: z.boolean(), // nothing is written past this window's last event

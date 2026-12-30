@@ -3,7 +3,9 @@
 // A reload reconciles the live stream, not the file's order: start cold in that case.
 import type { HistoryAnswer } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import type { StorePaths } from './paths';
+import { resultPage } from './result';
+import type { HistoryWindowInput, ResultRead, ResultAnswer } from '@shared/ipc/schema/history';
 import { lineFingerprint, type FileReader, type FileStat } from './chain-follower';
 import { QuietFollow, type Follow, type FollowOptions } from './follow';
 import { HistoryBranch } from './history-branch';
@@ -28,7 +30,7 @@ type Lease = {
   timer?: NodeJS.Timeout;
 };
 
-const reading = (share = 0): HistoryAnswer => ({ is: 'reading', share });
+const reading = (share = 0) => ({ is: 'reading', share } as const);
 const cleaned = { is: 'gone', why: 'cleaned' } as const;
 const stale = { is: 'stale' } as const;
 const unavailable = { is: 'unavailable' } as const;
@@ -71,7 +73,9 @@ export class Places {
     return lease;
   }
 
-  async window(ask: HistoryWindowInput, file: Transcript): Promise<HistoryAnswer> {
+  window(ask: HistoryWindowInput, file: Transcript): Promise<HistoryAnswer>;
+  window(ask: HistoryWindowInput, file: Transcript, result: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<ResultAnswer>;
+  async window(ask: HistoryWindowInput, file: Transcript, resultOf?: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<HistoryAnswer | ResultAnswer> {
     const { path } = file;
     const reader = file.open();
     const stat = await reader.stat();
@@ -117,12 +121,13 @@ export class Places {
       }
       if (!lease.branch?.extend()) lease.branch = new HistoryBranch(source);
       const branch = lease.branch;
-      const result = await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
+      const result = resultOf ? await resultPage(source, branch, resultOf.read, resultOf.paths, resultOf.transcript)
+        : await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
       const after = await reader.stat();
       if (this.stopped || this.leases.get(path) !== lease) return stale;
       if (!after) return cleaned;
       if (!grows(stat, after) || !follow.forPlaces || lease.branch !== branch || !branch.extend()) return restart();
-      return Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
+      return resultOf || Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
     } finally {
       lease.used--;
       if (!lease.used && this.leases.get(path) === lease) lease.timer = setTimeout(() => this.drop(path, lease), this.releaseMs).unref();

@@ -1,9 +1,10 @@
 // X9: the index says where the words are, not who may read them. Each refusal is the same
 // successful, empty answer. No per-id asynchronous work (not even a status call) before admission.
+import { createHash } from 'node:crypto';
 import { packMessage, type CallMessage } from 'org-protocol';
 import { HistoryAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
-import { ENGINE_PLACES_CAPABILITY } from '@shared/host/socket-protocol';
-import { HistoryWindowInputSchema } from '@shared/ipc/schema/history';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_RESULTS_CAPABILITY } from '@shared/host/socket-protocol';
+import { HistoryWindowInputSchema, ResultReadSchema, ResultAnswerSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
 import { writeBytes } from './bytes';
 import type { CallsContext } from './calls';
@@ -51,7 +52,10 @@ export async function sendHistoryWindow(
   const refuse = () => { if (!channel.closed) channel.send({ t: 'result', id: m.id, ok: true, output: { is: 'unavailable' } }); };
   let off: (() => void) | undefined;
   try {
-    const ask = HistoryWindowInputSchema.parse(m.input);
+    const ask = m.name === 'history.result' ? ResultReadSchema.parse(m.input) : HistoryWindowInputSchema.parse(m.input);
+    // X10: a continuation belongs to the reader that took the prefix, not to a connection or the current tab.
+    const state = ctx.standings?.org();
+    const enrollment = 'item' in ask && state ? await ctx.standings!.enrollments.word(state.org, channel.member, state.machine) : null;
     // A machine at rest has let its index go, which names the app sessions: taken up for every ask alike, whatever it names
     if (!ctx.sheetBindings.ready()) await askSheetSession(undefined, dispatch).catch(() => null);
     const first = await ctx.ranks(channel.member);
@@ -59,13 +63,26 @@ export async function sendHistoryWindow(
     if (!admission) return refuse();
     const { target } = admission;
     const conversation = target.session;
+    if ('item' in ask && (!enrollment || !ctx.engineHostOffers(ENGINE_RESULTS_CAPABILITY) || ask.of.conversation !== conversation)) return refuse();
     let moved = false;
     off = ctx.records.onChange(changed => {
       if (changed.session === conversation || ('conversation' in ask.of && changed.session === ask.of.conversation)) moved = true;
     });
-    const read = await dispatch('engine-host', 'history.window', { ...ask, of: { conversation, exact: true } }); // authorized, so never the one it went on in; the peer's own `of` stays here
+    const bound = (version: string) => {
+      const key = createHash('sha256').update(JSON.stringify([enrollment, channel.member, channel.device, target, ask.agent, 'item' in ask && [ask.branch, ask.item], version])).digest('base64url');
+      return `${key}.${version}`;
+    };
+    const raw = 'item' in ask ? ask.version?.slice(44) : undefined;
+    if (raw !== undefined && ('item' in ask && (!raw || bound(raw) !== ask.version))) return refuse();
+    const read = 'item' in ask
+      ? await dispatch('engine-host', 'history.result', { ...ask, version: raw })
+      : await dispatch('engine-host', 'history.window', { ...ask, of: { conversation, exact: true } });
     if (!read.ok) return refuse();
-    let answer = HistoryAnswerSchema.parse(read.value);
+    let answer = 'item' in ask ? ResultAnswerSchema.parse(read.value) : HistoryAnswerSchema.parse(read.value);
+    if ('item' in ask && answer.is === 'part') {
+      if (raw !== undefined && raw !== answer.version) answer = { is: 'changed' };
+      else answer.version = bound(answer.version);
+    }
     if (answer.is === 'window') {
       if (answer.conversation !== conversation || answer.session.is !== 'there' ||
           answer.events.some(e => e.sessionId !== conversation || e.agentId !== (ask.agent ?? null))) return refuse();
@@ -75,11 +92,12 @@ export async function sendHistoryWindow(
     if ('appSessionId' in ask.of && answer.is === 'gone' && answer.why !== 'cleaned') answer = { is: 'gone', why: 'not-here' };
     const output = writeBytes(channel, answer);
     const bytes = Buffer.byteLength(JSON.stringify(output));
-    if (bytes > ask.maxBytes) return refuse();
+    if ('item' in ask ? bytes > 4 * 1024 ** 2 - 65536 : bytes > ask.maxBytes) return refuse();
     const result = { t: 'result' as const, id: m.id, ok: true as const, output };
     const prepared = bytes > 65536 && channel.capabilities.includes('rl2.light-opening') ? await packMessage(result) : result;
     const final = await ctx.ranks(channel.member);
     const now = admit(ctx, channel, decision, ask.of, final);
+    if ('item' in ask && !ctx.engineHostOffers(ENGINE_RESULTS_CAPABILITY)) return refuse();
     if (!first.current() || moved || now?.stamp !== admission.stamp) return refuse();
     if (target.lane === 'B' && heard.get(target.appSessionId)?.some(p => p?.target.session !== conversation)) return refuse();
     channel.send(prepared, { flow: `call:${m.id}`, as: 'bulk' });

@@ -11,6 +11,10 @@ import { Popover } from 'radix-ui';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentId, AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { SessionPhase } from '@shared/ipc/schema/session';
+import { RESULTS_CAPABILITY } from '@shared/ipc/schema/history';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { useMachines } from '../../../stores/machines';
+import { conversationIn } from '../../../transcript/far/go';
 import type { PanelToolContext } from '../../../panel/tool';
 import { renderInlineRequest } from '../../../composer';
 import { useSessions } from '../../../stores/sessions';
@@ -40,6 +44,7 @@ export function setChildSourceFor(sourceFor: ChildSourceFor | null): void {
 }
 const childSourceFor: ChildSourceFor = (appSessionId, agentId) => childSourceOverride?.(appSessionId, agentId) ?? ipcSource(appSessionId, agentId);
 
+const EndedAgent = lazy(() => import('../../../transcript/far/FarView').then((module) => ({ default: module.EndedAgent })));
 const RemoteAgentTranscript = lazy(() => import('../../../lane-a/view/RemoteAgentTranscript').then((module) => ({ default: module.RemoteAgentTranscript })));
 
 // C5's liveness rule as its digest carries it (the one C6's shell transcript applies to its keys): a child runs in its
@@ -77,7 +82,10 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
   const listedA = useRemoteLaneA(appSessionId);
   const recorded = useSessions((s) => s.records.has(appSessionId));
   const remote = listedA && !recorded; // controls-for's rule: a listed lane A row with no record here
-  const source = useMemo(() => (gap === null && !remote ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote]);
+  const machine = isAddress(appSessionId) ? machineOf(appSessionId) : null;
+  const supports = useMachines(s => machine !== null && s.machines.get(machine)?.capabilities?.includes(RESULTS_CAPABILITY));
+  const ended = supports && node && isEnded(node.status) ? node.conversation ?? conversationIn(appSessionId) : null;
+  const source = useMemo(() => (gap === null && !remote && !ended ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote, ended]);
   useAgentLookup(source?.key ?? null, appSessionId); // a sibling named from the session's task graph (board 951: again after an eviction); `ipcSource` names its key
   const registered = useRegisteredActions();
   const actions = useMemo(() => ({ ...registered, ...agentTranscriptActions }), [registered]);
@@ -119,7 +127,11 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
           {driven && !(node && isEnded(node.status)) && <StopAgent key={agentId} appSessionId={appSessionId} node={node} title={title} driven={{ controls: driven, agentId }} />}
         </div>
       </header>
-      {gap !== null ? (
+      {machine && ended ? (
+        <Suspense fallback={null}>
+          <EndedAgent key={JSON.stringify([machine, ended, agentId])} tab={appSessionId} machine={machine} conversation={ended} agent={agentId} />
+        </Suspense>
+      ) : gap !== null ? (
         <p role="status" data-testid="subagent-rows-gap" className="m-0 min-h-0 flex-1 px-4 py-3 text-ui-sm text-fg-muted">
           {gap}
         </p>

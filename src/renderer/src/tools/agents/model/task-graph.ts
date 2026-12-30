@@ -262,7 +262,7 @@ function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.sta
   const taskType = e.kind === 'subagent.started' ? 'local_agent' : e.taskType;
   const kind = e.kind === 'subagent.started' ? 'agent' : startedKind(draft, e.taskType, e.toolUseId);
   const prior = draft.get(e.taskId);
-  const another = kind === 'shell' && prior?.conversation !== undefined && prior.conversation !== e.sessionId;
+  const another = (kind === 'shell' || kind === 'agent') && prior?.conversation !== undefined && prior.conversation !== e.sessionId;
   const current = prior && !another ? prior : blankNode(e.taskId, kind, 'running');
   const restarted = current.status !== 'running';
   let agent = current.agent;
@@ -281,6 +281,7 @@ function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.sta
     kind,
     taskType,
     toolUseId: e.toolUseId ?? current.toolUseId,
+    ...(kind === 'agent' && { conversation: e.sessionId }),
     ...(kind === 'shell' && { conversation: e.sessionId, ...(e.agentId !== null && { outputAgent: e.agentId }) }),
     description: e.description || current.description,
     status: 'running',
