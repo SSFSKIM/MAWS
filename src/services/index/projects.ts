@@ -18,6 +18,7 @@ import { discoverRepo, GitLayoutError, worktreeList, type GitFiles } from '@shar
 import type { OrgKey } from '@shared/machine/org-key';
 import type { Anchor, DeclaredRow, KeptStatement } from '@shared/machine/registry';
 import { slugOf } from '../../engine-host/fs/paths';
+import { worktreesOf, worktreesOfAsync } from '../git/oldest';
 import { gitBinary, gitEnv } from '../git/runner';
 import { readFolder, sameFolder } from './anchor';
 import type { Db } from './db';
@@ -66,7 +67,6 @@ const WARM_CONCURRENCY = 4; // git calls the warm-up keeps in flight
 const EVIDENCE_FILES = 4; // top-level files of HEAD read for content evidence, smallest first
 const EVIDENCE_BYTES = 256 * 1024; // the largest one read
 
-const LIST = ['worktree', 'list', '--porcelain', '-z'];
 const TREE = ['ls-tree', '-z', 'HEAD'];
 const TOP_LEVEL_FILE = /^(?:100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s;
 
@@ -108,13 +108,13 @@ const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== 
 // named like the checkout's included, and the real checkout is recorded nowhere git can read, so such a worktree stays a
 // directory of its own rather than folding under the wrong one.
 export function mainWorktree(root: string): string | null {
-  const main = listedMain(root, gitOutput(root, LIST));
+  const main = listedMain(root, worktreesOf((args) => gitOutput(root, args)));
   return main !== null && holdsHead(main, treeFiles(gitOutput(main, TREE))) ? main : null;
 }
 
 // `mainWorktree` off main's thread; `holdsHeadOf` runs `holdsHead` over the main checkout's tree, once per warm-up.
 async function mainWorktreeAsync(root: string, holdsHeadOf: (main: string) => Promise<boolean>): Promise<string | null> {
-  const main = listedMain(root, await gitOutputAsync(root, LIST));
+  const main = listedMain(root, await worktreesOfAsync((args) => gitOutputAsync(root, args)));
   return main !== null && (await holdsHeadOf(main)) ? main : null;
 }
 

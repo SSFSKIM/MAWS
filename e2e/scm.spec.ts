@@ -12,11 +12,12 @@
 // rulings that rest on a drawn width (S4, S6; Decision Log 30, 31 and 44): a line gives way by words measured in the page
 // (a span that draws its text by `::before`), which only a real layout makes as wide as the words they stand for.
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { launchMaws, test, type MawsLaunch } from './support/launch';
+import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { buildScmScratch, prepareScm, type ScmScratch } from './support/scm-scratch';
-import { sidebarRow } from './support/sidebar';
+import { newChatIn, openProject, sidebarRow } from './support/sidebar';
 import { cardFold, cardHeading, mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_SCM_E2E !== '1', 'the source control e2e runs under pnpm e2e:scm (MAWS_SCM_E2E=1)');
@@ -55,7 +56,7 @@ async function withScm(setup: (scratch: ScmScratch) => void, body: (p: Scm) => P
   }
 }
 
-const invoke = (page: Page, name: 'scm.status', input: Record<string, unknown>) =>
+const invoke = (page: Page, name: 'scm.status' | 'session.projects.add', input: Record<string, unknown>) =>
   page.evaluate(([name, input]) => window.maws.invoke(name as never, input as never), [name, input] as const) as Promise<{ ok: boolean; value?: unknown; error?: unknown }>;
 
 // The gh MAWS resolved on the captured PATH: the scratch's fake (by path) before anything asks it about a PR.
@@ -311,4 +312,40 @@ test('the page: Where, Uncommitted, Commits and Pull request over the scratch; a
     expect(drawnWhole(heading.latest!) && inside(heading.latest!, heading.line), '"· latest" whole inside the heading').toBe(true);
     await expectMeasuredRulings(p, 'at 280 px, on a long branch');
   });
+});
+
+// RW9 F4: the folder a New chat is set to on this Mac has the same page and Review as a session's, before anything is sent
+// (on another machine: e2e/remote.spec.ts, "Git in a folder first").
+test('a chat that has not started shows its folder’s Git', async () => {
+  const scratch = buildScmScratch();
+  let maws: MawsLaunch | null = null;
+  try {
+    featureBranch(scratch);
+    // MAWS's own sessions: a scenario's have no setup intent, so none of its new chats has a folder
+    maws = await launchMaws({ env: { MAWS_ENGINE_REPLAY: '1', MAWS_GIT: '', MAWS_GH: '' }, prepare: prepareScm(scratch) });
+    const p: Scm = { maws, page: maws.page, scratch };
+    await expect(p.page.locator('[data-region="main"]')).toBeVisible();
+    const added = (await invoke(p.page, 'session.projects.add', { directory: scratch.dir })) as { ok: boolean; value: { name: string } };
+    expect(added.ok, JSON.stringify(added)).toBe(true);
+    await openProject(p.page, added.value.name);
+    await newChatIn(p.page, added.value.name);
+    await openPage(p);
+    await expect(where(p).locator('[data-scm-where-branch]')).toHaveText('⎇ feature/page', { timeout: 20_000 });
+    await expect(commitRows(p)).toHaveCount(3, { timeout: 20_000 });
+    await expect(part(p, 'pr'), 'a pull request is a session’s to ask for').toHaveCount(0);
+    const third = noteCommit(p.scratch, 2);
+    await expect(commitRows(p).first()).toHaveAccessibleName(`Open commit ${third.slice(0, 7)} in Review`, { timeout: 20_000 });
+    const shots = join(REPO_ROOT, 'test-results', 'rw9-f4');
+    mkdirSync(shots, { recursive: true });
+    await p.page.screenshot({ path: join(shots, 'this-mac-source-control.png') });
+    await openSurface(p.page, 'Review');
+    const review = surface(p.page, 'review');
+    await expect(review.locator('[data-review-file="src/app.ts"]')).toBeVisible({ timeout: 20_000 });
+    await expect(review.locator('[data-chip="turn"]')).toHaveCount(0);
+    await p.page.screenshot({ path: join(shots, 'this-mac-review.png') });
+    expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
+  } finally {
+    await maws?.cleanup();
+    scratch.cleanup();
+  }
 });

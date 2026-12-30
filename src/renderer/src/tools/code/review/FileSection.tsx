@@ -21,7 +21,7 @@ import { REVIEW_COPY } from '../copy';
 import type { DiffBlockData } from './FileBody';
 import { reviewLayout } from './measure';
 import { diffViewHunks, tooLarge, type ReviewFile } from './review-model';
-import { useMachineMark } from '../../../app/machine-mark';
+import { usePlaceMark } from '../../../panel/folder-checkout';
 import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { commitFailure, fileDiffOf, useReview, type DiffTarget, type ScopeDiff } from './review-store';
 import type { StackSection } from './Stack';
@@ -181,7 +181,7 @@ export function FileSection({ section, drawn, near, spacer, width, mode, wrap, t
 // UX wave U5b-2 (§H, S22): a file of a commit's diff whose own read failed says what failed in the commit's words.
 function CommitFileFailure({ target, path }: { target: DiffTarget; path: string }) {
   const load = useReview((s) => fileDiffOf(s, target, path));
-  const mark = useMachineMark(target.session ?? '');
+  const mark = usePlaceMark(target.session ?? null);
   if (load?.status !== 'error') return null;
   return <>{commitFailure(load, mark.offline, mark.local ? null : mark.name, mark.name).message}</>;
 }

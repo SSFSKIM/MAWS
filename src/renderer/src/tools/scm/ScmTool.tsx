@@ -9,6 +9,8 @@ import { BranchIcon as ScmIcon } from '../../ui/icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
+import { useFolderCheckout } from '../../panel/folder-checkout';
+import { FolderStanding } from '../../panel/FolderStanding';
 import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { Standing } from '../../ui/standing';
@@ -33,7 +35,10 @@ export { ScmIcon };
 function ScmBody({ state, ctx }: { state: ScmState; ctx: PanelToolContext }) {
   const { ui } = state;
   const shown = ctx.appSessionId;
-  const { directory, gone, offered } = useShownFolder(ctx.session); // none once it is gone, until the person takes another
+  const own = useShownFolder(ctx.session); // none once it is gone, until the person takes another
+  const { gone, offered } = own;
+  const before = useFolderCheckout(shown, SCM_COPY.standing.subject); // RW9 F4: of its folder, before the chat starts
+  const directory = before === null ? own.directory : before.directory;
   // A pinned tool shown for another session starts over there, and so does a session whose working folder changed (UX
   // wave U8c-2: the agent moved): the two folds go back to folded. Until then nothing renders, so nothing of the old
   // checkout is shown or read for the new one.
@@ -43,7 +48,8 @@ function ScmBody({ state, ctx }: { state: ScmState; ctx: PanelToolContext }) {
     if (!synced) ui.setState({ session: shown, directory, ...FOLDED });
   }, [ui, shown, directory, synced]);
 
-  if (standing !== null) return <Standing state={standing} />;
+  if (shown !== null && before !== null && before.why !== null) return <FolderStanding appSessionId={shown} state={before.why} />;
+  if (before === null && standing !== null) return <Standing state={standing} />;
   if (shown !== null && ctx.session !== null && gone !== null && directory === null) {
     return (
       <GoneNotice appSessionId={shown} gone={gone}>
@@ -55,7 +61,7 @@ function ScmBody({ state, ctx }: { state: ScmState; ctx: PanelToolContext }) {
   if (!synced) return null;
   return (
     <OfferedFolder appSessionId={shown} offered={offered}>
-      <SourceControlPage key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} ui={ui} visible={ctx.visible} own={offered === null} />
+      <SourceControlPage key={`${shown}\0${directory}`} appSessionId={shown} directory={directory} ui={ui} visible={ctx.visible} folder={before?.path} own={offered === null} />
     </OfferedFolder>
   );
 }

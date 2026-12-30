@@ -24,6 +24,7 @@ export type RouteClass = 'client' | 'addressed' | 'path' | 'machine-wide';
 export const PATH_KEYS: ReadonlySet<string> = new Set([
   'path', 'paths', 'cwd', 'directory', 'directories', 'additionalDirectories', 'repoRoot', 'root', 'projectPath', 'linkedDir',
   'binaryPath', 'files', 'filename', 'location',
+  'binding', // RW9 F4: which stands for a folder on the machine that made it
 ]);
 // The engine's session id, by identity (`SessionIdSchema`) or, where a field holds it as a plain string, by name.
 const ENGINE_SESSION_KEYS: ReadonlySet<string> = new Set(['sessionId', 'sessionIds', 'engineSessionId', 'engineSessionIds']);
@@ -52,6 +53,8 @@ export const PATH_COMMANDS = [
   'projects.forward', // the project registry's M12: main-only (`maws` aimed at another machine), never bridged; a path there
   'session.terminalRecord', // 2026-12-23: main's own (src/main/lane-b/remote-terminal.ts), by the engine's session id on that machine
   'folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.write', // RW9 F1: a folder on that machine, before any chat
+  'folder.git.watch', 'folder.git.unwatch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits', // RW9 F4: and its checkout
+  'folder.place', 'pty.spawnIn', // RW9 F5: main-only, the endpoint's; a terminal in one
   'fs.continuation', 'fs.conversationPast', // board 940: main-only (the index source's exact reads), never bridged; the engine's session id
 ] as const satisfies readonly CommandName[];
 export type PathCommandName = (typeof PATH_COMMANDS)[number];

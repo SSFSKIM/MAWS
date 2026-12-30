@@ -25,8 +25,8 @@ function lab() {
     save: async (_link, fields) => (saves.push(fields), saved as never),
     remote: (machine) => (machine === MINI ? link : null),
     emit: (machine, name, payload) => {
-      expect([machine, name]).toEqual([MINI, 'folder.changed']);
-      told.push(payload as never);
+      expect(machine).toBe(MINI);
+      told.push((name === 'folder.changed' ? payload : { ...payload, name }) as never);
     },
     log: (line) => void logs.push(line),
   });
@@ -216,5 +216,116 @@ describe('a watch', () => {
     await l.ask('folder.unwatch', { path: DIR });
     await flush();
     expect(l.link.open()).toEqual([]);
+  });
+});
+
+describe('the watch of a folder’s checkout', () => {
+  const STATUS = { repoRoot: DIR, gitDir: `${DIR}/.git`, commonDir: `${DIR}/.git`, isWorktree: false, branch: 'main', head: 'a', upstream: null, remoteUrl: null, ahead: 0, behind: 0, dirty: false, files: [], stashCount: 0, checkedAt: '2026-12-30T00:00:00.000Z' };
+  function checkout() {
+    const l = lab();
+    l.link.peers = ['rl2.feeds', 'rl2.folders', 'rl2.folders.git'];
+    l.link.answers.set('folder.git.watch', () => ({ ok: true, output: { status: 'watching', id: 'site', value: STATUS } }));
+    l.link.answers.set('folder.git.unwatch', () => ({ ok: true, output: undefined }));
+    return l;
+  }
+  const watched = async (l: ReturnType<typeof lab>) => {
+    const made = l.ask('folder.git.watch');
+    await flush();
+    l.subbed();
+    expect(await made).toMatchObject({ ok: true, value: { status: 'watching', id: 'site' } });
+  };
+
+  it('is asked only of a machine that reads a folder’s Git', async () => {
+    const l = checkout();
+    l.link.peers = ['rl2.feeds', 'rl2.folders'];
+    for (const name of ['folder.git.watch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits']) expect(await l.ask(name)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.sent()).toEqual([]);
+    expect(l.link.subs).toEqual([]);
+  });
+
+  it('keeps the feed beside the directories’, each given back as its own', async () => {
+    const l = checkout();
+    await watched(l);
+    await l.ask('folder.watch', { path: DIR });
+    expect(l.link.subs).toHaveLength(1);
+    await l.ask('folder.unwatch', { path: DIR });
+    await flush();
+    expect(l.feed()).toBeDefined();
+    await l.ask('folder.git.unwatch');
+    await flush();
+    expect(l.feed()).toBeUndefined();
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.watch', 'folder.unwatch', 'folder.git.unwatch']);
+  });
+
+  it('is told each status, and that it ended', async () => {
+    const l = checkout();
+    await watched(l);
+    const tell = (payload: unknown) => l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { name: 'folder.git.changed', payload });
+    tell({ id: 'site', status: { nonsense: true }, reason: 'files' });
+    expect(l.told).toEqual([]);
+    tell({ id: 'site', status: STATUS, reason: 'refs' });
+    expect(l.told).toEqual([{ name: 'folder.git.changed', id: 'site', status: STATUS, reason: 'refs' }]);
+    tell({ id: 'site', status: null, reason: 'initial' }); // the checkout was replaced
+    await flush();
+    expect(l.told).toHaveLength(2);
+    expect(l.feed()).toBeUndefined();
+    await l.ask('folder.git.unwatch'); // nothing is left to give back
+    expect(l.sent()).toEqual(['folder.git.watch']);
+  });
+
+  it('answers with what was told while its answer was on the way', async () => {
+    const l = checkout();
+    const later = { ...STATUS, head: 'b', checkedAt: '2026-12-30T00:00:01.000Z' };
+    const tells: unknown[] = [{ id: 'another', status: null, reason: 'initial' }, { id: 'site', status: later, reason: 'head' }];
+    l.link.answers.set('folder.git.watch', () => {
+      for (const payload of tells) l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { name: 'folder.git.changed', payload });
+      return { ok: true, output: { status: 'watching', id: 'site', value: STATUS } };
+    });
+    const made = l.ask('folder.git.watch');
+    await flush();
+    l.subbed();
+    expect(await made).toMatchObject({ ok: true, value: { value: { head: 'b' } } });
+    // told as ended before it was here: asked again, and held once
+    const ends = [{ id: 'site', status: null, reason: 'initial' }];
+    l.link.answers.set('folder.git.watch', () => {
+      for (const payload of ends.splice(0)) l.feed()!.sink.event({ epoch: 'folder:boot', seq: 2 }, { name: 'folder.git.changed', payload });
+      return { ok: true, output: { status: 'watching', id: 'site', value: later } };
+    });
+    expect(await l.ask('folder.git.watch')).toMatchObject({ ok: true, value: { status: 'watching' } });
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.watch', 'folder.git.unwatch', 'folder.git.watch']);
+    await l.ask('folder.git.unwatch');
+    await flush();
+    expect(l.feed()).toBeUndefined();
+  });
+
+  it('is told as ended by a status larger than the channel carries', async () => {
+    const l = checkout();
+    await watched(l);
+    l.feed()!.sink.event({ epoch: 'folder:boot', seq: 1 }, { omitted: 'too-large', bytes: 5_000_000 });
+    await flush();
+    expect(l.told).toEqual([{ name: 'folder.git.changed', id: 'site', status: null, reason: 'initial' }]);
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.unwatch']);
+  });
+
+  it('is made again by its window after a new channel or a feed that ended', async () => {
+    const l = checkout();
+    await watched(l);
+    l.subbed();
+    await flush();
+    expect(l.told).toEqual([{ name: 'folder.git.changed', id: 'site', status: null, reason: 'initial' }]);
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.unwatch']);
+    await watched(l);
+    l.feed()!.sink.ended('removed');
+    await flush();
+    expect(l.told).toHaveLength(2);
+  });
+
+  it('goes with its page', async () => {
+    const l = checkout();
+    await watched(l);
+    l.page.end();
+    await flush();
+    expect(l.sent()).toEqual(['folder.git.watch', 'folder.git.unwatch']);
+    expect(l.feed()).toBeUndefined();
   });
 });
