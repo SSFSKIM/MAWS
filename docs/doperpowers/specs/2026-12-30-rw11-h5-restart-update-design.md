@@ -172,7 +172,7 @@ A kill of a part that doesn't answer; an update a host fetches for itself; an up
 ## Progress
 
 - [x] M1: the restart, played in the real app against a real `mawsd` on Linux
-- [ ] M2
+- [x] M2: the update, the look, the start and the restart over SSH, played in the real app against a real Linux system; a Mac's part is written as `e2e/daemon-service.spec.ts` and waits for a hosted Mac
 
 ## Outcomes & Retrospective
 
@@ -188,4 +188,20 @@ What building it changed here:
 
 Not played: a machine that reboots in the middle, an engine host killed during a handover, a cut between an act's arrival and its claim, a chat that can't be taken up again, a Mac as the host. The last starts its parts by the same code; launchd knows `mawsd` alone, which a restart never touches.
 
-**M2.** Pending.
+**M2, the update, and what goes over SSH.** An older machine is updated from its page, over SSH or in a terminal there, and says itself what it runs then; a silent one is looked at, and started, restarted or updated where that helps. `e2e/machine-update.spec.ts` plays it in the app against a Linux system of its own, with a user manager, an sshd and two builds of MAWS. The old "Update mawsd" of the machine list went with it.
+
+What building it changed here:
+
+- The question is main's and not the window's: each has a name, and is taken back when the person, their right or the machine's key changes.
+- The installer says what runs after a restart that failed. Before, it put the release back and said that the old one runs on, whether or not anything ran.
+- A second install of the build that runs leaves the service alone. An install line that is run to cure a hanging service of that very build no longer restarts it; it names the command that does.
+- Whoever has no link gets the same question before the line, a machine that never said what it is too.
+- A machine that answers isn't called "being updated" once the update was broken off.
+
+Left as it is:
+
+- An update in a terminal there has no record in main: the page behind its sheet says what it says of any machine whose link dropped.
+- Sentences made in main, for a file or a terminal of the machine, still say that it doesn't answer while it is updated.
+- An update whose question said that the build there isn't known takes any older build that runs.
+
+Not played: a Mac as the host (look, start and restart name launchd's one label of the account, so only a Mac that never had MAWS can show it), a machine that reboots in the middle of an update, and a home without `/proc/uptime`.
