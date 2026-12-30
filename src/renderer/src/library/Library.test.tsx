@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sha256Hex } from '@shared/composer/sha256';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import { ARTIFACT_KINDS } from '@shared/artifacts/entity';
@@ -967,7 +968,7 @@ describe('a Space’s instructions', () => {
     await user.clear(field(sheet));
     expect(button(sheet, 'Save').disabled).toBe(false); // the empty text differs from what is stored
     await user.click(button(sheet, 'Save'));
-    await waitFor(() => expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: WORK, text: '' }]));
+    await waitFor(() => expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: WORK, text: '', expectedDigest: sha256Hex('Use metres.') }]));
     await store([], WORK);
     await waitFor(async () => expect(markOf(await headingOf('Work'))).toBeNull());
   });
@@ -998,7 +999,7 @@ describe('a Space’s instructions', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await act(async () => second.resolve(ok()));
-    expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'Use metres.' }, { spaceId: HOME, text: 'Use metres.' }]);
+    expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'Use metres.', expectedDigest: sha256Hex('') }, { spaceId: HOME, text: 'Use metres.', expectedDigest: sha256Hex('') }]);
   });
 
   // the branch review of U10b-4: text the person never saw is never overwritten. Until the stored text is read the field
@@ -1026,8 +1027,10 @@ describe('a Space’s instructions', () => {
     await store([{ spaceId: WORK, text: 'Use kilometres.', at: 6 }], WORK); // a later answer
     await waitFor(() => expect(main.callsOf('spaces.instructions').length).toBeGreaterThan(1));
     expect(field(sheet).value).toBe('Use metres. And Celsius.');
-    await user.click(button(sheet, 'Save'));
-    await waitFor(() => expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: WORK, text: 'Use metres. And Celsius.' }]));
+    expect((await within(sheet).findByRole('alert')).textContent).toMatch(/instructions changed/i);
+    expect(button(sheet, 'Save').disabled).toBe(true);
+    fireEvent.submit(field(sheet).closest('form')!);
+    expect(main.callsOf('spaces.setInstructions')).toEqual([]);
   });
 
   it('a failed read shows the failure, holds the field and offers no Save', async () => {

@@ -1852,6 +1852,37 @@ it('a shell command leaves on its own channel, once, and a lost answer stays unk
   expect(result).toMatchObject({ ok: false, error: { message: expect.stringMatching(/whether.*ran/) } });
 });
 
+it('a Space still being confirmed is followed to its end without another write', async () => {
+  const l = lab();
+  l.link.relink(['rl2.spaces']);
+  const creating = l.cmd('spaces.create', { name: 'Atlas' });
+  await vi.advanceTimersByTimeAsync(60_000);
+  const answer = await creating as unknown as { error: { issues: { pending: string } } };
+  expect(answer.error.issues.pending).toEqual(expect.any(String));
+  const space = { id: '10000000-0000-4000-8000-000000000000', name: 'Atlas', createdAt: 0 };
+  l.link.acts[0].settle({ state: 'done', result: { space } });
+  expect(await l.adapter.outcome(answer.error.issues.pending)).toEqual({ ok: true, value: { space } });
+  expect(l.link.acts).toHaveLength(1);
+});
+
+it('sends changes to a Space and a chat’s mod only now, each under its own offer and ledger', async () => {
+  const l = lab();
+  l.link.relink([]);
+  await live(l);
+  const args = { appSessionId: APP, id: 'maws.to-human', value: 'off' };
+  expect(await l.cmd('spaces.create', { name: 'Notes' })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+  expect(await l.cmd('mods.setSessionOverride', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+  expect(l.link.acts).toHaveLength(0);
+  l.link.relink(['rl2.spaces', 'rl2.chat-mod']);
+  l.link.onAct = settleWith({ state: 'done', result: null });
+  await l.cmd('spaces.create', { name: 'Notes' });
+  await l.cmd('mods.setSessionOverride', args);
+  expect(l.link.acts.map(a => a.request)).toMatchObject([
+    { action: 'spaces.create', atOnce: true, stepUp: 'required', executor: 'engine-host', requires: 'rl2.spaces' },
+    { action: 'mods.setSessionOverride', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args, executor: 'machine', atOnce: true, requires: 'rl2.chat-mod' },
+  ]);
+});
+
 // RW10 G10: what `rl2.run-acts` opens
 describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2.run-acts`)', () => {
   const ACTS: Array<[string, Record<string, unknown>]> = [['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], ['session.applyFlagSettings', { settings: { fastMode: true } }], ['session.reloadSkills', {}]];
@@ -2441,6 +2472,7 @@ describe('an act pressed on what has ended', () => {
     ['session.queue.hold', { queueId: 'q1', held: true }], ['session.queue.remove', { queueId: 'q1' }],
     ['session.steer.cancel', { messageUuid: uuid }], ['session.steer.sendNow', { messageUuid: uuid }], ['maws.pane.answer', { requestId: 'r', result: { ok: true } }],
     ['session.forget', {}], ['session.setKeep', { keep: true }], ['session.generateTitle', { description: 'x', persist: true }],
+    ['mods.setSessionOverride', { id: 'maws.to-human', value: 'off' }],
     ['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], // RW10 G10: an agent is its launch's
   ];
   const SETTING: Array<[string, Record<string, unknown>]> = [
@@ -2450,7 +2482,7 @@ describe('an act pressed on what has ended', () => {
     ['session.bash', { command: 'pwd' }], ['session.memoryAppend', { text: 'hello', target: { kind: 'project', path: null } }],
     ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.add-directory', 'rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.chat-mod', 'rl2.add-directory', 'rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();

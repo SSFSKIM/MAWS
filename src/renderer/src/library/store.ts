@@ -20,12 +20,14 @@
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import type { CommandName, CommandResult, InvokeRest, MawsBridge } from '@shared/ipc/schema';
+import type { MawsBridge } from '@shared/ipc/schema';
 import type { LibraryCounts, LibraryFilter, LibraryRow, LibrarySpace } from '@shared/ipc/schema/library';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactKey } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
+import { useMachines } from '../stores/machines';
+import { ownsSpaces, useOwnsSpaces } from './space-place';
 import { busyPause } from '../ipc/busy';
 
 const UNWATCHED_KEPT = 16;
@@ -71,7 +73,7 @@ export const listKey = (filter?: LibraryFilter, machine?: MachineRef): string =>
 };
 export const rowKey = (artifactId: string, machine: MachineRef): string => `row:${artifactKey(artifactId, machine)}`;
 export const spacesKey = (machine: MachineRef = ipc.localMachine): string => `spaces:${machine}`;
-// UX wave U10b (M9): this Mac's Spaces' instructions (its engine host's `spaces.instructions`; never another machine's)
+// Each library has its own instructions, even where two machines have the same Space id.
 export const instructionsKey = (machine: MachineRef = ipc.localMachine): string => `instructions:${machine}`;
 
 // ---- reads -------------------------------------------------------------------------------------------------------------
@@ -121,7 +123,8 @@ function read(key: string, client: MawsBridge, quiet = false): void {
   if (!quiet) setRead(key, (r) => ({ ...r, status: 'reading' }));
   void reader(client).then((result) => {
     if (tickets.get(key) !== ticket || !readers.has(key)) return;
-    setRead(key, (r) => (result.ok ? { status: 'ready', value: result.value, error: null } : { ...r, status: 'error', error: result.error.message }));
+    const privateRead = machineOfKey.get(key) !== client.localMachine && (key.startsWith('instructions:') || key.startsWith('spaces:'));
+    setRead(key, (r) => (result.ok ? { status: 'ready', value: result.value, error: null } : { ...(privateRead ? IDLE : r), status: 'error', error: result.error.message }));
     if (!result.ok && result.error.code === 'timeout') againLater(key, client);
     else rest(key);
   });
@@ -160,26 +163,36 @@ function watch(key: string, reader: Reader, on: MachineRef, client: MawsBridge):
     }
     watchers.delete(key);
     rest(key);
+    if (on !== client.localMachine && (key === instructionsKey(on) || key === spacesKey(on))) return forget(key);
     unwatched.push(key);
     while (unwatched.length > UNWATCHED_KEPT) forget(unwatched.shift() as string);
   };
 }
 
-const ask =
-  <N extends CommandName>(name: N, input: unknown, ...opts: InvokeRest<N>): Reader =>
-  (client) =>
-    client.invoke(name, input as never, ...opts) as Promise<CommandResult<N>>;
+// Older endpoints sent Space fields on shared artifacts. Cut those answers here too.
+function withoutSpace(row: LibraryRow): LibraryRow {
+  const clean = { ...row };
+  delete clean.space;
+  delete clean.spaceId;
+  return clean;
+}
 
 // `machine`: the machine asked, when the filter names none (the library's machine menu, a remote session's All).
 export const watchLibraryList = (filter?: LibraryFilter, client: MawsBridge = ipc, machine?: MachineRef): (() => void) => {
   const normalized = normalize(filter);
   const on = listMachine(normalized, machine);
-  return watch(listKey(normalized, machine), ask('library.list', { filter: normalized }, { machine: on }), on, client);
+  return watch(listKey(normalized, machine), async (c) => {
+    const result = await c.invoke('library.list', { filter: normalized }, { machine: on });
+    if (!result.ok || ownsSpaces(on, useMachines.getState(), c.localMachine)) return result;
+    return { ok: true, value: { ...result.value, rows: result.value.rows.map(withoutSpace) } };
+  }, on, client);
 };
 export const watchLibraryRow = (artifactId: string, machine: MachineRef, client: MawsBridge = ipc): (() => void) =>
   watch(rowKey(artifactId, machine), async (c) => {
     const result = await c.invoke('library.get', { artifactId }, { machine });
-    return result.ok ? { ok: true, value: result.value.row } : result;
+    if (!result.ok) return result;
+    const { row } = result.value;
+    return { ok: true, value: row && !ownsSpaces(machine, useMachines.getState(), c.localMachine) ? withoutSpace(row) : row };
   }, machine, client);
 export const watchLibrarySpaces = (client: MawsBridge = ipc, machine: MachineRef = client.localMachine): (() => void) =>
   watch(spacesKey(machine), async (c) => {
@@ -189,14 +202,13 @@ export const watchLibrarySpaces = (client: MawsBridge = ipc, machine: MachineRef
 // The Spaces read again alone (a failed read's Try again).
 export const refreshLibrarySpaces = (client: MawsBridge = ipc, machine: MachineRef = client.localMachine): void => read(spacesKey(machine), client);
 
-// UX wave U10b (M9, §E.2): this Mac's Spaces' instructions. Not a read of main's index, whose `library.changed` they do not
-// follow: read again at this Mac's `spaces.changed` (connectLibrary) and after this window's own write.
-export const watchSpaceInstructions = (client: MawsBridge = ipc): (() => void) =>
-  watch(instructionsKey(client.localMachine), async (c) => {
-    const result = await c.invoke('spaces.instructions', {});
+// The engine host's own read, refreshed after a write and whenever its library changes.
+export const watchSpaceInstructions = (client: MawsBridge = ipc, machine: MachineRef = client.localMachine): (() => void) =>
+  watch(instructionsKey(machine), async (c) => {
+    const result = await c.invoke('spaces.instructions', {}, { machine });
     return result.ok ? { ok: true, value: result.value.instructions } : result;
-  }, client.localMachine, client);
-export const refreshSpaceInstructions = (client: MawsBridge = ipc): void => read(instructionsKey(client.localMachine), client);
+  }, machine, client);
+export const refreshSpaceInstructions = (client: MawsBridge = ipc, machine: MachineRef = client.localMachine): void => read(instructionsKey(machine), client);
 
 // Every watched read, or (`machine`) every one of that machine, read again (a change in its index, or a Retry).
 export function refreshLibrary(client: MawsBridge = ipc, machine?: MachineRef): void {
@@ -206,11 +218,43 @@ export function refreshLibrary(client: MawsBridge = ipc, machine?: MachineRef): 
 // App.tsx's P3-L block: a machine's announcements of a committed index change, and (P5 O7 M5a) the re-read its artifacts
 // feed asks at each opening; each reads again that machine's reads.
 export function connectLibrary(client: MawsBridge = ipc): () => void {
+  // A cached answer (even a filter's counts) may name a Space. Invalidate pending answers too,
+  // then ask again for the shared rows that are still on screen.
+  const offOwners = useMachines.subscribe((next, previous) => {
+    for (const machine of new Set(machineOfKey.values())) {
+      if (machine === client.localMachine) continue;
+      const owns = ownsSpaces(machine, next, client.localMachine);
+      if (ownsSpaces(machine, previous, client.localMachine) === owns) {
+        const before = previous.machines.get(machine);
+        const now = next.machines.get(machine);
+        const key = instructionsKey(machine);
+        // Save needs a reading from this connection, even when the old request answers late.
+        if (owns && watchers.has(key) && (before?.state !== now?.state || before?.generation !== now?.generation)) {
+          tickets.delete(key);
+          rest(key);
+          setRead(key, () => IDLE);
+          if (now?.state === 'up') read(key, client);
+        }
+        continue;
+      }
+      const reads = new Map(library.getState().reads);
+      for (const [key, on] of machineOfKey) {
+        if (on !== machine) continue;
+        tickets.delete(key);
+        rest(key);
+        reads.delete(key);
+      }
+      library.setState({ reads });
+      for (const key of watchers.keys()) {
+        if (machineOfKey.get(key) === machine && (key.startsWith('row:') || key.startsWith('list:'))) read(key, client);
+      }
+    }
+  });
   const offChanged = client.on('library.changed', (_change, from) => refreshLibrary(client, from.machine));
   const offResync = client.on('artifacts.resync', (_resync, from) => refreshLibrary(client, from.machine));
-  // UX wave U10b (M9): a Space's instructions changed on this Mac (another machine's are never read here)
-  const offSpaces = client.on('spaces.changed', (_change, from) => from.machine === client.localMachine && refreshSpaceInstructions(client));
+  const offSpaces = client.on('spaces.changed', (_change, from) => refreshSpaceInstructions(client, from.machine));
   return () => {
+    offOwners();
     offChanged();
     offResync();
     offSpaces();
@@ -222,7 +266,7 @@ export function connectLibrary(client: MawsBridge = ipc): () => void {
 export const libraryList = (s: LibraryState, filter?: LibraryFilter, machine?: MachineRef) => (s.reads.get(listKey(filter, machine)) ?? IDLE) as LibraryRead<LibraryList>;
 export const libraryRow = (s: LibraryState, artifactId: string, machine: MachineRef) => (s.reads.get(rowKey(artifactId, machine)) ?? IDLE) as LibraryRead<LibraryRow | null>; // null: not in the library
 export const librarySpaces = (s: LibraryState, machine?: MachineRef) => (s.reads.get(spacesKey(machine)) ?? IDLE) as LibraryRead<LibrarySpace[]>;
-// This Mac's Spaces' instructions by Space; empty until read, and when the engine host has never answered (an older one
+// One library's instructions by Space; empty until read, and when the engine host has never answered (an older one
 // knows no such command). One map per answer, so a selector over it is stable.
 const NO_INSTRUCTIONS: ReadonlyMap<string, string> = new Map();
 const instructionMaps = new WeakMap<object, ReadonlyMap<string, string>>();
@@ -231,8 +275,8 @@ function instructionsMapOf(answer: { spaceId: string; text: string }[]): Readonl
   if (!map) instructionMaps.set(answer, (map = new Map(answer.map(({ spaceId, text }) => [spaceId, text]))));
   return map;
 }
-export function spaceInstructionsOf(s: LibraryState): ReadonlyMap<string, string> {
-  const answer = s.reads.get(instructionsKey())?.value as { spaceId: string; text: string }[] | undefined;
+export function spaceInstructionsOf(s: LibraryState, machine?: MachineRef): ReadonlyMap<string, string> {
+  const answer = s.reads.get(instructionsKey(machine))?.value as { spaceId: string; text: string }[] | undefined;
   return answer === undefined ? NO_INSTRUCTIONS : instructionsMapOf(answer);
 }
 
@@ -244,8 +288,8 @@ export function spaceInstructionsOf(s: LibraryState): ReadonlyMap<string, string
 export type SpaceInstructionsRead = { status: 'unread' } | { status: 'failed'; error: string } | { status: 'read'; instructions: ReadonlyMap<string, string> };
 const UNREAD: SpaceInstructionsRead = { status: 'unread' };
 const readsOfInstructions = new WeakMap<LibraryRead<unknown>, SpaceInstructionsRead>();
-export function spaceInstructionsReadOf(s: LibraryState): SpaceInstructionsRead {
-  const read = s.reads.get(instructionsKey());
+export function spaceInstructionsReadOf(s: LibraryState, machine?: MachineRef): SpaceInstructionsRead {
+  const read = s.reads.get(instructionsKey(machine));
   if (read === undefined || (read.value === undefined && read.error === null)) return UNREAD;
   let known = readsOfInstructions.get(read);
   if (!known) {
@@ -268,19 +312,21 @@ export function useLibraryRow(artifactId: string | null, machine: MachineRef): L
   return useLibrary((s) => (artifactId === null ? IDLE : libraryRow(s, artifactId, machine)));
 }
 
-export function useLibrarySpaces(machine?: MachineRef): LibraryRead<LibrarySpace[]> {
-  useEffect(() => watchLibrarySpaces(ipc, machine), [machine]);
-  return useLibrary((s) => librarySpaces(s, machine));
+export function useLibrarySpaces(machine: MachineRef = ipc.localMachine): LibraryRead<LibrarySpace[]> {
+  // The list includes private folder paths and whole-library counts. Stop showing a previous owner's copy immediately.
+  const allowed = useOwnsSpaces(machine);
+  useEffect(() => allowed ? watchLibrarySpaces(ipc, machine) : undefined, [allowed, machine]);
+  return useLibrary((s) => allowed ? librarySpaces(s, machine) : IDLE);
 }
 
-export function useSpaceInstructions(): ReadonlyMap<string, string> {
-  useEffect(() => watchSpaceInstructions(), []);
-  return useLibrary(spaceInstructionsOf);
+export function useSpaceInstructions(machine: MachineRef | null = ipc.localMachine): ReadonlyMap<string, string> {
+  useEffect(() => machine === null ? undefined : watchSpaceInstructions(ipc, machine), [machine]);
+  return useLibrary(s => machine === null ? NO_INSTRUCTIONS : spaceInstructionsOf(s, machine));
 }
 
-export function useSpaceInstructionsRead(): SpaceInstructionsRead {
-  useEffect(() => watchSpaceInstructions(), []);
-  return useLibrary(spaceInstructionsReadOf);
+export function useSpaceInstructionsRead(machine: MachineRef = ipc.localMachine): SpaceInstructionsRead {
+  useEffect(() => watchSpaceInstructions(ipc, machine), [machine]);
+  return useLibrary(s => spaceInstructionsReadOf(s, machine));
 }
 
 // An `artifact` tab's title for the strip and the toolbar: its row's, null until known (or when it is not in the library).

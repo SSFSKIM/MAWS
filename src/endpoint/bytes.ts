@@ -6,7 +6,7 @@
 // gate authorizes and validates the decoded copy; a call's executor dispatches it), forwards an act's `args` tagged as the
 // op's `input` (the engine host's ledger decodes its own copy before its validation), and writes a call's `output` and an
 // act's `result` tagged. A device that listed no `rl2.bytes` reads and writes as before: nothing here touches its messages.
-import type { EndpointMessage } from 'org-protocol';
+import type { DoneMessage } from 'org-protocol';
 import { fromWire, toWire } from '@shared/host/json-bytes';
 
 export const BYTES_CAPABILITY = 'rl2.bytes';
@@ -31,6 +31,6 @@ export function writeOutcome(channel: { readonly capabilities: readonly string[]
 }
 
 /** `done {opId, outcome}`, its result written for the channel's device. */
-export function doneMessage(channel: { readonly capabilities: readonly string[] }, opId: string, outcome: unknown): EndpointMessage {
+export function doneMessage(channel: { readonly capabilities: readonly string[] }, opId: string, outcome: unknown): DoneMessage {
   return { t: 'done', opId, outcome: writeOutcome(channel, outcome) };
 }

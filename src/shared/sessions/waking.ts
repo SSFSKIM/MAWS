@@ -85,6 +85,7 @@ export const WAKES_AT_REST: ReadonlySet<string> = new Set([
 ]);
 /** Those that belong to the launch they were pressed on: with it gone they start nothing, and touch no successor. */
 export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
+  'mods.setSessionOverride',
   'session.queue.edit', 'session.queue.promote', 'session.queue.setPaused', 'session.queue.hold', 'session.queue.remove',
   'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
   'session.forget', 'session.setKeep', 'session.generateTitle', 'session.tellAgent', 'connectors.signInDynamicServer',

@@ -88,8 +88,6 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'ownerChannel.cancel': notYet('the owner channel'),
   'ownerChannel.markRead': notYet('the owner channel'),
   'side.sendToMain': notYet('sending a side answer to the main conversation'),
-  'mods.list': modWindows('that machine'),
-  'mods.setSessionOverride': notYet('turning a mod on or off for one session'),
   'mods.setFoldSummaries': notYet('the mods that machine runs'), // UX wave U2b: that machine's own switch
 };
 
@@ -172,6 +170,8 @@ export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
+export const SPACES_CAPABILITY = 'rl2.spaces';
+export const CHAT_MOD_CAPABILITY = 'rl2.chat-mod';
 
 /**
  * A command a machine takes only when its endpoint's handshake lists the capability named: the device sends it to no
@@ -179,6 +179,13 @@ export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
  * command later adds its own entry with its own capability (UC-7.6).
  */
 export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
+  'spaces.create': SPACES_CAPABILITY,
+  'spaces.update': SPACES_CAPABILITY,
+  'spaces.delete': SPACES_CAPABILITY,
+  'spaces.instructions': SPACES_CAPABILITY,
+  'spaces.setInstructions': SPACES_CAPABILITY,
+  'mods.list': CHAT_MOD_CAPABILITY,
+  'mods.setSessionOverride': CHAT_MOD_CAPABILITY,
   'session.delete': DELETE_CONVERSATION_CAPABILITY,
   'session.deletions.preview': DELETE_CONVERSATION_CAPABILITY,
   'session.worktree.preview': REMOVE_WORKTREE_CAPABILITY,
@@ -254,6 +261,12 @@ export type ActWords = { act: string; done: string; closes?: true; noun?: string
 
 /** UC-7.5's words per act. A pane's answer has none yet (U12 adds its). */
 export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
+  'spaces.create': { act: 'create a Space', done: 'created', closes: true },
+  'spaces.update': { act: 'change a Space', done: 'changed', closes: true },
+  'spaces.delete': { act: 'delete a Space', done: 'deleted', closes: true },
+  'spaces.setInstructions': { act: 'save instructions', done: 'saved', closes: true },
+  'mods.list': { act: 'read To-human', done: 'read', closes: true },
+  'mods.setSessionOverride': { act: 'change To-human', done: 'changed', closes: true },
   'session.fork': { act: 'fork', done: 'forked', closes: true },
   'delivery.connect': { act: 'sign in', done: 'signed in', closes: true },
   'connectors.signInDynamicServer': { act: 'sign in', done: 'signed in', closes: true },
@@ -320,7 +333,7 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  */
 export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string, needs = REMOTE_NEEDS[command]): string | null {
   if (command === 'session.stop') return routeSwitch(standing.machine);
-  if (command === 'mods.list' || command.startsWith('session.ui.')) return modWindows(standing.machine);
+  if (command.startsWith('session.ui.')) return modWindows(standing.machine);
   const declared = REMOTE_UNAVAILABLE[command];
   if (declared !== undefined) return declared;
   const words = ACT_WORDS[command];
@@ -330,6 +343,11 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
+  if (needs === CHAT_MOD_CAPABILITY) {
+    if (standing.manages !== true) return 'Only the chat’s owners can change To-human.';
+    if (standing.kept !== undefined) return standing.kept;
+    if (phase !== 'up' || capabilities === null) return `Waiting for ${machine}…`;
+  }
   if (command === 'session.addDirectory') {
     if (standing.owner !== true) return `Only ${machine}’s owners can add a folder there.`;
     if (standing.manages === false) return 'Only the session’s owners can add a folder.';

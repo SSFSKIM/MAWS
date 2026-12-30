@@ -21,7 +21,8 @@
 // Known limits, the architect's (2026-11-01): an artifact's bytes (`artifacts.attributions`' map, `artifacts.versionState`'s
 // document, the document stream) keep the sessions' ids their provenance carries, opaque but comparable across artifacts;
 // and an `artifacts.changed {change: 'linked'}` a hidden session caused says when some session touched the artifact.
-import { WITHHELD_SESSION } from 'org-protocol';
+import { WITHHELD_SESSION, type DoneMessage, type QueriedMessage } from 'org-protocol';
+import type { RemoteChannel } from './channels';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import { placeRecorded, recordedPlacement, type Placement } from './targets';
@@ -41,15 +42,21 @@ function actor(value: unknown, sees: Sees): unknown {
   return id !== null && sees(id) ? value : { ...value, appSessionId: WITHHELD_SESSION };
 }
 
-/** An artifact row (`ArtifactRowSchema`): its creator. */
-function artifactRow(value: unknown, sees: Sees): unknown {
-  if (!isObject(value) || value.createdBy === undefined) return value;
-  return { ...value, createdBy: actor(value.createdBy, sees) };
+/** A Space belongs to the machine's member owners, even when its artifact belongs to a shared chat. */
+function artifactRow(value: unknown, sees: Sees, spaces: boolean): unknown {
+  if (!isObject(value)) return value;
+  const row = { ...value };
+  if (row.createdBy !== undefined) row.createdBy = actor(row.createdBy, sees);
+  if (!spaces) {
+    delete row.space;
+    delete row.spaceId;
+  }
+  return row;
 }
 
 /** A library row (`LibraryRowSchema`): the artifact's, its last editor and that one's title, the sessions that touched it. */
-function libraryRow(value: unknown, sees: Sees): unknown {
-  const row = artifactRow(value, sees);
+function libraryRow(value: unknown, sees: Sees, spaces: boolean): unknown {
+  const row = artifactRow(value, sees, spaces);
   if (!isObject(row)) return row;
   const out: Fields = { ...row };
   if (row.lastEditor !== undefined) {
@@ -70,11 +77,11 @@ const version = (value: unknown, sees: Sees): unknown => (isObject(value) && val
 
 /** `field` of an answer, each of its items when a list, through `part`. */
 const at =
-  (field: string, part: (value: unknown, sees: Sees) => unknown, list = false) =>
-  (output: unknown, sees: Sees): unknown => {
+  (field: string, part: (value: unknown, sees: Sees, spaces: boolean) => unknown, list = false) =>
+  (output: unknown, sees: Sees, spaces: boolean): unknown => {
     if (!isObject(output) || !(field in output)) return output;
     const value = output[field];
-    return { ...output, [field]: list ? (Array.isArray(value) ? value.map((item) => part(item, sees)) : value) : value === null ? null : part(value, sees) };
+    return { ...output, [field]: list ? (Array.isArray(value) ? value.map((item) => part(item, sees, spaces)) : value) : value === null ? null : part(value, sees, spaces) };
   };
 
 /**
@@ -91,7 +98,7 @@ export function withoutVia(outcome: unknown): unknown {
 }
 
 /** The artifact rows' answers that name sessions, each by how it names them (its output schema). */
-const PROJECTIONS: Record<string, (output: unknown, sees: Sees) => unknown> = {
+const PROJECTIONS: Record<string, (output: unknown, sees: Sees, spaces: boolean) => unknown> = {
   'connectors.call': (output) => withoutVia(output), // P5 O7 M5c
   'artifacts.get': at('artifact', artifactRow),
   'artifacts.list': at('artifacts', artifactRow, true),
@@ -108,15 +115,33 @@ const PROJECTIONS: Record<string, (output: unknown, sees: Sees) => unknown> = {
 export const SESSION_NAMING: ReadonlySet<string> = new Set(Object.keys(PROJECTIONS));
 
 /** `output`, `name`'s answer, with every session the member doesn't view (`sees`) withheld. */
-export function projectSessions(name: string, output: unknown, sees: Sees): unknown {
-  return Object.hasOwn(PROJECTIONS, name) ? PROJECTIONS[name](output, sees) : output;
+export function projectSessions(name: string, output: unknown, sees: Sees, spaces: boolean): unknown {
+  return Object.hasOwn(PROJECTIONS, name) ? PROJECTIONS[name](output, sees, spaces) : output;
 }
 
 /** Every session `name`'s answer names, each once. */
 export function namedSessions(name: string, output: unknown): string[] {
   const named = new Set<string>();
-  projectSessions(name, output, (id) => (named.add(id), true));
+  projectSessions(name, output, (id) => (named.add(id), true), false);
   return [...named];
+}
+
+// A large reply can wait behind other traffic. Its projection must still be valid at the first byte.
+export function sendArtifactAnswer(channel: RemoteChannel, message: DoneMessage | QueriedMessage, stands: () => boolean): void {
+  const { opId } = message;
+  channel.send(message, {
+    flow: `${message.t}:${opId}`, as: 'live',
+    start() {
+      try {
+        if (stands()) return true;
+      } catch { /* no proof, no private answer */ }
+      // Let the scheduler drop the original before sending its replacement.
+      queueMicrotask(() => channel.send(message.t === 'done'
+        ? { t: 'done', opId, outcome: { state: 'unknown', reason: 'unavailable' } }
+        : { t: 'queried', opId, state: 'unavailable' }));
+      return false;
+    },
+  });
 }
 
 export type SessionSafeContext = {
@@ -158,7 +183,7 @@ export class SessionSafe {
       return () => {
         this.#heard.delete(heard);
         if (!ranks.current()) return { ok: false, code: 'unavailable' };
-        return { ok: true, output: projectSessions(name, output, (id) => placed.has(id) && seen(id).every((placement) => holdsSession(ranks, placement, 'view'))) };
+        return { ok: true, output: projectSessions(name, output, (id) => placed.has(id) && seen(id).every((placement) => holdsSession(ranks, placement, 'view')), ranks.ownsItself?.() === true) };
       };
     } catch (error) {
       this.#heard.delete(heard);

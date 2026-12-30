@@ -46,9 +46,12 @@ async function scene(f?: Fixture) {
     f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [...owners], access: 'private' }, app);
   }
   const id = randomUUID();
-  const row = f.host.artifact(id, ['private', 'visible'], { createdBy: session('private') });
+  const space = { id: randomUUID(), name: 'Private studio work' };
+  const row = f.host.artifact(id, ['private', 'visible'], { createdBy: session('private'), spaceId: space.id });
+  f.host.reads.set('artifacts.list', () => ({ artifacts: [row] }));
   const libraryRow = (lastEditor = 'private') => ({
     ...row,
+    space,
     lastEditor: session(lastEditor),
     lastEditedAt: 5,
     lastEditorTitle: lastEditor === 'visible' ? 'Visible work' : 'Secret acquisition',
@@ -68,7 +71,7 @@ async function scene(f?: Fixture) {
     ],
   }));
   const [a, b] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B)];
-  return { f, id, row, libraryRow, a, b };
+  return { f, id, row, libraryRow, space, a, b };
 }
 
 describe('an artifact answer to a member who can’t view all its sessions', () => {
@@ -78,6 +81,38 @@ describe('an artifact answer to a member who can’t view all its sessions', () 
     // P5 O7 M5c: or a session by another name (a connector call's `via.sessionId`)
     const naming = rows.map(([name]) => name).filter((name) => /"(appSessionId|sessionId)"/.test(JSON.stringify(z.toJSONSchema(commands[name as keyof typeof commands].output as z.ZodType, { unrepresentable: 'any' }))));
     expect(naming.sort()).toEqual([...SESSION_NAMING].sort());
+  });
+
+  it('keeps the Space off shared rows, but gives its name and id to the member owner', async () => {
+    const { id, a, b, space } = await scene();
+    for (const [name, input] of [
+      ['library.list', {}], ['library.get', { artifactId: id }],
+      ['artifacts.list', { filter: { appSessionId: 'visible' } }], ['artifacts.get', { artifactId: id }],
+    ] as const) {
+      const answer = JSON.stringify(await outputOf(b, name, input));
+      expect(answer).toContain(id);
+      expect(answer).not.toContain(space.name);
+      expect(answer).not.toContain(space.id);
+    }
+    expect(await outputOf(a, 'library.list', { filter: { spaceId: space.id } })).toMatchObject({ rows: [{ id, space, spaceId: space.id }] });
+    expect(await outputOf(a, 'artifacts.get', { artifactId: id })).toMatchObject({ artifact: { id, spaceId: space.id } });
+  });
+
+  it('refuses a Space filter before looking up the Space, even for a chat manager', async () => {
+    const { space, b } = await scene();
+    for (const spaceId of [space.id, randomUUID(), null]) {
+      expect((await call(b, 'library.list', { filter: { spaceId } })).error).toEqual({ code: 'owners-only' });
+      if (spaceId !== null) expect((await call(b, 'artifacts.list', { filter: { spaceId, appSessionId: 'visible' } })).error).toEqual({ code: 'owners-only' });
+    }
+  });
+
+  it('refuses a chat manager’s moves before reaching the store, including a move to General', async () => {
+    const { id, f, b, a, space } = await scene();
+    for (const spaceId of [space.id, randomUUID(), null]) {
+      expect(await act(b, b.device.action({ machine: f.ref, action: 'artifacts.update', args: { artifactId: id, spaceId } }))).toBe('owners-only');
+    }
+    expect(f.host.artifactRuns).toEqual([]);
+    expect(await act(a, a.device.action({ machine: f.ref, action: 'artifacts.update', args: { artifactId: id, spaceId: space.id } }))).toBe('ok');
   });
 
   it('cuts a library row to the sessions the member views, the hidden last editor withheld with no title', async () => {
@@ -100,13 +135,16 @@ describe('an artifact answer to a member who can’t view all its sessions', () 
   });
 
   it('withholds a hidden creator in an act’s result and in a query of it', async () => {
-    const { f, id, b } = await scene();
+    const { f, id, b, space } = await scene();
     const action = b.device.action({ machine: f.ref, action: 'artifacts.update', args: { artifactId: id, title: 'renamed' } });
     const from = b.inbox.length;
     expect(await act(b, action)).toBe('ok');
-    expect(await done(b, action, from)).toMatchObject({ state: 'done', result: { artifact: { title: 'renamed', createdBy: WITHHELD } } });
+    const outcome = await done(b, action, from);
+    expect(JSON.stringify(outcome)).not.toContain(space.id);
+    expect(outcome).toMatchObject({ state: 'done', result: { artifact: { title: 'renamed', createdBy: WITHHELD } } });
     await b.channel.send({ t: 'query', opId: action.opId, opCreated: action.opCreated, executor: 'engine-host' });
     const queried = await waitFor(b, (m) => m.t === 'queried' && m.opId === action.opId, 'the query');
+    expect(JSON.stringify(queried.outcome)).not.toContain(space.id);
     expect(queried.outcome).toMatchObject({ state: 'done', result: { artifact: { createdBy: WITHHELD } } });
   });
 

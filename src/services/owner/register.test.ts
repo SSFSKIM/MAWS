@@ -26,7 +26,7 @@ describe('startOwnerChannel', () => {
   let index: Index;
   let settings: Settings;
   let a: AppSessionId;
-  const handlers = new Map<string, (input: unknown) => unknown>();
+  const handlers = new Map<string, (input: unknown, context?: unknown) => unknown>();
   const listeners = new Map<string, ((payload: unknown) => void)[]>();
   const fire = (name: string, payload: unknown) => listeners.get(name)?.forEach((listener) => listener(payload));
   const projected: { appSessionId: string; items: AttentionItem[]; silent: readonly string[] }[] = [];
@@ -77,6 +77,17 @@ describe('startOwnerChannel', () => {
       onSettings: (listener) => (settingsListeners.add(listener), () => void settingsListeners.delete(listener)),
       foldSummariesChanged: () => void summariesSaid.push({ summaries: index.ownerChannel.foldSummaries() }),
     });
+
+  it('checks the launch again at the write, even after the endpoint admitted the override', async () => {
+    const engineSessionId = index.sessions.get(a)!.engineSessionId;
+    start(async (_host, name) => ({ ok: true, value: name === 'engine.sessions' ? [] : { launchId: 'new', engineSessionId, process: 'ready' } }) as never);
+    const change = (launchId: string) => handlers.get('mods.setSessionOverride')!({ appSessionId: a, id: 'maws.to-human', value: 'off' },
+      { op: { action: { context: { lane: 'B', launchId, engineSessionId } } } });
+    await expect(async () => change('old')).rejects.toThrow(/ended|started again/);
+    expect(index.ownerChannel.session(a)?.override).not.toBe('off');
+    await change('new');
+    expect(index.ownerChannel.session(a)?.override).toBe('off');
+  });
 
   // P4-R7z: the to-human plugin's style (it declares 6, its message tool), the one that carries the lane
   const pluginStyle = () => installToHumanPlugin(join(root, 'engine-config'));

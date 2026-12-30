@@ -149,9 +149,9 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P2 | `4610756aee` | #1484 | built, reviewed; IPC 150, RL2 1.62 |
 | P3 | `45e076dbff` | #1490 | merged; IPC 151, RL2 1.63 |
 | P4 | `c6332097cd` (P2) | — | built, reviewed twice; IPC 152, RL2 1.64 |
-| P5 | `3fc82db14c` (P4) | — | built, reviewed twice; IPC 153, RL2 1.65 |
+| P5 | `3fc82db14c` (P4) | — | built, reviewed twice; IPC 154, RL2 1.66 |
+| P6, spaces and To-human | `a9c9534715` (P2) | — | built, reviewed twice; IPC 153, RL2 1.65 |
 | P6, from everywhere | `b8fff9c6d2` (P4) | — | built, not run in the app yet; no wire number |
-| P6, Spaces and the To-human switch | — | — | apart |
 
 ## Outcomes & Retrospective
 
@@ -241,3 +241,9 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *Review, round 1:* all eight fixed. 1–2 and 5: the target and route; 3–4 and 7: private looks, ticks and late answers; 6 and 8: each operation's end and progress on reopening.
 - *Review, round 2:* closed with three fixes. Discover checks the listing even for a plugin installed here, Cancel follows the list being sent rather than the last preview, and two looks by the same owner share one answer.
 - *Not proven yet:* the scene with a plugin added on both, its page and Discover for X (`e2e/machine-setup.spec.ts`) is written and waits for the pool, with the pictures beside drawings 08 and 09.
+
+**P6, spaces and To-human: what building it settled.** A Space belongs to its machine’s library, not to any one chat. Its list includes whole-library counts and folder paths, so X gives it and the instructions only to member owners. They change a Space with one confirmation on the artifact ledger, pick a folder with X’s folder browser and link its checked path (`rl2.spaces`). The chat’s Plugins dialog offers just To-human for that chat: Default, On or Off. Only its manager can read or set it; the services on X check the launch and conversation again at the write. It never starts a chat, changes either machine’s defaults or runs X’s mods here (`rl2.chat-mod`). Neither kind of change waits for a link. A lost answer is asked for, not a reason to send the change again.
+
+**P6, review round 1.** Library and artifact answers to someone who shares a chat but does not own X give away neither a Space’s name nor its id. The chat itself is shared on purpose, including what Claude was given there: tool results such as `artifact_list` and any Space instructions. Only X’s member owners can filter by Space or move an artifact, even to General; losing ownership clears the cached rows and the editor. *Create and move* commits both changes together on X, so recovering its answer never starts a move. A lost link leaves the owner’s draft in the sheet, with Save held until X answers afresh. X compares the text the owner began with at the write itself; if someone else changed it, the draft stays and the sheet says why.
+
+**P6, review round 2, the last.** The same comparison protects a sheet open on X itself; a local host that predates it still takes the old request. All Space sheets stay open across a lost link, so the owner can see how a change ended. X checks ownership again when a queued write answer or a recovered answer starts sending. Where placement is private the row shows no chip, not even *General*. This closes the review.

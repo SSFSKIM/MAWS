@@ -278,6 +278,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { artifactId: WALK_ARTIFACT, versionId: 1 };
     case 'artifacts.holdAssets':
       return { artifactId: WALK_ARTIFACT, refs: ['assets/walk.png'] };
+    case 'mods.list':
+      return { appSessionId: appId };
     case 'ownerChannel.folds':
       return { appSessionId: appId, known: 'a'.repeat(64) };
     case 'connectors.signInDynamicServer':

@@ -241,6 +241,8 @@ export const LATER_CAPABILITIES = [
   // also of its skills and instructions: their bytes beforehand (`machine.customizePart`), and one's text (`machine.customizedText`).
   'rl2.machine-customize-settings', // MACHINE_SETTINGS_CAPABILITY: settings, with the scripts they run
   'rl2.machine-customize-files', // MACHINE_CUSTOMIZE_FILES_CAPABILITY
+  'rl2.spaces', // RW10 G11: a member owner's library, including its instructions
+  'rl2.chat-mod', // the chat manager's To-human override
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

@@ -16,6 +16,7 @@ import { useOpenArtifact } from './actions';
 import { KIND_LABELS, ROW_COPY } from './copy';
 import { KindIcon } from './icons';
 import { RowContextMenu, RowMenu } from './RowMenu';
+import { useOwnsSpaces } from './space-place';
 import { useSetLibraryView, useShowSpace } from './view';
 import { SEND_TO_COPY } from '../delivery/copy'; // P4-B5
 import { latestReceipt, useDelivery } from '../delivery/store'; // P4-B5
@@ -125,6 +126,7 @@ export function Row({ row, machine, stop, menuOpen, onMenuOpen, onFocus, onFocus
   const now = useNow();
   const openArtifact = useOpenArtifact();
   const showSpace = useShowSpace();
+  const owns = useOwnsSpaces(machine);
   const setLibraryView = useSetLibraryView();
   const by = actorDisplay(row.lastEditor, row.lastEditorTitle).name;
   const tabIndex = stop ? 0 : -1; // the row's own controls are reachable by Tab from the list's stop row only
@@ -166,7 +168,7 @@ export function Row({ row, machine, stop, menuOpen, onMenuOpen, onFocus, onFocus
         </span>
         <span data-part="facts" className="col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 text-ui-sm text-fg-muted">
           <span className="shrink-0">{KIND_LABELS[row.kind]}</span>
-          {row.space ? (
+          {!owns ? null : row.space ? (
             <>
               <Dot />
               <button
