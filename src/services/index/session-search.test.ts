@@ -45,6 +45,24 @@ describe('conversation search', () => {
     expect(within(E2)).toEqual([{ appSessionId: appId, snippet: null, sessionId: E2 }]);
   });
 
+  it('never gives a title the message id of its predecessor or a superseded text', () => {
+    const first = summary({ customTitle: 'It was here' });
+    const next = summary({ customTitle: 'Lighthouse', size: 230 });
+    const { appId } = index.sessions.upsertFromSummary(first).record;
+    index.sessionSearch.replace(appId, first.sessionId, first.size, first.mtimeMs, 'old', true, null, [[0, 'private']]);
+    index.sessions.continueSession(first.sessionId, next.sessionId, 'registry');
+    index.sessions.upsertFromSummary(next);
+    const name = () => {
+      const hit = index.sessionSearch.search('Lighthouse', undefined, undefined, [{ app: appId, session: next.sessionId }], true)[0]!;
+      return index.sessionSearch.describe(hit, 'Lighthouse');
+    };
+    expect(name().place).toBeUndefined();
+    index.sessionSearch.replace(appId, next.sessionId, next.size - 1, next.mtimeMs, 'stale', true, null, [[0, 'stale']]);
+    expect(name().place).toBeUndefined();
+    index.sessionSearch.replace(appId, next.sessionId, next.size, next.mtimeMs, 'new', true, null, [[0, 'current']]);
+    expect(name().place).toEqual({ conversation: next.sessionId, message: 'current' });
+  });
+
   it('goes on not knowing whose a title is once the two sessions are apart, and lets one it doesn’t say take no text with it', () => {
     const [E1, E2] = ['5eed0000-0000-4000-8000-0000000000e3', '5eed0000-0000-4000-8000-0000000000e4'] as SessionId[];
     const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: E1, customTitle: 'needle in its first name' })).record;

@@ -214,9 +214,9 @@ export class SessionSearchStore {
     if (!sessionId) return hit;
     const row = this.db.get<{ title: string | null; lastAt: string | null; size: number; mtime: number; spans: string | null }>(`
       SELECT CASE WHEN ${TITLED} = ? THEN ${TITLE} END AS title, s.last_record_at AS lastAt, st.size, st.mtime_ms AS mtime,
-        (SELECT spans FROM session_text_chunks WHERE app_id = s.app_id ORDER BY id LIMIT 1) AS spans
-      FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id AND st.session_id = ?
-      WHERE s.app_id = ? AND ${DESCRIBED} = ?`, sessionId, sessionId, appSessionId, sessionId);
+        (SELECT spans FROM session_text_chunks WHERE app_id = st.app_id ORDER BY id LIMIT 1) AS spans
+      FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id AND ${SAME_STAMP} AND st.status = 'ready'
+      WHERE s.app_id = ? AND ${DESCRIBED} = ?`, sessionId, appSessionId, sessionId);
     if (!row) return hit;
     const named = { ...hit, ...(row.title && { title: row.title.slice(0, 512) }), ...(row.lastAt && { lastAt: row.lastAt.slice(0, 64) }) };
     if (hit.snippet !== null) return named;
@@ -245,8 +245,8 @@ export class SessionSearchStore {
         if (page.size !== stamp.size || page.mtimeMs !== stamp.mtime) break;
         const text = tail + page.text;
         prior = { length: text.length, spans: joined(prior, tail.length, page.spans) };
-        const match = hit.snippet === null ? firstPlace(sessionId, page.spans) && { place: firstPlace(sessionId, page.spans) }
-          : matchIn(text, query.trim(), sessionId, prior.spans);
+        const first = hit.snippet === null ? firstPlace(sessionId, page.spans) : undefined;
+        const match = hit.snippet === null ? first && { place: first } : matchIn(text, query.trim(), sessionId, prior.spans);
         if (match) {
           const end = await stat(stamp.path).catch(() => null);
           const current = binding();
