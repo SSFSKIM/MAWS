@@ -860,7 +860,7 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(h.dropped).toEqual([{ name: 'box', ref: key.ref, pub: key.pub, ended: true }]);
     expect(h.disk()?.pending).toBeNull();
     expect(h.held.head().state.version).toBe(3);
-    expect(status(h).problem).toBe('ended');
+    expect(status(h)).toMatchObject({ problem: 'ended', ended: 'time' });
     // and the next enrollment isn't stopped by it
     h.enrollment.cancel();
     const again = await started(h, 'box');

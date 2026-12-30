@@ -25,6 +25,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import * as z from 'zod';
+import type { ClientId } from '@shared/ipc/client';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import type { EnrollCancelResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import type { Classified, EnrollHead, EnrollPort } from '../org/enroll-port';
@@ -142,7 +143,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       const generation = ++generations;
       const expires = new Date(Date.now() + 15 * 60_000).toISOString();
       const { ref, keyId } = enroll.candidate;
-      enrolling = { generation, name, replace: null, expires, candidate: { name, ref, keyId, digest: `e2e-${generation}` }, problem: null, owner: 'ssh' };
+      enrolling = { generation, name, replace: null, expires, candidate: { name, ref, keyId, digest: `e2e-${generation}` }, problem: null, owner: 'ssh', beside: true, ended: null, holder: null };
       say();
       return { ok: true, code: enroll.code, expires, generation };
     },
@@ -182,6 +183,13 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       say();
       return { ok: true };
     },
+    // RW11 H3: this scene's hub keeps attempts, and none is under way beside the run's
+    async endRun(generation) {
+      port.cancelRun({ generation }, 'e2e' as ClientId);
+      return 'ended';
+    },
+    attemptsOf: async () => [],
+    endAttempt: async () => ({ ok: true, state: 'ended' }),
     async head(): Promise<EnrollHead | null> {
       if (status === null || view === null) return null;
       return {

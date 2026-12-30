@@ -231,10 +231,10 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   /** RW11 H3: `r` is over here: the hub is told, unless it knows, or the state that waits lists its key. */
   function leave(r: Run): void {
     if (!r.attempt) return;
-    background('ending the attempt', () => (r.problem === 'ended' || r.problem === 'unknown-enrollment' || r.problem === 'not-yours' ? deps.own.drop(r.id) : endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }).then(() => {})));
+    background('ending the attempt', () => (r.problem === 'ended' || r.problem === 'unknown-enrollment' || r.problem === 'not-yours' ? deps.own.drop(r.id) : endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) })));
   }
 
-  function background(what: string, body: () => Promise<void>): void {
+  function background(what: string, body: () => Promise<unknown>): void {
     void body().catch((error: unknown) => log(`${what} failed: ${(error as Error).message}`));
   }
 
@@ -575,7 +575,11 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
         },
       });
       if (result.ok) done(r, `listed at version ${result.version}`);
-      else if (result.reason === 'enroll-ended') end(r, 'ended'); // the hub ended it before it took the signed state
+      else if (result.reason === 'enroll-ended') {
+        // the hub ended it before it took the signed state: asked who did, or whether its day was over, and ended whatever it says
+        await keyOf(r, ctx.client).catch(() => null);
+        end(r, 'ended');
+      }
       return result;
     } finally {
       r.approving = false;

@@ -49,13 +49,13 @@ type FixtureCommand = Exclude<keyof typeof commands, 'org.rows' | 'org.policy.ge
 
 /**
  * Board ticket 934 (A36): a seeded enrollment carries its owner; one the file seeds with none (as the scenes written
- * before owners do) is the enrollment sheet's.
+ * before owners do) is the enrollment sheet's. So is one with no word of attempts (RW11 H3): the hub keeps them, and nothing ended it.
  */
 function withOwner(file: unknown): unknown {
   const enrolling = (file as { status?: { enrolling?: unknown } } | null)?.status?.enrolling;
-  if (typeof enrolling !== 'object' || enrolling === null || 'owner' in enrolling) return file;
+  if (typeof enrolling !== 'object' || enrolling === null) return file;
   const { status } = file as { status: object };
-  return { ...(file as object), status: { ...status, enrolling: { ...enrolling, owner: 'sheet' } } };
+  return { ...(file as object), status: { ...status, enrolling: { owner: 'sheet', beside: true, ended: null, holder: null, ...enrolling } } };
 }
 
 /**
@@ -125,6 +125,8 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
     'org.enroll.start': () => enroll,
     'org.enroll.approve': () => sign,
     'org.enroll.cancel': () => ({ ok: false, reason: 'not-current', detail }),
+    'org.enroll.end': () => ({ ok: false, reason: 'refused', detail }),
+    'org.enroll.effect': () => ({ effect: 'works' }),
     'org.drop.retry': () => retry,
     'org.delegation.create': () => delegated,
     'org.delegation.rewrite': () => delegated,

@@ -435,8 +435,9 @@ export class LogRelay {
   async #signAgain(project: string, e: { writer: string; seq: number }, form: Record<string, unknown>, held: Signature, head: OrgState, key: NonNullable<ReturnType<RelayContext['key']>>): Promise<Signature> {
     const signed = await signEvent({ org: head.org, project }, unsigned(form, held), key.key.privateKey, key.key.pub);
     const mac = await this.#ctx.legacy.mac(project, signed);
-    const { mac: _was, ...rest } = held; // it covered the signature before
-    const kept: Signature = { ...rest, sig: signed.sig, ...(mac === null ? {} : { mac }) };
+    const kept: Signature = { ...held, sig: signed.sig };
+    delete kept.mac; // it covered the signature before
+    if (mac !== null) kept.mac = mac;
     this.#ctx.ledger.put(project, e.writer, e.seq, kept, true);
     this.#ctx.log(`endpoint: ${e.writer}:${e.seq} in project ${project} was written after its key's time: signed again with the key in force`);
     return kept;

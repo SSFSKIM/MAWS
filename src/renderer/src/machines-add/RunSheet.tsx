@@ -107,6 +107,7 @@ export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: numb
 function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own: number; retry: Retry; replacing: boolean; dismiss(): void }) {
   const [typed, setName] = useState<string | null>(null); // null: the prefill, until the person edits it
   const [nameRefusal, setNameRefusal] = useState<string | null>(null);
+  const [suggest, setSuggest] = useState<string | null>(null); // RW11 H3: a free name, beside a refusal of one another computer had
   const [accepted, setAccepted] = useState<string | null>(null); // the latest name main accepted (A22)
   const [pressed, setPressed] = useState(false);
   const [refused, setRefused] = useState<readonly string[] | null>(null);
@@ -140,12 +141,16 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
         return;
       }
       if (result.value.ok) setAccepted(trimmed);
-      else setNameRefusal(ORG.enrollRefusals[result.value.reason]);
+      else {
+        setNameRefusal(ORG.enrollRefusals[result.value.reason]);
+        setSuggest(result.value.suggest ?? null);
+      }
     });
   };
   const typeName = (next: string) => {
     setName(next);
     setNameRefusal(null);
+    setSuggest(null);
     setAccepted(null);
     judge(next.trim());
   };
@@ -164,6 +169,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
       if (!result.value.ok) {
         setAccepted(null);
         setNameRefusal(ORG.enrollRefusals[result.value.reason]);
+        setSuggest(result.value.suggest ?? null);
       }
     });
   };
@@ -171,12 +177,14 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
     setRefused(null);
     void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.approve', result.error)));
   };
+  const failure = status.failure;
   const tryAgain = () => {
     setRefused(null);
-    void retry(againOf(status)).then(setRefused);
+    const again = againOf(status);
+    // RW11 H3: pressed on a card that offers it, the start also ends the enrollment in its way
+    void retry(failure?.canEnd === true && again.purpose === 'add' ? { ...again, end: true } : again).then(setRefused);
   };
 
-  const failure = status.failure;
   const live = status.step !== 'failed' && status.step !== 'done';
   const form =
     status.step === 'ready' && status.ready !== null
@@ -186,7 +194,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
         : status.step === 'done'
           ? { submit: ADD.done, can: true, act: cancel, cancel: undefined }
           : failure !== null
-            ? { submit: ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
+            ? { submit: failure.canEnd ? ADD.endAndGoOn : ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
   const title = status.purpose === 'update' ? ADD.updateTitle(host) : ADD.addTitle(host);
@@ -227,7 +235,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
           </ol>
           {failure !== null && !status.steps.some((step) => step.id === failure.step && step.state === 'failed') && <FailureCard failure={failure} host={host} />}
           {status.step === 'ready' && status.ready !== null && (
-            <NameStep ready={status.ready} host={host} name={name} refusal={nameRefusal} onName={typeName} />
+            <NameStep ready={status.ready} host={host} name={name} refusal={nameRefusal} suggest={suggest} onName={typeName} />
           )}
           {status.keys !== null && <KeysMatch keys={status.keys} />}
           {status.step === 'approving' && <p className="m-0 text-fg-muted">{ORG.pairDurable}</p>}
@@ -263,7 +271,7 @@ function QuietLine({ status, step }: { status: Status; step: StepId }) {
 }
 
 /** A9 and A22: the name, editable until the press unless the org fixes it, with what will happen. */
-function NameStep({ ready, host, name, refusal, onName }: { ready: NonNullable<Status['ready']>; host: string; name: string; refusal: string | null; onName(next: string): void }) {
+function NameStep({ ready, host, name, refusal, suggest, onName }: { ready: NonNullable<Status['ready']>; host: string; name: string; refusal: string | null; suggest: string | null; onName(next: string): void }) {
   const noteId = useId();
   const refusalId = useId();
   return (
@@ -286,6 +294,11 @@ function NameStep({ ready, host, name, refusal, onName }: { ready: NonNullable<S
       {refusal !== null && (
         <p id={refusalId} role="alert" className="m-0 text-warning">
           {refusal}
+          {suggest !== null && (
+            <button type="button" className={`${TEXT_ACTION} -ml-1.5 block`} onClick={() => onName(suggest)}>
+              {ADD.takeName(suggest)}
+            </button>
+          )}
         </p>
       )}
       <p id={noteId} className="m-0 text-fg-muted">

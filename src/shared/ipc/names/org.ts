@@ -25,6 +25,8 @@ export const commands = [
   'org.enroll.start',
   'org.enroll.approve',
   'org.enroll.cancel',
+  'org.enroll.end',
+  'org.enroll.effect',
   'org.drop.retry',
   'org.delegation.create',
   'org.delegation.rewrite',

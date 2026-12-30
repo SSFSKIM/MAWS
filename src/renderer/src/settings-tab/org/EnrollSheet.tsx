@@ -25,16 +25,20 @@
 // - The sheet's own sign-in (`useOwnSignIn`) is latched apart from its run: once it ends, even after the run ended, the
 //   sheet offers no start again under any later sign-in, the same member's included.
 //   Every answer is fenced to the run that asked: a start's to its token, an approval's to its generation.
-import { useRef, useState } from 'react';
-import { formatClock } from '@shared/app/date-format';
-import type { EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
+// - RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, "The app"): a new key's sheet says before the
+//   code what it interrupts (`org.enroll.effect`), and with the code where the hub turned out older (`beside`). A name whose
+//   machine is gone asks whether this is the same computer; a name another enrollment holds says whose it is, and ends it
+//   on a press. The compare step names who else keeps rights. An approval another change overtook leaves Approve.
+import { useEffect, useRef, useState } from 'react';
+import { formatClock, formatWeekdayClock } from '@shared/app/date-format';
+import type { EnrollEffect, EnrollStartResult, EnrollUnderWay, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { ipc } from '../../ipc/client';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
-import { PRIMARY } from '../../sessions/ui';
+import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { ORG } from '../copy';
 import { INPUT, TEXT_ACTION } from '../parts';
-import { failed, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
+import { failed, inWords, memberName, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
 
 type Refused = Extract<EnrollStartResult, { ok: false }>;
 type Code = { value: string; expires: string };
@@ -80,8 +84,54 @@ export function started(run: EnrollRun, token: number, answer: EnrollStartResult
 
 const generationOf = (run: EnrollRun): number | null => (run.at === 'running' || run.at === 'ended' ? run.generation : null);
 
+/** A problem's line, with who ended it or whose identity the machine has where main knows. */
+export function problemLine(enrolling: NonNullable<OrgEnrollingStatus>): string {
+  const { problem, ended, holder } = enrolling;
+  if (problem === 'ended' && ended !== null) return ORG.enrollEnders[ended];
+  if (problem === 'ref-taken' && holder !== null) return ORG.enrollCopied(holder);
+  return problem === null ? '' : ORG.enrollProblems[problem];
+}
+
+/** What a new key for the machine `ref` interrupts, asked once as the sheet opens; null until main answers. */
+function useEffectOf(ref: string | null): EnrollEffect | null {
+  const [effect, setEffect] = useState<EnrollEffect | null>(null);
+  useEffect(() => {
+    if (ref === null) return;
+    let live = true;
+    void ipc.invoke('org.enroll.effect', { ref }).then((result) => {
+      if (!result.ok) failed(result.error);
+      if (live) setEffect(result.ok ? result.value : { effect: 'unknown', silent: 'hub' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [ref]);
+  return effect;
+}
+
+/** Who holds rights on the machine whose key came, by name; null while unread or where nobody is known to. */
+function useRightsOn(ref: string | null): string | null {
+  const [read, setRead] = useState<{ ref: string; names: string } | null>(null);
+  useEffect(() => {
+    if (ref === null) return;
+    let live = true;
+    void Promise.all([ipc.invoke('org.grants.view', { ref }), ipc.invoke('org.view', undefined)]).then(([grants, view]) => {
+      if (!live || !grants.ok || !grants.value.ok || !view.ok || view.value === null) return;
+      const { members } = view.value;
+      const held = grants.value.grants.filter((g) => g.rights.length > 0 && g.state !== 'refused');
+      if (held.length > 0) setRead({ ref, names: inWords(held.map((g) => `${memberName(members, g.member)} (${inWords(g.rights.map((right) => ORG.rightWords[right]))})`)) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [ref]);
+  return read !== null && read.ref === ref ? read.names : null;
+}
+
+const effectLine = (effect: EnrollEffect): string => (effect.effect === 'works' ? ORG.reenrollWorks : effect.effect === 'stops' ? ORG.reenrollStops[effect.older] : ORG.reenrollUnknown[effect.silent]);
+
 function approveOutcome(result: SignResult): Outcome {
-  if (result.ok) return null;
+  if (result.ok || result.reason === 'enroll-ended') return null; // the status says that it ended, and why
   if (result.reason === 'cancelled') return result.detail === undefined ? null : { text: ORG.enrollEndedDuring, refused: true };
   if (result.reason === 'stale') return { text: [ORG.enrollEndedBefore, result.detail].filter((part) => part !== undefined && part !== '').join(' · '), refused: true };
   return { text: [ORG.notEnrolled, ORG.signReasons[result.reason], result.detail].filter((part) => part !== undefined && part !== '').join(' · '), refused: true };
@@ -119,17 +169,36 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const said = outcome !== null && outcome.generation === generation ? outcome.outcome : null;
 
   const machineName = replace?.name ?? name.trim();
-  const start = () => {
-    if (machineName === '' || own.ended || signIn === null) return;
+  const effect = useEffectOf(replace?.ref ?? null);
+  const [ending, setEnding] = useState(false);
+  const [notEnded, setNotEnded] = useState<string | null>(null);
+  /** `as`: another name than the field's, taken into it; `same`: the person says it is the computer the name belonged to. */
+  const start = ({ as = machineName, same = false }: { as?: string; same?: boolean } = {}) => {
+    if (as === '' || own.ended || signIn === null) return;
     const token = ++tokens.current;
+    if (replace === null) setName(as);
     setCopied(false);
     setOutcome(null);
     setApproved(null);
+    setNotEnded(null);
     setRun({ at: 'starting', owner: signIn, token });
-    void ipc.invoke('org.enroll.start', replace === null ? { name: machineName } : { name: machineName, replace: replace.ref }).then((result) => {
+    void ipc.invoke('org.enroll.start', replace === null ? { name: as, ...(same ? { same: true as const } : {}) } : { name: as, replace: replace.ref }).then((result) => {
       if (!open.current) return;
       if (!result.ok) failed(result.error);
       setRun((current) => started(current, token, result.ok ? result.value : null));
+    });
+  };
+  /** RW11 H3: ends the enrollment that holds the name, on the person's press, and starts again. */
+  const endOther = (other: EnrollUnderWay) => {
+    setEnding(true);
+    setNotEnded(null);
+    void ipc.invoke('org.enroll.end', { id: other.id }).then((result) => {
+      if (!open.current) return;
+      setEnding(false);
+      if (!result.ok) failed(result.error);
+      if (!result.ok || !result.value.ok) return setNotEnded(ORG.endFailed);
+      if (result.value.state === 'listed') return setNotEnded(ORG.endListed(machineName));
+      start();
     });
   };
   const startOver = () => {
@@ -171,6 +240,8 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   };
 
   const refused = seen.at === 'choosing' ? seen.refused : null;
+  /** RW11 H3: the refusal is a question with answers of its own, in place of Make a code. */
+  const choice = refused?.suggest !== undefined || refused?.underWay !== undefined;
   const problem = ours?.problem ?? null;
   const candidate = ours?.candidate ?? null;
   const code = seen.at === 'running' ? seen.code : null;
@@ -179,13 +250,14 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const mayStart = may && !own.ended;
   const form =
     seen.at === 'choosing'
-      ? { submit: mayStart ? ORG.makeCode : undefined, can: machineName !== '', act: start, cancel: ORG.cancel }
+      ? { submit: mayStart && !choice ? ORG.makeCode : undefined, can: machineName !== '', act: () => start(), cancel: ORG.cancel }
       : done !== null
         ? { submit: ORG.done, can: true, act: onClose, cancel: ORG.close }
         : seen.at === 'ended' || problem !== null
           ? { submit: mayStart ? ORG.startOver : undefined, can: !pending, act: startOver, cancel: ORG.close }
           : { submit: may ? ORG.approve : undefined, can: candidate !== null && !pending, act: approve, cancel: ORG.cancelEnrollment };
   const expires = ours?.expires ?? code?.expires ?? null;
+  const rights = useRightsOn(candidate?.ref ?? null);
 
   return (
     <Sheet title={replace === null ? ORG.enrollTitle : ORG.reenrollTitle(replace.name)} width="w-[min(520px,90vw)]" onClose={close}>
@@ -197,14 +269,32 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                 <>
                   <label className="flex items-center gap-3">
                     <span className="w-16 shrink-0 text-fg-muted">{ORG.machineName}</span>
-                    <input aria-label={ORG.machineName} value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" autoFocus className={INPUT} />
+                    <input aria-label={ORG.machineName} value={name} onChange={(e) => (setName(e.target.value), refused !== null && setRun({ at: 'choosing', refused: null }))} spellCheck={false} autoComplete="off" autoFocus className={INPUT} />
                   </label>
                   <p className="m-0 text-fg-muted">{ORG.enrollNameNote}</p>
                 </>
               ) : (
-                <p className="m-0 text-fg-muted">{ORG.reenrollNote(replace.name)}</p>
+                <>
+                  <p className="m-0 text-fg-muted">{ORG.reenrollNote(replace.name)}</p>
+                  {effect !== null && <p className={`m-0 ${effect.effect === 'works' ? 'text-fg' : 'text-warning'}`}>{effectLine(effect)}</p>}
+                  <p className="m-0 text-fg-muted">{ORG.reenrollStolen}</p>
+                </>
               )}
-              {refused !== null && (
+              {refused?.suggest !== undefined && mayStart ? (
+                <div role="alert" className="flex flex-col items-start gap-2">
+                  <p className="m-0 text-warning">{ORG.nameBound(machineName)}</p>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <button type="button" className={SECONDARY} onClick={() => start({ same: true })}>
+                      {ORG.sameComputer}
+                    </button>
+                    <button type="button" className={SECONDARY} onClick={() => start({ as: refused.suggest })}>
+                      {ORG.otherComputer(refused.suggest)}
+                    </button>
+                  </span>
+                </div>
+              ) : refused?.underWay !== undefined && mayStart ? (
+                <UnderWay name={machineName} other={refused.underWay} ending={ending} failed={notEnded} onEnd={endOther} />
+              ) : refused !== null && (
                 <p role="alert" className="m-0 text-warning">
                   {[ORG.enrollRefusals[refused.reason], SAID.has(refused.reason) ? undefined : refused.detail].filter((part) => part !== undefined && part !== '').join(' · ')}
                 </p>
@@ -218,7 +308,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
             <p className="m-0 text-fg-muted">{seen.why === 'signed-out' ? ORG.enrollSignedOut : ORG.enrollGone}</p>
           ) : problem !== null ? (
             <p role="alert" className="m-0 text-warning">
-              {ORG.enrollProblems[problem]}
+              {problemLine(ours!)}
             </p>
           ) : candidate !== null ? (
             <>
@@ -231,9 +321,13 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                 ))}
               </dl>
               <p className="m-0 text-fg">{ORG.enrollCompare}</p>
+              {rights !== null && <p className="m-0 text-fg">{ORG.enrollRights(rights)}</p>}
+              {ours?.beside === true && expires !== null && <p className="m-0 text-fg-muted">{ORG.enrollApproveBy(formatWeekdayClock(Date.parse(expires)))}</p>}
             </>
           ) : (
             <>
+              {/* RW11 H3: the mint's own word, whatever was foreseen: this hub ends the old key as the code is used */}
+              {replace !== null && ours?.beside === false && <p className="m-0 text-warning">{ORG.reenrollStops.hub}</p>}
               {code !== null ? (
                 <>
                   <div className="flex min-w-0 items-center gap-2">
@@ -244,7 +338,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                   </div>
                   <p className="m-0 text-fg-muted">{ORG.enrollCodeNote}</p>
                   <p className="m-0 text-fg-muted">
-                    {ORG.enrollRun} <span className="font-mono text-fg">{ORG.enrollCommand}</span> {ORG.enrollPaste}
+                    {ORG.enrollRun} <span className="font-mono text-fg">{replace === null ? ORG.enrollCommand : ORG.enrollReplaceCommand}</span> {replace === null ? ORG.enrollPaste : ORG.enrollReplacePaste}
                   </p>
                 </>
               ) : (
@@ -262,6 +356,20 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
         </div>
       </SheetForm>
     </Sheet>
+  );
+}
+
+/** RW11 H3: the enrollment that holds the name: whose, since when, and its end on a press. */
+function UnderWay({ name, other, ending, failed: line, onEnd }: { name: string; other: EnrollUnderWay; ending: boolean; failed: string | null; onEnd(other: EnrollUnderWay): void }) {
+  const since = formatWeekdayClock(Date.parse(other.since));
+  return (
+    <div role="alert" className="flex flex-col items-start gap-2">
+      <p className="m-0 text-warning">{[other.mine ? ORG.underWayMine(name, since) : ORG.underWay(name, other.by, since), other.posted ? ORG.underWayPosted : null].filter((part) => part !== null).join(' ')}</p>
+      <button type="button" className={SECONDARY} disabled={ending} onClick={() => onEnd(other)}>
+        {ORG.endAndStart}
+      </button>
+      {line !== null && <p className="m-0 text-warning">{line}</p>}
+    </div>
   );
 }
 
