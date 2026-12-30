@@ -102,8 +102,8 @@
 //   belongs to. A send starts the session, as one operation (`wakingSend`); a setting only where it was pressed on that
 //   conversation shown at rest; everything else is its launch's, starts nothing and reaches no successor (`engineAct`).
 // - The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q3): a session's
-//   sheet there, its five names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
-//   on a channel whose endpoint lists `rl2.sheet`; `sheet.read`, `sheet.upload` and `sheet.session` take the manager's
+//   sheet there, its names (`SHEET_OVER_LINK`) and the machine's `sheet` feed, ./remote-sheet.ts's, each asked only
+//   on a channel whose endpoint lists `rl2.sheet`; `sheet.read` and `sheet.session` take the manager's
 //   path, which refuses them before the link.
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';

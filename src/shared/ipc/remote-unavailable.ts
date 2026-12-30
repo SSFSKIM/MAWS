@@ -173,6 +173,7 @@ export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
 export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
+export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
 
 /**
  * A command a machine takes only when its endpoint's handshake lists the capability named: the device sends it to no
@@ -212,7 +213,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.view': SHEET_CAPABILITY,
   'sheet.lookup': SHEET_CAPABILITY,
   'sheet.body': SHEET_CAPABILITY,
+  'sheet.picture': SHEET_PICTURES_CAPABILITY,
   'sheet.put': SHEET_CAPABILITY,
+  'sheet.uploadPart': SHEET_PICTURES_CAPABILITY,
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),

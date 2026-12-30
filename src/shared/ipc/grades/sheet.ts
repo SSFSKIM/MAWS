@@ -8,8 +8,10 @@ import type { CommandGrades } from '../grades';
 export const grades = {
   'sheet.list': { floor: 'view', byEffect: true },
   'sheet.read': { floor: 'view', byEffect: true },
+  'sheet.picture': { floor: 'view', byEffect: true },
   'sheet.body': { floor: 'view', byEffect: true },
   'sheet.put': { floor: 'converse', byEffect: true },
+  'sheet.uploadPart': { floor: 'converse', byEffect: true },
   'sheet.upload': { floor: 'converse', byEffect: true },
   // C9, Track V (E4): a video's bytes, for a window of this machine alone: by effect with a `no-rule` row, which no
   // remote caller passes, and offered by no row of the endpoint

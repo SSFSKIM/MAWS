@@ -285,6 +285,10 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { includeArchived: true };
     case 'sheet.put':
       return { session: id, lines: [answer('desk-0000w001')], bound: blind('desk-0000w001') };
+    case 'sheet.picture':
+      return { session: id, ref: 'a'.repeat(64), offset: 0 };
+    case 'sheet.uploadPart':
+      return { session: id, mediaType: 'image/png', part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'YQ==', bytes: 1, offset: 0 } };
     case 'sheet.upload':
       return { session: id, mediaType: 'image/png', data: 'iVBORw0KGgo=' };
     case 'sheet.read':

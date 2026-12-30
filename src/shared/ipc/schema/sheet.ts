@@ -59,6 +59,7 @@ import {
 import { DoorStateSchema, SheetLookupIdsSchema, SheetLookupKeysSchema, SheetLookupSchema, SheetViewPageSchema } from '../../sheet/view';
 import { SHEET_BOUND_MAX, SheetBoundSchema } from '../../sheet/bound';
 import { SheetClosedLineSchema, SheetClosedQuestionSchema } from '../../sheet/closed';
+import { MoreSchema, SavePartSchema } from './files';
 import type { CommandSpec } from './common';
 
 export { DoorStateSchema, type DoorState } from '../../sheet/view';
@@ -70,6 +71,7 @@ export const SheetUploadOutputSchema = z.discriminatedUnion('ok', [
 ]);
 export type SheetUploadOutput = z.infer<typeof SheetUploadOutputSchema>;
 
+export const SHEET_PICTURE_BYTES = 5 * 1024 ** 2;
 const session = { session: SheetSessionIdSchema };
 
 // C8 (M4): a body as a remote caller is answered it, with the keeper and generation of the record that gave it
@@ -84,7 +86,21 @@ export const commands = {
     output: SheetPutResultSchema,
     owner: 'machine',
   },
+  'sheet.picture': {
+    input: z.strictObject({ ...session, ref: SheetBodyRequestSchema.options[0].shape.ref, offset: z.number().int().nonnegative() }),
+    output: z.discriminatedUnion('ok', [
+      z.strictObject({ ok: z.literal(true), bytes: z.number().int().positive(), offset: z.number().int().nonnegative(), mediaType: SheetImageTypeSchema, data: z.string(), ...SheetKeptShape }),
+      z.strictObject({ ok: z.literal(false), ...SheetKeptShape }),
+    ]),
+    owner: 'machine',
+  },
   'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodyAnswerSchema, owner: 'machine' },
+  // Only the endpoint sends parts. It supplies the keeper it judged this part on, not one named by the sender.
+  'sheet.uploadPart': {
+    input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, part: SavePartSchema.extend({ bytes: z.number().int().positive().max(SHEET_PICTURE_BYTES) }), judged: SheetJudgedSchema.optional() }),
+    output: z.union([MoreSchema, SheetUploadOutputSchema]),
+    owner: 'machine',
+  },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
   // C9, Track V (E3, §I2): a page of a video's bytes, a window's of this machine alone (a remote caller is answered `gone`)
   'sheet.file': {
