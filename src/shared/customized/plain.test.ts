@@ -69,6 +69,10 @@ describe('a command', () => {
     for (const line of ['npx -y @x/db', 'docker run --rm -i tide/mcp', 'serve --port 8080 --author-list', 'serve --token --verbose', 'serve https://docs.example.test/mcp', 'serve --url=https://docs.example.test/mcp --mode=fast']) expect([line, plainCommand(line.split(' '))]).toEqual([line, true]);
     for (const line of ['tilecut --key plum', 'tilecut --api-key=plum', 'tilecut -accessToken plum', 'docker run -e TIDE_PIN=1234', 'serve https://docs.example.test/mcp?k=plum', 'serve --url=https://docs.example.test/mcp?k=plum', 'serve --url=docs.example.test/mcp?k=plum', 'serve --url=https://u:p@docs.example.test', 'serve --key plum==', 'serve --token name=plum']) expect([line, plainCommand(line.split(' '))]).toEqual([line, false]);
   });
+  it('and not where one word of it can be a line of its own', () => {
+    for (const words of [['sh', '-c', 'exec serve --key plum'], ['sh', '-lc', '/opt/serve plum branch'], ['serve', 'AUTH plum'], ['serve', '/opt/serve --key plum'], ['serve', '/opt/serve $(cat plum)']]) expect(plainCommand(words), words.join(' ')).toBe(false);
+    expect(plainCommand(['/Applications/My App/bin/tool', '/Users/ann/My maps/tides'])).toBe(true);
+  });
   it('and by the file below Claude’s folder it names', () => {
     const folders = ['/home/dev/.claude', '~/.claude'];
     for (const [command, path, below] of [
