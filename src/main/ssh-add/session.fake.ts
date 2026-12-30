@@ -14,14 +14,18 @@ type Answer = { code: number; stdout?: string; stderr?: string } | Error | { fai
 
 const RESOLVED: SshSession['resolved'] = { hostname: 'build-box', user: 'dev', port: 22, proxyJump: null, floor: 'ask', keepsHostKeys: true };
 
-async function drain(input: Uint8Array | string | AsyncIterable<Uint8Array> | undefined, onProgress?: (bytes: number) => void): Promise<Buffer> {
+async function drain(input: Uint8Array | string | AsyncIterable<Uint8Array> | undefined, onProgress?: (bytes: number) => void, onChunk?: (chunk: Buffer) => void): Promise<Buffer> {
   if (input === undefined) return Buffer.alloc(0);
-  if (typeof input === 'string') return Buffer.from(input);
-  if (input instanceof Uint8Array) return Buffer.from(input);
+  if (typeof input === 'string' || input instanceof Uint8Array) {
+    const whole = Buffer.from(input as Uint8Array);
+    onChunk?.(whole);
+    return whole;
+  }
   const chunks: Buffer[] = [];
   let sent = 0;
   for await (const chunk of input) {
     chunks.push(Buffer.from(chunk));
+    onChunk?.(Buffer.from(chunk));
     sent += chunk.byteLength;
     onProgress?.(sent);
   }
@@ -60,10 +64,22 @@ export function localSession(env: NodeJS.ProcessEnv): SshSession & { ran: Ran[] 
       child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
       child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
       child.stdin.on('error', () => undefined);
-      const stdin = rendered.stdin !== null ? Buffer.from(rendered.stdin) : await drain(options.stdin, options.onProgress);
-      ran.push({ command: rendered.command, stdin: rendered.stdin ?? (options.stdin === undefined ? null : stdin.toString('latin1')), bytes: stdin.length });
-      child.stdin.end(stdin);
-      const code = await new Promise<number>((resolve) => child.on('close', (exit) => resolve(exit ?? 255)));
+      const closed = new Promise<number>((resolve) => child.on('close', (exit) => resolve(exit ?? 255)));
+      const said: Ran = { command: rendered.command, stdin: rendered.stdin ?? (options.stdin === undefined ? null : ''), bytes: 0 };
+      ran.push(said);
+      // as ssh carries it: every piece leaves as it is given, and a stream that fails in the middle ends the command there
+      let failed: { error: unknown } | null = null;
+      try {
+        await drain(rendered.stdin ?? options.stdin, (sent) => ((said.bytes = sent), options.onProgress?.(sent)), (chunk) => {
+          child.stdin.write(chunk);
+          if (rendered.stdin === null) said.stdin += chunk.toString('latin1');
+        });
+      } catch (error) {
+        failed = { error };
+      }
+      child.stdin.end();
+      const code = await closed;
+      if (failed !== null) throw failed.error;
       return { code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') };
     },
     onLost() {},

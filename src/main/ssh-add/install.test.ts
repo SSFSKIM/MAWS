@@ -310,35 +310,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
 
   // RW11 H5: an update asks again, before the last piece leaves, whether it may still go
   describe('with the last piece held back', () => {
-    // as ssh carries it: every piece leaves as it is given, and a stream that ends in the middle ends the command there
-    function streaming(home: string): SshSession & { sent: number } {
-      const session: SshSession & { sent: number } = {
-        ...localSession({}), sent: 0,
-        async run(command, options = {}) {
-          const child = spawn('/bin/sh', ['-c', renderRemoteCommand(command).command], { env: { HOME: home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'pipe'] });
-          const [out, err]: [Buffer[], Buffer[]] = [[], []];
-          child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
-          child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-          child.stdin.on('error', () => undefined);
-          const ended = new Promise<number>((resolve) => child.on('close', (code) => resolve(code ?? 255)));
-          let failed: { error: unknown } | null = null;
-          try {
-            for await (const chunk of options.stdin as AsyncIterable<Uint8Array>) {
-              child.stdin.write(chunk);
-              session.sent += chunk.byteLength;
-              options.onProgress?.(session.sent);
-            }
-          } catch (error) {
-            failed = { error };
-          }
-          child.stdin.end();
-          const code = await ended;
-          if (failed !== null) throw failed.error;
-          return { code, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString() };
-        },
-      };
-      return session;
-    }
+    const here = (home: string) => localSession({ HOME: home, PATH: '/usr/bin:/bin' });
     const CONFIRMED = { ref: 'Qm9hcmQ5MzRidWlsZGJveA', key: 'k1', ran: 'r1', asked: '1'.repeat(40) } as unknown as Confirmed;
 
     it('nothing begins there where it may not go, though every other byte lies there; and it goes with what was confirmed', async () => {
@@ -347,18 +319,18 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
       writeFileSync(join(root, 'src', RELEASE, 'ballast'), randomBytes(300_000)); // longer than what is held back
       const archive = standIn(root, wrapper, [`printf '%s\n' "$@" > '${join(root, 'args')}'`]);
       const bytes = readFileSync(archive).length;
-      const send = (session: SshSession & { sent: number }, lettingGo: () => Promise<void>) =>
+      const send = (session: SshSession, lettingGo: () => Promise<void>) =>
         sendAndInstall(session, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes } }, () => undefined, { confirmed: CONFIRMED, lettingGo });
-      const barred = streaming(home);
+      const barred = here(home);
       let before = 0;
       const refusal = { reason: 'no-right' };
-      await expect(send(barred, async () => ((before = barred.sent), Promise.reject(refusal)))).rejects.toBe(refusal);
+      await expect(send(barred, async () => ((before = barred.ran[0]!.bytes), Promise.reject(refusal)))).rejects.toBe(refusal);
       expect(before).toBe(bytes - 64 * 1024);
-      expect(barred.sent).toBe(before);
+      expect(barred.ran[0]!.bytes).toBe(before);
       expect(existsSync(join(root, 'args'))).toBe(false);
       expect(readdirSync(upload)).toEqual([]);
 
-      const sent = await send(streaming(home), async () => undefined);
+      const sent = await send(here(home), async () => undefined);
       expect(sent).toMatchObject({ code: 0, answer: { ok: true, release: { release: RELEASE } } });
       expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(-4)).toEqual(['--if-newer', '--update', JSON.stringify(CONFIRMED), '']);
     });
@@ -366,9 +338,9 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     it('a small archive is held back whole', async () => {
       const { root, home, profile, wrapper } = scratchHome();
       const archive = standIn(root, wrapper);
-      const session = streaming(home);
+      const session = here(home);
       await expect(sendAndInstall(session, { ...FACTS, home, profile }, { archive, pack: { ...PACK, bytes: readFileSync(archive).length } }, () => undefined, { lettingGo: () => Promise.reject({ reason: 'no-right' }) })).rejects.toEqual({ reason: 'no-right' });
-      expect(session.sent).toBe(0);
+      expect(session.ran[0]!.bytes).toBe(0);
     });
   });
 

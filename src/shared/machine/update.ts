@@ -116,6 +116,8 @@ export const UPKEEP_REFUSALS = [
   'rebound', // another person is signed in, or the machine's keys are others now
   'no-such-host', 'unreachable', 'refused-port', 'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict', 'connection-lost',
   'stopped', // the person stopped it, or cancelled one of ssh's questions
+  'unwritten', // this Mac couldn't write down how far it is, so it didn't go on
+  'unread', // the check there didn't come to its end
   'another-ref', 'another-key', // the address leads to another machine
   'changed', // what runs there isn't what was confirmed; `version` and `commit` say what does, where that is known
   'newer', 'incomparable', 'unknown-release',
