@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { procStartOf } from '../src/engine-host/supervisor-files';
 import { isAlive } from './support/processes';
 import { entry, exchange, head, NAME, openChat, openPage, part, picture, question, row, shown, Stage, type Chat, type StageOptions } from './support/machine-restart';
-import { appEnv, appRoot, buildOf, GitHub, HOST, link, Machine, newer, running, told, Way, words, type Build } from './support/machine-update';
+import { appEnv, appRoot, buildOf, GitHub, HOST, link, Machine, newer, PASSWORD, running, RUN, sleep, told, Way, words, type Build } from './support/machine-update';
 import { shownTerminal, terminalRows } from './support/remote-page';
 import { openSurface } from './support/shell';
 
@@ -23,8 +23,9 @@ const well = (page: Page) => expect(head(page)).toHaveText(WELL, { timeout: 90_0
 const press = (page: Page, name: string | RegExp) => shown(page).getByRole('button', { name, exact: typeof name === 'string' });
 
 interface Scene { s: Stage; m: Machine; way: Way; github: GitHub; older: Build; newer: Build }
-interface Options extends StageOptions { linked?: boolean; build?: 'older' | 'newer' }
-async function journey({ linked = true, build = 'older', ...options }: Options, play: (scene: Scene) => Promise<void>): Promise<void> {
+/** `linked`: over SSH, as a machine of that platform. */
+interface Options extends StageOptions { linked?: 'linux' | 'darwin' | null; build?: 'older' | 'newer'; without?: string[] }
+async function journey({ linked = 'linux', build = 'older', without, ...options }: Options, play: (scene: Scene) => Promise<void>): Promise<void> {
   const builds = { older: buildOf('older'), newer: buildOf('newer') };
   const m = new Machine();
   const way = new Way();
@@ -33,12 +34,12 @@ async function journey({ linked = true, build = 'older', ...options }: Options, 
   const github = await GitHub.open();
   let s: Stage | null = null;
   try {
-    s = await Stage.start({ appRoot: appRoot(), installed: m.installed(builds[build]), a: { env: appEnv(), prepare: (userData, scene) => void (linked && link(userData, scene)) }, ...options });
+    s = await Stage.start({ appRoot: appRoot(), installed: m.installed(builds[build], without), a: { env: appEnv(), prepare: (userData, scene) => void (linked !== null && link(userData, scene, linked)) }, ...options });
     await play({ s, m, way, github, ...builds });
   } catch (error) {
     console.log(`[machine-update] ${error instanceof Error ? error.message : String(error)}`);
     if (s !== null) {
-      console.log(`[machine-update] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-update] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-update] main: ${readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8').slice(-4_000)}\n[machine-update] there: runs ${m.runs()}, ${JSON.stringify(m.lies())}\n${s.b.log().slice(-4_000)}`);
+      console.log(`[machine-update] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-update] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-update] main: ${readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8').slice(-4_000)}\n[machine-update] there: runs ${m.runs()}, ${JSON.stringify(m.lies())}\n${s.b.log().slice(-4_000)}\n[machine-update] its terminals’ part: ${m.log('pty-host')}`);
       await s.page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
     }
     throw error;
@@ -160,5 +161,540 @@ test('an older machine linked over SSH is updated from its page: asked, run, tol
       await expect(told(page)).toHaveCount(0);
     });
     expect(s.a.consoleErrors()).toEqual([]);
+  });
+});
+
+const runsNow = (version: string) => new RegExp(`${NAME} runs MAWS ${version} now, as you asked at ${AT}\\.`);
+/** Updated by its own word, and once. */
+const updated = async ({ s, m, newer: next }: Scene, starts: () => number) => {
+  await expect(told(s.page)).toContainText(runsNow(next.version), { timeout: 180_000 });
+  await well(s.page);
+  expect([m.runs(), m.current(), m.lies().uploads, starts()], 'the new build, started once').toEqual([next.release, next.release, [], 1]);
+};
+const NOT_UPDATED = `MAWS on ${NAME} wasn’t updated, and nothing was changed there.`;
+const untouched = ({ m, older }: Scene) => expect([m.runs(), m.current()], 'what ran before runs').toEqual([older.release, older.release]);
+const copying = (page: Page) => expect(running(page)).toContainText(/Copying MAWS \S+ to \S+, [1-9]\d* of \d+ MB/, { timeout: 60_000 });
+const acting = (page: Page) => expect(running(page)).toContainText('It can’t be taken back now.', { timeout: 60_000 });
+
+test('SSH shows a key this Mac doesn’t know and asks for the password; Return trusts nothing', async () => {
+  test.setTimeout(600_000);
+  await journey({}, async (scene) => {
+    const { s, m, way } = scene;
+    const { page } = s;
+    const sshAsks = (what: string) => page.locator(`[data-ssh-question="${what}"]`);
+    await openPage(page);
+    await well(page);
+    way.settings({ known: false });
+    await way.leads('password');
+
+    await test.step('the key: the focus is on Cancel, and Return cancels', async () => {
+      await ask(page);
+      await confirm(page);
+      await expect(sshAsks('host-key')).toContainText('for the first time?', { timeout: 60_000 });
+      await expect(sshAsks('host-key').getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await picture(page, 'ssh-key');
+      await page.keyboard.press('Enter');
+      await expect(sshAsks('host-key')).toHaveCount(0);
+      await expect(told(page)).toContainText(NOT_UPDATED);
+      await expect(told(page)).toContainText('so nothing was connected.');
+      await picture(page, 'refused-key');
+      untouched(scene);
+    });
+
+    const starts = m.starts();
+    await test.step('asked again and trusted: the password, a wrong one first, and the update', async () => {
+      await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
+      await confirm(page);
+      await sshAsks('host-key').getByRole('button', { name: 'Trust and connect' }).click({ timeout: 60_000 });
+      const field = sshAsks('password').locator('input');
+      await expect(field).toBeFocused({ timeout: 60_000 });
+      await picture(page, 'ssh-password');
+      await field.fill('not the password');
+      await page.keyboard.press('Enter');
+      await expect(sshAsks('password')).toContainText('That password wasn’t accepted.', { timeout: 60_000 });
+      await field.fill(PASSWORD());
+      await page.keyboard.press('Enter');
+      await updated(scene, starts);
+      expect(readFileSync(join(RUN, 'ssh', 'known'), 'utf8'), 'ssh keeps the key').toContain('ssh-ed25519');
+      for (const text of [await page.locator('body').innerText(), readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8')]) expect(text.includes(PASSWORD()), 'the password is nowhere').toBe(false);
+    });
+  });
+});
+
+test('an update that is broken off: stopped, the app gone before and after its last piece, and ended there; told as it is, and begun by nobody but the person', async () => {
+  test.setTimeout(900_000);
+  await journey({}, async (scene) => {
+    const { s, m, way } = scene;
+    let { page } = s;
+    const chat = await s.chat('Tide tables');
+    await openPage(page);
+    await well(page);
+    await exchange(s, chat);
+    const begin = async () => {
+      way.hold(25 * MB);
+      await ask(page);
+      await confirm(page);
+      await copying(page);
+    };
+    /** The app again, on the machine's page; nothing goes to the machine by itself. */
+    const again = async (linked = true) => {
+      const before = way.came;
+      await s.launch(linked);
+      ({ page } = s);
+      await openPage(page);
+      return async () => {
+        await sleep(10_000);
+        expect(way.came, 'nothing went over SSH by itself').toBe(before);
+        await expect(running(page)).toHaveCount(0);
+      };
+    };
+    const cleared = () => expect.poll(() => m.lies().uploads, { timeout: 30_000, message: 'nothing of it lies there' }).toEqual([]);
+
+    await test.step('Stop, while it can be stopped', async () => {
+      await begin();
+      await running(page).getByRole('button', { name: 'Stop' }).click();
+      await expect(told(page)).toContainText(NOT_UPDATED, { timeout: 30_000 });
+      await expect(told(page)).toContainText('You stopped it.');
+      await picture(page, 'stopped');
+      way.free();
+      await cleared();
+      untouched(scene);
+      await expect(row(page)).toHaveText(NAME);
+    });
+
+    for (const [how, end] of [['quit', () => s.quit()], ['killed', () => s.killApp()]] as const) {
+      await test.step(`the app is ${how} before the last piece of the copy`, async () => {
+        await begin();
+        await end();
+        way.free();
+        await cleared();
+        untouched(scene);
+        const byItself = await again();
+        await expect(told(page)).toContainText(new RegExp(`MAWS closed on this Mac before the update you asked for at ${AT} began, so nothing was changed on ${NAME}\\.`), { timeout: 60_000 });
+        await well(page);
+        await picture(page, `closed-${how}`);
+        await byItself();
+        untouched(scene);
+      });
+    }
+
+    await test.step('the installer is ended there in the middle: broken off, and not known', async () => {
+      await ask(page);
+      await confirm(page);
+      await acting(page);
+      await expect.poll(() => m.installers().map((pid) => process.kill(pid, 'SIGKILL')).length, { timeout: 60_000, intervals: [10] }).toBeGreaterThan(0);
+      await expect(told(page)).toContainText(`The update of ${NAME} was broken off.`, { timeout: 60_000 });
+      await picture(page, 'broken-off');
+      await well(page);
+    });
+
+    const starts = m.starts();
+    await test.step('asked again, and the app gone after the last piece: the machine does it by itself, and until it says so nobody knows', async () => {
+      const followed = s.scene.sminos.follows();
+      await ask(page);
+      await confirm(page);
+      await acting(page);
+      await s.killApp();
+      s.cut();
+      await expect.poll(() => m.runs(), { timeout: 180_000, message: 'it is installed there without this Mac' }).toBe(scene.newer.release);
+      const byItself = await again(false);
+      await expect(told(page)).toContainText(new RegExp(`Whether the update you asked for at ${AT} happened isn’t known yet: ${NAME} hasn’t said. It may still be going on there until ${AT}\\.`), { timeout: 60_000 });
+      await picture(page, 'unknown');
+      await byItself();
+      s.restore();
+      await updated(scene, starts);
+      await picture(page, 'done-after-quit');
+      await followed();
+      await s.sameProcesses([chat]);
+      await exchange(s, chat);
+    });
+  });
+});
+
+/** What the page's look found, once it is over. */
+const look = async (page: Page, found: string | RegExp) => {
+  await press(page, 'Look over SSH…').click();
+  await expect(running(page)).toHaveCount(0, { timeout: 120_000 });
+  await expect(told(page)).toContainText(found, { timeout: 120_000 });
+  await expect(told(page)).toContainText(new RegExp(`Looked at ${AT}\\.`));
+};
+const silent = async (s: Stage) => {
+  await s.linkIs('down');
+  await expect(head(s.page)).toHaveText(`${NAME} doesn’t answer`, { timeout: 60_000 });
+};
+const presses = (page: Page) => told(page).getByRole('button').allTextContents();
+
+test('a silent machine is looked at over SSH: started where it stopped, restarted where it hangs, and told of truly where nothing here helps', async () => {
+  test.setTimeout(900_000);
+  await journey({ build: 'newer' }, async (scene) => {
+    const { s, m, way, newer: build } = scene;
+    const { page } = s;
+    const chat = await s.chat('Tide tables');
+    await openPage(page);
+    await well(page);
+    await exchange(s, chat);
+    const before = await openShells(s, chat);
+
+    await test.step('its service is stopped: the look, and Start', async () => {
+      const followed = s.scene.sminos.follows();
+      m.ctl('stop', 'mawsd.service');
+      await silent(s);
+      await expect(shown(page)).toContainText('Looking changes nothing there.');
+      await picture(page, 'look-offered');
+      const starts = m.starts();
+      await look(page, `MAWS isn’t running on ${NAME}.`);
+      expect(await presses(page)).toEqual(['Start MAWS', 'Dismiss']);
+      expect([m.pid, starts()], 'the look started nothing').toEqual([0, 0]);
+      await picture(page, 'found-stopped');
+      const again = m.starts();
+      const heard = await words(page);
+      await told(page).getByRole('button', { name: 'Start MAWS' }).click();
+      await expect(told(page)).toContainText(new RegExp(`MAWS on ${NAME} was started, as you asked at ${AT}\\.`), { timeout: 120_000 });
+      await well(page);
+      console.log(`[machine-update] a start: ${JSON.stringify(await heard())}`);
+      expect([m.runs(), again()], 'started once').toEqual([build.release, 1]);
+      await picture(page, 'started');
+      await followed();
+      await same(s, [chat], before);
+      await exchange(s, chat);
+    });
+
+    await test.step('its service hangs: the look, and Restart, which asks first', async () => {
+      const followed = s.scene.sminos.follows();
+      const hung = m.pid;
+      process.kill(hung, 'SIGSTOP');
+      s.cut(); // its silence is known at once so, and it can answer again
+      await silent(s);
+      s.restore();
+      await look(page, `MAWS runs on ${NAME}, but doesn’t answer.`);
+      expect(await presses(page)).toEqual(['Restart MAWS…', 'Dismiss']);
+      expect(m.pid, 'the look restarted nothing').toBe(hung);
+      await picture(page, 'found-hung');
+      await told(page).getByRole('button', { name: 'Restart MAWS…' }).click();
+      await expect(question(page)).toContainText(`Restart MAWS on ${NAME}?`);
+      await expect(question(page).getByRole('group', { name: 'Stops' })).toContainText('Pages agents have open there close.');
+      await picture(page, 'question-restart');
+      const starts = m.starts();
+      const heard = await words(page);
+      await confirm(page, 'Restart MAWS');
+      await expect(told(page)).toContainText(new RegExp(`MAWS on ${NAME} was restarted, as you asked at ${AT}\\.`), { timeout: 240_000 });
+      await well(page);
+      console.log(`[machine-update] a restart: ${JSON.stringify(await heard())}`);
+      expect([m.runs(), starts(), isAlive(hung)], 'another one, once').toEqual([build.release, 1, false]);
+      await picture(page, 'restarted');
+      await followed();
+      await same(s, [chat], before);
+      await exchange(s, chat);
+    });
+
+    await test.step('it runs, and the way between is cut: nothing to press', async () => {
+      const was = m.pid;
+      s.cut();
+      await silent(s);
+      await look(page, `MAWS runs on ${NAME}. What is in the way is between this Mac and ${NAME}.`);
+      expect(await presses(page)).toEqual(['Dismiss']);
+      await expect(head(page)).toHaveText(`${NAME} doesn’t answer`);
+      await picture(page, 'found-runs');
+      expect(m.pid, 'the same one').toBe(was);
+    });
+
+    await test.step('SSH doesn’t answer either, or takes no connections', async () => {
+      way.close();
+      await look(page, `${NAME} is on, but takes no SSH connections. Nothing can be done from here.`);
+      expect(await presses(page)).toEqual(['Dismiss']);
+      await picture(page, 'found-no-ssh');
+      way.settings({ at: '10.9.9.9' });
+      await look(page, `${NAME} doesn’t answer over SSH either. Nothing can be done from here.`);
+      await picture(page, 'found-ssh-silent');
+      way.settings();
+    });
+
+    await test.step('another machine is at the address, and one that has only its name', async () => {
+      const other = new Machine(join(RUN, 'n'));
+      try {
+        await other.start();
+        other.install(build);
+        const was = other.pid;
+        await way.leads('another');
+        await look(page, `The machine at ${HOST} isn’t ${NAME}. Nothing can be done from here.`);
+        expect(await presses(page)).toEqual(['Dismiss']);
+        await picture(page, 'found-another');
+        expect([other.pid, other.runs()], 'it is left alone').toEqual([was, build.release]);
+      } finally {
+        await other.stop();
+      }
+      await way.leads('key');
+    });
+
+    await test.step('the way is there again: nothing of what was found is left', async () => {
+      s.restore();
+      await s.linkIs('up');
+      await well(page);
+      await expect(told(page)).toHaveCount(0);
+      await expect(press(page, 'Look over SSH…')).toHaveCount(0);
+      await same(s, [chat], before);
+      await exchange(s, chat);
+    });
+  });
+});
+
+test('an older machine that is stopped gets the update in place of a start; one that runs behind a cut way is offered it too', async () => {
+  test.setTimeout(600_000);
+  await journey({}, async (scene) => {
+    const { s, m, older, newer: next } = scene;
+    const { page } = s;
+    const chat = await s.chat('Tide tables');
+    await openPage(page);
+    await well(page);
+    s.cut();
+    await silent(s);
+    await look(page, `MAWS runs on ${NAME}. What is in the way is between this Mac and ${NAME}, and an update doesn’t change that. The version there, ${older.version}, is older than this Mac’s.`);
+    expect(await presses(page)).toEqual(['Update MAWS…', 'Dismiss']);
+    await picture(page, 'found-older-runs');
+    m.ctl('stop', 'mawsd.service');
+    s.restore();
+    await silent(s);
+    await look(page, `MAWS isn’t running on ${NAME}. The version there, ${older.version}, is older than this Mac’s.`);
+    expect(await presses(page)).toEqual(['Update MAWS…', 'Dismiss']);
+    await picture(page, 'found-older-stopped');
+    const starts = m.starts();
+    const heard = await words(page);
+    const followed = s.scene.sminos.follows();
+    await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
+    await expect(question(page)).toContainText(`From ${older.version} to ${next.version}`);
+    await picture(page, 'question-older-stopped');
+    await confirm(page);
+    await expect(running(page)).toBeVisible();
+    await expect(head(page)).toHaveText(UPDATED);
+    await picture(page, 'run-of-a-silent-one');
+    await updated(scene, starts);
+    console.log(`[machine-update] a stopped one updated: ${JSON.stringify(await heard())}`);
+    await followed();
+    await s.sameProcesses([chat]);
+    await exchange(s, chat);
+  });
+});
+
+test('a Linux machine this Mac has no link to is updated in a terminal there, with the line typed', async () => {
+  test.setTimeout(600_000);
+  await journey({ linked: null }, async (scene) => {
+    const { s, m, github, older, newer: next } = scene;
+    const { page } = s;
+    const chat = await s.chat('Tide tables');
+    await openPage(page);
+    await well(page);
+    await exchange(s, chat);
+    const sheet = page.locator('[data-update-there]');
+    const says = sheet.locator('p[role="status"]');
+
+    await test.step('the question, and the terminal with the line, which runs nothing by itself', async () => {
+      await ask(page);
+      await expect(question(page)).toContainText(`From ${older.version} to ${next.version}, the same as on this Mac. It is done in a terminal on ${NAME}: MAWS types the line, and you press Return to run it.`);
+      await picture(page, 'terminal-question');
+      await question(page).getByRole('button', { name: 'Open a terminal there' }).click();
+      await expect(says).toHaveText('Press Return in the terminal to run it.', { timeout: 60_000 });
+      await picture(page, 'terminal-typed');
+      await sleep(3_000);
+      expect(github.asked, 'nothing was run').toEqual([]);
+    });
+
+    const starts = m.starts();
+    const heard = await words(page);
+    await says.evaluate((at) => {
+      const list: string[] = ((window as unknown as { __says: string[] }).__says = []);
+      new MutationObserver(() => {
+        const text = document.querySelector('[data-update-there] p[role="status"]')?.textContent ?? '';
+        if (text !== '' && list.at(-1) !== text) list.push(text);
+      }).observe(at.ownerDocument.body, { subtree: true, childList: true, characterData: true });
+    });
+    const followed = s.scene.sminos.follows();
+    await test.step('Return runs it; the sheet goes through the silence it makes, and says what the machine says', async () => {
+      github.heldAt = 20 * MB;
+      await sheet.locator('.xterm').first().click();
+      await page.keyboard.press('Enter');
+      await expect(says).toHaveText(`Running on ${NAME}`, { timeout: 30_000 });
+      await expect.poll(() => github.asked.some((url) => url.endsWith('.tar.gz')), { timeout: 60_000 }).toBe(true);
+      await picture(page, 'terminal-running');
+      expect(m.runs()).toBe(older.release);
+      github.free();
+      await expect(says).toContainText(`${NAME} isn’t connected just now, as happens while MAWS restarts there. What you started goes on meanwhile.`, { timeout: 120_000 });
+      await picture(page, 'terminal-away');
+      await expect(sheet).toHaveAttribute('data-update-there', 'done', { timeout: 120_000 });
+      await expect(says).toHaveText(`${NAME} runs MAWS ${next.version} now.`);
+      await picture(page, 'terminal-done');
+      console.log(`[machine-update] the sheet said ${JSON.stringify(await page.evaluate(() => (window as unknown as { __says: string[] }).__says))}, behind it ${JSON.stringify(await heard())}`);
+      expect([m.runs(), m.current(), starts()], 'started once').toEqual([next.release, next.release, 1]);
+      await sheet.getByRole('button', { name: 'Done' }).click();
+      await expect(sheet).toHaveCount(0);
+      await well(page);
+      await expect.poll(async () => (await shells(s)).length, { timeout: 30_000, message: 'its terminal is ended' }).toBe(0);
+      await expect(newer(page)).toHaveCount(0);
+      await followed();
+      await s.sameProcesses([chat]);
+      await exchange(s, chat);
+    });
+  });
+});
+
+test('where no terminal can be opened there, the line is given to run by hand, and the page says what came of it', async () => {
+  test.setTimeout(600_000);
+  await journey({ linked: null, without: ['rl2.folder-terminals'] }, async ({ s, m, older, newer: next }) => {
+    const { page } = s;
+    await openPage(page);
+    await well(page);
+    await ask(page);
+    await expect(question(page)).toContainText(`To update it, run this in a terminal on ${NAME}:`);
+    const line = (await question(page).locator('code').textContent())!;
+    expect(line).toBe(`curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${next.sha}/scripts/install-mawsd.sh | sh -s -- ${next.sha} ${next.committedAt.slice(0, 10)} update`);
+    await picture(page, 'line');
+    await question(page).getByRole('button', { name: 'Close' }).last().click();
+    expect(m.runs()).toBe(older.release);
+    const ran = await m.types(line);
+    expect([ran.code, m.runs()], ran.said).toEqual([0, next.release]);
+    await s.linkIs('up');
+    await well(page);
+    await expect(newer(page)).toHaveCount(0, { timeout: 60_000 });
+    await expect(part(page, 'versions')).toContainText(next.version);
+    await picture(page, 'line-done');
+  });
+});
+
+test('no room there: refused before the copy and in the middle of it, with what ran running on', async () => {
+  test.setTimeout(600_000);
+  await journey({}, async (scene) => {
+    const { s, m, way } = scene;
+    const { page } = s;
+    await openPage(page);
+    await well(page);
+    const was = m.pid;
+    const refused = async (name: string) => {
+      await expect(told(page)).toContainText(NOT_UPDATED, { timeout: 120_000 });
+      await expect(told(page)).toContainText(new RegExp(`${NAME} is too full for it: it needs \\d+ MB free in your home folder there. Free some, then try again.`));
+      await picture(page, name);
+      expect(m.pid, 'the same one').toBe(was);
+      untouched(scene);
+      await expect.poll(() => m.lies().uploads).toEqual([]);
+    };
+    await test.step('before it', async () => {
+      const free = m.fill(200 * MB);
+      await ask(page);
+      await confirm(page);
+      await refused('no-room');
+      free();
+    });
+    await test.step('in the middle', async () => {
+      way.hold(25 * MB);
+      await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
+      await confirm(page);
+      await copying(page);
+      const free = m.fill(60 * MB);
+      way.free();
+      await refused('no-room-in-the-middle');
+      free();
+    });
+    await test.step('with room it is updated', async () => {
+      const starts = m.starts();
+      await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
+      await confirm(page);
+      await updated(scene, starts);
+    });
+  });
+});
+
+const restartChats = (page: Page) => press(page, /^Restart chats/);
+test('a restart of chats during an update, and an update while a restart of chats waits', async () => {
+  test.setTimeout(900_000);
+  await journey({}, async (scene) => {
+    const { s, m, way, newer: next } = scene;
+    const { page } = s;
+    const chat = await s.chat('Tide tables');
+    const busy = await s.chat('Harbour map', true);
+    await openPage(page);
+    await well(page);
+    await exchange(s, chat);
+
+    await test.step('chats are restarted while the copy goes on', async () => {
+      await s.closeLedger(chat);
+      way.hold(25 * MB);
+      await press(page, 'Update MAWS…').click();
+      await confirm(page);
+      await copying(page);
+      await picture(page, 'both-offered');
+      await restartChats(page).click();
+      await confirm(page, 'Restart chats');
+      await expect.poll(() => s.chatsParts.length, { timeout: 60_000, message: 'handed over once' }).toBe(2);
+      await s.sameProcesses([chat, busy]);
+      await expect(running(page), 'the update goes on').toBeVisible();
+      await expect(restartChats(page)).toHaveCount(0, { timeout: 60_000 });
+      await picture(page, 'both-restarted');
+      await running(page).getByRole('button', { name: 'Stop' }).click();
+      await expect(told(page)).toContainText('You stopped it.', { timeout: 30_000 });
+      way.free();
+      await told(page).getByRole('button', { name: 'Dismiss' }).click();
+      await well(page);
+      await exchange(s, chat);
+    });
+
+    await test.step('it waits for a tool, and MAWS there is updated meanwhile', async () => {
+      await s.closeLedger(chat);
+      const done = await s.tool(busy);
+      await restartChats(page).click();
+      await confirm(page, 'Restart chats');
+      await expect(shown(page)).toContainText(new RegExp(`You asked to restart chats at ${AT}\\.`));
+      const [starts, followed] = [m.starts(), s.scene.sminos.follows()];
+      await press(page, 'Update MAWS…').click();
+      await picture(page, 'question-while-a-restart-waits');
+      await confirm(page);
+      await expect(told(page)).toContainText(runsNow(next.version), { timeout: 180_000 });
+      expect([m.runs(), starts()]).toEqual([next.release, 1]);
+      await picture(page, 'updated-while-a-restart-waited');
+      console.log(`[machine-update] after both: ${await shown(page).innerText()}`);
+      await s.sameProcesses([chat, busy]);
+      await done().catch(() => undefined); // the attached app went with that `mawsd`
+      await followed();
+      await well(page);
+      await s.sameProcesses([chat, busy]);
+      await exchange(s, chat);
+      await picture(page, 'both-over');
+    });
+  });
+});
+
+for (const [linked, words, name] of [
+  ['darwin', `MAWS on ${NAME} is updated at ${NAME}: install the newer MAWS there and open it.`, 'mac'],
+  [null, `MAWS on ${NAME} is updated at ${NAME}. If it is a Mac, install the newer MAWS there and open it. If it runs Linux, run this there:`, 'unsaid'],
+] as const) {
+  test(`an older machine that ${linked === null ? 'hasn’t said what it is' : 'is a Mac'} is told of in words, with no button`, async () => {
+    test.setTimeout(300_000);
+    // a MAWS from before a machine speaks of itself: what it is is known by the link alone
+    await journey({ linked, without: ['rl2.machine-says', 'rl2.machine-restart'] }, async ({ s, m, older }) => {
+      const { page } = s;
+      await openPage(page);
+      await s.linkIs('up');
+      await expect(shown(page)).toContainText(words, { timeout: 60_000 });
+      await expect(press(page, 'Update MAWS…')).toHaveCount(0);
+      await expect(shown(page).locator('code').filter({ hasText: 'curl' })).toHaveCount(linked === null ? 1 : 0);
+      await picture(page, `words-${name}`);
+      expect(m.runs()).toBe(older.release);
+    });
+  });
+}
+
+test('an older machine that can’t say what stops is updated all the same, and the question says so', async () => {
+  test.setTimeout(600_000);
+  await journey({ without: ['rl2.machine-says', 'rl2.machine-restart'] }, async (scene) => {
+    const { s, m } = scene;
+    const { page } = s;
+    const chat = await s.chat('Tide tables');
+    await openPage(page);
+    await s.linkIs('up');
+    await ask(page);
+    await expect(question(page).getByRole('group', { name: 'Stops' })).toContainText('What this stops isn’t known.');
+    await picture(page, 'question-not-known');
+    const starts = m.starts();
+    await confirm(page);
+    await expect(told(page)).toContainText(runsNow(scene.newer.version), { timeout: 180_000 });
+    expect([m.runs(), starts()]).toEqual([scene.newer.release, 1]);
+    await s.sameProcesses([chat]);
   });
 });

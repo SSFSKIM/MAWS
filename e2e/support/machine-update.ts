@@ -232,6 +232,10 @@ export class Machine {
       return seen.size - 1;
     };
   }
+  log(part: string): string {
+    const file = join(this.profile, 'mawsd', part, 'host.log');
+    return existsSync(file) ? readFileSync(file, 'utf8').slice(-2_000) : 'no log';
+  }
   free(): number {
     return Number(execFileSync('df', ['--output=avail', '-B1', this.home], { encoding: 'utf8' }).split('\n')[1]);
   }
@@ -292,9 +296,16 @@ export class Machine {
       stop: async () => (await this.stop(), { exitedAt: Date.now(), code: 0 }),
     };
   }
-  /** For ./machine-restart.ts's Stage. */
-  installed(build: Build): { home: string; start(hubPort: number): Elsewhere } {
-    return { home: this.home, start: (hubPort) => ({ hubPort, address: TAILNET, port: 47830, start: (given) => this.daemon(build, given) }) };
+  /** For ./machine-restart.ts's Stage. `without`: what its MAWS doesn't say it can. */
+  installed(build: Build, without: readonly string[] = []): { home: string; start(hubPort: number): Elsewhere } {
+    return { home: this.home, start: (hubPort) => ({ hubPort, address: TAILNET, port: 47830, start: (given) => this.daemon(build, { ...given, ...(without.length > 0 && { MAWS_E2E_ENDPOINT_WITHOUT: without.join() }) }) }) };
+  }
+  /** A line somebody runs in a shell there. */
+  async types(line: string): Promise<{ code: number | null; said: string }> {
+    const child = spawn('/bin/bash', ['-c', line], { env: this.#env, cwd: this.home, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let said = '';
+    for (const out of [child.stdout, child.stderr]) out.on('data', (chunk: Buffer) => void (said += chunk.toString()));
+    return new Promise((done) => child.once('close', (code) => done({ code, said })));
   }
 }
 
