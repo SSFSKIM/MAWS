@@ -25,6 +25,8 @@ export interface MachineRestartContext {
   sessions(): { held: readonly (HeldSession & { listed: boolean })[]; whole: boolean };
   /** The app session a terminal session's own terminals are under, where the loaded index knows. */
   appOf(engineSession: string): string | null;
+  /** The engine session an app session runs as now, whose record alone says who may see what runs under it; null where two can't be told apart. */
+  current(app: string): string | null;
   /** That index is loaded. */
   indexed(): boolean;
   /** The engine host's process that said it can't write down what is asked; null: none did, or another one has said since that it can. */
@@ -67,32 +69,44 @@ export class MachineRestart {
     };
   }
 
-  /** `machine.restart`, decided and stepped up already: what was shown is looked at again, and the part pressed in the same step. */
+  /**
+   * `machine.restart`, decided and stepped up already: what was shown is looked at again, and the part pressed in the same
+   * step. A word is compared before anything stands still for it, so one that nobody was given holds up nobody.
+   */
   async restart(member: string, { part, start, chats }: RestartArgs): Promise<EffectResult> {
     const renew = this.#ctx.renew();
     if (renew === null) return refused('changed');
-    if (this.#out.has(part) || renew.renewing(part)) return refused('busy');
+    const busy = () => this.#out.has(part) || renew.renewing(part);
+    if (busy()) return refused('busy');
+    const shown = (held: readonly HeldTerminal[] | null, ranks: SessionRanks): boolean => {
+      const fault = this.#fault(part, renew);
+      if (fault === null) return false;
+      if (fault.ends !== 'told') return this.#word(part, fault, []) === start;
+      const told = held === null ? [] : this.#told(held, ranks, chats);
+      return told.length > 0 && this.#word(part, fault, told) === start;
+    };
+    let ranks = await this.#standing(member);
+    let no = this.#refusal(ranks);
+    if (no !== null) return refused(no);
+    let held: HeldTerminal[] | null = null;
+    if (this.#fault(part, renew)?.ends === 'told' && ranks.holdsRight('shell')) {
+      held = await renew.terminals();
+      ranks = await this.#standing(member);
+      no = this.#refusal(ranks);
+      if (no !== null) return refused(no);
+    }
+    if (!shown(held, ranks)) return refused('changed');
+    if (busy()) return refused('busy');
     this.#out.add(part);
     try {
-      const ranks = await this.#standing(member);
-      const no = this.#refusal(ranks);
-      if (no !== null) return refused(no);
-      const fault = this.#fault(part, renew);
-      if (fault === null) return refused('changed');
       if (part === 'chats') {
-        if (this.#word(part, fault, []) !== start) return refused('changed');
-        const why = fault.older ? 'older' : renew.room();
+        const why = this.#fault(part, renew)?.older ? 'older' : renew.room();
         return why !== null ? refused(why) : this.#pressed(await renew.chats());
       }
-      if (fault.ends !== 'told' && this.#word(part, fault, []) !== start) return refused('changed');
       return this.#pressed(
-        await renew.endTerminals(async (held) => {
-          const now = await this.#standing(member);
-          return () => {
-            const again = this.#fault(part, renew);
-            const told = this.#told(held, now, chats);
-            return this.#refusal(now) === null && again !== null && told.length > 0 && this.#word(part, again, told) === start;
-          };
+        await renew.endTerminals(async (now) => {
+          const last = await this.#standing(member);
+          return () => this.#refusal(last) === null && shown(now, last);
         }),
       );
     } finally {
@@ -101,15 +115,15 @@ export class MachineRestart {
   }
 
   /**
-   * Whether `member` is told of a terminal in an older service, for `machine.check` to say beside its statement; null once
-   * what that was read under stands no more.
+   * Whether `member` is told of a terminal in an older service, for `machine.check` to say beside its statement: only
+   * where `machine.stops` would answer. Null once what that was read under stands no more.
    */
   async olderTerminals(member: string): Promise<() => boolean | null> {
     const ranks = await this.#ctx.ranks(member);
     const renew = this.#ctx.renew();
     const older = () => renew !== null && this.#fault('terminals', renew)?.ends === 'told';
     const held = ranks.holdsRight('machine-admin') && ranks.holdsRight('shell') && older() ? await renew!.terminals() : null;
-    return () => (!ranks.current() ? null : held !== null && older() && this.#told(held, ranks, undefined).length > 0);
+    return () => (!ranks.current() ? null : held !== null && this.#ctx.closed() === null && older() && this.#told(held, ranks, undefined).length > 0);
   }
 
   #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null): Stops {
@@ -118,15 +132,16 @@ export class MachineRestart {
     // the list is asked for only under the right to it; and a terminal of a terminal session they see may be one that nobody can place yet
     const placed = this.#ctx.indexed() || !all.some((each) => each.target.lane === 'A' && this.#holds(ranks, each, 'view'));
     const known = held !== null && placed;
-    const sessions = all.flatMap((each): StopsItem[] => (each.listed && this.#holds(ranks, each, 'list') ? [{ kind: 'session', session: each.listingId! }] : []));
+    const listed = new Set(all.flatMap((each) => (each.listed && this.#holds(ranks, each, 'list') ? [each.listingId!] : []))); // two records of one are one
+    const sessions = [...listed].map((session): StopsItem => ({ kind: 'session', session }));
     if (of === 'update') {
       const open = new Set(renew?.pages() ?? []);
-      const pages = all.flatMap((each): StopsItem[] => (each.target.lane === 'B' && each.listingId !== null && open.has(each.listingId) && this.#holds(ranks, each, 'view') ? [{ kind: 'page', session: each.listingId }] : []));
+      const pages = [...this.#viewed(ranks)].flatMap(([app, session]): StopsItem[] => (open.has(app) ? [{ kind: 'page', session }] : []));
       return { can: 'yes', stops: inOrder(pages), goesOn: inOrder([...sessions, ...terminals]), known: { stops: whole, goesOn: whole && known } };
     }
     const fault = renew === null ? null : this.#fault(of, renew);
     if (fault === null || renew === null || (fault.ends === 'told' && terminals.length === 0)) {
-      return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && placed && ranks.holdsRight('shell')), goesOn: true } };
+      return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && known), goesOn: true } };
     }
     if (of === 'terminals') {
       const stops = fault.ends === 'told' ? terminals : [];
@@ -156,16 +171,23 @@ export class MachineRestart {
   /** The terminals the member is told of: those of a session they may view, and of the chats they named, under the right to terminals. */
   #told(held: readonly HeldTerminal[], ranks: SessionRanks, chats: readonly string[] | undefined): Terminal[] {
     if (!ranks.holdsRight('shell')) return [];
-    const viewed = new Map<string, string>();
-    for (const each of this.#ctx.sessions().held) {
-      const app = each.target.lane === 'B' ? each.listingId : this.#ctx.appOf(each.target.session);
-      if (app !== null && each.listingId !== null && this.#holds(ranks, each, 'view')) viewed.set(app, each.listingId);
-    }
+    const viewed = this.#viewed(ranks);
     return held.flatMap(({ ptyId, appSessionId, chat, cwd }): Terminal[] => {
       if (appSessionId === null) return chat !== null && chats?.includes(chat) === true ? [{ kind: 'terminal', ptyId, chat, cwd }] : [];
       const session = viewed.get(appSessionId);
       return session === undefined ? [] : [{ kind: 'terminal', ptyId, session, cwd }];
     });
+  }
+
+  /** The app sessions whose terminals and pages the member may be told of, each with the id it is listed by. */
+  #viewed(ranks: SessionRanks): Map<string, string> {
+    const viewed = new Map<string, string>();
+    for (const each of this.#ctx.sessions().held) {
+      const app = each.target.lane === 'B' ? each.listingId : this.#ctx.appOf(each.target.session);
+      if (app === null || each.listingId === null || this.#ctx.current(app) !== each.target.session) continue;
+      if (this.#holds(ranks, each, 'view')) viewed.set(app, each.listingId);
+    }
+    return viewed;
   }
 
   #holds(ranks: SessionRanks, { target }: HeldSession, grade: 'list' | 'view'): boolean {
