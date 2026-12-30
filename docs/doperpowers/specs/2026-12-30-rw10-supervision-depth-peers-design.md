@@ -170,13 +170,13 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| G1 | direct | — | — | not-dispatched | |
-| G2 | direct | — | — | not-dispatched | |
+| G1 | direct | `1778c5c78b` | `rw10-g1` | in-flight | |
+| G2 | direct | `1778c5c78b` | `rw10-g2` | in-flight | |
 | G3 | direct | — | — | not-dispatched | G1's X8 |
-| G4 | spec | — | — | not-dispatched | |
+| G4 | spec | `1778c5c78b` | `rw10-g4` | in-flight | |
 | G5 | direct | — | — | not-dispatched | G1's X8, G4 |
 | G6 | direct | — | — | not-dispatched | G1's X8 |
-| G7 | spec | — | — | not-dispatched | |
+| G7 | spec | `1778c5c78b` | `rw10-g7` | in-flight | |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
 | G9 | direct | — | — | not-dispatched | G1's X8 |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
