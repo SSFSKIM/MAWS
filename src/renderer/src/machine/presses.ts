@@ -1,7 +1,9 @@
 // What each press that @shared/machine/condition names does, the one table of them (docs/doperpowers/specs/
 // 2026-12-30-rw11-h1-machine-page-design.md, "Presses"): a name that isn't here, or isn't offered for the machine now, draws
-// no button, and the page says in words what to do there. RW11's H2 (sign in, install) and H5 (restart, update) add theirs.
+// no button, and the page says in words what to do there. RW11's H2 (sign in, install) adds its own.
+// A restart isn't here: it asks what stops before it does anything (./Restart.tsx).
 import type { Press } from '@shared/machine/condition';
+import { isRestart } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { startRun } from '../machines-add/start';
@@ -49,4 +51,4 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
 
 /** The first of a fault's presses that has something behind it for this machine now. */
 export const pressFor = (presses: readonly Press[], machine: MachineRef): Press | null =>
-  presses.find((name) => PRESSES[name] !== undefined && PRESSES[name].offered?.(machine) !== false) ?? null;
+  presses.find((name) => isRestart(name) || (PRESSES[name] !== undefined && PRESSES[name].offered?.(machine) !== false)) ?? null;

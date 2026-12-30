@@ -3,12 +3,14 @@
 // press that mends it; under that what is there and what of it works. It is drawn at once from what this Mac holds, with how
 // old that is, and asks the machine once: as it opens, as the person presses, and as they come back to it after a while. By
 // itself, never by a clock.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { closedNow, type Condition, type Fault, type Press } from '@shared/machine/condition';
+import { closedNow, endsOlder, underWay, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
 import { checkedAt, checkedWords, headOf, versionsOf, worksOf, type Tone } from '@shared/machine/page-words';
+import { isRestart } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
+import { olderWords } from '@shared/machine/restart-words';
 import { useShown } from '../app/shown';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
@@ -19,16 +21,18 @@ import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { useSshAdd } from '../stores/ssh-add';
 import { NamedGlyph } from '../ui/glyph';
-import { CopyIcon } from '../ui/icons';
 import { Mark } from '../ui/Mark';
+import { SPINNER } from '../ui/spinner';
 import { chooseFolderOn, newChatOn } from './acts';
 import { useCondition } from './condition';
 import { MACHINE } from './copy';
 import { mayKnowOf } from './there';
-import { Folders } from './Folders';
+import { Folders, MORE } from './Folders';
 import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
+import { ASKING, RESTART_LABELS, useRestart } from './Restart';
 import { RunningNow } from './RunningNow';
+import { ToDoThere } from './ToDoThere';
 
 /** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
 export const LOOK_AGAIN_MS = 60_000;
@@ -120,10 +124,11 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
           </span>
         )}
       </div>
-      <Acts entry={entry} condition={condition} first={first} look={look} />
+      <Acts entry={entry} condition={condition} first={first} now={now} look={look} />
       <div className="mt-[26px] border-b border-border">
         {mayKnow === true && <Folders entry={entry} condition={condition} now={now} />}
         {mayKnow !== false && <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />}
+        {endsOlder(entry, condition) && <OlderTerminals entry={entry} now={now} look={look} />}
         <Part label={MACHINE.parts.works} name="works">
           {works.map(({ words, tone }) => <p key={words} className={`m-0 px-2 ${tone === 'plain' ? 'py-[5px]' : 'pt-[3px] pb-[5px] text-ui-sm'} first:pt-[5px] ${works.length === 1 ? 'text-ui!' : ''} ${INK[tone]}`}>{words}</p>)}
         </Part>
@@ -143,16 +148,45 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
 
 const INK: Record<Tone, string> = { plain: 'text-fg', quiet: 'text-fg-muted', warning: 'text-warning' };
 
-function Acts({ entry, condition, first, look }: { entry: MachineState; condition: Condition; first: Fault | null; look(): Promise<boolean> }) {
+const UnderWay = ({ children }: { children: ReactNode }) => (
+  <p data-machine-under-way="" role="status" className="m-0 flex items-center gap-2 text-ui-sm text-fg-muted"><span aria-hidden className={SPINNER} />{children}</p>
+);
+
+/** The terminals of an older service: they work, so all of it is told here and nowhere else. */
+function OlderTerminals({ entry, now, look }: { entry: MachineState; now: number; look(): Promise<boolean> }) {
+  const restart = useRestart(entry, look);
+  const { words, offered } = olderWords(entry, now);
+  const press = 'end-older-terminals';
+  return (
+    <Part label={MACHINE.parts.older} name="older">
+      {offered ? (
+        <>
+          <p className="m-0 px-2 pt-[5px] pb-[3px] text-ui-sm text-fg-muted">{words}</p>
+          <button type="button" className={MORE} aria-disabled={restart.going !== null || undefined} onClick={() => void restart.begin(press, null)}>{restart.going === press ? ASKING : `${RESTART_LABELS[press]}…`}</button>
+          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{restart.told?.words}</span>
+        </>
+      ) : (
+        <div className="px-2 py-[5px]"><UnderWay>{words}</UnderWay></div>
+      )}
+      {restart.dialog}
+    </Part>
+  );
+}
+
+function Acts({ entry, condition, first, now, look }: { entry: MachineState; condition: Condition; first: Fault | null; now: number; look(): Promise<boolean> }) {
   const { ref, name } = entry;
   useSshAdd((s) => s.links); // whether an update is offered moves with the links
+  const restart = useRestart(entry, look);
   const [going, setGoing] = useState<string | null>(null);
   const [told, setTold] = useState<{ words: string; of: Press } | null>(null);
   const press = first === null ? null : pressFor(first.presses, ref);
   // "Check again" stands beside what is said at all times; as a button it follows what to do there
   const shown = press === 'check' && first!.there === null ? null : press;
   const act = shown === null ? undefined : PRESSES[shown];
+  // three dots where a question comes first: nothing stops with a part that has stopped already
+  const label = isRestart(shown) ? `${RESTART_LABELS[shown]}${first!.why === 'stopped' ? '' : '…'}` : act?.label;
   const run = async () => {
+    if (isRestart(shown)) return restart.begin(shown, first);
     if (act === undefined || shown === null || going !== null) return;
     setTold(null);
     setGoing(act.going ?? act.label);
@@ -170,42 +204,21 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
   const folder = up && entry.owner !== false && condition.does.folder.is !== 'no';
   return (
     <>
-      {first?.there != null && <There {...first.there} />}
-      {(act !== undefined || chat || folder) && (
+      {first?.there != null && (!isRestart(shown) || restart.told?.there === true) && <ToDoThere {...first.there} />}
+      {first !== null && (first.kind === 'service' || first.name === 'restarting') && underWay(entry, now) && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
+      {(label !== undefined || chat || folder) && (
         <div className="mt-4 flex flex-wrap items-center gap-2" data-machine-acts="">
-          {act !== undefined && (
-            <button type="button" className={shown === 'check' ? SECONDARY : PRIMARY} aria-disabled={going !== null || undefined} onClick={() => void run()}>
-              {going ?? act.label}
+          {label !== undefined && (
+            <button type="button" className={shown === 'check' ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
+              {restart.going !== null ? ASKING : (going ?? label)}
             </button>
           )}
           {chat && <button type="button" className={SECONDARY} onClick={() => void newChatOn(ref)}>{MACHINE.newChat}</button>}
           {folder && <button type="button" className={SECONDARY} onClick={() => void chooseFolderOn(ref)}>{MACHINE.openFolder}</button>}
-          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{stands ? told.words : null}</span>
+          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{isRestart(shown) ? restart.told?.words : stands ? told.words : null}</span>
         </div>
       )}
+      {restart.dialog}
     </>
-  );
-}
-
-/** What to do on the machine itself, where nothing here does it. */
-function There({ words, line }: { words: string; line: string | null }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1_500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="mt-3 max-w-[620px] text-fg-muted" data-machine-there="">
-      <p className="m-0">{words}</p>
-      {line !== null && (
-        <div className="mt-1.5 flex items-start gap-1 rounded-sm border border-border bg-bg-raised py-1 pr-1 pl-2.5">
-          <code className="my-1 min-w-0 flex-1 font-mono text-[12px] leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{line}</code>
-          <NamedGlyph label={copied ? MACHINE.copied : MACHINE.copy} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => {})}>
-            <CopyIcon className="size-4" />
-          </NamedGlyph>
-        </div>
-      )}
-    </div>
   );
 }

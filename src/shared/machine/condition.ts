@@ -126,7 +126,7 @@ export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTH
   if (why.here) return fault('here', 'route', ACTIVITIES, HERE_OFFLINE, null);
   if (why.incompatible) return fault('unreadable', 'service', ACTIVITIES, `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`, 'can’t be read', { presses: ['try'] });
   if (phase !== 'offline') return null;
-  if (why.restarting === true) return fault('restarting', 'route', ACTIVITIES, restartedWords(machine), 'restarting', { presses: ['try'] });
+  if (why.restarting === true) return fault('restarting', 'route', ACTIVITIES, restartedWords(machine), 'restarting'); // the link tries by itself
   const [words, press]: [string, Press] =
     why.hub === 'expired' ? [`${machine} doesn’t answer directly, and this Mac’s hub sign-in has expired`, 'hub-sign-in']
     : why.hub === 'denied' ? [`${machine} doesn’t answer directly, and the hub no longer admits this account`, 'try']

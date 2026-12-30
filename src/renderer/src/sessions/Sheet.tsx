@@ -24,9 +24,10 @@ export function Sheet({
   width = 'w-[min(440px,90vw)]',
   onClose = closeDialog,
   onEscapeKeyDown,
+  describedBy,
   children,
   ...data
-}: { title: string; width?: string; onClose?: () => void; onEscapeKeyDown?: (event: KeyboardEvent) => void; children: ReactNode } & Record<`data-${string}`, string>) {
+}: { title: string; describedBy?: string; width?: string; onClose?: () => void; onEscapeKeyDown?: (event: KeyboardEvent) => void; children: ReactNode } & Record<`data-${string}`, string>) {
   const focus = useDialogFocus();
   const [opened, setOpened] = useState(false);
   const openWith = (event: Event) => {
@@ -48,7 +49,7 @@ export function Sheet({
           onOpenAutoFocus={openWith}
           {...data}
           onEscapeKeyDown={onEscapeKeyDown} // board 934: the picker's Esc clears its search before it closes
-          aria-describedby={undefined}
+          aria-describedby={describedBy} // RW11 H5: what a question is about, where its words don't say it by themselves
           className={`fixed top-[18%] left-1/2 z-50 ${width} -translate-x-1/2 rounded-lg border border-border-strong bg-bg-overlay p-4 text-ui text-fg [overflow-wrap:anywhere]`}
         >
           <Dialog.Title className="m-0 mb-3 text-ui font-medium text-fg">{title}</Dialog.Title>

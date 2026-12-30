@@ -257,7 +257,7 @@ describe('a restart that was asked for', () => {
 
   it('makes a silence that comes in the middle of it no “doesn’t answer”, in a sentence of its own or as another’s reason', () => {
     const silent = (min: number, stands: Pressed['stands'] = 'taken') => of(chats(STOPPED, asked(stands, { min }), DOWN));
-    expect(silent(3).first).toMatchObject({ name: 'restarting', kind: 'route', words: 'MAWS on studio is being restarted', short: 'restarting', presses: ['try'] });
+    expect(silent(3).first).toMatchObject({ name: 'restarting', kind: 'route', words: 'MAWS on studio is being restarted', short: 'restarting', presses: [] });
     expect([silent(5).first!.words, silent(3, 'lost').first!.words]).toEqual(['studio doesn’t answer', 'studio doesn’t answer']);
     const why = { ...NOTHING_KNOWN, restarting: true };
     expect(awayReason('offline', 'studio', why)).toBe('MAWS on studio is being restarted');
