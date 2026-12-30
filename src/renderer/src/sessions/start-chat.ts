@@ -41,6 +41,8 @@ import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
 import { toast } from '../stores/notices';
+import { useHubAccess } from '../stores/hub-access';
+import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { applyStart, followStarts, forgetStart, holdsWords, letGo, startOf, useStarts } from '../stores/starts';
@@ -185,18 +187,18 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   else {
     await until(() => useSetup.getState().loaded, [useSetup]);
     // the window that was pressed in first, if it is there; and what was changed here since the cut is stored by then
-    if (cut()) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
+    if (cut() && useLayout.getState().shown !== from) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
   }
   await intentsListed(client);
   const shown = mine === null ? undefined : liveDraftDoc(from);
   const taken = await client.invoke('intent.startTake', { tab: from });
   if (!taken.ok || !taken.value.won) {
-    // A live press already heard that the session started. In recovery, the winning window
-    // discards the New chat before it forgets a successful start, but leaves it on a refusal.
-    if (!start.cut) return moveToSession(from, to, client);
-    const released = () => !useSetup.getState().intents.has(from);
-    await until(() => released() || startOf(from) !== start, [useSetup, useStarts]);
-    if (released()) return moveToSession(from, to, client);
+    // Main follows every started session. Its record here confirms the destination even while
+    // another window retains the New chat as a backup (an attachment too large to store there).
+    // Discard of that backup is also confirmation; a failed recovery leaves it in place.
+    const confirmed = () => !start.cut || useSessions.getState().records.has(to) || !useSetup.getState().intents.has(from);
+    await until(() => confirmed() || startOf(from) !== start, [useSetup, useStarts, useSessions]);
+    if (confirmed()) return moveToSession(from, to, client);
     const next = startOf(from); // main offers the same start again if the winning window closed
     if (next?.message === message) return moveIn(next, client);
     return;
@@ -218,7 +220,10 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
       // refusedWhileOpening). Keep the grace for that answer only. A failed read proves nothing.
       const refusal = (read.error.issues as { refusal?: unknown } | null)?.refusal;
       denied = refusal === 'grade' ? denied + 1 : 0;
-      if (denied >= 3 || refusal === 'removed' || refusal === 'not-offered' || read.error.message === `unknown app session: ${bareOf(to)}`) {
+      // If the machine left before launch there is no link to answer "removed".
+      const roster = useMachines.getState();
+      const departed = roster.whole && !roster.machines.has(start.machine) && useHubAccess.getState().member !== null;
+      if (departed || denied >= 3 || refusal === 'removed' || refusal === 'not-offered' || read.error.message === `unknown app session: ${bareOf(to)}`) {
         toast({ level: 'warning', text: `Can’t open the chat on ${start.name}. Your draft is still in New chat.`, actions: [], dismissible: true });
         return over(from, client);
       }

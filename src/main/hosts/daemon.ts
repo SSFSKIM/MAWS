@@ -29,6 +29,7 @@ import { memoryPoolFlags } from '@shared/host/launch-flags';
 import type { HostOwner, HostSpec, HostSupervisor } from '@shared/host/host-supervisor';
 import { appIdentity } from '@shared/host/identity';
 import type { DaemonStatus } from '@shared/ipc/schema/daemon';
+import { ptysCounted } from '@shared/terminal/every-pty';
 import { installDaemon, isDefaultProfile, unitFor, type InstallDeps } from '../../mawsd/install';
 import { HELLO_TIMEOUT_MS, reachMachine } from '../../mawsd/machine-client';
 import { DEFAULT_LABEL, readIfPresent, UnitError, type Unit, type UnitProgram } from '../../mawsd/units/unit';
@@ -286,6 +287,7 @@ export function daemonHostSpecs(paths: DaemonPaths, start: StartStrategy, module
       relayed: true,
       timing: { helloTimeoutMs: START_TIMEOUT_MS },
       identity: appIdentity(modulePath, env, 'utility'),
+      ...(socket === 'pty-host' && { counted: ptysCounted }), // RW11 H5: `mawsd` waits for one that refuses, so the app does too
       ...(socket === 'engine-host' && engineHandingOverAt && { handingOverAt: engineHandingOverAt }),
     };
     return { modulePath, serviceName: SERVICE[socket], transport: 'detached', detached };

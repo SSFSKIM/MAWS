@@ -29,6 +29,7 @@ import { forwardedTabs, withMachines, type BrowserForwards, type ForwardedTabs }
 import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import { SessionMachines, type EmitFrom } from './machines';
 import { MachineStorage, PARTITION_PREFIX } from './machine-storage';
 import { MemorySampler, unseenSuspendMs } from './memory';
@@ -198,6 +199,11 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     forgetVisits(() => data.history.removePartition(partition));
   });
   if (storages) forgetVisits(() => data.history.removeImportedExcept(PARTITION_PREFIX, storages.partitions()));
+  // A forwarded tab restored from before machine storage may still be suspended when
+  // the owner changes. Register its partition now, without opening a view or a port.
+  for (const { machine, url } of restored.tabs) {
+    if (machine !== undefined && machine !== remote?.local && isLoopbackLink(url)) storages?.partitionOf(machine);
+  }
   const stopEnrolled = remote?.onEnrolled((enrolled) => storages!.settle(enrolled));
   // the machine's proxy asks whoever comes to it for its secret: a page's request, and one with no page behind it
   const answerProxy = (event: Electron.Event, _contents: unknown, _details: unknown, asked: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => {

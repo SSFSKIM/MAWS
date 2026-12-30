@@ -61,6 +61,12 @@ export type EditSelf = { member: string; device: string; machine?: string };
 /** No certificates: what a composer is given when the held view has none. */
 const NO_CERTIFICATES: Certificates = { certs: [], retirements: [] };
 
+/**
+ * `replacedKeyS`: how long after the signing a replaced key still counts for what its machine wrote (RW11 H3): the machine
+ * goes on under it until it reads the state that replaces it. 0, as ever, where it was destroyed before the signing.
+ */
+export type ChangeOptions = { replacedKeyS?: number };
+
 /** An `Edit` composed from a change, with the change as it was composed (normalized). */
 export type ChangeEdit = Edit & { change: OrgChange };
 
@@ -85,14 +91,14 @@ export function normalizeChange(change: OrgChange): OrgChange {
  * given, and `StaleEdit` when the words composed there differ from these. `certificates`, the held view's, say which refs
  * are certified machines (M4b), which no change here touches.
  */
-export async function composeChange(state: OrgState, change: OrgChange, self: EditSelf, certificates: Certificates = NO_CERTIFICATES): Promise<ChangeEdit> {
-  const shown = await planChange(state, change, self, certificates);
+export async function composeChange(state: OrgState, change: OrgChange, self: EditSelf, certificates: Certificates = NO_CERTIFICATES, options: ChangeOptions = {}): Promise<ChangeEdit> {
+  const shown = await planChange(state, change, self, certificates, options);
   return {
     change,
     summary: shown.summary,
     lines: shown.lines,
     async apply(draft) {
-      const now = await planChange(draft, change, self, certificates);
+      const now = await planChange(draft, change, self, certificates, options);
       sameWords(shown, now);
       await now.edit();
     },
@@ -251,7 +257,7 @@ function retiredHolder(state: OrgState, holder: RevokedKey['holder'], certificat
   return cert === undefined ? describeHolder(state, holder) : `machine ${cert.body.name} (${cert.body.machine})`;
 }
 
-async function planChange(state: OrgState, change: OrgChange, self: EditSelf, certificates: Certificates): Promise<Plan> {
+async function planChange(state: OrgState, change: OrgChange, self: EditSelf, certificates: Certificates, options: ChangeOptions = {}): Promise<Plan> {
   switch (change.kind) {
     case 'member.add': {
       const { email, role, id } = change;
@@ -380,8 +386,10 @@ async function planChange(state: OrgState, change: OrgChange, self: EditSelf, ce
         summary: `re-enroll ${entry.name} with a new key`,
         lines: [`Re-enroll ${entry.name} (ref ${entry.ref}): its new key ${now} replaces ${was}, which is retired`, `Its ref and its owners (${ownersText(state, entry.owners)}) are kept`],
         edit() {
-          // as `enroll --replace` does (admin.ts): the old key retired as of the successor's issue, its private half gone
-          state.retired.push({ keyId: was, pub: entry.pub, notAfter: state.issued, holder: { machine: entry.ref } });
+          // as `enroll --replace` does (admin.ts): the old key retired as of the successor's issue, its private half gone; or
+          // later, where the machine goes on under it until it reads this state (`ChangeOptions`)
+          const notAfter = new Date(Date.parse(state.issued) + (options.replacedKeyS ?? 0) * 1000).toISOString();
+          state.retired.push({ keyId: was, pub: entry.pub, notAfter, holder: { machine: entry.ref } });
           entry.pub = change.pub;
         },
       };

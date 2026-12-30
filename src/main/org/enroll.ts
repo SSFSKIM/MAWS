@@ -25,6 +25,13 @@
 //   person's yes, and before the slot's write, so a cancel, an expiry or a sign-out while Touch ID is open signs, slots
 //   and posts nothing.
 //
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): at a hub that keeps attempts, the mint asks for
+// one and its answer says whether it is one. Then the hub is asked for the attempt itself in place of its key: its end by
+// anybody, its machine's refusal and its time come with the key, and once the key is posted the run's time is the attempt's
+// day. Its id is kept (own-attempts.ts) before the code is shown, and every way out of here ends it at the hub: a cancel, a
+// close, an expiry, a problem; and `sweep`, at the next sign-in, what an app that was killed left. All but one whose key the
+// signed state that waits lists: that one is past taking back, and the hub settles it with the state.
+//
 // One enrollment at a time, none while another of the session's attempts runs (a pairing, a rekey), and none after
 // `close`, which cancels it and joins the poll in flight. Electron-free.
 //
@@ -48,9 +55,12 @@ import {
   type SignedOrgState,
 } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
-import type { EnrollCancelResult, EnrollStartResult, OrgChange, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
+import { memberNames } from '@shared/org/member-name';
+import { FORMER_MEMBER } from '@shared/ipc/schema/org';
+import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, EnrollUnderWay, OrgChange, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { composeChange, type EditSelf } from './edits';
-import type { EnrollmentKey, HubClient, HubResult } from './hub-client';
+import type { EnrollmentKey, HubAttempt, HubClient, HubResult } from './hub-client';
+import type { OwnAttempt, OwnAttempts } from './own-attempts';
 import { RefusedEdit, StaleEdit, type Edit } from './signer';
 import { orgTiming, type OrgTiming } from './timing';
 
@@ -58,6 +68,11 @@ import { orgTiming, type OrgTiming } from './timing';
 export const ENROLL_TTL_S = 3600;
 /** The bytes of `k`, as `enroll` makes it. */
 export const ENROLL_SECRET_BYTES = 32;
+/**
+ * RW11 H3: how long after the signing a replaced key counts for what its machine wrote. An attempt lives a day from its
+ * key's coming, and its state is signed after that; the hour is for the clocks.
+ */
+export const REPLACED_KEY_S = 25 * 3600;
 /** What an admin whose app can't sign is told in place of the action. */
 export const CANT_SIGN = "This Mac can't sign: enroll from an admin's Mac that does";
 
@@ -79,6 +94,9 @@ export type EnrollmentContext = {
 export type EnrollOwner = 'sheet' | 'ssh';
 export type EnrollRefusal = Extract<EnrollStartResult, { ok: false }>;
 
+/** `same`: the person says it is the computer the name belonged to; `ref`: the machine's, where the caller knows it (SSH). */
+export type EnrollInput = { name: string; replace?: string; same?: true; ref?: string };
+
 export interface Enrollment {
   /** The status's `enrolling` part: never the code, its token or `k`. */
   status(): OrgEnrollingStatus;
@@ -86,13 +104,28 @@ export interface Enrollment {
   running(): boolean;
   /** Whether this Mac may enroll at all, naming no machine: `start`'s first refusals, or null. */
   mayEnroll(): EnrollRefusal | null;
-  /** The name's refusals as `start` makes them (a new machine's: its shape, a listed name, a delegation's prefix), or null. */
-  checkName(input: { name: string }): EnrollRefusal | null;
+  /**
+   * The name's refusals as `start` makes them (a new machine's: its shape, a listed name, a delegation's prefix, a name
+   * another computer had: judged by `ref` where the caller knows the machine's), or null.
+   */
+  checkName(input: { name: string; ref?: string }): EnrollRefusal | null;
   /**
    * `asker`: the window that sent it, whose null cancel reaches this start and the run it makes (`cancelRun`). `owner`:
    * who started it, the one path that may approve or cancel it.
    */
-  start(input: { name: string; replace?: string }, asker: ClientId, owner: EnrollOwner): Promise<EnrollStartResult>;
+  start(input: EnrollInput, asker: ClientId, owner: EnrollOwner): Promise<EnrollStartResult>;
+  /** Ends the enrollment `id` at the hub, this Mac's or another administrator's (RW11 H3). */
+  endAttempt(id: string): Promise<EnrollEndResult>;
+  /**
+   * `cancelRun` of a numbered generation for the SSH run, and what became of it at the hub (RW11 H3), also where it had ended
+   * here before: `ended`, nothing of it stands; `listed`, the state that lists it was taken first; `unasked`, the hub said
+   * neither, and is asked again at the next sign-in; `unmarked`, an older hub's, which ends none.
+   */
+  endRun(generation: number, by: EnrollOwner): Promise<'ended' | 'listed' | 'unasked' | 'unmarked'>;
+  /** The enrollments under way under this ref, at the hub now, each with its maker's email and whether that is this person; null where it wasn't asked or keeps none (RW11 H3). */
+  attemptsOf(ref: string): Promise<Array<HubAttempt & { email: string | null; mine: boolean }> | null>;
+  /** Ends every enrollment this Mac began and left, but the one running and one whose signed state waits (RW11 H3). */
+  sweep(): Promise<void>;
   /** `by`: the caller's path; another owner's generation reads `stale`, and an `ssh` one needs its recorded match. */
   approve(input: { generation: number; digest: string }, by: EnrollOwner): Promise<SignResult>;
   /** The SSH run compared the machine's keys with the candidate `digest` names, of generation `generation`. */
@@ -105,6 +138,11 @@ export interface Enrollment {
    * cancels a start or a run it doesn't own, nor one another path (`by`) started.
    */
   cancelRun(input: { generation: number | null }, asker: ClientId, by: EnrollOwner): EnrollCancelResult;
+  /**
+   * RW11 H3: the signed state that carried the key `pub` was dropped (org-session.ts). True where whoever signed it
+   * learns it here: from the approval's answer, or, `ended`, from the open sheet's status. A run of an SSH path that is over holds nothing more and is ended.
+   */
+  dropped(pub: string, ended: boolean): boolean;
   /** Cancels it, refuses any start from now on, and resolves once the poll in flight has ended. */
   close(): Promise<void>;
 }
@@ -113,6 +151,13 @@ export type EnrollmentDeps = {
   context(): EnrollmentContext | null;
   /** Another of the session's attempts runs (a sign-in, a re-anchor, a rekey, a pairing). */
   busy(): boolean;
+  /** The enrollments this Mac began (RW11 H3). */
+  own: OwnAttempts;
+  /**
+   * The signed state that waits lists this key, read behind every write of it under way: a state whose liveness check was
+   * passed is on disk by then, and one that comes to its check after finds its enrollment over. True where it can't be told.
+   */
+  waits(pub: string): Promise<boolean>;
   /** The signer's `sign`, its outcome as `org.*` carries it. */
   sign(edit: Edit): Promise<SignResult>;
   /** The status changed. */
@@ -130,6 +175,12 @@ type Run = {
   /** The ref a re-enrollment replaces. */
   replace: string | null;
   id: string;
+  /** The hub keeps it as an attempt (RW11 H3). */
+  attempt: boolean;
+  ended: NonNullable<OrgEnrollingStatus>['ended'];
+  ender: NonNullable<OrgEnrollingStatus>['ender'];
+  holder: string | null;
+  underWay: EnrollUnderWay | null;
   k: Uint8Array;
   expires: number;
   candidate: Candidate | null;
@@ -165,6 +216,8 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.log(`enrollment: ${line}`);
   let run: Run | null = null;
+  /** The last run made, for its end's word after it left (`endRun`). */
+  let latest: Run | null = null;
   /** A start awaiting its mint, with the window that sent it; a cancel clears it, and the start then begins nothing. */
   let starting: { asker: ClientId; owner: EnrollOwner } | null = null;
   let generations = 0;
@@ -183,7 +236,79 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     r.problem = problem;
     stop(r);
     log(`${r.generation} ended: ${problem}`);
+    leave(r);
     deps.changed();
+  }
+
+  /** RW11 H3: `r` is over here: the hub is told, unless it knows, or the state that waits lists its key. */
+  function leave(r: Run): void {
+    if (!r.attempt) return;
+    background('ending the attempt', () => (r.problem === 'ended' || r.problem === 'unknown-enrollment' || r.problem === 'not-yours' ? forget({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }) : endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) })));
+  }
+
+  function background(what: string, body: () => Promise<unknown>): void {
+    void body().catch((error: unknown) => log(`${what} failed: ${(error as Error).message}`));
+  }
+
+  /**
+   * The attempt is over, or its key listed: it is kept no more, unless the signed state that waits lists its key. The hub then
+   * refuses that state when it comes, and only by the attempt kept here is it known for this Mac's to drop; the next sweep,
+   * which follows every end of a waiting state, forgets it.
+   */
+  async function forget(own: Pick<OwnAttempt, 'id' | 'pub'>): Promise<void> {
+    if (own.pub !== undefined && (await deps.waits(own.pub))) return;
+    await deps.own.drop(own.id).catch(() => {}); // logged there; the next sweep asks the hub again
+  }
+
+  /** Ends one of this Mac's own at the hub; it stays kept, and the next sweep asks again, until the hub answered. */
+  async function endOwn(own: Pick<OwnAttempt, 'id' | 'pub'>): Promise<'ended' | 'listed' | 'unasked'> {
+    // The hub as it is reached now: a sign-out that ends this one is over before the next line has its answer.
+    const client = deps.context()?.client ?? null;
+    if (client === null || (own.pub !== undefined && (await deps.waits(own.pub)))) return 'unasked';
+    const answer = await client.endAttempt(own.id);
+    const over = answer.ok || (answer.kind === 'status' && ((answer.status === 404 && answer.error === 'unknown-enrollment') || (answer.status === 403 && answer.error === 'not-yours')));
+    if (!over) {
+      log(`the attempt ${own.id} was not ended: ${answer.kind}; asked again at the next sign-in`);
+      return 'unasked';
+    }
+    log(`the attempt ${own.id} is ${answer.ok ? answer.value : 'not this Mac’s to end, or gone'}`);
+    await forget(own);
+    return answer.ok ? answer.value : 'ended';
+  }
+
+  async function endRun(generation: number, by: EnrollOwner): Promise<'ended' | 'listed' | 'unasked' | 'unmarked'> {
+    const r = latest;
+    if (r === null || r.generation !== generation || r.owner !== by) return 'unasked';
+    if (run === r) {
+      stop(r);
+      run = null;
+      log(`${r.generation} cancelled`);
+      deps.changed();
+    }
+    return r.attempt ? endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }) : 'unmarked';
+  }
+
+  async function attemptsOf(ref: string): ReturnType<Enrollment['attemptsOf']> {
+    const at = deps.context();
+    if (at === null || at.client === null) return null;
+    const read = await at.client.attempts();
+    return read.ok ? read.value.filter((a) => (a.key?.ref ?? a.ref) === ref).map((a) => ({ ...a, email: emailOf(a.by), mine: a.by === at.self.member })) : null;
+  }
+
+  async function sweep(): Promise<void> {
+    const hub = deps.context()?.hub ?? null;
+    if (hub === null || closed) return;
+    for (const own of await deps.own.all()) if (own.hub === hub && !(run !== null && run.id === own.id && run.problem === null)) await endOwn(own);
+  }
+
+  async function endAttempt(id: string): Promise<EnrollEndResult> {
+    const client = deps.context()?.client ?? null;
+    if (client === null) return { ok: false, reason: 'hub', detail: 'the hub sign-in has ended' };
+    const answer = await client.endAttempt(id);
+    if (answer.ok) return { ok: true, state: answer.value };
+    // Gone is as good as ended: nothing of it holds the name any more.
+    if (answer.kind === 'status' && answer.status === 404 && answer.error === 'unknown-enrollment') return { ok: true, state: 'ended' };
+    return answer.kind === 'status' ? { ok: false, reason: 'refused', detail: `${answer.status} ${answer.error ?? 'with no code'}` } : { ok: false, reason: 'hub' };
   }
 
   function done(r: Run, why: string): void {
@@ -191,6 +316,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     stop(r);
     run = null;
     log(`${r.generation} done: ${why}`);
+    if (r.attempt) background('forgetting the attempt', () => forget({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }));
     deps.changed();
   }
 
@@ -210,7 +336,8 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       deps.changed();
       return false;
     }
-    if (now() >= r.expires) {
+    // An attempt's time is the hub's to say: a key posted while this Mac slept gave it a day.
+    if (now() >= r.expires && !r.attempt) {
       end(r, 'expired');
       return false;
     }
@@ -261,18 +388,58 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     return key;
   }
 
+  /** The key posted under `r`, as the hub answers it; `ended` where the hub says that the attempt is over, or can't go on. */
+  async function keyOf(r: Run, client: HubClient): Promise<HubResult<EnrollmentKey> | 'ended'> {
+    if (!r.attempt) return client.enrollmentKey(r.id);
+    const read: HubResult<HubAttempt> = await client.attempt(r.id);
+    if (!read.ok || run !== r) return read.ok ? 'ended' : read;
+    const { state, ended, ender, problem, ends, key, name } = read.value;
+    if (state === 'ended') {
+      r.ended = ended ?? null;
+      const at = deps.context();
+      r.ender = ender === undefined || at === null ? null : { name: memberNames(at.head.state.members).get(ender) ?? FORMER_MEMBER, you: ender === at.self.member };
+      end(r, 'ended');
+      return 'ended';
+    }
+    if (problem !== undefined) {
+      r.holder = problem.holder ?? null;
+      if (problem.code === 'held') {
+        const others = await client.attempts();
+        const at = deps.context();
+        const other = others.ok ? others.value.find((a) => a.id === problem.attempt) : undefined;
+        if (run !== r || (others.ok && other === undefined)) return { ok: false, kind: 'status', status: 404, error: 'no-key' }; // over meanwhile: the machine may use the code again
+        if (other !== undefined && at !== null) r.underWay = underWayOf(at, other);
+      }
+      end(r, problem.code);
+      return 'ended';
+    }
+    // The attempt's own time from here (a day once its key is posted), never past what the hub gives one.
+    const until = ends === null ? NaN : Date.parse(ends);
+    if (!Number.isNaN(until) && until !== r.expires) {
+      r.expires = Math.min(until, now() + REPLACED_KEY_S * 1000);
+      deps.changed();
+    }
+    if (now() >= r.expires) {
+      end(r, 'expired');
+      return 'ended';
+    }
+    return key?.mac === undefined ? { ok: false, kind: 'status', status: 404, error: 'no-key' } : { ok: true, value: { machine: name, pub: key.pub, ref: key.ref, mac: key.mac } };
+  }
+
   async function poll(r: Run): Promise<void> {
     const ctx = deps.context();
     if (ctx === null) return;
     const c = r.candidate;
     if (c !== null && ctx.head.state.machines.some((m) => m.ref === c.ref && m.pub === c.pub)) return done(r, 'the held org state lists the key');
     if (ctx.client === null) return;
-    const read = await ctx.client.enrollmentKey(r.id);
-    if (!live(r)) return;
+    const read = await keyOf(r, ctx.client);
+    if (!live(r) || read === 'ended') return;
     const found = await judged(r, read);
     if (!live(r) || found === null || found === 'ended' || r.candidate !== null) return;
     if (!bindingHolds((deps.context() ?? ctx).head.state, r, found)) return end(r, 'machine-names');
     const candidate: Candidate = { ...found, keyId: await keyId(found.pub), digest: await digestOf(canonicalize({ name: found.machine, ref: found.ref, pub: found.pub })) };
+    // Kept before it is shown: the signer and the sweep know the attempt's signed state by this key.
+    if (r.attempt) await deps.own.posted(r.id, candidate.pub);
     if (!live(r) || r.candidate !== null) return;
     r.candidate = candidate;
     log(`${r.generation}: ${found.machine} posted its key ${candidate.keyId}; it is shown to compare`);
@@ -294,7 +461,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   }
 
   /** The name a start enrolls, and the ref it replaces, or the name's refusal; judged on `state`. */
-  function judgeName(state: OrgState, certificates: Certificates, input: { name: string; replace?: string }): EnrollRefusal | { name: string; replace: string | null } {
+  function judgeName(state: OrgState, certificates: Certificates, input: EnrollInput): EnrollRefusal | { name: string; replace: string | null } {
     if (!isMachineName(input.name)) return no('shape', `${JSON.stringify(input.name)} is not an admitted machine name`);
     if (input.replace !== undefined) {
       const entry = state.machines.find((m) => m.ref === input.replace);
@@ -310,17 +477,37 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     if (listed !== undefined) return no('machine-name-taken', `${listed.name} is listed: re-enroll it from its row`);
     const prefix = prefixOver(state, input.name);
     if (prefix !== null) return no('prefix-names-machine', `${input.name} falls under the delegation prefix ${prefix}`);
+    // RW11 H3: the name of a computer the org no longer lists is that computer's for good. Another one is refused now where its
+    // ref is known, and the person asked where it isn't, instead of at its key, when everything is done.
+    const bound = state.machineNames.find((n) => sameName(n.name, input.name));
+    if (bound !== undefined && input.same !== true && bound.ref !== input.ref) {
+      const suggest = freeName(state, input.name);
+      return { ...no('name-bound', `${bound.name} belonged to another machine, and stays its name for the life of the org`), ...(suggest === undefined ? {} : { suggest }) };
+    }
     return { name: input.name, replace: null };
   }
 
-  function checkName(input: { name: string }): EnrollRefusal | null {
+  /** A name near `name` nobody has or had: `studio-2`, `studio-3`, …; `studio2`, … where a delegation has every `studio-…`. */
+  function freeName(state: OrgState, name: string): string | undefined {
+    const base = name.replace(/-\d+$/, '').slice(0, 58);
+    const had = new Set([...state.machines, ...state.machineNames].map((m) => machineNameKey(m.name)));
+    for (const joint of ['-', '']) {
+      for (let n = 2; n <= had.size + 100; n++) {
+        const free = `${base}${joint}${n}`;
+        if (!had.has(machineNameKey(free)) && isMachineName(free) && prefixOver(state, free) === null) return free;
+      }
+    }
+    return undefined;
+  }
+
+  function checkName(input: { name: string; ref?: string }): EnrollRefusal | null {
     const ctx = deps.context();
     if (ctx === null) return no('not-root', 'this Mac is not signed in to the org');
-    const judged = judgeName(ctx.head.state, ctx.certificates, { name: input.name });
+    const judged = judgeName(ctx.head.state, ctx.certificates, input);
     return 'ok' in judged ? judged : null;
   }
 
-  async function start(input: { name: string; replace?: string }, asker: ClientId, owner: EnrollOwner): Promise<EnrollStartResult> {
+  async function start(input: EnrollInput, asker: ClientId, owner: EnrollOwner): Promise<EnrollStartResult> {
     const refused = mayEnroll();
     if (refused !== null) return refused;
     const ctx = deps.context()!;
@@ -333,16 +520,32 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     starting = mark;
     let minted: Awaited<ReturnType<HubClient['mintEnrollment']>>;
     try {
-      minted = await client.mintEnrollment({ ttl_s: ENROLL_TTL_S, ...(replace === null ? {} : { machine: name }) });
+      minted = await client.mintEnrollment({ ttl_s: ENROLL_TTL_S, attempt: true, ...(replace === null ? { name } : { machine: name }) });
     } catch (error) {
       if (starting === mark) starting = null;
       throw error;
     }
-    if (starting !== mark) return no('cancelled', 'the enrollment was cancelled while its token was minted: nothing was shown');
+    // Its id is on disk before its code is shown, a cancelled one's too: whatever stops this app, the next sign-in ends it.
+    let unkept: string | null = null;
+    if (minted.ok && minted.value.attempt) await deps.own.add({ id: minted.value.id, hub: ctx.hub, name, made: new Date(now()).toISOString() }).catch((error: unknown) => void (unkept = (error as Error).message));
+    const unshown = () => {
+      if (minted.ok && minted.value.attempt) background('ending the attempt', () => endOwn({ id: (minted as { value: { id: string } }).value.id }));
+    };
+    if (unkept !== null && starting === mark) {
+      starting = null;
+      unshown();
+      return no('refused', `this Mac couldn’t write the enrollment down, so its code isn’t shown: ${unkept as string}`);
+    }
+    if (starting !== mark) {
+      unshown();
+      return no('cancelled', 'the enrollment was cancelled while its token was minted: nothing was shown');
+    }
     starting = null;
     const at = deps.context();
+    if (closed || at === null) unshown();
     if (closed || at === null) return no('cancelled', 'the sign-in ended while the token was minted: nothing was shown');
     if (!minted.ok) {
+      if (minted.kind === 'status' && minted.status === 409 && minted.error === 'attempt-open') return underWay(client, at, name);
       return minted.kind === 'status'
         ? no('refused', `${minted.status} ${minted.error ?? 'with no code'}`)
         : no('hub', minted.kind === 'unreachable' ? `the hub was not reached: ${minted.detail}` : 'the hub sign-in has ended');
@@ -350,15 +553,36 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     const k = crypto.getRandomValues(new Uint8Array(ENROLL_SECRET_BYTES));
     const { root } = at.head.state;
     const code = encodeEnrollmentCodeV2({ hub: at.hub, token: minted.value.token, roots: [...root.keys], recoveryPub: root.recoveryPub, k: base64urlEncode(k), machine: name });
-    if (run !== null) stop(run);
+    if (run !== null) {
+      stop(run);
+      if (run.problem === null) leave(run); // past its time by this Mac's clock, and not yet asked about
+    }
     const expires = Math.min(Date.parse(minted.value.expires), now() + ENROLL_TTL_S * 1000);
-    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
+    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, attempt: minted.value.attempt, ended: null, ender: null, holder: null, underWay: null, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
     run = r;
+    latest = r;
     schedule(r);
     log(`${r.generation}: ${replace === null ? '' : 're-'}enrolling ${name}, until ${new Date(expires).toISOString()}`);
     deps.changed();
     return { ok: true, code, expires: new Date(expires).toISOString(), generation: r.generation };
   }
+
+  /** The refusal of a name another enrollment holds: whose it is and since when, as the hub shows it to this account. */
+  async function underWay(client: HubClient, at: EnrollmentContext, name: string): Promise<EnrollRefusal> {
+    const refusal = no('attempt-open', `another enrollment of ${name} is under way`);
+    const read = await client.attempts();
+    const other = read.ok ? read.value.find((a) => sameName(a.name, name) && a.state !== 'open') : undefined;
+    if (other === undefined) return refusal;
+    return { ...refusal, underWay: underWayOf(at, other) };
+  }
+
+  const emailOf = (member: string): string | null => deps.context()?.head.state.members.find((m) => m.id === member)?.email ?? null;
+  const underWayOf = (at: EnrollmentContext, other: HubAttempt): EnrollUnderWay => ({
+    id: other.id,
+    by: emailOf(other.by),
+    since: other.created,
+    mine: other.by === at.self.member,
+  });
 
   async function approve(input: { generation: number; digest: string }, by: EnrollOwner): Promise<SignResult> {
     const r = run;
@@ -376,7 +600,8 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     r.approving = true;
     try {
       // What is signed is what was shown: the key read again, the same key answering.
-      const read = await ctx.client.enrollmentKey(r.id);
+      const read = await keyOf(r, ctx.client);
+      if (read === 'ended') return unsigned('enroll-ended', ENDED);
       if (!live(r)) return unsigned('stale', ENDED);
       const found = await judged(r, read);
       if (found === 'ended') return unsigned('stale', r.problem === 'key-changed' ? CHANGED : ENDED);
@@ -390,7 +615,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       const change: OrgChange = r.replace === null ? { kind: 'machine.add', name: c.machine, ref: c.ref, pub: c.pub, owners: [at.self.member] } : { kind: 'machine.replace', ref: r.replace, pub: c.pub };
       let composed: Edit;
       try {
-        composed = await composeChange(at.head.state, change, at.self, at.certificates);
+        composed = await composeChange(at.head.state, change, at.self, at.certificates, { replacedKeyS: r.attempt ? REPLACED_KEY_S : 0 });
       } catch (error) {
         if (error instanceof StaleEdit) return unsigned('stale', error.message);
         if (error instanceof RefusedEdit) return unsigned('refused', error.message);
@@ -405,11 +630,28 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
           await composed.apply(draft);
         },
       });
-      if (result.ok) done(r, `listed at version ${result.version}`);
+      if (result.ok) {
+        // The poll may have seen it listed first, while the signed state still waited: it kept the attempt then (`forget`).
+        if (run !== r && r.attempt) background('forgetting the attempt', () => forget({ id: r.id, pub: c.pub }));
+        done(r, `listed at version ${result.version}`);
+      }
+      else if (result.reason === 'enroll-ended') {
+        // the hub ended it before it took the signed state: asked who did, or whether its day was over, and ended whatever it says
+        await keyOf(r, ctx.client).catch(() => null);
+        end(r, 'ended');
+      }
       return result;
     } finally {
       r.approving = false;
     }
+  }
+
+  function dropped(pub: string, ended: boolean): boolean {
+    const r = run;
+    if (r === null || r.candidate?.pub !== pub) return false;
+    if (r.approving || (r.owner === 'sheet' && ended)) return true; // the open sheet says an end from the status
+    if (r.owner === 'ssh') clear(r);
+    return false;
   }
 
   function matched(generation: number, digest: string): void {
@@ -429,6 +671,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     stop(r);
     run = null;
     log(`${r.generation} cancelled`);
+    if (r.problem === null) leave(r);
     deps.changed();
   }
 
@@ -469,10 +712,15 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       replace: r.replace,
       expires: new Date(r.expires).toISOString(),
       candidate: c === null ? null : { name: c.machine, ref: c.ref, keyId: c.keyId, digest: c.digest },
-      problem: r.problem ?? (now() >= r.expires ? 'expired' : null),
+      problem: r.problem ?? (now() >= r.expires && !r.attempt ? 'expired' : null),
       owner: r.owner,
+      beside: r.attempt,
+      ended: r.ended,
+      ender: r.ender,
+      holder: r.holder,
+      ...(r.underWay === null ? {} : { underWay: r.underWay }),
     };
   }
 
-  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, approve, matched, cancel, cancelRun, close };
+  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, endAttempt, endRun, attemptsOf, sweep, approve, matched, dropped, cancel, cancelRun, close };
 }

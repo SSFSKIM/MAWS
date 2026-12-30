@@ -282,6 +282,34 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-b' })).toMatchObject({ state: 'refused', code: 'no-bridge' });
   });
 
+  it('does not send the caption of an upload to a replacement launch', async () => {
+    const l = await lab();
+    await watched(l);
+    expect(await l.cmd('laneA.send', { appSessionId: 'la-1', text: 'read those', shown: 'previous' })).toMatchObject({ state: 'refused', code: 'context' });
+    expect(l.plane.of('send')).toHaveLength(0);
+  });
+
+  it.each([false, true])('delivers four files including a large image as one fenced bridge upload (relay: %s)', async (relay) => {
+    const l = await lab({ relay });
+    await watched(l);
+    const png = Buffer.concat([Buffer.from('iVBORw0KGgo=', 'base64'), Buffer.alloc(4 * 1024 ** 2, 7)]);
+    const picture = { name: 'a.png', mediaType: 'image/png', data: png.toString('base64') };
+    const pdf = { name: 'notes.pdf', mediaType: 'application/pdf', data: Buffer.from('%PDF-1.7').toString('base64') };
+    const input = { appSessionId: 'la-1', shown: 'L1', files: [picture, pdf, pdf, pdf] };
+    l.plane.handle('media', () => ({ state: 'done', result: { upload: 'u-1', queued: true } }));
+    expect(await l.cmd('laneA.media', input)).toMatchObject({ state: 'done', result: { upload: 'u-1' } });
+    const sent = l.plane.of('media');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].context).toEqual({ lane: 'A', session: 'la-1', launch: 'L1' });
+    expect(sent[0].args.delivery).toBe('queued-turn');
+    expect(JSON.stringify(sent[0].args.attachments) === JSON.stringify(input.files)).toBe(true);
+    expect(await l.cmd('laneA.media', { ...input, shown: 'previous' })).toMatchObject({ state: 'refused', code: 'context' });
+    expect(await l.cmd('laneA.media', { ...input, files: [...input.files, pdf] })).toMatchObject({ state: 'refused' });
+    await watched(l, 'la-v');
+    expect(await l.cmd('laneA.media', { ...input, appSessionId: 'la-v', shown: 'LV' })).toMatchObject({ state: 'refused', code: 'grade' });
+    expect(l.plane.of('media')).toHaveLength(1);
+  });
+
   it('answers and decides with DX6’s request digest over the raised input; a scope names the one suggestion by its hash; what lane A can’t carry goes nowhere', async () => {
     const l = await lab();
     const watch = await watched(l);

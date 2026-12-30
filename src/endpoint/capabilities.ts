@@ -174,8 +174,12 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.terminal-media',
   'rl2.save-parts', // X10
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
+  // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
+  // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
+  'rl2.attempt',
   // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
   'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY
   'rl2.search-places', // SEARCH_PLACES_CAPABILITY: session.search can name the message it quotes
@@ -184,4 +188,8 @@ export const ENDPOINT_CAPABILITIES = [
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
   'rl2.terminal-tools', // RW10 G9: TERMINAL_TOOLS_CAPABILITY
+  // RW10 G7 (docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md): a session's owner reads what became of the
+  // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
+  // it too (`Endpoint.fatesListed`).
+  'rl2.fates', // FATES_CAPABILITY
 ] as const;

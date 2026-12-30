@@ -9,8 +9,8 @@ import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/grap
 import { isLight } from '@shared/graph/light-event'; // RW5
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
-import { RELAY_COPY } from '../copy';
-import { parseMessageAgent } from '../../../transcript/model/sminos';
+import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
+import { parseMessageAgent, sendingTool, STEP_OF, type RecordedRef } from '../../../transcript/model/sminos';
 import { RELAY_CONTINUE, RELAY_OPENINGS } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
 export type RelayState =
@@ -138,10 +138,22 @@ export const isPeerTarget = (target: RelayTarget): target is PeerTarget => targe
 export type PeerRelayState =
   // reworded (E11 W-D): the steer's own turn sent to the address in other words, and that send's result once answered
   // unsure (RW5): its words came cut, so whether they are the owner's can't be told
-  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
+  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { said: RelayOutcome; at: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
-  | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
-  | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it
+  | { kind: 'sent'; sentAt: string; reworded?: true; refs?: RecordedRef[] } // the SendMessage's result said it went (reworded: in the session's own words)
+  // RW10 G7: MessageAgent's words prove less than that: the step it is known to have reached, with what they say of it
+  | (Extract<RelayOutcome, { kind: 'recorded' }> & { sentAt: string; reworded?: true })
+  // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without
+  // sending it; `refs` (RW10 G7) where the message stands in a log all the same, by which it can turn out otherwise
+  | { kind: 'failed'; message: string; reworded?: true; refs?: RecordedRef[] };
+
+/** What a send's own result says became of it. `recorded`: neither given to the recipient nor known not to be. `refs`: where it stands in the logs, by which a later step of it is found. */
+export type RelayOutcome = { kind: 'sent'; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; refs?: RecordedRef[] } | { kind: 'failed'; message: string; refs?: RecordedRef[] };
+/** Where a relay rests once its send was answered. */
+export function settledRelay(outcome: RelayOutcome, sentAt: string, reworded: boolean): PeerRelayState {
+  if (outcome.kind === 'failed' && outcome.refs === undefined) return outcome;
+  return { ...outcome, ...(outcome.kind !== 'failed' && { sentAt }), ...(reworded && { reworded: true as const }) } as PeerRelayState;
+}
 
 export interface PeerRelay {
   appSessionId: AppSessionId;
@@ -152,15 +164,12 @@ export interface PeerRelay {
 
 export const isPeerPending = (state: PeerRelayState) => state.kind === 'asked' || state.kind === 'forwarded';
 
-// A session sminos listed is named by an address of its own (`@planner`), which only its MessageAgent reaches
-const sendingTool = (target: PeerTarget) => (target.address.startsWith('@') ? 'MessageAgent' : 'SendMessage');
-
 // M0 ran the reply wording verbatim on the first try (pass3/e7-peer-a seq 160 → 191).
 function peerRelayText(target: PeerTarget, text: string): string | null {
   if (quotesGrant(target.address)) return null; // ticket 733a: no relay to such an address
   const address = nameSlot(target.address);
   const name = slotted(target.name);
-  const tail = `with ${sendingTool(target)}, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
+  const tail = `with ${sendingTool(target.address)}, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
   if (target.mode === 'message') return neutraliseGrant(`Send a message to ${name ?? address} ${tail}`);
   return neutraliseGrant(`Reply to the cross-session message from ${name ? `${name} (${address})` : address} ${tail}`);
 }
@@ -181,17 +190,53 @@ export function sendCarries(event: Extract<SessionEvent, { kind: 'tool.use' }>, 
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.
 export function sendsToPeer(event: SessionEvent, target: PeerTarget): event is Extract<SessionEvent, { kind: 'tool.use' }> {
-  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== sendingTool(target)) return false;
+  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== sendingTool(target.address)) return false;
   const to = (event.input as { to?: unknown } | null)?.to;
   const reaches = (one: unknown) => one === target.address || (target.name !== null && one === target.name);
   return Array.isArray(to) ? to.some(reaches) : reaches(to);
 }
 
 /** What a relayed message's own call says became of it, by the tool that sent it. */
-export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): { ok: true } | { ok: false; message: string } {
-  if (sendingTool(target) === 'SendMessage') return sendMessageOutcome(result);
-  const sent = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError })?.to[0];
-  if (sent !== undefined && (sent.delivery === 'sent' || (sent.delivery === 'held' && sent.why === null))) return { ok: true };
-  return { ok: false, message: sent?.why ?? RELAY_COPY.unconfirmed };
+export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): RelayOutcome {
+  if (sendingTool(target.address) === 'SendMessage') {
+    const outcome = sendMessageOutcome(result);
+    return outcome.ok ? { kind: 'sent' } : { kind: 'failed', message: outcome.message };
+  }
+  const read = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError });
+  const sent = read?.to[0];
+  if (read === null || sent === undefined) return { kind: 'recorded', step: 'unknown', machine: null, why: null };
+  const refs = read.refs.length > 0 && { refs: read.refs };
+  if (sent.delivery === 'sent') return { kind: 'sent', ...refs };
+  if (sent.delivery === 'failed') return { kind: 'failed', message: sent.why ?? 'not delivered', ...refs };
+  return { kind: 'recorded', step: STEP_OF[sent.delivery], machine: sent.machine, why: sent.why, ...refs };
+}
+
+/** RW10 G7: what a person typed to be sent to the address, where the event is the ask for it (`peerRelayText`'s words); null for any other. */
+function askedFor(event: SessionEvent, { address }: PeerTarget): string | null {
+  if (event.kind !== 'user.message' || event.agentId !== null) return null;
+  const text = textOf(event.content);
+  const head = readRelay(text)?.head;
+  return head?.endsWith(` with ${sendingTool(address)}, to: "${nameSlot(address)}", sending exactly this text, ${RELAY_CONTINUE}`) === true ? asTyped(text.slice(head.length)) : null;
+}
+/**
+ * RW10 G7: the last reply a person asked for to the address and what its call said, read back from the conversation (in
+ * order, the turns still shown), which outlives the store. Null where there is none, and where the last has no answer
+ * yet or its words came cut: an earlier one is not in its place.
+ */
+export function replyIn(turns: readonly { events: readonly SessionEvent[]; state: 'open' | 'closed' }[], target: PeerTarget): Pick<PeerRelay, 'text' | 'state'> | null {
+  const own = turns.findLast(({ events }) => events.some((event) => askedFor(event, target) !== null));
+  if (own === undefined) return null;
+  const at = own.events.findLastIndex((event) => askedFor(event, target) !== null);
+  const ask = own.events[at]!;
+  const text = askedFor(ask, target)!;
+  if (cutOf(ask, 'content') !== null || text === '') return null;
+  // the ask may stand in a turn of its own while the session sends from the one it was in
+  const since = turns.flatMap(({ events }) => events.filter((event) => Date.parse(event.at) >= Date.parse(ask.at)));
+  const verbatim = since.find((event) => event.kind === 'tool.use' && matchesSendMessage(event, target, text));
+  const send = verbatim ?? (own.state === 'closed' ? own.events.slice(at + 1).findLast((event) => sendsToPeer(event, target)) : undefined);
+  if (send?.kind !== 'tool.use') return null;
+  const result = since.find((event) => event.kind === 'tool.result' && event.agentId === null && event.toolUseId === send.toolUseId);
+  if (result?.kind !== 'tool.result') return null;
+  return { text, state: settledRelay(relayOutcome(target, result), result.at, verbatim === undefined && sendCarries(send, text) !== null) };
 }
 // E7 end
