@@ -51,6 +51,8 @@ import { DRAFT_CLAIM, DRAFT_KEPT_WORDS, STALE_DRAFT_WORDS, type Draft } from '@s
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import { fitDraft, nameWithheld, takeWithheld, type Withheld } from '@shared/sessions/draft-fit';
 import { useSessions } from '../stores/sessions';
+import { useStarts } from '../stores/starts';
+import { useSetup } from '../sessions/store';
 import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
@@ -292,7 +294,12 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   underLine.set(appSessionId, draft.updatedAt);
   const doc = draft.doc as ComposerDoc | null;
   if (over(record)) void clearDraftVersion(client, appSessionId, draft.updatedAt);
-  else if (record.text === null && doc !== null) void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
+  else if (record.text === null && doc !== null) {
+    // Recovery of the first message has the original. Don't offer Send again with a link-sized copy while it runs.
+    const start = [...useStarts.getState().starts.values()].find((s) => s.message === record.id);
+    if (start === undefined || !useSetup.getState().intents.get(start.tab as AppSessionId)?.draft)
+      void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
+  }
   return null;
 }
 

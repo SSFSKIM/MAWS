@@ -407,6 +407,19 @@ describe('after a quit', () => {
     expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
   });
 
+  it('does not offer Send again with a short copy while the New chat is still recovering', async () => {
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    expect(await read).toBeNull();
+    expect(intentOf(left.message)?.text).toBeNull(); // no actionable copy, until the window that won the start restores it
+    await pass(SHOWN_FIRST_MS + 10);
+    expect(intentOf(left.message)?.doc).toMatchObject({ from: 'box', doc: { attrs: { attachments: [pdf] } } });
+  });
+
   it.each(['box first', 'start first', 'kept on host', 'already uploaded'])('only lets go once the chat holds every first attachment (%s)', async (order) => {
     const big = { ...pdf, id: 'a2', name: 'big.pdf', bytes: 6 * 1024 * 1024, data: 'A'.repeat(8 * 1024 * 1024) };
     putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read both', [pdf, big]), 'v1', { whole: true }) }));
