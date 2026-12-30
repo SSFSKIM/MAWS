@@ -6,15 +6,15 @@ G2 of [RW10](2026-12-30-rw10-supervision-depth-peers-design.md), as built. It ex
 
 1. **Only a real Send wakes a session**, from any state but one: a person stopped it. Then the message stays here and its line asks "Resume & send".
 2. **A setting or a command that this Mac too would start the engine for** may wake a session on X only when it was pressed on that conversation shown at rest, and never one a person stopped. These are model, effort, thinking, permission mode, `/btw`, rewind, MCP on and off and reconnect, and Reload plugins (`WAKES_AT_REST`).
-3. **Everything else belongs to a launch.** It starts nothing and reaches no later launch.
-4. **Five seconds.** A press that couldn't reach X in that time starts nothing later.
+3. **Everything else belongs to a launch.** It starts nothing, and reaches no later launch and no other conversation in the same process (`/clear`). Compact and a message relayed to an agent travel as a send does and belong here too: nobody wrote them to the conversation.
+4. **Five seconds.** A press that couldn't reach X in that time starts nothing later, one that waited behind another message included: "the session isn't running on X. Send it again to start it". A session that runs still takes it.
 5. **A rewind also names the point it was pressed on.** If the conversation went on since, it is refused.
 
 The lists are in [`src/shared/sessions/waking.ts`](../../../src/shared/sessions/waking.ts), with every code and its words.
 
 ## How a press says what it was made on
 
-The window adds `shown {launch, conversation, rows?}` beside the machine a command goes to, read in the press itself, before anything is waited for ([`src/renderer/src/sessions/pressed-on.ts`](../../../src/renderer/src/sessions/pressed-on.ts)). It never leaves this Mac. Main holds the act to it, seals it with that launch as before, and the engine host or sminos compares the launch again as it claims the act. A new act on a session belongs in one of the two lists; one in neither carries no `shown` and is refused for a session on another machine.
+The window adds `shown {launch, conversation, rows?}` beside the machine a command goes to, read in the press itself, before anything is waited for ([`src/renderer/src/sessions/pressed-on.ts`](../../../src/renderer/src/sessions/pressed-on.ts)). It never leaves this Mac. Main holds the act to it, seals it with that launch as before, and the engine host or sminos compares the launch again as it claims the act, and refuses one whose process has ended though its row is still there. A new act on a session belongs in one of the two lists; one in neither carries no `shown` and is refused for a session on another machine.
 
 ## A Send that wakes: one operation
 
@@ -35,19 +35,20 @@ The tab and Peers read one answer. A terminal session's answer is `no-wake` ("th
 
 | Act | Pin before | What a gone launch did before | Pin now | Now |
 |---|---|---|---|---|
-| Send, steer | launch, set after a start | Started the session, a stopped one too, then sent | the conversation | Wakes, but a stopped one asks. A launch that ended on the way: goes to the conversation, once |
+| Send, steer (a steer keeps "now" or "next") | launch, set after a start | Started the session, a stopped one too, then sent | the conversation | Wakes, but a stopped one asks. A launch that ended on the way: goes to the conversation, once |
 | Stop | launch and turn (RW6) | Refused | the same | the same |
 | Answer to a permission, question or plan | launch and request (RW6), read again first | Refused | launch and the request's own event, in one exchange | the same |
 | Answer to a MAWS ask | launch, set after a start | **Started the session**, then "not pending" | launch | Refused |
 | Answer to a pane | live launch | Refused; pressed on the launch before, **reached the later one** | launch | Refused |
+| Compact, a relay to an agent | as a Send | **Started the session** to do it | launch | Refused |
 | Stop a task | launch, set after a start | **Started the session**; the later launch was asked to stop a task of that name | launch, and the engine host knows the task | Refused |
 | Queue: edit, promote, pause, hold, remove | launch, set after a start | **Started the session**, and changed the later launch's queue | launch | Refused |
 | Send now, take back | live launch | Refused; pressed before, reached the later one, which had no such message | launch | Refused |
 | Clear a side question; close a session (`forget`); keep; make a title | launch, set after a start | **Started the session** to do it | launch | Refused |
 | Model, effort, thinking, mode, `/btw`, MCP, Reload plugins | launch, set after a start | **Started the session**, a stopped one too; set on a later launch | launch, or the conversation shown at rest | Wakes only at rest as shown |
 | Rewind | as above, and the engine's own check of the last message | Started the session, a stopped one too | the same, and the point | Refused where it went on |
-| Restore files | as above, with no check | Started the session; **restored over newer work** | the same, and the point (`point`), checked by the engine host | Refused where it went on. The dry run never starts one |
-| Load now, a chip's start | nothing | **Started the session**, a stopped one too | the conversation (`pressed`) | Starts only that conversation, never one stopped |
+| Restore files | as above, with no check | Started the session; **restored over newer work** | the same, and the point (`point`), checked by the engine host | Refused where it went on, and by this app where X can't check it ("update MAWS on X"). The dry run never starts one |
+| Load now, a chip's start | nothing | **Started the session**, a stopped one too | the conversation (`pressed`) | Starts only that conversation, never one stopped; shown running, it joins that launch and starts none |
 
 ### A terminal session
 
@@ -56,7 +57,7 @@ The tab and Peers read one answer. A terminal session's answer is `no-wake` ("th
 | Send | launch, at X's endpoint and again at the bridge | the same. Not running: refused `no-wake`, the words stay here |
 | Stop | launch and turn; **an sminos older than `interrupt.turn` stopped whichever turn ran** | Refused there: "update sminos on X to stop a turn from here", on the control before the press |
 | Answer, decision | launch and the request's digest | the same |
-| Model, command, `/btw`, compact, stop an agent, tell an agent | the launch of the moment it left here, **not the one shown** | the launch shown |
+| Model, command, `/btw`, compact, stop an agent, tell an agent | the launch of the moment it left here, **not the one shown** | the launch shown. A command typed as a message is the conversation's, as a Send |
 | `/background` between press and arrival | The successor is another session with another launch, so nothing reached it; the person read "you can read this session but not act on it" | Nothing reaches it, and the words are "the session has ended or moved on X" |
 
 That last row is what [#943](https://github.com/SSFSKIM/MAWS/issues/943) asks under "an act sealed before the move never reaches the successor"; keeping the row and the pane across the move is still that issue's. [#706](https://github.com/SSFSKIM/MAWS/issues/706), how a steer is drawn before it is read, is unchanged.
@@ -69,7 +70,7 @@ Archive, unarchive, rename, dismiss, acknowledge, fork, a session's draft, deliv
 
 [`src/services/sessions/waking.ts`](../../../src/services/sessions/waking.ts), under the lock every start takes and with nothing running:
 
-- **stopped**: the point file says a person stopped it (`left: 'stopped'`). The stop MAWS makes of an idle session so another program can write it (`ifIdle`) was marked the same; it no longer is. A session put away that way by MAWS from before this asks once; the words sent then clear the mark.
+- **stopped**: the point file says a person stopped it (`left: 'stopped'`), or can't be read, as it is where a Stop couldn't be written. The stop MAWS makes of an idle session so another program can write it (`ifIdle`) was marked the same; it no longer is. A session put away that way by MAWS from before this asks once; the words sent then clear the mark.
 - **moved**: another conversation is there; or, where the press named a point, the conversation went on.
 - A person who starts a stopped session again and says nothing in it leaves it "stopped", as RW6 has it for messages that wait. A Send from another Mac then asks once more.
 
@@ -91,4 +92,5 @@ RW6 read the request again before each answer, to give X its digest. The event's
 
 - A refusal `undelivered` that is itself lost on the way back is told later as "X never got it", not with its reason. Nothing was done either way.
 - A start that failed can leave the session marked as stopped, since the clean-up ends its process as a Stop does; the next Send asks once.
+- A message that waited behind another past the five seconds isn't sent to a session at rest: the person presses again.
 - What a terminal session needs to be woken from here is G8's.

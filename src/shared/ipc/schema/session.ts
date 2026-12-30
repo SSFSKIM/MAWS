@@ -444,7 +444,9 @@ export const SESSION_SEARCH_LIMIT = 50;
  */
 export const SESSION_SEARCH_SESSIONS_MAX = 10_000;
 const c4Commands = {
-  'session.search': { input: z.strictObject({ query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional() }), output: z.strictObject({ hits: z.array(z.strictObject({ appSessionId: AppSessionIdSchema, snippet: z.string().nullable() })), indexing: z.boolean(), incomplete: z.boolean() }), owner: 'machine' },
+  // RW10 X8 (docs/protocol/whose-session.md): `terminal`, asked of another machine: its terminal sessions too, each hit's
+  // `appSessionId` the id its session is listed by and `lane: 'A'` on a terminal's. `sessionId` never leaves the machine, and `within` is never taken from another (src/endpoint/calls.ts).
+  'session.search': { input: z.strictObject({ query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(), within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional() }), output: z.strictObject({ hits: z.array(z.strictObject({ appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional() })), indexing: z.boolean(), incomplete: z.boolean() }), owner: 'machine' },
   'session.list': {
     input: z.strictObject({ includeArchived: z.boolean().optional() }),
     output: z.strictObject({ sessions: z.array(SessionRecordSchema), revision: z.number().int() }),

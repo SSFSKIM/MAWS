@@ -340,6 +340,10 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // no transcript yet (phase 1), cleared when the successor's first summary lands (phase 2). Null means the engine
   // session id; a build from before never writes it, and reads the row as its engine session's.
   { table: 'sessions', column: 'described_session_id', definition: 'TEXT' },
+  // RW10 X8 (docs/protocol/whose-session.md): the only engine session a row has had, which so is whose everything kept under
+  // it is; '' once it had another. Null for a row from before, and it is believed only while it is the row's engine session,
+  // since a build from before re-points a row without it
+  { table: 'sessions', column: 'only_session_id', definition: 'TEXT' },
   // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The facts it needs"): the
   // transcript's facts of the person (`PersonFacts`, JSON), stamped with the size and mtime the same write stores and
   // believed only while they are the row's, as `launch_folder` is: a build from before moves those and never writes this

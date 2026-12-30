@@ -156,7 +156,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'apps/desk-hub/deploy/vm/lane-b.mjs': { kind: 'carrier', verbs: { start: 1, firstMessage: 1 }, from: 'a VM acceptance probe’s session, started with the probe’s own fixed words; no app' },
   'apps/desk-hub/deploy/vm/o15-tools.mjs': { kind: 'carrier', verbs: { start: 1, firstMessage: 1 }, from: 'a production-machine probe’s session, started with the probe’s own fixed prompt; no app' },
   // declarations
-  'src/shared/sessions/waking.ts': { kind: 'declaration', verbs: { command: 3 }, what: 'what a refused send says (RW10 G2)' },
+  'src/shared/sessions/waking.ts': { kind: 'declaration', verbs: { command: 5 }, what: 'what a refused send says, and the acts that say what they were pressed on (RW10 G2)' },
   'src/services/sessions/start-folder.ts': { kind: 'declaration', verbs: { start: 1 }, what: 'the signed start of a session’s record, read for the folder it was given (RW9 F6)' },
   'src/endpoint/by-effect.ts': { kind: 'declaration', verbs: { command: 3 }, what: 'the endpoint’s grading of acts by effect' },
   'src/endpoint/offers.ts': { kind: 'declaration', verbs: { command: 3, start: 2 }, what: 'the endpoint’s offers' },

@@ -358,6 +358,8 @@ export class Members implements RecordSource, CheckoutSource {
   /** RW8: when the last link was lost, or this process began without one. */
   #unlinkedAt: number;
   readonly #onSettled = new Set<() => void>();
+  /** RW10 X8: the sessions leaving one lane for the other in this moment. */
+  readonly #turning = new Set<string>();
   /** MAWS #1098: the restatement of the link still held has closed, whatever it deferred. */
   #restated = false;
   /** MAWS #1098: the frames and prestart words being taken, a replay waiting its turn included: a member they place may not be held yet. */
@@ -475,6 +477,11 @@ export class Members implements RecordSource, CheckoutSource {
    */
   linked(): boolean {
     return this.#linked;
+  }
+
+  /** RW10 X8 (`RecordSource`). */
+  knows(engineSession: string): boolean {
+    return this.#linked && !this.#turning.has(engineSession) && !this.#pins.isEarly(engineSession);
   }
 
   /** RW8 (`RecordSource`): not linked, or a member's first frame still held early or on its turn (whose it is was said, and isn't known here), and not for long. */
@@ -595,7 +602,10 @@ export class Members implements RecordSource, CheckoutSource {
     // Interfaces §E): `gone` withdraws the listing under the old lane and drops what notify and the join kept of it,
     // and the frame is then the session's first.
     const held = this.#members.get(member.session);
-    if (held !== undefined && held.lane !== member.lane) await this.gone(member.session);
+    if (held !== undefined && held.lane !== member.lane) {
+      this.#turning.add(member.session); // RW10 X8: what is told as it leaves reads no record as none yet
+      await this.gone(member.session).finally(() => this.#turning.delete(member.session));
+    }
     if (restates) this.#unrestated?.delete(member.session);
     const before = this.#members.get(member.session);
     this.#members.set(member.session, member);
