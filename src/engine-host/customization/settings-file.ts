@@ -1,15 +1,13 @@
-// A settings writer has no shared lock with Claude Code. Rename takes exactly the
-// file that stood there (not what a hard link a moment earlier would have saved).
-// Only link, which cannot replace, publishes or restores. Even a writer that
-// already has the old inode open keeps writing into what we keep. Keep a separate
-// after-image too: an editor may replace or truncate our version on the next tick.
+// A settings writer has no common lock with Claude Code. Keep the old inode
+// linked while publishing in one rename, so the user's rules never disappear.
+// A change before the rename restarts the edit; one across it is kept and told.
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { SettingsEnd } from '@shared/customized/act';
 import { isKeyFile } from '@shared/customized/plain';
 import { within } from '@shared/machine/home-folders';
-import { Moved, Published, recover, swap } from './file-swap';
+import { Moved, recover, swap } from './file-swap';
 import { bytesOf, lookingAt, type Where } from './files';
 import type { Looking } from './look';
 
@@ -100,15 +98,14 @@ export async function put(place: Place, path: string, limit: number, edit: (read
         again: async () => {
           await before?.();
           await check();
-          if (!await matches(file)) throw new Moved();
         },
       });
       await check();
       const read = await readAt(file, limit);
       return { is: read?.bytes.equals(next.bytes) ? 'done' : 'unknown', ...(kept && { kept }) };
     } catch (error) {
-      if (error instanceof Published) return { is: 'refused', why: 'disk', part: true };
       if (!(error instanceof Moved)) throw error;
+      if (error.kept) return { is: 'changed', part: true, kept: error.kept };
     }
   }
   return { is: 'refused', why: 'restless' };

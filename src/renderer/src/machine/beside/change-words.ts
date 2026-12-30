@@ -201,6 +201,7 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
     stopped: ['undone', 'Stopped in the middle'], 'not-begun': ['undone', 'Not begun'], unknown: ['unknown', 'begun, and what became of it isn’t known'],
   };
   if (end === null) return { part: 'unknown', words: stands === 'going' ? '' : 'what became of it isn’t known' };
+  if (isSettingDo(thing.do) && end.is === 'changed' && end.part && end.kept) return { part: 'undone', words: `It changed on ${machine} while MAWS was saving it. Check the file and the copy that was kept` };
   const partly = end.part === true ? '. Part of it was done before that' : '';
   if (end.is === 'refused') return { part: 'undone', words: `${REFUSED(machine)[end.why ?? 'claude']}${partly}` };
   if (end.is === 'already' && end.unset === true) return { part: 'yours', words: 'was there already, and its options were left as they are' };

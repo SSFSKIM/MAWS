@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { buildSync } from 'esbuild';
+import { statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +9,7 @@ import { ItemSchema } from '@shared/customized/act';
 import { REPLACED_FOLDER } from '@shared/customized/act-files';
 import type { SettingsItem } from '@shared/customized/act-settings';
 import { applySettings, type SettingsDeps } from './apply-settings';
-import { Moved, swap } from './file-swap';
+import { Moved, recover, swap } from './file-swap';
 import { put } from './settings-file';
 import { lookAt } from './look';
 
@@ -150,19 +153,21 @@ it('never replaces the competing writer, including after every preparation, and 
   expect(await readdir(folder)).toEqual(['settings.json']);
 });
 
-it('never publishes over a rename in the gap, nor rolls back over it after a failed link', async () => {
+it('checks the live name again after comparing the linked inode', async () => {
   await writeFile(file, '{"old":1}');
   await writeFile(file + '.other', '{"new":2}');
   await expect(swap({
     root: folder, where: { home, platform: 'linux' }, place: file, old: true, kind: 'file',
     prepare: async (path) => writeFile(path, '{"mine":3}'), again: async () => {}, halt: () => {},
     matches: async (taken) => {
+      expect(await contents()).toBe('{"old":1}');
       expect(await readFile(taken, 'utf8')).toBe('{"old":1}');
       await rename(file + '.other', file);
       return true;
     },
   })).rejects.toBeInstanceOf(Moved);
   expect(await contents()).toBe('{"new":2}');
+  await recover(folder, { home, platform: 'linux' });
   expect(await kept()).toContain('{"old":1}');
 });
 
@@ -180,36 +185,78 @@ it('leaves a changed script and its command alone if their destination names ali
   expect(await contents()).toBe('{}');
 });
 
-it('keeps writes through an already open descriptor, and an independent after-image when a later save truncates ours', async () => {
+it('keeps an open handle’s late write, tells of it, and never puts a second copy of ours in the Trash', async () => {
   await writeFile(file, '{}');
   const editor = await open(file, 'r+');
+  let compared = false;
   try {
-    expect(await act({ do: 'variable-put', id: 'PROJECT', was: 'absent', json: '"maps"' })).toMatchObject({ is: 'done' });
-    await editor.writeFile('{"editor":1}');
-    await writeFile(file, '{"another":2}');
-    const all = (await kept()).map((text) => JSON.parse(text));
-    expect(all).toContainEqual({ editor: 1 });
-    expect(all).toContainEqual({ env: { PROJECT: 'maps' } });
-    expect(await contents()).toBe('{"another":2}');
+    const stopped = () => {
+      if (statSync(file).nlink > 1) { // Stop is read again after the final comparison
+        compared = true;
+        writeFileSync(editor.fd, '{"editor":1}');
+      }
+      return false;
+    };
+    const result = await put({ where: { home, folder, platform: 'linux' }, key, stopped }, 'settings.json', 1024,
+      () => ({ bytes: Buffer.from('{"mine":1}') }));
+    expect(compared).toBe(true);
+    expect(result).toEqual({ is: 'changed', part: true, kept: 'folder' });
+    expect(await kept()).toEqual(['{"editor":1}']);
+    expect(await contents()).toBe('{"mine":1}');
   } finally { await editor.close(); }
 });
 
-// The other writer replaces by rename, without taking any lock of ours. Even when the winner
-// replaces the loser's version whole, each side's exact bytes must still be recoverable.
-it('races an independent writer repeatedly without losing either version', async () => {
-  for (let round = 0; round < 20; round++) {
-    const before = '{"old":' + round + '}';
-    const theirs = '{"their":' + round + '}';
-    const mine = { do: 'setting-put', id: 'mine', json: String(round), was: 'absent' } as const;
-    await writeFile(file, before);
-    await writeFile(file + '.other', theirs);
-    const [end] = await Promise.all([act(mine), (async () => {
-      await new Promise((resolve) => setTimeout(resolve, round % 7));
-      await rename(file + '.other', file);
-    })()]);
-    expect(['done', 'changed', 'unknown']).toContain(end.is);
-    const all = [await contents(), ...await kept()].map((text) => JSON.parse(text) as Record<string, number>);
-    expect(all.some((v) => v.their === round)).toBe(true);
-    expect(all.some((v) => v.mine === round)).toBe(true);
+// A child exits without finally or recovery, at each side of the publication.
+// A fresh reader must always see the deny rule under the original name.
+it('leaves the old or new settings standing after a crash at every step', async () => {
+  const module = join(root, 'swap.cjs');
+  buildSync({ entryPoints: [join(__dirname, 'file-swap.ts')], bundle: true, platform: 'node', format: 'cjs',
+    outfile: module, alias: { '@shared': join(__dirname, '../../shared') }, logLevel: 'silent' });
+  const old = '{"permissions":{"deny":["Edit"]}}';
+  const next = '{"permissions":{"deny":["Edit"]},"mine":true}';
+  const writer = `
+    const [mod, home, step, next] = process.argv.slice(1);
+    const { swap } = require(mod);
+    const { writeFile } = require('node:fs/promises');
+    const root = home + '/.claude', place = root + '/settings.json';
+    const crash = name => { if (name === step) process.exit(42); };
+    let linked = false;
+    swap({ root, where: { home, platform: 'linux' }, place, old: true, kind: 'file',
+      prepare: async path => { await writeFile(path, next); crash('prepared'); },
+      again: async () => crash('checked'),
+      matches: async () => { crash(linked ? 'published' : 'linked'); linked = true; return true; },
+      halt: () => { if (linked) crash('last check'); },
+      save: async () => { crash('keeping'); return 'folder'; },
+    }).then(() => process.exit(1)).catch(e => { console.error(e); process.exit(2); });
+  `;
+  for (const step of ['prepared', 'checked', 'linked', 'last check', 'published', 'keeping']) {
+    await writeFile(file, old);
+    const child = spawnSync(process.execPath, ['-e', writer, module, home, step, next], { encoding: 'utf8', timeout: 10_000 });
+    expect(child.status, step + ': ' + child.stderr).toBe(42);
+    const expected = step === 'published' || step === 'keeping' ? next : old;
+    expect(await contents(), step).toBe(expected);
+    await recover(folder, { home, platform: 'linux' });
+    expect(await contents(), step).toBe(expected);
+  }
+});
+
+// One open inode and two independent writers. A write before the comparison is
+// folded in; a write through the displaced inode survives in the kept file.
+it('races an editor repeatedly and folds in or keeps its edit', async () => {
+  for (let round = 10; round < 30; round++) {
+    await writeFile(file, '{"their":99}');
+    const editor = await open(file, 'r+');
+    try {
+      const mine = { do: 'setting-put', id: 'mine', json: String(round), was: 'absent' } as const;
+      const [end] = await Promise.all([act(mine), (async () => {
+        await new Promise((resolve) => setTimeout(resolve, round % 12));
+        await editor.write(String(round), 9, 'utf8');
+      })()]);
+      expect(['done', 'changed']).toContain(end.is);
+      const live = JSON.parse(await contents()) as { mine: number; their: number };
+      expect(live.mine).toBe(round);
+      const all = [live, ...((await kept()).map((text) => JSON.parse(text) as { their: number }))];
+      expect(all.some((v) => v.their === round)).toBe(true);
+    } finally { await editor.close(); }
   }
 });

@@ -89,6 +89,10 @@ describe('the words', () => {
     expect([came(null), came({ is: 'unknown' }), came({ is: 'stopped', part: true }), came({ is: 'stopped' }), came({ is: 'not-begun' }, { refused: 'busy' })]).toEqual([
       'Whether maps was updated isn’t known.', 'Whether maps was updated isn’t known.', 'maps was only partly updated.', 'maps wasn’t updated.', 'Another change of studio is under way. Nothing was done.',
     ]);
+    const late = endOf({ do: 'setting-put', id: 'theme', end: { is: 'changed', part: true, kept: 'folder' } }, 'studio', 'over');
+    expect(late.part).toBe('undone');
+    expect(late.words).toContain('while MAWS was saving');
+    expect(late.words).not.toContain('it was left');
     const said = (end: End) => endOf({ do: 'plugin-update', id: 'maps@tools', end }, 'studio', 'over').words;
     expect([said({ is: 'refused', why: 'no-newer', part: true }), said({ is: 'already', unset: true })]).toEqual(['Its marketplace on studio has nothing newer. Part of it was done before that', 'was there already, and its options were left as they are']);
     expect(lineOf(line({ do: 'plugin-update', group: 'otherwise', no: 'other-marketplace' }), 'studio').words).toBe('On studio it comes from another marketplace named cartographers');

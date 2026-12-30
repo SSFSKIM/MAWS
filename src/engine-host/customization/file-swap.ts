@@ -100,14 +100,14 @@ export async function sweepReplaced(home: string, now: number): Promise<void> {
 }
 
 const Swap = z.strictObject({
-  pid: z.number().int().positive(), place: z.string(), parent: z.string(), box: z.string(), was: z.string().nullable(), made: z.string().nullable(), after: z.string().optional(),
+  pid: z.number().int().positive(), place: z.string(), parent: z.string(), box: z.string(), was: z.string().nullable(), made: z.string().nullable(),
 });
 type Swap = z.infer<typeof Swap>;
 const active = new Set<string>();
 const registry = (root: string, id: string) => join(root, `.maws-swap-${id}.json`);
 const slots = (place: string, id: string) => {
   const box = join(dirname(place), `.maws-${id}`);
-  return { box, was: join(box, 'was'), made: join(box, 'new'), after: join(box, 'after'), spent: join(box, 'spent') };
+  return { box, was: join(box, 'was'), made: join(box, 'new'), spent: join(box, 'spent') };
 };
 type Slots = ReturnType<typeof slots>;
 
@@ -115,7 +115,7 @@ async function checked(file: string, s: Swap, paths: Slots): Promise<void> {
   requireIt(JSON.stringify(await read(file)) === JSON.stringify(s));
   requireIt(await identity(dirname(s.place)) === s.parent && await identity(paths.box) === s.box && (await lstat(paths.box)).isDirectory());
   for (const name of await readdir(paths.box)) {
-    const expected = name === 'was' || name === 'spent' ? s.was : name === 'new' ? s.made : name === 'after' ? s.after ?? null : null;
+    const expected = name === 'was' || name === 'spent' ? s.was : name === 'new' ? s.made : null;
     requireIt(expected !== null && await identity(join(paths.box, name)) === expected);
   }
 }
@@ -123,7 +123,7 @@ async function checked(file: string, s: Swap, paths: Slots): Promise<void> {
 async function clean(file: string, s: Swap, paths: Slots): Promise<void> {
   await checked(file, s, paths);
   if (await identity(paths.was) !== null) return; // the only copy may still be here
-  for (const path of [paths.made, paths.spent, paths.after]) await rm(path, { recursive: true, force: true });
+  for (const path of [paths.made, paths.spent]) await rm(path, { recursive: true, force: true });
   await rmdir(paths.box);
   await unlink(file);
 }
@@ -154,15 +154,10 @@ async function mend(root: string, where: Home): Promise<void> {
     await checked(file, s, paths);
     if (await identity(paths.was) !== null) {
       const current = await identity(s.place);
-      if (current === null && s.after) {
-        // A settings writer never replaces a file even in recovery.
-        await install(paths.was, s.place);
-        await retained(paths, s.place, where);
-      } else if (current === null) await rename(paths.was, s.place);
+      if (current === null) await rename(paths.was, s.place);
       else if (current === s.was) await unlink(paths.was); // both names still refer to the old instruction
       else await retained(paths, s.place, where);
     }
-    if (s.after && await identity(paths.after) === s.after && await identity(s.place) === s.made) await keep(paths.after, 'after-' + basename(s.place), where);
     await clean(file, s, paths);
   }
 }
@@ -176,8 +171,10 @@ export function recover(root: string, where: Home): Promise<void> {
   return work;
 }
 
-export class Moved extends Error {}
-export class Published extends Error {} // it was installed but its retention couldn't be confirmed
+export class Moved extends Error {
+  /** Set only when the old inode changed during publication and has been kept. */
+  constructor(readonly kept?: Kept) { super(); }
+}
 
 type Change = {
   root: string; where: Home; place: string; old: boolean; kind: 'file' | 'folder' | 'remove';
@@ -185,15 +182,9 @@ type Change = {
   again(): Promise<void>;
   halt(): void;
   save?: (path: string) => Promise<Kept>;
-  /** P5: compare the file actually displaced, publish only into a free name,
-   * and keep a separate after-image against a concurrent save from an editor. */
+  /** Settings and scripts: compare the linked file either side of the rename. */
   matches?(path: string): Promise<boolean>;
 };
-
-async function install(from: string, to: string): Promise<boolean> {
-  try { await link(from, to); return true; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
-}
 
 /** Stage and commit on the destination volume. A failed rollback leaves "was" and the record for recovery. */
 export async function swap({ root, where, place, old, kind, prepare, again, halt, save, matches }: Change): Promise<Kept | null> {
@@ -208,48 +199,44 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
   try {
     if (kind === 'folder') await mkdir(made, { mode: old ? (await lstat(place)).mode & 0o777 : 0o755 });
     if (kind === 'file') await (await open(made, 'wx', 0o600)).close();
-    if (matches) await (await open(paths.after, 'wx', 0o600)).close();
-    s = { pid: process.pid, place, parent: (await identity(dirname(place)))!, box: (await identity(box))!, was: await identity(place), made: await identity(made), ...(matches && { after: (await identity(paths.after))! }) };
+    s = { pid: process.pid, place, parent: (await identity(dirname(place)))!, box: (await identity(box))!, was: await identity(place), made: await identity(made) };
     if ((s.was !== null) !== old) throw new Moved();
     await record(file, s);
     written = true;
     if (kind !== 'remove') await prepare(made);
-    if (matches) await prepare(paths.after);
     await again();
     await checked(file, s, paths);
     if (await identity(place) !== s.was) throw new Moved();
     requireIt(await identity(made) === s.made && await identity(was) === null);
     halt();
-    if (matches) {
-      if (old) await rename(place, was);
-      try {
-        if (old && !(await matches(was))) throw new Moved();
-        halt();
-        if (!(await install(made, place))) throw new Moved();
-      } catch (error) {
-        // Even when a new inode came in at the last instant, we hold the
-        // one that stood there. Restore it only if nobody has written since.
-        if (old) {
-          await install(was, place);
-          await retained(paths, place, where, save);
-        }
-        throw error;
-      }
-      try {
-        const kept = await keep(paths.after, 'after-' + basename(place), where);
-        return old ? await retained(paths, place, where, save) : kept;
-      } catch { throw new Published(); }
-    }
     if (!old) {
-      if (kind === 'file') await link(made, place);
+      if (kind === 'file') await link(made, place).catch((error: NodeJS.ErrnoException) => {
+        if (matches && error.code === 'EEXIST') throw new Moved();
+        throw error;
+      });
       else await rename(made, place);
       return null;
     }
     if (kind === 'file') await link(place, was);
     else await rename(place, was); // removal detaches even a link, never its target
+    if (matches && await identity(was) !== s.was) {
+      // Another rename won before the link. Its inode isn't the one in our record.
+      await retained(paths, place, where, save);
+      throw new Moved();
+    }
+    let kept: Kept;
+    let changed = false;
     try {
+      if (matches) {
+        // A new Claude must always find the deny rules, even if we crash now.
+        // Compare the actual linked inode and leave only the rename after lstat.
+        if (!await matches(was)) throw new Moved();
+        halt();
+        if (await identity(place) !== s.was) throw new Moved();
+      }
       if (kind !== 'remove') await rename(made, place);
-      return await retained(paths, place, where, save);
+      if (matches) changed = !await matches(was).catch(() => false);
+      kept = await retained(paths, place, where, save);
     } catch (error) {
       await checked(file, s, paths);
       if (await identity(was) === s.was) {
@@ -263,13 +250,14 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
       }
       throw error;
     }
+    if (changed) throw new Moved(kept);
+    return kept;
   } finally {
     try {
       if (s && written) await clean(file, s, paths).catch(() => {});
       else {
         // Before publication only the empty slot can be ours.
         if (kind === 'folder') await rmdir(made).catch(() => {});
-        if (matches) await unlink(paths.after).catch(() => {});
         if (kind === 'file') await unlink(made).catch(() => {});
         await rmdir(box).catch(() => {});
       }
