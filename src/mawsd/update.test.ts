@@ -1,6 +1,6 @@
 // `mawsd install --update` (RW11 H5; docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md, "Update"): what
 // was confirmed on another Mac is compared on the machine, under the install lock and again directly before the flip.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -103,6 +103,19 @@ describe('another one is refused `changed`, with nothing touched', () => {
     rmSync(join(profile(), 'mawsd', 'endpoint', 'machine-key.json'));
     await expect(update()).rejects.toEqual(refused('changed', { what: 'key' }));
     untouched();
+  });
+  it('knows its own release by its real path, where the home is reached through a link', async () => {
+    const real = join(realpathSync(root()), 'releases', name(OLD), 'runtime/bin/node');
+    const link = `${home}-link`;
+    symlinkSync(home, link);
+    home = link;
+    try {
+      const { release } = await update({}, NEW, { exeOf: () => real });
+      expect(release).toMatchObject({ flipped: true, previous: name(OLD) });
+    } finally {
+      home = realpathSync(link);
+      rmSync(link);
+    }
   });
   it('a process that runs from no release of ours is another build', async () => {
     await expect(update({}, NEW, { exeOf: () => '/usr/bin/node' })).rejects.toEqual(refused('changed', { what: 'build' }));

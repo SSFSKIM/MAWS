@@ -105,6 +105,16 @@ describe('what a machine said of itself', () => {
     expect(l.heard()!.facts!.parts.claude!.is).toBe('missing');
   });
 
+  it('names the start of its mawsd, and whether that is its word of now; not kept over a restart of this app', () => {
+    const l = lab();
+    expect(l.said.start(MINI)).toBeNull();
+    l.tell(l.says());
+    expect(l.said.start(MINI)).toEqual({ start: 'start-1', live: true });
+    l.s.link!.lose();
+    expect(l.said.start(MINI)).toEqual({ start: 'start-1', live: false });
+    expect(restarted(l).said.start(MINI)).toBeNull();
+  });
+
   it('a feed that ends alone leaves nothing live, and is asked again unless this channel refuses it', () => {
     const l = lab();
     l.tell(l.says());
