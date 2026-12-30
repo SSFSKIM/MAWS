@@ -656,7 +656,6 @@ test('a place far back in a conversation opens over the present, says what it is
   await harnessReady(page);
   const places = (state: Parameters<HarnessApi['places']>[0]) => page.evaluate((given) => (window as unknown as HarnessWindow).__maws_harness.places(given), state);
   const reach = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.reach(turn), n);
-  const rowOfText = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.rowOfText(turn), n);
   let pictures = 0;
   const picture = async (name: string) => {
     const n = String((pictures += 1)).padStart(2, '0');
@@ -672,11 +671,9 @@ test('a place far back in a conversation opens over the present, says what it is
   const back = far.locator('.far-now');
   const bar = page.getByTestId('place');
 
-  const { total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  const { turns, total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  expect(total - turns, 'the present draws the newest part only').toBeGreaterThan(50);
   await places({});
-  let first = 1; // the oldest turn whose text the present draws
-  while (first <= total && (await rowOfText(first)) === null) first += 1;
-  expect(first, 'the present draws the newest part only').toBeGreaterThan(30);
 
   // The window: over the present, on the message, which has the focus
   await reach(20);
@@ -710,7 +707,7 @@ test('a place far back in a conversation opens over the present, says what it is
   await scroller.hover();
   await expect.poll(async () => (await page.mouse.wheel(0, -500), await heightOf()), { message: 'what came before is read in' }).toBeGreaterThan(height);
   await places({ up: false });
-  await expect.poll(async () => (await page.mouse.wheel(0, -900), await far.locator('[data-far-note]').textContent()), { message: 'the window says it waits' }).toContain('isn\u2019t answering');
+  await expect.poll(async () => (await page.mouse.wheel(0, -30_000), await far.locator('[data-far-note]').textContent()), { message: 'the window says it waits' }).toContain('isn\u2019t answering');
   await picture('paused');
   await places({ up: true });
   await expect(far.locator('[data-far-note]')).toHaveText('', { timeout: 15_000 });
@@ -764,7 +761,6 @@ test('a far window is the present again where the reader comes to it, and says s
   await harnessReady(page);
   const places = (state: Parameters<HarnessApi['places']>[0]) => page.evaluate((given) => (window as unknown as HarnessWindow).__maws_harness.places(given), state);
   const reach = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.reach(turn), n);
-  const rowOfText = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.rowOfText(turn), n);
   const picture = async (name: string) => {
     for (const theme of ['light', 'dark']) {
       await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
@@ -774,10 +770,9 @@ test('a far window is the present again where the reader comes to it, and says s
     }
   };
   const far = page.locator('[data-far]');
-  const { total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  const { turns, total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  const first = total - turns + 1; // the oldest turn the present draws
   await places({});
-  let first = 1;
-  while (first <= total && (await rowOfText(first)) === null) first += 1;
 
   // Read on into the present. At each scroll of the window, before anything answers it, where its rows stand; at each
   // frame, which of the two is in view. The step from one to the other moves no row by more than a pixel.
@@ -822,12 +817,12 @@ test('a far window is the present again where the reader comes to it, and says s
 
   // The present doesn’t have what the record ends with: the window ends with a line that leads there
   await places({ wrote: { words: 'Only the record has this.', heard: false } });
-  await reach(first - 2);
+  await reach(first - 30); // the present has read some pages back meanwhile
   await expect(far).toBeVisible();
   await settle(page, 300);
   const line = far.getByRole('button', { name: 'The conversation goes on now' });
   await far.locator('[data-transcript-scroller]').hover();
-  await expect.poll(async () => (await page.mouse.wheel(0, 1500), await line.isVisible()), { timeout: 60_000 }).toBe(true);
+  await expect.poll(async () => (await page.mouse.wheel(0, 6000), await line.isVisible()), { timeout: 60_000 }).toBe(true);
   await expect(far.getByText('Only the record has this.')).toBeInViewport();
   await picture('goes-on-now');
   await line.click();

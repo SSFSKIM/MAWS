@@ -939,7 +939,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 /* RW10: a far window over the tab's transcript, and what the way to a place says. Its heading is a line of the transcript's
    own top, in the reading column; "Back to now" stands where a reader looks for the end, in the middle of its foot. */
 .far { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--bg); outline: none; }
-.far-heading { flex: none; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-ui-sm); }
+.far-heading { flex: none; overflow: hidden; scrollbar-gutter: stable; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .far-heading > div { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
 .far-heading h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: inherit; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .far-heading [data-far-note] { flex: 1 1 auto; min-width: 0; text-align: end; }
