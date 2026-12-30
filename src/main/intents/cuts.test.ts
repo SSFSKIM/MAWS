@@ -579,6 +579,19 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     }
   });
 
+  it('allows a short cut while the page is still uploading attachments after the press grace', async () => {
+    const { app, machine } = await running();
+    const id = '00000000-0000-4000-8000-000000000101';
+    app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft: null, stored: false, after: false, files: true, text: 'caption', doc: null }, app.page);
+    await pass(6_000);
+    app.cut();
+    await pass(500);
+    app.back();
+    app.go(id, 'caption');
+    await pass(100);
+    expect(machine.ran).toEqual(['caption']);
+  });
+
   it('the channel goes again as the grace ends, the link not yet saying so: nothing goes on the next one', async () => {
     const { app, machine } = await running();
     app.cut();

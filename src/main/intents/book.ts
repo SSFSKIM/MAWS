@@ -154,7 +154,7 @@ type Rec = {
   holder: ClientRef | null;
   run: Run | null;
   /** During a loss, the latest the channel may return for this press. */
-  backBy?: number;
+  backBy?: { at: number; inherited: boolean };
   /** Ends what follows its present stand: the grace's watch, a terminal's fate. */
   off: (() => void) | null;
 };
@@ -1067,12 +1067,15 @@ export class IntentBook {
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
     if (!reach.up() || this.deps.now() >= firstBy) return this.#never(rec, noAnswerWords(machine), 'offline');
-    const until = Math.min(firstBy, rec.pressedAt + GRACE_MS);
+    const until = rec.pressedAt + GRACE_MS;
     const lost = () => {
       const now = this.deps.now();
-      rec.backBy ??= now < until ? until : now + SWAP_MS;
+      rec.backBy ??= { at: now < until ? until : now + SWAP_MS, inherited: false };
     };
-    if (!reach.channel()) lost();
+    if (!reach.channel()) {
+      if (firstBy < Infinity) rec.backBy = { at: Math.min(until, firstBy), inherited: true };
+      else lost();
+    }
     const look = () => {
       if (rec.off !== off) return;
       const late = this.#late(rec, way);
@@ -1087,7 +1090,7 @@ export class IntentBook {
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
     };
-    const timer = setTimeout(look, Math.max(0, until - this.deps.now()));
+    const timer = setTimeout(look, Math.max(0, Math.min(firstBy, until) - this.deps.now()));
     const changed = reach.onChange(look, lost);
     const off = () => {
       delete rec.backBy;
@@ -1105,8 +1108,8 @@ export class IntentBook {
     const now = this.deps.now();
     if (reach === null) return false;
     // After sleep, acts drain before the timer or return notice runs. A first Send may have less time left.
-    if (now >= (rec.backBy ?? Infinity)) return true;
-    return now >= rec.pressedAt + GRACE_MS && !(rec.run === null && rec.files ? reach.up() : reach.channel());
+    if (rec.run === null && rec.files && !rec.backBy?.inherited) return now >= rec.pressedAt + GRACE_MS && !reach.up();
+    return now >= (rec.backBy?.at ?? Infinity) || (now >= rec.pressedAt + GRACE_MS && !reach.channel());
   }
 
   /** One that may have left and whose answer this process does not wait for: its ledger is asked, to the horizon. */
