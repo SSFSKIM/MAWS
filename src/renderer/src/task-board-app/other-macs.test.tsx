@@ -681,6 +681,19 @@ describe('an act taken back (section 4)', () => {
 });
 
 describe('a sign-out while a press is on its way', () => {
+  it('a picture picked before sign-out cannot be uploaded for a new member of the same machine', async () => {
+    const record = readOf(APPROVE, 12);
+    await opened(heldOf([mini({ set: 12 })], { [MINI]: [record] }));
+    const admitted = otherMacHost(MINI, fake.client).admit!();
+    expect(admitted()).toBe(true);
+    await act(async () => fake.event('org.changed', registered({ session: 'signed-out' })));
+    await changed({ connection: { state: 'off' }, machines: [], untold: [] });
+    await act(async () => fake.event('org.changed', registered({ member: { id: 'another', email: 'another@example.test' } })));
+    await changed({ connection: { state: 'up' }, machines: [mini({ set: 12 })], records: [{ machine: MINI, kind: 'task', put: [record], drop: [] }] });
+    expect(otherMacHost(MINI, fake.client).takesFiles).toBe(true);
+    expect(admitted()).toBe(false);
+  });
+
   it.each([
     ['taken', { sent: 'recorded', press: PRESS }],
     ['refused', { sent: 'no', message: 'too many waiting', press: PRESS }],

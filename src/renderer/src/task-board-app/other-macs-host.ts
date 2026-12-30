@@ -43,7 +43,7 @@ export function otherMacHost(machine: string, client: MawsBridge = ipc): StoreBo
   return storeBoardHost({
     machine,
     copy: otherMacs,
-    attachments: true,
+    fileGeneration: otherMacs.generation,
     acts: {
       press: (act) => otherMacs.press(act),
       again: otherMacs.again,

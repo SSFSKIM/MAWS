@@ -4771,6 +4771,11 @@ test('RW10 G10: a task on B takes a picture from the Tasks page and offers Done 
         prepare: ({ claudeConfigDir, sminosHome }) => {
           seedTranscript(claudeConfigDir, cwd, session.engine, rows);
           seedStore(sminosHome, step);
+          // Start without the pin's placeholder attachments: only the picture chosen on A should be here.
+          const state = join(sminosHome, 'tasks', 'state.json');
+          const board = JSON.parse(readFileSync(state, 'utf8'));
+          board.tasks.t1.files = [];
+          writeFileSync(state, JSON.stringify(board));
           rmSync(join(sminosHome, 'tasks', 'files', id + '.png'));
           stageStep(sminosHome, step);
         },

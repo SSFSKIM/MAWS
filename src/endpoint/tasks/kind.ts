@@ -210,6 +210,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
   /** The door's version the latest `admit` read; null where it could not be read. An admission stands while it is its own. */
   let doorSeen: number | null = null;
   const pressLogged = new Set<string>();
+  const listed = (read: TaskHeld, task: string) => read.ids.has(task) && (read.lapses.get(task) ?? Infinity) > deps.now();
 
   const once = (key: string, line: string) => {
     if (logged.has(key)) return;
@@ -559,19 +560,23 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       const answer = doorAnswer(ran, line.key);
       if (answer.is !== 'receipt') return answer;
       if (answer.receipt.act !== line.act) return { is: 'wait', why: 'door-unread' };
-      return answer.receipt.verdict === 'not-kept' ? null : answer;
+      if (answer.receipt.verdict !== 'not-kept') return answer;
+      if (!read || !stands()) return { is: 'wait', why: 'board-moved' };
+      return listed(read, line.task) ? null : { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
     },
 
     async stage(press, files, holds) {
       const read = held;
       const task = press.record;
-      if (!read || !task || !read.ids.has(task)) return { ok: false, refusal: 'malformed', detail: 'no-record' };
-      const stands = () => holds() && present(read.under) && read.standing() && !deps.readOnly() && (read.lapses.get(task) ?? Infinity) > deps.now();
+      if (!read || !task) return { ok: false, wait: 'board-moved' };
+      const stands = () => holds() && present(read.under) && read.standing() && !deps.readOnly() && listed(read, task);
+      if (!listed(read, task)) return { ok: false, refusal: 'switched-off', detail: 'no-record' };
       for (const id of press.bytes) {
         const path = files.get(id);
         if (!path) return { ok: false, refusal: 'file-missing' };
         const staged = await source.stage(path, stands);
         if (!staged.ok) {
+          if (!listed(read, task)) return { ok: false, refusal: 'switched-off', detail: 'no-record' };
           if (staged.why === 'kind' || staged.why === 'too-large') return { ok: false, refusal: 'malformed', detail: 'file' };
           return { ok: false, wait: 'stage' };
         }
@@ -593,10 +598,9 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (read === null || set === null || !judged()) return { is: 'wait', why: 'board-moved' };
       // a task the held read sent, and the reader still lists: a closed one past its lapse is gone from the reader with no
       // write of the store, and the door would still act on it
-      const lapsed = (): boolean => (read.lapses.get(line.task) ?? Infinity) <= deps.now();
-      if (!read.ids.has(line.task) || lapsed()) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
+      if (!listed(read, line.task)) return { is: 'refusal', refusal: 'switched-off', detail: 'no-record' };
       // the same look, asked once the command is found and before it is spawned, the engine's judgment last (MAWS #1074)
-      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && !lapsed() && ctx.holds());
+      const ran = await source.hand(doorText(press.lines[0]!, ctx.recorded, set), () => judged() && listed(read, line.task) && ctx.holds());
       if (ran.ran && ran.code === 3) pressOnce(`${press.key}:3`, `endpoint: the store's ${TASK_KIND} door refused to run for press ${press.key} (exit 3); it waits`);
       const answer = doorAnswer(ran, line.key);
       if (answer.is === 'wait' && answer.why === 'door-unread') pressOnce(`${press.key}:0`, `endpoint: the store's ${TASK_KIND} door printed no verdict of press ${press.key}'s line (exit 0); it waits`);

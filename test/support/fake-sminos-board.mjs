@@ -343,7 +343,8 @@ if (SEVEN && verb === 'file') file(rest);
 // A sminos of before the set's version 7 knows neither, as argparse says of a verb it does not know
 if (verb === 'stage' || verb === 'file') die(2, `sminos: task ${verb}: argument <verb>: invalid choice: '${verb}' (choose from 'assign', 'revise', 'comment', 'withdraw', 'reopen', 'show', 'list', 'waiting', 'done', 'decline', 'act', 'remind', 'shown', 'status')`);
 if (TWELVE && verb === 'kept') {
-  const { press: _press, ...line } = JSON.parse(stdin);
+  const line = JSON.parse(stdin);
+  delete line.press;
   const { v, key, act } = line;
   const prior = readStore()?.applied?.[key];
   const verdict = !prior ? { v, key, act, verdict: 'not-kept' }
@@ -452,7 +453,8 @@ function replay(dir) {
       rewritten.wake = got.wake;
       wakes.push([got.key, got.wake]);
     }
-    if (unpressed(JSON.stringify(rewritten)) !== unpressed(text)) die(1, `stand-in board: line ${i + 1} differs from ${step.name}'s in more than its key, its wake and its press`);
+    // A store press can put the key first. Compare as the door does; repeats above still need the original bytes.
+    if (digestOf(JSON.parse(unpressed(JSON.stringify(rewritten)))) !== digestOf(JSON.parse(unpressed(text)))) die(1, `stand-in board: line ${i + 1} differs from ${step.name}'s in more than its key, its wake and its press`);
     if (got.press !== undefined && got.press.at !== want.press?.at) presses.push([got.key, got.press]);
     bindings[want.key] = got.key;
     sent[expected[i]] = unpressed(text);

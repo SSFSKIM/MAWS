@@ -37,7 +37,8 @@ export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy
 export type BoardHostDeps = {
   machine: string; // the machine's ref
   copy: Pick<StoreCopy, 'records' | 'presses'> & { machines(): readonly MachineStanding[] };
-  attachments?: boolean;
+  /** Supplied by a surface taking files: the sign-in they were chosen under. */
+  fileGeneration?(): number;
   acts: Pick<Pressing, 'press' | 'again' | 'upload'> & { cancelPress(machine: string, key: string): Promise<unknown> };
   frames: SealedFrameHost;
   openLink: (url: string) => void;
@@ -64,7 +65,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
   /** An act the set takes, the part takes acts, and H3's kind names (S14). */
   const takesAct = (act: string, bySet: (set: number | undefined) => boolean) => takes() && bySet(status()?.set ?? undefined) && Object.hasOwn(TASK_PRESS_ACTS, act);
   const copied = () => copiedBoard(records(), status() ?? { on: false, readOnly: false, set: null });
-  const takesFiles = () => deps.attachments === true && takes() && !status()?.gone && copied().takesFiles === true;
+  const takesFiles = () => deps.fileGeneration !== undefined && takes() && !status()?.gone && copied().takesFiles === true;
   const staging = inTurn(async (file, admitted) => {
     const check = await checkAttached(file);
     if (!check.ok) return { ok: false, why: check.why, message: check.why === 'kind' ? 'Not a picture or a video this page can attach.' : 'Too large to attach.' };
@@ -105,7 +106,10 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       if (record === undefined || named === undefined || named.type !== kind) return { ok: false, why: 'gone' };
       return deps.file(record.envelope.id, id, kind, signal);
     },
-    admit: () => takesFiles,
+    admit() {
+      const chosen = deps.fileGeneration?.();
+      return () => chosen !== undefined && chosen === deps.fileGeneration?.() && takesFiles();
+    },
     stage: (file, admitted) => staging(file, () => takesFiles() && (admitted?.() ?? true)),
     frame: (document) => deps.frames.frame(document),
     open: (href) => deps.frames.open(href),

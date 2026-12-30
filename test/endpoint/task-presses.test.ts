@@ -235,6 +235,22 @@ describe('a closed task past its lapse (T7)', () => {
     return { ...w, clock };
   }
 
+  it('an unkept press with a file is refused after lapse before fetching or staging; a kept verdict still stands', async () => {
+    const w = lapseWorld();
+    w.source.door = w.source.set = 12;
+    const id = 'c'.repeat(64);
+    const line = lineOf('comment', 't4', { files: [{ id, name: 'picture.png' }] });
+    const press = pressOf(line, { bytes: [id as never] });
+    await admitted(w, press);
+    expect(await w.kind.known!(press, {})).toBeNull();
+    w.clock.now = LAPSE;
+    expect(await w.kind.stage!(press, new Map(), () => true)).toEqual({ ok: false, refusal: 'switched-off', detail: 'no-record' });
+    expect(await w.kind.known!(press, {})).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    w.source.keptAnswer = answering()(JSON.stringify(line));
+    expect(await w.kind.known!(press, {})).toMatchObject({ is: 'receipt', receipt: { verdict: 'applied' } });
+    expect(w.source.staged).toEqual([]);
+  });
+
   it('hands a reopen of it to the door before its lapse, and refuses one at or after it switched-off (no-record), the store’s file unchanged', async () => {
     const w = lapseWorld();
     expect(await through(w, pressOf(lineOf('reopen', 't4')))).toMatchObject({ is: 'receipt' });

@@ -90,7 +90,7 @@ export type StoreKind = {
   /** The kind's own reading of a press already proved: its shape, its switch, its door's version, and what it is aimed at. */
   admit(press: Press): Promise<KindAdmit>;
   /** Puts a press's files where the door expects them; absent, the kind takes no file and a press naming one is malformed. */
-  stage?(press: Press, files: ReadonlyMap<Hex64, string>, holds: () => boolean): Promise<{ ok: true } | { ok: false; refusal: 'malformed' | 'file-missing'; detail?: string } | { ok: false; wait: string }>;
+  stage?(press: Press, files: ReadonlyMap<Hex64, string>, holds: () => boolean): Promise<{ ok: true } | { ok: false; refusal: 'malformed' | 'file-missing' | 'switched-off'; detail?: string } | { ok: false; wait: string }>;
   /** What the door first answered for this press's keys, read without applying anything; null: the door does not know them. A kind with `stage` must give it. */
   known?(press: Press, ctx: Pick<DoorContext, 'kept' | 'standing'>): Promise<DoorAnswer | null>;
   /** Runs the door, and does nothing else before it. */
