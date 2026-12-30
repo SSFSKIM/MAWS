@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OpLedger } from '@shared/host/op-ledger';
 import { NotWritten } from './transport';
-import { rewind } from './rewind';
+import { rewind, rewindFiles } from './rewind';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { PointFileSchema } from '@shared/sessions/point';
 import { scriptedSession } from './conformance/session-harness';
@@ -241,6 +241,22 @@ it('a person stopping an empty wake before its handshake still cuts the previous
   transport.exit(0);
   await Promise.all([stopped, starting]);
   expect(kept()).toMatchObject({ left: 'stopped', read: { cut: true } });
+});
+
+// RW10 G2
+it('files go back only while the conversation stands where the press saw it', async () => {
+  const run = await launch();
+  const point = run.session.status().conversation! as { name: string; mark: string };
+  const undo = (dryRun: boolean) => rewindFiles(run.session, { userMessageUuid: 'first' as MessageUuid, dryRun, point });
+  const restored = undo(false);
+  await vi.waitFor(() => expect(run.transport.requestsOf('rewind_files')).toHaveLength(1));
+  run.transport.answer('rewind_files', { canRewind: true });
+  expect(await restored).toMatchObject({ ok: true });
+  appendFileSync(transcript, '{"type":"user","uuid":"later"}\n');
+  expect(await undo(false)).toMatchObject({ ok: false, message: 'The conversation went on since. Look again before restoring files.' });
+  expect(run.transport.requestsOf('rewind_files')).toHaveLength(1);
+  run.transport.exit(0);
+  await run.session.exited;
 });
 
 it('a written rewind holds the point open until its answer, even when the writer is idle', async () => {

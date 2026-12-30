@@ -444,6 +444,13 @@ describe('a session on another machine', () => {
     expect(remotePort({ link: { ...LINK, state: 'down', carrier: null, reason: 'mini isn’t reachable' } }, {}, ['rl2.agent-scope']).controls.capability('subagent-rows')).toEqual({ available: true });
   });
 
+  // RW10 G2: that sminos would stop whichever turn runs by then
+  it('closes Stop before it is pressed where the session’s sminos can’t be told which turn', () => {
+    const { controls } = remotePort({ turn: { running: true, unknown: false, id: 't-1' } });
+    expect(controls.capability('interrupt')).toEqual({ available: false, reason: 'Update sminos on mini to stop a turn from here' });
+    expect(port({ turn: { running: true, unknown: false } }).controls.capability('interrupt'), 'this Mac’s own is told at once').toEqual({ available: true });
+  });
+
   it('shows a control’s act on its way by its progress, and opens the control again at its outcome', () => {
     const acts: LaneAState['acts'] = [
       { id: 'op-1', control: 'interrupt', progress: 'accepted', at: AT },
@@ -456,7 +463,7 @@ describe('a session on another machine', () => {
     expect(pending.capability('send')).toEqual({ available: true }); // another control is not held by it
     expect(pending.answerCapability(asking('toolu_1'), ALLOW)).toEqual({ available: false, reason: 'Waiting to reach mini' });
     expect(pending.answerCapability(asking('toolu_2'), ALLOW)).toEqual({ available: true });
-    const done = remotePort({ turn: { running: true, unknown: false }, acts: [] }).controls;
+    const done = remotePort({ turn: { running: true, unknown: false }, acts: [], controls: { ...laneAState(APP).controls, 'interrupt.turn': { available: true } } }).controls;
     expect(done.capability('interrupt')).toEqual({ available: true });
     expect(done.capability('mcp.enable')).toEqual({ available: true });
   });
