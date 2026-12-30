@@ -69,15 +69,15 @@ function setup(...rows: unknown[]) {
 describe('history.find', () => {
   it.each(['earlier', 'later'] as const)('reads a run of cold short messages in bounded ranges, %s', async direction => {
     const rows = Array.from({ length: 512 }, (_, i) => user('u' + i, i === 0 ? null : 'u' + (i - 1), 'row ' + i + ' ' + 'x'.repeat(256)));
-    const { file, window, search, stop, source } = setup(...rows);
+    const { file, window, places, stop, source } = setup(...rows);
     source.options.cache = new PageCache(0);
     try {
       const start = await window(end, 8192);
       file.ranges.length = 0;
       const from = direction === 'earlier' ? end : { branch: start.branch, place: { message: 'u0' as MessageUuid } };
       const at = direction === 'earlier' ? 7 : 503;
-      const result = await search('row ' + at + ' ', from, direction);
-      expect(result.match?.message).toBe('u' + at);
+      const result = await places.find({ of, words: 'row ' + at + ' ', from, direction }, source, Infinity);
+      expect(result).toMatchObject({ is: 'searched', match: { message: 'u' + at } });
       expect(file.ranges.length).toBeLessThan(32); // not an open/stat/read/close per message
       expect(Math.max(...file.ranges.map(r => r.length))).toBeLessThanOrEqual(128 * 1024);
     } finally { stop(); }
