@@ -57,6 +57,7 @@ export interface ResolverState {
   rewind: RewindState;
   groups: number;
   facts: FollowerFacts;
+  titles: Pick<FollowerFacts, 'customTitle' | 'aiTitle'>;
   continued: SessionId | null;
   diverged: Set<SessionId>;
   skippedLines: number;
@@ -132,7 +133,7 @@ function writeResolver(w: CheckpointWriter, fold: FoldCheckpoint): void {
     w.i32s(segment);
   }
   w.json({
-    leaf: core.leaf, rewind: core.rewind, groups: core.groups, facts: core.facts, continued: core.continued,
+    leaf: core.leaf, rewind: core.rewind, groups: core.groups, facts: core.facts, titles: core.titles, continued: core.continued,
     diverged: [...core.diverged], skippedLines: core.skippedLines, gap: core.gap, unrootedAt: core.unrootedAt,
   });
   w.json(plainContext(context));

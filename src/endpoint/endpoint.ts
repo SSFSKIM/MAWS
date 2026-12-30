@@ -109,7 +109,8 @@ import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { theirsAlone } from './whose-session';
+import { ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -877,6 +878,7 @@ export class Endpoint implements EndpointModule {
     const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
     let folderAsker: (member: string) => Promise<FolderAsker | null> = () => Promise.resolve(null);
     this.authorizer = new Authorizer({
+      alone: async (member, now) => this.#state ? theirsAlone(this.#state, member, now) : () => false,
       folderAsker: (member) => folderAsker(member).catch(() => null),
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -1172,6 +1174,23 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
+      watchEngine: (session, changed) => {
+        const services = this.#services;
+        if (!services) { changed(); return () => {}; }
+        const off = services.onEvent((owner, message) => {
+          if (owner !== 'engine-host' || message.name !== 'session.status') return;
+          const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
+          if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
+        });
+        // mawsd reports the current generation synchronously on attachment.
+        let generation: number | undefined;
+        const link = services.onUpstream(status => {
+          if (!status.connected || (generation !== undefined && generation !== status.generation)) changed();
+          generation = status.generation;
+        });
+        return () => { off(); link(); };
+      },
       stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
@@ -1184,7 +1203,7 @@ export class Endpoint implements EndpointModule {
       machineOwners: () => this.#machineOwners(),
       recordFor: (report) => this.listings.recordFor(report),
       recordSays: (listingId) => this.rl10.members.recordSays(listingId), // U9: a lane B listing follows its record
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, history) => this.authorizer.ranks(member, this.deps.now(), history),
       sessionSafe,
       leases: this.leases, // P5 O7 M5c
       artifacts: this.artifactRanks,
@@ -1697,6 +1716,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends

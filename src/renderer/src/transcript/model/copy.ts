@@ -568,6 +568,11 @@ export const FIND = {
   closeTip: 'Close (Esc)',
   earlier: 'Search earlier messages',
   searchingEarlier: 'Searching earlier messages…',
+  searchingLater: 'Searching later messages…',
+  searched: (share: number) => `${Math.floor(share * 100)}%`,
+  noneEarlier: 'Nothing earlier matches',
+  noneLater: 'Nothing later matches',
+  away: (machine: string) => `${machine} isn’t answering.`,
 } as const;
 
 export const RECEIPT = {

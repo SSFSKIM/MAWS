@@ -98,7 +98,7 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
-import { sendHistoryWindow } from './history-window';
+import { sendHistory } from './history-window';
 import { randomUUID } from 'node:crypto';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
@@ -165,7 +165,9 @@ export type CallsContext = {
   /** U9: what a lane B session's spine record says of its listing (rl10/members.ts' `recordSays`); absent in a suite. */
   recordSays?(listingId: string): RecordSays | null;
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
-  ranks(member: string): Promise<SessionRanks>;
+  ranks(member: string, history?: boolean): Promise<SessionRanks>;
+  ownership?(session: string, afterPacking: boolean): Promise<import('./rl10/ownership').OwnershipRead | null>;
+  watchEngine?(session: string, changed: () => void): () => void;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;
   /** P5 O7 M5c: the leases each channel holds (leases.ts), and the `artifact` rule's placements (`delivery.receipts`' cut). */
@@ -397,6 +399,7 @@ const FOLDERS_AGAIN_MS = 1000;
 
 export class Calls {
   /** Each `each-session` call in flight: every placement its sessions' records gave since its reads began. */
+  readonly #finds = new Set<string>();
   readonly #heard = new Set<Map<string, Placement[]>>();
   /** RW10: each call for the folders in flight, every record told of a session since its reads began; null, removed. */
   readonly #moved = new Set<Map<string, (Fields | null)[]>>();
@@ -500,10 +503,10 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
-    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+    if ((m.name === 'history.window' || m.name === 'history.find') && row?.executor === 'endpoint') {
       const heard = new Map<string, Placement[]>();
       this.#heard.add(heard);
-      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      void sendHistory(this.ctx, channel, m, decision, dispatch, heard, this.#finds).finally(() => this.#heard.delete(heard));
       return;
     }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire

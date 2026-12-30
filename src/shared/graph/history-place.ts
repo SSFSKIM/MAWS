@@ -100,15 +100,42 @@ export const PlaceGoneSchema = z.strictObject({
 });
 export type PlaceGone = z.infer<typeof PlaceGoneSchema>;
 
-export const HistoryAnswerSchema = z.union([
-  HistoryStretchSchema,
+const historyStates = [
   PlaceGoneSchema,
   z.strictObject({ is: z.literal('reading'), share: z.number().min(0).max(1) }), // being read for the first time: ask again
   z.strictObject({ is: z.literal('stale') }), // the edge or its branch is no longer the host's: ask `around` what is on screen
   z.strictObject({ is: z.literal('unread') }), // readable by the asker, and in no folder this host reads
   z.strictObject({ is: z.literal('unavailable') }), // not to be read, not there, or not sure: never told apart
-]);
+] as const;
+export const HistoryAnswerSchema = z.union([HistoryStretchSchema, ...historyStates]);
 export type HistoryAnswer = z.infer<typeof HistoryAnswerSchema>;
 
 /** The capability an endpoint lists once it serves `history.window` (P9). */
 export const PLACES_CAPABILITY = 'rl2.places';
+export const PLACES_ENDED_CAPABILITY = 'rl2.places.ended';
+export const PLACES_FIND_CAPABILITY = 'rl2.places.find';
+
+// P7. A window's edge can start a search. A search's next edge carries on in the same
+// direction. A match's edge opens a window on that occurrence, not the first of those words.
+export const HistoryFindFromSchema = z.union([
+  z.strictObject({ end: z.literal(true) }),
+  z.strictObject({ branch: z.string().min(1), edge: HistoryEdgeSchema }),
+  z.strictObject({ branch: z.string().min(1), place: PlaceSchema.pick({ message: true, block: true, words: true }) }),
+]);
+export const HistoryMatchSchema = PlaceSchema.extend({
+  edge: HistoryEdgeSchema,
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+});
+export const HistorySearchSchema = z.strictObject({
+  is: z.literal('searched'),
+  conversation: SessionIdSchema,
+  branch: z.string().min(1),
+  match: HistoryMatchSchema.nullable(),
+  share: z.number().min(0).max(1),
+  next: HistoryEdgeSchema,
+  done: z.boolean(),
+});
+export type HistorySearch = z.infer<typeof HistorySearchSchema>;
+export const HistoryFindAnswerSchema = z.union([HistorySearchSchema, ...historyStates]);
+export type HistoryFindAnswer = z.infer<typeof HistoryFindAnswerSchema>;

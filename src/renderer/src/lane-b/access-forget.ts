@@ -98,6 +98,7 @@ export function forgetUnsent(): void {
   // RW9 F1: and of a folder there a New chat of theirs is set to: what was read of it, and which it is. The chat stays set to
   // that machine, with no place there: it is not to start on this Mac instead
   const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
+  endFarOf(elsewhere, (at) => there(at as MachineRef)); // RW10: read by the right of the one before, and asked for anew by this one's
   useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
   useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
   for (const [tab, { machine, name, folder }] of useRemoteSpawn.getState().chosen)

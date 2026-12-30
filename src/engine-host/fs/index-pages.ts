@@ -111,6 +111,15 @@ export class IndexPages {
 
   constructor(private readonly source: IndexSource) {}
 
+  /** The same cache for Find's stepped reads of an oversized row. */
+  cachedAt(p: number): SessionEvent | undefined {
+    return this.source.cache?.get(p);
+  }
+
+  keepAt(p: number, event: SessionEvent, epoch: number): void {
+    this.source.cache?.put(p, event, epoch);
+  }
+
   /**
    * The answer to `request` over the first `count` occurrences, or NOT_READY. Its first placement runs before this
    * returns, so the lookups it makes answer as the index stood when the request was taken.

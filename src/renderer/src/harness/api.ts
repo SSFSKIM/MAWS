@@ -35,8 +35,13 @@ export interface HarnessApi {
   loadPaged(fixture: string, delayMs: number): Promise<HarnessLoad & { turns: number; total: number }>;
   // The one way to a place (RW10), to the first text of the fixture's `n`-th turn, as an attention item's mark makes one, or
   // to a message in none of its history (`'missing'`), or to the last one `places` wrote (`'written'`); not awaited. The page's machine is an older peer, whose present is
-  // walked back, until `places`
-  reach(n: number | 'missing' | 'written'): void;
+  // walked back, until `places`. `words`: said in it, to be marked
+  reach(n: number | 'missing' | 'written', words?: string): void;
+  // RW10 P2 and P6, after `places`: to the n-th turn's first text in the conversation the session was in before it started
+  // over, which is the fixture again and has ended; and to the same place from outside any session, which is read in a tab
+  // of its own, drawn in the transcript's stead while it is open. `of: 'nobody'`: in one that isn't the reader's
+  reachEarlier(n: number): void;
+  readEarlier(n: number, of?: 'nobody'): void;
   rowOfText(n: number): string | null; // the row the n-th turn's first text is drawn in, null while it is not loaded
   // RW10: from the first call on, the session shown is in a conversation its machine serves places of (harness/places.ts),
   // and the transcript stands in what a tab wraps it in; each call then changes what is so there
@@ -66,6 +71,13 @@ export interface PlaceState {
   /** A turn written now: in the session, which hears it, or in the conversation's record alone. */
   wrote?: { words: string; heard: boolean };
   waits?: boolean; // a question of the session's
+  /** Words said at the end of a turn's first text, or thought before it, in every conversation kept. */
+  planted?: { turn: number; words: string; thought?: boolean }[];
+  /** How far one ask to find looks (in events) and how long it takes; whether the machine looks at all, and serves places. */
+  finds?: { step?: number; delayMs?: number; served?: boolean };
+  served?: boolean;
+  /** Whether the session's earlier conversation is listed on another machine by now, and this one has nothing of it. */
+  moved?: boolean;
 }
 
 export interface HarnessQuestion {
