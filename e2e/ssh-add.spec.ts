@@ -168,7 +168,8 @@ test('a host without Claude Code, added: a first contact and a password, the not
   }
 });
 
-test('an update: Update mawsd on the picker’s row and on the Org row; the update installs this build and the mark goes', async () => {
+// RW11 H5: an update is ssh.upkeep's now (src/shared/machine/update.ts), and the add run refuses it; its own scene comes with the windows
+test.fixme('an update: Update mawsd on the picker’s row and on the Org row; the update installs this build and the mark goes', async () => {
   test.setTimeout(180_000);
   const host = freshLinuxHost({
     questions: [],

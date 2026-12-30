@@ -83,7 +83,7 @@ An older terminal service is told in the same way: `machine.check` answers, besi
 - *The last look is made on the machine.* The release that arrives brings its own installer, which is told what was confirmed: ref, key, profile, unit and the build that ran. Holding the lock it compares them again, directly before the flip, and refuses `changed` with nothing touched. What this Mac alone knows, the right and that the same person is signed in, it reads again before it lets go of the last piece of the copy; without that piece nothing there begins.
 - *It ends or it never will.* The installer flips nothing once ten minutes have passed since it began, so an old build after that time is an answer.
 - *What stops* is `machine.stops {of: 'update'}`. A machine that can't answer it: "What this stops isn't known". Terminals and chats go on; the drawings' stopped terminal is not what happens.
-- *Written down* before SSH opens: the binding, both builds, the time, and the last step reached. After a quit the page says when it was asked and that MAWS closed before it ended. The new build at the next channel settles it. The old one settles nothing before those ten minutes are over: it isn't known, and it may still be going on. It is never begun again by itself.
+- *Written down* before SSH opens: the binding, both builds, the time, and the last step reached. After a quit the page says when it was asked and that MAWS closed before it ended. Before the last piece of the copy went, that is an end too: nothing began there and nothing will, so it is told as closed and not as unknown. The new build at the next channel settles it. The old one settles nothing before those ten minutes are over: it isn't known, and it may still be going on. It is never begun again by itself.
 - *The result* is the machine, up, naming that build. The command's end alone is "It is in, and M hasn't answered since". Another build than the one asked for is told by its number.
 - *Two people:* the installer decides under the lock. The build asked for runs already: nothing is restarted, and the second is told that it is up to date. It lies there and doesn't run yet: this one completes it. Another build than the one that was confirmed runs: refused `changed`, and the question is asked anew.
 - *What was read a moment ago* is what the question shows, "as of" then. An agent's page opened since is not asked about again: it is an agent's, and opens again.
@@ -107,7 +107,7 @@ An older terminal service is told in the same way: `machine.check` answers, besi
 | There is no such service, or it couldn't be told | what couldn't be told, and what to do there | – |
 
 - **[binding]** *Start only starts.* It does nothing to one that runs by then, so two people who start it start it once. *Restart* names the process that was seen not to answer; another one there is left alone, and the look is made again.
-- Both are fixed lines of the system's own service manager for the unit whose profile was checked in the same step. Chats and terminals there stay.
+- Both are fixed lines of the system's own service manager for the unit whose profile was checked in the same step (`systemctl --user`; on a Mac `launchctl kickstart`, with `-k` for the restart, which is launchd's own way to end what it starts again). Chats and terminals there stay.
 - The right, the confirmation, the comparing of the machine and the record are an update's. The result is the machine, up, with another start of its `mawsd` than the last one known; its build proves nothing here.
 
 ## One place for the words
