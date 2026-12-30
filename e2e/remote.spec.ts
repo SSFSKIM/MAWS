@@ -5322,18 +5322,23 @@ for (const direct of [false, true]) {
         await showView(page, 'Attention');
         const review = waitingRow(page, address, 'Plan review');
         await expect(review).toHaveCount(1, { timeout: 30_000 });
-        await review.click();
-        await page.mouse.move(700, 20);
-        const card = main(page).getByRole('group', { name: 'Plan review' });
-        await expect(card).toContainText(plan, { timeout: 30_000 });
-        await shoot('terminal-plan');
+        const card = page.getByRole('dialog', { name: ASKING.title });
         const implement = card.getByRole('button', { name: 'Implement', exact: true });
-        await implement.hover();
-        await quoting(expect(implement).toBeEnabled({ timeout: 10_000 }), said);
+        const hovered = async () => {
+          await page.mouse.move(700, 400);
+          await expect(card).toHaveCount(0);
+          await review.hover();
+          await quoting(expect(implement).toBeEnabled({ timeout: 15_000 }), said);
+          await expect(card).toContainText(plan);
+        };
+        await hovered();
+        await shoot('terminal-plan', hovered);
         await implement.click();
         await quoting(expect.poll(() => answers.length, { timeout: 12_000 }).toBe(3), said);
         expect(answers[2]).toMatchObject({ rpc: 'decide', args: { decision: 'allow', digest: { request: 'toolu_plan' } } });
+        await page.mouse.move(700, 400);
         await expect(review).toHaveCount(0);
+        await expect(mainTabs(page).filter({ hasText: ASKING.title })).toHaveCount(0);
       });
 
       await test.step('two at once, and the session opened: each is there once, answered there and at its terminal', async () => {
