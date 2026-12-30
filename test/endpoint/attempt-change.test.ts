@@ -257,12 +257,12 @@ describe('an attempt', () => {
       for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toBe('shared');
     });
 
-    it('read into the org file the machine still has, with no enrollment in force to judge it by', async () => {
+    it.each([['before the change', false], ['between its mark and a write that failed', true]] as const)('read into the org file the machine still has, with no enrollment in force to judge it by: %s', async (_what, late) => {
       const s = await scene('same');
       fs.rmSync(join(s.dir, 'machine-key.json')); // moved aside with its ledger at the next start; the org file stays
       const state = EndpointState.open(s.dir);
       expect([state.enrollment, state.org?.head?.state.version]).toEqual([null, 2]);
-      const { owner, two, three, four } = await owned(s, s.chain[1]!, true, s.chain[1]!.state.machines[0]!.pub);
+      const { owner, two, three, four } = await owned(s, s.chain[1]!, !late, s.chain[1]!.state.machines[0]!.pub);
       expect(state.ownerNote).toEqual({ org: 'acme', owner });
       const org = new EndpointOrg(state, { log: () => {}, now: () => Date.now() + LATER });
       await org.adopt([two, three], []);
@@ -271,7 +271,17 @@ describe('an attempt', () => {
       const attempt = new HeldAttempt({ state, org, deps: { fetch: () => Promise.reject(new Error('no hub here')), sleep: async () => {}, now: Date.now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
       org.onAdopted((change) => attempt.adopted(change.head));
       await attempt.restore();
+      const real = state.setMachineKey.bind(state);
+      if (late) state.setMachineKey = () => { throw new Error('no space left on device'); };
       await org.adopt([four], []);
+      if (late) {
+        expect([state.attempt?.taken === undefined, state.enrollment]).toEqual([false, null]);
+        const listed = (owners: string[]) => (next: SignedOrgState['state']) => void (next.machines[0]!.owners = owners as never);
+        const five = await successor(four, [s.admin], listed([owner, four.state.members[1]!.id]));
+        await org.adopt([five, await successor(five, [s.admin], listed([owner]))], []);
+        state.setMachineKey = real;
+        await attempt.look();
+      }
       attempt.stop();
       expect(state.enrollment?.enrollment).toBe('attempt');
       for (const read of [state, EndpointState.open(s.dir)]) expect(read.ownerNote).toBe('shared');

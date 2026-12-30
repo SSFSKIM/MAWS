@@ -776,11 +776,11 @@ export class EndpointState {
 
   /**
    * RW11 H3: an attempt on this same org file is judged by the enrollment in force (`rememberOwner`), but where there is
-   * none, or one by another name or ref: then for itself, and what was said stays with it until it is taken.
+   * none, or one by another name or ref: then for itself, and what was said stays with it until its enrollment is in force.
    */
   #judgeAttempt(org: OrgFile | null, claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims'], states?: SignedOrgState[]): void {
     const [a, now] = [this.#attempt, this.#enrollment];
-    if (a === null || a.chain !== undefined || a.taken !== undefined || (now?.org === a.org && now.ref === a.ref && now.name === a.name)) return;
+    if (a === null || a.chain !== undefined || (now?.org === a.org && now.ref === a.ref && now.name === a.name)) return;
     const owner = judgedOwner(a.owner ?? null, a, org, states, claims);
     if (owner !== null && owner !== a.owner) this.setAttempt({ ...a, owner });
   }
