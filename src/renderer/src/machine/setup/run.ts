@@ -98,7 +98,7 @@ function hold(machine: MachineRef): Promise<boolean> {
         holds.set(machine, () => (letGo(), held));
         resolve(true);
       });
-    });
+    }).then(() => {});
     held.catch(alone);
   });
 }
