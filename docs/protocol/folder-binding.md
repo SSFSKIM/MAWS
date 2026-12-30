@@ -183,7 +183,7 @@ A program outside the browser can't use the storage's way: "Open in external bro
 
 ## A chat's start
 
-Capability `rl2.folders.start`. A machine without it starts a chat by its path, in a known checkout alone, and the app goes the way it went before.
+Capability `rl2.folders.start`. A machine without it keeps the earlier start by path. An unanswered handshake is not evidence of an older peer: check the tab’s outstanding start before either route and wait for the machine to state its capabilities before taking one.
 
 The act is the one that starts any chat there, `session.spawn`, stepped up as before. Two fields make it one in the folder that is open, and nothing else about it changes:
 
@@ -194,6 +194,7 @@ The act is the one that starts any chat there, `session.spawn`, stepped up as be
 
 - **The word names the folder and who asked, never a path**, and is worth nothing by itself: the host finds the folder by it again as the start begins, for the member its endpoint judged. It is short because the act is signed whole.
 - **Only a member owner starts in a folder this way**, whatever right to start chats a grant gives anyone. In return the folder needs to be no known checkout: a linked worktree and a folder that is no project start where they were opened, and nothing is registered.
+- **A project chosen without a binding** still uses the machine’s check of a known checkout and the caller’s spawn grant. An `owners-only` answer to the automatic folder open keeps the tools closed, not that project start. A folder *with* a binding never falls back to that route on a refusal.
 - **In that folder or not at all.** The engine, and the trust bootstrap before it, are started through `enter`: the process moves into the directory that was compared and becomes the engine there. Two starts have a gap in which a folder replaced and put back would not be seen: a new worktree asked for at the start (Git makes it by path, so the folder is compared before and after), and an engine host from before `engine.enter` (compared before the launch and once it is ready).
 - **Trust and the confirmation come first**, as for every chat. `untrusted` starts nothing. With `rl2.folders.trust`, Review trust asks `folder.trust { binding }` for the card (`{ status: 'read', trust }` or `refused`). The member owner's binding admits the exact registered location even outside home. The machine checks it again before answering and guards Git, the store and each settings file as for setup. This reads trust, never grants it. An older peer or a start with no binding still gets the home-only `session.trust.check { directory }`; a refused binding never falls back to a path.
 - **A start cut off by the end of the machine's MAWS** is `refused` when no chat came of it, and `ok` when one did. The operation can be asked about for as long as any act.
@@ -206,7 +207,7 @@ In the app the first message is not part of the start. It is an ordinary message
 
 - [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record stays until the window says that the words are the chat's for good.
 - [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's (what Files and Git had read of the folder is drawn until the session's own answers), then the message goes, or comes back into the box. The New chat's own draft keeps the words, files too, until the session has the message or its store has them, as the message's draft or the box's; then the New chat goes.
-- A run that finds the start with a record of its message sends nothing: it gives the message its words back, and asks after it as after any.
+- A run that finds the start with a record of its message sends nothing: it gives the message its words and files back, and asks after it as after any. The session draft’s revision alone cannot prove it kept every file: the draft fitted to the link has the same revision. Count the attachment IDs the store took, or returned (including those it says it withheld from a read), not the names a sender said it left out.
 - The message goes by itself only while the app runs and the machine was never out of reach for longer than any message waits for it (`GRACE_MS`). After that, or a quit, the chat opens with the words and files in its box, and one line says they weren't sent.
 
 ## In the app: ask the place
@@ -224,6 +225,8 @@ gitAt(…)       // the Git stores' reads: `folderCheckout(folder)` is a folder'
 Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `hearFolder`. A refusal of the repository alone is the Git tools' (`useRepositoryRefusal`): the folder and its files are still there. `panel/folder-checkout.ts` and `FolderStanding.tsx` have the words and the press for a tool that shows them in its place; the line under the chat’s heading then keeps its words and leaves the press to the tool.
 
 The choice is on the chat's setup intent, `intent.elsewhere`, which the daemon keeps: `{ machine, name, checkout, key, label?, registry?, folder?: { path, id, binding } }`. While it stands the chat has no folder on this Mac.
+
+A remote New chat still has a local ID. Its writer is marked in the app profile by organization, member and device, so its draft, space and outstanding start stay out of another member’s view, including on relaunch. On upgrade the first signed-in member takes an unmarked remote chat once; until then it stays out of view. These marks are for display and recovery here, never authorization there.
 
 A host without `rl2.folders` is asked nothing (`opensFolders(machine) === false`).
 
