@@ -231,10 +231,7 @@ export async function placeFind(
     const p = positions[i]!;
     const fields = source.index.fields(p);
     const { kind } = fields;
-    // The subagent companion carries no id: its prompt in this very row does.
-    const carrier = kind === 'subagent.message' && i > 0 && source.index.sourceOf(positions[i - 1]!) === source.index.sourceOf(p)
-      ? source.index.fields(positions[i - 1]!) : null;
-    const messageUuid = carrier?.kind === 'user.message' ? carrier.messageUuid : fields.messageUuid;
+    const messageUuid = list.messageAt(p, fields);
     const beyond = gap(earlier ? i : i + 1);
     if (!await budget.ready(0)) return result(cursor);
     if (!messageUuid || (kind !== 'user.message' && kind !== 'assistant.block.complete' && kind !== 'peer.message' && kind !== 'subagent.message')) {

@@ -77,9 +77,23 @@ export class HistoryBranch {
     return true;
   }
 
+  // A queued message is named by its carrier's engine id, not the id of
+  // the attachment. A standalone relay or notice has only its source row.
+  messageAt(p: number, fields = this.source.index.fields(p)): MessageUuid | null {
+    if (fields.kind === 'turn.started') return fields.userMessageUuid;
+    if (fields.kind !== 'subagent.message' && fields.kind !== 'notice.posted') return fields.messageUuid;
+    const { index } = this.source;
+    const row = index.sourceOf(p);
+    if (row && fields.kind === 'subagent.message' && p > 0 && index.sourceOf(p - 1) === row) {
+      const carrier = index.fields(p - 1);
+      if (carrier.kind === 'user.message') return carrier.messageUuid;
+    }
+    return row;
+  }
+
   private add(p: number, fields: ReturnType<PlaceSource['index']['fields']>): void {
     const at = this.positions.length;
-    const message = fields.kind === 'turn.started' ? fields.userMessageUuid : fields.messageUuid;
+    const message = this.messageAt(p, fields);
     if (message !== null) {
       if (this.replaced.has(message)) return;
       if (fields.kind === 'user.message') {
@@ -93,7 +107,7 @@ export class HistoryBranch {
     }
     // Not the last record or last event: a duration, a progress row or an
     // inherited timestamp is not the time a message was written.
-    if (fields.kind === 'user.message' || fields.kind === 'assistant.block.complete' || fields.kind === 'tool.result') {
+    if (fields.kind === 'user.message' || fields.kind === 'assistant.block.complete' || fields.kind === 'tool.result' || fields.kind === 'subagent.message') {
       const row = this.source.index.sourceOf(p);
       if (row) this.lastMessageAt = this.source.follower.timestampOf(row) ?? this.lastMessageAt;
     }

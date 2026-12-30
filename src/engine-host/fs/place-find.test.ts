@@ -5,6 +5,7 @@ import type { HistoryFindInput } from '@shared/ipc/schema/history';
 import { loadEventFixture } from '../../../test/support/fixtures';
 import { textOf, wordsOfCall } from '../../renderer/src/transcript/model/told';
 import { findWords } from './find-words';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { findPartsOf, fold, matchesIn } from '../../renderer/src/transcript/model/find';
 import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
@@ -127,6 +128,52 @@ describe('history.find', () => {
       user('r', 'a', ['s', 'c', 'w'].map(tool_use_id => ({ type: 'tool_result', tool_use_id, content: 'hidden' }))));
     expect((await all('needle')).map(hit => hit.slice(0, 2))).toEqual([['a', 2], ['a', 1], ['a', 0]]);
     expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it('opens every indexed row by its UUID, including a relayed message and its reply', async () => {
+    const rows = [
+      user('prompt', null, 'start'),
+      reply('assistant', 'prompt', 'answer'),
+      { ...reply('plain', 'assistant'), message: { role: 'assistant', content: 'plain answer' } },
+      { ...user('plugin', 'plain', 'The helper plugin sent a message:\nhello from helper'), origin: { kind: 'plugin', name: 'helper' } },
+      { ...user('peer', 'plugin', '<cross-session-message from="worker">\npeer body\n</cross-session-message>'), origin: { kind: 'peer' } },
+      relayedRow({ uuid: 'relayed', parentUuid: 'peer', agentId: 'agent', from: 'Review', text: 'needle question' }),
+      replyRow({ uuid: 'reply', parentUuid: 'relayed', agentId: 'agent', to: 'Review', text: 'needle response' }),
+    ];
+    const { places, source, window, all, stop } = setup(...rows);
+    await window(end);
+    for (const { uuid } of rows) {
+      const answer = await places.window({ of, from: { around: { message: uuid as MessageUuid } }, maxBytes: 8192 }, source);
+      expect.soft(answer.is, uuid).toBe('window');
+      if (answer.is === 'window') expect.soft(answer.events.some(event =>
+        ('messageUuid' in event && event.messageUuid === uuid) || ('sourceUuid' in event && event.sourceUuid === uuid)), uuid).toBe(true);
+    }
+    expect(await all('needle')).toEqual([['reply', undefined, 0], ['relayed', undefined, 0]]);
+    stop();
+  });
+
+  it('opens on a Find hit inside a long standalone relay and continues past it', async () => {
+    const relay = relayedRow({ uuid: 'relay', agentId: 'agent', from: 'Read', text: 'x'.repeat(25000) + 'needle' });
+    const { search, window, stop } = setup(relay);
+    const found = await search('needle');
+    expect(found.match?.message).toBe('relay');
+    const page = await window({ on: found.match!.edge, branch: found.branch }, 8192);
+    expect(page.events).toMatchObject([{ kind: 'subagent.message', sourceUuid: 'relay', text: expect.stringContaining('needle') }]);
+    expect((await search('needle', next(found))).match).toBeNull();
+    stop();
+  });
+
+  it('keeps a notice and a queued agent message addressable by the same UUID as their carrier', async () => {
+    const { places, source, window, all, stop } = setup(user('start', null),
+      { type: 'system', subtype: 'informational', uuid: 'notice', parentUuid: 'start', content: 'attention', level: 'notice' },
+      { type: 'attachment', uuid: 'outer', parentUuid: 'notice', attachment: { type: 'queued_command', source_uuid: 'queued', origin: { kind: 'peer' }, prompt: '<agent-message from="worker">\nneedle\n</agent-message>' } });
+    await window(end);
+    for (const uuid of ['notice', 'queued']) {
+      const page = await places.window({ of, from: { around: { message: uuid as MessageUuid } }, maxBytes: 8192 }, source);
+      expect.soft(page).toMatchObject({ is: 'window', events: expect.arrayContaining([expect.objectContaining({ sourceUuid: uuid })]) });
+    }
+    expect(await all('needle')).toEqual([['queued', undefined, 0]]);
     stop();
   });
 

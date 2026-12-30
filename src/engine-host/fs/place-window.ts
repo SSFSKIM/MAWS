@@ -108,6 +108,12 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       }
       if (!(await source.pages.readAt(wanted, memo))) return null;
     }
+    const event = memo.get(p);
+    // Enrich the window's own copy, never the shared page or live stream.
+    if ((event?.kind === 'subagent.message' || event?.kind === 'notice.posted') && !event.sourceUuid) {
+      const sourceUuid = list.messageAt(p);
+      if (sourceUuid) memo.set(p, { ...event, sourceUuid });
+    }
     return memo.get(p) ?? null;
   };
   const envelope = (start: Gap, end: Gap): HistoryStretch => ({
