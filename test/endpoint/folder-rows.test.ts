@@ -192,6 +192,33 @@ describe('a save in a folder', () => {
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
   const write = (f: Fixture, r: Remote, input: Record<string, unknown>) => r.device.action({ machine: f.ref, action: 'folder.write', args: { content: 'mine', expectedHash: sha('hello'), ...input } });
 
+  it('binds a staged save to the owner’s device and the exact file, rechecks the right, and commits only the verified whole', async () => {
+    const { f, site } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const other = await openRemote(f, org.b1, org.B);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    const path = join(site, 'a.txt');
+    const head = 'x'.repeat(2 * 1024 ** 2);
+    const part = (r: Remote, data: string, offset: number, file = path) =>
+      r.device.action({ machine: f.ref, action: 'folder.writePart', args: { binding, path: file, expectedHash: sha('hello'),
+        part: { id: 'transfer-000000001', bytes: head.length + 1, sha256: sha(head + '!'), offset, data: Buffer.from(data).toString('base64') } } });
+    const start = await part(a, head, 0);
+    expect(await act(a, start)).toBe('ok');
+    expect(await done(a, start)).toMatchObject({ state: 'done', result: { status: 'more', offset: head.length } });
+    const end = await part(other, '!', head.length);
+    expect(await act(other, end)).toBe('owners-only');
+    const moved = await part(a, '!', head.length, join(site, 'b.txt'));
+    expect(await act(a, moved)).toBe('ok');
+    expect(await done(a, moved)).toMatchObject({ state: 'failed' });
+    f.endpoint.policy.set({ read_only: true });
+    expect(await act(a, await part(a, '!', head.length))).toBe('read-only');
+    f.endpoint.policy.set({ read_only: false });
+    const bad = await part(a, '?', head.length);
+    expect(await act(a, bad)).toBe('ok');
+    expect(await done(a, bad)).toMatchObject({ state: 'failed' });
+    expect(readFileSync(path, 'utf8')).toBe('hello');
+  });
+
   it('is an owner’s act: once under its operation, asked about by its name, its text kept in no ledger', async () => {
     const { f, site } = await machine();
     const a = await openRemote(f, org.a1, org.A);

@@ -88,6 +88,8 @@ export const removedWords = (machine: string): string => `This Mac is no longer 
 export const HERE_OFFLINE = 'This Mac is offline';
 export const silentWords = (machine: string): string => `${machine} doesn’t answer`; // what was tried: whether the machine is on, nobody here knows
 
+export const silentMachinesWords = (names: readonly string[]): string => names.length === 1 ? silentWords(names[0]!) : `${list(names)} don’t answer`;
+
 /** What is in the way of the link; null while there is none, or while it is on its way. */
 export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): Fault | null {
   if (phase === 'up') return null;

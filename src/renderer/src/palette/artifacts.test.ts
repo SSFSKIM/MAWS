@@ -2,13 +2,12 @@
 // 22): ⌘K's artifacts. The search asks `library.list` with the query of this Mac and of each machine the conversation
 // search asks, and keeps the machines that answered; Enter follows the artifact link's rule with the session on screen in
 // the link's place, in four steps.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import { tabId } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
-import type { MachineRef } from '@shared/machine/ref';
 import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
-import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { artifactMachineOf, resetArtifactMachines } from '../artifacts/machines';
 import { openArtifactTab } from '../library/actions';
@@ -16,44 +15,9 @@ import { registerPanelTool, resetPanelHost } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs } from '../stores/layout-model';
 import { resetShellStores } from '../test-support/shell-stores';
-import { artifactId, countsOf, libraryRow } from '../test-support/remote-artifacts';
+import { artifactId } from '../test-support/remote-artifacts';
 import { artifactsTool } from '../tools/artifacts/ArtifactsTool';
-import { openPaletteArtifact, searchArtifacts } from './artifacts';
-
-const THIRD = 'ThirdMachineRef0000000' as MachineRef;
-const list = (rows: ReturnType<typeof libraryRow>[]) => ({ rows, counts: countsOf(rows) });
-
-describe('the artifact search', () => {
-  it('asks this Mac and each machine for the query, and keeps every machine that answered, this Mac first', async () => {
-    const fake = fakeClient();
-    const search = searchArtifacts(fake.client, 'plan', [OTHER_MACHINE, THIRD]);
-    expect(fake.invoked('library.list')).toEqual([{ filter: { query: 'plan' } }, { filter: { query: 'plan' } }, { filter: { query: 'plan' } }]);
-    expect(fake.machines('library.list')).toEqual([undefined, OTHER_MACHINE, THIRD]);
-    await fake.reply('library.list', list([libraryRow(3, { title: 'Plan C' })]), 2); // the last answers first
-    await fake.reply('library.list', list([libraryRow(1, { title: 'Plan A' })]));
-    await fake.reply('library.list', list([]));
-    expect(await search).toEqual({
-      query: 'plan',
-      groups: [
-        { machine: TEST_MACHINE, rows: [libraryRow(1, { title: 'Plan A' })] },
-        { machine: OTHER_MACHINE, rows: [] },
-        { machine: THIRD, rows: [libraryRow(3, { title: 'Plan C' })] },
-      ],
-    });
-  });
-
-  it('leaves out, and says nothing of, a machine that does not answer, this Mac included, or whose call throws', async () => {
-    const fake = fakeClient();
-    const invoke = fake.client.invoke.bind(fake.client) as (...args: unknown[]) => Promise<unknown>;
-    vi.spyOn(fake.client, 'invoke').mockImplementation(((name: unknown, input: unknown, opts?: { machine?: MachineRef }) =>
-      opts?.machine === THIRD ? Promise.reject(new Error('bridge gone')) : invoke(name, input, opts)) as never);
-    const search = searchArtifacts(fake.client, '  plan ', [OTHER_MACHINE, THIRD]);
-    expect(fake.invoked('library.list')).toEqual([{ filter: { query: 'plan' } }, { filter: { query: 'plan' } }]); // the text as the Library asks it
-    await fake.fail('library.list', 'index unavailable', 'host_unavailable');
-    await fake.reply('library.list', list([libraryRow(2, { title: 'Plan B' })])); // the control: an answer is kept
-    expect(await search).toEqual({ query: '  plan ', groups: [{ machine: OTHER_MACHINE, rows: [libraryRow(2, { title: 'Plan B' })] }] });
-  });
-});
+import { openPaletteArtifact } from './artifacts';
 
 // Interfaces §E's four steps, one case each.
 describe('Enter on an artifact', () => {

@@ -94,6 +94,76 @@ async function search(r: Remote, input: Record<string, unknown>): Promise<unknow
 const settle = () => sleep(60);
 
 describe('a terminal session, to a device that asks for them', () => {
+  it('tells a list-only reader nothing of a private index job or a failure, on an older device too', async () => {
+    const dir = tempDir('whose-index-');
+    const index = new Index(join(dir.path, 'index.db'));
+    try {
+      const m = await machine({ [E]: to(org.B, 'list') });
+      registerIndexHandlers(index, m.f.spine.bus as never);
+      const s = summary({ sessionId: E as SessionId, customTitle: 'needle' });
+      const { appId } = index.sessions.upsertFromSummary(s).record;
+      const b = await openRemote(m.f, org.b1, org.B);
+      const empty = async () => {
+        for (const input of [{ query: 'needle', terminal: true, places: true }, { query: 'needle' }]) {
+          expect(await searched(b, input)).toMatchObject({ ok: true, output: { hits: [], indexing: false, incomplete: false } });
+        }
+      };
+      await empty();
+      index.sessionSearch.fail(appId, s.sessionId, s.size, s.mtimeMs);
+      await empty();
+    } finally {
+      index.close();
+      dir.dispose();
+    }
+  });
+
+  it('rechecks whose indexing it reports even when there were no hits', async () => {
+    const m = await machine({ [E]: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => { release = resolve; });
+    let began!: () => void;
+    const reading = new Promise<void>((resolve) => { began = resolve; });
+    m.f.spine.handle('session.search', async (input) => {
+      const indexing = (input as { within: { session: string }[] }).within.some((p) => p.session === E);
+      began();
+      await running;
+      return { hits: [], indexing, incomplete: false };
+    });
+    const pending = searched(b, { query: 'needle', terminal: true, places: true });
+    await reading;
+    m.member(E, to(org.B, 'list'));
+    await until(() => m.f.endpoint.rl10.members.get(E)?.shares?.[0]?.grade === 'list', 'list alone');
+    release();
+    expect(await pending).toMatchObject({ output: { hits: [], indexing: false, incomplete: false } });
+  });
+
+  it('sends a place only with its own conversation’s words, to a reader who still views it on that launch', async () => {
+    const m = await machine({ [E]: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    const place = { conversation: E, message: 'where', words: 'needle' };
+    const input = { query: 'needle', terminal: true, places: true };
+    const answer = { hits: [{ appSessionId: P, snippet: 'a needle', sessionId: E, place }], indexing: false, incomplete: false };
+    m.f.spine.handle('session.search', () => answer);
+    expect(await search(b, input)).toEqual([{ appSessionId: E, lane: 'A', snippet: 'a needle', place }]);
+    expect(await search(b, { query: 'needle', terminal: true })).toEqual([{ appSessionId: E, lane: 'A', snippet: 'a needle' }]);
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => { release = resolve; });
+    let asked!: () => void;
+    const reading = new Promise<void>((resolve) => { asked = resolve; });
+    m.f.spine.handle('session.search', async () => { asked(); await running; return answer; });
+    const pending = search(b, input);
+    await reading;
+    m.member(E, { ...to(org.B, 'view'), launch: 'L2' });
+    await until(() => m.f.endpoint.rl10.members.get(E)?.launch === 'L2', 'another launch holds it');
+    release();
+    expect(await pending).toEqual([]);
+    expect(await search(b, input)).toHaveLength(1);
+    m.member(E, { access: 'listed', launch: 'L2' });
+    await until(() => m.f.endpoint.rl10.members.get(E)?.access === 'listed', 'list alone');
+    expect(await search(b, input)).toEqual([]);
+  });
+
   it('its requests come under the id it is listed by, with the launch that raised them, and leave as they are settled', async () => {
     const m = await machine();
     m.set(P, [asked('r1'), asked('r2', 'plan')], 'L1', false);
@@ -174,6 +244,37 @@ describe('a terminal session, to a device that asks for them', () => {
     await b.channel.send({ t: 'credit', sub: 'att', bytes: 1024 * 1024 });
     await settle();
     expect(bodies(b)).toEqual([]);
+  });
+});
+
+// RW10 G1: `attention.request`, what a card of a session no window has open is drawn from and answered by
+describe('one of its requests, read on its own', () => {
+  it('goes to who may view the session that asked, while the launch that asked is the one there; anything else reads as no such request', async () => {
+    const m = await machine({ [E]: to(org.B, 'view') });
+    m.set(P, [asked('r1')], 'L1', false);
+    let launch: string | null = 'L1';
+    const event = { kind: 'permission.requested', id: 'v1', sessionId: E as string | null };
+    const held = () => ({ event, asked: { tool: 'Bash', launch, inputSha256: 'a'.repeat(64) } });
+    m.f.spine.handle('attention.request', (input) => ((input as { requestId: string }).requestId === 'r1' ? held() : { event: null }));
+    const b = await openRemote(m.f, org.b1, org.B);
+    const read = async (r: Remote, requestId = 'r1', app = P) => {
+      const id = `r${Math.random()}`;
+      await r.channel.send({ t: 'call', id, name: 'attention.request', input: { appSessionId: app, requestId } });
+      return (await waitFor(r, (x) => x.t === 'result' && x.id === id, 'the request’s view')) as Msg;
+    };
+    const none = { ok: true, output: { event: null } };
+    expect(await read(b)).toMatchObject({ ok: true, output: held() });
+    expect(await read(b, 'r9')).toMatchObject(none);
+    for (const other of ['L0', null]) {
+      launch = other;
+      expect([other, (await read(b)).output]).toEqual([other, { event: null }]);
+    }
+    launch = 'L1';
+    m.names(P, NEXT, { describes: E });
+    expect(await read(b), 'its session moved to the background with it open').toMatchObject({ ok: true, output: held() });
+    m.member(E, NOBODY);
+    await until(() => m.f.endpoint.rl10.members.get(E)?.access === 'private' && m.f.endpoint.rl10.members.get(E)?.shares?.length === 0, 'the record closed');
+    expect(await read(b)).toMatchObject(none);
   });
 });
 

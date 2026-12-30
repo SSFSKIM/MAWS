@@ -29,6 +29,7 @@ import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { sideInView, toolInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
+import { unreportedNow, unreportedWords } from '../sidebar/unreported';
 import { sideChildrenShown } from '../side/store';
 import { useCommentCard } from '../side/card/store'; // P2-E1
 import { askSheet } from '../tools/maws/ask/store';
@@ -61,7 +62,9 @@ function openNextNeedsYou(): void {
   // behind it, when it waits, is opened first, which leaves the page.
   const current = focusedSession();
   const next = nextNeedsYou(rows, current);
-  if (next) openItem(next.appSessionId, next.oldest, null);
+  if (next) return openItem(next.appSessionId, next.oldest, null);
+  const silent = unreportedNow(); // with all of them heard, nothing to go to is said by nothing happening
+  if (silent.length > 0) useNotices.getState().toast({ id: 'attention:unreported', level: 'info', text: unreportedWords(silent), actions: [], dismissible: true });
 }
 
 function navigate({ appSessionId, attentionId }: EventPayload<'attention.navigate'>): void {
