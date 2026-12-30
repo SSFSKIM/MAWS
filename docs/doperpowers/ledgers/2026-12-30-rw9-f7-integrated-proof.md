@@ -74,7 +74,7 @@ In neither table is a median in the folder more than 22 ms over the session’s 
 
 ## Checked
 
-- `static`, `unit` and `e2e:remote` on a hosted Mac: green at 8273e925f7, [run 52680881765](https://github.com/SSFSKIM/MAWS/actions/runs/52680881765), 25 scenes, and at 57a94ab045 before it. The last merge with master has its own run, in the pull request.
+- `static`, `unit` and `e2e:remote` on a hosted Mac: green at 8273e925f7, [run 52680881765](https://github.com/SSFSKIM/MAWS/actions/runs/52680881765), 25 scenes, and at 57a94ab045 before it. The merge with master after it was checked on the pool, as the pull request says.
 - The packaged app, the real engine on a Mac and the Mac's times: [run 52670823498](https://github.com/SSFSKIM/MAWS/actions/runs/52670823498), a throwaway branch of the same code. Its two red cases are the hand-run right and storage ones, whose own faults (a button looked for in the wrong half of the window, a machine enrolled again as a new one) were mended after; both pass on Linux since.
 - The Mac app with a Linux host: [run 52680704613](https://github.com/SSFSKIM/MAWS/actions/runs/52680704613), both routes with the recorded engine and by relay with the real one.
 - One review of the branch at medium: seven findings, all in the tests or how repeatable they were, all mended; none in the product.
