@@ -2555,6 +2555,12 @@ for (const carrier of ['relay', 'direct'] as const) {
       });
     } finally {
       await (a as MawsLaunch | null)?.cleanup();
+      await scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 // RW9 F4 (docs/protocol/folder-binding.md): Git of a folder on B before any chat runs in it, over a slow relay and over
 // the direct carrier. The folder is inside a repository nobody has trusted on B, whose config and attributes name a filter
