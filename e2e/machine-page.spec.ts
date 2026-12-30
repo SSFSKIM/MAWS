@@ -21,7 +21,7 @@ import { showView, sidebarOf } from './support/sidebar';
 test.skip(process.env.MAWS_MACHINE_PAGE_E2E !== '1', 'runs under pnpm e2e:machine-page (MAWS_MACHINE_PAGE_E2E=1)');
 
 const NAME = 'studio';
-const REST_MS = Number(process.env.MAWS_MACHINE_PAGE_REST_S ?? 60) * 1_000;
+const REST_MS = Number(process.env.MAWS_MACHINE_PAGE_REST_S ?? 30) * 1_000;
 
 /** What crosses a way to B, by its bytes and by how often anything came. */
 interface Count { bytes: number; times: number }
@@ -44,7 +44,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
   return { ...pipe, close: async () => { await pipe.close(); server.close(); } };
 }
 
-interface Stage { scene: RemoteScene; a: MawsLaunch; page: Page; home: string; folder: string; count: Count; claude(is: 'signed-in' | 'signed-out' | 'gone'): void; stop(): Promise<void> }
+interface Stage { scene: RemoteScene; a: MawsLaunch; page: Page; home: string; folder: string; count: Count; claude(is: 'signed-in' | 'signed-out' | 'gone'): void; relaunch(): Promise<void>; stop(): Promise<void> }
 async function stage(direct: boolean, buildRoot?: string): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-page-')));
   const home = realpathSync(mkdtempSync('/tmp/mph-'));
@@ -78,12 +78,25 @@ async function stage(direct: boolean, buildRoot?: string): Promise<Stage> {
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
     await scene.b.request('session.projects.add', { directory: folder });
     scene.sminos.laneA('atlas', { engine: '11111111-2222-4333-8444-555555555555', title: 'Import the tide tables', cwd: folder, owners: [scene.member], launch: 'l1', main: [{ uuid: 'aaaaaaaa-0000-4000-8000-000000000001', type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'Import the tide tables' } } as never], agents: {}, subagents: [] });
-    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A' } });
+    const launch = async (): Promise<MawsLaunch> => {
+      const app = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A' } });
+      app.page.setDefaultTimeout(30_000); // a press that finds nothing says so, not the test's own end
+      return app;
+    };
+    let a = await launch();
     undo.push(() => a.cleanup());
-    a.page.setDefaultTimeout(30_000); // a press that finds nothing says so, not the test's own end
     await expect.poll(async () => (await entry(a.page, scene))?.state ?? null, { timeout: 60_000, message: `the link to ${NAME} is up\n${scene.b.log().slice(-3000)}` }).toBe('up');
     await showView(a.page, 'Projects');
-    return { scene, a, page: a.page, home, folder, count, claude, stop };
+    const made: Stage = {
+      scene, a, page: a.page, home, folder, count, claude, stop,
+      async relaunch() {
+        await a.cleanup();
+        a = made.a = await launch();
+        made.page = a.page;
+        await showView(a.page, 'Projects');
+      },
+    };
+    return made;
   } catch (error) {
     await stop();
     throw error;
@@ -122,7 +135,9 @@ for (const direct of [false, true]) {
   test(`each fault of ${NAME} is told as it is, ${direct ? 'straight' : 'over the relay'}`, async () => {
     test.setTimeout(600_000);
     const s = await stage(direct);
-    const { page, scene } = s;
+    const { scene } = s;
+    let { page } = s;
+    const ways = direct ? [scene.aDirect!, scene.aHub] : [scene.aHub]; // one gone, the link takes the other
     try {
       await test.step('well: nothing beside its name, and the page is drawn at once and asks one thing', async () => {
         await expect(row(page)).toHaveText(NAME);
@@ -204,9 +219,8 @@ for (const direct of [false, true]) {
         await expect(row(page)).toHaveText(NAME);
       });
 
-      await test.step('silent, told with what was known, over a restart of the app too', async () => {
-        const way = direct ? scene.aDirect! : scene.aHub;
-        way.cut();
+      await test.step('silent, told with what was known', async () => {
+        ways.forEach((way) => way.cut());
         await expect(row(page)).toContainText('doesn’t answer', { timeout: 90_000 });
         await expect(head(page)).toContainText('answer');
         await expect(part(page, 'folders')).toContainText('atlas');
@@ -219,18 +233,31 @@ for (const direct of [false, true]) {
         await picture(page, 'session-silent');
         await line.getByRole('button', { name: `See ${NAME}` }).click();
         await expect(head(page)).toBeVisible();
-        way.restore();
+      });
+
+      await test.step('still told so after a restart of the app, and the way back mends it', async () => {
+        await s.relaunch();
+        page = s.page;
+        await expect(row(page)).toContainText('doesn’t answer', { timeout: 90_000 });
+        await row(page).click();
+        await expect(head(page)).toContainText('answer');
+        await expect(part(page, 'versions')).toContainText('Claude Code 2.1.358');
+        await expect(part(page, 'versions')).toContainText(/MAWS \S+, at /);
         await shown(page).getByRole('button', { name: 'Try now' }).click();
+        await expect(shown(page).getByRole('button', { name: 'Trying…' })).toBeVisible();
+        ways.forEach((way) => way.restore());
         await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
       });
 
       if (!direct) {
-        await test.step(`${REST_MS / 1_000} s at rest with the page open`, async () => {
-          await page.waitForTimeout(5_000);
-          const from = { ...s.count };
-          await page.waitForTimeout(REST_MS);
-          const [bytes, times] = [s.count.bytes - from.bytes, s.count.times - from.times];
-          test.info().annotations.push({ type: 'figure', description: `at rest ${REST_MS / 1_000} s: ${bytes} bytes, ${times} arrivals` });
+        await test.step(`${REST_MS / 1_000} s at rest, with the page and without`, async () => {
+          for (const at of ['its page open', 'it closed']) {
+            if (at === 'it closed') await sidebarOf(page).getByRole('button', { name: /^Fleet/ }).click();
+            await page.waitForTimeout(5_000);
+            const from = { ...s.count };
+            await page.waitForTimeout(REST_MS);
+            test.info().annotations.push({ type: 'figure', description: `at rest ${REST_MS / 1_000} s, ${at}: ${s.count.bytes - from.bytes} bytes, ${s.count.times - from.times} arrivals` });
+          }
         });
       }
       expect(s.a.consoleErrors()).toEqual([]);
