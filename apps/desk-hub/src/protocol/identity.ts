@@ -307,6 +307,8 @@ export type AttemptView = {
   ends: string | null;
   state: AttemptState;
   ended?: AttemptEnder;
+  /** The member who ended it by its route. */
+  ender?: MemberId;
   problem?: AttemptProblem;
   key?: { ref: string; pub: string; mac?: string };
   /** An enrollment made before attempts, or by an app before them, whose key was never listed. */

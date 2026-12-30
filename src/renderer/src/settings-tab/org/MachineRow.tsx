@@ -32,7 +32,7 @@ import { ORG } from '../copy';
 import { Tip } from '../../ui/tip';
 import { Chip, Setting, TEXT_ACTION, WORD_OWNER } from '../parts';
 import { RowMenu } from '../row-menu';
-import { problemLine } from './EnrollSheet';
+import { problemLine, problemTone } from './EnrollSheet';
 import { GrantSheet, RegrantSheet, type GrantDraft } from './GrantSheet';
 import { Disclosure, DisclosureChevron, failed, inWords, machineRowId, memberName, OUTCOME_UNKNOWN, OutcomeLine, Unread, useDisclosed, type Outcome, type ViewMachine } from './parts';
 
@@ -154,7 +154,7 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
         {certified && machine.delegation !== null && <span className="basis-full text-fg-muted">{ORG.certifiedOwners(machine.delegation)}</span>}
         {enrolling !== null && (
           <div className="flex basis-full flex-wrap items-center gap-2">
-            <span className={enrolling.problem === null ? 'text-fg-muted' : 'text-warning'}>{enrolling.problem !== null ? problemLine(enrolling) : enrolling.candidate !== null ? ORG.enrollReady(enrolling.name) : ORG.reenrollingUntil(formatClock(Date.parse(enrolling.expires)))}</span>
+            <span className={problemTone(enrolling.problem)}>{enrolling.problem !== null ? problemLine(enrolling) : enrolling.candidate !== null ? ORG.enrollReady(enrolling.name) : ORG.reenrollingUntil(formatClock(Date.parse(enrolling.expires)))}</span>
             <button type="button" className={TEXT_ACTION} onClick={() => reenroll(enrolling.generation)}>
               {ORG.enrollShow}
             </button>

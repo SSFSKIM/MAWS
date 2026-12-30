@@ -23,7 +23,7 @@ import { openDialog } from '../../sessions/dialogs';
 import { ORG } from '../copy';
 import { Setting, TEXT_ACTION } from '../parts';
 import { ChangeSheet } from './ChangeSheet';
-import { EnrollSheet, problemLine } from './EnrollSheet';
+import { EnrollSheet, problemLine, problemTone } from './EnrollSheet';
 import { MachineRow } from './MachineRow';
 import { failed, OutcomeLine, signInOf, type Outcome, type Registered, type ViewMachine } from './parts';
 
@@ -71,7 +71,7 @@ export function MachinesGroup({ view, status }: { view: OrgView; status: Registe
         <div data-org-enroll className="flex min-h-[34px] min-w-0 flex-wrap items-center gap-2 py-1 text-ui-sm [overflow-wrap:anywhere]">
           {fresh !== null ? (
             <>
-              <span className={fresh.problem === null ? 'text-fg-muted' : 'text-warning'}>{fresh.problem !== null ? problemLine(fresh) : fresh.candidate !== null ? ORG.enrollReady(fresh.name) : ORG.enrollingUntil(fresh.name, formatClock(Date.parse(fresh.expires)))}</span>
+              <span className={problemTone(fresh.problem)}>{fresh.problem !== null ? problemLine(fresh) : fresh.candidate !== null ? ORG.enrollReady(fresh.name) : ORG.enrollingUntil(fresh.name, formatClock(Date.parse(fresh.expires)))}</span>
               <button type="button" className={TEXT_ACTION} onClick={() => (fresh.owner === 'ssh' ? openDialog({ kind: 'sshAdd', chat: null, run: null }) : enroll(null, fresh.generation))}>
                 {ORG.enrollShow}
               </button>

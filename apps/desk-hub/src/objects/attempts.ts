@@ -37,7 +37,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS attempts (
   id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, created TEXT NOT NULL, ttl_s INTEGER NOT NULL,
   name TEXT NOT NULL, name_key TEXT NOT NULL, replaces INTEGER NOT NULL, state TEXT NOT NULL, ends TEXT,
-  client_id TEXT UNIQUE, token_name TEXT, ended TEXT, ended_at TEXT, problem TEXT);
+  client_id TEXT UNIQUE, token_name TEXT, ended TEXT, ended_at TEXT, ended_by TEXT, problem TEXT);
 CREATE TABLE IF NOT EXISTS fences (client_id TEXT PRIMARY KEY, machine TEXT NOT NULL, due INTEGER NOT NULL);
 `;
 
@@ -55,6 +55,8 @@ export type AttemptRow = {
   token_name: string | null;
   ended: AttemptEnder | null;
   ended_at: string | null;
+  /** The member who ended it, where one did by name. */
+  ended_by: MemberId | null;
   problem: string | null;
 };
 /** The attempt a credential belongs to, as the Worker's attempt routes take it. */
@@ -63,7 +65,7 @@ export type AttemptCaller = { id: string; name: string; client: string };
 export type Listed = { attempt: AttemptRow; ref: string; pub: string };
 export type Fence = { client_id: string; machine: string };
 
-const COLUMNS = 'id, created_by, created, ttl_s, name, name_key, replaces, state, ends, client_id, token_name, ended, ended_at, problem';
+const COLUMNS = 'id, created_by, created, ttl_s, name, name_key, replaces, state, ends, client_id, token_name, ended, ended_at, ended_by, problem';
 const LIVE = "('open', 'redeemed', 'posted')";
 /** How long a fence its object did not take waits. */
 const FENCE_RETRY_MS = 60_000;
@@ -132,8 +134,8 @@ export class Attempts {
   }
 
   /** Ends it, in the caller's transaction or a step of its own; the state it is in afterwards. */
-  end(id: string, by: AttemptEnder, now: number): 'ended' | 'listed' {
-    const ended = this.sql.exec(`UPDATE attempts SET state = 'ended', ended = ?, ended_at = ? WHERE id = ? AND state IN ${LIVE}`, by, iso(now), id).rowsWritten > 0;
+  end(id: string, by: AttemptEnder, now: number, member: MemberId | null = null): 'ended' | 'listed' {
+    const ended = this.sql.exec(`UPDATE attempts SET state = 'ended', ended = ?, ended_at = ?, ended_by = ? WHERE id = ? AND state IN ${LIVE}`, by, iso(now), member, id).rowsWritten > 0;
     return ended || this.byId(id)?.state !== 'listed' ? 'ended' : 'listed';
   }
   /** An enrollment made before attempts, ended: its row here refuses its key from now on. */
@@ -242,6 +244,7 @@ export function attemptView(row: AttemptRow, key: { ref: string; pub: string; ma
     ends: row.ends,
     state: row.state,
     ...(row.ended === null ? {} : { ended: row.ended }),
+    ...(row.ended_by === null ? {} : { ender: row.ended_by }),
     ...(row.problem === null ? {} : { problem: JSON.parse(row.problem) as AttemptProblem }),
     ...(key === null ? {} : { key: { ref: key.ref, pub: key.pub, ...(row.created_by === reader ? { mac: key.mac } : {}) } }),
   };

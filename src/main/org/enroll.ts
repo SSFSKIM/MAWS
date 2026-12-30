@@ -55,6 +55,8 @@ import {
   type SignedOrgState,
 } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
+import { memberNames } from '@shared/org/member-name';
+import { FORMER_MEMBER } from '@shared/ipc/schema/org';
 import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, OrgChange, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { composeChange, type EditSelf } from './edits';
 import type { EnrollmentKey, HubAttempt, HubClient, HubResult } from './hub-client';
@@ -168,6 +170,7 @@ type Run = {
   /** The hub keeps it as an attempt (RW11 H3). */
   attempt: boolean;
   ended: NonNullable<OrgEnrollingStatus>['ended'];
+  ender: NonNullable<OrgEnrollingStatus>['ender'];
   holder: string | null;
   k: Uint8Array;
   expires: number;
@@ -370,9 +373,11 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     if (!r.attempt) return client.enrollmentKey(r.id);
     const read: HubResult<HubAttempt> = await client.attempt(r.id);
     if (!read.ok || run !== r) return read.ok ? 'ended' : read;
-    const { state, ended, problem, ends, key, name } = read.value;
+    const { state, ended, ender, problem, ends, key, name } = read.value;
     if (state === 'ended') {
       r.ended = ended ?? null;
+      const at = deps.context();
+      r.ender = ender === undefined || at === null ? null : { name: memberNames(at.head.state.members).get(ender) ?? FORMER_MEMBER, you: ender === at.self.member };
       end(r, 'ended');
       return 'ended';
     }
@@ -509,7 +514,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     const code = encodeEnrollmentCodeV2({ hub: at.hub, token: minted.value.token, roots: [...root.keys], recoveryPub: root.recoveryPub, k: base64urlEncode(k), machine: name });
     if (run !== null) stop(run);
     const expires = Math.min(Date.parse(minted.value.expires), now() + ENROLL_TTL_S * 1000);
-    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, attempt: minted.value.attempt, ended: null, holder: null, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
+    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, attempt: minted.value.attempt, ended: null, ender: null, holder: null, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
     run = r;
     latest = r;
     schedule(r);
@@ -648,6 +653,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       owner: r.owner,
       beside: r.attempt,
       ended: r.ended,
+      ender: r.ender,
       holder: r.holder,
     };
   }

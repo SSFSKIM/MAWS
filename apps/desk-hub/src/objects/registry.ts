@@ -820,7 +820,7 @@ export class Registry extends DurableObject<Env> {
     if (by === undefined) return fail(404, 'unknown-enrollment');
     if (by !== held.value.id && held.value.role !== 'admin') return fail(403, 'not-yours');
     if (row !== null) {
-      const state = this.attempts.end(id, 'member', Date.now());
+      const state = this.attempts.end(id, 'member', Date.now(), held.value.id);
       // Only an older row's id is a machine's while its attempt is ended.
       const left = state === 'ended' ? this.sql.exec<{ name: string }>('SELECT name FROM machines WHERE enrollment = ?', id).toArray()[0] : undefined;
       if (left) await this.revokeMachine(left.name, { enrollment: id });

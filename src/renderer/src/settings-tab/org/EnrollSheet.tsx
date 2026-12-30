@@ -86,11 +86,15 @@ const generationOf = (run: EnrollRun): number | null => (run.at === 'running' ||
 
 /** A problem's line, with who ended it or whose identity the machine has where main knows. */
 export function problemLine(enrolling: NonNullable<OrgEnrollingStatus>): string {
-  const { problem, ended, holder } = enrolling;
-  if (problem === 'ended' && ended !== null) return ORG.enrollEnders[ended];
+  const { problem, ended, ender, holder } = enrolling;
+  if (problem === 'ended' && ender !== null) return ORG.enrollEnded(ender.you ? ORG.groups.you : ender.name);
+  if (problem === 'ended' && ended !== null && ended !== 'member') return ORG.enrollEnders[ended];
   if (problem === 'ref-taken' && holder !== null) return ORG.enrollCopied(holder);
   return problem === null ? '' : ORG.enrollProblems[problem];
 }
+
+/** An end somebody meant, or the day's, and an identity copied with its folder are facts, not warnings. */
+export const problemTone = (problem: NonNullable<OrgEnrollingStatus>['problem']): string => (problem === null ? 'text-fg-muted' : problem === 'ended' || problem === 'ref-taken' ? 'text-fg' : 'text-warning');
 
 /** What a new key for the machine `ref` interrupts, asked once as the sheet opens; null until main answers. */
 function useEffectOf(ref: string | null): EnrollEffect | null {
@@ -128,7 +132,7 @@ function useRightsOn(ref: string | null): string | null {
   return read !== null && read.ref === ref ? read.names : null;
 }
 
-const effectLine = (effect: EnrollEffect): string => (effect.effect === 'works' ? ORG.reenrollWorks : effect.effect === 'stops' ? ORG.reenrollStops[effect.older] : ORG.reenrollUnknown[effect.silent]);
+const effectLine = (effect: EnrollEffect, name: string): string => (effect.effect === 'works' ? ORG.reenrollWorks : effect.effect === 'stops' ? ORG.reenrollStops[effect.older] : effect.silent === 'machine' ? ORG.reenrollUnknown.machine(name) : ORG.reenrollUnknown.hub);
 
 function approveOutcome(result: SignResult): Outcome {
   if (result.ok || result.reason === 'enroll-ended') return null; // the status says that it ended, and why
@@ -276,7 +280,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
               ) : (
                 <>
                   <p className="m-0 text-fg-muted">{ORG.reenrollNote(replace.name)}</p>
-                  {effect !== null && <p className={`m-0 ${effect.effect === 'works' ? 'text-fg' : 'text-warning'}`}>{effectLine(effect)}</p>}
+                  {effect !== null && <p className={`m-0 ${effect.effect === 'works' ? 'text-fg' : 'text-warning'}`}>{effectLine(effect, replace.name)}</p>}
                   <p className="m-0 text-fg-muted">{ORG.reenrollStolen}</p>
                 </>
               )}
@@ -307,7 +311,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
           ) : seen.at === 'ended' ? (
             <p className="m-0 text-fg-muted">{seen.why === 'signed-out' ? ORG.enrollSignedOut : ORG.enrollGone}</p>
           ) : problem !== null ? (
-            <p role="alert" className="m-0 text-warning">
+            <p role="alert" className={`m-0 ${problemTone(problem)}`}>
               {problemLine(ours!)}
             </p>
           ) : candidate !== null ? (

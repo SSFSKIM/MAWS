@@ -148,6 +148,7 @@ export const OrgEnrollingStatusSchema = z
     owner: z.enum(['sheet', 'ssh']),
     beside: z.boolean(), // RW11 H3: the hub keeps what is in force until this one is approved, and ends this one on its own
     ended: z.enum(['member', 'machine', 'time']).nullable(), // with `problem: 'ended'`: who ended it
+    ender: z.strictObject({ name: z.string(), you: z.boolean() }).nullable(), // the member who did, where the hub names one
     holder: z.string().nullable(), // with `problem: 'ref-taken'`: the machine whose identity it is, where the hub names one
   })
   .nullable();

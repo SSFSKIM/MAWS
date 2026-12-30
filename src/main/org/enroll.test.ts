@@ -111,7 +111,7 @@ class FakeHub implements HubClient {
     const held = this.kept.get(id);
     if (held === undefined) return { ok: false, kind: 'status', status: 404, error: 'unknown-enrollment' };
     if (held.state === 'listed') return { ok: true, value: 'listed' };
-    Object.assign(held, { state: 'ended', ended: 'member' });
+    Object.assign(held, { state: 'ended', ended: 'member', ender: BEA });
     return { ok: true, value: 'ended' };
   }
   /** What the hub answers a state that lists an ended attempt's key; an open one's is listed with it. */
@@ -403,7 +403,7 @@ describe('starting an enrollment', () => {
     expect(enroll.code).toEqual({ hub: HUB, token: h.hub.enrollments[0].token, roots: head.root.keys, recoveryPub: head.root.recoveryPub, k: enroll.code.k, machine: 'box' });
     expect(base64urlDecode(enroll.code.k)).toHaveLength(32);
     expect(enroll.expires).toBe(h.hub.enrollments[0].expires);
-    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null, owner: 'sheet', beside: false, ended: null, holder: null });
+    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null, owner: 'sheet', beside: false, ended: null, ender: null, holder: null });
     await pause(30);
     enroll.clean();
     h.enrollment.cancel();
@@ -823,7 +823,12 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(Date.parse(status(h).expires)).toBeGreaterThan(Date.now() + 23 * 3_600_000);
     Object.assign(h.hub.kept.get(enroll.id)!, { state: 'ended', ended: 'machine' });
     await until(() => status(h).problem !== null, 'the end');
-    expect(status(h)).toMatchObject({ problem: 'ended', ended: 'machine' });
+    expect(status(h)).toMatchObject({ problem: 'ended', ended: 'machine', ender: null });
+    h.enrollment.cancel();
+    const second = await started(h, 'box');
+    await h.hub.endAttempt(second.id);
+    await until(() => status(h).problem !== null, 'the end by Bea');
+    expect(status(h)).toMatchObject({ problem: 'ended', ended: 'member', ender: { name: 'Bea', you: false } });
   });
 
   it('a machine refused for its identity or its name says so while the code is shown', async () => {

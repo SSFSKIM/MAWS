@@ -753,7 +753,7 @@ export const ORG = {
   pairCompare: 'Compare it with the new device’s screen. Approve only if the two match.',
   approve: 'Approve…',
   // Beside the approval (M4a's "Once the slot is written the proposal is durable"): what a cancel no longer withdraws.
-  pairDurable: 'Once Touch ID is given and the signed state is kept, cancelling no longer withdraws it: it settles like any pending state, and Discard (Org › Pending) is the way back.',
+  pairDurable: 'After Touch ID, closing this doesn’t undo it. Until the hub has it, you can discard it under Org › Pending.',
   approved: (version: number) => `Paired. Signed version ${version}.`,
   pairProblems: {
     'two-entries': 'Two devices answered this code. Start over.',
@@ -802,7 +802,7 @@ export const ORG = {
   },
   reenrollUnknown: {
     hub: 'MAWS couldn’t ask the hub whether it keeps working until you approve.',
-    machine: 'MAWS can’t reach it now. If MAWS on it is older than on this Mac, it stops working when the code is used there, until you approve.',
+    machine: (name: string) => `MAWS can’t reach ${name} now. If ${name} runs an older MAWS, it stops working when the code is used there, until you approve.`,
   },
   reenrollStolen: 'If someone else may have its key, don’t replace it: drop the machine, and choose “Its key may be compromised”.',
   enrollRun: 'On the machine, run',
@@ -820,9 +820,9 @@ export const ORG = {
   enrollApproveBy: (time: string) => `You can approve it until ${time}. Until then nothing changes.`, // RW11 H3
   enrollRights: (names: string) => `These people keep their rights on it: ${names}.`, // RW11 H3
   // RW11 H3: a name whose machine is gone, and a name another enrollment holds
-  nameBound: (name: string) => `${name} was the name of a machine that is no longer in your org. A name stays with its computer. Is this the same one?`,
-  sameComputer: 'The same computer',
-  otherComputer: (suggest: string) => `Another one, as ${suggest}`,
+  nameBound: (name: string) => `${name} was the name of a machine that is no longer in your org. A name stays with its computer. One that was erased or set up anew counts as another.`,
+  sameComputer: 'It’s the same one',
+  otherComputer: (suggest: string) => `Use ${suggest}`,
   underWay: (name: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling ${name} since ${time}.`,
   underWayMine: (name: string, time: string) => `You have been enrolling ${name} since ${time}, here or on another Mac.`,
   underWayPosted: 'It waits to be approved.',
@@ -837,16 +837,16 @@ export const ORG = {
     'key-changed': 'Another key was posted after the one shown. Start over.',
     'machine-names': 'That name is bound to another machine for the life of the org. Start over with a different name.',
     // RW11 H3
-    ended: 'This enrollment was ended, and nothing was changed. Start over.',
-    'ref-taken': 'That computer has another machine’s identity: its MAWS folder was copied. Give MAWS a folder of its own there, then start over.',
-    'name-retired': 'That computer isn’t the one this name belonged to. Start over with a different name.',
+    ended: 'This enrollment was ended. Nothing was changed.',
+    'ref-taken': 'That computer has the same MAWS identity as another machine, copied with its folder. Only one of the two can be in your org.',
+    'name-retired': 'That computer isn’t the one this name belonged to. Choose a different name.',
   },
+  enrollEnded: (who: string) => `${who} ended this enrollment. Nothing was changed.`,
   enrollEnders: {
-    member: 'You or another admin ended this enrollment, and nothing was changed. Start over.',
-    machine: 'The machine dropped this enrollment: another code was used there, or it was unenrolled. Start over.',
-    time: 'The day to approve this enrollment was over, and nothing was changed. Start over.',
+    machine: 'The machine dropped this enrollment: another code was used there, or it was unenrolled.',
+    time: 'It wasn’t approved within a day, so it ended. Nothing was changed.',
   },
-  enrollCopied: (holder: string) => `That computer has the identity of ${holder}: its MAWS folder was copied from there. Give MAWS a folder of its own there, then start over.`,
+  enrollCopied: (holder: string) => `That computer has the same MAWS identity as ${holder}, copied with its folder. Only one of the two can be in your org.`,
   enrollSignedOut: 'The sign-in ended, so the enrollment stopped. Nothing was signed.',
   enrollGone: 'This enrollment is no longer running.',
   enrollSignInEnded: 'The sign-in this sheet opened under ended. Close it to enroll again.',

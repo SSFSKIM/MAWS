@@ -55,7 +55,7 @@ function withOwner(file: unknown): unknown {
   const enrolling = (file as { status?: { enrolling?: unknown } } | null)?.status?.enrolling;
   if (typeof enrolling !== 'object' || enrolling === null) return file;
   const { status } = file as { status: object };
-  return { ...(file as object), status: { ...status, enrolling: { owner: 'sheet', beside: true, ended: null, holder: null, ...enrolling } } };
+  return { ...(file as object), status: { ...status, enrolling: { owner: 'sheet', beside: true, ended: null, ender: null, holder: null, ...enrolling } } };
 }
 
 /**

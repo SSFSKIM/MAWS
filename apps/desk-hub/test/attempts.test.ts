@@ -132,7 +132,7 @@ describe('a first enrollment', () => {
     expect(await refusal(await end(made.id, MEMBER))).toBe('403 not-yours');
     expect(await refusal(await end('0'.repeat(32)))).toBe('404 unknown-enrollment');
     expect(await (await end(made.id)).json()).toEqual({ state: 'ended' });
-    expect(await view(made.id, SECOND)).toMatchObject({ state: 'ended', ended: 'member' });
+    expect(await view(made.id, SECOND)).toMatchObject({ state: 'ended', ended: 'member', ender: expect.stringMatching(/^[0-9a-f]{32}$/) });
     await end((await attempt('held')).id);
     // The machine has heard: its credential is nobody's from then.
     expect(await (await machineFetch(hub.url, m.credentials, machineAttemptPath(made.id), undefined, 'DELETE')).json()).toEqual({ state: 'ended' });

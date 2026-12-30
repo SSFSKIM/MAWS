@@ -24,7 +24,7 @@ afterEach(() => {
 const CODE = 'mawsenroll2.eyJodWIiOiJodHRwczovL2h1YiJ9-the-secret-k-within';
 const EXPIRES = '2026-10-28T13:00:00.000Z';
 const CANDIDATE = { name: 'gpu-box', ref: 'GpuBoxRef00000000011', keyId: 'gpuBoxKeyId0011', digest: 'candidateDigest0011' };
-const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', beside: true, ended: null, holder: null, ...patch });
+const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', beside: true, ended: null, ender: null, holder: null, ...patch });
 const started: EnrollStartResult = { ok: true, code: CODE, expires: EXPIRES, generation: 1 };
 
 function deferred<T>() {
@@ -206,7 +206,7 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
       [{ effect: 'works' }, 'It keeps working under its old key until you approve the new one.'],
       [{ effect: 'stops', older: 'machine' }, /^It stops working when the code is used there, until you approve\. MAWS on it is older/],
       [{ effect: 'stops', older: 'hub' }, /The hub is older than this MAWS\.$/],
-      [{ effect: 'unknown', silent: 'machine' }, /^MAWS can’t reach it now\./],
+      [{ effect: 'unknown', silent: 'machine' }, /^MAWS can’t reach mini now\./],
     ] as const) {
       const sheet = await reenroll({ 'org.enroll.effect': () => effect });
       await said(sheet, line);
@@ -230,14 +230,14 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     renderSection(signing(ROOT), answers);
     let sheet = await openEnroll();
     makeCode(sheet, 'studio');
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'The same computer' }));
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'It’s the same one' }));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toEqual([{ name: 'studio' }, { name: 'studio', same: true }]));
 
     resetHarness();
     renderSection(signing(ROOT), answers);
     sheet = await openEnroll();
     makeCode(sheet, 'studio');
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Another one, as studio-2' }));
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Use studio-2' }));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toEqual([{ name: 'studio' }, { name: 'studio-2' }]));
   });
 
@@ -279,8 +279,10 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     await said(sheet, /Another change to the org was signed first\. Nothing was changed: approve again\./);
     expect((within(sheet).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(false);
     emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, problem: 'ended', ended: 'time' }) }));
-    await said(sheet, 'The day to approve this enrollment was over, and nothing was changed. Start over.');
+    await said(sheet, 'It wasn’t approved within a day, so it ended. Nothing was changed.');
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, problem: 'ended', ended: 'member', ender: { name: 'Ana', you: false } }) }));
+    await said(sheet, 'Ana ended this enrollment. Nothing was changed.');
     emit(signing(ROOT, { enrolling: enrolling({ candidate: null, problem: 'ref-taken', holder: 'mini' }) }));
-    await said(sheet, /^That computer has the identity of mini/);
+    await said(sheet, /^That computer has the same MAWS identity as mini/);
   });
 });

@@ -84,6 +84,8 @@ export type HubAttempt = {
   ends: string | null;
   state: 'open' | 'redeemed' | 'posted' | 'listed' | 'ended';
   ended?: 'member' | 'machine' | 'time';
+  /** The member who ended it by its route. */
+  ender?: string;
   problem?: { code: 'ref-taken' | 'name-retired'; holder?: string };
   key?: { ref: string; pub: string; mac?: string };
 };
@@ -221,10 +223,10 @@ const ATTEMPT_PROBLEMS: ReadonlySet<unknown> = new Set(['ref-taken', 'name-retir
 /** An attempt as the hub shows it, each field in its grammar, or null. */
 function readAttempt(value: unknown): HubAttempt | null {
   if (!isObject(value)) return null;
-  const { id, name, replaces, by, created, ends, state, ended, problem, key } = value;
+  const { id, name, replaces, by, created, ends, state, ended, ender, problem, key } = value;
   if (typeof id !== 'string' || !ENROLLMENT_ID.test(id) || typeof name !== 'string' || !isMachineName(name) || typeof replaces !== 'boolean' || !keyField(by) || !instant(created)) return null;
-  if (!(ends === null || instant(ends)) || !ATTEMPT_STATES.has(state) || !(ended === undefined || ATTEMPT_ENDERS.has(ended))) return null;
-  const view: HubAttempt = { id, name, replaces, by, created, ends, state: state as HubAttempt['state'], ...(ended === undefined ? {} : { ended: ended as HubAttempt['ended'] }) };
+  if (!(ends === null || instant(ends)) || !ATTEMPT_STATES.has(state) || !(ended === undefined || ATTEMPT_ENDERS.has(ended)) || !(ender === undefined || keyField(ender))) return null;
+  const view: HubAttempt = { id, name, replaces, by, created, ends, state: state as HubAttempt['state'], ...(ended === undefined ? {} : { ended: ended as HubAttempt['ended'] }), ...(ender === undefined ? {} : { ender: ender as string }) };
   if (problem !== undefined) {
     if (!isObject(problem) || !ATTEMPT_PROBLEMS.has(problem.code) || !(problem.holder === undefined || (typeof problem.holder === 'string' && isMachineName(problem.holder)))) return null;
     view.problem = { code: problem.code as 'ref-taken' | 'name-retired', ...(problem.holder === undefined ? {} : { holder: problem.holder as string }) };

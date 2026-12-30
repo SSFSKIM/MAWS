@@ -143,7 +143,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       const generation = ++generations;
       const expires = new Date(Date.now() + 15 * 60_000).toISOString();
       const { ref, keyId } = enroll.candidate;
-      enrolling = { generation, name, replace: null, expires, candidate: { name, ref, keyId, digest: `e2e-${generation}` }, problem: null, owner: 'ssh', beside: true, ended: null, holder: null };
+      enrolling = { generation, name, replace: null, expires, candidate: { name, ref, keyId, digest: `e2e-${generation}` }, problem: null, owner: 'ssh', beside: true, ended: null, ender: null, holder: null };
       say();
       return { ok: true, code: enroll.code, expires, generation };
     },
