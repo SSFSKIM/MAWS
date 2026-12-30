@@ -3915,7 +3915,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         for (const way of ways) way.restore();
         for (const [name, answer] of await pressed) expect(answer, `${name}\n${said()}`).toMatchObject({ ok: false, error: { message: expect.stringContaining(`the session on ${B_NAME} has started again since`), issues: { refusal: 'context' } } });
         await isUp();
-        expect(await status(), 'and nothing of the later launch moved').toMatchObject({ launchId: after.launchId, model: after.model, queue: { length: 0, paused: false } } as object);
+        expect(await status(), 'and nothing of the later launch moved').toMatchObject({ launchId: after.launchId, model: after.model, queue: { length: 0, paused: false } } as Record<string, unknown>);
         await sendOnB('And I go on here.');
         await quoting(expect(chatText(page, PRESSED[2]!).first()).toBeVisible({ timeout: 60_000 }), said);
         await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);

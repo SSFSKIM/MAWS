@@ -43,7 +43,7 @@ it('reads a terminal session’s launch from what its machine states', () => {
 
 it('goes with an act on another machine’s session, read as it is pressed; never with one of this Mac’s, nor with a Stop or a send', async () => {
   showing({ process: 'ready' });
-  const invoke = vi.fn(async (..._args: unknown[]) => ({ ok: true, value: undefined }));
+  const invoke = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({ ok: true, value: undefined }));
   const client = createClient(() => ({ localMachine: LOCAL, invoke, on: () => () => {} }) as unknown as PreloadBridge);
   const pressed = client.invoke('session.setModel', { appSessionId: THERE, model: 'opus' } as never);
   showing({ process: 'exited' }); // the session ends while the act is on its way out
