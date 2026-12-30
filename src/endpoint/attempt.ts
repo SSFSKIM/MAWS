@@ -253,12 +253,17 @@ export class HeldAttempt {
     const said = await this.#standing(a);
     if (this.held?.id !== a.id) return this.#gone(a);
     if (said === 'ended') return this.#ended(a, true);
-    const expired = said === 'refused' && this.#seams.deps.now() - Date.parse(a.at) > OVER_MS && await this.#knowsAttempts(a);
+    const expired = said === 'refused' && this.#seams.deps.now() - Date.parse(a.at) > OVER_MS && await this.#knowsAttempts(a).catch(() => false);
+    if (this.held?.id !== a.id) return this.#gone(a);
     // Open, and the chain already begun: the hub's word and its chain are of one storage, so there is nothing to read.
     if (said !== 'open' || !(this.#aside ?? this.#seams.org).ready) await this.#read(a);
     if (this.held?.id !== a.id) return this.#gone(a);
     // The Registry may have come back between the refusal and the probe, with a signed listing to adopt.
-    if (expired && await this.#standing(a) === 'refused') return this.#ended(a);
+    if (expired) {
+      const again = await this.#standing(a);
+      if (this.held?.id !== a.id) return this.#gone(a);
+      if (again === 'refused') return this.#ended(a);
+    }
     return said === 'open' || said === 'listed' ? 'open' : 'unknown';
   }
 
@@ -281,8 +286,15 @@ export class HeldAttempt {
     for (const credentials of this.#credentials(a)) {
       try {
         const response = await hubRequest(this.#seams.deps, a.hub, machineAttemptPath(a.id), { credentials });
-        if (response.status === 200) return ((await response.json()) as AttemptStanding).state;
-        refused &&= response.status === 401 || response.status === 403 || response.status === 404;
+        if (response.status === 200) {
+          const { state } = await response.json() as AttemptStanding;
+          return state === 'ended' || state === 'open' || state === 'listed' ? state : 'unknown';
+        }
+        // Access itself refuses a withdrawn service token with its 401 page. A Worker assertion error
+        // (e.g. its signing keys are refreshing) or a missing route says nothing about the enrollment.
+        refused &&= response.status === 401 ? (await response.text()).includes('Cloudflare Access')
+          : response.status === 403 ? await refusalOf(response) === 'not-enrolled'
+          : response.status === 404 && await refusalOf(response) === 'unknown-enrollment';
       } catch {
         refused = false;
       }

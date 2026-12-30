@@ -199,8 +199,14 @@ async function route(request: Request, env: Env): Promise<Response> {
   const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   if (url.pathname === REDEEM_PATH) {
     if (request.method === 'GET') {
-      const features = await orOlder<string[]>(async () => await registry.enrollmentFeatures(), 'enrollmentFeatures', async () => []);
-      return Response.json({ features }, { headers: { 'Cache-Control': 'no-store' } });
+      const headers = { 'Cache-Control': 'no-store' };
+      try {
+        const features = await orOlder<string[]>(async () => await registry.enrollmentFeatures(), 'enrollmentFeatures', async () => []);
+        return Response.json({ features }, { headers });
+      } catch (error) {
+        failure(error); // log the diagnostic, never expose it on the public probe
+        return Response.json({ features: [] }, { status: 503, headers });
+      }
     }
     return request.method === 'POST' ? answer(await registry.redeem(await body(request))) : json(405, { error: 'method-not-allowed' });
   }

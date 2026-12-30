@@ -23,8 +23,8 @@ const scratch = () => {
 };
 const jwkOf = async (key: SigningKey) => (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
 
-/** The endpoint's part around the attempt, on `dir`: nothing is asked of a hub (each call fails). */
-async function machineOn(dir: string) {
+/** The endpoint's part around the attempt, on `dir`: no hub by default. */
+async function machineOn(dir: string, fetch: typeof globalThis.fetch = () => Promise.reject(new Error('no hub here')), now = Date.now) {
   const state = EndpointState.open(dir);
   const org = new EndpointOrg(state, { log: () => {} });
   const switched: string[] = [];
@@ -33,7 +33,7 @@ async function machineOn(dir: string) {
   const attempt = new HeldAttempt({
     state,
     org,
-    deps: { fetch: () => Promise.reject(new Error('no hub here')), sleep: async () => {}, now: Date.now },
+    deps: { fetch, sleep: async () => {}, now },
     log: () => {},
     hold: () => () => {},
     switched: (key, _head, again) => {
@@ -315,8 +315,43 @@ describe('an attempt', () => {
     answer = async () => Response.json({ error: 'not-found' }, { status: 404 });
     expect(await attempt.giveUp()).toBe('unknown');
     probe = async () => Response.json({ features: ['attempts'] });
+    expect(await attempt.look()).toBe('unknown'); // a missing route is not a refused credential
+    answer = async () => new Response('<title>Unauthorized · Cloudflare Access</title>', { status: 401 });
     expect(await attempt.look()).toBe('ended');
     expect(fs.existsSync(join(s.dir, 'attempt.json'))).toBe(false);
+    attempt.stop();
+  });
+
+  it('keeps the key through an Access signing-key refresh, and takes the listing afterwards', async () => {
+    const s = await scene('none');
+    let verified = false;
+    const { attempt } = await machineOn(s.dir, async (url) => {
+      if (String(url).endsWith('/machine/enroll')) return Response.json({ features: ['attempts'] });
+      if (!verified) return Response.json({ error: 'unknown-key' }, { status: 403 });
+      return String(url).includes('/org/state')
+        ? Response.json({ head: s.listed, chain: [...s.chain, s.listed], transitions: [], certificates: NO_CERTIFICATES, more: false })
+        : Response.json({ state: 'listed' });
+    }, () => Date.now() + 26 * 3_600_000);
+    expect(await attempt.look()).toBe('unknown');
+    verified = true;
+    expect(await attempt.look()).toBe('taken');
+    expect(keysOnDisk(s.dir)).toEqual([s.newId]);
+    attempt.stop();
+  });
+
+  it('a listing taken concurrently with the final refusal still wins over the next code', async () => {
+    const s = await scene('same');
+    let probed = false;
+    const { attempt, org } = await machineOn(s.dir, async (url): Promise<Response> => {
+      if (String(url).endsWith('/machine/enroll')) {
+        probed = true;
+        return Response.json({ features: ['attempts'] });
+      }
+      if (probed && String(url).includes('/attempts/')) await org.adopt([s.listed], []);
+      return Response.json({ error: 'not-enrolled' }, { status: 403 });
+    }, () => Date.now() + 26 * 3_600_000);
+    expect(await attempt.giveUp()).toBe('taken');
+    expect(keysOnDisk(s.dir)).toEqual([s.newId]);
     attempt.stop();
   });
 
