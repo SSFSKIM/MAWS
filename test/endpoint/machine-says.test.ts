@@ -8,7 +8,7 @@ import type { MachineSays, PartSays } from '../../src/shared/machine/says';
 import type { MachineParts, MayLook, PartsNow } from '../../src/mawsd/machine-parts';
 import { fakeServices } from './fake-services';
 import { iso } from './org-fixtures';
-import { evs, laneAMember, makeOrg, openRemote, ORG, sleep, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
+import { evs, laneAMember, makeOrg, openRemote, ORG, sleep, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -82,6 +82,54 @@ const last = async (r: Remote, count: number): Promise<MachineSays> => {
   return told(r).at(-1)!;
 };
 const NOTHING = { chat: false, terminal: false, folder: false, manage: false };
+
+describe('terminal coverage of attention', () => {
+  async function listen() {
+    const { f, parts } = await machine();
+    f.spine.handle('attention.snapshot', () => ({ items: [], silent: [], launches: {} }));
+    const r = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.ready-mark', 'rl2.terminal-coverage'] });
+    await r.channel.send({ t: 'sub', sub: 'att', feed: 'attention', terminal: true, cursor: null, credit: 1024 * 1024 });
+    expect((await snapshot(r, 'att')).body).toMatchObject({ items: [], terminal: true });
+    const marks = () => r.inbox.filter((m) => m.sub === 'att' && (m.t === 'ready' || m.t === 'paused')).map((m) => m.t);
+    return { f, r, parts, marks };
+  }
+
+  it('waits for membership, loses it with sminos and reports again on the same empty feed', async () => {
+    const { f, r, parts, marks } = await listen();
+    parts.set({ sminos: { installed: true, running: false, version: null } });
+    await check(r);
+    expect(marks()).toEqual([]);
+    const service = await sminos(f);
+    await until(() => marks().length > 0, 'the roster is restated');
+    service.close();
+    await until(() => marks().includes('paused'), 'coverage withdrawn');
+    await sminos(f);
+    await until(() => marks().length === 3, 'the next roster');
+    expect(marks()).toEqual(['ready', 'paused', 'ready']);
+  });
+
+  it('requires a fresh disk check for an installation removed since the last connection', async () => {
+    const { f, parts, marks, r } = await listen();
+    const service = await sminos(f);
+    await until(() => marks().includes('ready'), 'the roster is restated');
+    parts.set({ sminos: { installed: false, running: false, version: null, looked: LOOKED } });
+    service.close();
+    await until(() => marks().includes('paused'), 'coverage withdrawn');
+    await check(r);
+    expect(marks()).toEqual(['ready', 'paused']);
+    parts.sminosHere = async () => { parts.facts.sminos = { installed: false, running: false, version: null, looked: new Date().toISOString() }; };
+    f.endpoint.says.sminosGiveUp();
+    await until(() => marks().length === 3, 'a fresh look finds no installation');
+    expect(marks()).toEqual(['ready', 'paused', 'ready']);
+  });
+
+  it('can report after the disk check finds no sminos installation at all', async () => {
+    const { r, parts, marks } = await listen();
+    parts.set({ sminos: { installed: false, running: false, version: null } });
+    await check(r);
+    expect(marks()).toEqual(['ready']);
+  });
+});
 
 describe('who is told what', () => {
   it('a member who may only list hears that they can’t work there, and not that anything was withheld', async () => {

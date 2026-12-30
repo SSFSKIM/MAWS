@@ -90,6 +90,7 @@ export type PlaneFeedsContext = {
   bounds: CheckoutBounds;
   /** The member's ranks on the machine's sessions, for the `attention` and `artifacts` feeds' cuts (P5 O7 M6, M5a). */
   ranks: AttentionFeedsContext['ranks'];
+  terminalCoverage?: AttentionFeedsContext['terminalCoverage'];
   /** RW10 X8 (earlier.ts): for the `attention` feeds, and what a session's record says. */
   ended?: AttentionFeedsContext['ended'];
   /** The `artifact` rule's placements, per channel (P5 O7 M5a). */
@@ -209,7 +210,7 @@ export class PlaneFeeds implements Plane {
     this.#ctx = ctx;
     // the question sheet's C6.1: the sheet's resolver, one each, for both feeds that carry a sheet
     const sheet = { sheetListed: (channel: RemoteChannel) => ctx.sheetListed?.(channel) === true, bindings: ctx.bindings ?? NO_SHEET_BINDINGS, records: ctx.records ?? NO_RECORDS, recheckRetryMs: ctx.recheckRetryMs };
-    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, ended: ctx.ended, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
+    this.#attention = new AttentionFeeds({ terminalCoverage: ctx.terminalCoverage, dispatch: ctx.dispatch, ranks: ctx.ranks, ended: ctx.ended, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#sheet = new SheetFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#artifacts = new ArtifactsFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, artifacts: ctx.artifacts, leases: ctx.leases, log: ctx.log, backlogBytes: ctx.backlogBytes });
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
@@ -276,6 +277,10 @@ export class PlaneFeeds implements Plane {
     this.#summaries.accessChanged();
     this.#says?.recordOrHeadMoved();
     this.standingsMoved();
+  }
+
+  coverageChanged(): void {
+    this.#attention.coverageChanged();
   }
 
   /** RW6: something a standing rests on may have changed. */

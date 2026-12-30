@@ -1191,6 +1191,7 @@ export class Endpoint implements EndpointModule {
       closed: () => (this.policy.current().read_only ? 'read-only' : this.#org?.ready && this.#org.actionsRefusal() !== null ? 'org-old' : null),
       turnsAt: () => (this.#org?.ready ? this.#org.actionsUntil() : null),
       sminos: () => this.rl10.sminosHere(),
+      coverageChanged: () => this.planeFeeds.coverageChanged(),
       chatsClosed: () => this.#engineHostLedger !== null,
       now: this.deps.now,
       log,
@@ -1198,6 +1199,7 @@ export class Endpoint implements EndpointModule {
     this.#unseam.push(this.policy.onChange(() => this.says.accessMoved()), this.rl10.onLink((connected) => this.says.sminosLinked(connected)));
     this.planeFeeds = new PlaneFeeds({
       says: this.says,
+      terminalCoverage: (channel) => !this.#withheld.has('rl2.terminal-coverage') && channel.capabilities.includes('rl2.terminal-coverage') ? this.rl10.members.linked() || this.says.noSminos() : null,
       dispatch,
       bounds: this.checkoutBounds,
       ranks: (member, earlier) => this.authorizer.ranks(member, this.deps.now(), earlier),
@@ -1225,7 +1227,10 @@ export class Endpoint implements EndpointModule {
         standing: (sub) => standingOf(standings, sub.target === null ? null : recordSource.record(sub.target), sub.channel.member),
       },
     });
-    this.#unseam.push(this.rl10.members.onSeen(() => this.planeFeeds.standingsMoved())); // RW6: the link's end and return, and a revision alone
+    this.#unseam.push(this.rl10.members.onSeen((what) => {
+      this.planeFeeds.standingsMoved();
+      if (what === 'opened' || what === 'ended' || what === 'done') this.planeFeeds.coverageChanged();
+    })); // RW6: the link's end and return, and a revision alone
     this.rl10.onSession((message) => this.planeA.message(message));
     this.rl10.onPending((project, raised) => this.planeA.pendingSet(project, raised));
     this.rl10.onLink((connected) => connected || this.planeA.linkLost());
