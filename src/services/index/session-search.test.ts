@@ -52,7 +52,7 @@ describe('conversation search', () => {
     index.sessions.continueSession(E1, E2, 'registry');
     index.sessions.upsertFromSummary(summary({ sessionId: E2, customTitle: null, aiTitle: null, firstPrompt: null }));
     const within = (session: SessionId | null) => index.sessionSearch.search('needle', undefined, undefined, [{ app: appId, session }]);
-    index.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL"); // the first one runs again by itself
+    index['db'].run("UPDATE session_continuations SET state = 'apart', app_id = NULL"); // the first one runs again by itself
     expect(index.sessions.onlySession(appId)).toBeNull();
     expect(within(E2)).toEqual([]);
     index.sessionSearch.replace(appId, E2, 100, 1000, 'the second one says needle too');
