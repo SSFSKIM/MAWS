@@ -112,6 +112,8 @@
   "library.saveAs",
   "machines.check",
   "machines.list",
+  "machines.restart",
+  "machines.stops",
   "org.cancel",
   "org.change",
   "org.channel.close",
