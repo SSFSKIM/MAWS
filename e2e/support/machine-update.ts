@@ -169,6 +169,13 @@ export class Machine {
 
   /** `m`, or `n`: another one. */
   constructor(readonly at = join(RUN, 'm')) {
+    // Before touching files or matching processes, require the wrapper's private mount and service cgroup.
+    if (process.platform !== 'linux' || !/^\/tmp\/mu\.[a-zA-Z0-9]{6}$/.test(RUN)
+      || ![join(RUN, 'm'), join(RUN, 'n')].includes(at) || realpathSync(at) !== at
+      || !readFileSync('/proc/self/mountinfo', 'utf8').split('\n').some(line => line.split(' ')[4] === at && line.includes(' - tmpfs '))
+      || !CGROUP.startsWith('/sys/fs/cgroup/') || !/\/mu-\d+$/.test(CGROUP) || !existsSync(join(CGROUP, 'cgroup.procs'))) {
+      throw new Error('Machine requires the private Linux system in e2e/support/machine-update.sh');
+    }
     this.home = join(at, 'h');
     this.profile = join(this.home, '.config', 'MAWS');
     this.mawsd = join(this.home, '.local', 'share', 'maws', 'mawsd');
@@ -183,8 +190,9 @@ export class Machine {
   async start(more: Record<string, string> = {}): Promise<void> {
     const { username } = userInfo();
     this.#env = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', USER: username, LOGNAME: username, SHELL: '/bin/bash', LANG: 'C.UTF-8', HOME: this.home, XDG_RUNTIME_DIR: join(this.at, 'r'), TMPDIR: join(this.at, 't'), CLAUDE_CONFIG_DIR: join(this.home, '.claude') };
-    this.#cgroup = join(CGROUP, `s${process.pid}-${(systems += 1)}`);
-    mkdirSync(this.#cgroup);
+    const cgroup = join(CGROUP, `s${process.pid}-${(systems += 1)}`);
+    mkdirSync(cgroup);
+    this.#cgroup = cgroup;
     const log = openSync(join(this.at, 'system.log'), 'a');
     this.#manager = spawn('/bin/bash', ['-c', 'echo $$ >"$0/cgroup.procs"; exec /lib/systemd/systemd --user --log-target=console', this.#cgroup], { env: { ...this.#env, ...more }, stdio: ['ignore', log, log] });
     const another = this.at !== join(RUN, 'm');
@@ -271,6 +279,15 @@ export class Machine {
 
   /** The machine as the scene's B: `build` installed, its service up and asked over its own socket. */
   async daemon(build: Build, more: Record<string, string>): Promise<ProfileDaemon> {
+    try {
+      return await this.#installDaemon(build, more);
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+
+  async #installDaemon(build: Build, more: Record<string, string>): Promise<ProfileDaemon> {
     const given = { ...more, HOME: this.home };
     await this.start({ MAWS_E2E: '1', MAWS_SHEET_PAGE: '0', ...given });
     this.install(build);

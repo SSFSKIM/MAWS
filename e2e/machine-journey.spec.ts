@@ -171,6 +171,7 @@ async function firstChat(page: Page, m: Machine, bin: string, clock: Clock) {
   await page.keyboard.type('right');
   await clock.enter(page);
   await expect(ready).toHaveAttribute('data-machine-ready', 'yes', ticks);
+  await expect(button(ready, 'Set up…')).toBeEnabled();
   expect(existsSync(join(m.home, '.signed-in'))).toBe(true);
   clock.mark('ready');
   await clock.press(button(ready, 'New chat there'));
@@ -248,11 +249,11 @@ for (const route of ['SSH', 'code', 'interrupted SSH', 'published line']) {
   const toChat = route === 'SSH' || route === 'code';
   test(`a clean machine added by ${route}${toChat ? ' to its first answer' : ''}`, async () => {
     test.setTimeout(300_000);
+    const m = new Machine();
     const root = mkdtempSync(join(RUN, 'add-'));
     const profile = join(root, 'app');
     mkdirSync(profile);
     const org = await startLocalOrg(root);
-    const m = new Machine();
     const way = new Way();
     const github = await GitHub.open();
     let a: MawsLaunch | undefined;
@@ -348,7 +349,7 @@ test('a returning profile, an older host, a cut update and another exchange in t
     };
     way.hold(8_000_000);
     await update();
-    await expect(running(page)).toContainText(/Copying MAWS/, { timeout: 60_000 });
+    await expect(running(page)).toContainText(/Copying MAWS \S+ to \S+, [1-9]\d* of \d+ MB/, { timeout: 60_000 });
     way.drop();
     await expect(told(page)).toContainText(/wasn’t updated|couldn’t|lost|stopped|isn’t known/i, { timeout: 60_000 });
     await picture(page, 'journey-cut-copy');
@@ -365,7 +366,10 @@ test('a returning profile, an older host, a cut update and another exchange in t
     await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
     await s.sameProcesses([chat]);
     await exchange(s, chat);
-    await expect.poll(() => s.chatsPart()?.buildId, { timeout: 120_000 }).not.toBe(olderHost.buildId);
+    const { build } = await s.b.request<{ build: { engineHostBuildId: string } }>('daemon.status');
+    expect(build.engineHostBuildId).toBeTruthy();
+    expect(build.engineHostBuildId).not.toBe(olderHost.buildId);
+    await expect.poll(() => s.chatsPart()?.buildId, { timeout: 120_000 }).toBe(build.engineHostBuildId);
 
     await test.step('chats restart on the new service, without ending the old session', async () => {
       await s.closeLedger(chat);

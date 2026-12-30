@@ -38,7 +38,7 @@ build() { # <older|newer> <commit> <version>
   links "$at"
   sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$3\"/" "$at/package.json"
   ( cd "$at"
-    MAWS_HARNESS=0 MAWS_BUILD_RENDERER=$([ "$1" = newer ] && echo 1 || echo 0) node_modules/.bin/electron-vite build >"$stage/$1.log" 2>&1 || { tail -40 "$stage/$1.log" >&2; exit 1; }
+    NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=8192} MAWS_HARNESS=0 MAWS_BUILD_RENDERER=$([ "$1" = newer ] && echo 1 || echo 0) node_modules/.bin/electron-vite build >"$stage/$1.log" 2>&1 || { tail -40 "$stage/$1.log" >&2; exit 1; }
     # each its own build of the terminal service too, which is named by what is in it: the smaller of the two hosts
     host=$(find out/main -maxdepth 1 -name 'index-*.js' -printf '%s %p\n' | sort -n | head -1 | cut -d' ' -f2-)
     printf '\n// %s\n' "$1" >>"$host"

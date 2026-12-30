@@ -127,6 +127,7 @@ test('set up sminos from studio’s page and send to its first terminal session'
       await openSurface(page, 'Terminal');
       const id = await shownTerminal(page);
       await expect.poll(() => terminalRows(page, id), { timeout: 30_000 }).toContainEqual(expect.stringContaining('dev@studio'));
+      const started = performance.now();
       await typeInTerminal(page, id, '~/.local/bin/claude');
       await expect.poll(() => terminalRows(page, id), { timeout: 30_000 }).toContainEqual(expect.stringContaining(REPLY));
       await openPage(page);
@@ -147,7 +148,9 @@ test('set up sminos from studio’s page and send to its first terminal session'
         await picture(page, 'bridge-disabled');
         throw error;
       });
-      console.log(`[machine-bridge] request shown to Allow once enabled: ${Date.now() - began} ms`);
+      const elapsed = performance.now() - started;
+      console.log(`[machine-bridge] first terminal command to Allow once enabled: ${Math.round(elapsed)} ms, request shown to enabled: ${Date.now() - began} ms`);
+      expect(elapsed, 'first session discovered before the next periodic sweep').toBeLessThan(30_000);
       await picture(page, 'bridge-request');
       await once.click();
       const answer = join(m.home, 'answer');
