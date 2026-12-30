@@ -15,7 +15,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
 import { RELAY_COPY } from './copy';
 import { isPending, matchesReceipt, matchesSendMessage, parentRoundsBetween, RELAY_ADDRESS_REFUSED, relayText, type Relay } from './model/relay';
-import { isPeerPending, isPeerTarget, relayOutcome, sendCarries, sendsToPeer, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
+import { isPeerPending, isPeerTarget, relayOutcome, sendCarries, sendsToPeer, settledRelay, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
 
 export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
@@ -207,7 +207,8 @@ export function createRelayStore() {
     // E7 start: a relay to another session (E7 execution document, Design §4; Decision Log 6): asked → forwarded on the
     // parent's SendMessage to the address carrying the owner's text → sent or failed on that call's result; failed when
     // the engine drops the steer before starting it or the steer's own turn ends without that send; gone with the parent's process, as an agent relay is. No child to
-    // follow and no receipt: the other session's inbox is not this one's to watch. E11 W-D: a send to the address in
+    // follow and no receipt: the other session's inbox is not this one's to watch. RW10 G7: `recorded` in place of sent where
+    // the call's own words prove less: only written on this machine, held there, or not known. E11 W-D: a send to the address in
     // the steer's own turn carrying other words (the session paraphrased) decides the turn's end instead: sent,
     // reworded, when it went (so the text is not handed back for a second send), else failed in the send's words.
     const putPeer = (key: string, relay: PeerRelay | null) => {
@@ -230,7 +231,7 @@ export function createRelayStore() {
           // unless the turn sent it to the address in its own words.
           else if (e.state === 'completed') {
             const outcome = state.reworded?.outcome ?? null;
-            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : outcome.ok ? { kind: 'sent', sentAt: outcome.at, ...(state.reworded?.unsure !== true && { reworded: true as const }) } : { kind: 'failed', message: outcome.message } });
+            putPeer(key, { ...relay, state: outcome === null ? { kind: 'failed', message: RELAY_COPY.notSent } : settledRelay(outcome.said, outcome.at, state.reworded?.unsure !== true) });
           }
           return;
         }
@@ -240,14 +241,12 @@ export function createRelayStore() {
           // the steer's turn, other words; RW5: or words that came cut and can't be told: that they went is all that is said
           putPeer(key, { ...relay, state: { ...state, reworded: { toolUseId: e.toolUseId, outcome: null, ...(sendCarries(e, relay.text) === null && { unsure: true as const }) } } });
         } else if (e.kind === 'tool.result' && e.agentId === null && state.reworded?.toolUseId === e.toolUseId) {
-          const outcome = relayOutcome(relay.target, e);
-          putPeer(key, { ...relay, state: { ...state, reworded: { ...state.reworded, outcome: outcome.ok ? { ok: true, at: e.at } : { ok: false, message: outcome.message } } } });
+          putPeer(key, { ...relay, state: { ...state, reworded: { ...state.reworded, outcome: { said: relayOutcome(relay.target, e), at: e.at } } } });
         }
         return;
       }
       if (state.kind === 'forwarded' && e.kind === 'tool.result' && e.agentId === null && e.toolUseId === state.toolUseId) {
-        const outcome = relayOutcome(relay.target, e);
-        putPeer(key, { ...relay, state: outcome.ok ? { kind: 'sent', sentAt: e.at } : { kind: 'failed', message: outcome.message } });
+        putPeer(key, { ...relay, state: settledRelay(relayOutcome(relay.target, e), e.at, false) });
       }
     };
     const sendPeer = async (appSessionId: AppSessionId, target: PeerTarget, text: string, parentTurnOpen: boolean) => {

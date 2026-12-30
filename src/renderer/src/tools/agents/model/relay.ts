@@ -9,8 +9,8 @@ import type { AgentId, AppSessionId, MessageUuid, ToolUseId } from '@shared/grap
 import { isLight } from '@shared/graph/light-event'; // RW5
 import { asTyped, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '@shared/engine/grant'; // ticket 733a
 import { sendMessageOutcome } from '@shared/engine/peer-envelope';
-import { RELAY_COPY } from '../copy';
-import { parseMessageAgent } from '../../../transcript/model/sminos';
+import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
+import { parseMessageAgent, sendingTool, STEP_OF } from '../../../transcript/model/sminos';
 import { RELAY_CONTINUE, RELAY_OPENINGS } from '@shared/maws/relay-text'; // UX wave U6e: the one copy of the form's words the reader claims
 
 export type RelayState =
@@ -138,10 +138,19 @@ export const isPeerTarget = (target: RelayTarget): target is PeerTarget => targe
 export type PeerRelayState =
   // reworded (E11 W-D): the steer's own turn sent to the address in other words, and that send's result once answered
   // unsure (RW5): its words came cut, so whether they are the owner's can't be told
-  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { ok: true; at: string } | { ok: false; message: string } | null } }
+  | { kind: 'asked'; messageUuid: MessageUuid; sentAt: string; parentTurnOpenAtSend: boolean; reworded?: { toolUseId: ToolUseId; unsure?: true; outcome: { said: RelayOutcome; at: string } | null } }
   | { kind: 'forwarded'; messageUuid: MessageUuid; sentAt: string; toolUseId: ToolUseId; forwardedAt: string }
   | { kind: 'sent'; sentAt: string; reworded?: true } // the SendMessage's result said it went (reworded: in the session's own words)
+  // RW10 G7: MessageAgent's words prove less than that: the step it is known to have reached, with what they say of it
+  | (Extract<RelayOutcome, { kind: 'recorded' }> & { sentAt: string; reworded?: true })
   | { kind: 'failed'; message: string }; // the steer refused or dropped, the send answered `success: false` (or an error), or the steer's own turn ended without sending it
+
+/** What a send's own result says became of it. `recorded`: neither given to the recipient nor known not to be. */
+export type RelayOutcome = { kind: 'sent' } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null } | { kind: 'failed'; message: string };
+/** Where a relay rests once its send was answered. */
+export function settledRelay(outcome: RelayOutcome, sentAt: string, reworded: boolean): PeerRelayState {
+  return outcome.kind === 'failed' ? { kind: 'failed', message: outcome.message } : { ...outcome, sentAt, ...(reworded && { reworded: true as const }) };
+}
 
 export interface PeerRelay {
   appSessionId: AppSessionId;
@@ -152,15 +161,12 @@ export interface PeerRelay {
 
 export const isPeerPending = (state: PeerRelayState) => state.kind === 'asked' || state.kind === 'forwarded';
 
-// A session sminos listed is named by an address of its own (`@planner`), which only its MessageAgent reaches
-const sendingTool = (target: PeerTarget) => (target.address.startsWith('@') ? 'MessageAgent' : 'SendMessage');
-
 // M0 ran the reply wording verbatim on the first try (pass3/e7-peer-a seq 160 → 191).
 function peerRelayText(target: PeerTarget, text: string): string | null {
   if (quotesGrant(target.address)) return null; // ticket 733a: no relay to such an address
   const address = nameSlot(target.address);
   const name = slotted(target.name);
-  const tail = `with ${sendingTool(target)}, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
+  const tail = `with ${sendingTool(target.address)}, to: "${address}", sending exactly this text, ${RELAY_CONTINUE}${text}`;
   if (target.mode === 'message') return neutraliseGrant(`Send a message to ${name ?? address} ${tail}`);
   return neutraliseGrant(`Reply to the cross-session message from ${name ? `${name} (${address})` : address} ${tail}`);
 }
@@ -181,17 +187,22 @@ export function sendCarries(event: Extract<SessionEvent, { kind: 'tool.use' }>, 
 
 // E11 W-D: the parent's own SendMessage to the address (or the sender's name), whatever it carries.
 export function sendsToPeer(event: SessionEvent, target: PeerTarget): event is Extract<SessionEvent, { kind: 'tool.use' }> {
-  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== sendingTool(target)) return false;
+  if (event.kind !== 'tool.use' || event.agentId !== null || event.toolName !== sendingTool(target.address)) return false;
   const to = (event.input as { to?: unknown } | null)?.to;
   const reaches = (one: unknown) => one === target.address || (target.name !== null && one === target.name);
   return Array.isArray(to) ? to.some(reaches) : reaches(to);
 }
 
 /** What a relayed message's own call says became of it, by the tool that sent it. */
-export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): { ok: true } | { ok: false; message: string } {
-  if (sendingTool(target) === 'SendMessage') return sendMessageOutcome(result);
+export function relayOutcome(target: PeerTarget, result: Extract<SessionEvent, { kind: 'tool.result' }>): RelayOutcome {
+  if (sendingTool(target.address) === 'SendMessage') {
+    const outcome = sendMessageOutcome(result);
+    return outcome.ok ? { kind: 'sent' } : { kind: 'failed', message: outcome.message };
+  }
   const sent = parseMessageAgent({ to: target.address, message: '' }, { text: textOf(result.content), isError: result.isError })?.to[0];
-  if (sent !== undefined && (sent.delivery === 'sent' || (sent.delivery === 'held' && sent.why === null))) return { ok: true };
-  return { ok: false, message: sent?.why ?? RELAY_COPY.unconfirmed };
+  if (sent === undefined) return { kind: 'recorded', step: 'unknown', machine: null, why: null };
+  if (sent.delivery === 'sent') return { kind: 'sent' };
+  if (sent.delivery === 'failed') return { kind: 'failed', message: sent.why ?? 'not delivered' };
+  return { kind: 'recorded', step: STEP_OF[sent.delivery], machine: sent.machine, why: sent.why };
 }
 // E7 end

@@ -2,7 +2,8 @@
 // (E7 execution document, Design §4). No host path reaches another session, so the box asks this session, by one
 // `'next'` steer, to SendMessage the owner's text to the address (the registered `replyToPeer`, the agent tools' relay
 // store); the line above the box walks that ask from the store (`peerReplies`): asked with its elapsed, the session
-// sending it, sent, or failed with the reason (the text back in an empty box, as the drill-in's relay does). Closed with
+// sending it, sent, how far it is known to have come where that is less (RW10 G7), or failed with the reason (the text back
+// in an empty box, as the drill-in's relay does). Closed with
 // the reason when the session cannot be started here or the last one to this address is still asked. A plain textarea:
 // ⌘↵ sends, Enter breaks the line. P2-A (2026-10-09; the execution document §5.6): on a session with a record and no
 // ready process Send starts it first (`acquireSession(id, 'peer')`, the line reading Starting…) and then asks it by
@@ -17,6 +18,7 @@ import { availabilityRefusal, useAvailability } from '../../../sessions/availabi
 import { displayTitle } from '../../../sessions/title';
 import { useSessions } from '../../../stores/sessions';
 import { peerMessageCopy } from '../../model/copy';
+import { sendingTool } from '../../model/sminos';
 import { duration } from '../../model/time';
 import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
@@ -30,9 +32,10 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: read while s
 // state, "Sending · 48s", "Sent", "Sent, reworded"; `why` (why it waits, how it was sent) is its tooltip and its
 // description, and stands under the line where nothing points (the touch rule, ticket 830), outside the live line so
 // nothing more is announced; a failure keeps its words and has none.
-export function peerReplyLine(reply: PeerReply | undefined, mode: PeerAddress['mode'], session: string, now: number): { line: (elapsed: string) => string; elapsed: string | null; why: string | null } | null {
+export function peerReplyLine(reply: PeerReply | undefined, { mode, address }: PeerAddress, session: string, now: number): { line: (elapsed: string) => string; elapsed: string | null; why: string | null } | null {
   const state = reply?.state;
   if (!state) return null;
+  const tool = sendingTool(address);
   const fixed = (text: string, why: string | null) => ({ line: () => text, elapsed: null, why });
   switch (state.kind) {
     case 'asked': {
@@ -41,9 +44,14 @@ export function peerReplyLine(reply: PeerReply | undefined, mode: PeerAddress['m
       return { line: peerMessageCopy.line.sending, elapsed: duration(waited), why: why(mode, session) };
     }
     case 'forwarded':
-      return fixed(peerMessageCopy.line.sending(''), peerMessageCopy.forwarded(mode, session));
+      return fixed(peerMessageCopy.line.sending(''), peerMessageCopy.forwarded(mode, session, tool));
     case 'sent':
-      return state.reworded ? fixed(peerMessageCopy.line.sentReworded, peerMessageCopy.sentReworded(mode, session)) : fixed(peerMessageCopy.line.sent, peerMessageCopy.sent(mode, session));
+      return state.reworded ? fixed(peerMessageCopy.line.sentReworded, peerMessageCopy.sentReworded(mode, session, tool)) : fixed(peerMessageCopy.line.sent, peerMessageCopy.sent(mode, session, tool));
+    case 'recorded': {
+      const { line, why } = peerMessageCopy.recorded(state);
+      const how = (state.reworded ? peerMessageCopy.sentReworded : peerMessageCopy.sent)(mode, session, tool);
+      return fixed(line, why === null ? how : `${how} · ${why}`);
+    }
     case 'failed':
       return fixed(peerMessageCopy.failed(mode, state.message), null);
   }
@@ -68,7 +76,7 @@ export function PeerComposer({ appSessionId, target, label, keptAs }: { appSessi
   const reason = closed ?? (reply?.state.kind === 'asked' ? peerMessageCopy.disabled.pending(target.mode) : null);
   const canSend = reason === null && !sending && draft.trim() !== '' && appSessionId !== null;
   const now = useTicker(reply?.state.kind === 'asked');
-  const line = peerReplyLine(reply, target.mode, session, now);
+  const line = peerReplyLine(reply, target, session, now);
 
   // A failed ask puts its text back when the box is empty, never over a draft typed since: adjusted while rendering the
   // reply that changed, so the box never shows a frame without it. A failed ask's text stays in the relay store until
@@ -108,7 +116,7 @@ export function PeerComposer({ appSessionId, target, label, keptAs }: { appSessi
     setDraft(next);
     if (start.kind === 'refused') setStart({ kind: 'idle' }); // P2-A: shown until the next edit, as a failed ask's line is
     const kind = reply?.state.kind;
-    if (appSessionId !== null && (kind === 'sent' || kind === 'failed')) peerReplies.dismiss(appSessionId, target.address); // shown until the next edit
+    if (appSessionId !== null && (kind === 'sent' || kind === 'recorded' || kind === 'failed')) peerReplies.dismiss(appSessionId, target.address); // shown until the next edit
   };
 
   const root = useRef<HTMLDivElement>(null);

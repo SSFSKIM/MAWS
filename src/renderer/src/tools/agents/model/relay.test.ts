@@ -5,7 +5,7 @@ import { event, replayed } from '../../../../../../test/support/agents-events';
 import { expectNoGrantSent } from '../../../../../../test/support/grant-readers'; // ticket 733a
 import { consentMessage, personsGrants } from '@shared/engine/arrival';
 import { asTyped, GRANT_BREAK, NAME_LEFT_OUT, quotesGrant } from '@shared/engine/grant';
-import { matchesReceipt, matchesSendMessage, relayText, sendCarries, type Relay } from './relay';
+import { matchesReceipt, matchesSendMessage, relayOutcome, relayText, sendCarries, type Relay } from './relay';
 
 const events = replayed('pass3', 'relay-to-child');
 const LOOPER = 'a7aea42f9bed9b3ea' as AgentId; // the idle and busy cases' background child
@@ -105,5 +105,28 @@ describe('the relay’s names (ticket 733a)', () => {
     expect(asSent).not.toBe(typed);
     for (const carried of [asSent, typed]) expect(matchesReceipt(event('user.message', { messageUuid: 'c1', content: carried, agentId: AGENT }), relay(AGENT, typed))).toBe(true);
     expect(matchesReceipt(event('user.message', { messageUuid: 'c1', content: 'something else', agentId: AGENT }), relay(AGENT, typed))).toBe(false);
+  });
+});
+
+// RW10 G7: a reply to a session sminos listed goes by MessageAgent, whose words say how far it is known to have come
+describe('what became of a reply', () => {
+  const planner = { kind: 'peer', address: '@planner', name: 'planner', mode: 'reply' } as const;
+  const said = (content: string, isError = false) => relayOutcome(planner, event('tool.result', { toolUseId: 't1', content, structured: null, isError, denial: null }) as Extract<SessionEvent, { kind: 'tool.result' }>);
+
+  it.each([
+    ['planner: sent', { kind: 'sent' }],
+    ['recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)', { kind: 'recorded', step: 'kept', machine: 'mini', why: null }],
+    ['planner: written here, on its way to mini; not known yet whether it arrives', { kind: 'recorded', step: 'kept', machine: 'mini', why: null }],
+    ['planner: awaiting-admission', { kind: 'recorded', step: 'there', machine: null }],
+    ['planner: recorded and held on mini: the session is stopped and is not woken: its directory is gone; it is pushed when a process of it runs again', { kind: 'recorded', step: 'held', machine: 'mini', why: 'the session’s folder is gone' }],
+    ['planner: sent?', { kind: 'recorded', step: 'unknown', machine: null, why: 'it may have been handed over' }],
+    ['some words of another version', { kind: 'recorded', step: 'unknown', machine: null, why: null }],
+    ['@planner: not sent: no member @planner in project acme\nnothing was sent', { kind: 'failed', message: 'no member @planner in project acme' }],
+    ['planner: recorded: mini admits nothing from another machine, and refuses it there', { kind: 'failed', message: 'mini takes nothing from other machines' }],
+  ])('"%s"', (content, outcome) => expect(said(content)).toMatchObject(outcome));
+
+  it('of a call the session refused, that it failed, and of one whose end isn’t told, that it isn’t known', () => {
+    expect(said('Error: MessageAgent: invalid recipient "@planner"', true)).toMatchObject({ kind: 'failed' });
+    expect(said('<tool_use_error>MessageAgent failed: timed out</tool_use_error>', true)).toMatchObject({ kind: 'recorded', step: 'unknown' });
   });
 });

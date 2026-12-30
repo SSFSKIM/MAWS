@@ -169,6 +169,29 @@ describe('a message from another session', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  // RW10 G7: a reply that is only written on this machine is not said to be sent, and one that is held did not fail
+  it.each([
+    [{ kind: 'sent' }, 'Sent', 'Session A replied with MessageAgent'],
+    [{ kind: 'recorded', step: 'kept', machine: 'mini', why: null }, 'Written here, on its way to mini', 'Session A replied with MessageAgent · not known yet whether it arrives'],
+    [{ kind: 'recorded', step: 'kept', machine: 'mini', why: null, reworded: true }, 'Written here, on its way to mini', 'Session A replied with MessageAgent, in its own words · not known yet whether it arrives'],
+    [{ kind: 'recorded', step: 'held', machine: 'mini', why: 'the session’s folder is gone' }, 'Held on mini: the session’s folder is gone', 'Session A replied with MessageAgent'],
+    [{ kind: 'recorded', step: 'unknown', machine: null, why: null }, 'Not known: it may have arrived; sent again, it may arrive twice', 'Session A replied with MessageAgent'],
+  ] satisfies [PeerReply['state'], string, string][])('says of a reply to a session sminos listed how far it is known to have come: %j', (state, line, how) => {
+    live();
+    const { source, put } = replies();
+    const row = inbound();
+    row.peer = { ...row.peer!, replyTo: '@planner' };
+    const { container } = renderRow(row, { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    put('@planner', { text: 'on it', state });
+    expect(screen.getByRole('status').textContent).toBe(line);
+    expect(accessibleDescription(screen.getByRole('status'))).toBe(how);
+    expect(container.querySelector('[data-failed]')).toBeNull();
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''); // not handed back for a second send
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'and one more' } });
+    expect(source.dismiss).toHaveBeenCalledWith(A, '@planner');
+  });
+
   // E11 W-D (tracker row E7 "paraphrased peer reply reads notSent"): the relay store keeps a failed reply's text, so a
   // composer mounted again (its row virtualised away and back) puts it back in the box
   it('puts a failed reply’s text back in the box when the composer mounts again', () => {

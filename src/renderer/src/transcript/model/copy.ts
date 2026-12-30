@@ -8,6 +8,7 @@ import { isCuaJsTool, MCP_TOOL } from './classify';
 import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import { duration } from './time';
+import { fateWords, type FateStep } from '@shared/sessions/fate'; // RW10 G7
 import type { Arrival } from '@shared/engine/arrival-schema'; // UX wave U2
 
 export const plural = (n: number, noun: string, nouns = `${noun}s`) => `${n} ${n === 1 ? noun : nouns}`;
@@ -704,10 +705,19 @@ export const peerMessageCopy = {
   askedTurnOpen: (mode: PeerMode, session: string) => `Asked ${session} to ${mode === 'reply' ? 'reply' : 'send it'} · ${session} sends it at its next tool boundary or when this turn ends`,
   askedLongWait: (mode: PeerMode, session: string) =>
     `Asked ${session} to ${mode === 'reply' ? 'reply' : 'send it'} · ${session} is inside a long tool call; it sends it when that call returns or this turn ends`,
-  forwarded: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} is replying with SendMessage` : `${session} is sending it with SendMessage`),
-  sent: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} replied with SendMessage` : `${session} sent it with SendMessage`),
+  // `tool`: the one that sends to the address (`sendingTool`)
+  forwarded: (mode: PeerMode, session: string, tool: string) => (mode === 'reply' ? `${session} is replying with ${tool}` : `${session} is sending it with ${tool}`),
+  sent: (mode: PeerMode, session: string, tool: string) => (mode === 'reply' ? `${session} replied with ${tool}` : `${session} sent it with ${tool}`),
   // E11 W-D: the session's send to the address carried other words than the owner's
-  sentReworded: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} replied with SendMessage, in its own words` : `${session} sent it with SendMessage, in its own words`),
+  sentReworded: (mode: PeerMode, session: string, tool: string) => `${peerMessageCopy.sent(mode, session, tool)}, in its own words`,
+  // RW10 G7: less than sent is known of it. The line says what waits on the person: why it is held, and what another send risks
+  recorded: ({ step, machine, why }: { step: FateStep; machine: string | null; why: string | null }): { line: string; why: string | null } => {
+    const words = fateWords({ step }, machine);
+    const reason = why ?? words.why;
+    const said = capitalise(words.text);
+    if (step !== 'held' && step !== 'unknown') return { line: said, why: reason };
+    return { line: [reason === null ? said : `${said}: ${reason}`, ...(words.twice === null ? [] : [words.twice])].join('; '), why: null };
+  },
   failed: (mode: PeerMode, message: string) => `${mode === 'reply' ? 'Reply' : 'Message'} failed: ${message}`,
 } as const;
 
