@@ -62,7 +62,7 @@ import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { CloseIcon } from '../ui/icons';
 import { useMachines } from '../stores/machines';
-import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
+import { useLinkPhase, useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { offlineActs, outOfReach, remoteStandingOf, useRemoteStanding } from '../lane-b/remote-standing'; // the UX wave, U9 (the ticket on a pane kept through a link's loss)
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { Editor } from './editor/Editor';
@@ -350,7 +350,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
   const placed = usePlaceState(appSessionId);
   const awaitingPeer = useMachines((s) => spawnAt !== null && s.machines.get(spawnAt.machine)?.capabilities === undefined);
-  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name) : null;
+  const peerPhase = useLinkPhase(spawnAt?.machine ?? machineOf(appSessionId));
+  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name, peerPhase) : null;
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteA || remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
