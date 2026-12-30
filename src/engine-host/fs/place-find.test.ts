@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { HistoryFindAnswerSchema, pieceText, type HistoryFrom, type HistorySearch } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
+import { loadEventFixture } from '../../../test/support/fixtures';
+import { textOf, wordsOfCall } from '../../renderer/src/transcript/model/told';
+import { findWords } from './find-words';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { findPartsOf, fold, matchesIn } from '../../renderer/src/transcript/model/find';
 import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
@@ -63,6 +67,12 @@ function setup(...rows: unknown[]) {
 }
 
 describe('history.find', () => {
+  it('returns the first match on the first ask when a cold reading finishes promptly', async () => {
+    const { ask, stop } = setup(user('a', null, 'needle'));
+    expect(await ask('needle')).toMatchObject({ is: 'searched', match: { message: 'a' } });
+    stop();
+  });
+
   it('has the same ordered matches as Find over the fully loaded rows after branch changes, both ways', async () => {
     const rows: unknown[] = [user('start', null)];
     for (let i = 0; i < 24; i++) {
@@ -93,6 +103,77 @@ describe('history.find', () => {
     expect(await all('few days')).toEqual([['a', undefined, 2]]);
     expect(await all('days')).toEqual([['d', 0, 4], ['b', 0, 5], ['a', undefined, 6]]);
     expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it.each(['tool-rows', 'agents-cron'])('uses the complete call lines drawn in %s, not the inputs or tool output', fixture => {
+    const events = loadEventFixture(fixture);
+    const rows = rowsOf(withAllExpanded(applyEvents(createState(events[0]!.sessionId, null), events)));
+    const lines = rows.flatMap(row => row.kind === 'group' || row.kind === 'cell'
+      ? findPartsOf(row, (cell, peers) => textOf(wordsOfCall(cell, peers)) + (cell.error ? ' ' + cell.error : '')) : []);
+    expect(lines.length).toBeGreaterThan(5);
+    const calls = events.filter(e => e.kind === 'assistant.block.complete');
+    expect(lines.map(line => {
+      const event = calls.find(e => e.block.type === 'tool_use' && 'cell:' + e.block.id === line.target)!;
+      const result = events.find(e => e.kind === 'tool.result' && e.toolUseId === event.block.id);
+      return findWords(event, result?.kind === 'tool.result' ? result : null)?.text;
+    })).toEqual(lines.map(line => line.words));
+  });
+
+  it('places the matching skill, schedule and worktree calls, not a hidden argument', async () => {
+    const { all, stop } = setup(user('u', null), reply('a', 'u',
+      { type: 'tool_use', id: 's', name: 'Skill', input: { skill: '/needle', args: 'hidden' } },
+      { type: 'tool_use', id: 'c', name: 'CronCreate', input: { prompt: 'needle task', cron: 'hidden' } },
+      { type: 'tool_use', id: 'w', name: 'EnterWorktree', input: { name: 'needle', path: 'hidden' } }),
+      user('r', 'a', ['s', 'c', 'w'].map(tool_use_id => ({ type: 'tool_result', tool_use_id, content: 'hidden' }))));
+    expect((await all('needle')).map(hit => hit.slice(0, 2))).toEqual([['a', 2], ['a', 1], ['a', 0]]);
+    expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it('opens every indexed row by its UUID, including a relayed message and its reply', async () => {
+    const rows = [
+      user('prompt', null, 'start'),
+      reply('assistant', 'prompt', 'answer'),
+      { ...reply('plain', 'assistant'), message: { role: 'assistant', content: 'plain answer' } },
+      { ...user('plugin', 'plain', 'The helper plugin sent a message:\nhello from helper'), origin: { kind: 'plugin', name: 'helper' } },
+      { ...user('peer', 'plugin', '<cross-session-message from="worker">\npeer body\n</cross-session-message>'), origin: { kind: 'peer' } },
+      relayedRow({ uuid: 'relayed', parentUuid: 'peer', agentId: 'agent', from: 'Review', text: 'needle question' }),
+      replyRow({ uuid: 'reply', parentUuid: 'relayed', agentId: 'agent', to: 'Review', text: 'needle response' }),
+    ];
+    const { places, source, window, all, stop } = setup(...rows);
+    await window(end);
+    for (const { uuid } of rows) {
+      const answer = await places.window({ of, from: { around: { message: uuid as MessageUuid } }, maxBytes: 8192 }, source);
+      expect.soft(answer.is, uuid).toBe('window');
+      if (answer.is === 'window') expect.soft(answer.events.some(event =>
+        ('messageUuid' in event && event.messageUuid === uuid) || ('sourceUuid' in event && event.sourceUuid === uuid)), uuid).toBe(true);
+    }
+    expect(await all('needle')).toEqual([['reply', undefined, 0], ['relayed', undefined, 0]]);
+    stop();
+  });
+
+  it('opens on a Find hit inside a long standalone relay and continues past it', async () => {
+    const relay = relayedRow({ uuid: 'relay', agentId: 'agent', from: 'Read', text: 'x'.repeat(25000) + 'needle' });
+    const { search, window, stop } = setup(relay);
+    const found = await search('needle');
+    expect(found.match?.message).toBe('relay');
+    const page = await window({ on: found.match!.edge, branch: found.branch }, 8192);
+    expect(page.events).toMatchObject([{ kind: 'subagent.message', sourceUuid: 'relay', text: expect.stringContaining('needle') }]);
+    expect((await search('needle', next(found))).match).toBeNull();
+    stop();
+  });
+
+  it('keeps a notice and a queued agent message addressable by the same UUID as their carrier', async () => {
+    const { places, source, window, all, stop } = setup(user('start', null),
+      { type: 'system', subtype: 'informational', uuid: 'notice', parentUuid: 'start', content: 'attention', level: 'notice' },
+      { type: 'attachment', uuid: 'outer', parentUuid: 'notice', attachment: { type: 'queued_command', source_uuid: 'queued', origin: { kind: 'peer' }, prompt: '<agent-message from="worker">\nneedle\n</agent-message>' } });
+    await window(end);
+    for (const uuid of ['notice', 'queued']) {
+      const page = await places.window({ of, from: { around: { message: uuid as MessageUuid } }, maxBytes: 8192 }, source);
+      expect.soft(page).toMatchObject({ is: 'window', events: expect.arrayContaining([expect.objectContaining({ sourceUuid: uuid })]) });
+    }
+    expect(await all('needle')).toEqual([['queued', undefined, 0]]);
     stop();
   });
 
@@ -129,6 +210,67 @@ describe('history.find', () => {
     file.append(lines(user('new','a','needle')));
     expect(await ask('needle', next(first))).toEqual({ is: 'stale' });
     expect((await search('needle')).match?.message).toBe('new');
+    stop();
+  });
+
+  it.each(['earlier', 'later'] as const)('includes a match cut by a loaded edge, and only once (%s)', async direction => {
+    const from: HistoryFrom = direction === 'earlier' ? end : { around: { message: 'u' as MessageUuid } };
+    const filler = 'x'.repeat(40000);
+    const probe = setup(user('u', null, filler));
+    const [piece] = (await probe.window(from, 8192)).pieces!;
+    probe.stop();
+    const cut = direction === 'earlier' ? piece!.from : piece!.to;
+    const text = filler.slice(0, cut - 10) + 'needle needle needle' + filler.slice(cut + 10);
+    const { all, window, stop } = setup(user('u', null, text));
+    const page = await window(from, 8192);
+    const edge = direction === 'earlier' ? page.before! : page.after!;
+    expect(await all('needle', { branch: page.branch, edge }, direction)).toEqual([
+      ['u', undefined, cut - 3], ['u', undefined, direction === 'earlier' ? cut - 10 : cut + 4],
+    ]);
+    stop();
+  });
+
+  it('aligns a partial prefix/suffix overlap with a forward reading, even across many cuts', async () => {
+    const text = 'ab'.repeat(8201);
+    const { search, stop } = setup(user('u', null, text));
+    for (const word of ['aba', 'ababa', 'abababa']) {
+      const expected = matchesIn(text, word);
+      const last = await search(word);
+      expect(last.match?.start).toBe(expected.at(-1)!.start);
+      expect((await search(word, next(last))).match?.start).toBe(expected.at(-2)!.start);
+    }
+    stop();
+  });
+
+  it('retains each reverse alignment when two readers alternate their words', async () => {
+    const text = 'x'.repeat(1600000) + 'aaa bbb';
+    const { search, stop } = setup(user('u', null, text));
+    const from: From[] = [end, end];
+    const hits = new Set<string>();
+    for (let i = 0; i < 8 && hits.size < 2; i++) {
+      const word = i % 2 ? 'aaa' : 'bbb';
+      const page = await search(word, from[i % 2]);
+      if (page.match) hits.add(word);
+      from[i % 2] = next(page);
+    }
+    expect(hits.size).toBe(2);
+    stop();
+  });
+
+  it('alternating readers of different oversized rows both finish with no page cache', async () => {
+    const text = 'x'.repeat(9 * 1024 * 1024);
+    const { window, ask, source, stop } = setup(user('a', null, text + 'needle'), user('b', 'a', text + 'needle'));
+    source.options.cache = new PageCache(0);
+    const { branch } = await window(end, 8192);
+    const from: From[] = [end, { branch, place: { message: 'b' as MessageUuid } }];
+    const hits = new Set<string>();
+    for (let i = 0; i < 12 && hits.size < 2; i++) {
+      const page = await ask('needle', from[i % 2]);
+      if (page.is !== 'searched') continue;
+      if (page.match) hits.add(page.match.message);
+      from[i % 2] = next(page);
+    }
+    expect(hits).toEqual(new Set(['a', 'b']));
     stop();
   });
 

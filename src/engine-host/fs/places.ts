@@ -3,6 +3,7 @@
 // A reload reconciles the live stream, not the file's order: start cold in that case.
 import type { HistoryFindAnswer, HistoryAnswer } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { ClientRef } from '@shared/ipc/client';
 import type { HistoryFindInput, HistoryWindowInput } from '@shared/ipc/schema/history';
 import { lineFingerprint, type FileReader, type FileStat } from './chain-follower';
 import { QuietFollow, type Follow, type FollowOptions } from './follow';
@@ -27,6 +28,7 @@ type Lease = {
   tail?: { end: number; hash: number };
   used: number;
   timer?: NodeJS.Timeout;
+  waiting: Set<() => void>;
 };
 
 const reading = (share = 0) => ({ is: 'reading', share } as const);
@@ -57,6 +59,7 @@ export class Places {
   private drop(path: string, lease: Lease): void {
     if (this.leases.get(path) !== lease) return;
     this.leases.delete(path);
+    for (const wake of lease.waiting) wake();
     clearTimeout(lease.timer);
     if (lease.owned) lease.follow.stop();
   }
@@ -67,25 +70,43 @@ export class Places {
     const borrow = live && live.rest === 'awake' && now && sameStat(now, stat);
     const placesOnly = 'around' in from ? { message: from.around.message } : {};
     const follow = borrow ? live : new QuietFollow({ ...file.options, index: true, placesOnly, reader: file.open(), emit: () => true });
-    const lease: Lease = { follow, owned: !borrow, used: 0 };
+    const lease: Lease = { follow, owned: !borrow, used: 0, waiting: new Set() };
+    const ready = () => { for (const wake of lease.waiting) wake(); };
+    void follow.started.then(ready, ready);
     this.leases.set(path, lease);
     return lease;
   }
 
-  window(ask: HistoryWindowInput, file: Transcript): Promise<HistoryAnswer> {
-    return this.read(ask, file, async (source, branch) => {
+  // The client backs off after “reading”. Give a quick cold read a chance
+  // to answer this ask; a stalled one must not retain any departed waiters.
+  private async wait(lease: Lease, client?: ClientRef): Promise<boolean> {
+    let wake!: () => void;
+    const promise = new Promise<void>(resolve => { wake = resolve; });
+    let gone = false;
+    lease.waiting.add(wake);
+    const timer = setTimeout(wake, 250);
+    const off = client?.onGone(() => { gone = true; wake(); });
+    await promise;
+    off?.();
+    clearTimeout(timer);
+    lease.waiting.delete(wake);
+    return !gone;
+  }
+
+  window(ask: HistoryWindowInput, file: Transcript, client?: ClientRef): Promise<HistoryAnswer> {
+    return this.read(ask, file, client, async (source, branch) => {
       const result = await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
       return Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
     });
   }
 
-  find(ask: HistoryFindInput, file: Transcript, deadline = performance.now() + 150): Promise<HistoryFindAnswer> {
-    return this.read(ask, file, (source, branch, reader) => placeFind(source, branch, ask, file.conversation, reader, deadline));
+  find(ask: HistoryFindInput, file: Transcript, deadline = performance.now() + 150, client?: ClientRef): Promise<HistoryFindAnswer> {
+    return this.read(ask, file, client, (source, branch, reader, waited) => placeFind(source, branch, ask, file.conversation, reader, deadline + waited));
   }
 
   private async read<T extends HistoryAnswer | HistoryFindAnswer>(
-    ask: HistoryWindowInput | HistoryFindInput, file: Transcript,
-    run: (source: NonNullable<Follow['forPlaces']>, branch: HistoryBranch, reader: FileReader) => Promise<T>,
+    ask: HistoryWindowInput | HistoryFindInput, file: Transcript, client: ClientRef | undefined,
+    run: (source: NonNullable<Follow['forPlaces']>, branch: HistoryBranch, reader: FileReader, waited: number) => Promise<T>,
   ): Promise<T | Exclude<HistoryAnswer, { is: 'window' }>> {
     const { path } = file;
     const reader = file.open();
@@ -106,6 +127,12 @@ export class Places {
       return 'branch' in ask.from ? stale : reading();
     };
     try {
+      let waited = 0;
+      if (follow.state === 'backfilling') {
+        const began = performance.now();
+        if (!await this.wait(lease, client) || this.stopped || this.leases.get(path) !== lease) return stale;
+        waited = performance.now() - began; // waiting is not Find's scanning budget
+      }
       if (follow.state === 'error') {
         this.drop(path, lease);
         return unavailable;
@@ -133,7 +160,7 @@ export class Places {
       if (!lease.branch?.extend()) lease.branch = new HistoryBranch(source);
       const branch = lease.branch;
       if ('branch' in ask.from && ask.from.branch !== branch.mark) return stale;
-      const result = await run(source, branch, reader);
+      const result = await run(source, branch, reader, waited);
       const after = await reader.stat();
       if (this.stopped || this.leases.get(path) !== lease) return stale;
       if (!after) return cleaned;

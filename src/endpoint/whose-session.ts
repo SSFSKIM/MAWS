@@ -24,14 +24,16 @@ import type { Placement } from './targets';
  * aren't its owners. A name in an earlier membership must resolve uniquely;
  * a certificate may be the only thing naming the machine. */
 export async function theirsAlone(state: EndpointState, member: string, now: number): Promise<(name?: string) => boolean> {
-  const { enrollment, org, ownerNote } = state;
+  const { enrollment, org } = state;
+  const evidence = await state.checkedOwners();
+  if (!evidence?.complete || enrollment !== state.enrollment || org !== state.org) return () => false;
+  const { ownerNote } = state;
   if (!org?.head || !enrollment || enrollment.state !== 'org-listed' || !ownerNote || ownerNote === 'shared' ||
       ownerNote.org !== org.org || enrollment.org !== org.org || ownerNote.owner !== member) return () => false;
   const durable = ownerNoteOnDisk(state.dir);
   if (!durable || durable === 'shared' || durable.owner !== member || durable.org !== org.org) return () => false;
   const head = org.head.state;
-  const certificates = { ...org.certificates, certs: [...org.certificates.certs] };
-  if (enrollment.cert && !certificates.certs.some(c => c.sig.value === enrollment.cert!.sig.value)) certificates.certs.push(enrollment.cert);
+  const { certificates, claims } = evidence;
   const names = new Map<string, string | null>();
   const active = new Set(head.machines.map(m => m.ref));
   const add = (name: string, ref: string) => {
@@ -49,7 +51,7 @@ export async function theirsAlone(state: EndpointState, member: string, now: num
     if (state.org !== org || state.enrollment !== enrollment || state.ownerNote !== ownerNote) return false;
     const ref = name === undefined ? enrollment.ref : names.get(machineNameKey(name));
     if (!ref || !active.has(ref)) return false;
-    return oneOwner(org, ref, facts, ref === enrollment.ref ? enrollment : undefined) === member;
+    return oneOwner(org, ref, facts, claims, ref === enrollment.ref ? enrollment : undefined) === member;
   };
 }
 
