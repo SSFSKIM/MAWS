@@ -129,10 +129,10 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
     }
   } else {
     if ('branch' in from && from.branch !== mark) return stale;
-    const g = 'end' in from ? gap(n) : decode('before' in from ? from.before : from.after, mark, n);
+    const g = 'end' in from ? gap(n) : decode('on' in from ? from.on : 'before' in from ? from.before : from.after, mark, n);
     if (!g) return stale;
     offset = g.offset;
-    at = g.at - (backward && !offset ? 1 : 0);
+    at = g.at - ((backward || ('on' in from && g.at === n)) && !offset ? 1 : 0);
     if (at < 0 || at >= n) return envelope(g, g);
   }
 
@@ -140,9 +140,10 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
   if (!event) return stale;
   const single = envelope(gap(at), gap(at + 1));
   const room = maxBytes - bytes(single);
-  if (offset || jsonFloor(event) > room || bytes(event) > room) {
-    const text = pieceText(event);
-    if (offset && (!text || offset >= text.length || splitPair(text, offset))) return stale;
+  const inside = offset ? pieceText(event) : null;
+  if (offset && (!inside || offset >= inside.length || splitPair(inside, offset))) return stale;
+  if ((offset && !('on' in from)) || jsonFloor(event) > room || bytes(event) > room) {
+    const text = inside ?? pieceText(event);
     const attached = event.kind === 'user.message' && Array.isArray(event.content) && event.content.some((b) => b.type !== 'text');
     const omitted = !text || attached ? [{ event: event.id, bytes: bytes(event) }] : undefined;
     if (!text) {
@@ -160,7 +161,7 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       end = offset || text.length;
       start = take(text, end, -1, budget);
     } else {
-      let hit = around?.words ? text.indexOf(around.words) : -1;
+      let hit = 'on' in from ? offset : around?.words ? text.indexOf(around.words) : -1;
       if (hit < 0 && around?.block && event.kind === 'user.message' && Array.isArray(event.content) && around.block < event.content.length) {
         hit = event.content.slice(0, around.block).reduce((length, b) => length + (b.type === 'text' && typeof b.text === 'string' ? b.text.length : 0), 0);
       }
@@ -198,7 +199,7 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       if (done) return true;
     }
   }
-  let earlier = backward || around !== null;
+  let earlier = backward || around !== null || 'on' in from;
   let later = !backward;
   if (earlier && !turns.has(left) && left > 0) earlier = await grow(-1, true);
   if (later && !turns.has(right) && right < n) later = await grow(1, true);
