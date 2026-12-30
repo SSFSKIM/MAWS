@@ -4,7 +4,7 @@
 // ever starts the engine host, the terminal service or an engine: `claude --version` and `claude auth status` are
 // processes that answer and end.
 // Nothing here is read from a session: what a chat ran into is that chat's, and its readers' alone.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { access, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -30,28 +30,54 @@ export interface MachineParts {
   now(): PartsNow;
   onChange(listener: () => void): () => void;
   /**
-   * One look at a time; who asks while one runs is answered by the next, which starts after they asked, if any of them
-   * `still` may have it started then.
+   * One look at a time; who asks while one runs is answered by the next, which starts after they asked, if any of them may
+   * have it started then.
    */
-  check(still?: () => Promise<boolean>): Promise<PartsNow>;
-  /** Whether sminos is here, by the disk alone: nothing is started for it, and whether it runs stays as it was known. */
-  sminosHere(): Promise<void>;
+  check(may?: MayLook): Promise<PartsNow>;
+  /** Whether sminos is here, by the disk alone: nothing is started for it. Whether it runs stays as a look since `since` found it. */
+  sminosHere(since: number): Promise<void>;
 }
+/** Null: they may not. Else whether what that was read from still stands, asked in the turn in which the look starts. */
+export type MayLook = () => Promise<(() => boolean) | null>;
 
 type Host = 'engine-host' | 'pty-host';
 export interface Run { status: number | null; stdout: string }
 /** Answers once the process is gone: `status` null is one that didn't end by itself, and what it printed is no answer. */
 export type Runner = (path: string, args: readonly string[], env: Record<string, string | undefined>, timeoutMs: number, signal: AbortSignal) => Promise<Run>;
+const OUTPUT_MAX = 1024 * 1024;
+/** Each in a group of its own, so that one called off takes with it what it had started (a wrapper's real program). */
 const runProgram: Runner = (path, args, env, timeoutMs, signal) =>
   new Promise((resolve) => {
-    const child = execFile(path, [...args], { env: env as NodeJS.ProcessEnv, timeout: timeoutMs, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
-      const code = (error as { code?: unknown } | null)?.code;
-      const result: Run = { status: error === null ? 0 : typeof code === 'number' ? code : null, stdout };
-      const gone = child.pid === undefined || child.exitCode !== null || child.signalCode !== null;
-      if (gone) resolve(result);
-      else child.once('exit', () => resolve(result)); // called off: told before it ended
+    const child = spawn(path, [...args], { env: env as NodeJS.ProcessEnv, detached: true, stdio: ['ignore', 'pipe', 'ignore'] }); // nobody answers a question here
+    const said: Buffer[] = [];
+    let bytes = 0;
+    let off = false;
+    let exit: { code: number | null } | null = null;
+    const end = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', callOff);
+      resolve({ status: off ? null : (exit?.code ?? null), stdout: Buffer.concat(said).toString('utf8') });
+    };
+    const callOff = () => {
+      if (off) return;
+      off = true;
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // gone already
+      }
+      if (exit !== null) end();
+    };
+    const timer = setTimeout(callOff, timeoutMs);
+    child.stdout.on('data', (chunk: Buffer) => ((bytes += chunk.length) > OUTPUT_MAX ? callOff() : void said.push(chunk)));
+    child.once('error', end); // it never started
+    child.once('exit', (code) => {
+      exit = { code };
+      if (off) end();
     });
-    child.stdin?.end(); // nobody answers a question here
+    child.once('close', end); // all it printed is here
+    if (signal.aborted) callOff();
+    else signal.addEventListener('abort', callOff);
   });
 
 export interface MachinePartsDeps {
@@ -209,17 +235,20 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
   }
 
   const nowSays = (): PartsNow => ({ platform: deps.platform, maws: { version: deps.build.version, built: deps.build.builtAt }, chats: hosts['engine-host'], terminals: hosts['pty-host'], claude, sminos });
+  let over = new AbortController(); // the look that runs
+  let looks = 0;
   const look = async (): Promise<PartsNow> => {
-    const over = new AbortController();
+    over = new AbortController();
+    const { signal } = over;
     const going = new Set<Promise<Run>>();
     const ask: Ask = async (path, args, env) => {
-      if (over.signal.aborted) return { status: null, stdout: '' };
-      const run = runs(path, args, env, stepMs, over.signal);
+      if (signal.aborted) return { status: null, stdout: '' };
+      const run = runs(path, args, env, stepMs, signal);
       going.add(run);
       const ended = await run.finally(() => going.delete(run));
       return ended.status === null ? { status: null, stdout: '' } : ended;
     };
-    const late = new Promise<null>((resolve) => over.signal.addEventListener('abort', () => resolve(null)));
+    const late = new Promise<null>((resolve) => signal.addEventListener('abort', () => resolve(null)));
     const timer = setTimeout(() => over.abort(), stepMs * 2);
     timer.unref?.();
     const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch((error: unknown) => (deps.log(`a look failed: ${error instanceof Error ? error.message : String(error)}`), null)), late]);
@@ -227,6 +256,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
     clearTimeout(timer);
     over.abort(); // what still waits on a disk starts nothing any more, and the next look finds nothing of this one running
     await Promise.allSettled([...going]);
+    looks += 1;
     claude = found ?? unknown();
     sminos = here ?? { installed: null, running: null, version: null, looked: at() };
     tell();
@@ -234,22 +264,27 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
   };
   let running: Promise<PartsNow> | null = null;
   let next: Promise<PartsNow> | null = null;
-  let asked: Array<() => Promise<boolean>> = [];
+  let asked: MayLook[] = [];
   const start = (made: Promise<PartsNow>): Promise<PartsNow> => {
     running = made;
     void made.finally(() => void (running === made && (running = null))).catch(() => {});
     return made;
   };
-  /** For those who waited: what they may do is asked again, since it may have gone meanwhile. */
-  const forThose = async (those: ReadonlyArray<() => Promise<boolean>>): Promise<PartsNow> =>
-    (await Promise.all(those.map((still) => still().catch(() => false)))).includes(true) ? look() : nowSays();
+  /** What those who asked may do is read as the look is about to start, since it may have gone meanwhile. */
+  const forThose = async (those: readonly MayLook[]): Promise<PartsNow> => {
+    for (;;) {
+      const read = await Promise.all(those.map((may) => may().catch(() => null)));
+      if (stopped || read.every((stands) => stands === null)) return nowSays();
+      if (read.some((stands) => stands?.() === true)) return look();
+    }
+  };
 
   return {
     now: nowSays,
     onChange: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
-    check(still = async () => true) {
-      if (running === null && next === null) return start(look());
-      asked.push(still);
+    check(may = async () => () => true) {
+      if (running === null && next === null) return start(forThose([may]));
+      asked.push(may);
       return (next ??= running!.then(() => {
         const those = asked;
         asked = [];
@@ -257,13 +292,18 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
         return start(forThose(those));
       }));
     },
-    async sminosHere() {
-      sminos = await sminosSays(null);
+    async sminosHere(since) {
+      const was = looks;
+      const here = await sminosSays(null);
+      if (looks !== was) return; // a look ended meanwhile, and found more
+      const known = here.installed === true && here.running === null && sminos.running !== null && Date.parse(sminos.looked ?? '') >= since;
+      sminos = known ? { ...here, running: sminos.running, looked: sminos.looked } : here;
     },
     /** A host rests, or wakes: no change of state says so. */
     moved: hostMoved,
     stop() {
       stopped = true;
+      over.abort(); // what it started goes with it
       for (const off of offs) off();
       for (const timer of Object.values(waiting)) clearTimeout(timer);
       listeners.clear();

@@ -250,6 +250,7 @@ describe('a right that was lost', () => {
     const was = l.feed();
     caps('spawn');
     expect(l.feed(), 'the feed is opened anew, since what it said was said for nothing').not.toBe(was);
+    expect(l.heard()?.live ?? false, 'nor does it speak for the new right until the new feed does').toBe(false);
     l.tell(l.says());
     expect(l.heard()).toMatchObject({ live: true, facts: factsOf() });
   });
@@ -329,6 +330,14 @@ describe('its sign-in, as the chats this person has open there met it', () => {
     chat(l, block(T0 + 3_000, REFUSED));
     l.tell(l.says({ facts: factsOf({ is: 'ok', looked: new Date(T0 + 4_000).toISOString() }) }));
     expect(l.said.of(MINI)!.signIn).toBeUndefined();
+    l.tell(l.says({ facts: factsOf({ is: 'unknown' }) }, 'start-2'));
+    expect(l.said.of(MINI)!.signIn, 'what a look settled stays so, though its machine began anew and says nothing of one').toBeUndefined();
+    chat(l, block(T0 + 3_500, REFUSED));
+    expect(l.said.of(MINI)!.signIn, 'an older event drawn again').toBeUndefined();
+    chat(l, block(T0 + 5_000, REFUSED));
+    expect(l.said.of(MINI)!.signIn).toMatchObject({ is: 'refused' });
+    l.tell(l.says({ facts: factsOf({ is: 'unknown', looked: new Date(T0 + 6_000).toISOString() }) }, 'start-2'));
+    expect(l.said.of(MINI)!.signIn, 'a look that didn’t learn it settles nothing').toMatchObject({ is: 'refused' });
     expect(JSON.stringify(l.kept()), 'it is of this run alone').not.toContain('refused');
   });
 

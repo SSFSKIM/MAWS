@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import type { Right } from 'org-protocol';
 import { NEEDS, saidOf, type MachineFacts, type MachineMay, type MachineSays, type PartSays } from '@shared/machine/says';
 import type { MachineParts, PartsNow } from '../mawsd/machine-parts';
+import type { RemoteChannel } from './channels';
 import type { Subscription } from './subscriptions';
 
 /** How long sminos may be away, as it is while it takes an update, before that is said. */
@@ -47,7 +48,8 @@ export class MachineSaysFeeds {
   #away: ReturnType<typeof setTimeout> | null = null;
   #turn: ReturnType<typeof setTimeout> | null = null;
   #off: (() => void) | null = null;
-  #at = 0;
+  #mark = { start: randomBytes(9).toString('base64url'), at: 0, mono: 0 };
+  #goneAt = 0;
   #ground: readonly unknown[] | null = null;
 
   constructor(ctx: MachineSaysContext) {
@@ -70,6 +72,7 @@ export class MachineSaysFeeds {
 
   open(sub: Subscription): void {
     const open: Open = { sub, seq: 0, reads: 0, said: null, stands: false };
+    if (this.#open.size === 0) this.#ground = this.#ctx.stamp(); // what nobody listened to isn't news to whoever comes
     this.#open.set(sub, open);
     void this.#say(open);
     this.#age();
@@ -110,6 +113,7 @@ export class MachineSaysFeeds {
       return this.moved();
     }
     if (this.#away !== null) return;
+    this.#goneAt = this.#ctx.now();
     this.#sminos ??= this.#lastSminos ?? { is: 'unknown' };
     this.#away = setTimeout(() => this.sminosGiveUp(), SMINOS_BACK_MS);
     this.#away.unref?.();
@@ -119,7 +123,7 @@ export class MachineSaysFeeds {
   sminosGiveUp(): void {
     if (this.#away !== null) clearTimeout(this.#away);
     this.#away = null;
-    void (this.#ctx.parts()?.sminosHere() ?? Promise.resolve()).catch(() => {}).then(() => {
+    void (this.#ctx.parts()?.sminosHere(this.#goneAt) ?? Promise.resolve()).catch(() => {}).then(() => {
       if (this.#ctx.sminos() !== null || this.#away !== null) return; // it came meanwhile, or has gone again
       this.#sminos = null;
       this.moved();
@@ -127,10 +131,15 @@ export class MachineSaysFeeds {
   }
 
   /** `machine.check`: a look first, for who may start a chat here now; everyone else hears what is known. */
-  async check(member: string): Promise<Step> {
+  async check(channel: Pick<RemoteChannel, 'member' | 'closed'>): Promise<Step> {
+    const { member } = channel;
     const parts = this.#ctx.parts();
-    const before = await this.#cut(member);
-    if (before.says.may.chat && parts !== null) await parts.check(async () => (await this.#cut(member)).says.may.chat);
+    // asked again as the look is about to start: the right of the device that asked, and what that right rests on
+    const may = async () => {
+      const { says, stamp } = await this.#cut(member);
+      return says.may.chat && !channel.closed ? () => !channel.closed && this.#ctx.closed() === null && same(stamp, this.#ctx.stamp()) : null;
+    };
+    if (parts !== null && (await may()) !== null) await parts.check(may);
     return this.#step(member, await this.#cut(member));
   }
 
@@ -173,7 +182,7 @@ export class MachineSaysFeeds {
       const stamp = this.#ctx.stamp();
       const { rights, owner } = await this.#ctx.rights(member);
       if (!same(stamp, this.#ctx.stamp())) continue;
-      const mark = { start: this.#start, at: (this.#at = Math.max(this.#at, this.#ctx.now())) }; // of its making alone: it counts nothing
+      const mark = this.#marked();
       if (!owner && rights.length === 0) return { stamp, says: { mark, may: RIGHTS_NONE } };
       const closed = this.#ctx.closed();
       const has = (right: Right) => closed === null && rights.includes(right);
@@ -182,6 +191,17 @@ export class MachineSaysFeeds {
       const now = this.#ctx.parts()?.now() ?? null;
       return { stamp, says: { mark, may, facts: now === null ? { parts: {}, needs: NEEDS } : this.#facts(now) } };
     }
+  }
+
+  /**
+   * When a statement was made, later than every one made before it: this machine's time, and between two of its
+   * milliseconds, or after a small step back, what passed since. A larger step back begins the marks anew. It counts nothing.
+   */
+  #marked(): MachineSays['mark'] {
+    const [at, mono, was] = [this.#ctx.now(), performance.now(), this.#mark];
+    if (at < was.at - 1_000) this.#mark = { start: randomBytes(9).toString('base64url'), at, mono };
+    else this.#mark = { start: was.start, at: at > was.at ? at : was.at + Math.max(mono - was.mono, 0.001), mono };
+    return { start: this.#mark.start, at: this.#mark.at };
   }
 
   #facts({ platform, maws, chats, terminals, claude, sminos }: PartsNow): MachineFacts {

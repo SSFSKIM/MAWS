@@ -5,7 +5,7 @@ import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MachineSaysFeeds } from '../../src/endpoint/machine-says';
 import type { MachineSays, PartSays } from '../../src/shared/machine/says';
-import type { MachineParts, PartsNow } from '../../src/mawsd/machine-parts';
+import type { MachineParts, MayLook, PartsNow } from '../../src/mawsd/machine-parts';
 import { fakeServices } from './fake-services';
 import { iso } from './org-fixtures';
 import { evs, laneAMember, makeOrg, openRemote, ORG, sleep, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
@@ -36,7 +36,11 @@ class Parts implements MachineParts {
     this.facts = { ...this.facts, ...facts };
     for (const listener of this.#listeners) listener();
   }
-  async check(): Promise<PartsNow> {
+  /** Whoever asks after the first finds one running. */
+  before: Promise<void> | null = null;
+  async check(may: MayLook): Promise<PartsNow> {
+    await this.before;
+    if ((await may())?.() !== true) return this.facts;
     this.looks += 1;
     this.onLook();
     await this.gate;
@@ -192,6 +196,26 @@ describe('a right that is taken', () => {
   });
 });
 
+it('a device that left before its look began has none started for it, though its person may have one', async () => {
+  const { f, parts } = await machine();
+  const a = await openRemote(f, org.a1, org.A);
+  let open!: () => void;
+  let asked = false;
+  parts.before = new Promise((resolve) => (open = resolve));
+  const whole = parts.check.bind(parts);
+  parts.check = (may) => {
+    asked = true;
+    return whole(may);
+  };
+  await a.channel.send({ t: 'call', id: 'gone', name: 'machine.check', input: null });
+  await until(() => asked, 'the look asked for');
+  a.channel.close('done');
+  await until(() => f.endpoint.channels.size === 0, 'the device gone');
+  open();
+  await sleep(50);
+  expect(parts.looks).toBe(0);
+});
+
 describe('sminos', () => {
   const part = async (r: Remote, count: number): Promise<PartSays | undefined> => (await last(r, count)).facts?.parts.sminos;
 
@@ -275,8 +299,6 @@ it('a session’s record that changed holds nothing and is cut for nobody; a hea
   const heard: MachineSays[] = [];
   says.open({ channel: { member: 'm' }, ended: false, subbed: () => {}, hold: () => (holds += 1), unhold: () => {}, ev: (_at: unknown, body: MachineSays) => void heard.push(body) } as never);
   await sleep(5);
-  says.accessMoved();
-  await sleep(5);
   const before = [cuts, holds];
   for (let i = 0; i < 50; i += 1) says.recordOrHeadMoved();
   await sleep(5);
@@ -286,4 +308,37 @@ it('a session’s record that changed holds nothing and is cut for nobody; a hea
   await sleep(5);
   expect([cuts, holds]).toEqual([before[0]! + 1, before[1]! + 1]);
   expect(heard.map(({ mark }) => mark.at), 'its mark tells when, and never how often').toEqual([1_000]);
+});
+
+it('each statement is later than the one before it, with the clock standing still and stepped back; a large step begins anew', async () => {
+  let now = 5_000_000;
+  const says = new MachineSaysFeeds({
+    parts: () => null, rights: async () => ({ rights: ['shell'], owner: false }), stamp: () => [], sminos: () => ({ version: null, can: [] }), chatsClosed: () => false,
+    closed: () => null, turnsAt: () => null, now: () => now, log: () => {},
+  });
+  const mark = async () => {
+    const answer = await (await says.check({ member: 'm', closed: false }))();
+    return (answer as { output: { says: MachineSays } }).output.says.mark;
+  };
+  const marks = [await mark(), await mark()];
+  now -= 400;
+  marks.push(await mark());
+  now += 60_000;
+  marks.push(await mark());
+  expect(marks.map(({ at }) => at)).toEqual([...marks.map(({ at }) => at)].sort((a, b) => a - b));
+  expect(new Set(marks.map(({ at }) => at)).size).toBe(4);
+  expect([new Set(marks.map(({ start }) => start)).size, marks[3]!.at]).toEqual([1, now]);
+  now -= 3_600_000;
+  const anew = await mark();
+  expect(anew.at).toBe(now);
+  expect(anew.start).not.toBe(marks[0]!.start);
+});
+
+it('a closed ledger of the engine host is known from its name’s own question, and not first from a session’s act', async () => {
+  const { f } = await machine();
+  const whole = f.host.dispatch.bind(f.host);
+  f.host.dispatch = async (owner, name, ...rest) => (name === 'host.opQuery' ? { t: 'res', id: '0', ok: true, value: { state: 'not-received', ledgerName: 'LedgerName0000000000', ledger: 'full' } } : whole(owner, name, ...rest));
+  const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.ledger-names'] });
+  await feed(a);
+  await until(() => told(a).at(-1)?.facts?.parts.chats?.why === 'record', 'the closed ledger told');
 });

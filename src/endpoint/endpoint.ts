@@ -916,7 +916,7 @@ export class Endpoint implements EndpointModule {
       if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
       return this.#services.dispatch(...request);
     };
-    this.ledgerNames = new LedgerNames({ dispatch, log });
+    this.ledgerNames = new LedgerNames({ dispatch, engineHostLedger: (closed) => this.#engineLedger(closed), log });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
     const placeListingRecord = (appSessionId: string) => placeRecord(appSessionId, { dispatch, log, members: this.rl10.members });
     this.leases = new Leases({
@@ -1190,7 +1190,7 @@ export class Endpoint implements EndpointModule {
       restated: () => this.#restated || (this.rl10.members.sessions().length > 0 && !this.rl10.members.restating), // H8: `endpoint.listings`
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
-      machineCheck: (member) => this.says.check(member), // RW11 H1
+      machineCheck: (channel) => this.says.check(channel), // RW11 H1
       sheetBindings, // the question sheet's C6.1
       sheetListed, // the question sheet's C6.1: `attention.list`'s terminal sheet items
       log,
