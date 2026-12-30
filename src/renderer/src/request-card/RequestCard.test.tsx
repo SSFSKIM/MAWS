@@ -16,6 +16,7 @@ import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machin
 import { connectKeys } from '../keymap/dispatcher';
 import { bindingsOf } from '../keymap/useKeyChord';
 import { ANSWER_CONFIRM_MS, selectPendingOf, useAttention } from '../stores/attention';
+import { newerTurnSince } from '../composer/resubmit-seam';
 import { resetComposerStore, setInlineEdit, useComposerStore } from '../stores/composer';
 import { useNotices } from '../stores/notices';
 import { useHosts } from '../stores/hosts';
@@ -990,9 +991,14 @@ describe('a remote answer names the request it was given on', () => {
     expect(useComposerStore.getState().inlineEdits.has(REMOTE)).toBe(false);
     feed([]);
     view.unmount();
+    b.end(['u-1']);
+    b.turn('u-2', 'an intervening turn');
+    await act(() => useTranscriptStore.getState().attach(REMOTE, ipcSource(REMOTE)));
     if (editing) setInlineEdit(REMOTE, { kind: 'edit', messageUuid: uuid('u-1'), seenCursor: uuid('u-1'), text: 'my new draft', images: [], bodies: {}, form: null });
     await act(() => fake.reply('session.answer', { outcome: 'delivered' }));
     expect(useComposerStore.getState().inlineEdits.get(REMOTE)).toMatchObject({ messageUuid: 'u-1', text: editing ? 'my new draft' : 'fix the build' });
+    expect(newerTurnSince(REMOTE)).toBe('u-2'); // Send must confirm before rewinding past this turn
+    act(() => useTranscriptStore.getState().detach(REMOTE));
   });
 
   it('a Retry sends the event it was given on, never the replacement the card shows since; a new answer names the replacement', async () => {

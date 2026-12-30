@@ -144,6 +144,34 @@ it('recovers at rest when the transcript comes back after a failed read', async 
   await vi.waitFor(() => expect(k.point.mark).toBe('c'), { timeout: 8000 });
 }, 30_000);
 
+it('still waits for the final row when the transcript itself took longer than the write retries to return', async () => {
+  const path = join(dir, 's.jsonl');
+  const away = join(dir, 'away');
+  let missing = false;
+  let reads = 0;
+  const k = keeper({ transcript: () => {
+    if (missing && ++reads === 8) renameSync(away, path);
+    if (reads === 9) write('s', 'b');
+    return path;
+  } });
+  const { name } = await turn(k, 'a');
+  k.note('s', false);
+  k.message('b');
+  renameSync(path, away);
+  missing = true;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    k.note('s', true);
+    await vi.waitFor(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(k.point).toEqual({ name, mark: 'b' });
+    }, { timeout: 3000, interval: 10 });
+  } finally {
+    k.leave();
+    vi.useRealTimers();
+  }
+});
+
 it('finds the inherited journal row even when a long message puts its uuid outside the last megabyte', async () => {
   const first = keeper();
   first.note('s', false);

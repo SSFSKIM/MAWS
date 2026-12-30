@@ -184,7 +184,7 @@ export class ConversationKeeper {
     }
   }
 
-  private read(attempt: number): void {
+  private read(attempt: number, delay: number = READS_MS[attempt] ?? LATE_MS): void {
     this.cancel();
     const asked = this.asked;
     this.timer = setTimeout(
@@ -192,7 +192,7 @@ export class ConversationKeeper {
         this.timer = null;
         this.reading = this.take(asked, attempt);
       },
-      READS_MS[attempt] ?? LATE_MS,
+      delay,
     );
     (this.timer as { unref?: () => void }).unref?.();
   }
@@ -204,9 +204,9 @@ export class ConversationKeeper {
     const got = await advancePoint(path, kept.read, row, this.searchBefore);
     if (asked !== this.asked || this.kept !== kept) return;
     if (got === null) {
-      // A rename may have taken the watcher too. Keep trying on the clock until the transcript returns.
+      // A rename may have taken the watcher too. Time away doesn't spend the returning file's row retries.
       this.unwatch();
-      if (!this.ended) this.read(attempt + 1);
+      if (!this.ended) this.read(0, LATE_MS);
       return this.say(UNSAID);
     }
     this.searchBefore = got.searchBefore;
@@ -222,9 +222,8 @@ export class ConversationKeeper {
     else this.kept = { ...kept, read: got.read }; // a reader of the closed file comes to the same, but for a file that was another meanwhile
     this.say(pointOf(got.read, true));
     if (this.ended) return;
-    // Check once after arming a new watcher, including after a long absence: the file can change before watch starts.
-    if (attempt < READS_MS.length || this.watcher === null) this.read(READS_MS.length);
     if (got.read.file !== '') this.watch(path);
+    if (attempt < READS_MS.length || this.watcher === null) this.read(READS_MS.length);
   }
 
   private watch(path: string): void {
