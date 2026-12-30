@@ -73,6 +73,37 @@ describe('a sent message’s row', () => {
   });
 });
 
+describe('which session a later message reached', () => {
+  const OTHER = '7a000009-0000-4000-8000-0000000000a9';
+  const ENDED = { step: 'undelivered', why: 'ended' };
+  /** Whether the first of two messages, undelivered, counts as mended by the second, which arrived. */
+  const mended = (first: string, second: string, ...sessions: [string, string]) => {
+    const state = stateOf((b) => {
+      send(b, 11, first, `${first.replace('@', '')}: recorded (on mini)`);
+      send(b, 12, second, `${second.replace('@', '')}: recorded (on mini)`);
+    });
+    return messages(rowsOf(withFates(state, known([11, { ...ENDED, session: sessions[0] }], [12, { step: 'entered', session: sessions[1] }]))))[0]!.peer?.repaired === true;
+  };
+
+  it('is the one its machine says, whatever address each message was written to', () => {
+    expect(mended('@planner', '@planner', PLANNER, PLANNER)).toBe(true);
+    expect(mended('@planner', '@planner', PLANNER, OTHER)).toBe(false); // the name went to another session
+    expect(mended('@planner', `@${PLANNER}`, PLANNER, PLANNER)).toBe(true);
+    expect(mended('@planner', '@atlas/planner', PLANNER, PLANNER)).toBe(true);
+  });
+
+  it('is an agent of that session only where both were for that agent', () => {
+    const agents = (one: string, other: string) => {
+      const state = stateOf((b) => {
+        send(b, 11, `@${PLANNER}.${one}`, `@${PLANNER}.${one} → planner: recorded (on mini)`);
+        send(b, 12, `@${PLANNER}.${other}`, `@${PLANNER}.${other} → planner: recorded (on mini)`);
+      });
+      return messages(rowsOf(withFates(state, known([11, { ...ENDED, agent: one }], [12, { step: 'entered', agent: other }]))))[0]!.peer?.repaired === true;
+    };
+    expect([agents('a1b2c3', 'a1b2c3'), agents('a1b2c3', 'a9b9c9')]).toEqual([true, false]);
+  });
+});
+
 describe('a change of the listing', () => {
   const two = () => {
     const b = builder();

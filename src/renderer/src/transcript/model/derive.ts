@@ -55,7 +55,7 @@ import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut';
 import { parseListing } from './agent-listing'; // E7
 import { MESSAGE, peerMessageCopy } from './copy'; // E7
 import { namedBy, nameOf, partiesOf, sameRecipient, reachOf, unwrapped, whoOf, whyOf } from './message';
-import { handedOver } from '@shared/sessions/fate'; // RW10 G7
+import { fateWords, handedOver } from '@shared/sessions/fate'; // RW10 G7
 import { fatesFor, refKey, type KnownFate } from './fates'; // RW10 G7
 import { sameValue } from '../../stores/same';
 import { parseMessageAgent, parseSpawn, type Address, type RecordedRef } from './sminos';
@@ -1902,7 +1902,8 @@ function sendMessageRow(use: Event<'tool.use'>, result: Event<'tool.result'> | u
 function sentRow(rec: ToolRecord, turnId: TurnId, agentOf: (key: string) => SubagentRef | null, fatesOf: FatesOf, context: TurnContext): RowOf<'agent_message'> | null {
   if (rec.result !== null && rec.result.denial !== null) return null;
   const said = rec.result === null ? null : { text: resultText(rec.result.content), isError: rec.result.isError };
-  const read = rec.use.toolName === 'SpawnThread' ? spawnedBy(rec.use.input, said) : messagedBy(rec.use.input, said, agentOf, fatesOf);
+  const unsaid = said !== null ? fateWords({ step: 'unknown' }, null).why : context.closed ? MESSAGE.unanswered : null;
+  const read = rec.use.toolName === 'SpawnThread' ? spawnedBy(rec.use.input, said, unsaid) : messagedBy(rec.use.input, said, unsaid, agentOf, fatesOf);
   if (read === null) return null;
   const { parties, body, started, refs } = read;
   const failed = parties.filter((party) => reachOf(party) === 'undelivered');
@@ -1962,22 +1963,25 @@ function failedMessage(row: RowOf<'agent_message'>): string {
 // RW10 G7: what became since of a call's message at each of its recipients, before its row is made: the turn's last line and the
 // mending of an earlier failure read the row
 type FatesOf = (to: readonly Address[], refs: readonly RecordedRef[]) => (KnownFate | null)[];
-function messagedBy(input: unknown, said: ToolText | null, agentOf: (key: string) => SubagentRef | null, fatesOf: FatesOf): { parties: MessageParty[]; body: string; started?: undefined; refs: RecordedRef[] } | null {
+// `unsaid`: why nothing is known of one the call's result says nothing of; null while the call still runs, which is no doubt
+function messagedBy(input: unknown, said: ToolText | null, unsaid: string | null, agentOf: (key: string) => SubagentRef | null, fatesOf: FatesOf): { parties: MessageParty[]; body: string; started?: undefined; refs: RecordedRef[] } | null {
   const sent = parseMessageAgent(input, said);
   if (sent === null) return null;
   const known = fatesOf(sent.to.map(({ address }) => address), sent.refs);
-  const parties = sent.to.map(({ address, name, delivery, why, machine: named }, i): MessageParty => {
+  const parties = sent.to.map(({ address, name, delivery, why: given, machine: named }, i): MessageParty => {
+    // a broadcast that was recorded and names no one reached no one
+    const why = given ?? (delivery === 'unknown' && !(address.kind === 'broadcast' && sent.refs.length > 0) ? unsaid : null);
     const machine = known[i]?.machine ?? named;
     const agent = address.kind === 'agent' && address.id === null ? agentOf(address.agent ?? address.name ?? '') : null;
     return { name: agent?.name ?? nameOf(address, name), address: address.kind === 'session' ? address.written : null, ...(agent !== null && { agent }), delivery, why, ...(machine !== null && { machine }), ...(known[i] != null && { fate: known[i].fate }) };
   });
   return { parties, body: unwrapped(sent.message), refs: sent.refs };
 }
-function spawnedBy(input: unknown, said: ToolText | null) {
+function spawnedBy(input: unknown, said: ToolText | null, unsaid: string | null) {
   const spawned = parseSpawn(input, said);
   if (spawned === null) return null;
   const { outcome, name, id, address, machine, why } = spawned;
-  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why };
+  const party: MessageParty = { name: name ?? id?.slice(0, 8) ?? 'a session', address: id === null ? address : `@${id}`, delivery: outcome === 'failed' ? 'failed' : outcome === 'unknown' ? 'unknown' : 'sent', why: why ?? (outcome === 'unknown' ? unsaid : null) };
   return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome }, refs: undefined };
 }
 

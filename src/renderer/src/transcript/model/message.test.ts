@@ -78,6 +78,26 @@ describe('how far a message is said to have come', () => {
     expect(parties.map(partyWords)).toEqual([null, 'written here, on its way to mini; not known yet whether it arrives', 'in its conversation', 'no member @ghost']);
   });
 
+  it('is not known where its call’s answer doesn’t say it, whatever it says of others, or never came; and is sending while the call runs', () => {
+    const NOT_KNOWN = { text: 'not known', why: 'it may have arrived' };
+    expect(deliveryOf(one('@planner', 'Delivered with thanks.'))).toEqual(NOT_KNOWN);
+    const cut = one(['@planner', '@builder'], 'recorded 77d0e1b2:12 in acme\nplanner: sent\nbuil');
+    expect(deliveryOf(cut)).toEqual({ text: '1 not known', why: 'not known; it may have arrived' });
+    expect(cut.peer!.parties!.map(partyWords)).toEqual([null, 'not known; it may have arrived']);
+    const asked = (end: boolean) => {
+      const b = builder();
+      b.turn('u1');
+      b.toolUse('m0', 'MessageAgent', { to: ['@planner', '@builder'], message: 'Ship it.' });
+      if (end) b.end(['u1']);
+      return messages(rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events))))[0]!;
+    };
+    expect(deliveryOf(asked(true))).toEqual({ text: 'not known', why: 'the call was never answered' });
+    expect(deliveryOf(asked(false))).toEqual({ text: 'sending', why: null });
+    expect(asked(false).peer!.parties!.map(partyWords)).toEqual([null, null]);
+    // recorded, and no session there but the sender's
+    expect(deliveryOf(one('@all', '@all in acme: 0 sessions in acme\nrecorded 77d0e1b2:12 in acme'))).toBeNull();
+  });
+
   it('is copied with its words, keeps its refs, and is a row by the schema', () => {
     const row = one('@acme/planner', 'recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)');
     expect(serializeRows([row])).toContain('planner · written here, on its way to mini: not known yet whether it arrives');
@@ -89,6 +109,9 @@ describe('how far a message is said to have come', () => {
     const parts = (result: string) => turnOf((b) => send(b, ['@planner', '@builder'], result)).flatMap((row) => (row.kind === 'divider' ? row.parts : []));
     expect(parts('planner: sent\nbuilder: sent')).toEqual(['messaged 2 other sessions']);
     expect(parts('planner: recorded (on mini)\nbuilder: recorded (on mini)')).toEqual(['wrote to 2 other sessions']);
+    expect(parts('planner: sent\nbuil')).toEqual(['messaged another session', 'wrote to another session']);
+    const unanswered = turnOf((b) => b.toolUse('m0', 'MessageAgent', { to: '@planner', message: 'Ship it.' }));
+    expect(unanswered.flatMap((row) => (row.kind === 'divider' ? row.parts : []))).toEqual(['wrote to another session (1 stopped)']);
   });
 });
 

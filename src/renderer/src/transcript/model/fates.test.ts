@@ -54,6 +54,34 @@ describe('whom an entry of the listing is for', () => {
     expect(steps(['@planner', '@"planner"'], apart('left'))).toEqual([null, null]);
     expect(steps(['@planner', '@"planner"'], apart('entered'))).toEqual(['entered', 'entered']);
     expect(steps(['@planner'], apart('left'))).toEqual([null]);
+    // the step is known, and not whose session it is
+    expect(fatesFor([parseAddress('@planner')], [REF], fateLookupOf(apart('entered')))[0]?.fate.to).toBe('@planner');
+  });
+
+  it('is told by the log an address names, a log no listing has a message of included', () => {
+    const local = { ref: '0c0f3f0e:4', project: 'local' };
+    // the message in the sender's own log went to no other machine, so the listing has the other alone, first in its own list
+    const entered = message({ to: [recipient({ step: 'entered' })] });
+    expect(steps(['@local/planner', '@atlas/planner'], [entered], [local, REF])).toEqual([null, 'entered']);
+    expect(steps(['@planner', '@Atlas/planner'], [entered], [local, REF])).toEqual([null, 'entered']);
+    expect(steps(['@local/planner', '@planner'], [entered], [local, REF])).toEqual([null, 'entered']);
+    expect(steps(['@local/planner'], [entered], [local, REF])).toEqual([null]);
+    // neither names a log, and the call made two messages: a place in one of them says nothing of the call's order
+    expect(steps(['@planner', '@"planner"'], [entered], [local, REF])).toEqual([null, null]);
+  });
+
+  it('is never one an address by id took', () => {
+    // the one by name is on the sender's own machine
+    expect(steps(['@planner', `@${PLANNER}`], [message({ to: [recipient({ n: 1, step: 'entered' })] })])).toEqual([null, 'entered']);
+  });
+
+  it('by id is nobody’s either where one ref names messages that say different things of the session', () => {
+    const apart = (step: string) => [message({ to: [recipient({ step: 'entered' })] }), message({ id: 'm/s1/11', to: [recipient({ step })] })];
+    for (const to of [`@${PLANNER}`, '@7a000001', '@planner#7a', '@planner']) {
+      expect([to, steps([to], apart('left'))]).toEqual([to, [null]]);
+      expect([to, steps([to], apart('entered'))]).toEqual([to, ['entered']]);
+    }
+    expect(steps(['@atlas/7a000001', '@maws/7a000001'], [message(), message({ id: 'm/12', project: 'maws', to: [recipient({ step: 'answered' })] })], [REF, { ...REF, project: 'maws' }])).toEqual(['left', 'answered']);
   });
 
   it('carries the reason, the time and the machine as far as this build knows them', () => {

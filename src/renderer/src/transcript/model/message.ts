@@ -68,7 +68,7 @@ export function whoOf(row: MessageRow): WhoPiece[] {
 /** How far a message is known to have come to one it names: what was heard of it since, else what its call said at once. */
 export const reachOf = (party: MessageParty): FateStep => party.fate?.step ?? STEP_OF[party.delivery];
 
-/** What is to be said of it; null where this machine handed it over, which the call's "sent" says, and where nothing was said. */
+/** What is to be said of it; null where this machine handed it over, which the call's "sent" says, and while its call still runs (one it is done with is unknown for a reason). */
 function sayingOf(party: MessageParty): { text: string; why: string | null } | null {
   const machine = party.machine ?? null;
   if (party.fate !== undefined) {
@@ -113,25 +113,33 @@ export function deliveryOf(row: MessageRow): { text: string; tone?: 'bad'; why: 
   return { text: fateWords({ step }, alike(found.map((party) => party.machine)) ? (found[0]!.machine ?? null) : null).text, why: alike(found.map((party) => sayingOf(party)!.why)) ? why : null };
 }
 
-// Who a sent message named, as far as two of them can be told to be one session: by its address, an agent of this
-// transcript by its task, and by name only what has neither
-interface Named { address: string | null; task: string | null; name: string }
+// Who a sent message named, as far as two of them can be told to be one session: by the session (and the subagent of it)
+// that its machine says the message was for, or an id in its address; then by its address, an agent of this transcript by
+// its task, and by name only what has neither
+interface Named { id: string | null; agent: string | null; address: string | null; task: string | null; name: string }
 export function namedBy(row: MessageRow, party: MessageParty): Named {
   const native = row.peer?.parties === undefined ? row.peer?.recipient?.address : undefined; // SendMessage's `to`: an address of the engine's, or a name
   const address = native === undefined ? party.address : /^[a-z]+:/.test(native) || native.startsWith('@') ? native : null;
-  return { address, task: party.agent?.taskId ?? null, name: party.name.replace(/^@/, '').toLowerCase() };
+  const at = [party.fate?.to, address].flatMap((one) => (one?.startsWith('@') === true ? [parseAddress(one)] : [])).find(({ id }) => id !== null);
+  return { id: at?.id ?? null, agent: at?.agent ?? null, address, task: party.agent?.taskId ?? null, name: party.name.replace(/^@/, '').toLowerCase() };
 }
 function sameAddress(one: string, other: string): boolean {
   if (!one.startsWith('@') || !other.startsWith('@')) return one === other;
   const [a, b] = [parseAddress(one), parseAddress(other)];
-  if (a.id === null || b.id === null) return a.id === b.id && a.project?.toLowerCase() === b.project?.toLowerCase() && a.name?.toLowerCase() === b.name?.toLowerCase();
-  const [short, long] = [a.id.toLowerCase(), b.id.toLowerCase()].sort((x, y) => x.length - y.length) as [string, string];
-  return long.startsWith(short) && (short.length >= SHORT_ID || (a.name !== null && a.name === b.name)); // a pin of a few letters says which of one name
+  return a.id === b.id && a.project?.toLowerCase() === b.project?.toLowerCase() && a.name?.toLowerCase() === b.name?.toLowerCase();
+}
+function sameId(one: string, other: string, named: () => boolean): boolean {
+  const [short, long] = [one.toLowerCase(), other.toLowerCase()].sort((x, y) => x.length - y.length) as [string, string];
+  return long.startsWith(short) && (short.length >= SHORT_ID || named()); // a pin of a few letters says which of one name
 }
 const SHORT_ID = 8;
 const NO_NAME = /^an agent\b/; // what the line calls one it has no name for
-/** Whether two messages are known to have named the same session or agent. One name under two addresses is not. */
+/** Whether two messages are known to have named the same session or agent. One name under two addresses is not, nor is one address that was two sessions'. */
 export function sameRecipient(one: Named, other: Named): boolean {
+  if (one.id !== null && other.id !== null) {
+    const nameIn = ({ address }: Named) => (address === null ? null : (parseAddress(address).name?.toLowerCase() ?? null));
+    return one.agent === other.agent && sameId(one.id, other.id, () => nameIn(one) !== null && nameIn(one) === nameIn(other));
+  }
   if (one.address !== null || other.address !== null) return one.address !== null && other.address !== null && sameAddress(one.address, other.address);
   if (one.task !== null && other.task !== null) return one.task === other.task;
   return one.name === other.name && !NO_NAME.test(one.name);

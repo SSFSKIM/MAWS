@@ -175,7 +175,7 @@ export function stepsOfTurn(rows: readonly Row[], restarts: ReadonlySet<string>,
       else for (const party of partiesOf(row)) {
         // a message to several is a step for each, by its own delivery; one of a single recipient by its call's outcome
         const outcome = row.peer.parties === undefined ? sent(row) : reachOf(party) === 'undelivered' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row);
-        const written = outcome === 'succeeded' && !handedOver(reachOf(party)) && partyWords(party) !== null;
+        const written = (outcome === 'succeeded' || outcome === 'stopped') && !handedOver(reachOf(party)) && partyWords(party) !== null;
         step(party.agent !== undefined ? 'agent_message' : written ? 'peer_written' : 'peer_message', party.agent?.taskId ?? party.address ?? party.name, outcome);
       }
     }
