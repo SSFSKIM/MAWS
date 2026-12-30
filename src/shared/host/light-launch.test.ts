@@ -229,6 +229,15 @@ describe('the newest part of an opening', () => {
     expect(opening.lastSeq).toBe(newest[1]!.seq);
   });
 
+  it('a newest result carried by its large head does not put the first screen behind a content read', () => {
+    const light = new LightLaunch();
+    const huge = result('huge', text(1_500_000));
+    light.push([huge]);
+    expect(light.first().events[0]).toMatchObject({ content: (huge as { content: string }).content.slice(0, LARGE_HEAD) });
+    expect(light.opening().lightThrough).toBeNull();
+    expect(light.first().lightThrough).toBe(light.opening().lightThrough);
+  });
+
   it('carries a result larger than itself by a longer head, and goes on past it; the host keeps none of them whole', () => {
     const before = result('a', text(600));
     const huge = [result('b', '가'.repeat(NEWEST_BYTES)), result('c', '나'.repeat(NEWEST_BYTES)), result('d', text(4 * NEWEST_BYTES))];
