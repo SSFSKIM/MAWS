@@ -90,6 +90,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 
 - **Purpose.** Follow a remote session without opening it.
 - **Acceptance.** Point 2, for an unopened session of either kind, in the sidebar, Fleet, the hover card and Recent: failed, finished and unread, last activity as distinct from last issue, agents and jobs at work, its last words where the reader may view it, and a reply from there. Sorting and filters use the same facts as for local ones. A finished turn is announced as a local one is. "Unknown" is drawn as unknown. Cost: bytes and wakes for 50 rows at rest and at work, measured and bounded; no engine kept alive for it.
+- **Also.** A member who may only list a machine is sent every folder's name and path there today, hidden ones too (`session.projects.list`, graded `list` and answered whole; found by RW11's H1). Such a reader gets the folders that hold a session they may list, by X8, and is not told that others were left out; who may start work there or owns the machine gets all, as today.
 - **Edges.** Blocked by G1's X8. **Contracts:** X6, X8. **Required.**
 
 ### G4 · Long conversations — spec (MAWS, sminos)

@@ -345,11 +345,22 @@ describe('the queue (S14, S15)', () => {
     await writeTranscript([linkTo(P)]);
     const named = paths({ bounds: { waitMs: 30 } });
     const held = holdAt('opened');
-    const impatient = named.names(S, P);
-    await held.reached;
-    expect(await impatient).toBe(false);
-    held.release();
-    expect(await named.names(S, P)).toBe('counted');
+    // Expire just the first waiter while both share the open file. Disk time spends neither waiter's patience.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const impatient = named.names(S, P);
+      await held.reached;
+      await vi.advanceTimersByTimeAsync(15);
+      const patient = named.names(S, P);
+      await vi.advanceTimersByTimeAsync(15);
+      expect(await impatient).toBe(false);
+      held.release();
+      expect(await patient).toBe('counted');
+      expect(stats.opens).toBe(1);
+    } finally {
+      held.release();
+      vi.useRealTimers();
+    }
   });
 
   // fix round 1, item 4: with reads that answer at once, the loop turns between two reads only if the search gives it

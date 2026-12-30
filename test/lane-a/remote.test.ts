@@ -712,10 +712,15 @@ describe('what a machine states of a terminal session, over a real link', { time
     l.plane.emit('row', { row: { uuid: 'r2' }, agentId: null });
     await until(() => l.stated.at(l.machine, 'la-1', given) !== null, 'the row it names');
 
+    // Keep the only route down until the endpoint has processed both policy changes.
+    l.direct.dead = true;
     l.carriers.at(-1)!.carrier.close('dropped');
     await until(() => of().standing === null && of().conversation === null, 'nothing stated without a channel');
     member({ policyRev: 2, shares: [{ member: org.B, grade: 'view' }] });
     member({ policyRev: 3 });
+    await until(() => l.f.endpoint.rl10.members.get('la-1')?.policyRev === 3, 'the share taken back while disconnected');
+    l.direct.dead = false;
+    l.link.probe('network');
     await until(() => of().standing?.yours === true && of().standing!.mark !== first.standing!.mark, 'another standing on the next channel', 15_000);
   });
 });
