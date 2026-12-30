@@ -8,6 +8,7 @@ import { FOLDER_TERMINALS_CAPABILITY, FOLDERS_CAPABILITY } from '@shared/ipc/rem
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { ensureShownInstances, instanceOf, panelHost, registerPanelTool, togglePinned } from '../../panel/host';
 import { forgetBecame } from '../../sessions/became';
@@ -21,7 +22,7 @@ import { connectOwedEnds } from '../../terminal/owed-ends';
 import { terminals } from '../../terminal/registry';
 import { BEFORE_TERMINAL, endAll, handOver, hasTerminalsThere, runningIn, tabsThere, tellPlaceWork } from '../../terminal/before-chat';
 import { holdsWork, runningThere, workTabs } from '../../sessions/place-work';
-import { fail, installFakeMain, ok } from '../../test-support/code';
+import { deferred, fail, installFakeMain, ok } from '../../test-support/code';
 import { leaveRl2, STUDIO } from '../../test-support/code-disk';
 import { A, resetPanelStores, TestHost } from '../../test-support/panel';
 import { TERMINAL } from './copy';
@@ -39,9 +40,11 @@ const S = addressOf(OTHER_MACHINE, 'session-new' as AppSessionId);
 function studio() {
   type Pty = { ptyId: string; label: string; chat: string; appSessionId: string | null; pid: number; cwd: string; alive: boolean; process: string; idle: boolean };
   const said = {
+    write: (): ReturnType<typeof ok> | Promise<ReturnType<typeof ok>> => ok(),
     now: 'one', away: false, held: null as Promise<void> | null /* a start’s answer waits on it */, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, ptys: [] as Pty[], asked: [] as string[],
     answer(name: string, input: Record<string, unknown>) {
       said.asked.push(name);
+      if (name === 'pty.write') return said.write();
       if (name === 'pty.hostState') return ok({ state: said.away ? 'starting' : 'ready', pid: null, restarts: 0, revision: said.asked.length });
       if (said.away) return { ok: false as const, error: { code: 'timeout', message: 'studio didn’t say in time' } };
       if (name === 'folder.open') return ok({ status: 'open', binding: input.path === '~' ? 'f1.home' : `f1.${said.now}`, id: 'id', path: input.path === '~' ? '/Users/alice' : '/r', name: 'r', repository: null, tools: input.path !== '~' });
@@ -440,6 +443,33 @@ describe('while its machine takes no keys', () => {
     expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. See studio');
     keys(true);
     expect(line()).toBeNull();
+  });
+
+  it('shows the size or the backed-up machine until the next accepted input, ignoring an earlier answer', async () => {
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    const renderer = terminals.get(infoOf(tab)!.id)!.renderer as FakeRenderer;
+    const first = deferred<ReturnType<typeof ok>>();
+    there.write = () => first.promise;
+    renderer.type('a');
+    there.write = () => fail('too big', 'host_unavailable', { keys: 'too-large' });
+    await act(async () => renderer.paste('é'.repeat(REMOTE_INPUT_MAX / 2 + 1)));
+    expect(line()).toContain(`less than ${REMOTE_INPUT_MAX / 2 ** 20} MiB`);
+    await act(async () => first.resolve(ok()));
+    expect(line()).toContain('Paste not sent');
+    there.write = () => fail('full', 'host_unavailable', { keys: 'full' });
+    await act(async () => renderer.type('b'));
+    expect(line()).toMatch(/Input not sent.*studio.*catch up/);
+    there.write = () => ok();
+    await act(async () => renderer.type('\x1b[0n', false)); // a reply to a program's query, not the next keystroke
+    expect(line()).toContain('Input not sent');
+    await act(async () => renderer.paste('x'.repeat(REMOTE_INPUT_MAX + 1)));
+    expect(line()).toContain('Paste not sent');
+    expect(asked('pty.write')).toBe(4); // refused before IPC
+    await act(async () => renderer.type('c'));
+    expect(line()).toBeNull();
+    expect(asked('pty.write')).toBe(5); // no replay
   });
 
   it('moves the screen up only where it is written down to the line', () => {

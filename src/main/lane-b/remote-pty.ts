@@ -48,7 +48,7 @@ import type { HostState } from '@shared/ipc/schema/common';
 import { PtyHeldSchema, PtyInfoSchema, PtyOpAttachSchema, type PtyCheckpoint, type PtyExit, type PtyId } from '@shared/ipc/schema/pty';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActHandle, ActOutcome, RemoteLink, RemoteStream, StreamOpened } from '../machines/remote/link';
-import { KEYS_KEPT_MS, KEYS_NOT_TAKEN } from '@shared/machine/keys-away';
+import { KEYS_FULL, KEYS_KEPT_MS, KEYS_NOT_TAKEN, KEYS_TOO_LARGE, REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
 import { refusalError } from '../machines/remote/dispatch';
 import { ownerOf, type Retry } from '../machines/remote/owner';
 import { outcomeAsResult, pendingResult } from './remote-outcomes';
@@ -61,7 +61,7 @@ export interface RemotePtyTiming {
   /** How long input waits for a machine that doesn't answer. */
   keysKeptMs: number;
 }
-export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: 4 * 1024 * 1024, keysKeptMs: KEYS_KEPT_MS };
+export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: REMOTE_INPUT_MAX, keysKeptMs: KEYS_KEPT_MS };
 
 /** The pty acts §L offers, each under the pty host's ledger. */
 export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor', 'pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore']);
@@ -549,11 +549,14 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
       case 'pty.write': {
         const pty = attached(link, fields);
         if (pty === null) return notAttached(name, link);
-        const bytes = new Uint8Array(Buffer.from(String(fields.data), 'utf8'));
-        if (bytes.byteLength === 0) return ok(undefined);
+        const data = String(fields.data);
+        if (!data) return ok(undefined);
         weigh(pty); // a timer that ran late lets nothing late through
         if (!pty.taking) return failure('host_unavailable', `pty.write: ${link.name} doesn’t answer`, KEYS_NOT_TAKEN);
-        if (pty.heldBytes + bytes.byteLength > deps.timing.inputHeldMax) return failure('host_unavailable', `pty.write: too much input is waiting for ${link.name}`);
+        const size = Buffer.byteLength(data, 'utf8');
+        if (size > deps.timing.inputHeldMax) return failure('host_unavailable', 'pty.write: input too large', KEYS_TOO_LARGE);
+        if (pty.heldBytes + size > deps.timing.inputHeldMax) return failure('host_unavailable', `pty.write: too much input is waiting for ${link.name}`, KEYS_FULL);
+        const bytes = new Uint8Array(Buffer.from(data, 'utf8'));
         pty.heldSince ??= deps.now();
         pty.held.push(bytes);
         pty.heldBytes += bytes.byteLength;

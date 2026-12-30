@@ -1,10 +1,8 @@
-// The one line at a terminal's foot while its machine takes no keys (RW9, @shared/machine/keys-away.ts; main says when,
-// `TerminalInfo.keysAway`). It says what the chat's own line says of the machine, and what becomes of what is typed.
+// The line at a terminal's foot while its machine takes no keys, or after a whole write was refused for size.
 //
 // It lies over the surface's foot and the surface keeps its size, or the program there would be told another one for a
 // moment's cut. Where the screen is written down to its foot, the surface is moved up by the line's height (`lift`), so
-// the prompt stays in view; where there is room below, nothing moves. Nothing is written to a terminal of a machine that
-// is away, so what is measured as the line comes stands until it goes.
+// the prompt stays in view; where there is room below, nothing moves. A size refusal can come while output is flowing.
 import { useLayoutEffect, useRef } from 'react';
 import { silentWords } from '@shared/machine/condition';
 import { useLinkWords } from '../../app/machine-mark';
@@ -25,19 +23,23 @@ export function reachesFoot(probe: TerminalProbe, height: number, whole: number)
 export function KeysAway({ info, name, lift }: { info: TerminalInfo; name: string; lift(by: number): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const words = useLinkWords(info.machine, name) ?? silentWords(name);
-  const text = TERMINAL.keysAway(words, info.keysAway === 'let-go');
+  const text = info.keysAway !== null ? TERMINAL.keysAway(words, info.keysAway === 'let-go')
+    : info.inputRefusal === 'too-large' ? TERMINAL.pasteTooLarge : TERMINAL.inputFull(name);
   useLayoutEffect(() => {
     const line = ref.current!;
+    const renderer = terminals.get(info.id)?.renderer;
     const measure = () => {
-      const probe = terminals.get(info.id)?.renderer?.probe();
+      const probe = renderer?.probe();
       const height = line.offsetHeight;
       lift(probe !== undefined && reachesFoot(probe, height, line.parentElement!.clientHeight) ? height : 0);
     };
     measure();
+    const stop = renderer?.onWriteParsed(measure);
     const observer = new ResizeObserver(measure);
     observer.observe(line);
     observer.observe(line.parentElement!);
     return () => {
+      stop?.();
       observer.disconnect();
       lift(0);
     };

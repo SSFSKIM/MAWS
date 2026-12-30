@@ -47,7 +47,8 @@ export interface TerminalRenderer {
   // onParsed fires when the bytes are in the buffer. `replayed`: bytes a terminal has already shown, written to rebuild
   // it; the program's queries in them were answered then, so the renderer sends no reply to them (a person's input goes)
   write(data: Uint8Array | string, onParsed: () => void, replayed?: boolean): void;
-  onData(cb: (input: string) => void): () => void; // keystrokes, paste, mouse reports and terminal replies bound for the pty
+  onData(cb: (input: string, typing: boolean) => void): () => void; // typing includes paste but not mouse reports or terminal replies
+  onWriteParsed(cb: () => void): () => void; // the screen may have changed
   onTitle(cb: (title: string) => void): () => void;
   onBell(cb: () => void): () => void;
   onAccelerationChange(cb: (a: Acceleration) => void): () => void;

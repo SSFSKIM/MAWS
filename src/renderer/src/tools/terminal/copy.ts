@@ -1,5 +1,6 @@
 // The Terminal tool's words (E10 execution document, §Design 5 "Terminals are lost on relaunch", §Design 11).
 import type { AttachRefusal } from '../../composer/attach-pasted';
+import { REMOTE_INPUT_MAX } from '@shared/machine/keys-away';
 export const TERMINAL = {
   lostAtQuit: 'Previous shell closed at quit', // a restored tab whose pty did not outlive the app (the word cut, T269)
   lostWhileArchived: 'Previous shell closed while the session was archived', // it had nothing running (`rest`)
@@ -13,6 +14,8 @@ export const TERMINAL = {
   // its machine takes no keys now (KeysAway.tsx); `words`: what the chat's own line says of the machine
   keysAway: (words: string, unanswered: boolean) => `${words}${words.endsWith('…') ? '' : '.'} Keys typed now aren’t sent.${unanswered ? ' The last ones may not have arrived.' : ''}`,
   keysAwayLabel: 'keys not sent',
+  pasteTooLarge: `Paste not sent. Paste less than ${REMOTE_INPUT_MAX / 2 ** 20} MiB at a time.`,
+  inputFull: (machine: string) => `Input not sent. Wait for ${machine} to catch up.`,
   // and one whose chat was set to another folder since
   stillIn: 'This terminal is in',
   on: (machine: string) => `on ${machine}`,
