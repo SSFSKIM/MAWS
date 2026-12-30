@@ -71,7 +71,7 @@ async function stage(direct: boolean, buildRoot?: string): Promise<Stage> {
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
       route: { direct, pipe: (way, target) => (way === (direct ? 'direct' : 'relay') ? counted(target, count) : pipeTo(target)) },
-      b: { root: '/tmp', name: NAME, env: { HOME: home, DISABLE_AUTOUPDATER: '1' }, ...(buildRoot !== undefined && { buildRoot }) },
+      b: { root: '/tmp', name: NAME, env: { HOME: home, MAWS_E2E_ENGINE_BIN: bin, DISABLE_AUTOUPDATER: '1' }, ...(buildRoot !== undefined && { buildRoot }) },
     });
     undo.push(() => scene.stop());
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
@@ -232,6 +232,9 @@ for (const direct of [false, true]) {
         });
       }
       expect(s.a.consoleErrors()).toEqual([]);
+    } catch (error) {
+      console.log(`[machine-page] shown: ${await shown(page).innerText({ timeout: 2_000 }).catch(() => 'no page')}\n[machine-page] held: ${JSON.stringify(await entry(page, scene).catch(() => null))}\n[machine-page] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+      throw error;
     } finally {
       for (const { description } of test.info().annotations) console.log(`[machine-page] ${description}`);
       await test.info().attach('b-mawsd.log', { body: scene.b.log(), contentType: 'text/plain' });

@@ -85,7 +85,7 @@ export async function startLocalHub(options: { heartbeatMs?: number; port?: numb
       await new Promise((r) => setTimeout(r, 250));
     }
   }
-  if (child === null) throw new Error('the local hub could not take a free port');
+  if (child === null) throw new Error(`the local hub could not take a free port:\n${output.slice(-2000)}`);
   const running = child;
   // A hub gone mid-suite fails every case after it at once, by ECONNREFUSED alone: its last words say why.
   let stopping = false;
