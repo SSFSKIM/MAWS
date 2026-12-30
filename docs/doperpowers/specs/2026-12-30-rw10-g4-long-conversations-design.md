@@ -12,13 +12,13 @@ To see it: open a 30 MB conversation on another machine, press a search hit from
 
 ## Progress
 
-- [ ] Baseline measured: opening, live scrolling, a far jump, Find near the beginning, paging back.
+- [ ] Baseline measured: the opening is (2026-12-30, hosted Macs; the figures are in G13's section of the parent). Live scrolling, a far jump, Find near the beginning and paging back are still to come.
 - [x] Architectural review folded (2026-12-30): rights to ended conversations, the window's list, the join and Find's text were tightened, and P8 became conditional.
 - [x] Read and approved by RW10's coordinator (2026-12-30, at `d9c6bfd5f1`).
-- [ ] sminos: what it can prove of a session that ended.
-- [ ] MAWS, the host's half and the client's one way to a place.
+- [x] sminos: what it can prove of a session that ended (doperpowers PR 1101, sminos 1.159.0, 2026-12-30).
+- [ ] MAWS, the host's half and the client's one way to a place: built and reviewed; hosted run and pull request next.
 - [ ] MAWS, Find past what is loaded, and ended conversations.
-- [ ] The opening of the very long, as the baseline decides.
+- [x] The opening of the very long, as the baseline decides: it asks for it, and has become G13, with [a design of its own](2026-12-30-rw10-g13-first-answer-design.md). It lands before Find and ended conversations.
 - [ ] After-figures, whole-branch review, pull requests.
 
 ## Terms
@@ -69,7 +69,7 @@ The parent says that a new launch makes a place say it is gone. This is read as 
 
 Two of these are said by the window and not by the host, which can't tell them: `moved-on`, when the tab the ask came from is in another conversation now, and `elsewhere`, when the lists show that conversation's session on another machine.
 
-`gone` is said where the person is; nothing opens and nothing scrolls. A place needs no ask only where the present is known to be that same conversation and draws the message as part of it; the present can also be showing turns that were taken back, and those don't count.
+`gone` is said where the person is; nothing opens and nothing scrolls. A notification opens its session as it always did, since that is what it is about; only the message in it isn't gone to. A place needs no ask only where the present is known to be that same conversation and draws the message as part of it; the present can also be showing turns that were taken back, and those don't count.
 
 ### P3. The far window
 
@@ -174,8 +174,9 @@ Text is bounded today (RW5); events are not. The host sends the light form of ev
 - MAWS's half is one capability a command: `rl2.places` for `history.window`, and one of its own for `history.find`, which lands later. sminos's half is one of its own, on its local connection with MAWS's endpoint, for the statement P6 needs. Neither is judged by a version number.
 - **An older MAWS there:** an app session is reached as today, by reading back to the message; so is a terminal session, which until now gave up after 2 s. Both show progress and Cancel, and end in the present. Ended conversations: "‹machine› needs a newer MAWS for this."
 - **An older sminos beside a newer MAWS:** everything but ended conversations; the search is told `not covered`.
-- **A machine with sminos and no MAWS:** its sessions are listed and nothing of their text can be read from here, as today. A place there says "MAWS isn't running on ‹machine›, so its conversations can't be read from here." sminos alone gets no reader.
+- **A machine with sminos and no MAWS:** its sessions are listed and nothing of their text can be read from here, as today. A place there says "MAWS isn't running on ‹machine›, so its conversations can't be read from here." sminos alone gets no reader. This is said of a machine MAWS doesn't list. One that is enrolled and on which MAWS isn't running looks from here like one that is switched off, and is waited for, with Cancel.
 - **An older app with a newer host** meets nothing new.
+- **A machine at rest,** whose engine host is parked, serves places as one at work does: what it offers goes by its own build then, and the ask wakes it.
 
 ### Architectural notes (provisional)
 
