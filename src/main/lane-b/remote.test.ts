@@ -1813,6 +1813,29 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+it('names the host finishing its update when the endpoint accepted a note but would not hand it on', async () => {
+  const l = lab();
+  l.link.relink(['rl2.composer-acts']);
+  await live(l);
+  l.link.onAct = (act) => {
+    act.move('accepted');
+    act.settle({ state: 'refused', reason: 'unavailable' });
+  };
+  expect(await l.cmd('session.memoryAppend', { appSessionId: APP, text: 'abc', target: { kind: 'project', path: null } })).toMatchObject({
+    ok: false, error: { message: expect.stringContaining('engine host on mini is finishing an update'), issues: { refusal: 'host-older' } },
+  });
+});
+
+it('a shell command leaves on its own channel, once, and a lost answer stays unknown', async () => {
+  const l = lab();
+  l.link.relink(['rl2.composer-acts']);
+  await live(l);
+  l.link.onAct = settleWith({ state: 'unknown', reason: 'closed' });
+  const result = await l.cmd('session.bash', { appSessionId: APP, command: 'pwd' });
+  expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.bash', atOnce: true, requires: 'rl2.composer-acts', context: { launchId: 'L1' } }]);
+  expect(result).toMatchObject({ ok: false, error: { message: expect.stringMatching(/whether.*ran/) } });
+});
+
 // RW10 G10: what `rl2.run-acts` opens
 describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2.run-acts`)', () => {
   const ACTS: Array<[string, Record<string, unknown>]> = [['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], ['session.applyFlagSettings', { settings: { fastMode: true } }], ['session.reloadSkills', {}]];
@@ -2254,9 +2277,10 @@ describe('an act pressed on what has ended', () => {
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
+    ['session.bash', { command: 'pwd' }], ['session.memoryAppend', { text: 'hello', target: { kind: 'project', path: null } }],
     ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();
@@ -2296,7 +2320,9 @@ describe('an act pressed on what has ended', () => {
     expect(l.link.acts).toEqual([]);
     const pressing = l.cmd(name, { appSessionId: APP, ...args }, MINI, rest);
     await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed: { conversation: `eng-${APP}` } }, executor: 'machine', sendBy: Date.now() + 5_000, requires: WAKES }]);
+    const composer = name === 'session.bash' || name === 'session.memoryAppend';
+    const pressed = { conversation: `eng-${APP}`, ...(composer && { host: 'engine.composerActs' }) };
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed }, executor: 'machine', sendBy: Date.now() + 5_000, requires: composer ? 'rl2.composer-acts' : WAKES, ...(composer && { atOnce: true }) }]);
     becomes(l, 'L2');
     await pressing;
     expect(l.link.acts[1].request).toMatchObject({ action: name, context: { launchId: 'L2', engineSessionId: `eng-${APP}` } });

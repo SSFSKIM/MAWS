@@ -17,7 +17,7 @@ import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
 import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
 import { isOverRl2, isRemoteLaneB } from '../../lane-b/remote-session';
-import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
+import { drainComposerAttachments, memoryTargetOf, setMemoryTarget, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
 import type { Capability } from '../../session/controls/types';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
@@ -915,7 +915,8 @@ export class EditorController {
     this.revision += 1;
     this.busy = true;
     this.view.setBusy(true);
-    const typing = this.inputs.marksPress === true && this.editor !== null;
+    // An unsent command or note cannot be joined to later typing: that can change its mode.
+    const typing = this.inputs.marksPress === true && this.editor !== null && modeOf(flight.doc) === 'send';
     if (typing) this.standAside(this.editor!, flight);
     else this.editor?.setEditable(false);
     const accepted = await flight.done;
@@ -1043,6 +1044,11 @@ export class EditorController {
     if (read === this.historyRead && result.ok) this.listed = result.value.entries;
   }
 
+  private recalled(recall: Recall): ComposerDoc {
+    if (recall.source === 'mode' && recall.target) setMemoryTarget(this.inputs.appSessionId, recall.target);
+    return recallDoc(recall);
+  }
+
   private history(direction: 'up' | 'down'): boolean {
     const editor = this.editor!;
     const navigating = this.nav.index !== null;
@@ -1051,11 +1057,11 @@ export class EditorController {
     if (direction === 'up' ? !navigating && !isEmptyDoc(doc) : !navigating) return false;
     if (!navigating) {
       const transcript = useTranscriptStore.getState();
-      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
+      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed, useComposerStore.getState().uncertain.get(this.inputs.appSessionId));
     }
     const next = historyNavigation(this.nav, direction, this.recalls.length, doc);
     this.nav = next.nav;
-    if (next.show?.kind === 'entry') this.setDoc(recallDoc(this.recalls[next.show.index]), { silently: true, caret: 'end' });
+    if (next.show?.kind === 'entry') this.setDoc(this.recalled(this.recalls[next.show.index]), { silently: true, caret: 'end' });
     else if (next.show?.kind === 'draft') this.setDoc(next.show.doc, { silently: true, caret: 'end' });
     // The caret sits at the end of what is shown, where a recalled `/compact` would open the palette and take the next
     // arrow and Enter from the walk: a recall opens no popup.
@@ -1081,7 +1087,7 @@ export class EditorController {
     const recalling = this.nav.index;
     if (recalling === null) {
       const transcript = useTranscriptStore.getState();
-      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed);
+      this.recalls = recallEntries(transcript.rows(this.inputs.appSessionId), transcript.activity(this.inputs.appSessionId), this.listed, useComposerStore.getState().uncertain.get(this.inputs.appSessionId));
     }
     const draft = recalling === null ? editor.getJSON() : (this.nav.draft ?? emptyDoc());
     this.nav = { index: null, draft: null };
@@ -1145,7 +1151,7 @@ export class EditorController {
   private showMatch(at: number): void {
     const s = this.search!;
     s.at = at;
-    this.setDoc(recallDoc(this.recalls[this.recalls.length - 1 - at]), { silently: true, caret: 'end' });
+    this.setDoc(this.recalled(this.recalls[this.recalls.length - 1 - at]), { silently: true, caret: 'end' });
     if (this.editor) closeSuggestions(this.editor);
     this.publishHistory();
   }

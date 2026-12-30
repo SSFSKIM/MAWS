@@ -117,11 +117,12 @@ import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
-import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY, COMPOSER_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import { ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { BUILTIN_MODELS } from '@shared/sessions/models';
@@ -358,6 +359,7 @@ export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'maws.ask.answer', 'side.question.clear', 'session.reloadPlugins', // P5 O7 M8 (§U)
   'session.steer.cancel', 'maws.pane.answer', // the UX wave (U9): behind `rl2.session-acts`; a pane's answer never resumes a session
   'session.steer.sendNow', // the UX wave (U4b): behind `rl2.send-now`
+  'session.bash', 'session.memoryAppend',
   'session.tellAgent', 'session.applyFlagSettings', 'session.reloadSkills', // RW10 G10: behind `rl2.run-acts`
 ]);
 /** The `machine` acts §L offers for lane B: placed by their args (or, a spawn, on the machine), neither a session nor a context. */
@@ -407,10 +409,15 @@ const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.l
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
  */
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
+// The newer field on a waking press goes only to an endpoint offering the act itself.
+function pressedCapability(pressed: unknown): string {
+  return record(pressed)?.host === ENGINE_COMPOSER_ACTS_CAPABILITY ? COMPOSER_ACTS_CAPABILITY : PRESSED_WAKES_CAPABILITY;
+}
+
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
 // board 951: and the keystroke's speculative acquisition, the capability of an endpoint that reads `speculative`
 const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
-  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? PRESSED_WAKES_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
+  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? pressedCapability(fields.pressed) : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
 const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
@@ -1049,8 +1056,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function resumed(link: RemoteLink, app: string, lane: Lane, deadline: number, wakes: Wakes): Promise<Context | CommandResult<CommandName>> {
     const not = (why: string, issues?: unknown) => failure('host_unavailable', notPressedWords(wakes.name, why), issues);
     if (lane.acquiring === null) {
-      const { pressed, sendBy = deadline } = wakes;
-      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy }); // RW6: nothing is started later for a message that then doesn't go
+      const { sendBy = deadline } = wakes;
+      const host = REMOTE_NEEDS[wakes.name] === COMPOSER_ACTS_CAPABILITY ? ENGINE_COMPOSER_ACTS_CAPABILITY : undefined;
+      const pressed = wakes.pressed && host ? { ...wakes.pressed, host } : wakes.pressed;
+      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy, ...(host && { atOnce: true }) }); // RW6: nothing is started later for a message that then doesn't go
       lane.acquiring = acquiring;
       void acquiring.then(() => {
         if (lane.acquiring === acquiring) lane.acquiring = null;
@@ -1209,7 +1218,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   type ActedBy = { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; /** RW10 G2: what the window it was pressed in showed. */ shown?: Shown };
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
   function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
-    if (name !== 'session.interrupt' && name !== 'session.answer') return engineActOn(link, lane, name, asked, deadline, by, null);
+    if (name !== 'session.interrupt' && name !== 'session.answer' && REMOTE_NEEDS[name] !== COMPOSER_ACTS_CAPABILITY) return engineActOn(link, lane, name, asked, deadline, by, null);
     // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
     const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
     if (link.peerCapabilities() === null) return Promise.resolve(offline());
@@ -1340,9 +1349,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
-      const kept = pressed ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
+      const kept = pressed && (answering || name === 'session.interrupt') ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
       const pressedAt = attempt?.pressedAt ?? by.pressedAt;
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       attempt?.made(handle);
       if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);
@@ -1358,7 +1367,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       }
       // RW1: likewise a bound Stop the endpoint accepted and then would not hand to its engine host, which
       // does not check the binding (`unavailable`), or that an older engine host refused for the field (`malformed`)
-      const older = (name === 'session.steer.sendNow' && refused === 'unavailable') || (bound && (refused === 'unavailable' || refused === 'malformed'));
+      const older = ((name === 'session.steer.sendNow' || needs === COMPOSER_ACTS_CAPABILITY) && refused === 'unavailable') || (bound && (refused === 'unavailable' || refused === 'malformed'));
       return older && accepted.seen() ? refusalResult(name, link.name, 'host-older') : result;
     };
     let result = await make(blocks || !uploads ? fields : withoutUploads(fields), blocks);
@@ -1377,6 +1386,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
+    if (name === 'session.memoryAppend' && refusal === 'grade' && record(fields.target)?.kind === 'user') return failure('internal', `Not saved: you need to own this session and administer ${link.name} to change user memory`, { refusal });
     if (answering && refusal === 'grade' && managesSession(fields.answer as RequestAnswer)) return failure('internal', 'Not answered: only the session’s owners can do that', { refusal });
     if (launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
@@ -1765,8 +1775,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
-    if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client }));
-    if (name === 'session.tellAgent') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown })); // RW10 G10: words, so never said twice
+    if (name === 'session.interrupt' || name === 'session.tellAgent' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
     return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
   }
 

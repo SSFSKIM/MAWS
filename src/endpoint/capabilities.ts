@@ -224,6 +224,7 @@ export const LATER_CAPABILITIES = [
   'rl2.terminal-wakes', // RW10 G8
   'rl2.prompt-history', // RW10 G10: a prompt sent from another Mac, filed under its conversation
   'rl2.folds', 'rl2.dynamic-sign-in', // RW10 G10: conversation summaries and consent through the asking Mac
+  'rl2.composer-acts', // at dispatch the engine host must list engine.composerActs (actions.ts)
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

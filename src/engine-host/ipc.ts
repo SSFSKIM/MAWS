@@ -940,12 +940,13 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   handle('session.interrupt', interrupt(false));
   // RL2's request-bound answer: `presentedEventId` binds the answer to its broker item's own event
   handle('session.answer', async ({ appSessionId, requestId, answer, presentedEventId }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1], presentedEventId === undefined ? {} : { presentedEventId }) }));
-  handle('session.bash', async ({ appSessionId, command }) => sessionOf(appSessionId).bash(command));
-  handle('session.memoryAppend', async ({ appSessionId, text, target }) => {
+  handle('session.bash', async ({ appSessionId, command, cwd }) => sessionOf(appSessionId).bash(command, cwd));
+  const append = (overLink: boolean) => async ({ appSessionId, text, target }: CommandInput<'session.memoryAppend'>) => {
     const session = sessionOf(appSessionId);
     session.markUsed(); // C12: a `#` note is use
-    return bounded(() => memoryAppend(session, { text, target }, { budgetMs: BOUNDED_BUDGET_S * 1000 }));
-  });
+    return bounded(() => memoryAppend(session, { text, target }, { overLink, budgetMs: BOUNDED_BUDGET_S * 1000 }));
+  };
+  handle('session.memoryAppend', append(false));
 
   // -- mutations -------------------------------------------------------------------------------------------------------
   handle('session.setPermissionMode', async ({ appSessionId, mode }) =>
@@ -1502,7 +1503,11 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // that outlasted its exit order's bound across a handover) answers `expired`, and a replay runs nothing
     ledger: OpLedger.open(join(deps.userData, 'supervisor'), SUPERVISOR_FILES.ops, { log, orphanAtOpen: true }),
     // RW6: a Stop that came as a host.op is held to its binding more strictly than this Mac's own window's
-    handler: (name) => (name === 'session.interrupt' ? (input) => interrupt(true)(input as CommandInput<'session.interrupt'>) : own.get(name)),
+    handler: (name) => {
+      if (name === 'session.interrupt') return (input) => interrupt(true)(input as CommandInput<'session.interrupt'>);
+      if (name === 'session.memoryAppend') return (input) => append(true)(input as CommandInput<'session.memoryAppend'>);
+      return own.get(name);
+    },
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();

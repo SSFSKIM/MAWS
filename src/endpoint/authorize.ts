@@ -627,6 +627,8 @@ export class Authorizer {
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return noRank(noStanding);
+    // A shell command also speaks in this session: its output goes to the model.
+    if (name === 'session.bash' && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'converse')) return noRank(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
     if (name === 'session.history.append' && (target?.lane !== 'B' || (input as { conversation: string }).conversation !== target.session)) return no('no-target');

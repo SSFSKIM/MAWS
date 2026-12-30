@@ -277,7 +277,7 @@ const c3Commands = {
   // only while the request pending under the id is that event's; one sent over a link also only while the event is the
   // request's latest at its `host.op` claim (ops.ts). An answer without it is the unbound answer it was before
   'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema, presentedEventId: EventIdSchema.optional() }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
-  'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
+  'session.bash': host(input({ command: z.string().min(1), cwd: z.string().min(1).optional() }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),
   // mutations
   'session.setPermissionMode': host(input({ mode: PermissionModeSchema }), z.strictObject({ effective: PermissionModeSchema, refusal: AutoModeRefusalCodeSchema.nullable(), error: z.string().nullable() })),

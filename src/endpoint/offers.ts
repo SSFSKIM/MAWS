@@ -587,6 +587,8 @@ export const OFFERS: Offers = {
     'session.tellAgent': laneB('act'),
     'session.applyFlagSettings': { ...laneB('act'), grade: { floor: 'converse', byEffect: true }, accepts: isFastAlone },
     'session.reloadSkills': laneB('act'),
+    'session.bash': { ...laneB('act'), accepts: (input) => typeof (input as { cwd?: unknown })?.cwd === 'string' },
+    'session.memoryAppend': laneB('act'),
     'fs.subagents': laneB('call'),
     'fs.workflows': laneB('call'),
     'session.operations': laneB('call'),
