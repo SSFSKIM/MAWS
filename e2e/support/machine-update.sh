@@ -112,7 +112,11 @@ exec setpriv --reuid "$MU_UID" --regid "$MU_GID" --init-groups bash "$MU_RUN/etc
 ENTER
 cat >"$run/etc/play" <<'PLAY'
 command -v openbox >/dev/null && [ -n "${DISPLAY:-}" ] && { openbox & sleep 1; }
-exec node_modules/.bin/playwright test e2e/machine-update.spec.ts "$@"
+# not exec'd: this shell is the system's first process, and takes in those whose parent went, as node wouldn't. An ended
+# supervisor nobody took in would count as one that holds its lock.
+code=0
+node_modules/.bin/playwright test e2e/machine-update.spec.ts "$@" || code=$?
+exit "$code"
 PLAY
 export MAWS_MACHINE_UPDATE_E2E=1 MAWS_MACHINE_UPDATE_STAGE=$stage MAWS_MACHINE_UPDATE_RUN=$run MAWS_MACHINE_UPDATE_CGROUP=$cgroup
 [ -z "${MAWS_MACHINE_UPDATE_PICTURES:-}" ] || export MAWS_MACHINE_RESTART_PICTURES=$MAWS_MACHINE_UPDATE_PICTURES
