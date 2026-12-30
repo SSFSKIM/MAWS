@@ -166,7 +166,20 @@ function bindReceipt(target: Omit<SignInServer, 'machine'>, fingerprint: string 
 // `appSessionId`: the session the operation signs in, whose machine runs it
 export function cancelSignIn(opId: string, appSessionId: string, bridge: MawsBridge = ipc): void {
   const machine = machineOfSession(appSessionId);
-  void bridge.invoke('connectors.signInCancel', { opId }, machine === null ? undefined : { machine });
+  void bridge.invoke('connectors.signInCancel', { opId }, machine === null ? undefined : { machine }).then((answer) => {
+    // If the feed lost the operation’s end, a negative answer still tells us it’s over, not how it ended.
+    if (!answer.ok || answer.value.cancelled) return;
+    const op = opKeyOf(machine, opId);
+    const owner = bound.get(op);
+    if (owner === undefined) return;
+    bound.delete(op);
+    endRowBindings((started) => started.op === op);
+    if (newest.get(owner.key) !== op) return;
+    newest.delete(owner.key);
+    const byServer = new Map(useSignIns.getState().byServer);
+    byServer.delete(owner.key);
+    useSignIns.setState({ byServer });
+  });
 }
 
 /** A server's result forgotten, and the rest of an operation still running for it dropped: MAWS removed or replaced its

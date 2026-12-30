@@ -278,6 +278,10 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { artifactId: WALK_ARTIFACT, versionId: 1 };
     case 'artifacts.holdAssets':
       return { artifactId: WALK_ARTIFACT, refs: ['assets/walk.png'] };
+    case 'ownerChannel.folds':
+      return { appSessionId: appId, known: 'a'.repeat(64) };
+    case 'connectors.signInDynamicServer':
+      return { appSessionId: appId, name: 'plugin:walk:notes', callback: { port: 43123 }, pressed: { launchId: 'walk-launch', engineSessionId: id } };
     case 'connectors.signIn':
       return { name: 'walk', scope: 'user', cwd: null, path: '/walk', appSessionId: appId };
     // the row takes the archived list alone (`isArchivedList`)

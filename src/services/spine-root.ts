@@ -27,6 +27,7 @@ import { claudeConfigDir } from '@shared/engine/config-dir';
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import { OpLedger } from '@shared/host/op-ledger';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY } from '@shared/host/socket-protocol';
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O7 M5c
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import { exportHeldFor } from '@shared/delivery/export-hold'; // P5 O7 M5c
@@ -1123,6 +1124,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const connectors = startConnectors({ hosts, bus, view: spineView.view, port: deps.clientPort, custody: fileKeyCustody(oauthDirectory), directory: oauthDirectory, listen, relayed });
   const signIn = startSignIn({
     bus,
+    hostPinsSignIn: () => hosts.snapshot('engine-host').state === 'ready' && hosts.peer?.('engine-host')?.capabilities.includes(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true,
     host: { call: (name, input) => hosts.dispatch('engine-host', name, input) as never },
     onSessionStatus: (listener) => hosts.onEvent('session.status', (payload) => listener(payload)),
     onHostLost: (listener) => hosts.onState('engine-host', (state) => (state.state === 'ready' ? undefined : listener())),

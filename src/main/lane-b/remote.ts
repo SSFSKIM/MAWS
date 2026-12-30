@@ -372,6 +372,7 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'delivery.send', 'delivery.cancel',
   'connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel',
   'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
+  'connectors.signInDynamicServer',
   'connectors.signInServer', // P5 O7 M8: the session's MCP widget's Sign in, the entry read on the machine
   'session.projects.addFolder', // P5 O7 M9: the remote setup's registration (`machine-admin`, the machine's owners')
   'session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove', // the project registry (M9, §I's acts): the machine's owners' (`machine-admin`)
@@ -400,7 +401,7 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
  * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get', 'ownerChannel.folds']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -1745,6 +1746,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const answer = await readHistory(link, app, () => dispatchOverLink(inTurn(link, () => shown(link.machine, app)), name, fields), true); // RW4: asked beside its history, in the same turn
       if (answer.ok) laneNow(link, app)?.session.read({ app: answer.value as CommandOutput<'session.appEvents'> });
       return answer;
+    }
+    // Consent is a machine-admin act, but the server comes from this launch. Keep the pin through the browser round trip.
+    if (name === 'connectors.signInDynamicServer') {
+      const pressed = laneNow(link, String(fields.appSessionId))?.session.context();
+      if (!pressed || ctx.shown?.launch == null) return failure('internal', notPressedWords(name, ENDED_SINCE(link.name)), { refusal: 'not-live' });
+      if (pressed.launchId !== ctx.shown.launch) return startedAgain(link, name);
+      if (pressed.engineSessionId !== ctx.shown.conversation) return failure('internal', notPressedWords(name, wakingWords('moved', link.name)), { refusal: 'moved' });
+      return connectors.dispatch(link, name, { ...fields, pressed }, ctx.client);
     }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads

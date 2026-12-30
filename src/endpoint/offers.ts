@@ -309,6 +309,7 @@ export const OFFERS: Offers = {
     'session.drafts.get': laneBMachine('call'),
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
+    'ownerChannel.folds': { ...laneBMachine('call'), accepts: (input) => isFields(input, ['appSessionId', 'known']) },
     'session.history.list': laneBMachine('call'),
     'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
     'session.queue.hold': laneB('act'),
@@ -549,6 +550,7 @@ export const OFFERS: Offers = {
     'connectors.signInCancel': machineAdmin,
     // P5 O7 M8: Sign in from a session's MCP widget, the server named as the engine reports it (no entry file)
     'connectors.signInServer': machineAdmin,
+    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback', 'pressed']) && input.callback !== undefined && input.pressed !== undefined },
     'artifacts.grantConnectorTool': machineAdmin,
     'artifacts.revokeConnectorTool': machineAdmin,
     // A consent's redirect relayed from this device's loopback listener (`list`), run by the flow its own channel armed

@@ -217,11 +217,15 @@ describe('prompt recall on another machine', () => {
     expect(code(answer)).toBe('unavailable');
   });
 
-  it('does not start a queued answer after the reader lost view, even when the link resumes', async () => {
+  it.each(['session.history.list', 'ownerChannel.folds'])('does not start a queued %s answer after the reader lost view, even when the link resumes', async (name) => {
     const { f, index, app } = await machine();
     const session = index.sessions.get(app)!.engineSessionId!;
     let reads = 0;
     f.spine.handle('session.history.list', () => ({ entries: [{ sessionId: session, display: (++reads === 1 ? 'a' : 'b').repeat(256 * 1024) }] }));
+    f.spine.handle('ownerChannel.folds', () => {
+      reads++;
+      return { runs: Array.from({ length: 3000 }, (_, i) => ({ first: String(i), last: String(i), summary: 'Examined a set of files for the release notes and updated the documentation.' })) };
+    });
     // Let the first answer fill the paced window, withholding all acknowledgements until B's share is gone.
     const pending: (() => void)[] = [];
     let hold = false;
@@ -235,7 +239,7 @@ describe('prompt recall on another machine', () => {
     const b = await openRemote(f, org.b1, org.B, { capabilities: ['rl2.paced'], dial });
     expect(b.channel.paced).toBeTruthy();
     hold = true;
-    const ask = () => call(b, 'session.history.list', { appSessionId: app, limit: 10 });
+    const ask = () => call(b, name, { appSessionId: app, ...(name === 'session.history.list' && { limit: 10 }) });
     const first = ask();
     await until(() => pending.length >= 2 && reads === 1, 'first answer under way');
     const next = ask();

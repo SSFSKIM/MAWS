@@ -56,7 +56,7 @@ import { FirstMessageSchema, ForkTargetSchema, LocationSchema, SetupIntentPatchS
 import { AcquireOutcomeSchema, SetupEventSchema, SetupResourcesSchema, StartOutcomeSchema } from '../../sessions/setup'; // P2-A: AcquireOutcomeSchema
 import { TrustStateSchema } from '../../sessions/trust';
 // C10 end
-import { SetupOpenedSchema, type CommandSpec } from './common';
+import { LaunchContextSchema, SetupOpenedSchema, type CommandSpec } from './common';
 import { FolderAskerSchema } from './folder'; // RW9 F6
 import { SendUploadsSchema } from './files'; // P5 O7 M8: a send's uploads
 import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded for the address codec (loose, so its JSON Schema is the plain string's)
@@ -294,7 +294,7 @@ const c3Commands = {
   // operations: a receipt at the flushed write, completion through session.operation
   'session.generateTitle': host(input({ description: z.string(), persist: z.boolean() }), OperationReceiptSchema),
   'session.reloadPlugins': host(input({}), OperationReceiptSchema),
-  'session.mcpReconnect': host(input({ serverName: z.string() }), OperationReceiptSchema),
+  'session.mcpReconnect': host(input({ serverName: z.string(), pressed: LaunchContextSchema.optional() }), OperationReceiptSchema),
   'session.mcpToggle': host(input({ serverName: z.string(), enabled: z.boolean() }), OperationReceiptSchema),
   'session.sideQuestion': host(input({ question: z.string(), retryOf: z.string().optional() }), OperationReceiptSchema), // E11: retryOf, the failed log entry a Retry asks again
   // structured reads
@@ -314,8 +314,8 @@ const c3Commands = {
   // sign-in, main's alone (never bridged: the authorization URL stays in main, which opens it). Bounded: the engine
   // answers `mcp_authenticate` once its client is registered (134 to 234 ms against the fixture, spikes/p4-aggregator/
   // findings-m4.txt 8), `mcp_oauth_callback_url` once the code is exchanged. An engine refusal is the error's message.
-  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
-  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
+  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
+  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
   'session.listModels': read(ListModelsResponseSchema),
   'session.getSessionCost': read(GetSessionCostResponseSchema),
   'session.getBinaryVersion': read(GetBinaryVersionResponseSchema),

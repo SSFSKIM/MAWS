@@ -506,8 +506,14 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       clearTimeout(timer);
     }
   };
-  const ready = (id: string): { session: EngineSession; client: ControlClient } => {
+  const ready = (id: string, pressed?: CommandInput<'session.mcpAuthenticate'>['pressed']): { session: EngineSession; client: ControlClient } => {
     const session = sessionOf(id);
+    if (pressed) {
+      const status = session.status();
+      if (status.launchId !== pressed.launchId || status.engineSessionId !== pressed.engineSessionId) {
+        throw new HostCommandError({ code: 'internal', message: 'The session changed before sign-in finished.', issues: { refusal: 'context' } });
+      }
+    }
     if (session.lifecycle !== 'ready' || !session.control) throw new Error(`session ${id} is not ready (${session.lifecycle})`);
     return { session, client: session.control };
   };
@@ -1031,9 +1037,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const { id, client } = operation(appSessionId);
     return operations.start(id, 'session.reloadPlugins', client, 'reload_plugins', {});
   });
-  handle('session.mcpReconnect', async ({ appSessionId, serverName }) => {
-    const { id, client } = operation(appSessionId);
-    return operations.start(id, 'session.mcpReconnect', client, 'mcp_reconnect', { serverName });
+  handle('session.mcpReconnect', async ({ appSessionId, serverName, pressed }) => {
+    const { client } = ready(appSessionId, pressed);
+    return operations.start(appSessionId as AppSessionId, 'session.mcpReconnect', client, 'mcp_reconnect', { serverName });
   });
   handle('session.mcpToggle', async ({ appSessionId, serverName, enabled }) => {
     const { id, client } = operation(appSessionId);
@@ -1077,11 +1083,11 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       return { ok: false, message: error.message };
     }
   };
-  handle('session.mcpAuthenticate', async ({ appSessionId, serverName, redirectUri }) =>
-    bounded(() => refusedOr(async () => ({ ok: true as const, answer: await controls.mcpAuthenticate(ready(appSessionId).client, { serverName, ...(redirectUri !== null && { redirectUri }) }) }))),
+  handle('session.mcpAuthenticate', async ({ appSessionId, serverName, redirectUri, pressed }) =>
+    bounded(() => refusedOr(async () => ({ ok: true as const, answer: await controls.mcpAuthenticate(ready(appSessionId, pressed).client, { serverName, ...(redirectUri !== null && { redirectUri }) }) }))),
   );
-  handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl }) =>
-    bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId).client, { serverName, callbackUrl }), { ok: true as const }))),
+  handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl, pressed }) =>
+    bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId, pressed).client, { serverName, callbackUrl }), { ok: true as const }))),
   );
   // Each row with the context window a session in `cwd` would run it with (context-window.ts), worked out at every answer
   // and never cached: the settings it comes from change under a list that does not.
