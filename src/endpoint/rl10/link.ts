@@ -77,6 +77,7 @@ import { LegacyKey } from './legacy';
 import { localPolicy, digestOf, withdrawnBy, type AudienceContext } from './audiences';
 import { LogRelay, type RelayContext } from './log-relay';
 import { Members, memberChannels, type MembersContext } from './members';
+import { OwnershipReads } from './ownership';
 import { PolicyCache } from './policy-cache';
 import { decideReach } from './reach';
 import { Rebuild } from './rebuild';
@@ -239,6 +240,11 @@ export class Rl10 {
   #sentGen = 0;
   #keptGen = 0;
   readonly #kept = new Set<{ gen: number; resolve(kept: boolean): void }>();
+  #statesOwners = false; // as the last hello had it, kept while no link is up
+  readonly #ownership = new OwnershipReads(
+    session => this.#live !== null && this.#sminos.includes('ownership') && this.members.knows(session),
+    frame => this.send(frame),
+  );
   readonly #queries = new Map<string, Waiting[]>();
   readonly #tombstones = new Map<string, Waiting[]>();
   readonly #said = new Set<string>();
@@ -380,6 +386,7 @@ export class Rl10 {
         // restatement it opens, its frames) is taken while the replaced connection's handler is in flight.
         // The records are a replaced connection's from this moment, before the replacement's turn comes: not linked (MAWS #1098).
         hello: (c, f) => {
+          this.#ownership.reset();
           this.members.stop();
           return this.#inTurn(() => this.#hello(c, f));
         },
@@ -464,6 +471,15 @@ export class Rl10 {
   /** P5 O8 M6b: what the welcomed sminos's hello advertised, null while none is connected and welcomed. */
   sminosCapabilities(): readonly string[] | null {
     return this.connected ? this.#sminos : null;
+  }
+
+  /** RW10 X8: whether the sminos last heard states whose an ended session was (`ownership?`), its link up or not. */
+  get statesOwners(): boolean {
+    return this.#statesOwners;
+  }
+
+  ownership(session: string, afterPacking = false) {
+    return this.#ownership.ask(session, afterPacking);
   }
 
   /** Whether RL10 is wanted served (the last `serve` or `unserve` called); the socket follows, one change at a time. */
@@ -890,6 +906,7 @@ export class Rl10 {
     const named = (hello.sminos as { version?: unknown } | undefined)?.version;
     this.#sminosVersion = typeof named === 'string' && /^[0-9A-Za-z.+-]{1,64}$/.test(named) ? named : null;
     this.#sminos = Array.isArray(hello.capabilities) ? hello.capabilities.filter((c): c is string => typeof c === 'string').slice(0, 32) : [];
+    this.#statesOwners = this.#sminos.includes('ownership');
     this.#ctx.ledgerNamed?.(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? ledgerName(hello.ledger) : null);
     this.#audienceSent.clear();
     this.#sentGen = 0;
@@ -919,6 +936,7 @@ export class Rl10 {
   }
 
   #closed(): void {
+    this.#ownership.reset();
     if (this.#welcomed !== null) this.#link(false);
     this.#welcomed = null;
     this.#sentGen = 0;
@@ -989,7 +1007,9 @@ export class Rl10 {
           else this.#tellRemote(frame.session); // one given to another machine: what that machine says of it from here on
         }
         return this.#tellProjects();
+      case 'ownership': return this.#ownership.answer(frame);
       case 'restated': {
+        this.#ownership.reset();
         const held = this.members.sessions();
         await this.members.restated();
         for (const session of held) this.#tellRemote(session); // one left out, given to another machine while sminos was away

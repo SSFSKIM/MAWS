@@ -5,10 +5,10 @@
 // - It takes a name, or starts as "Re-enroll <machine>" from that machine's row. Make a code starts the enrollment
 //   (`org.enroll.start`), and the code it answers is shown once, here only, with Copy: no status carries it, nothing
 //   logs it, and the sheet drops it once the machine posts its key, the enrollment ends or the sheet closes. Beside it,
-//   what the machine runs: `mawsd enroll`, the code pasted at its hidden prompt and never passed as an argument, with
-//   `--replace` while the machine is still enrolled; and when the code stops working.
-// - It waits until the machine posts its key, then shows the name, ref and key id to compare with `mawsd keys --json` on
-//   the machine, and Approve names that candidate (`{generation, digest}`); Touch ID follows in main.
+//   where to paste it in MAWS on a Mac or how to install this same build on Linux, and when the code stops working.
+//   While the machine is still enrolled, replacing its key calls for an explicit `mawsd enroll --replace`.
+// - It waits until the machine posts its key, then shows the name, ref and key id to compare with the machine’s window
+//   or prompt, and Approve names that candidate (`{generation, digest}`); Touch ID follows in main.
 // - Every start refusal and every end has its own line: a problem the status names (an expiry, `key-changed`, …), the
 //   sign-in ending, an approval answered `stale` (it ended or its key changed before Touch ID) or `cancelled` with why
 //   (it ended while Touch ID was open). The person's own cancel at Touch ID says nothing and leaves Approve.
@@ -39,6 +39,30 @@ import { PRIMARY, SECONDARY } from '../../sessions/ui';
 import { ORG } from '../copy';
 import { INPUT, TEXT_ACTION } from '../parts';
 import { failed, inWords, memberName, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
+
+declare const __MAWS_SOURCE__: { sha: string; committedAt: string } | null;
+
+export function linuxInstall(build: typeof __MAWS_SOURCE__) {
+  const path = build === null ? 'master' : build.sha;
+  const pin = build === null ? '' : ` -s -- ${build.sha} ${build.committedAt.slice(0, 10)}`;
+  return `curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${path}/scripts/install-mawsd.sh | sh${pin}`;
+}
+
+function InstallLine({ copied, copy }: { copied: boolean; copy(line: string): void }) {
+  const line = linuxInstall(typeof __MAWS_SOURCE__ === 'undefined' ? null : __MAWS_SOURCE__);
+  return (
+    <>
+      <p className="m-0 text-fg-muted">{ORG.enrollMac}</p>
+      <p className="m-0 text-fg-muted">{ORG.enrollLinux}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{line}</span>
+        <button type="button" className={TEXT_ACTION} aria-label={copied ? ORG.copiedLinux : ORG.copyLinux} onClick={() => copy(line)}>
+          {copied ? ORG.copied : ORG.copyLinux}
+        </button>
+      </div>
+    </>
+  );
+}
 
 type Refused = Extract<EnrollStartResult, { ok: false }>;
 type Code = { value: string; expires: string };
@@ -174,7 +198,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const tokens = useRef(0);
   const [name, setName] = useState('');
   const [run, setRun] = useState<EnrollRun>(() => (follow !== null && signIn !== null ? { at: 'running', owner: signIn, generation: follow, token: null, code: null } : { at: 'choosing', refused: null }));
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'code' | 'line' | null>(null);
   // An approval in flight, and its answer, each by the generation it was for: shown only beside that run.
   const [approving, setApproving] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<{ generation: number; outcome: Outcome } | null>(null);
@@ -198,7 +222,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
     if (as === '' || own.ended || signIn === null) return;
     const token = ++tokens.current;
     if (replace === null) setName(as);
-    setCopied(false);
+    setCopied(null);
     setOutcome(null);
     setApproved(null);
     setNotEnded(null);
@@ -253,10 +277,10 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
     }
     onClose();
   };
-  const copy = (value: string) => {
+  const copy = (kind: 'code' | 'line', value: string) => {
     void navigator.clipboard.writeText(value).then(
-      () => open.current && setCopied(true),
-      (error: unknown) => console.error('[org] the enrollment code was not copied', (error as Error).message),
+      () => open.current && setCopied(kind),
+      () => open.current && setCopied(null),
     );
   };
 
@@ -287,7 +311,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   return (
     <Sheet title={replace === null ? ORG.enrollTitle : ORG.reenrollTitle(replace.name)} width="w-[min(520px,90vw)]" onClose={close}>
       <SheetForm submitLabel={form.submit} submitClass={PRIMARY} canSubmit={form.can} onSubmit={form.act} cancelLabel={form.cancel} pressOnly={inTheWay !== null && !inTheWay.other.mine}>
-        <div className="flex flex-col gap-2 text-ui-sm leading-normal">
+        <div className={`flex flex-col gap-2 text-ui-sm leading-normal${code === null ? '' : ' max-h-[calc(82vh-136px)] overflow-y-auto [&>*]:shrink-0'}`}>
           {seen.at === 'choosing' ? (
             <>
               {replace === null ? (
@@ -360,15 +384,17 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
               {code !== null ? (
                 <>
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
-                    <button type="button" className={TEXT_ACTION} onClick={() => copy(code.value)}>
-                      {copied ? ORG.copied : ORG.copy}
+                    <span className="max-h-28 min-w-0 flex-1 overflow-y-auto rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
+                    <button type="button" className={TEXT_ACTION} onClick={() => copy('code', code.value)}>
+                      {copied === 'code' ? ORG.copied : ORG.copyCode}
                     </button>
                   </div>
                   <p className="m-0 text-fg-muted">{ORG.enrollCodeNote}</p>
-                  <p className="m-0 text-fg-muted">
-                    {ORG.enrollRun} <span className="font-mono text-fg">{replace === null ? ORG.enrollCommand : ORG.enrollReplaceCommand}</span> {replace === null ? ORG.enrollPaste : ORG.enrollReplacePaste}
-                  </p>
+                  {replace === null ? <InstallLine copied={copied === 'line'} copy={(line) => copy('line', line)} /> : (
+                    <p className="m-0 text-fg-muted">
+                      {ORG.enrollRun} <span className="font-mono text-fg">{ORG.enrollReplaceCommand}</span> {ORG.enrollReplacePaste}
+                    </p>
+                  )}
                 </>
               ) : (
                 seen.at === 'running' && seen.token === null && <p className="m-0 text-fg-muted">{ORG.enrollCodeGone}</p>

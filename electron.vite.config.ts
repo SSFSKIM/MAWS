@@ -141,6 +141,7 @@ export default defineConfig(({ command }) => {
         ? undefined
         : {
             resolve: { alias },
+            define: { __MAWS_SOURCE__: JSON.stringify(source) },
             html: devNonce ? { cspNonce: devNonce } : undefined,
             build: { rollupOptions: { ...rollupOptions, input: harnessInput ?? pages } }, // C6: harness input; P5 O15 M2: the repair page
             server: { fs: { allow: [__dirname] } }, // C6: harness fixtures under spikes/ and test/
