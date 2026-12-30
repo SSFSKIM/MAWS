@@ -113,6 +113,38 @@ const responses = (t: ScriptedTransport) => t.writes.filter((w) => w.type === 'c
 const requests = (t: ScriptedTransport) => t.writes.filter((w) => w.type === 'control_request') as { request_id: string; request: { subtype: string } }[];
 
 describe('an adopted session', () => {
+  it('the first page after restart starts near its place, across rotations and before any history scan', async () => {
+    const plan = planOf();
+    const every = 10;
+    const words = 'é'.repeat(2000);
+    const last = predecessor(plan, (w) => {
+      for (let i = 0; i < 200; ++i) {
+        w.row('in', { type: 'assistant', uuid: 'u-' + i, session_id: plan.sessionId, message: { role: 'assistant', id: 'same', model: 'test', content: [{ type: 'text', text: words + i }] }, parent_tool_use_id: null });
+      }
+    }, 73_000);
+    const a = adopter(plan, {}, undefined, { session: { checkpointRows: every } });
+    const lines: string[] = [];
+    const stream = new SessionStream({
+      appSessionId: spec.appSessionId, launchId: plan.launchId, sessionId: plan.sessionId, journalPath: a.journal.path,
+      emit: () => true, historyThrough: last, checkpointRows: every, log: (line) => lines.push(line),
+    });
+    a.session.on('folded', (events) => stream.folded(events));
+    a.session.on('checkpoint', (checkpoint) => stream.checkpoint(checkpoint));
+    await a.session.start();
+    a.caughtUp();
+    await until(() => a.session.lifecycle === 'ready', 'ready');
+    a.transport.exit(0);
+    await a.session.exited;
+    for (const seq of [172, 108, 41]) {
+      const page = await stream.earlier({ seq, idx: 0 }, 32 * 1024);
+      expect(page!.events.at(-1)).toMatchObject({ kind: 'assistant.block.complete', blockIndex: seq - 5, block: { text: words + (seq - 5) } });
+      const line = lines.findLast((l) => l.startsWith('session.events '));
+      const rows = Number(line?.match(/(\d+) rows read/)?.[1]);
+      expect(rows).toBeLessThanOrEqual(every + seq - page!.from.seq);
+    }
+    stream.dispose();
+  });
+
   it('folds the journal with nothing told, holds the replay, disposes of the outstanding requests by the table, then the owed interrupt and the handshake under its own ids', async () => {
     const plan = planOf();
     const L = plan.launchId;
