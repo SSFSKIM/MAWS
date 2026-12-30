@@ -268,7 +268,8 @@ class Launches {
       off();
       this.#listeners.delete(listener);
       const { appSessionId } = interest;
-      if (appSessionId !== undefined && !this.#isNamed(appSessionId)) this.#letGo(appSessionId);
+      // a reader that starts over stops listening and listens again in one step: what is held is still its
+      if (appSessionId !== undefined) queueMicrotask(() => this.#isNamed(appSessionId) || this.#letGo(appSessionId));
       this.#hear();
     };
   }

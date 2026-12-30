@@ -295,7 +295,10 @@ export class LaunchPages implements OlderPages {
   /** The launch's page before what is here, or those until `enough`; the source hears them as every reader does, and gives the store the history anew. */
   private page(enough: ((launch: PartLaunch) => boolean) | null): Promise<'read' | 'failed' | 'stopped'> {
     return this.bring(async () => {
-      if ((await this.launchParts!.earlier(enough)) === 'gone') throw STALE;
+      const { generation } = this;
+      if ((await this.launchParts!.earlier(enough)) !== 'gone') return;
+      if (generation === this.generation) this.pager.refresh(); // nobody holds it any more, and nothing said so here
+      throw STALE;
     });
   }
 
