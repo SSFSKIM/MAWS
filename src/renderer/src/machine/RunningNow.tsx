@@ -10,6 +10,7 @@ import { panelHost } from '../panel/host';
 import { useAgents, useTitle, useWhen } from '../projects/session-words';
 import { openRow } from '../sidebar/open-row';
 import { useLayout } from '../stores/layout';
+import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import type { TerminalInfo } from '../terminal/registry';
 import type { Listing } from '../triage/places';
@@ -29,6 +30,7 @@ const NOTE = 'm-0 px-2 pt-[3px] pb-[5px] text-ui-sm text-fg-muted';
 export function RunningNow({ entry, condition, heard, now }: { entry: MachineState; condition: Condition; heard: number | null; now: number }) {
   const { sessions, terminals } = useRunningOn(entry.ref);
   const [all, setAll] = useState(false);
+  const read = useMachines((s) => s.loaded.has(entry.ref));
   const laneA = useSessions((s) => s.listed);
   const away = showsOffline(condition.phase);
   const silentThere = !away && condition.does.session.is === 'no' && condition.does.session.why?.kind === 'bridge';
@@ -36,7 +38,7 @@ export function RunningNow({ entry, condition, heard, now }: { entry: MachineSta
   const told = silentThere ? sessions.filter((one) => !inTerminal(one)) : sessions;
   const asLast = silentThere ? sessions.filter(inTerminal) : [];
   const count = sessions.length + terminals.length;
-  if (count === 0 && away) return null; // nothing is known of it
+  if (count === 0 && (condition.phase !== 'up' || !read)) return null; // nothing is known of it, or not yet
   const shown = all || told.length <= FIRST + 1 ? told : told.slice(0, FIRST);
   return (
     <Part label={!away ? MACHINE.parts.running : heard === null ? MACHINE.parts.ranLast : MACHINE.parts.runningAt(atTime(heard, now))} name="running">

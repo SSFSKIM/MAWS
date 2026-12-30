@@ -5,6 +5,7 @@ import { dateFormats, formatShortDate } from '@shared/app/date-format';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, type Condition } from '@shared/machine/condition';
 import { showsOffline } from '@shared/machine/link-phase';
+import { useMachines } from '../stores/machines';
 import { openFolder, useWhyNotOpen } from '../sessions/open-folder';
 import { FolderIcon } from '../ui/icons';
 import { UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
@@ -25,7 +26,9 @@ export const ageOf = (at: number, now: number): string => (at === 0 ? '' : now -
 export function Folders({ entry, condition, now }: { entry: MachineState; condition: Condition; now: number }) {
   const rows = useFoldersOn(entry.ref);
   const [all, setAll] = useState(false);
+  const read = useMachines((s) => s.loaded.has(entry.ref));
   const away = showsOffline(condition.phase);
+  if (rows.length === 0 && !read) return null; // not known yet
   const shown = all || rows.length <= FIRST + 1 ? rows : rows.slice(0, FIRST);
   const chat = away || closedNow(condition, 'chat') === null;
   return (

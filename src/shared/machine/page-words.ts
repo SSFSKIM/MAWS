@@ -3,7 +3,7 @@
 // says no more than ./condition knows: what isn't so now has its time, and what nobody said is not known.
 import { formatAgo, formatClock, formatDate, formatDayTime } from '../app/date-format';
 import type { MachineState } from '../ipc/schema/machines';
-import { conditionOf, faultWords, type Condition, type Fault, type FaultName, type LinkWhy } from './condition';
+import { conditionOf, faultWords, lookedThen, type Condition, type Fault, type FaultName, type LinkWhy } from './condition';
 import { ACTIVITIES, type Activity, type PartSays } from './says';
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
@@ -16,6 +16,12 @@ const NAMES: Record<Activity, string> = { chat: 'chats', session: 'sessions in a
 /** What of it isn't to be had, where the rest of it is: a session goes on there, and a chat's files are read as always. */
 const LACKS: Record<Activity, string> = { ...NAMES, session: 'control of sessions in a terminal', folder: 'a folder before a chat' };
 const BUT_NOT: Record<Activity, string> = { chat: 'start a chat', session: 'answer sessions in a terminal', terminal: 'open a terminal', folder: 'open a folder', page: 'see its pages' };
+
+/**
+ * How it is with an activity, for the page: what an older look found good stands while its age is said beside it and the
+ * next look is on its way, and is not known once that one failed.
+ */
+const isNow = ({ said }: MachineState, { does }: Condition, each: Activity): 'yes' | 'no' | 'unknown' => (does[each].is === 'yes' && does[each].asOf !== null && said?.check === 'failed' ? 'unknown' : does[each].is);
 
 export interface Head {
   /** Holds the machine's name, which the page sets apart. */
@@ -46,7 +52,9 @@ function silence(machine: string, now: number, { heard, hub }: { heard: number |
 }
 
 /** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac. */
-export function headOf({ name: machine, said }: MachineState, { phase, linking, does, first, older }: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+export function headOf(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+  const { name: machine, said } = entry;
+  const { phase, linking, does, first, older } = condition;
   if (first !== null && (first.asOf === null || first.name === 'silent')) {
     const then = THEN[first.name]?.(machine);
     if (first.name === 'silent') return { words: first.words, more: silence(machine, now, given) };
@@ -56,7 +64,7 @@ export function headOf({ name: machine, said }: MachineState, { phase, linking, 
   const no = ACTIVITIES.filter((each) => does[each].is === 'no');
   const [bar] = no.map((each) => does[each].why).filter((why): why is Fault => why !== null);
   if (no.includes('chat') && bar !== undefined) return { words: bar.words, more: [] };
-  if (does.chat.is !== 'yes') {
+  if (isNow(entry, condition, 'chat') !== 'yes') {
     // reached, and what works there is not known: it is too old to say, or hasn't said it yet
     const why = older ? `What works there isn’t known: the MAWS on ${machine} is too old to say.` : first !== null ? sentence(faultWords(first, now)) : said?.check === 'asking' ? null : 'What works there isn’t known yet.';
     return { words: phase === 'up' ? `${machine} answers` : machine, more: why === null ? [] : [why] };
@@ -76,6 +84,8 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
     const heard = entry.said?.heard;
     if (heard?.facts === undefined) return [{ words: 'Not known now.', tone: 'quiet' }];
     const at = Date.parse(heard.at);
+    // what this person could do there goes with a restart; what is kept is how its parts were
+    if (heard.may === undefined && entry.owner !== true) return [{ words: Object.values(heard.facts.parts).every((says) => says?.is === 'ok') ? `Not known now. At ${atTime(at, now)} all its parts worked.` : 'Not known now.', tone: 'quiet' }];
     const then = conditionOf({ ...entry, state: 'up', incompatible: false, said: { heard: { ...heard, live: true } } }, at).does;
     const did = ACTIVITIES.filter((each) => then[each].is === 'yes');
     const what = did.length === ACTIVITIES.length ? 'everything did' : did.length === 0 ? null : `${list(did.map((each) => NAMES[each]))} did`;
@@ -85,7 +95,7 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
     const names = ACTIVITIES.filter(which).map((each) => of[each]);
     return names.length === 0 ? null : list(names);
   };
-  const is = (each: Activity) => does[each].is;
+  const is = (each: Activity) => isNow(entry, condition, each);
   const [yes, right, older, now_, unknown] = [
     named((each) => is(each) === 'yes'),
     named((each) => is(each) === 'no' && does[each].why?.name === 'no-right'),
@@ -107,7 +117,7 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
 const versionOf = (build: string | undefined): string | undefined => build?.split('+')[0];
 
 /** The versions there, MAWS's beside this Mac's (`here`, a build's text), and the rest in one line of `parts`. */
-export function versionsOf(entry: MachineState, { asOf, older }: Condition, here: string | undefined, now: number): { maws: string; rest: readonly Line[] } {
+export function versionsOf(entry: MachineState, { asOf, older, parts: told }: Condition, here: string | undefined, now: number): { maws: string; rest: readonly Line[] } {
   const parts = entry.said?.heard?.facts?.parts;
   const version = parts?.maws?.version ?? versionOf(entry.build);
   const built = parts?.maws?.built;
@@ -120,16 +130,20 @@ export function versionsOf(entry: MachineState, { asOf, older }: Condition, here
     : `. This Mac has ${mine}`;
   const maws = version === undefined ? 'MAWS: not known' : `MAWS ${version}${asOf === null && entry.build !== here && built !== undefined ? `, built ${formatDate(Date.parse(built))}` : ''}${beside}${when}`;
   if (parts === undefined) return { maws, rest: older ? [{ words: 'The rest needs a newer MAWS there', tone: 'quiet' }] : [{ words: 'Claude Code and sminos: not known', tone: 'quiet' }] };
-  return { maws, rest: [part('Claude Code', parts.claude, asOf === null, CLAUDE), part('sminos', parts.sminos, asOf === null, SMINOS)] };
+  const live = asOf === null;
+  return { maws, rest: [part('Claude Code', told.claude, live, now, CLAUDE), part('sminos', told.sminos, live, now, SMINOS)] };
 }
 
 const CLAUDE = ({ is, why }: PartSays): [string, Tone] | null =>
   is === 'ok' ? [why === 'gateway' ? 'through the gateway' : 'signed in', 'quiet'] : is === 'signed-out' ? ['not signed in', 'warning'] : is === 'missing' ? ['not installed', 'warning'] : ['its sign-in not known', 'quiet'];
 const SMINOS = ({ is, why }: PartSays): [string, Tone] | null =>
   is === 'missing' ? ['not installed', 'warning'] : is === 'down' ? [why === 'not-running' ? 'not running' : 'not connected', 'warning'] : is === 'unknown' ? ['not known whether it runs', 'quiet'] : null;
-function part(name: string, says: PartSays | undefined, live: boolean, of: (says: PartSays) => [string, Tone] | null): Line {
+function part(name: string, says: PartSays | undefined, live: boolean, now: number, of: (says: PartSays) => [string, Tone] | null): Line {
   if (says === undefined || (says.is === 'unknown' && says.version === undefined)) return { words: `${name}: not known`, tone: 'quiet' };
-  const more = live ? of(says) : null;
+  const said = live ? of(says) : null;
+  const then = lookedThen(says, now);
+  // what was wrong at an older look may have been mended by hand since
+  const more: [string, Tone] | null = said !== null && said[1] === 'warning' && then !== null ? [`${said[0]}, as of ${formatAgo(Math.max(0, now - Date.parse(then)))}`, 'quiet'] : said;
   const named = says.version === undefined ? name : `${name} ${says.version}`;
   return { words: more === null ? named : says.version === undefined ? `${name} is ${more[0]}` : `${named}, ${more[0]}`, tone: more?.[1] ?? 'quiet' };
 }

@@ -5,10 +5,11 @@
 // itself, never by a clock.
 import { useCallback, useEffect, useState } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { closedNow, type Condition, type Fault } from '@shared/machine/condition';
+import { closedNow, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
 import { checkedAt, checkedWords, headOf, versionsOf, worksOf, type Tone } from '@shared/machine/page-words';
 import type { MachineRef } from '@shared/machine/ref';
+import { useShown } from '../app/shown';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
 import { PRIMARY, SECONDARY } from '../sessions/ui';
@@ -29,7 +30,7 @@ import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
 import { RunningNow } from './RunningNow';
 
-/** How long a look stands for a page that is opened, or come back to, again. */
+/** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
 export const LOOK_AGAIN_MS = 60_000;
 const lookedAt = new Map<MachineRef, number>();
 /** Tests only. */
@@ -40,19 +41,24 @@ function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
     lookedAt.set(machine, Date.now());
     return checkMachine(machine);
   }, [machine]);
+  const shown = useShown(); // not behind another page or tab, nor in a hidden window: nobody looks there
   useEffect(() => {
-    if (!there) return;
-    const lookAfterAWhile = () => {
-      if (document.visibilityState === 'visible' && Date.now() - (lookedAt.get(machine) ?? 0) >= LOOK_AGAIN_MS) void look();
+    if (!there || !shown) return;
+    const due = () => Date.now() - (lookedAt.get(machine) ?? 0) >= LOOK_AGAIN_MS;
+    if (due()) void look();
+    let left: number | null = null; // the window stays on screen while the person works in another
+    const leave = () => void (left = Date.now());
+    const back = () => {
+      if (left !== null && Date.now() - left >= LOOK_AGAIN_MS && due()) void look();
+      left = null;
     };
-    lookAfterAWhile();
-    document.addEventListener('visibilitychange', lookAfterAWhile);
-    window.addEventListener('focus', lookAfterAWhile);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
     return () => {
-      document.removeEventListener('visibilitychange', lookAfterAWhile);
-      window.removeEventListener('focus', lookAfterAWhile);
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
     };
-  }, [machine, there, look]);
+  }, [machine, there, shown, look]);
   return look;
 }
 
@@ -67,7 +73,7 @@ export function MachinePage({ machine }: { machine: MachineRef }) {
       <div className="mx-auto w-full max-w-3xl px-4 pt-[34px] pb-6">
         {found === null ? (
           // read last: "none of yours" is said only once the org's machines were read
-          <Heading words={roster === 'unread' ? MACHINE.notYet : MACHINE.gone(left)} name={left} />
+          <Heading words={roster === 'unread' ? MACHINE.notYet : roster === 'failed' ? MACHINE.unread : MACHINE.gone(left)} name={left} />
         ) : (
           <Machine entry={found.entry} condition={found.condition} now={now} look={look} />
         )}
@@ -98,6 +104,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
   const up = condition.phase === 'up';
   const works = worksOf(entry, condition, now);
   const versions = versionsOf(entry, condition, here, now);
+  const mayKnow = mayKnowOf(entry);
   return (
     <>
       <Heading words={head.words} name={name} />
@@ -115,17 +122,19 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
       </div>
       <Acts entry={entry} condition={condition} first={first} look={look} />
       <div className="mt-[26px] border-b border-border">
-        {mayKnowOf(entry) && <Folders entry={entry} condition={condition} now={now} />}
-        <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />
+        {mayKnow === true && <Folders entry={entry} condition={condition} now={now} />}
+        {mayKnow !== false && <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />}
         <Part label={MACHINE.parts.works} name="works">
           {works.map(({ words, tone }) => <p key={words} className={`m-0 px-2 ${tone === 'plain' ? 'py-[5px]' : 'pt-[3px] pb-[5px] text-ui-sm'} first:pt-[5px] ${works.length === 1 ? 'text-ui!' : ''} ${INK[tone]}`}>{words}</p>)}
         </Part>
-        <Part label={MACHINE.parts.versions} name="versions">
-          <p className={`m-0 px-2 py-[5px] ${condition.asOf === null ? '' : 'text-fg-muted'}`}>{versions.maws}</p>
-          <p className="m-0 flex flex-wrap items-baseline gap-x-2 px-2 pt-[3px] pb-[5px] text-ui-sm">
-            {versions.rest.map(({ words, tone }, at) => <span key={words} className={INK[tone]}>{at > 0 && <span aria-hidden className="mr-2 text-fg-muted">·</span>}{words}</span>)}
-          </p>
-        </Part>
+        {mayKnow !== false && (
+          <Part label={MACHINE.parts.versions} name="versions">
+            <p className={`m-0 px-2 py-[5px] ${condition.asOf === null ? '' : 'text-fg-muted'}`}>{versions.maws}</p>
+            <p className="m-0 flex flex-wrap items-baseline gap-x-2 px-2 pt-[3px] pb-[5px] text-ui-sm">
+              {versions.rest.map(({ words, tone }, at) => <span key={words} className={INK[tone]}>{at > 0 && <span aria-hidden className="mr-2 text-fg-muted">·</span>}{words}</span>)}
+            </p>
+          </Part>
+        )}
         {entry.owner !== undefined && <MachineAdministration machine={ref} name={name} />}
       </div>
     </>
@@ -138,13 +147,13 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
   const { ref, name } = entry;
   useSshAdd((s) => s.links); // whether an update is offered moves with the links
   const [going, setGoing] = useState<string | null>(null);
-  const [told, setTold] = useState<string | null>(null);
+  const [told, setTold] = useState<{ words: string; of: Press } | null>(null);
   const press = first === null ? null : pressFor(first.presses, ref);
   // "Check again" stands beside what is said at all times; as a button it follows what to do there
   const shown = press === 'check' && first!.there === null ? null : press;
   const act = shown === null ? undefined : PRESSES[shown];
   const run = async () => {
-    if (act === undefined || going !== null) return;
+    if (act === undefined || shown === null || going !== null) return;
     setTold(null);
     setGoing(act.going ?? act.label);
     const answer = await (shown === 'check' || shown === 'try' ? look().then((ok) => (ok ? null : shown === 'try' ? `${name} still doesn’t answer.` : `${name} didn’t answer that check.`)) : act.run(ref, name)).catch((error: unknown) => {
@@ -152,9 +161,11 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
       return null;
     });
     setGoing(null);
-    setTold(answer);
+    setTold(answer === null ? null : { words: answer, of: shown });
   };
   const up = condition.phase === 'up';
+  // what a try or a check came to goes once the machine has answered another
+  const stands = told !== null && (told.of === 'try' ? first?.name === 'silent' : told.of === 'check' ? entry.said?.check === 'failed' : told.of === shown);
   const chat = up && condition.does.chat.is !== 'no' && closedNow(condition, 'chat') === null;
   const folder = up && entry.owner !== false && condition.does.folder.is !== 'no';
   return (
@@ -169,7 +180,7 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
           )}
           {chat && <button type="button" className={SECONDARY} onClick={() => void newChatOn(ref)}>{MACHINE.newChat}</button>}
           {folder && <button type="button" className={SECONDARY} onClick={() => void chooseFolderOn(ref)}>{MACHINE.openFolder}</button>}
-          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{told}</span>
+          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{stands ? told.words : null}</span>
         </div>
       )}
     </>

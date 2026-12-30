@@ -4,6 +4,7 @@
 // pages now says why and leads to its page. With no other machine there is no menu (while another machine's library is
 // shown, the menu stays, to come back by).
 import { DropdownMenu } from 'radix-ui';
+import { useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import { ChevronDownIcon, Icon } from '../app/IconButton';
 import { closedNow } from '@shared/machine/condition';
@@ -27,7 +28,8 @@ const CheckIcon = () => (
 const useOffered = (): { ref: MachineRef; name: string }[] => [...useMachines((s) => s.machines).values()].filter(isListed).map(({ ref, name }) => ({ ref, name }));
 
 function Choice({ machine, name, chosen }: { machine: MachineRef | typeof LOCAL; name: string; chosen: boolean }) {
-  const found = useCondition(machine as MachineRef);
+  const [opened] = useState(Date.now);
+  const found = useCondition(machine as MachineRef, opened);
   const closed = found === null ? null : closedNow(found.condition, 'page');
   const line = useMenuWords(found?.entry, closed);
   if (line !== null) return <ClosedMachine machine={machine as MachineRef} name={name} line={line} lead={<span aria-hidden className="flex h-5 w-3.5 shrink-0 items-center text-accent">{chosen && <CheckIcon />}</span>} className={`${MENU_ITEM} h-auto! max-w-72 py-1`} />;

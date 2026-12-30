@@ -25,7 +25,7 @@ import { available } from '../../keymap/shell-navigation';
 import { openDialog } from '../../sessions/dialogs';
 import { chooseSpawnTarget, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
 import { closedNow } from '@shared/machine/condition';
-import { conditionNow, useCondition } from '../../machine/condition';
+import { closedFor, conditionNow, useCondition } from '../../machine/condition';
 import { MACHINE } from '../../machine/copy';
 import { ClosedMachine, SeeWhy, useMenuWords } from '../../machine/in-menu';
 import { checkMachine } from '../../machine/presses';
@@ -61,8 +61,9 @@ export const MACHINE_WORDS = {
 const LOCAL = 'local'; // This Mac's radio value (no machine ref is it)
 const OPEN_KEYS = ['ArrowRight', 'Enter', ' ']; // a submenu row's (Radix's SUB_OPEN_KEYS, left to right)
 
-// The person's other machines, whatever their state, as one text: which they are, not how
-const useOthers = (): string => useMachines((s) => [...s.machines.values()].filter(isListed).map(({ ref }) => ref).join());
+// The person's other machines, whatever their state, as one text: which they are, and whether a chat can be begun there,
+// since one that comes back is read for the project's checkout then
+const useOthers = (): string => useMachines((s) => [...s.machines.values()].filter(isListed).map(({ ref, state }) => `${ref}${state === 'up' && closedFor(ref, 'chat') === null ? '+' : ''}`).join());
 
 /** One whose Claude Code was missing or signed out at the last look is looked at again as the menu opens: a person may have mended it since. */
 function lookAgain(): void {
@@ -321,7 +322,8 @@ function Machines({ field, choices, asking, chosen, refusal, onChoose, onAdd, on
 function OtherMachine({ target, chosen, onChoose }: { target: SpawnTarget; chosen: boolean; onChoose(target: SpawnTarget): void }) {
   const { machine, name } = target;
   const lineId = useId();
-  const found = useCondition(machine);
+  const [opened] = useState(Date.now);
+  const found = useCondition(machine, opened);
   const closed = found === null ? null : closedNow(found.condition, 'chat');
   const told = found === null || found.condition.does.chat.is === 'yes' ? null : found.condition.does.chat.why;
   const words = useMenuWords(found?.entry, closed ?? told);
