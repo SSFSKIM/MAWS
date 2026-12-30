@@ -47,15 +47,15 @@ export function LocalEnrollment() {
   // A read overtaken by a press cannot decide it. Closing the sheet stops no work, even during a start.
   const read = useEffectEvent(() => ask(open && waiting ? { action: 'watch', keyId: waiting.keyId } : { action: 'read' }));
   useEffect(() => {
-    if (busy || phase === 'approved') return;
+    if (busy) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       await read();
       if (live) timer = setTimeout(() => void check(), phase === 'waiting' ? 2000 : 10_000);
     };
-    if (phase === undefined || open) void check();
-    else timer = setTimeout(() => void check(), 2000);
+    if (phase === undefined || (open && phase !== 'approved')) void check();
+    else timer = setTimeout(() => void check(), phase === 'approved' ? 10_000 : 2000); // it can be removed, or take a new key, meanwhile
     return () => {
       live = false;
       clearTimeout(timer);

@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REGISTERED, renderSection, resetHarness, sent } from './test-support';
 
@@ -43,6 +43,22 @@ describe('the machine being added', () => {
     await vi.waitFor(() => expect(screen.getByText(/studio.*approved/i)).toBeTruthy(), { timeout: 5000 });
     fireEvent.click(await button('Close'));
     expect(screen.queryByRole('button', { name: /Enroll this Mac|Show enrollment/ })).toBeNull();
+  });
+
+  it('offers the entry again once the Mac was removed, with Settings left open', async () => {
+    vi.useFakeTimers();
+    try {
+      let standing: unknown = { ...machine, state: 'approved' };
+      renderSection({ state: 'none' }, { 'org.localEnrollment': () => standing });
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(sent('org.localEnrollment')).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Enroll this Mac…' })).toBeNull();
+      standing = { state: 'empty' };
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByRole('button', { name: 'Enroll this Mac…' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows a refused state beside the key and a later end outside the sheet does not hide a fresh input', async () => {
