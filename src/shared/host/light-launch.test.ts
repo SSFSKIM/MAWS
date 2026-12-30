@@ -625,3 +625,16 @@ it('carries the name a send knew, not a later name or one a rewind took back', (
   launch.push([ev('turn.started', { userMessageUuid: 'again' }), send('second')]);
   expect(launch.first().events).toContainEqual(who);
 });
+
+it('a page place inside an unfinished block stays good when completion compacts its deltas', () => {
+  const launch = new LightLaunch();
+  const start = ev('turn.started');
+  const pieces = Array.from({ length: 2200 }, () => ev('assistant.block.delta', { apiMessageId: 'stream', blockType: 'text', textDelta: 'word', thinkingDelta: null }));
+  launch.push([start, ...pieces]);
+  const { from } = launch.first();
+  expect(from!.seq).toBeGreaterThan(pieces[0]!.seq!);
+  launch.push([ev('assistant.block.complete', { apiMessageId: 'stream' })]);
+  const earlier = launch.earlier(from!, FIRST_ANSWER_BYTES);
+  expect(earlier?.beginning).toBe(true);
+  expect(earlier?.events.map((event) => event.id)).toEqual([start.id, pieces[0]!.id]);
+});

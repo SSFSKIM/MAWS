@@ -324,8 +324,10 @@ export class LightLaunch {
   /** The contiguous part stops before this exact place, even inside a journal row.
    * The stream upgrades light events in this part from its ring or journal. */
   earlier(before: LaunchPlace, maxBytes: number): LaunchPage | null {
+    // A place is a boundary in the journal, not a promise that we still
+    // carry that event: an unfinished block may since have compacted.
+    if (compare(before, this.place) > 0) return null;
     const low = this.position(before);
-    if (before.seq !== 0 && (!this.held[low] || compare(placeOf(this.held[low]!), before) !== 0)) return null;
     const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES);
     const witnesses = Math.min(WITNESS_BYTES, Math.floor(budget / 3));
     const limit = Math.max(SMALLEST_EVENT_BYTES, witnesses);
