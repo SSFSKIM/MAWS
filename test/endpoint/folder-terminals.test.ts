@@ -11,6 +11,7 @@ import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
 import { createFilesService } from '../../src/services/files/service';
 import { FolderBindings } from '../../src/services/folders/bindings';
 import { registerFolderHandlers } from '../../src/services/folders/register';
+import { GitService } from '../../src/services/git/service';
 import { FakePtyHost } from './fake-pty-host';
 import { iso, successor } from './org-fixtures';
 import { act, done, makeOrg, openRemote, ORG, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
@@ -37,9 +38,10 @@ async function machine(options: Parameters<typeof startEndpoint>[2] = {}) {
   const where = { home, platform: 'darwin' as const };
   const f = (await startEndpoint(org, started, { setup: where, pty: new FakePtyHost(), limits: LIMITS, ...options })) as Fixture & { pty: FakePtyHost };
   const files = createFilesService({ records: () => null, homes: () => [home], emitFolder: () => {} });
+  const git = new GitService();
   const bindings = new FolderBindings({ machine: f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
-  registerFolderHandlers({ bus: f.spine.bus as never, bindings, files });
-  ends.push(() => (files.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
+  registerFolderHandlers({ bus: { ...f.spine.bus, onEmitted: () => () => undefined } as never, bindings, files, git });
+  ends.push(() => (files.dispose(), void git.dispose(), void bindings.dispose(), rmSync(home, { recursive: true, force: true })));
   return { f, home, site };
 }
 async function grant(f: Fixture, member: string, rights: Grant['rights'], version = 1): Promise<void> {

@@ -135,6 +135,9 @@ export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(n
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */
 export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
+/** And once it reads the checkout such a folder is in (RW9 F4). */
+export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
+export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
 /** RW9 F6: and once a chat starts in one, as `session.spawn`'s `folder` and `until` say (./schema/session.ts). */
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
@@ -176,7 +179,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.put': SHEET_CAPABILITY,
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
-  ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, FOLDERS_CAPABILITY])) as Record<FolderAsk, string>),
+  ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)

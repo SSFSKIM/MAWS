@@ -598,6 +598,9 @@ export const panelHost = {
     }));
     return answers.every(Boolean);
   },
+  handOver(to: { chat: AppSessionId; session: AppSessionId; was: string; now: string }): void {
+    for (const { tool, state } of instances.values()) tool.handOver?.(state, to);
+  },
   // Hides the side column for the shown scope (the cards show); its tabs and what each group shows are kept.
   showSummary(): void {
     const shown = surfaceSession(layout());

@@ -1,6 +1,6 @@
 # A folder on another machine, before a chat runs in it
 
-Contract X7: `rl2.folders`, IPC 119, RL2 1.28. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
+Contract X7: `rl2.folders`, IPC 119, RL2 1.28; its Git, `rl2.folders.git`, IPC 121, RL2 1.30. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
 
 ## In one exchange
 
@@ -25,8 +25,7 @@ The app asks B, over the link it holds to B:
 // →
 { "status": "listed", "root": "/Users/alice/studio", "path": "/Users/alice/studio",
   "entries": [ { "name": "a.txt", "path": "/Users/alice/studio/a.txt", "kind": "file", "size": 6, "mtimeMs": 1798569645859.2854, "target": null } ],
-  "truncated": false,
-  "ignoredUnknown": true }                                // Git wasn't asked: no entry is said to be ignored or not. Absent once it is
+  "truncated": false }                                     // an entry Git ignores has "ignored": true. A host before `rl2.folders.git` says "ignoredUnknown": true and marks none
 
 // folder.read
 { "binding": "f1.…", "path": "/Users/alice/studio/a.txt", "hash": true }
@@ -42,6 +41,31 @@ The app asks B, over the link it holds to B:
 // and on the feed `folder` (sub: { feed: "folder", folder: "f1.…" }), until folder.unwatch or the link ends:
 { "id": "KY0XkZR8…", "path": "/Users/alice/studio/b.txt", "kind": "created" }  // or changed, removed, invalidated (watch again)
 ```
+
+Git there, on a host that lists `rl2.folders.git`. Reads only: nothing stages, commits or fetches.
+
+```jsonc
+// folder.git.watch
+{ "binding": "f1.…" }
+// →
+{ "status": "watching", "id": "pVn3dQ1c…",               // what events call this checkout: not the folder's id
+  "value": { "repoRoot": "/Users/alice/studio", "branch": "main", "files": [ … ], … } }  // git.status's answer
+// and on the same feed, until folder.git.unwatch or the link ends, for anything that changes the status (a commit made in a terminal too):
+{ "id": "pVn3dQ1c…", "status": { … }, "reason": "head" }
+{ "id": "pVn3dQ1c…", "status": null, "reason": "worktree" }  // this watch has ended: ask again, and hear why
+
+// folder.git.diff, folder.git.changesSince, folder.git.commitDiff, folder.git.branchCommits:
+// the input of `git.diff` and the others, with `binding` in the place of `directory`
+{ "binding": "f1.…", "scope": "all" }
+// →
+{ "status": "read", "value": { "patch": "diff --git …", "files": [ … ] } }
+```
+
+Git speaks for the whole repository, also when the folder is one inside it. A file outside the folder is in a diff, and `folder.read` refuses it.
+
+With another repository put in the same folder, `folder.list` still lists it, marks nothing as ignored and says `"ignoredUnknown": true`.
+
+The host's git must be 2.31 or later; an older one is refused in words ([`oldest.ts`](../../src/services/git/oldest.ts)).
 
 The folder is moved away and another put at its path, with the same files and the same remote:
 
@@ -68,7 +92,9 @@ A refusal is about the **folder**. What is wrong with one file (missing, too lar
 | `unreadable` | its disk isn't mounted, or it can't be read now | later |
 | `protected` | macOS guards it and this person hasn't opened it since the host started | the person opens it (`path`, `open: true`) |
 | `enrollment` | the machine's entry in the organization changed, or the member's, or the binding is another person's or machine's | the person opens it again (`path`) |
-| `repository-replaced` | still that folder, not that checkout; only for acts of Git | the person opens it again (`path`) |
+| `repository-replaced` | still that folder, not that checkout; only from Git | the person opens it again (`path`) |
+| `repository-new` | still that folder, a repository since it was opened; only from Git | the person opens it again (`path`) |
+| `no-repository` | the folder is in no repository; only from Git | nothing |
 | `outside-home`, `symlink-escape`, `no-folder` | no folder that can be opened there | choose another |
 | `out-of-reach` | a home, or MAWS's own folder, or a repository whose top is one | nothing; a chat can still start there |
 
@@ -90,7 +116,9 @@ if ('refused' in checked) return refused(checked.refused);
 
 **Files** go through the files service (`listIn`, `readIn`, `watchIn`), which asks `folder.still()` between opening a file and using it. A write has to do the same.
 
-**A process** starts through [`enter`](../../src/services/folders/enter.ts):
+**A read of Git** goes through the machine's one Git service, as a session's does, with the check before it and again after, so the answer is of the checkout that was bound ([`git.ts`](../../src/services/folders/git.ts)). In a folder the engine wasn't told to trust, reading runs nothing the repository names: no filter, no file-system monitor, no textconv, no hook. So a file a filter would clean may show as changed there, and a submodule only by the commit it is at ([`untrusted-reads.ts`](../../src/services/git/untrusted-reads.ts), for sessions too).
+
+**A process** that must not start in another folder starts through [`enter`](../../src/services/folders/enter.ts):
 
 ```ts
 const { file, args, cwd, env } = await enter(checked.folder, 'git', ['status']);
@@ -165,7 +193,7 @@ What others see of the chat is what they would see of one started in the folder 
 In the app the first message is not part of the start. It is an ordinary message to the chat, under an id chosen at the press, so each of the two has its own answer:
 
 - [`main/intents/starts.ts`](../../src/main/intents/starts.ts) writes the start down before it leaves, with that id and no word of the message, and asks after it until the machine says. One start of a chat at a time, whichever window presses. The record stays until the window says that the words are the chat's for good.
-- [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's, then the message goes, or comes back into the box. The New chat's own draft keeps the words, files too, until the session has the message or its store has them, as the message's draft or the box's; then the New chat goes.
+- [`sessions/start-chat.ts`](../../src/renderer/src/sessions/start-chat.ts) is the press, and every window's part once the chat is there: all that was opened beside it becomes the session's (what Files and Git had read of the folder is drawn until the session's own answers), then the message goes, or comes back into the box. The New chat's own draft keeps the words, files too, until the session has the message or its store has them, as the message's draft or the box's; then the New chat goes.
 - A run that finds the start with a record of its message sends nothing: it gives the message its words back, and asks after it as after any.
 - The message goes by itself only while the app runs and the machine was never out of reach for longer than any message waits for it (`GRACE_MS`). After that, or a quit, the chat opens with the words and files in its box, and one line says they weren't sent.
 
@@ -178,9 +206,10 @@ placeOf(tab)   // { at: 'session', machine }
                // { at: 'folder', machine, name, folder: { path, id, binding } }
                // { at: 'none', machine, name, why }
 filesAt(tab)   // list, read, watch, unwatch, bound to the place it was taken at
+gitAt(…)       // the Git stores' reads: `folderCheckout(folder)` is a folder's `directory` in them
 ```
 
-Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `sayFolder`.
+Take the place once, when the tool starts something, and end that on the same one. `followPlaces` says when a chat's place changed. A refusal that arrives by `filesAt` is said for the whole chat (`useFolderStanding`, words in `sessions/folder-words.ts`). A command of your own does the same with `hearFolder`. A refusal of the repository alone is the Git tools' (`useRepositoryRefusal`): the folder and its files are still there. `panel/folder-checkout.ts` and `FolderStanding.tsx` have the words and the press for a tool that shows them in its place; the line under the chat’s heading then keeps its words and leaves the press to the tool.
 
 The choice is on the chat's setup intent, `intent.elsewhere`, which the daemon keeps: `{ machine, name, checkout, key, label?, registry?, folder?: { path, id, binding } }`. While it stands the chat has no folder on this Mac.
 

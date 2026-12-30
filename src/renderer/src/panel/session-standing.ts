@@ -82,7 +82,7 @@ export function useSessionStanding(session: AppSessionId | null, record: Session
   const mark = useMachineMark(session !== null && isAddress(session) ? session : addressOf(ipc.localMachine, 'none')); // no session, or a bare id of this Mac's: this Mac's mark
   const terminal = useRecordOwed(session);
   const unstarted = useSessions((s) => session !== null && s.unstarted.has(session));
-  // RW9 F1: a chat set to another machine has no session for the tool to ask yet. Files alone works in the folder opened there
+  // RW9 F1: a chat set to another machine has no session for the tool to ask yet. Files and the Git tools work in the folder opened there (./folder-checkout.ts)
   if (place.at !== 'session') return { kind: 'not-offered', title: BEFORE_CHAT.tool(words.subject, place.name), why: BEFORE_CHAT.toolDetail };
   return sessionStanding({ session, record, mark, terminal, unstarted }, words);
 }

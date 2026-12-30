@@ -466,9 +466,10 @@ export class Calls {
       const bytes = Buffer.byteLength(JSON.stringify(output ?? null));
       if (bytes > MESSAGE_MAX_BYTES - 1024) {
         const release = Object.hasOwn(GIVEN_BACK, m.name) && row?.executor === 'machine' ? GIVEN_BACK[m.name] : undefined;
-        if (release !== undefined) {
+        const [name, input] = m.name === 'folder.git.watch' && decision.folder !== undefined ? ['folder.asked', { command: 'folder.git.unwatch', input: m.input, by: decision.folder }] : [release, m.input === null ? undefined : m.input]; // RW9 F4
+        if (name !== undefined) {
           const failed = (why: string) => this.ctx.log(`endpoint: a \`${m.name}\` refused too-large was not given back: ${why}`);
-          asReader('machine', release, m.input === null ? undefined : m.input).then((given) => given.ok || failed(given.error.message), (error: unknown) => failed((error as Error).message));
+          asReader('machine', name, input).then((given) => given.ok || failed(given.error.message), (error: unknown) => failed((error as Error).message));
         }
         return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
       }
@@ -736,11 +737,11 @@ export class Calls {
     if (by === undefined) return { ok: false, code: 'unavailable' };
     const ask = (command: string) => this.#forward(dispatch, 'machine', { ...m, name: 'folder.asked', input: { command, input: m.input, by } });
     const moved = () => decision.stands?.() === false;
-    if (m.name === 'folder.unwatch') return ask(m.name);
+    if (m.name === 'folder.unwatch' || m.name === 'folder.git.unwatch') return ask(m.name);
     if (moved()) throw new DecisionMoved();
     const result = await ask(m.name);
     if (moved()) {
-      if (result.ok && m.name === 'folder.watch') await ask('folder.unwatch');
+      if (result.ok && (m.name === 'folder.watch' || m.name === 'folder.git.watch')) await ask(m.name.replace('watch', 'unwatch'));
       throw new DecisionMoved();
     }
     if (!result.ok || m.name !== 'folder.open' || !isObject(result.output) || result.output.status !== 'open') return result;

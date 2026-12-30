@@ -14,19 +14,27 @@ import { decodeBinding, idOf } from '@shared/machine/folder-statement';
 import { readableInside, walk } from '@shared/machine/home-folders';
 import type { ServicesBus } from '@shared/spine/bus';
 import { FolderMoved, type FilesService } from '../files/service';
+import type { GitService } from '../git/service';
+import { createFolderGit, type FolderGitDeps } from './git';
 import { holdsProtected, type CheckedFolder, type FolderBindings, type Opened, type Refused } from './bindings';
 
 export interface FolderHandlerDeps {
-  bus: Pick<ServicesBus, 'register'>;
+  bus: Pick<ServicesBus, 'register' | 'emit' | 'onEmitted'>;
   bindings: FolderBindings;
   files: Pick<FilesService, 'listIn' | 'readIn' | 'writeIn' | 'watchIn' | 'unwatchIn' | 'release'>;
+  git: FolderGitDeps['git'] & Pick<GitService, 'onPass'>;
 }
 
+const OF_ANOTHER: ReadonlySet<FolderReason> = new Set(['repository-replaced', 'repository-new']);
 const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', reason });
 const opened = (answer: Opened | Refused) => ('refused' in answer ? refused(answer.refused) : { status: 'open' as const, ...answer });
 const invalid = (message: string) => new HostCommandError(ipcError('invalid_input', message));
 
-export function registerFolderHandlers({ bus: { register }, bindings, files }: FolderHandlerDeps): void {
+export function registerFolderHandlers({ bus, bindings, files, git: service }: FolderHandlerDeps): void {
+  const { register } = bus;
+  const git = createFolderGit({ bindings, git: service, emit: (change) => void bus.emit('folder.git.changed', change) }); // RW9 F4
+  bus.onEmitted('git.changed', (change) => git.changed(change));
+  service.onPass((root) => git.passed(root));
   const { where } = bindings;
   // A client is followed from its first watch until it ends; a watch still being made when it ended is dropped.
   const followed = new Set<ClientId>();
@@ -36,6 +44,7 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
     client.onGone(() => {
       followed.delete(client.id);
       files.release(client.id);
+      git.release(client.id);
     });
   };
 
@@ -69,7 +78,14 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
       if (path !== undefined && binding === undefined) return opened(await bindings.open(path, by, { open }));
       throw invalid('folder.open: a path or a binding');
     },
-    'folder.list': ({ binding, path }, by) => on(binding, path, by, async (folder) => ({ status: 'listed' as const, ...(await files.listIn(folder, path)), ignoredUnknown: true as const })),
+    'folder.list': ({ binding, path }, by) =>
+      on(binding, path, by, async (folder) => {
+        const listing = { status: 'listed' as const, ...(await files.listIn(folder, path)) };
+        const now = await bindings.check(binding, by, { repository: true });
+        if (!('refused' in now) || !OF_ANOTHER.has(now.refused)) return listing;
+        // RW9 F4: another repository is there: the folder's files are listed, and what that repository ignores isn't said of them
+        return { ...listing, entries: listing.entries.map((entry) => ({ ...entry, ignored: undefined })), ignoredUnknown: true as const };
+      }),
     'folder.read': ({ binding, ...asked }, by) => on(binding, asked.path, by, async (folder) => ({ status: 'read' as const, ...(await files.readIn(folder, asked)) })),
     'folder.write': ({ binding, ...asked }, by, _client, op) => on(binding, asked.path, by, (folder) => files.writeIn(folder, asked, op)),
     'folder.watch': ({ binding, path }, by, client) =>
@@ -88,6 +104,15 @@ export function registerFolderHandlers({ bus: { register }, bindings, files }: F
       const stated = decodeBinding(binding);
       if (stated !== null) await files.unwatchIn({ id: idOf(stated) }, path, client.id);
     },
+    'folder.git.diff': git['folder.git.diff'],
+    'folder.git.changesSince': git['folder.git.changesSince'],
+    'folder.git.commitDiff': git['folder.git.commitDiff'],
+    'folder.git.branchCommits': git['folder.git.branchCommits'],
+    'folder.git.watch': (input, by, client) => {
+      follow(client);
+      return git['folder.git.watch'](input, by, client, () => followed.has(client.id));
+    },
+    'folder.git.unwatch': async (input, by, client) => git['folder.git.unwatch'](input, by, client),
   };
 
   async function asked<N extends FolderAsk | FolderAct>(name: N, input: unknown, by: FolderAsker, client: ClientRef, op?: string): Promise<CommandOutput<N>> {

@@ -59,6 +59,9 @@ export interface PanelTool<S, P = void> {
   // and the host lets the instance go, making it again when its tab is shown, as after a restart; false: something runs in
   // it or `still` (asked last, before anything ends) says it is no longer wanted. A tool with nothing running declares none.
   rest?(state: S, still: () => boolean): Promise<boolean>;
+  // RW9 F6: the New chat `chat` has started as `session` in the folder it was set to, which the tool may have shown as the
+  // directory `was` and will be given as `now`: what its state holds of them is the session's. None: it holds neither
+  handOver?(state: S, to: { chat: AppSessionId; session: AppSessionId; was: string; now: string }): void;
   dispose(state: S): void; // releases everything the instance owns, a running process included: the host disposes without beforeClose when reconciliation finds the ref gone (a removed session; ruling O4, 2026-09-29)
   render: ComponentType<{ state: S; ctx: PanelToolContext }>;
   summary?: ComponentType<{ appSessionId: AppSessionId; open(params?: P): void }>;

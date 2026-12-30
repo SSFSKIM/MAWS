@@ -11,15 +11,18 @@ import { useEffect, useRef } from 'react';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
-import { useMachineMark, type MachineMark } from '../../app/machine-mark';
+import type { MachineMark } from '../../app/machine-mark';
 import { useHoldsWhileShown, useShown } from '../../app/shown';
 import { checkoutKey, machineFor } from '../../ipc/machine';
+import { repositoryOf } from '../../ipc/git-at';
+import { usePlaceMark } from '../../panel/folder-checkout';
 import { panelHost } from '../../panel/host';
 import { changeLine } from '../../panel/summary/derive';
 import { NOT_A_REPOSITORY } from '../../sessions/branch-label';
 import { useGit, type GitEntry } from '../../stores/git';
 import { branchReadOf, useBranchReads } from '../code/review/branch-read';
 import { useServesReads } from '../code/review/reads';
+import { WholeRepository } from '../code/review/WholeRepository';
 import { REVIEW_TOOL_ID } from '../code/review/ReviewTool';
 import { CommitsPart } from './CommitsPart';
 import { SCM_COPY } from './copy';
@@ -42,6 +45,7 @@ export const createPageUi = (session: AppSessionId | null, directory: string | n
 export interface SourceControlPageProps {
   appSessionId: AppSessionId;
   directory: string; // the checkout: the session's working folder, workingFolder(session).path
+  folder?: string | null; // RW9 F4: before a chat, the path of its folder; its pull request is a session's to ask for
   ui: StoreApi<PageUi>;
   visible: boolean; // in view: the branch read is held only then
   own?: boolean; // false: another checkout shown in the place of the session's, which is gone: the pull request is the session's, so it is not said here
@@ -63,9 +67,9 @@ const Waiting = () => (
   </div>
 );
 
-export function SourceControlPage({ appSessionId, directory, ui, visible, own = true }: SourceControlPageProps) {
+export function SourceControlPage({ appSessionId, directory, folder = null, ui, visible, own = true }: SourceControlPageProps) {
   const machine = machineFor(appSessionId);
-  const mark = useMachineMark(appSessionId);
+  const mark = usePlaceMark(appSessionId);
   const serves = useServesReads(machine);
   useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'scm')); // perf-under-load M7: while shown
   const entry = useGit((s) => s.entries.get(checkoutKey(machine, directory)));
@@ -77,23 +81,25 @@ export function SourceControlPage({ appSessionId, directory, ui, visible, own = 
   const onScreen = visible && shown;
   useEffect(() => {
     if (serves !== true || repoRoot === null || !onScreen) return;
-    return useBranchReads.getState().hold({ machine, repoRoot, directory, session: appSessionId });
+    return useBranchReads.getState().hold({ machine, repoRoot: repositoryOf(directory, repoRoot)!, directory, session: appSessionId });
   }, [serves, repoRoot, onScreen, machine, directory, appSessionId]);
-  const read = useBranchReads((s) => (repoRoot !== null ? branchReadOf(s, machine, repoRoot) : undefined));
+  const repository = repositoryOf(directory, repoRoot);
+  const read = useBranchReads((s) => (repository !== null ? branchReadOf(s, machine, repository) : undefined));
 
   if (status === null || entry === undefined) {
     const error = entry?.error ?? null;
     if (error === null) return <Waiting />; // the word cut (P211): the first git read, as the quiet spinner
     return <Message>{error === NOT_A_REPOSITORY ? SCM_COPY.notRepository : SCM_COPY.gitUnavailable(error)}</Message>;
   }
-  const retry = () => useBranchReads.getState().retry(machine, status.repoRoot);
+  const retry = () => useBranchReads.getState().retry(machine, repositoryOf(directory, status.repoRoot)!);
   return (
     <div data-scm-page className="flex h-full min-h-0 flex-col bg-bg">
-      <Where status={status} mark={mark} directory={directory} />
+      <Where status={status} mark={mark} directory={folder ?? directory} />
+      <WholeRepository folder={folder} repoRoot={status.repoRoot} />
       <div data-scm-scroll className="min-h-0 flex-1 overflow-y-auto">
         <Uncommitted appSessionId={appSessionId} entry={entry} status={status} />
         <CommitsPart appSessionId={appSessionId} serves={serves} read={read} mark={mark} ui={ui} retry={retry} />
-        {own && <PullRequestPart appSessionId={appSessionId} directory={directory} status={status} mark={mark} ui={ui} />}
+        {own && folder === null && <PullRequestPart appSessionId={appSessionId} directory={directory} status={status} mark={mark} ui={ui} />}
       </div>
     </div>
   );

@@ -274,7 +274,7 @@ describe('what the review found', () => {
     expect([paths(ONE), paths(TWO)]).toEqual([['/home/user/work/atlas/a.ts', '/home/user/code/atlas/b.ts'], ['/home/user/code/atlas/b.ts']]);
   });
 
-  it('a folder there stays open where Files is shown in every session, and is no New chat for this Mac', async () => {
+  it('a folder there stays open where a tool that shows it is in every session, and is no New chat for this Mac', async () => {
     putIntent(intent({ appSessionId: ONE, location: null, elsewhere: THERE } as never));
     useSessions.getState().addUnstarted(ONE, { projectId: null, createdAt: '2026-12-30T00:00:00.000Z' });
     act(() => useLayout.getState().goTo(ONE));
@@ -283,6 +283,11 @@ describe('what the review found', () => {
     act(() => useLayout.getState().closeTab(workOf(ONE)[0]!.id));
     act(() => useLayout.setState({ panelPinned: [{ id: 'files', toolId: 'files', pinned: true }] }));
     expect([workOf(ONE), chatAlone(ONE)]).toEqual([[], false]);
+    for (const toolId of ['source-control', 'review', 'browser']) {
+      act(() => useLayout.setState({ panelPinned: [{ id: toolId, toolId, pinned: true }] })); // RW9 F4: the Git tools show the folder too
+      expect([toolId, chatAlone(ONE)]).toEqual([toolId, toolId === 'browser']);
+    }
+    act(() => useLayout.setState({ panelPinned: [{ id: 'files', toolId: 'files', pinned: true }] }));
     act(() => putIntent(intent({ appSessionId: ONE, location: null, elsewhere: { ...THERE, checkout: null } } as never))); // the machine alone
     expect(chatAlone(ONE)).toBe(true);
   });
