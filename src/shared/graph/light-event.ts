@@ -392,6 +392,7 @@ export function smallestOf(event: OpeningEvent): OpeningEvent | null {
   for (const key of ['input', 'updatedInput', 'structured', 'response', 'payload', 'progress', 'modelUsage', 'answers', 'result']) {
     if (typeof fields[key] === 'object') replace(key, Array.isArray(fields[key]) ? [] : {});
   }
+  if (base.kind === 'elicitation.resolved') replace('content', Array.isArray(base.content) ? [] : {});
   if (base.kind === 'assistant.block.complete') {
     const { type, id, name } = base.block;
     replace('block', { type, ...(id !== undefined && { id }), ...(name !== undefined && { name }) });

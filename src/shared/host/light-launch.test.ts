@@ -299,6 +299,31 @@ describe('an opening of the engine’s recorded sessions', () => {
 });
 
 describe('first answer', () => {
+  it('marks a whole-field cut of every oversized opaque payload and still resolves an answered form', () => {
+    const examples = new Map(everyKind().map((event) => [event.kind, event]));
+    const large = Object.fromEntries(Array.from({ length: 12000 }, (_, i) => ['field' + i, 'value']));
+    const opaque: Partial<Record<SessionEvent['kind'], string[]>> = {
+      'session.init': ['mcpServers'], 'tool.use': ['input'], 'tool.result': ['structured'],
+      'hook.callback_requested': ['input'], 'hook.callback_resolved': ['response'],
+      'permission.requested': ['input', 'suggestions'], 'permission.resolved': ['updatedInput', 'updatedPermissions'],
+      'question.answered': ['answers'], 'plan.requested': ['input'], 'dialog.requested': ['payload'], 'dialog.resolved': ['result'],
+      'elicitation.requested': ['payload'], 'elicitation.resolved': ['content'], 'workflow.progress': ['progress'], 'usage.sample': ['modelUsage'],
+    };
+    for (const [kind, keys] of Object.entries(opaque)) for (const key of keys) {
+      const array = ['mcpServers', 'suggestions', 'updatedPermissions'].includes(key);
+      const e = SessionEventSchema.parse({ ...examples.get(kind as SessionEvent['kind']), [key]: array ? [large] : large });
+      const small = smallestOf(e);
+      expect(small, kind + '.' + key).not.toBeNull();
+      expect(small).toMatchObject({ kind, [key]: array ? [] : {}, light: expect.arrayContaining([[key, expect.any(Number)]]) });
+      expect(Buffer.byteLength(JSON.stringify(marksApart([small!])))).toBeLessThanOrEqual(SMALLEST_EVENT_BYTES);
+      SessionEventSchema.parse(marksApart([small!]).events[0]);
+      if (kind !== 'elicitation.resolved') continue;
+      const launch = new LightLaunch();
+      launch.push([ev('turn.started'), examples.get('elicitation.requested')!, e]);
+      expect(read(launch.first().events).state.pending.size).toBe(0);
+    }
+  });
+
   it('has a valid smallest form for every real kind, including an oversized question, command and pane list', () => {
     const all = everyKind();
     expect(all.map((event) => event.kind).sort()).toEqual([...EVENT_KINDS].sort());
@@ -350,6 +375,102 @@ describe('first answer', () => {
 });
 
 describe('the witness table', () => {
+  it('an older page brings the name an edit uses and the approval before a repeated block', () => {
+    for (const [scenario, tool] of [['artifact', 'edit'], ['grant', 'repeat']] as const) {
+      const index = new LaunchThings();
+      const events = acrossTurns(scenario);
+      const places = events.map((event, order) => {
+        const p = { order, seq: event.seq, id: event.id, json: JSON.stringify(event) };
+        index.add(event, p);
+        return p;
+      });
+      const at = events.findIndex((event) => event.kind === 'tool.use' && event.toolUseId === tool);
+      const page = index.witnesses([places[at]!], false, 128 * 1024, (p) => p.json!.length);
+      const witnesses = page.events.map((p) => events[p.order]!);
+      if (scenario === 'artifact') expect(witnesses).toContainEqual(expect.objectContaining({ kind: 'tool.result', toolUseId: 'read' }));
+      else expect(witnesses).toContainEqual(expect.objectContaining({ kind: 'user.message', messageUuid: 'approve' }));
+    }
+  });
+
+  it('keeps an exited child and its exit together even under witness pressure', () => {
+    const index = new LaunchThings();
+    const events = [ev('subagent.started'), ev('process.exited'), ev('notice.posted')];
+    const places = events.map((event, order) => {
+      const p = { order, seq: event.seq, id: event.id, json: JSON.stringify(event) };
+      index.add(event, p);
+      return p;
+    });
+    const before = (bytes: number) => index.witnesses(places.slice(-1), true, bytes, () => 200);
+    expect(before(450).events).toEqual(places.slice(0, 2));
+    const tight = before(300);
+    expect(tight.events).not.toContain(places[0]);
+    expect(tight.short.work).toBe(1);
+  });
+
+  it('counts distinct closed requests whose witnesses a page needed, not open work', () => {
+    const index = new LaunchThings();
+    const ids = ['a', 'b', 'c'];
+    const events = [...ids.map((requestId) => ev('permission.requested', { requestId, toolUseId: requestId })),
+      ...ids.map((requestId) => ev('permission.resolved', { requestId, toolUseId: requestId }))];
+    const places = events.map((event, order) => {
+      const p = { order, seq: event.seq, id: event.id, json: JSON.stringify(event) };
+      index.add(event, p);
+      return p;
+    });
+    expect(index.witnesses(places.slice(3), false, 300, () => 200).short).toEqual({ waits: 3 });
+    const open = ev('permission.requested', { requestId: 'still open' });
+    index.add(open, { id: open.id, seq: open.seq, order: places.length, json: JSON.stringify(open) });
+    expect(index.witnesses(places.slice(3), true, 300, () => 200).short).toEqual({ waits: 4 });
+  });
+
+  it('a single take-back touches the message and its predecessors, not the launch', () => {
+    const touches = (n: number) => {
+      const index = new LaunchThings();
+      let reads = 0;
+      let order = 0;
+      const add = (event: SessionEvent) => index.add(event, new Proxy({ id: event.id, order: ++order, seq: event.seq, json: JSON.stringify(event) }, {
+        get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver); },
+      }));
+      for (let i = 0; i < n; ++i) {
+        const id = 'm' + i;
+        add(ev('user.message', { messageUuid: id }));
+        add(ev('turn.started', { userMessageUuid: id }));
+        add(ev('assistant.block.complete', { messageUuid: 'a' + i, block: { type: 'text', text: '<message>done</message>' } }));
+        add(ev('turn.ended', { userMessageUuids: [id] }));
+      }
+      reads = 0;
+      add(ev('assistant.block.complete', { messageUuid: 'replacement', supersedes: ['a' + (n - 1)] }));
+      return reads;
+    };
+    expect(touches(500)).toBeLessThanOrEqual(touches(10) + 10);
+  });
+
+  it('a grant only visits the active blocks of its command and a rewind restores them', () => {
+    const index = new LaunchThings();
+    let order = 0;
+    const add = (event: SessionEvent) => index.add(event, { id: event.id, order: ++order, seq: event.seq, json: JSON.stringify(event) });
+    let reads = 0;
+    for (let i = 0; i < 100; ++i) {
+      const id = 'grant' + i;
+      add(ev('turn.started', { userMessageUuid: 'before-' + i }));
+      add(ev('tool.use', { toolUseId: id, input: { command: 'echo hi' } }));
+      add(ev('tool.result', { toolUseId: id, isError: true, denial: 'automode-blocked' }));
+      add(ev('turn.ended', { userMessageUuids: ['before-' + i] }));
+      expect(index.tally('L').blocked).toBe(1);
+      const grant = ev('user.message', { messageUuid: id, arrival: [{ class: 'consent', kind: 'command', subject: 'echo hi' }] });
+      index.add(grant, new Proxy({ id: grant.id, order: ++order, seq: grant.seq, json: JSON.stringify(grant) }, {
+        get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver); },
+      }));
+      reads = 0;
+      add(ev('turn.started', { userMessageUuid: id }));
+      expect(index.tally('L').blocked).toBe(0);
+      expect(reads).toBeLessThan(60);
+      add(ev('turn.ended', { userMessageUuids: [id] }));
+    }
+    add(SessionEventSchema.parse({ ...everyKind().find((e) => e.kind === 'boundary.rewind'), targetMessageUuid: 'grant99' }));
+    expect(index.tally('L').blocked).toBe(1);
+  });
+
   it('tallies by identity even on restart, replaces verdicts, and restores the last surviving prompt', () => {
     const launch = new LightLaunch();
     const first = ev('user.message', { messageUuid: 'a', content: 'first' });
@@ -432,12 +553,13 @@ it('loses a required witness when any relationship rule is taken out', () => {
 
   const missing = () => pairs.filter(([left, right]) => {
     const index = new LaunchThings();
-    const places = [sample('turn.started', { userMessageUuid: 'unrelated' }), left, right].map((event, order) => {
+    const middle = right.kind === 'boundary.retraction' ? [sample('assistant.block.complete', { messageUuid: 'later', apiMessageId: 'later' })] : [];
+    const places = [sample('turn.started', { userMessageUuid: 'unrelated' }), left, ...middle, right].map((event, order) => {
       const at: Indexed = { id: event.id, seq: event.seq, json: JSON.stringify(event), order };
       index.add(event, at);
       return at;
     });
-    return !index.witnesses([places[2]!], false, 4096, (at) => at.json!.length).events.includes(places[1]!);
+    return !index.witnesses([places.at(-1)!], false, 4096, (at) => at.json!.length).events.includes(places[1]!);
   }).map(([left, right]) => [left.kind, right.kind]);
   expect(missing()).toEqual([]);
   for (const kind of EVENT_KINDS) {

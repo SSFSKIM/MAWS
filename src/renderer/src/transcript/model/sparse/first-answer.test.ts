@@ -16,36 +16,39 @@ import { createdCrons } from '../../../tools/agents/model/scheduled';
 import { holdsMessage, liveMarkedRowIds } from '../../../owner/view/mirror';
 import { turnActivity } from '../activity';
 import { blockedStates, hiddenTurnsOf } from '../blocked';
-import { factRows, rowsOf, withAllExpanded } from '../derive';
+import { factRows, rowsOf, turnRows, withAllExpanded } from '../derive';
 import { pluginLines, rosterOf } from '../plugins';
 import { applyEvents, createState, runningTurn, type TranscriptState } from '../reduce';
 
 const app = 'session' as AppSessionId;
+
+// A projection of a *full* fold through the same edge (including an
+// interrupted stream), not a projection guessed from the sparse rows.
+function drawn(state: TranscriptState) {
+  const current = runningTurn(state);
+  const open = current === null ? [] : turnRows(state, current);
+  return { rows: rowsOf(withAllExpanded(state)), open };
+}
 function fold(events: SessionEvent[], state: TranscriptState, graph: TaskGraph, olderMessage: boolean) {
   const facts = factRows(withAllExpanded(state));
   const work = turnActivity(state);
-  const asked = saidAndDone(state)?.asked;
+  const said = saidAndDone(state);
   const orders = work.filter((t) => t.origin === 'human');
   const after = orders.at(-1)?.startedAt;
   resetAskSheets();
   applyAsksOf(app, events);
+  const tasks = new Map([...graph.tasks].filter(([, node]) => node.status === 'running' || (node.endedAt && (!after || node.endedAt >= after))));
+  const byToolUse = [...graph.byToolUse].filter(([, id]) => tasks.has(id));
   return {
     running: runningTurn(state), pending: [...state.pending], cwd: state.cwd,
-    agents: [...graph.tasks].filter(([, node]) => node.status === 'running' || (node.endedAt && (!after || node.endedAt >= after))),
+    agents: { tasks, order: graph.order.filter((id) => tasks.has(id)), byToolUse,
+      issuer: byToolUse.map(([id]) => graph.issuer.get(id)), monitors: byToolUse.filter(([id]) => graph.monitorCalls.has(id)) },
     asks: [...askSheet(app).getState().asks],
     questions: [...state.index.sheet.current].filter(([, line]) => !line.outcome),
     blocked: [...blockedStates(facts, hiddenTurnsOf(state))].filter(([, item]) => item.grant !== 'read'),
     plugins: pluginLines(state.pluginStatus), panes: rosterOf(events), jobs: createdCrons(work),
-    view: olderMessage || holdsMessage(facts, liveMarkedRowIds(state)), asked,
-    prompt: initiatingPrompt(facts, work)?.messageUuid,
-    // Include names, addresses and deliveries on every visible message. The
-    // divider's actual totals are tested in reduce.test.ts; here it is partial.
-    rows: rowsOf(withAllExpanded(state)).flatMap((row): unknown[] => {
-      if (row.kind === 'time' || row.kind === 'divider') return [];
-      if (row.kind === 'group') return row.cells.map((cell) => cell.id);
-      if (row.kind === 'agent_message' || row.kind === 'ask' || row.kind === 'sheet') return [row];
-      return [row.id];
-    }),
+    view: olderMessage || holdsMessage(facts, liveMarkedRowIds(state)), said,
+    prompt: initiatingPrompt(facts, work), drawn: drawn(state),
   };
 }
 
@@ -66,7 +69,7 @@ function compare(events: SessionEvent[], name: string, pages: boolean) {
   const whole = applyEvents(createState(null, null), events);
   const graph = applyTaskEvents(emptyGraph(), events);
   const expected = fold(events, whole, graph, false);
-  const projected = places.map((p) => fold(events, { ...whole, memo: new Map(), from: place(p) }, graph, false).rows);
+  const projected = places.map((p) => drawn(applyEvents(createState(null, null, place(p)), events)));
   for (let cut = 0; cut < events.length; ++cut) {
     const part = places.slice(cut);
     const before = things.witnesses(part, true, WITNESS_BYTES, weight);
@@ -76,7 +79,7 @@ function compare(events: SessionEvent[], name: string, pages: boolean) {
       const first = places[at]!;
       const sparse = events.filter((_, i) => held.has(i));
       const got = fold(sparse, applyEvents(createState(null, null, place(first)), sparse), applyTaskEvents(emptyGraph(), sparse), things.messageBefore(first));
-      expect(got, name + ' opened at ' + cut + ', paged to ' + first.id + ' ' + events[at]!.kind).toEqual({ ...expected, rows: projected[at] });
+      check(got, { ...expected, drawn: projected[at]! }, name + ' opened at ' + cut + ', paged to ' + first.id + ' ' + events[at]!.kind);
       if (!pages || at === 0) break;
       const next = Math.max(0, at - 8);
       const page = places.slice(next, at);
@@ -85,6 +88,10 @@ function compare(events: SessionEvent[], name: string, pages: boolean) {
       at = next;
     }
   }
+}
+
+function check(got: ReturnType<typeof fold>, expected: ReturnType<typeof fold>, label: string) {
+  for (const key of Object.keys(expected) as (keyof typeof expected)[]) expect(got[key], label + ': ' + key).toEqual(expected[key]);
 }
 
 // A new reader at each event, then each event live. A take-back is a new
@@ -117,8 +124,8 @@ function followed(events: SessionEvent[]) {
       state = applyEvents(state, added);
       graph = applyTaskEvents(graph, added);
       const got = fold(sparse, state, graph, older);
-      // Compare the live standing, not how many rows a partial turn draws.
-      expect({ ...got, rows: [] }, 'open ' + at + ', after ' + event.id + ' ' + event.kind).toEqual({ ...expected[n], rows: [] });
+      const all = applyEvents(createState(null, null, state.from), events.slice(0, n + 1));
+      check(got, { ...expected[n]!, drawn: drawn(all) }, 'open ' + at + ', after ' + event.id + ' ' + event.kind);
     }
   }
 }
@@ -139,11 +146,18 @@ describe('same present', () => {
     expect(answer(applyEvents(createState(null, null, from), [...sparse.slice(0, -2), events.at(-1)!]))).toMatchObject(whole);
     expect(answer(applyEvents(createState(null, null), events.slice(0, -1)))).toMatchObject({ ...whole, live: true });
   });
+  it.each(['grant', 'plain', 'exit', 'refused', 'sent', 'unsent', 'artifact', 'withdrawn', 'failure'] as const)('%s across turns', (name) => {
+    const events = acrossTurns(name);
+    if (name === 'withdrawn') expect(saidAndDone(applyEvents(createState(null, null), events)).said?.text).toBe('Some work');
+    compare(events, name, true);
+    followed(events);
+  });
   it('every real kind, every cut', () => compare(everyKind().filter((e) => !isLeftOut(e)), 'all', true), 30_000);
   it('answered, revised, named, rewound and taken back across turns', () => compare(acrossTurns(), 'across', true), 30_000);
   it('and after every later event', () => {
     followed(everyKind().filter((e) => !isLeftOut(e)));
     followed(acrossTurns());
+    followed(streamingTurn());
   }, 30_000);
   it('generated launches', () => {
     for (const seed of [3, 7, 9]) compare(launchOf(seed, { acts: 20, huge: 512 }).filter((e) => !isLeftOut(e)), 'seed ' + seed, false);
