@@ -156,15 +156,15 @@ export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind
   useRemoteTranscriptHold(tab.appSessionId, line.gone === null);
   const keeps = usePaneToKeep(tab.appSessionId);
   const { waits, onAt } = useWhatWaits(tab.appSessionId, line.phase === 'offline'); // H8
-  if (line.gone !== null) return inCard ? null : <GonePane appSessionId={tab.appSessionId} words={line.gone} />;
+  if (line.gone !== null) return inCard ? null : <GonePane appSessionId={tab.appSessionId} words={line.gone} see={line.see} />;
   if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) {
-    const middle = <LinkMiddleWords phase={line.phase} words={line.words} />;
+    const middle = <LinkMiddleWords phase={line.phase} words={line.words} see={line.see} />;
     return inCard ? middle : <LinesUnder appSessionId={tab.appSessionId}>{middle}</LinesUnder>; // the card's pane draws them
   }
   const page = waits?.page === true;
   return (
     <div data-view={view?.state} data-pane-top className="flex h-full min-h-0 flex-col">
-      {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
+      {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} see={line.see} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
       {page && !inCard && <LinesAtFoot appSessionId={tab.appSessionId} />}
       {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SavedAgeSaid value><SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} /></SavedAgeSaid>}</div>}

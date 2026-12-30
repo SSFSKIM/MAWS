@@ -425,8 +425,15 @@ const SHELL_EXIT_MS = 5_000;
 // `close()` waits for the app to exit; if it fails, the process is killed so no Electron outlives the test, and the
 // failure is still thrown, since an app that will not close is itself a defect.
 async function closeOrKill(app: ElectronApplication, child: ReturnType<ElectronApplication['process']>): Promise<void> {
+  // On Linux the app's `mawsd` holds the app's output open after it, and Playwright calls it closed once that ends: an app
+  // that has exited is closed, and its daemon is the caller's to end
+  const gone = new Promise<void>((done) => {
+    const exited = () => setTimeout(done, 2_000);
+    if (child.exitCode !== null || child.signalCode !== null) exited();
+    else child.once('exit', exited);
+  });
   try {
-    await app.close();
+    await (process.platform === 'linux' ? Promise.race([app.close(), gone]) : app.close());
   } catch (error) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     throw new Error(`MAWS did not close cleanly (pid ${child.pid}; killed)`, { cause: error });

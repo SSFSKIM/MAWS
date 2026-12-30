@@ -115,7 +115,7 @@ No surface makes a sentence about a machine's condition beside it. The words for
 
 Each sentence rests on what its own part said. "Update MAWS" is said only where the machine's own list of abilities lacks one that MAWS gives; where sminos gives it, sminos is named. A closed list of the endpoint's own acts (rights, the org's state, ports) blocks none of the five activities and is told where such an act is refused, not here.
 
-*A look grows old.* A fact with `looked` is said as of then once a minute has passed, and never closes anything: a missing Claude Code or a sign-in may have been mended by hand a moment later. A good one doesn't certify either; the heading of a page rests on the check the page just made. Opening New chat's menu while a machine in it has a bad one asks that machine again.
+*A look grows old.* A fact with `looked` is said as of then once a minute has passed, and never closes anything: a missing Claude Code or a sign-in may have been mended by hand a moment later. A good one doesn't certify either: the page has its age in the line under the heading, asks again as it is opened, and once that check failed says no more than that the machine answers. A row of the sidebar has no room for a time: it keeps what the last look found of a machine that is reached, and says nothing of the parts of one that isn't. Opening New chat's menu while a machine in it has a bad one asks that machine again.
 
 What closes a machine in New chat's menu is live: the route, a permission, a stopped part that chats need. Claude Code missing or signed out is told in its row, with "See why", and the machine can still be chosen; the start itself says the truth.
 
@@ -139,7 +139,8 @@ From the survey of `c5cd9af1ed`. "Takes" means: the surface calls the one place 
 | A folder (`folder-words.ts`, `open-folder.ts`) | "Can’t reach M", "Connecting to M" also while reconnecting | takes the machine's part; the folder's own words stay |
 | Right sidebar and tools (`ui/standing.tsx`, `session-standing.ts`, Now, Files, Review, Source control, Questions, Peers) | "M is offline" | takes: "M doesn’t answer", or the reason the tab's line gives |
 | Controls' reasons (`shared/ipc/remote-unavailable.ts`, `main/lane-a/remote-outcomes.ts`, `main/lane-b/remote-outcomes.ts`) | "unavailable while M is offline", "M isn’t reachable", "M refused this device" | take the term |
-| Sidebar: session, listed session, project, location, chip, hover (`machine-mark.ts`, `locations.ts`, `HoverCard.tsx`) | "offline", also for removed | the short form; removed is told as that |
+| Sidebar: a session's row, listed or not (`MachineChip`, `SessionRow`, `HoverCard.tsx`) | "offline" in the machine's place, also for removed | the row stays grey and keeps "@studio"; why stands once, on the machine's own row. The row's accessible name and its hover card say it whole, with when the machine was last heard from. The ring of what ran stands still and is named "Running when last heard" |
+| Sidebar: project, location (`machine-mark.ts`, `locations.ts`) | "offline", also for removed | the short form on a location's line and in the card; removed is told as that. A project's row stays grey and names its machines alone, since a sentence is cut to nothing there: why stands on the machine's own row, and in the project's accessible name |
 | Sidebar: machines | – | new |
 | Attention (`UnreportedWords`, G1) | the name as text | the name opens the page |
 | Settings › Org (`org/MachineRow.tsx`), Add a machine's picker | green dot "Up", "Offline", "Not connected" | takes; the dot goes, since it said "route" and was read as "works"; the name opens the page |
@@ -152,8 +153,8 @@ From the survey of `c5cd9af1ed`. "Takes" means: the surface calls the one place 
 
 As drawn (01 to 06, 09). Its address is a destination, `{kind: 'machine', ref}`, so it has a way back and is there after a restart; an older build reads it as no page. From top to bottom: the heading, one or two lines (the reason, the kind of machine, how old this is, with Check again), the presses, Folders, Running now, What works, Versions, Administration.
 
-- **[binding]** It draws at once from what is held here and says how old that is, then asks once: `machine.check` is the page's only exchange of its own. With no link standing the same press asks the link to try now. It asks again when the person presses, or comes back to the page after a minute away, and never by a clock.
-- Folders, sessions and terminals come from the stores that have them, and only for a reader with facts: `session.projects.list` answers any member with every folder's name, which is the host's fault to mend and not the page's to show. "Open" is F2's `openFolder`, New chat today's own way with the machine chosen. A silent machine's sessions stand under "Running at T", grey, with the word that it isn't known whether they still run.
+- **[binding]** It draws at once from what is held here and says how old that is, then asks once: `machine.check` is the page's only exchange of its own. With no link standing the same press asks the link to try now. It asks again when the person presses, comes back to the page after a minute away, or has it open as a MAWS answers that began anew and looked at nothing yet; never by a clock, and never while another page or tab covers it. A try of a silent machine's link says what it came to when it is over.
+- Folders, sessions, terminals and the versions are drawn for nobody whom the machine told that they know nothing of it, whose last right went, or whom it removed, whatever is still held here and whoever the org names as owner; folders only for one who is known to have a right. Folders, sessions and terminals come from the stores that have them, and that there are none is said only once they were read: `session.projects.list` answers any member with every folder's name, which is the host's fault to mend and not the page's to show. "Open" is F2's `openFolder`, New chat today's own way with the machine chosen. A silent machine's sessions stand under "Running at T", grey, with the word that it isn't known whether they still run.
 - What works names all five activities: those that work, those that don't, those not known. Versions name each part; what no host told is "not known", and with an older MAWS once: "The rest needs a newer MAWS there".
 - Administration opens in place and holds what Settings' row has (owners, who may use it, key, re-enroll, drop). It is read only once opened.
 - Nothing is highlighted when nothing is wrong. One filled button at most.
@@ -161,7 +162,7 @@ As drawn (01 to 06, 09). Its address is a destination, `{kind: 'machine', ref}`,
 
 ### The sidebar
 
-**[binding — q14]** In Projects, under the projects: "2 machines" with +, then a row for each: the sign, the name, and at the right a word only when a fault of the table has one. Never a time, a dot, a count or "OK"; no colour but the text's; reconnecting isn't told. With no other machine the part isn't there; while the org's machines aren't read yet it isn't there either, and nothing says that there are none. A fault of this Mac (offline, its sign-in) is said once, under that heading, and not on each row. A press opens the page. Its menu is as drawn (13).
+**[binding — q14]** In Projects, under the projects: "2 machines" with +, then a row for each: the sign, the name, and at the right a word only when a fault of the table has one. Never a time, a dot, a count or "OK"; no colour but the text's; reconnecting isn't told. With no other machine the part isn't there; while the org's machines aren't read yet it isn't there either, and nothing says that there are none. A fault of this Mac is said once, under that heading, and not on each row: that it is offline; and that its hub sign-in has expired, with the press that renews it, while a machine stays silent for want of the hub. A press opens the page. Its menu is as drawn (13).
 
 ## Acceptance
 
@@ -195,9 +196,18 @@ Presses that install, update, restart or sign in (H5, H2). Adding (H2). What a d
 
 ## Progress
 
-- [ ] X12 and the words
-- [ ] The page, the sidebar and the surfaces
+- [x] X12 and the words (#1404, `ef81bbe28e`), and a channel that wakes no resting host (#1409)
+- [x] The page, the sidebar and the surfaces
 
 ## Outcomes & Retrospective
 
-Pending.
+**What there is.** A machine's page answers "can I work there" from what the machine said of itself, and every other surface takes the same words. Opening it costs one exchange of about 3 KB; it is drawn in 27 to 45 ms from what is held. With the page open for a minute no more crossed the link than with it closed. The engine host of a machine that rests stays at rest, with X12 and since #1409 with the channel's own admission too.
+
+**What the played scene found** that no unit test had, with the real app and a real `mawsd` on both routes:
+- A `mawsd` that began anew has looked at nothing, so an open page fell back to "not known yet" and stayed there. The page asks such a one once.
+- The endpoint's handshake named an id of its files where the app reads `<version>+<commit>`: another Mac could tell neither the version of an older MAWS nor whether it ran the same one, and Update MAWS was never offered. It names both now. Of one built before this, the page says "An older MAWS than this Mac's".
+- "None of its folders are projects" was a claim about the machine where this Mac only had not been told. The page now says what is known here, and only once the lists were read.
+
+**What the reviews found.** The first of the page: sessions, terminals and versions could be drawn from older lists for a person the machine tells nothing; one rule (`mayKnowOf`) decides for all of them now. Most of the rest were claims stronger than their evidence: an old look as if it were of now, a permission rebuilt from facts alone. The rule that came out of it, for whoever adds a sentence: ask when it was said and by whom before asking what it says.
+
+**What stays as it is.** Of a machine gone silent the page says what worked when it was last heard, and doesn't say that its last look at Claude Code was older than that. New chat's own list of projects still wakes a resting host, by design. A file of ledger names stays after leaving an org.

@@ -1,7 +1,6 @@
 // "+ Session" on a machine with no checkout of the org project (P5 O7 M9, docs/doperpowers/plans/2026-10-28-p5-o7-remote-
-// lane-b.md, "Remote setup"; Interfaces §U's rows). The machine menu offers every up RL2 machine: one with a checkout as
-// before (remote-spawn.ts), one without it to set the project up there, and one whose owners alone could, or that
-// predates the setup, greyed with why. The setup is the machine's owners' to make: its folder list and trust read are
+// lane-b.md, "Remote setup"; Interfaces §U's rows). The machine menu offers each of the person's machines: one with a checkout as
+// before (remote-spawn.ts), and one without it to set the project up there. The setup is the machine's owners' to make: its folder list and trust read are
 // their `list` calls, its registration their `machine-admin` act (Touch ID), so a member who is not an owner learns it
 // from the first listing's `owners-only` before any control is offered.
 //
@@ -12,9 +11,9 @@
 // runs the attested bootstrap; MAWS never writes trust). Then the folder is registered, and its project's directory is
 // the spawn's checkout.
 //
-// 2026-11-06 (the owner's ruling: the machine first, the place following it). The machine menu lists every up RL2
-// machine, with or without a project chosen: one where the member may start sessions (their rights there, once its
-// `caps` said them) to choose, any other greyed with why. A local project chosen first takes that project's checkout
+// 2026-11-06 (the owner's ruling: the machine first, the place following it). The machine menu lists every
+// machine, with or without a project chosen (RW11 H1: one where nothing can be started now says why, and leads to its
+// page). A local project chosen first takes that project's checkout
 // there when the machine holds one; otherwise the machine's places are the project chip's (`readPlaces`): its own
 // projects, "New project" there (this sheet, naming no org project: any folder, git or not, registered as a project of
 // its own), and "Don't work in a project" (its home, a machine owner's alone, where its endpoint lists `rl2.spawn-home`).
@@ -34,13 +33,13 @@ import type { IpcError } from '@shared/ipc/errors';
 import { FOLDER_TRUST_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MawsBridge, ProjectRecord } from '@shared/ipc/schema';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
-import type { MachineState } from '@shared/ipc/schema/machines';
 import { SPAWN_HOME_CAPABILITY } from '@shared/ipc/schema/session';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { TrustState } from '@shared/sessions/trust';
 import { ipc } from '../ipc/client';
-import { useMachines } from '../stores/machines';
+import { closedFor } from '../machine/condition';
+import { isListed, useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { registryRecords, type OrgProjects, type RegistryProject } from '../stores/registry';
 import { reasonOf } from '../ipc/place';
@@ -63,9 +62,6 @@ export interface FolderPage {
   entries: FolderEntry[];
   cursor: string | null;
 }
-
-/** A machine the menu names: to start on (its place there, the local project's checkout when it holds one), or not, and why. */
-export type MachineChoice = { kind: 'ready'; target: SpawnTarget } | { kind: 'closed'; machine: MachineRef; name: string; words: string };
 
 export const SETUP_WORDS = {
   title: (machine: string) => `New project on ${machine}`,
@@ -91,7 +87,6 @@ export const SETUP_WORDS = {
   // refusals
   notOwner: (machine: string) => `Only ${machine}’s owners can set up a project there; ask one of them, or start it on another machine`,
   homeNotOwner: (machine: string) => `Only ${machine}’s owners can start a chat outside a project there`, // 2026-11-06
-  noSpawn: (machine: string) => `You can’t start sessions on ${machine}; ask its owner for the right to`, // 2026-11-06: no `spawn` there
   projectsUnread: (machine: string) => `Couldn’t read ${machine}’s projects; open the menu again`, // 2026-11-06
   reading: (machine: string) => `Reading ${machine}’s projects`, // 2026-11-06; the quiet spinner's name (N181)
   notOffered: (machine: string) => `${machine} can’t set up projects from this Mac yet; update MAWS on ${machine}`,
@@ -148,10 +143,6 @@ export function suggestionsFor(known: readonly string[], home: string | null): s
   return [...found];
 }
 
-/** Whether this app reaches the machine over RL2 now (the machines the menu asks). */
-/** A machine the menu can offer: another machine, up over RL2 now. Add machine…'s picker asks it of a row as it is pressed. */
-export const upOverRl2 = (m: MachineState | undefined): boolean => m !== undefined && !m.local && m.state === 'up' && (m.carrier === 'direct' || m.carrier === 'relay');
-const rl2Machines = () => [...useMachines.getState().machines.values()].filter(upOverRl2);
 
 /**
  * The project a New chat tab is in, for its machine menu: this Mac's project (its record), a registry project with no
@@ -172,29 +163,28 @@ function projectOfTab(of: TabProject): { key: string | null; registered: Registr
 }
 
 /**
- * The machines the menu offers, in the roster's order: each to start on, with the checkout there of the tab's project
- * when that machine holds one, else no place yet; or, where the member's rights there are known and hold no `spawn`,
- * greyed with why. Unknown rights grey nothing: the machine decides at the Send. A project the registry holds takes each
+ * The person's other machines, in the roster's order (RW11 H1: one that can't be started on now among them; what closes
+ * it is its condition's, which the menu follows): each with the checkout there of the tab's project when that machine
+ * holds one, else no place yet. A project the registry holds takes each
  * machine's location from the registry, with no read over the link: for this Mac's project, as that project's checkout
  * there (`key`); for a registry project with no folder here, as a place in that project (`key` null, its name and id).
  * Any other local project's checkout is read live (`session.projects.list`), by its org project's label.
  */
-export async function readMachines(of: TabProject, client: MawsBridge = ipc): Promise<MachineChoice[]> {
+export async function readMachines(of: TabProject, client: MawsBridge = ipc): Promise<SpawnTarget[]> {
   const { key, registered } = projectOfTab(of);
   return Promise.all(
-    rl2Machines().map(async (machine): Promise<MachineChoice> => {
-      if (machine.rights !== undefined && !machine.rights.includes('spawn')) return { kind: 'closed', machine: machine.ref, name: machine.name, words: SETUP_WORDS.noSpawn(machine.name) };
-      const none: MachineChoice = { kind: 'ready', target: { machine: machine.ref, name: machine.name, checkout: null, key: null } };
+    [...useMachines.getState().machines.values()].filter(isListed).map(async (machine): Promise<SpawnTarget> => {
+      const none: SpawnTarget = { machine: machine.ref, name: machine.name, checkout: null, key: null };
       if (registered !== undefined) {
         const location = registered.locations.find((l) => l.machine === machine.ref && l.state === undefined);
         if (location === undefined) return none;
         const place = key === null ? { key: null, label: registered.name, registry: registered.id } : { key };
-        return { kind: 'ready', target: { machine: machine.ref, name: machine.name, checkout: location.path, ...place } };
+        return { machine: machine.ref, name: machine.name, checkout: location.path, ...place };
       }
-      if (key === null) return none;
+      if (key === null || machine.state !== 'up' || closedFor(machine.ref, 'chat') !== null) return none; // one nothing starts on is asked nothing
       const projects = await client.invoke('session.projects.list', undefined, { machine: machine.ref }).catch(() => null);
       const checkout = projects?.ok === true ? projects.value.projects.find((p) => p.org?.key === key && p.discovered !== true) : undefined;
-      return checkout === undefined ? none : { kind: 'ready', target: { machine: machine.ref, name: machine.name, checkout: checkout.directory, key } };
+      return checkout === undefined ? none : { machine: machine.ref, name: machine.name, checkout: checkout.directory, key };
     }),
   );
 }

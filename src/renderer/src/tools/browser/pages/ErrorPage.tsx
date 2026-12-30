@@ -7,7 +7,7 @@ import { useId, useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserTab } from '@shared/browser/tab';
 import { navigate } from '../actions';
-import { useMachines } from '../../../stores/machines';
+import { useLinkWords } from '../../../app/machine-mark';
 import { BROWSER_COPY } from '../copy';
 import { useNamed } from '../forward';
 import { PAGE_BUTTON, PageFrame } from './PageFrame';
@@ -63,10 +63,10 @@ export function ErrorPage({ tabId, loadError }: { tabId: string; loadError: Load
 /** A page of another machine's port that didn't come (RW9 F5): the machine is away, or nothing answers there. */
 export function PortSilentPage({ tabId, loadError, on }: { tabId: string; loadError: LoadError; on: { machine: MachineRef; port: number } }) {
   const machine = useNamed(on.machine);
-  const up = useMachines((s) => s.machines.get(on.machine)?.state === 'up');
+  const away = useLinkWords(on.machine, machine);
   const copy = BROWSER_COPY.forwarded;
   return (
-    <PageFrame page={`error-${loadError.kind}`} heading={BROWSER_COPY.loadError.summary[loadError.kind](copy.portOf(on.port, machine))} summary={up ? copy.silent : copy.unreachable(machine)}>
+    <PageFrame page={`error-${loadError.kind}`} heading={BROWSER_COPY.loadError.summary[loadError.kind](copy.portOf(on.port, machine))} summary={away ?? copy.silent}>
       <p className="m-0 font-mono text-ui-sm text-fg-faint uppercase">{BROWSER_COPY.loadError.code(loadError.code, loadError.description)}</p>
       <div className="mt-3">
         <button type="button" className={PAGE_BUTTON} onClick={() => navigate(tabId, 'reload')}>

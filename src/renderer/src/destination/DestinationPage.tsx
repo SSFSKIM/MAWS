@@ -19,6 +19,7 @@ import { leavePage } from '../projects/open';
 import { ProjectsView } from '../projects/ProjectsView';
 import { PullsPage } from '../pulls/PullsPage';
 import { FleetPage } from '../fleet-page/FleetPage';
+import { MachinePage } from '../machine/MachinePage';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { escapeTaker, leaveField } from './escape';
@@ -29,6 +30,9 @@ export const PAGE_TITLE_ID = 'page-title';
 
 const available = (element: Element | null): element is HTMLElement =>
   element instanceof HTMLElement && element !== document.body && element.isConnected && !element.closest('[inert], [hidden], [aria-hidden="true"]');
+
+// What is another page and not the same one at something else: every machine has its own.
+const pageKey = (at: Destination): string => (at.kind === 'machine' ? `machine:${at.ref}` : at.kind);
 
 export function DestinationPage() {
   const destination = useLayout((s) => s.destination);
@@ -44,10 +48,11 @@ function Page({ destination }: { destination: Destination }) {
   // the sidebar drawn over a narrow window goes (the shell closes it in its own effect after this one ran, so the row it
   // was opened from is made inert only in the commit that runs this again).
   const overlay = useShellView((s) => s.sidebarOverlay);
+  const kept = pageKey(destination);
   useEffect(() => {
     const active = document.activeElement;
     if (active === null || active === document.body || active.closest('[inert]') !== null) region.current?.focus({ preventScroll: true });
-  }, [destination.kind, overlay]);
+  }, [kept, overlay]);
 
   useEffect(() => {
     // Whether the write that closed the page also changed the strip: an act that showed a tab.
@@ -101,7 +106,7 @@ function Page({ destination }: { destination: Destination }) {
       tabIndex={-1}
       className="relative z-10 col-[2/-1] row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg outline-none"
     >
-      <PageBody key={destination.kind} destination={destination} />
+      <PageBody key={kept} destination={destination} />
     </section>
   );
 }
@@ -117,6 +122,8 @@ export function PageBody({ destination }: { destination: Destination }) {
       return <ProjectsView project={destination.project} />;
     case 'pulls':
       return <PullsPage />;
+    case 'machine':
+      return <MachinePage machine={destination.ref} />;
     case 'library':
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;

@@ -81,6 +81,7 @@ export function startMachines(deps: MachinesDeps): Machines {
     remote,
     ...(deps.localCapabilities !== undefined && { localCapabilities: deps.localCapabilities }),
     localHome: machineHome(), // the home this machine's daemon expands `~` with: the same user's, read the same way
+    localBuild: build,
     log,
   });
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();

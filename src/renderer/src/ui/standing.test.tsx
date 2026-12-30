@@ -27,8 +27,8 @@ describe('the five states', () => {
 
   it('dates a machine last seen by the time today, by the day before that, and says nothing of a time it does not know', () => {
     const now = new Date(2026, 11, 23, 15, 0).getTime();
-    expect(lastSeen(new Date(2026, 11, 23, 14, 2).toISOString(), now)).toMatch(/^Last seen at 2:02.PM\.$/);
-    expect(lastSeen(new Date(2026, 11, 21, 9, 5).toISOString(), now)).toMatch(/^Last seen Dec 21, 9:05.AM\.$/);
+    expect(lastSeen(new Date(2026, 11, 23, 14, 2).toISOString(), now)).toMatch(/^Last heard from at 2:02.PM\.$/);
+    expect(lastSeen(new Date(2026, 11, 21, 9, 5).toISOString(), now)).toMatch(/^Last heard from Dec 21, 9:05.AM\.$/);
     expect(lastSeen(null, now)).toBeNull();
     expect(lastSeen('not a time', now)).toBeNull();
   });

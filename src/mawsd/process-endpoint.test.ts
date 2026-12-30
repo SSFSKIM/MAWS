@@ -284,10 +284,9 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     const relayed = await openRemote(ref, () => relay.dial());
     const straight = await openRemote(ref, () => direct(first));
     // The h2 names mawsd's build: the bundle's own id, which the endpoint was built with.
-    const buildId = /build ([0-9a-f]{16}) starting/.exec(log(profile))?.[1];
-    expect(buildId).toBeDefined();
-    expect(relayed.channel.peer.build).toBe(buildId);
-    expect(straight.channel.peer.build).toBe(buildId);
+    // its version and commit, by which another Mac tells whether it runs the same MAWS
+    const [, version, commit] = /mawsd (\S+) \(([^)]+)\) pid/.exec(log(profile))!;
+    expect([relayed.channel.peer.build, straight.channel.peer.build]).toEqual([`${version}+${commit}`, `${version}+${commit}`]);
     expect(await endpointStatus(env)).toMatchObject({ channels: { relayed: 1, direct: 1 }, rl10: { connected: true } });
 
     // Each device subscribes to its session; sminos's snapshot, then two live messages each.
@@ -341,6 +340,55 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     back.channel.close('done');
     backDirect.channel.close('done');
     s.close();
+    relay.close();
+  });
+
+  // RW11 H1: the parts are this system's own (its installer's places, its service manager), so the scene runs on both
+  it('says what works on this machine, found where this system keeps it, and starts neither host for it', async () => {
+    const { profile, env } = newProfile('says');
+    const { HOME: home } = env as { HOME: string };
+    const claude = join(home, '.local', 'bin', 'claude');
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    const put = (signedIn: boolean) => writeFileSync(claude, `#!/bin/sh\ncase "$1" in --version) echo '2.1.358 (Claude Code)';; auth) echo '{"loggedIn": ${signedIn}}';; *) exit 1;; esac\n`, { mode: 0o755 });
+    writeFileSync(join(profile, 'machine-settings.json'), JSON.stringify({ version: 1, gateway: { defaultRoute: 'direct' } }));
+    await runDaemon(profile, { ...env, SHELL: '/bin/sh' });
+    const { ref } = await enroll(profile, env, 'h1-says');
+    await until(async () => (await endpointStatus(env)).hub.connected, () => `the hub link:\n${log(profile)}`);
+    const relay = await RelayDialer.open(hub.url, ref, credentials(ADMIN));
+    const r = await openRemote(ref, () => relay.dial());
+    type Says = { facts: { platform: string; parts: Record<string, { is: string; why?: string; version?: string; looked?: string }> } };
+    await r.channel.send({ t: 'sub', sub: 'm', feed: 'machine', cursor: null, credit: 1024 * 1024 });
+    const told = () => of(r, 'm', 'ev').map((m) => m.body as Says);
+    await until(() => told().length > 0, 'the first statement');
+    expect(told()[0]!.facts, 'nobody looked yet, and that is said').toMatchObject({ platform: process.platform, parts: { chats: { is: 'ok' }, terminals: { is: 'ok' }, claude: { is: 'unknown' } } });
+    let calls = 0;
+    const check = async (): Promise<Says['facts']['parts']> => {
+      const id = `c${(calls += 1)}`;
+      await r.channel.send({ t: 'call', id, name: 'machine.check', input: null });
+      const answer = await until(() => r.inbox.find((m) => m.t === 'result' && m.id === id), 'the look');
+      expect(answer.error).toBeUndefined();
+      return (answer.output as { says: Says }).says.facts.parts;
+    };
+    expect((await check()).claude).toMatchObject({ is: 'missing' });
+    put(false);
+    expect((await check()).claude).toMatchObject({ is: 'signed-out', version: '2.1.358' });
+    put(true);
+    const service = process.platform === 'darwin' ? join(home, 'Library', 'LaunchAgents', 'com.doperpowers.sminos-daemon.plist') : join(home, '.config', 'systemd', 'user', 'sminos-daemon.service');
+    mkdirSync(join(service, '..'), { recursive: true });
+    writeFileSync(service, '');
+    const parts = await check();
+    expect(parts.claude).toMatchObject({ is: 'ok', version: '2.1.358', looked: expect.any(String) });
+    expect(told().at(-1)!.facts.parts.claude, 'the feed says what the look found').toEqual(parts.claude);
+    // sminos has its thirty seconds from the endpoint's start; then it is here by its file, and has no connection. A
+    // device that sends nothing for so long isn't kept, so another one hears it
+    r.channel.close('done');
+    await sleep(30_000);
+    const later = await openRemote(ref, () => relay.dial());
+    await later.channel.send({ t: 'sub', sub: 'm', feed: 'machine', cursor: null, credit: 1024 * 1024 });
+    const { sminos } = (await until(() => of(later, 'm', 'ev').at(-1)?.body as Says | undefined, 'its statement')).facts.parts;
+    expect(sminos).toMatchObject({ is: 'down', why: expect.stringMatching(/^not-(running|connected)$/) });
+    later.channel.close('done');
+    expect([existsSync(join(profile, 'supervisor', 'host.lock')), log(profile).includes('waking it')], log(profile)).toEqual([false, false]);
     relay.close();
   });
 

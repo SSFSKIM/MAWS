@@ -2,7 +2,7 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { closedNow, conditionOf, faultWords, rowWords, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, faultWords, NOTHING_KNOWN, rowWords, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
 import type { MachineRef } from './ref';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type MachineFacts, type MachineMay, type Part, type PartSays } from './says';
@@ -189,8 +189,43 @@ describe('when a machine was last heard from', () => {
     const down = machine(DOWN);
     expect(lastWord(down, 5, ago(DAY))).toBe(5);
     expect(lastWord(down, null, ago(9 * DAY))).toBe(NOW - DAY);
+    expect(lastWord(down, null, ago(1_000)), 'no row is younger than the last word').toBe(NOW - 1_000);
     expect(lastWord({ ...down, generation: 0 }, null, ago(9 * DAY))).toBe(NOW - 9 * DAY);
     expect(lastWord({ ...down, generation: 0 }, null, undefined)).toBeNull();
     expect(lastWord(machine(), null, ago(DAY))).toBeNull();
+  });
+});
+
+describe('why it is away, within another sentence', () => {
+  it.each([
+    ['silent', 'offline', {}, 'studio doesn’t answer'],
+    ['the hub’s sign-in ended', 'offline', { hub: 'expired' }, 'studio doesn’t answer'],
+    ['this Mac’s own network', 'offline', { here: true }, 'this Mac is offline'],
+    ['an answer it can’t read', 'offline', { incompatible: true }, 'this MAWS can’t read what studio answers'],
+    ['removed there', 'removed', {}, 'this Mac isn’t allowed on studio'],
+  ] as const)('%s', (_what, phase, why, words) => expect(awayReason(phase, 'studio', { ...NOTHING_KNOWN, ...why })).toBe(words));
+});
+
+// RW11 H2: the line that is shown with a copy of it is the one its press types into a terminal there, so there is one of it.
+describe('the line that mends a part there', () => {
+  const line = (given: Partial<Record<Part, PartSays | undefined>>, platform: 'darwin' | 'linux' = 'linux') => of(machine({}, { facts: { ...parts(given), platform } })).first?.there?.line;
+  const looked = ago(5_000);
+  it('finds a Claude Code that was installed a moment ago, which a Mac’s shell has not on its PATH', () => {
+    expect(line({ claude: { is: 'signed-out', looked } })).toBe('PATH="$HOME/.local/bin:$PATH" claude auth login');
+  });
+  it('sets up sminos: the marketplace as it is now, the plugin, and its own setup, in the settings folder a session there uses', () => {
+    const of = (home: string) => `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${home}/plugins/marketplaces/doperpowers/sminos/bin/sminos setup`;
+    expect(line({ sminos: { is: 'missing', looked } })).toBe(of('~/.claude'));
+    expect(line({ claude: { is: 'ok', looked, settings: 'other' }, sminos: { is: 'missing', looked } })).toBe(of('~/.claude').replace(/~\/\.claude(.*) setup$/, '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}$1" setup'));
+  });
+  it('starts sminos whether its service is loaded or not, and has its setup make one that isn’t there', () => {
+    const setup = '{ PATH="$HOME/.local/bin:$PATH" claude plugin marketplace update doperpowers; ~/.claude/plugins/marketplaces/doperpowers/sminos/bin/sminos setup; }';
+    expect(line({ sminos: { is: 'down', why: 'not-running', looked } }, 'darwin')).toBe('launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist 2>/dev/null || launchctl kickstart -k gui/$(id -u)/com.doperpowers.sminos-daemon || ' + setup);
+    expect(line({ sminos: { is: 'down', why: 'not-connected', looked } })).toBe('systemctl --user enable sminos-daemon.service && systemctl --user restart sminos-daemon.service || ' + setup);
+  });
+  it('holds no line break: nothing typed runs by itself', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      for (const given of [{ claude: { is: 'missing', looked } }, { claude: { is: 'signed-out', looked } }, { sminos: { is: 'missing', looked } }, { sminos: { is: 'down', why: 'not-running', looked } }] as const) expect(line(given, platform)).toMatch(/^[\x20-\x7e]+$/);
+    }
   });
 });

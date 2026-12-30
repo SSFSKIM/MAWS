@@ -11,7 +11,8 @@ import type { StoreApi } from 'zustand/vanilla';
 import { formatDateTime } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitBranchCommit } from '@shared/ipc/schema/git';
-import type { MachineMark } from '../../app/machine-mark';
+import { silentWords } from '@shared/machine/condition';
+import { awayReasonNow, type MachineMark } from '../../app/machine-mark';
 import { useNow } from '../../app/use-now';
 import { SUMMARY_COPY } from '../../panel/copy';
 import { panelHost } from '../../panel/host';
@@ -68,7 +69,7 @@ function failureWords(failure: ReadFailure, mark: MachineMark): string {
     case 'older':
       return SCM_COPY.commitsOlder(mark.local ? null : mark.name);
     case 'offline':
-      return SCM_COPY.commitsOffline(mark.name);
+      return SCM_COPY.commitsOffline(awayReasonNow(mark.machine, mark.name) ?? silentWords(mark.name));
     case 'refused':
       return SCM_COPY.commitsRefused(mark.name);
     case 'failed':

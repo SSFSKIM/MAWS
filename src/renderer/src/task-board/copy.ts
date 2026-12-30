@@ -3,6 +3,8 @@
 // look" give are marked by the settlement that gives them; the rest are this child's own, marked "own", for the owner to
 // see on the built board (M5). Text an agent wrote (a title, an alias, an agent's name, a tag, sminos's reason) is
 // passed in and drawn as text.
+import { silentWords } from '@shared/machine/link-phase';
+
 const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
 
 export const BOARD_WORDS = {
@@ -203,9 +205,9 @@ export const BOARD_WORDS = {
   machine: 'Machine', // own: the machine filter's name, in its accessible name once one is chosen
   copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
   // H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, sections 3 to 5). `age` null: under a minute
-  offline: (mac: string) => `${mac} is offline`, // since when is not known
-  offlineCopy: (mac: string, age: string | null) => `${mac} is offline · as of ${age === null ? 'just now' : `${age} ago`}`, // on a card of the Mac's
-  offlineTasks: (mac: string, age: string | null) => `${mac} is offline · its tasks as of ${age === null ? 'just now' : `${age} ago`}`, // at the list's head, where it speaks of several
+  offline: silentWords, // since when is not known
+  offlineCopy: (mac: string, age: string | null) => `${silentWords(mac)} · as of ${age === null ? 'just now' : `${age} ago`}`, // on a card of the Mac's
+  offlineTasks: (mac: string, age: string | null) => `${silentWords(mac)} · its tasks as of ${age === null ? 'just now' : `${age} ago`}`, // at the list's head, where it speaks of several
   unreadCopy: (mac: string, age: string | null) => `${mac}’s tasks can’t be read just now · as of ${age === null ? 'just now' : `${age} ago`}`, // the Mac is up and its sminos is away; at the list's head and on a card
   loadingPart: (mac: string) => `Loading ${mac}’s tasks…`, // the hub's records of the Mac not all read yet
   // The hub cannot be used, by its cause: `why` leads the list's line, the card's, and the one before anything was read

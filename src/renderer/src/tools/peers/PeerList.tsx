@@ -19,6 +19,7 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
 import { useMachineMark } from '../../app/machine-mark';
+import { awayFrom } from '../../panel/session-standing';
 import { Standing } from '../../ui/standing';
 import { PEERS_COPY } from './copy';
 import { openPeersOf, useOpenPeers } from './open-peers';
@@ -71,7 +72,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
   const ended = answer.spawned.filter((peer) => peer.state === 'ended');
   if (answer.spawner === null && answer.spawned.length === 0) {
     // a machine that is away is out of the listing, which then says nothing of its sessions
-    if (!mark.local && mark.offline) return <Standing state={{ kind: 'away', machine: mark.name, since: mark.since, returns: PEERS_COPY.returns }} />;
+    if (!mark.local && mark.offline) return <Standing state={awayFrom(mark, PEERS_COPY.returns)} />;
     return <Standing state={{ kind: 'nothing', title: PEERS_COPY.empty, detail: PEERS_COPY.emptyDetail }} />;
   }
   return (

@@ -6,6 +6,7 @@
 import { failureWords, refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, LaneADelivery, LaneALink } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
+import { readOnlyWords, removedWords, silentWords } from '@shared/machine/condition';
 import { cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 
@@ -17,7 +18,7 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
   if (rpc === 'send' && code === 'unsupported') return `${machine}’s sminos predates sends from MAWS: update sminos there`;
   switch (code) {
     case 'offline':
-      return `${machine} wasn’t reachable within a minute; nothing ran`;
+      return `${machine} didn’t answer within a minute; nothing ran`;
     case 'step-up-cancelled':
       return 'the confirmation was cancelled; nothing ran';
     case 'step-up':
@@ -32,7 +33,7 @@ export function refusalWords(code: string, machine: string, rpc?: string): strin
     case 'class':
       return 'you can’t do that on this session';
     case 'read-only':
-      return `${machine} is read-only: it runs nothing sent from outside it`;
+      return `${readOnlyWords(machine)}, so it runs nothing sent from here`;
     case 'not-pending':
       return 'the request is no longer pending';
     case 'digest-mismatch':
@@ -103,8 +104,9 @@ export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | '
   const refusal = link.refusal();
   const caps = link.caps();
   let reason: string | null = null;
-  if (refusal !== null) reason = `${link.name} refused this device (${refusal})`;
-  else if (state === 'down') reason = `${link.name} isn’t reachable`;
+  if (refusal === 'removed') reason = removedWords(link.name);
+  else if (refusal !== null) reason = `${link.name} refused this device (${refusal})`;
+  else if (state === 'down') reason = silentWords(link.name);
   else if (state === 'connecting') reason = `connecting to ${link.name}`;
   else if (caps === null) reason = `waiting for ${link.name} to say what this device may do`;
   else if (caps.clientClass === 'web-cards') reason = 'this device answers cards only';

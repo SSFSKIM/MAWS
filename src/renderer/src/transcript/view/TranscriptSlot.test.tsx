@@ -685,7 +685,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     let reads = 0;
     const invoke = vi.fn((name: string, input?: { kind?: string }) => {
       if (name === 'laneA.watch') return Promise.resolve({ ok: true, value: { watch: 'w1' } });
-      if (name === 'laneA.read' && input?.kind === 'rows') return Promise.resolve({ ok: true, value: ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } } });
+      if (name === 'laneA.read' && input?.kind === 'rows') return Promise.resolve({ ok: true, value: ++reads === 1 ? { ok: false, code: 'failed', message: 'mini doesn’t answer' } : { ok: true, result: { requested: true } } });
       return Promise.resolve({ ok: false, error: { code: 'internal', message: 'unexpected' } });
     });
     const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
@@ -697,7 +697,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     const snapshot = { project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up-1', n: 0, body: { rows: [...c.rows].reverse(), more: true, subagents: [], presence: { record: { status: 'idle' }, bridge: true }, streaming: [] } };
     act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshot] }, OTHER_MACHINE));
     for (let i = 0; i < 10 && screen.queryByRole('button', { name: 'Retry' }) === null; i++) await settle();
-    expect(screen.getByTestId('older-failed').textContent).toContain('mini isn’t reachable');
+    expect(screen.getByTestId('older-failed').textContent).toContain('mini doesn’t answer');
     for (let i = 0; i < 5; i++) await settle();
     expect(reads).toBe(1); // no spin while the link is down
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -757,7 +757,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     await settle();
     const status = () => screen.getByTestId('subagent-rows-status').textContent;
     act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'wa', paused: 'offline' }, OTHER_MACHINE));
-    expect(status()).toBe('mini isn’t reachable'); // the word cut (C133): three states in a person's words
+    expect(status()).toBe('mini doesn’t answer'); // the word cut (C133): three states in a person's words
     expect(screen.queryByRole('progressbar')).toBeNull(); // nothing under way
     act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'wa', paused: 'unavailable' }, OTHER_MACHINE));
     expect(status()).toBe('Reading from mini…'); // asked again: a read under way

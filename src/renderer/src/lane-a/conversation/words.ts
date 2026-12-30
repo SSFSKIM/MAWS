@@ -1,12 +1,13 @@
 // The words for what came back: an RPC's failure by its DX6 code, a result by its RPC, a delivery's outcome, a
 // settlement's winner. Kept in one place so every surface says the same thing.
+import { silentWords } from '@shared/machine/condition';
 import type { Delivery, JsonObject, OpBody, Readback, RpcError, Settled } from 'desk-hub/protocol';
 
 export function failureText(failure: RpcError, machine: string): string {
   const said = failure.message ? `: ${failure.message}` : '';
   switch (failure.code) {
     case 'machine-offline':
-      return `${machine} is offline; nothing was queued`;
+      return `${silentWords(machine)}; nothing was queued`;
     case 'stale':
       return 'it arrived more than 60 seconds after it was sent; nothing happened';
     case 'not-member':

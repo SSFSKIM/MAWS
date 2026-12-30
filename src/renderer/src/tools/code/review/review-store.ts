@@ -30,6 +30,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { type MawsBridge } from '@shared/ipc/schema';
 import type { GitCommit, GitDiffInput, GitStatus } from '@shared/ipc/schema/git';
+import { silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../../ipc/client';
 import { folderCheckout, gitAt, isFolderCheckout, repositoryOf } from '../../../ipc/git-at'; // RW9 F4
@@ -472,7 +473,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     // kind, with Retry asking the branch read again and nothing else (M9 fix 2, Decision Log 38)
     if (scope === 'branch' && branch.settled && branch.base === null) {
       if (branch.failure === null) return { phase: 'unavailable', message: branch.reason };
-      const failed = commitFailure(branch.failure, offline, machineWords, mark.name);
+      const failed = commitFailure(branch.failure, offline, machineWords, mark.name, mark.words ?? undefined);
       return { phase: 'unavailable', message: failed.message, ...(failed.retry && repository !== null && { retry: () => useBranchReads.getState().retry(machine, repository) }) };
     }
     // a commit where the machine does not serve the reads (§E's last column; S20): nothing is asked; one the tab has
@@ -481,14 +482,14 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     if (!diff || diff.status === 'loading') return { phase: 'pending' };
     if (diff.status === 'error') {
       if (scope !== 'commit') return { phase: 'unavailable', message: REVIEW_COPY.unavailable(diff.message) };
-      const failed = commitFailure(diff, offline, machineWords, mark.name);
+      const failed = commitFailure(diff, offline, machineWords, mark.name, mark.words ?? undefined);
       return { phase: 'unavailable', message: failed.message, ...(failed.retry && target !== null && { retry: () => useReview.getState().retryFailed(target) }) };
     }
     const files = gitScopeFiles({ scope, repoRoot: status.repoRoot, files: diff.files, patch: diff.patch, status, untracked: diff.untracked ?? null });
     // RW9 F4: before a chat its machine gives the files of the folder alone, and Git speaks for the whole repository
     const opens = (path: string | null) => folder === null || path === null || path.startsWith(`${folder.replace(/\/+$/, '')}/`);
     return { phase: 'ready', files: files.map((file) => (opens(file.openPath) ? file : { ...file, openPath: null })) };
-  }, [scope, turn, partial, bringing, bringAgain, status, gitError, branch, serves, diff, offline, machineWords, mark.name, machine, repository, target, folder]);
+  }, [scope, turn, partial, bringing, bringAgain, status, gitError, branch, serves, diff, offline, machineWords, mark.name, mark.words, machine, repository, target, folder]);
 
   const pastCap = diff?.status === 'ok' && diff.patch === null;
   return { status, gitFailed: status === null && gitError !== null, servesReads: reads, machine: machineWords, branch, staged: indexDiffers(status), target, commit: commitInfo, pastCap, list };
@@ -496,14 +497,14 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
 
 // §H's refusals told apart, for a commit's diff in Review, the scope's read or one file's: the sentence, and whether Retry
 // stands beside it (an older machine's has none: nothing more is asked there). `machine` is the name in words, null for
-// this Mac; `name` the machine's name for the other sentences.
-export function commitFailure(error: ReadError, offline: boolean, machine: string | null, name: string): { message: string; retry: boolean } {
+// this Mac; `name` the machine's name for the other sentences; `why` what keeps it away, where that is known.
+export function commitFailure(error: ReadError, offline: boolean, machine: string | null, name: string, why?: string): { message: string; retry: boolean } {
   const failure = readFailure(error, offline);
   switch (failure.kind) {
     case 'older':
       return { message: REVIEW_COPY.commitNeedsReads(machine), retry: false };
     case 'offline':
-      return { message: REVIEW_COPY.commitOffline(name), retry: true };
+      return { message: REVIEW_COPY.commitOffline(why ?? silentWords(name)), retry: true };
     case 'refused':
       return { message: REVIEW_COPY.commitRefused(name), retry: true };
     case 'failed':

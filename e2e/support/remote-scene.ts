@@ -89,6 +89,8 @@ export interface RemoteScene {
     follows(): () => Promise<void>;
     /** What B's endpoint wrote to sminos, for a failure to quote. */
     said(): string;
+    /** RW11 H1: sminos on B ends, as it does when it is stopped there. */
+    away(): void;
   };
   /** A's MAWS_DEV_ORG directory; `directMap` says whether the link may reach B's listener directly. P5 O7 M8: `client`
    * 'second' is the second device's (the scene started with `secondUserData`), the same member's, on the same hub pipe. */
@@ -399,6 +401,7 @@ export async function startRemoteScene(opts: {
         },
         follows: () => follows('whole'),
         said: () => producer ? 'X2' : plane().said(),
+        away: () => plane().close(),
       },
       devOrgDir,
       async orgMoved() {

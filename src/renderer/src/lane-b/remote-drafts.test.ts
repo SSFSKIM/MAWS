@@ -68,7 +68,7 @@ describe('a machine that keeps each member’s draft', () => {
       /** The oldest save out never reaches the machine. */
       lose: async () => {
         answered += 1;
-        await fake.fail('session.drafts.set', 'Not sent: mini is offline', 'host_unavailable');
+        await fake.fail('session.drafts.set', 'Not sent: mini doesn’t answer', 'host_unavailable');
       },
     };
   }
@@ -629,7 +629,7 @@ describe('a stored draft that is a message’s words', () => {
     port.took?.((await port.load()) as Draft | null);
     void port.save(draft('typed since'));
     await flush();
-    await fake.fail('session.drafts.set', 'Not sent: mini is offline', 'host_unavailable');
+    await fake.fail('session.drafts.set', 'Not sent: mini doesn’t answer', 'host_unavailable');
     await flush();
     relaunch();
     expect(await portOf(fake).load()).toBeNull();

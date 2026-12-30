@@ -1,8 +1,8 @@
 // A registry project's locations as the sidebar says them (docs/doperpowers/plans/2026-11-10-project-registry.md,
 // Interfaces §J.3; design §6, §10): pure, so the words are testable without React.
 //
-// - A location's state, the first that holds: its machine off (`offline` on the row's line, and in the card since the
-//   machine was last seen: main's `seen`, else when its link went down), its folder not there (`missing`), another folder at its path (`replaced`).
+// - A location's state, the first that holds: its machine away (its short words, and in the card when it was last
+//   heard from), its folder not there (`missing`), another folder at its path (`replaced`).
 // - A suggestion (§J.3, design §2: nothing links unasked) is a line with one button, which sends `link` with the project
 //   it names; none for a replaced location, nor where the member may not act on the machine. "Follow the file": a
 //   location with a stored statement whose label is a `.smns` naming another id than its project. "Link": a minted
@@ -13,11 +13,13 @@ import type { ProjectDecidedBy, ProjectOrg } from '@shared/ipc/schema/session';
 import type { MachineRef } from '@shared/machine/ref';
 import { formatDayTime } from '@shared/app/date-format';
 import { locationAddress, type HeldRemoval, type OrgProjectLocation, type OrgProjects, type RegistryProject } from '../stores/registry';
+import { HERE_OFFLINE } from '@shared/machine/condition';
 import { REGISTRY } from './registry-copy';
 
 export interface LocationView {
+  // `away`: RW11 H1, why it is away in the machine's own short words; null: this Mac itself is offline, which no row says
   // `offline`: the UX wave, U9 (O-39): whether its words say offline, by its link's phase; absent: whenever it is not up
-  machine(ref: MachineRef): { name: string; local: boolean; up: boolean; since: string | null; offline?: boolean };
+  machine(ref: MachineRef): { name: string; local: boolean; up: boolean; since: string | null; offline?: boolean; away?: string | null };
   seen: OrgProjects['seen'];
 }
 
@@ -42,9 +44,9 @@ export interface LocationLine {
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 const SMNS = 'smns:';
 
-/** When a machine was last seen, for "offline since": main's `seen` (the later of its link up and its record), else the roster's. */
+/** When a machine was last heard from: when its link went down in this run, else main's `seen` (the later of its link up and its record). */
 export function lastSeen(view: LocationView, machine: MachineRef): string | null {
-  const at = Date.parse(view.seen[machine] ?? view.machine(machine).since ?? '');
+  const at = Date.parse(view.machine(machine).since ?? view.seen[machine] ?? '');
   return Number.isFinite(at) ? formatDayTime(at) : null;
 }
 
@@ -52,7 +54,8 @@ function locationState(location: OrgProjectLocation, view: LocationView): Locati
   const machine = view.machine(location.machine);
   if (machine.offline ?? !machine.up) { // the UX wave, U9 (O-39): by the link's phase, as the row's line reads it
     const since = lastSeen(view, location.machine);
-    return { kind: 'offline', words: REGISTRY.offline, card: since === null ? REGISTRY.offline : REGISTRY.offlineSince(since) };
+    const words = machine.away ?? HERE_OFFLINE;
+    return { kind: 'offline', words, card: since === null ? words : REGISTRY.lastHeard(words, since) };
   }
   if (location.state === 'missing') return { kind: 'missing', words: REGISTRY.missing(machine.name) };
   if (location.state === 'replaced') return { kind: 'replaced', words: REGISTRY.replaced };
@@ -93,16 +96,18 @@ export function locationLines(project: RegistryProject, registry: OrgProjects, v
 }
 
 /**
- * The machines a row's folders are on, as its line says them, a machine that is off followed by `offline` (§J.3: the
- * card says since when); null where they are this Mac's alone (a row names no machine then, T4).
+ * The machines a row's folders are on, one that is away followed by its short words (the card says when it was last
+ * heard from); null where they are this Mac's alone (a row names no machine then, T4). The row's line has their names
+ * alone (`machineNames`): it has no room for a sentence, which stands on the machine's own row.
  */
 export function machinesWords(machines: readonly MachineRef[], view: Pick<LocationView, 'machine'>): string | null {
   if (machines.every((m) => view.machine(m).local)) return null;
   return REGISTRY.machines(machines.map((ref) => {
     const machine = view.machine(ref);
-    return (machine.offline ?? !machine.up) ? `${machine.name} ${REGISTRY.offline}` : machine.name;
+    return (machine.offline ?? !machine.up) && machine.away != null ? `${machine.name} ${machine.away}` : machine.name;
   }));
 }
+export const machineNames = (machines: readonly MachineRef[], view: Pick<LocationView, 'machine'>): string => REGISTRY.machines(machines.map((ref) => view.machine(ref).name));
 
 /** A held removal's line (§J.3). */
 export const pendingWords = (removal: HeldRemoval, view: Pick<LocationView, 'machine'>): string => REGISTRY.pending(view.machine(removal.machine).name);

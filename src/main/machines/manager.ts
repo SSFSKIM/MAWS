@@ -70,6 +70,7 @@ export interface ConnectionManagerDeps {
   localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void };
   said?(machine: MachineRef): MachineSaid | undefined; // RW11 H1: what an RL2 machine said of itself (./said.ts)
   localHome?: string; // this machine's home, the local state's `home`; absent, none is said
+  localBuild?: string; // this app's build, the local state's `build`, which a machine's page compares another's with
   log(line: string): void;
 }
 
@@ -132,7 +133,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
 
   function list(): MachineState[] {
     const localCapabilities = deps.localCapabilities?.read() ?? null;
-    const machines: MachineState[] = [{ ref: local, name: localName, local: true, state: 'up', since: started, generation: 0, ...(localCapabilities === null ? {} : { capabilities: [...localCapabilities] }), ...(deps.localHome === undefined ? {} : { home: deps.localHome }) }];
+    const machines: MachineState[] = [{ ref: local, name: localName, local: true, state: 'up', since: started, generation: 0, ...(localCapabilities === null ? {} : { capabilities: [...localCapabilities] }), ...(deps.localHome === undefined ? {} : { home: deps.localHome }), ...(deps.localBuild === undefined ? {} : { build: deps.localBuild }) }];
     for (const entry of listed()) {
       const carrier = entry.state !== 'up' ? undefined : entry.dir !== null ? 'socket' : (entry.link.carrier?.() ?? undefined);
       const refusal = entry.dir === null ? (entry.link.refusal?.() ?? undefined) : undefined;

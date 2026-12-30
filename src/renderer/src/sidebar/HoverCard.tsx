@@ -36,7 +36,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { plainLine } from '@shared/owner/plain-line';
-import { removedWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
+import { greyWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
@@ -547,10 +547,9 @@ function WhereLine({ listing, machine, now, children }: { listing: Listing | und
   );
 }
 
-// The line of a machine that cannot be reached: offline, when it was last seen; or that it removed this device.
+// The line of a machine that cannot be reached: why, and when it was last heard from.
 function machineLine(machine: MachineMark, now: number): string {
-  if (machine.refusal === 'removed') return removedWords(machine.name);
-  return [machine.name, machine.offline && 'offline', machine.offline && lastSeen(machine.since, now)].filter(Boolean).join(' · ');
+  return [greyWords(machine), machine.refusal !== 'removed' && lastSeen(machine.since, now)].filter(Boolean).join(' · ');
 }
 
 // The share of the context window from which the second line names it (W69): below, it is not worth a look.

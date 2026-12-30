@@ -621,7 +621,7 @@ describe('conversation search across machines', () => {
     await act(async () => {
       await fake.reply('session.search', { hits: [{ appSessionId: quota.appId.slice(TEST_MACHINE.length + 1), snippet: 'the deploy step' }], indexing: false, incomplete: false });
       await fake.reply('session.search', { hits: [{ appSessionId: 'b1', snippet: 'deploy to the studio' }, { appSessionId: 'unlisted', snippet: null }], indexing: false, incomplete: false });
-      await fake.fail('session.search', 'Lab is offline', 'host_unavailable');
+      await fake.fail('session.search', 'Lab doesn’t answer', 'host_unavailable');
     });
     await vi.waitFor(() => expect(group('Studio')).not.toBeNull());
     expect(options('This Mac')).toEqual([expect.stringContaining('Quota reset recovery')]);

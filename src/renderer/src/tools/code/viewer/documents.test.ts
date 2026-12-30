@@ -72,7 +72,7 @@ beforeEach(() => {
     if (name.endsWith('.unwatch') || name === 'files.watch') return ok();
     if (name === 'folder.watch') return ok({ status: 'watching', id: 'id' });
     if (name === 'files.read' || name === 'folder.read') {
-      if (there.unreachable) return fail('studio is offline');
+      if (there.unreachable) return fail('studio doesn’t answer');
       if (there.refuse !== null && name === 'folder.read') return ok({ status: 'refused', reason: there.refuse });
       return ok({ ...read(), ...((input.path as string).endsWith('.html') && { mime: 'text/html' }), ...(name === 'folder.read' && { status: 'read' }) });
     }

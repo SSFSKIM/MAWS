@@ -17,39 +17,38 @@ import { useSyncExternalStore } from 'react';
 import { formatAgo } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { linkFault, linkingWords, removedWords, type HubAccess, type LinkWhy } from '@shared/machine/condition';
-import { phaseOf, showsOffline } from '@shared/machine/link-phase';
+import { awayReason, linkFault, linkingWords, removedWords, silentWords, type HubAccess, type LinkWhy } from '@shared/machine/condition';
+import { lastWord, phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
 import { useHubAccess } from '../stores/hub-access';
 import { useMachines, type MachinesStore } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
+import { useSessions } from '../stores/sessions';
 
 export interface MachineMark {
   machine: MachineRef;
   local: boolean;
   name: string;
-  offline: boolean; // the UX wave, U9: its phase is offline or removed (greyed, "offline" in the chip's place)
+  offline: boolean; // the UX wave, U9: its phase is offline or removed (greyed, the short words in the chip's place)
   phase: LinkPhase; // the UX wave, U9: O-39's phase
-  since: string | null; // when its link entered its state, as the roster says; null before the roster names it
+  since: string | null; // when it was last heard from, where that is known and it is away now (link-phase.ts's `lastWord`)
   carrier: 'socket' | 'direct' | 'relay' | null; // P5 O7 M2: how main reaches it while up; null for this machine or none said
   refusal: string | null; // P5 O7 M2: the permanent verdict holding an RL2 link down (`removed`: the machine removed this device)
   words: string | null; // RW4: the phase's words with what is known to keep the link down; null while it is up
+  short: string | null; // RW11 H1: the same for a row that names the machine already; null too for what is this Mac's own fault
 }
 
 /** O-39's words for a phase, with RW4's reasons, as @shared/machine/condition words them; null for up. */
-export function phaseWords(phase: LinkPhase, machine: string, why?: LinkWhy): string | null {
-  const fault = linkFault(phase, machine, why);
-  if (fault === null) return linkingWords(phase, machine);
-  return fault.presses.includes('hub-sign-in') ? `${fault.words}. Sign in again in Settings` : fault.words;
-}
+export const phaseWords = (phase: LinkPhase, machine: string, why?: LinkWhy): string | null => linkFault(phase, machine, why)?.words ?? linkingWords(phase, machine);
 
 // O-39's table is one rule for main and the window (the Decision Log's ruling of 2026-11-13): it lives under src/shared/
 export { phaseOf };
 
-/** The display answer for one machine at `now`: greyed, "offline" in its chip's place. */
+/** The display answer for one machine at `now`: greyed, the short words in its chip's place. */
 export const selectShownOffline = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, now: number): boolean => showsOffline(phaseOf(state.machines.get(machine), now));
 
 /** The phase now, for an act's handler (a render follows `useLinkPhase`). */
@@ -114,12 +113,12 @@ export function useLinkPhase(machine: MachineRef): LinkPhase {
   return useMachines((s) => phaseOf(s.machines.get(machine), now));
 }
 
-const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
+export const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
   const entry = state.machines.get(machine);
   // a machine another profile's socket reaches has no owner (MachineState) and no hub between
   return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub };
 };
-const online = (heard: () => void): (() => void) => {
+export const online = (heard: () => void): (() => void) => {
   for (const event of ['online', 'offline']) window.addEventListener(event, heard);
   return () => {
     for (const event of ['online', 'offline']) window.removeEventListener(event, heard);
@@ -138,31 +137,51 @@ export function useLinkWords(machine: MachineRef, name: string): string | null {
   return useMachines((s) => phaseWords(phase, name, whyOf(s, machine, hub)));
 }
 
+/** Why the machine is away, as the reason within another sentence (`awayReason`), followed in a render; undefined while it isn't. */
+export function useAwayReason(machine: MachineRef, name: string): string | undefined {
+  const phase = useLinkPhase(machine);
+  const hub = useHubAccess((s) => s.access);
+  useSyncExternalStore(online, () => navigator.onLine);
+  return useMachines((s) => (showsOffline(phase) ? awayReason(phase, name, whyOf(s, machine, hub)) : undefined));
+}
+/** The same, outside a render. */
+export const awayReasonNow = (machine: MachineRef, name: string): string | undefined => {
+  const phase = linkPhaseNow(machine);
+  return showsOffline(phase) ? awayReason(phase, name, whyOf(useMachines.getState(), machine, useHubAccess.getState().access)) : undefined;
+};
+
+/** When a machine that is away was last heard from, as an ISO time; null where nothing says, or it is up. */
+export function lastHeard(entry: MachineState | undefined, seen: string | undefined): string | null {
+  if (entry === undefined || entry.local || entry.state === 'up') return null;
+  const at = Math.max(lastWord(entry, null, seen) ?? 0, Date.parse(entry.said?.heard?.at ?? '') || 0);
+  return at === 0 ? null : new Date(at).toISOString();
+}
+
 /** `unknownName`: the name to give a machine the roster doesn't hold (P5 O8 M7b: the channel's own for it), else its ref. */
 export function useMachineMark(address: string, unknownName?: string): MachineMark {
   const machine = machineOf(address);
   const local = ipc.localMachine;
   const name = useMachines((s) => (unknownName === undefined || s.machines.has(machine) ? machineName(s.machines, machine, local) : unknownName));
   const phase = useLinkPhase(machine);
-  const since = useMachines((s) => s.machines.get(machine)?.since ?? null);
+  const seen = useSessions((s) => s.registry.seen[machine]);
+  const since = useMachines((s) => lastHeard(s.machines.get(machine), seen));
   const carrier = useMachines((s) => s.machines.get(machine)?.carrier ?? null);
   const refusal = useMachines((s) => s.machines.get(machine)?.refusal ?? null);
   const words = useLinkWords(machine, name);
-  return { machine, local: machine === local, name, offline: showsOffline(phase), phase, since, carrier, refusal, words };
+  const short = useMachines((s) => shortOf(s, machine, phase)); // `useLinkWords` follows this Mac's own network
+  return { machine, local: machine === local, name, offline: showsOffline(phase), phase, since, carrier, refusal, words, short };
 }
 
-// T1 and T2: what a row says in its machine's place: "offline" for an offline machine's, `@<name>` for another
-// machine's, nothing for this machine's while it is up.
-export const machineChipText = (mark: MachineMark): string | null => (mark.offline ? 'offline' : mark.local ? null : `@${mark.name}`);
-export const MACHINE_OFFLINE = 'machine offline'; // P5 §8's words for a greyed row
+/** `rowWords`'s for the link alone: the machine's own short words, null while its link is up or on its way. */
+export const shortOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, phase: LinkPhase): string | null => linkFault(phase, '', whyOf(state, machine, null))?.short ?? null;
 
-// P5 O7 M2: why a row is greyed, in its words: the machine removed this device, or it is offline.
 export { removedWords };
 export type { LinkWhy };
-export const greyWords = (mark: Pick<MachineMark, 'name' | 'refusal'>): string => (mark.refusal === 'removed' ? removedWords(mark.name) : MACHINE_OFFLINE);
+/** Why a row is greyed, in its words. */
+export const greyWords = (mark: Pick<MachineMark, 'name' | 'words'>): string => mark.words ?? silentWords(mark.name);
 
-/** When an offline machine was last seen: when its link went down, as the roster says; null where that is not known. */
+/** When a machine that is away was last heard from, beside other words; null where that is not known. */
 export function lastSeen(since: string | null, now: number): string | null {
   const at = since === null ? Number.NaN : Date.parse(since);
-  return Number.isFinite(at) ? `last seen ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
+  return Number.isFinite(at) ? `last heard from ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
 }

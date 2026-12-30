@@ -189,7 +189,7 @@ test('registry: a project with no folder here is a row naming its machines; miss
       // One row per project id, each naming its machines, this Mac's first; one that is off said offline.
       const scrape = projectRow(page, SCRAPE_NAME);
       await expect(scrape).toBeVisible({ timeout: 10_000 });
-      await expect(scrape.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([`${FARM_NAME} ${REGISTRY.offline}`, STUDIO_NAME]));
+      await expect(scrape.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([FARM_NAME, STUDIO_NAME]));
       await expect(scrape).toHaveAttribute('data-menu', /^project:/); // a location of another machine acts for it
       const app = projectRow(page, APP_NAME);
       await expect(app.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([LOCAL_NAME, STUDIO_NAME]));
@@ -214,7 +214,7 @@ test('registry: a project with no folder here is a row naming its machines; miss
       await expect(replaced.locator('[data-location-suggestion]')).toHaveCount(0); // none for a replaced location
       const offline = card.locator(`[data-location="${FARM}/p-scrape-farm"]`);
       await expect(offline).toHaveAttribute('data-location-state', 'offline');
-      await expect(offline.locator('[data-location-words]')).toHaveText(new RegExp(`^${REGISTRY.offlineSince('')}\\S`));
+      await expect(offline.locator('[data-location-words]')).toHaveText(new RegExp(`^${REGISTRY.lastHeard('doesn’t answer', '')}\\S`));
       await expect(offline.getByRole('button')).toHaveCount(0); // a machine that is off: nothing to do there now
       await expect(card.locator(`[data-held-removal="${HELD}"]`)).toContainText(REGISTRY.pending(FARM_NAME));
       await page.mouse.move(900, 400);

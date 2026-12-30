@@ -28,6 +28,7 @@ export const FIRST_WORD_MS = 10_000;
 export const LOST_MS = REMOTE_ACT_PENDING_MS;
 
 export interface Unreported {
+  ref: MachineRef;
   name: string;
   older?: true; // it has reported, but runs an older MAWS, which can't say what its terminals ask, and one is listed there
   since: number | null; // when it last reported, where that is known and longer ago than LOST_MS: no longer something that loads
@@ -85,14 +86,14 @@ function coverage({ whole, here, machines, silences, listed, seen }: Read, patie
     if (silence === null) {
       if (!tooOld(machine, listed)) continue;
       all = false;
-      older.push({ name: machine.name, older: true, since: null });
+      older.push({ ref: machine.ref, name: machine.name, older: true, since: null });
       continue;
     }
     all = false;
     const last = lastWord(machine, silence.stopped ? silence.from : null, seen[machine.ref]);
     const [named, dated] = [silence.from + patience(silence), last === null ? Infinity : last + LOST_MS];
     for (const at of [named, dated]) if (at > now) next = Math.min(next, at);
-    if (named <= now) silent.push({ name: machine.name, since: dated <= now ? last : null });
+    if (named <= now) silent.push({ ref: machine.ref, name: machine.name, since: dated <= now ? last : null });
   }
   return { all, silent: silent.length > 0 || patience === LISTED ? silent : older, next };
 }
@@ -101,7 +102,7 @@ const EMPTY = () => NAMED_AFTER_MS;
 const LISTED = ({ stopped }: Silence) => (stopped ? LOST_MS : FIRST_WORD_MS);
 const AT_ONCE = () => 0;
 
-const keyOf = (silent: readonly Unreported[]) => silent.map(({ name, older, since }) => `${name}\n${older}\n${since}`).join('\n');
+const keyOf = (silent: readonly Unreported[]) => silent.map(({ ref, name, older, since }) => `${ref}\n${name}\n${older}\n${since}`).join('\n');
 
 /**
  * Followed in a render. `listed`: something is listed over the words, which then only add to it. `still`: no line comes or

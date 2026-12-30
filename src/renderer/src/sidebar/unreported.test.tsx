@@ -10,6 +10,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
+import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { fillStores, resetShellStores, scenarioFile } from '../test-support/shell-stores';
@@ -92,7 +93,7 @@ describe('an empty list', () => {
     row({});
     expect([saysNothing(), line()]).toEqual([false, 'Update MAWS on mini to see what its terminals ask']);
     expect(unreportedWords(unreportedNow())).toBe('Update MAWS on mini to see what its terminals ask');
-    expect(unreportedWords([{ name: 'mini', older: true, since: null }, { name: 'studio', older: true, since: null }])).toBe('Update MAWS on mini and studio to see what their terminals ask');
+    expect(unreportedWords([{ ref: OTHER_MACHINE, name: 'mini', older: true, since: null }, { ref: TEST_MACHINE, name: 'studio', older: true, since: null }])).toBe('Update MAWS on mini and studio to see what their terminals ask');
     says(OTHER_MACHINE, false);
     pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported');
@@ -228,6 +229,8 @@ describe('since when', () => {
     roster(machine('mini', { state: 'down', generation: 2, since: new Date(2026, 8, 26, 12).toISOString() }));
     pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported since Saturday');
+    fireEvent.click(screen.getByRole('button', { name: 'mini' })); // its name leads to its page, which says why
+    expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE });
     roster(machine('mini', { state: 'up', generation: 3 }));
     expect(line()).toBe('mini hasn’t reported');
   });

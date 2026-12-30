@@ -38,7 +38,7 @@ export interface FileNotice {
 
 const LEAD = failureWords('files.readOutside', ''); // "Not opened: "
 
-export function classifyFailure(failure: FileFailure, where: { machine: string | null; mine: boolean | null; terminal?: boolean; gone?: string; subject: 'file' | 'folder' }): FileNotice {
+export function classifyFailure(failure: FileFailure, where: { machine: string | null; mine: boolean | null; terminal?: boolean; away?: string; gone?: string; subject: 'file' | 'folder' }): FileNotice {
   const { code, message, refusal } = failure;
   const { machine, mine, subject } = where;
   const viaAct = message.startsWith(LEAD);
@@ -53,7 +53,7 @@ export function classifyFailure(failure: FileFailure, where: { machine: string |
     if (mine === false) return notice('no-access', [NOTICE_COPY.noAccess(machine)], false);
     return notice('other', [NOTICE_COPY.other[subject]], true);
   }
-  if (code === 'host_unavailable' || code === 'timeout') return notice('unreachable', [machine === null ? NOTICE_COPY.unreachableHere : NOTICE_COPY.unreachable(machine)], true);
+  if (code === 'host_unavailable' || code === 'timeout') return notice('unreachable', [machine === null ? NOTICE_COPY.unreachableHere : NOTICE_COPY.unreachable(machine, where.away)], true);
   // The file was in the session's own checkout, which isn't there any more: the services find no folder of the session's
   // around it, and "outside" would send the person looking for it.
   if (where.gone !== undefined && (said === REFUSAL || said.startsWith('not found:'))) return notice('not-found', [where.gone], false);

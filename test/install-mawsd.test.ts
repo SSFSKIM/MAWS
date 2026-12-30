@@ -110,6 +110,14 @@ it('a second run with the right service already active does not restart it or ne
   expect((await run(undefined, 'linger')).text).toContain('enable-linger');
 });
 
+it('a newer service that runs is left as it is and goes on to the code', async () => {
+  const bin = join(home, '.config/MAWS/mawsd/bin');
+  mkdirSync(bin, { recursive: true });
+  stub('.config/MAWS/mawsd/bin/mawsd', `echo '{"running":true,"build":{"commit":"fedcba98"}}'`);
+  const ran = await run(undefined, 'newer');
+  expect(ran.text).toContain('mawsd enroll');
+  expect(ran.status).toBe(0);
+});
 it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/]])('explains an install refusal: %s', async (why, words) => {
   const ran = await run(undefined, why);
   expect(ran.status).toBe(1);

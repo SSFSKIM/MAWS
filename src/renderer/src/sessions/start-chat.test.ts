@@ -30,10 +30,11 @@ import { startOf } from '../stores/starts';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
-import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
+import { resetRemoteSpawn, SPAWN_WORDS, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
+import { setChatReader } from './chat-member';
 import { useSetup } from './store';
-import { connectStarts, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
+import { connectStarts, modeOfStart, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
 const CHAT = addressOf(OTHER_MACHINE, 'app-9' as AppSessionId);
@@ -137,6 +138,63 @@ describe('the press', () => {
     expect(JSON.stringify(main.input)).not.toContain('build it');
     expect(kept).toHaveLength(1); // the words are stored first
     expect(fake.invoked('folder.open')).toEqual([]);
+  });
+
+  it('in a mode nobody picked, refused by the machine’s own, goes once more in the stricter one; a picked one stays refused', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, permissionMode: 'auto' }));
+    void press({ mode: 'auto', own: 'default' });
+    await pass();
+    main.say(ceiling);
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+    void press({ mode: 'auto', own: 'auto' });
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('auto');
+    main.say(ceiling);
+    expect(startOf(TAB), 'the box never opens between the two').toMatchObject({ stands: 'going' });
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('default');
+    main.say(ceiling); // even that one is too loose there: said, and not asked for ever
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+  });
+
+  it('goes no second time by itself once its press was cut off, and never in a looser mode than the chat is in by then', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    void press({ mode: 'auto', own: 'auto' });
+    await pass();
+    main.say({ cut: true });
+    main.say(ceiling);
+    await pass();
+    expect(startOf(TAB)).toMatchObject(ceiling);
+    expect(fake.invoked('intent.startChat')).toHaveLength(1);
+    expect(modeOfStart(startOf(TAB)!.message)).toBe('auto');
+    void press({ mode: 'auto', own: 'auto', keep: async () => ({ ok: true }) });
+    await pass();
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, permissionMode: 'plan' }));
+    main.say(ceiling);
+    await pass();
+    expect(main.input!.spawn.permission_mode).toBe('plan');
+    main.say({ stands: 'started', session: CHAT });
+    await pass(20_000);
+    expect(JSON.stringify(useNotices.getState()), 'it started in the mode they chose').not.toContain(SPAWN_WORDS.lowered('mini'));
+  });
+
+  it('goes no second time for another account, and leaves it nothing of the first one’s', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    try {
+      void press({ mode: 'auto', own: 'auto' });
+      await pass();
+      setChatReader('other');
+      main.say(ceiling);
+      await pass();
+      expect(fake.invoked('intent.startChat')).toHaveLength(1);
+      expect(modeOfStart(main.start!.message)).toBeUndefined();
+    } finally {
+      setChatReader(undefined);
+      localStorage.clear(); // whose chat it was
+    }
   });
 
   it('names the folder by its real path, whatever link it was chosen through', async () => {

@@ -56,6 +56,9 @@ export function createMachinesStore() {
 export const useMachines = createMachinesStore();
 nameMachines((machine) => useMachines.getState().machines.get(machine)?.name ?? null);
 
+/** One of the person's other machines, as a menu lists them: not this Mac, nor another profile's own socket. */
+export const isListed = ({ local, carrier }: MachineState): boolean => !local && carrier !== 'socket';
+
 // Offline: a machine the roster lists whose link is not up. A machine the roster does not name is not said to be.
 export function selectOffline(state: Pick<MachinesStore, 'machines'>, machine: MachineRef): boolean {
   const entry = state.machines.get(machine);

@@ -11,7 +11,7 @@ import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import { record as sessionRecord } from '../../../test/support/builders';
 import type { Bound } from '../keep/binding';
 import type { CallResult } from './remote/link';
-import { createMachinesSaid, MACHINE_SAID_FILE } from './said';
+import { createMachinesSaid, MACHINE_SAID_FILE, TRY_MS } from './said';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
 const PEERS = ['rl2.feeds', MACHINE_SAYS_CAPABILITY];
@@ -256,6 +256,21 @@ describe('a right that was lost', () => {
   });
 });
 
+describe('a machine that says nothing of itself', () => {
+  it('leaves behind that this person has no right there, until its channel gives one', async () => {
+    const l = lab({ peers: ['rl2.feeds'] });
+    const caps = (...grades: Array<'spawn' | 'shell'>) => l.s.link!.setCaps({ ...l.s.link!.caps()!, machine: { grades } });
+    expect(l.heard()).toBeUndefined();
+    caps();
+    l.s.link!.lose();
+    expect(l.heard()).toMatchObject({ live: false, may: { chat: false, terminal: false, folder: false, manage: false } });
+    expect(l.kept()).toBeNull();
+    l.s.link!.relink();
+    caps('spawn');
+    expect(l.heard()).toBeUndefined();
+  });
+});
+
 // RW11 H3: ./departures.ts tells it.
 describe('a machine that was removed, or enrolled again', () => {
   const mark = { version: 4, hash: 'h', certified: {} };
@@ -323,13 +338,15 @@ describe('a person asks', () => {
     const l = lab();
     answers(l, () => ({ ok: true, output: { says: l.says() } }));
     l.s.link!.lose();
-    expect(await l.said.check(MINI)).toBe(false);
+    const trying = l.said.check(MINI);
     expect([l.s.probed, l.s.link!.calls.length]).toEqual([1, 0]);
     l.s.link!.relink();
-    await vi.advanceTimersByTimeAsync(0);
+    expect(await trying, 'the try’s end is the look’s').toBe(true);
     expect(l.s.link!.calls).toHaveLength(1);
     l.s.link!.lose();
-    await l.said.check(MINI);
+    const again = l.said.check(MINI);
+    await vi.advanceTimersByTimeAsync(TRY_MS);
+    expect(await again).toBe(false);
     vi.advanceTimersByTime(3_600_000);
     l.s.link!.relink();
     expect(l.s.link!.calls, 'an hour later nobody waits for it').toHaveLength(1);
@@ -337,8 +354,13 @@ describe('a person asks', () => {
 
   it('a machine that says nothing of itself is only asked whether it is there', async () => {
     const l = lab({ peers: ['rl2.feeds'] });
-    expect(await l.said.check(MINI)).toBe(false);
+    expect(await l.said.check(MINI)).toBe(true);
     expect([l.s.probed, l.s.link!.calls.length, l.said.of(MINI)]).toEqual([1, 0, undefined]);
+    l.s.link!.lose();
+    const trying = l.said.check(MINI);
+    l.s.link!.relink();
+    expect(await trying, 'it answers, and is asked nothing it doesn’t know').toBe(true);
+    expect([l.s.link!.calls.length, l.said.of(MINI)]).toEqual([0, undefined]);
   });
 });
 

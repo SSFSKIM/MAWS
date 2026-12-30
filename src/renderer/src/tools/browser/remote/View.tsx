@@ -25,6 +25,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { RemoteViewState } from '@shared/ipc/schema/browser';
 import { machineOf } from '@shared/machine/address';
+import { silentWords } from '@shared/machine/condition';
+import { useLinkWords } from '../../../app/machine-mark';
 import { ipc } from '../../../ipc/client';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -62,8 +64,8 @@ export function useMachineName(appSessionId: AppSessionId): string {
   return useMachines((s) => machineName(s.machines, machine, ipc.localMachine));
 }
 
-/** What the agent's browser reads when it has no tab to list; null while it lists tabs. `seen`: it was shown here before. */
-function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null, machine: string, seen = false): string | null {
+/** What the agent's browser reads when it has no tab to list; null while it lists tabs. `seen`: it was shown here before; `away`: what is said of the machine's link. */
+function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null, machine: string, seen = false, away: string | null = null): string | null {
   switch (view.kind) {
     case 'live':
       return inventory !== null && inventory.state === 'ready' && inventory.tabs.length > 0 ? null : C.noTabs;
@@ -76,7 +78,7 @@ function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null,
     case 'unsupported':
       return C.unsupported(machine);
     case 'ended':
-      return view.end === 'removed' ? C.ended.removed : view.end === 'class' ? C.ended.class : view.end === 'closed' ? C.ended.closed(machine) : view.end === 'no-link' ? C.ended.noLink(machine) : view.end === 'window' ? C.ended.window : seen ? C.ended.failed(machine) : C.ended.notShown(machine);
+      return view.end === 'removed' ? C.ended.removed : view.end === 'class' ? C.ended.class : view.end === 'closed' ? C.ended.closed(machine) : view.end === 'no-link' ? (away ?? silentWords(machine)) : view.end === 'window' ? C.ended.window : seen ? C.ended.failed(machine) : C.ended.notShown(machine);
   }
 }
 
@@ -134,7 +136,8 @@ export function AgentGroup({ remote, machine, onShow }: { remote: RemoteBrowser;
   const tabs = listedTabs(state);
   const shownId = state.showing ? (state.shown?.tabId ?? null) : null;
   const stop = tabStop(tabs.map((tab) => tab.tabId), shownId);
-  const status = remoteStatus(state.view, state.inventory, machine, state.seen);
+  const away = useLinkWords(machineOf(client.appSessionId), machine);
+  const status = remoteStatus(state.view, state.inventory, machine, state.seen, away);
   const label = C.group(machine);
   const connecting = state.view.kind === 'connecting';
   return (
@@ -410,7 +413,8 @@ export function RemoteCanvas({ remote, machine, draw = drawJpeg }: RemoteCanvasP
     if (held) client.input({ kind: 'blur' });
   };
 
-  const status = remoteStatus(state.view, state.inventory, machine, state.seen);
+  const away = useLinkWords(machineOf(client.appSessionId), machine);
+  const status = remoteStatus(state.view, state.inventory, machine, state.seen, away);
   const stale = frame !== null && state.stream !== 'live';
   // the view's kind words what is wrong with the view; the stream's state only what is wrong with this tab's stream
   const overlay = status ?? (state.stream === 'stopped' ? C.stopped : state.stream === 'waiting' ? C.waiting : frame === null || state.stream === 'opening' ? C.loading : null);

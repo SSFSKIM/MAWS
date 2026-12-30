@@ -20,6 +20,7 @@ import { ShareSheet } from './share/ShareSheet'; // P5 O8 M6b
 import { EnrollNewMachine } from '../settings-tab/org/EnrollSheet'; // 2026-12-01: the picker's Enroll with a code…
 import { Picker } from '../machines-add/Picker'; // board 934: Add machine…'s picker
 import { RunSheet } from '../machines-add/RunSheet'; // board 934: a run over SSH
+import { SetUpMachine } from '../machine/setup/ReadySheet'; // RW11 H2
 import { RenameDialog } from './RenameDialog';
 import { Sheet, SheetForm } from './Sheet';
 import { useSetup } from './store';
@@ -64,7 +65,9 @@ export function SessionDialogs() {
     case 'renameProject': // the project registry: Rename… at one location's machine
       return <RenameProjectSheet key={open.address} address={open.address} name={open.name} />;
     case 'enrollMachine': // 2026-12-01: the picker's Enroll with a code…
-      return <EnrollNewMachine onClose={closeDialog} />;
+      return <EnrollNewMachine chat={open.chat ?? null} onClose={closeDialog} />;
+    case 'setUpMachine': // RW11 H2
+      return <SetUpMachine key={open.machine} machine={open.machine} press={open.press} />;
     case 'addMachine': // board 934: Add machine… and the Org page's Enroll a machine…
       return <Picker chat={open.chat} />;
     case 'sshAdd': // board 934: the run's sheet; one component across Try again, which moves it to the new run

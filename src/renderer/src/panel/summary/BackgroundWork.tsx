@@ -12,7 +12,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import type { Peer } from '@shared/peers/model';
 import { machineOf } from '@shared/machine/address';
-import { useMachineMark } from '../../app/machine-mark';
+import { greyWords, useMachineMark } from '../../app/machine-mark';
 import { readable, useHoldsWhileShown, useSameWhileShown, useShown, useWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { useDrivenJobs } from '../../lane-a/jobs/lane-jobs';
@@ -42,7 +42,6 @@ import { goToCall } from '../../transcript/far/go';
 import type { TurnId } from '../../transcript/model/rows';
 import { EarlierNote, useLeftOut } from '../../lane-b/EarlierNote'; // RW10 G13
 import { Mark } from '../../ui/Mark';
-import { STANDING_COPY } from '../../ui/standing';
 import { UnavailableButton } from '../../ui/tip';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
@@ -322,7 +321,7 @@ function LastWords({ appSessionId, node }: { appSessionId: AppSessionId; node: T
 function Output({ appSessionId, node, live }: { appSessionId: AppSessionId; node: TaskNode; live: boolean }) {
   const { tail, again, ref } = useOutputTail(appSessionId, node, true);
   const machine = useMachineMark(appSessionId);
-  const words = tail.phase === 'reading' && !machine.local && machine.offline ? STANDING_COPY.offline(machine.name) : outputWords(tail);
+  const words = tail.phase === 'reading' && !machine.local && machine.offline ? greyWords(machine) : outputWords(tail);
   return (
     <div data-part="output" className="mr-1.5 mb-1.5 ml-[29px] flex min-w-0 flex-col items-start">
       {/* its room is taken from the first line, so what is under it does not jump as it is read */}

@@ -83,6 +83,12 @@ export interface Adopting {
 
 export type { Holder, StartIn };
 
+/** What `onInput` tells of the person's typing: that something left, that it ends a line, and that the host took that. */
+export type TypedInput = 'typed' | 'return' | 'sent';
+/** Whether the input sends a line: a Return, but not one inside a bracketed paste, which the shell only shows. */
+// eslint-disable-next-line no-control-regex -- the paste's own delimiters
+const endsLine = (data: string): boolean => /[\r\n]/.test(data.replace(/\x1b\[200~[\s\S]*?\x1b\[201~/g, ''));
+
 export interface TerminalInit {
   appSessionId: AppSessionId;
   holder?: Holder; // RW9 F5: absent, the session's own
@@ -158,6 +164,7 @@ class Entry implements TerminalHandle {
   observer: ResizeObserver | null = null;
   resizeTimer: Timer | null = null;
   size: { cols: number; rows: number } | null = null;
+  readonly heardBy = new Set<(what: TypedInput) => void>(); // `onInput`'s
   spawning: Promise<void> | null = null; // the spawn in flight, which a respawn awaits
   focusPending = false;
   start: Holder['start']; // RW9 F5
@@ -501,6 +508,13 @@ export class TerminalRegistry {
     this.dispose(entry);
   }
 
+  /** Hears that the person typed or pasted here, never what. */
+  onInput(id: TerminalId, heard: (what: TypedInput) => void): () => void {
+    const by = this.entries.get(id)?.heardBy;
+    by?.add(heard);
+    return () => void by?.delete(heard);
+  }
+
   /** Whether another machine may run this terminal's shell though none is shown for it: a start that wasn't answered, or a stream that was lost. It is asked. */
   async mayRun(id: TerminalId): Promise<boolean> {
     const entry = this.entries.get(id);
@@ -639,8 +653,12 @@ export class TerminalRegistry {
   private async writeInput(entry: Entry, data: string, typing: boolean): Promise<void> {
     const { ptyId, status } = entry.info;
     if (!ptyId || status !== 'running' || !data) return;
+    const tell = (what: TypedInput) => typing && entry.heardBy.forEach((heard) => heard(what));
+    const line = typing && entry.heardBy.size > 0 && endsLine(data);
+    tell(line ? 'return' : 'typed');
     if (!typing || !this.isRemote(entry)) {
-      await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
+      if (line && result.ok) tell('sent');
       return;
     }
     const sequence = ++entry.inputSequence;
@@ -649,6 +667,7 @@ export class TerminalRegistry {
       const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
       refusal = result.ok ? null : inputRefusal(result.error.issues);
       if (!result.ok && refusal === null) return; // a different failure isn't evidence of acceptance
+      if (line && result.ok) tell('sent');
     }
     if (entry.disposed || entry.info.ptyId !== ptyId || sequence < entry.inputAnswered) return;
     entry.inputAnswered = sequence;

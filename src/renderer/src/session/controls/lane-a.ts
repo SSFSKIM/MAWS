@@ -113,7 +113,6 @@ export const LANE_A_WORDS = {
   // (C133): three states in a person's words, a refusal it asks again after read as the read it is
   agentReading: (machine: string) => `Reading from ${machine}…`,
   agentNoRows: 'Nothing from this agent yet',
-  agentOffline: (machine: string) => `${machine} isn’t reachable`,
   // an older page the link could not carry (fix wave 2): the reason main gave, and a way to ask again
   olderFailed: (reason: string) => `Older messages didn’t load: ${reason}`,
   retry: 'Retry',

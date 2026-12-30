@@ -5,6 +5,7 @@
 // bound lines are the spec's, character for character (its straight apostrophes kept throughout the sheet's words).
 // P5 O8 M5b: and the Add owner sheet's (`OWNER`), with the endpoint's `grade` refusal both sheets can meet.
 import type { OrgPolicyLine, OrgPolicyOutcome } from '@shared/ipc/schema/org';
+import { silentWords } from '@shared/machine/condition';
 
 export type ShareAccess = 'private' | 'listed' | 'org-view' | 'org-converse';
 export type ShareGrade = 'list' | 'view' | 'converse' | 'approve';
@@ -23,7 +24,7 @@ export const REFUSALS: Readonly<Record<string, Said>> = {
   'signed-out': () => 'Sign this Mac in to the org to change who can reach this session',
   malformed: () => "This change couldn't be made as it was asked",
   empty: () => 'Nothing has changed',
-  offline: (machine) => `${machine} is offline: its sessions' reach can change once it's back`,
+  offline: (machine) => `${silentWords(machine)}: its sessions' reach can change once it's back`,
   'not-supported': (machine) => `${machine}'s sminos can't keep a session's reach yet. Update sminos on ${machine}, then open this again.`, // board 523: the remedy, and no version (the gate is a capability)
   unavailable: () => "Its reach can't be read right now",
   'changed-elsewhere': () => 'Changed elsewhere: reload',

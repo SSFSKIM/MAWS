@@ -100,7 +100,7 @@ describe('a question of a Mac that is offline', () => {
     await main([asked('q1'), asked('q2')], [{ session: S, row: ROW }]);
     mountTool();
     expect(cards()).toEqual(['q1', 'q2']);
-    expect(screen.getByText(/^studio is offline · as of \d+m ago$/)).toBeTruthy();
+    expect(screen.getByText(/^studio doesn’t answer · as of \d+m ago$/)).toBeTruthy();
     draft('q1');
     fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
     await settle();

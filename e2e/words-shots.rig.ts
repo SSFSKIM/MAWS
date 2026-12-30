@@ -3938,12 +3938,6 @@ async function orgM1(app: ElectronApplication, page: Page, harnessBuilt: boolean
     await at('machines');
     await openMenu(studio, trigger(studio));
   }, { check: menuShows(page, trigger(studio), [ORG.grant, ORG.ownersAction, ORG.reenroll, ORG.drop], studio), after: () => closeMenu(page) });
-  const up = group('machines').locator('[role="img"][tabindex="0"]');
-  const upWord = group('machines').getByText(ORG.machineState.up, { exact: true });
-  await shot(page, m1({ id: 'm1-org-up-tip', title: 'Settings, Org, a machine’s Up dot', how: 'Settings, Org, Machines; Tab to this machine’s dot', state: 'The green dot holding the keyboard, Up its tooltip', folders: ['settings-tab/org', 'ui'] }), async () => {
-    await at('machines');
-    await focusTip(page, up, upWord);
-  }, { check: tipShown(page, up, 'the Up dot', upWord) });
   const firstMachine = group('machines').getByRole('group', { name: firstSeeded.name, exact: true });
   const key = chevron(() => firstMachine, CUT_ORG.keyDetails);
   await shot(page, m1({ id: 'm1-org-key-open', title: 'Settings, Org, a machine’s key open', how: 'Settings, Org, Machines; the chevron on the first machine', state: 'The machine’s key id, out from behind the chevron', folders: ['settings-tab/org'] }), async () => {
@@ -9897,9 +9891,9 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
         await ready(saQuiet());
       }, { check: () => inView(sheet(page).getByText(ADD.willInstall('build-box'), { exact: true }), 'what will happen'), after: () => closeOverlays(page) });
 
-      await shot(page, sa({ id: 'add-machine-ready-no-claude', title: 'Add build-box, the name step, no Claude Code', how: 'As add-machine-ready-install, the host without Claude Code', state: 'The name step with the note that Claude Code isn’t installed, its install command and Copy' }), async () => {
+      await shot(page, sa({ id: 'add-machine-ready-no-claude', title: 'Add build-box, the name step, no Claude Code', how: 'As add-machine-ready-install, the host without Claude Code', state: 'The name step with the note that Claude Code isn’t there yet and that the last step installs it' }), async () => {
         await ready(saQuiet({ facts: { os: 'Linux', arch: 'x86_64', user: 'dev', home: '/home/dev', claude: false } }));
-      }, { check: () => inView(sheet(page).getByText(ADD.claudeCommand, { exact: true }), 'the command'), after: () => closeOverlays(page) });
+      }, { check: () => inView(sheet(page).getByText(ADD.noClaude('build-box'), { exact: true }), 'the note'), after: () => closeOverlays(page) });
 
       await shot(page, sa({ id: 'add-machine-ready-enroll', title: 'Add build-box, the name step, mawsd already there', how: 'The picker, build-box, a host that runs this build’s mawsd, not enrolled', state: '“build-box already runs mawsd. Nothing is installed.”; Enroll' }), async () => {
         await ready(saQuiet({ mawsd: { ref: BUILD_BOX_REF, running: true, commit: SCENE_BUILD.sha.slice(0, 9), installed: SA_CURRENT, keys: { enrollment: 'none', name: null, org: null, ref: BUILD_BOX_REF, delegated: false, keyId: null } } }));
@@ -9980,27 +9974,17 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
         await installed(host, saMatch(host, { approvals: [{ reason: 'stale', kept: false }] }), 'failed');
       }, { check: () => inView(sheet(page).locator('[data-failure]'), 'the card'), after: () => closeOverlays(page) });
 
-      await shot(page, sa({ id: 'add-machine-done-no-claude', title: 'Add gpu-2, added, no Claude Code', how: 'The picker, gpu-2, a host without Claude Code, Install', state: 'Added gpu-2., the note that Claude Code isn’t installed with its command; Done' }), async () => {
-        const host = saOther('gpu-2', 'gpu2abcdef0123456789xy', 'gpu2KeyId0000000000001', { facts: { os: 'Linux', arch: 'x86_64', user: 'dev', home: '/home/dev', claude: false } });
-        await run(host, 'gpu-2');
-        await atStep(page, 'ready');
-        await press(page, ADD.install);
-        await atStep(page, 'done');
-      }, { check: async () => {
-        await inView(sheet(page).getByText(ADD.added('gpu-2'), { exact: true }), 'Added');
-        await inView(sheet(page).getByText(ADD.claudeCommand, { exact: true }), 'the command');
-      }, after: () => closeOverlays(page) });
-
-      await shot(page, sa({ id: 'add-machine-already', title: 'Add gpu-1, already in the org', how: 'The picker, gpu-1, a host the org already lists', state: '“gpu-1 is already enrolled as gpu-1.”; Done' }), async () => {
+      await shot(page, sa({ id: 'add-machine-already', title: 'Add gpu-1, already in the org', how: 'The picker, gpu-1, a host the org already lists', state: '“gpu-1 is already enrolled as gpu-1.”, and the last step waiting for it to answer' }), async () => {
         const host = saOther('gpu-1', GPU_1_REF, 'gpu1KeyId0000000000001', { mawsd: { ref: GPU_1_REF, running: true, commit: SCENE_BUILD.sha.slice(0, 9), installed: SA_CURRENT, keys: { enrollment: 'org-listed', name: 'gpu-1', org: 'e2e-org', ref: GPU_1_REF, delegated: false, keyId: 'gpu1KeyId0000000000001' } } });
         await run(host, 'gpu-1');
-        await atStep(page, 'done');
-      }, { check: () => inView(sheet(page).getByText(ADD.already('gpu-1', 'gpu-1'), { exact: true }), 'already'), after: () => closeOverlays(page) });
+      }, { check: () => inView(page.locator('[data-machine-ready]').getByText(ADD.already('gpu-1', 'gpu-1'), { exact: true }), 'already'), after: () => closeOverlays(page) });
 
-      await shot(page, sa({ id: 'add-machine-done', title: 'Add build-box, added', how: 'As add-machine-ready-install, Install pressed and approved', state: 'Every step done, Added build-box.; Done' }), async () => {
+      await shot(page, sa({ id: 'add-machine-done', title: 'Add build-box, added', how: 'As add-machine-ready-install, Install pressed and approved', state: 'Added, and waiting for build-box to answer; How it went; Done' }), async () => {
         const host = saQuiet();
-        await installed(host, saMatch(host), 'done');
-      }, { check: () => inView(sheet(page).getByText(ADD.added('build-box'), { exact: true }), 'Added'), after: () => closeOverlays(page) });
+        await ready(host, saMatch(host));
+        await press(page, ADD.install);
+        await expect(page.locator('[data-machine-ready="waiting"]')).toBeVisible({ timeout: 60_000 }); // RW11 H2: the last step
+      }, { check: () => inView(page.locator('[data-machine-ready="waiting"]'), 'the last step'), after: () => closeOverlays(page) });
       // last: it leaves a signed state in the signer's slot, which the scenes before it need empty
       await shot(page, sa({ id: 'add-machine-done-pending', title: 'Add jump-1, signed, not yet confirmed', how: 'The picker, jump-1, Install; the hub refused the signed version and the signer holds it', state: 'Done, with what is pending and where Settings › Org shows it' }), async () => {
         const host = saOther('jump-1', 'jump1abcdef0123456789x', 'jump1KeyId000000000001');

@@ -178,7 +178,7 @@ describe('opened from its row', () => {
     mount();
     await settle();
     expect(screen.getByRole('heading', { name: 'harbour-import' })).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('studio doesn’t answer · last seen 3h ago');
+    expect(screen.getByRole('status').textContent).toBe('studio doesn’t answer · last heard from 3h ago');
     expect(document.activeElement).toBe(card('q1'));
     expect(within(card('q1')!).getByText('Question q1?')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Send/ })).toBeTruthy();
@@ -212,7 +212,7 @@ describe('opened from its row', () => {
     mount(APP);
     await settle();
     expect(screen.getByRole('heading', { name: OFFLINE.session('studio') })).toBeTruthy(); // its question stands once
-    expect(screen.getByRole('status').textContent).toMatch(/^studio doesn’t answer · last seen (1d ago|yesterday)$/); // since its Mac was last heard
+    expect(screen.getByRole('status').textContent).toMatch(/^studio doesn’t answer · last heard from (1d ago|yesterday)$/); // since its Mac was last heard
     expect(document.activeElement).toBe(card('q1'));
   });
 
@@ -592,7 +592,7 @@ describe('when its Mac goes with its chat on screen', () => {
     expect(screen.getByTestId('chat')).toBe(chat);
     expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
     expect(draft.value).toBe('half a message');
-    expect(screen.getByRole('status').textContent).toBe('studio doesn’t answer');
+    expect(screen.getByRole('status').textContent).toBe('studio doesn’t answer See studio');
     expect(here()!.dataset.whatWaits).toBe('over');
     expect(here()!.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('button', { name: /Question q1/ }).getAttribute('aria-expanded')).toBe('false'); // a line until chosen

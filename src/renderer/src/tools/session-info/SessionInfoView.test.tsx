@@ -491,6 +491,6 @@ describe('session info for another machine’s terminal session', () => {
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-06T00:00:00Z', generation: 1, carrier: 'relay', capabilities: [] }]);
     useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
     mount({ ...ctxOf(REMOTE), session: null });
-    expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini is offline');
+    expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini doesn’t answer');
   });
 });

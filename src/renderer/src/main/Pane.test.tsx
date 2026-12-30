@@ -22,6 +22,7 @@ import type { RemoteView } from '@shared/ipc/schema/remote';
 import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { useHubAccess } from '../stores/hub-access';
 import { applyIntent, standLine, useIntents } from '../stores/intents';
+import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -88,7 +89,7 @@ function holdAcross(appSessionId: AppSessionId) {
   expect(statusLine()?.dataset.linkPhase).toBe('reconnecting');
   fireEvent.change(kept().draft, { target: { value: 'a draft typed before the outage, and during it' } });
   act(() => vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS));
-  expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
+  expect(statusLine()?.textContent).toBe('Studio doesn’t answer See Studio');
 
   link('up');
   expect(statusLine(), 'the line goes at up').toBeNull();
@@ -137,7 +138,7 @@ describe('a session tab of another machine through an outage', () => {
     expect(statusLine()?.dataset.linkWords).toBe('middle');
     expect(screen.queryByText('Opening on Studio…')).toBeNull();
     link('down', { generation: 0 }); // the first attempt failed
-    expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
+    expect(statusLine()?.textContent).toBe('Studio doesn’t answer See Studio');
     link('up');
     expect(statusLine()).toBeNull();
     expect(screen.getByRole('status').textContent, 'the pane, opening the session there').toBe('Opening on Studio…');
@@ -152,7 +153,7 @@ describe('a session tab of another machine through an outage', () => {
     expect(screen.queryByRole('region', { name: 'Messages being sent' })).toBeNull();
     act(() => (applyIntent(waiting(REMOTE)), standLine(waiting(REMOTE).id)));
     const buttons = () => within(screen.getByRole('region', { name: 'Messages being sent' })).getAllByRole('button').map((button) => button.textContent);
-    expect(statusLine()?.textContent).toBe('Studio doesn’t answer');
+    expect(statusLine()?.textContent).toBe('Studio doesn’t answer See Studio');
     expect(screen.getByText('and run the tests')).toBeTruthy();
     expect(buttons(), 'no Edit: there is no box to put the words in').toEqual(['Cancel', 'Dismiss']);
     link('up');
@@ -172,7 +173,14 @@ describe('a session tab of another machine through an outage', () => {
     passes(5_000);
     expect(statusLine()).toBeNull();
     says({ state: 'last-known', reason: 'service' });
-    expect(statusLine()?.textContent).toBe('Studio answers, but the service that runs its sessions doesn’t');
+    expect(statusLine()?.textContent).toBe('Studio answers, but the service that runs its sessions doesn’t See Studio');
+    const facts = { parts: { sminos: { is: 'down', why: 'not-running', looked: new Date().toISOString() } }, needs: { session: ['sminos'] } };
+    link('up', { rights: ['spawn'], said: { heard: { at: new Date().toISOString(), live: true, may: { chat: true, terminal: true, folder: true }, facts } } } as unknown as Partial<MachineState>);
+    expect(statusLine()?.textContent, 'the machine’s own word for it, where it has one').toBe('sminos isn’t running on Studio See Studio');
+    act(() => screen.getByRole('button', { name: 'See Studio' }).click());
+    expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE });
+    act(() => useLayout.setState({ destination: null }));
+    link('up');
     says({ state: 'last-known', reason: 'ended' });
     expect(statusLine()?.textContent).toBe('Studio stopped sending this session’s updates');
     says({ state: 'catching-up' });
@@ -206,7 +214,7 @@ describe('a session tab of another machine through an outage', () => {
     expect(statusLine()).toBeNull();
     expect(kept().draft).not.toBe(before);
     link('down', { refusal: 'removed' });
-    only('This Mac is no longer allowed on Studio');
+    only('This Mac is no longer allowed on Studio See Studio');
     act(() => useMachines.getState().applyRoster([here]));
     only('Studio is no longer one of your machines');
     // RW11 H3: what the person wrote here and didn't send is said under it, and no other time

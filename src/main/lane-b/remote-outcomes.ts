@@ -3,7 +3,7 @@
 //
 // An act's `ActOutcome` (which never rejects) as the command's own result: `done` its output, checked with the link
 // surface's codec as `dispatchOverLink` checks a call's; `failed` the error as the command's; `refused` by §F, but A4's
-// `offline` ("Not sent: <machine> is offline", which the composer shows with Send again) and the channel's image bound;
+// `offline` ("Not sent: <machine> doesn't answer", which the composer shows with Send again) and the channel's image bound;
 // `not-sent` (the machine tombstoned it: nothing ran) and `unknown` (it may have run; its answer is lost) in words, with
 // `issues.unknown` naming why. An act the channel carried and whose outcome hasn't come by the pending bound answers
 // `pendingResult`: the act goes on querying. RW6: a send's or a Stop's names the act (`issues.pending`), and the window
@@ -28,6 +28,7 @@ import { isWakingWhy } from '@shared/sessions/waking';
 import { LINK_REGISTRY } from '../machines/link-surface';
 import { refusalError } from '../machines/remote/dispatch';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
+import { silentWords } from '@shared/machine/condition';
 import { answersClosed, cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
 import type { RemoteSessionState } from './remote-session';
 
@@ -59,12 +60,12 @@ export const REMOTE_GAPS: Readonly<Partial<Record<ControlKey, string>>> = {
  * sentence, the code in `issues.refusal`, so a control shows `error.message` as it is; any other keeps today's sentence.
  */
 export function refusalResult(name: CommandName, machine: string, code: string): CommandResult<CommandName> {
-  const today = code === 'offline' ? failure('host_unavailable', `Not sent: ${machine} is offline`) : code === 'not-sent' ? failure('host_unavailable', `Not sent: ${machine} never received it`) : refusalError(name, machine, { code });
+  const today = code === 'offline' ? failure('host_unavailable', `Not sent: ${silentWords(machine)}`) : code === 'not-sent' ? failure('host_unavailable', `Not sent: ${machine} never received it`) : refusalError(name, machine, { code });
   if (name === 'session.answer') {
     if (code === 'not-offered') return failure('internal', `Not answered: update MAWS on ${machine} to verify this request`, { refusal: code });
     // Keep the reason for the adapter: a refusal after acknowledgement can be an older engine host.
     if (code === 'unavailable') return failure('host_unavailable', `Not answered: the session on ${machine} is unavailable`, { refusal: code });
-    if (code === 'offline' || code === 'not-sent') return failure('host_unavailable', `Not answered: ${machine} ${code === 'offline' ? 'is offline' : 'never got it'}`, { refusal: code });
+    if (code === 'offline' || code === 'not-sent') return failure('host_unavailable', `Not answered: ${code === 'offline' ? silentWords(machine) : `${machine} never got it`}`, { refusal: code });
     // Every refusal keeps its code: it is the card's proof that an answer it showed unconfirmed was never applied.
     if (!today.ok) return failure(today.error.code, today.error.message, { refusal: code });
   }

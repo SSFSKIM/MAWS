@@ -41,12 +41,12 @@ export function whoseLocalhost(tab: Pick<BrowserTab, 'url' | 'machine'>, chat: M
 /** A machine as the browser names it: this Mac by that name, since the page beside it is another machine's. */
 export const useNamed = (machine: MachineRef): string => useMachines((s) => (machine === ipc.localMachine ? BROWSER_COPY.thisMac : machineName(s.machines, machine, ipc.localMachine)));
 
-/** Why a port of the machine isn't open here; null: its own words say it. */
-export function refusalWords(why: ForwardRefusal | null, machine: string): string | null {
+/** Why a port of the machine isn't open here; null: its own words say it. `away`: what is said of its link now, where that isn't up. */
+export function refusalWords(why: ForwardRefusal | null, machine: string, away: string | null): string | null {
   const copy = BROWSER_COPY.forwarded;
   switch (why) {
     case 'unreachable':
-      return copy.unreachable(machine);
+      return away ?? copy.unavailable(machine);
     case 'grade':
       return copy.notAllowed(machine);
     case 'not-offered':

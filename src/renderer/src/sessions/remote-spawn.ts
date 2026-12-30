@@ -29,6 +29,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf, machineOf } from '@shared/machine/address';
 import { HOME_CHECKOUT, type SessionSpawnInput } from '@shared/ipc/schema/session';
 import type { Location } from '@shared/sessions/intent';
+import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
@@ -116,6 +117,8 @@ export const SPAWN_WORDS = {
   cancelled: 'Not started: the confirmation was cancelled',
   grade: (machine: string) => `You can’t start sessions on ${machine}; ask its owner for the right to`,
   ceiling: (machine: string) => `${machine} doesn’t start sessions in this permission mode; choose a stricter mode`,
+  startIn: (mode: StricterMode) => `Start in ${PERMISSION_MODE_LABELS[mode]}`,
+  lowered: (machine: string) => `${machine} starts chats from this Mac in ${PERMISSION_MODE_LABELS.default}`,
   notOffered: (machine: string) => `${machine} doesn’t take new sessions from this Mac yet; update MAWS on ${machine}`,
   malformed: (machine: string) => `${machine} couldn’t read the request; update MAWS on ${machine}`,
   unknown: (machine: string) => `Couldn’t confirm whether it started on ${machine} yet`,
@@ -159,8 +162,26 @@ export interface SpawnRequest {
   doc: ComposerDoc; // the composer's document, its attachments with it
   intent: { model: string | null; effort: string | null; location: Location | null }; // as drawn; the setup store's, once its writes settle, wins
   mode: string; // the composer's permission mode as drawn; the intent's own, once its writes settle, wins
+  own?: string; // the person's default mode: one that is this was not picked for this chat
   fresh?: boolean; // the person chose "Start a new session": a new attempt key, the held one let go
 }
+
+/**
+ * RW11 H2: whether a start refused for its mode is asked again in the stricter `default`. A machine nobody set up yet starts
+ * chats from elsewhere in no looser one, and a New chat begins in the person's own; a mode they picked for this chat is
+ * theirs to change, for they may mean to leave it alone.
+ */
+export const lowers = (mode: string, own: string | undefined): boolean => mode === own && mode !== 'default' && mode !== 'plan';
+
+/** The machine's own order (src/endpoint/policy.ts). */
+const LOOSER = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
+const looseness = (mode: string): number => (LOOSER.includes(mode) ? LOOSER.indexOf(mode) : LOOSER.length);
+export type StricterMode = 'default' | 'plan';
+/** The mode to offer where a machine refused `refused` for its looseness and the chat is in `now`: null, where that is stricter already, or nothing is. */
+export const stricterMode = (refused: string, now: string): StricterMode | null =>
+  looseness(now) < looseness(refused) || refused === 'plan' ? null : refused === 'default' ? 'plan' : 'default';
+/** The mode of a start asked for again in `instead`: never a looser one than the chat is in by now. */
+export const lowered = (instead: 'default' | undefined, now: string): string => (instead === undefined || looseness(now) < looseness(instead) ? now : instead);
 
 const setSpawning = (tab: AppSessionId, words: string | null) =>
   useRemoteSpawn.setState((s) => {
@@ -175,10 +196,18 @@ const setSpawning = (tab: AppSessionId, words: string | null) =>
 // person checks the machine first, and only a deliberate Send starts again)
 // `startNew`: the person may choose to start a new session anew (an unknown asked again, still unknown)
 // `trust` (P5 O7 M9): the machine refused an untrusted checkout, and its trust card is offered (RemoteSetupSheet.tsx)
-export type SpawnOutcome = { started: true; note?: string } | { started: false; words: string; again: 'check' | 'retry' | null; startNew?: true; trust?: true };
+export type SpawnOutcome = { started: true; note?: string } | { started: false; words: string; again: 'check' | 'retry' | null; startNew?: true; trust?: true; ceiling?: string /* the mode it was refused for */; checked?: true /* it was a check on an earlier start */ };
 
 /** Starts the session on the target's machine and moves the tab there. */
 export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge = ipc): Promise<SpawnOutcome> {
+  const current = sameChatReader();
+  const outcome = await spawnOnce(request, client);
+  // one that checked on an earlier start tells of that one: its refusal is the person's to answer
+  if (outcome.started || outcome.ceiling === undefined || outcome.checked === true || !lowers(outcome.ceiling, request.own) || !current()) return outcome;
+  return spawnOnce({ ...request, fresh: false }, client, 'default'); // refused, so nothing was started
+}
+
+async function spawnOnce(request: SpawnRequest, client: MawsBridge, instead?: 'default'): Promise<SpawnOutcome> {
   const { from, target, s, doc } = request;
   const current = sameChatReader();
   const changed = { started: false, words: SPAWN_WORDS.cancelled, again: null } as const;
@@ -189,7 +218,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   if (!current() || !chatVisible(from, true)) return changed;
   const settled = useSetup.getState().intents.get(from);
   const intent = settled ?? request.intent;
-  const mode = settled?.permissionMode ?? request.mode;
+  const mode = lowered(instead, settled?.permissionMode ?? request.mode);
   const { checkout } = target;
   if (checkout === null) return { started: false, words: SPAWN_WORDS.noPlace(target.name), again: null }; // 2026-11-06
   const home = checkout === HOME_CHECKOUT;
@@ -238,17 +267,17 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
     // still unknown, the person may choose to start a new session.
     if (unknown && wasUnknown) return { started: false, words: SPAWN_WORDS.stillUnknown(target.name), again: 'check', startNew: true };
     if (unknown) return { started: false, words: SPAWN_WORDS.unknown(target.name), again: 'check' };
-    if (!result.ok) return { started: false, words: spawnErrorWords(result.error, target.name, home), again: 'retry' };
+    if (!result.ok) return { started: false, words: spawnErrorWords(result.error, target.name, home), again: 'retry', ...((result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'ceiling' && { ceiling: input.permission_mode, ...(again !== null && { checked: true as const }) }) };
     if (result.value.status === 'refused' && result.value.reason === 'untrusted') return { started: false, words: home ? SPAWN_WORDS.untrustedHome(target.name) : SPAWN_WORDS.untrusted(target.name), again: null, trust: true }; // P5 O7 M9
     if (result.value.status !== 'ok') return { started: false, words: refusedWords(result.value.reason, target.name, home), again: 'retry' };
     spawned = result.value.appSessionId;
   } finally {
     setSpawning(from, null);
   }
-  return finishSpawn(request, client, spawned, handed ? 'send' : editKept ? 'edit' : 'brief');
+  return finishSpawn(request, client, spawned, handed ? 'send' : editKept ? 'edit' : 'brief', mode === instead);
 }
 
-function finishSpawn({ from, target, doc }: SpawnRequest, client: MawsBridge, spawned: AppSessionId, message: 'brief' | 'edit' | 'send' | 'unsent'): SpawnOutcome {
+function finishSpawn({ from, target, doc }: SpawnRequest, client: MawsBridge, spawned: AppSessionId, message: 'brief' | 'edit' | 'send' | 'unsent', stricter = false): SpawnOutcome {
   unconfirmed.delete(from);
   markSpawnedHere(spawned); // P5 O7 M8: it leads its sidebar group until its first turn ends
   if (message !== 'brief') rememberRemoteDraft(spawned, doc);
@@ -258,5 +287,6 @@ function finishSpawn({ from, target, doc }: SpawnRequest, client: MawsBridge, sp
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);
   });
-  return message === 'edit' ? { started: true, note: SPAWN_WORDS.editKept(target.name) } : { started: true };
+  if (message === 'edit') return { started: true, note: SPAWN_WORDS.editKept(target.name) };
+  return stricter ? { started: true, note: SPAWN_WORDS.lowered(target.name) } : { started: true };
 }
