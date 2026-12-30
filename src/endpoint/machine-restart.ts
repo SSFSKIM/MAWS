@@ -95,16 +95,17 @@ export class MachineRestart {
       no = this.#refusal(ranks);
       if (no !== null) return refused(no);
     }
-    if (!shown(held, ranks)) return refused('changed');
+    const fault = this.#fault(part, renew);
+    if (fault === null || !shown(held, ranks)) return refused('changed');
     if (busy()) return refused('busy');
     this.#out.add(part);
     try {
       if (part === 'chats') {
-        const why = this.#fault(part, renew)?.older ? 'older' : renew.room();
+        const why = fault.older ? 'older' : renew.room();
         return why !== null ? refused(why) : this.#pressed(await renew.chats());
       }
       return this.#pressed(
-        await renew.endTerminals(async (now) => {
+        await renew.endTerminals(fault.id, async (now) => {
           const last = await this.#standing(member);
           return () => this.#refusal(last) === null && shown(now, last);
         }),

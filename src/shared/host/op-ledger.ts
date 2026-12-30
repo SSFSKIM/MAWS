@@ -237,9 +237,7 @@ export class OpLedger {
   #load(): void {
     let text: string;
     try {
-      const stat = lstatOrNull(this.#path);
-      if (stat === null) return;
-      if (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw new Error('is not a private regular file of this user');
+      if (ledgerFile(this.#path) === null) return;
       text = fs.readFileSync(this.#path, 'utf8');
     } catch (error) {
       return this.#close('unreadable', `it cannot be read (${(error as Error).message})`);
@@ -326,14 +324,7 @@ export class OpLedger {
         if (entry.result !== undefined) out.push(JSON.stringify({ opId, result: toWire(entry.result.value) }));
       }
     }
-    const temporary = `${this.#path}.${randomBytes(6).toString('base64url')}.tmp`;
-    try {
-      writeAll(temporary, 'wx', out.map((line) => `${line}\n`).join(''));
-      fs.renameSync(temporary, this.#path);
-    } catch (error) {
-      fs.rmSync(temporary, { force: true });
-      throw error;
-    }
+    beside(this.#path, out.map((line) => `${line}\n`).join(''), (temporary) => fs.renameSync(temporary, this.#path));
     syncDirectory(this.#dir);
   }
 
@@ -342,6 +333,38 @@ export class OpLedger {
     const created = lstatOrNull(this.#path) === null;
     writeAll(this.#path, 'a', `${JSON.stringify(record)}\n`);
     if (created) syncDirectory(this.#dir);
+  }
+}
+
+/**
+ * RW11 H5: throws where a ledger that is opened now as `dir/name` could not write: what its opening checks of the file,
+ * an open for append, and a file written whole beside it as its compaction does. Nothing is written to the ledger, and
+ * none is made. Asked by who doesn't own it, while its owner may be writing.
+ */
+export function tryLedger(dir: string, name: string): void {
+  const path = join(dir, name);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (ledgerFile(path) !== null) fs.closeSync(fs.openSync(path, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW));
+  beside(path, ' '.repeat(4096), (temporary) => fs.unlinkSync(temporary)); // a block, so that a full disk can't take it into one that it has already
+  syncDirectory(dir);
+}
+
+/** The ledger's file, or null where there is none; one that isn't a private regular file of this user is refused. */
+function ledgerFile(path: string): fs.Stats | null {
+  const stat = lstatOrNull(path);
+  if (stat !== null && (stat.isSymbolicLink() || !stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)) throw new Error('is not a private regular file of this user');
+  return stat;
+}
+
+/** `text` in a new file beside `path`, fsynced and given to `then`; removed where either fails. */
+function beside(path: string, text: string, then: (temporary: string) => void): void {
+  const temporary = `${path}.${randomBytes(6).toString('base64url')}.tmp`;
+  try {
+    writeAll(temporary, 'wx', text);
+    then(temporary);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
   }
 }
 

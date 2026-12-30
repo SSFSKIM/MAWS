@@ -41,7 +41,7 @@ From the code of the base, by reading; each is proved by a test or a hosted run 
 
 No press ever kills a part.
 
-**[binding — a successor that can't write may end chats that ran]** The handover needs room: the ledger opens, takes a write and a sync, and the disk has what taking the chats up again needs, with a margin. This is looked at when the press comes and again in the step before the handover. A chats' part that stopped is started only where there is room too, since that one takes up the same chats. Where it fails the press is refused, or the handover doesn't happen, and the part serves on: "MAWS can't write on M now. Its disk may be full." Only where the free space itself was found too small does it say that it is.
+**[binding — a successor that can't write may end chats that ran]** The handover needs room: the ledger opens for writing, a file beside it takes a write and a sync (the ledger itself is written nothing), and the disk has what taking the chats up again needs, with a margin. This is looked at when the press comes, at the quiet moment, and again in the step before the handover. A chats' part that stopped is started only where there is room too, since that one takes up the same chats. Where it fails the press is refused, or the handover doesn't happen, and the part serves on: "MAWS can't write on M now. Its disk may be full." Only where the free space itself was found too small does it say that it is.
 
 ## What stops, asked of the host
 
@@ -51,26 +51,27 @@ No press ever kills a part.
 - It starts and wakes nothing. It reads what `mawsd` and its endpoint hold already and, where the terminal service runs, that service's list.
 - It gives `stops` and `goesOn`: chats and sessions this reader may see in the machine's listing, terminals of sessions this reader may view, and pages open in the machine's own browser for such sessions. Each has a kind, an address and, for a terminal, its folder. Titles are the window's to add, from what it has already.
 - A terminal is told only to one who also has the right to terminals there. The asker may name the chats not started yet that it holds terminals for, and those are told too. A manager without that right is always told that which terminals run isn't known.
+- What runs under a chat is told by the record of the engine session it runs as now. An older record of the same chat, from before a `/clear`, says nothing of it, and where two can't be told apart it is left out.
 - What the reader may not see is left out of the lists, and the answer is byte for byte the one of a host without it. The sentence that other people's work there may be interrupted is the window's and always stands.
 - What it can't find out is `known: false`, never an empty list.
 - It gives `start`, a random word for what was shown: the part as it stands and, where terminals would end, exactly the ones in the list. Another process, another fault or another terminal that this reader may see makes another word; a hidden one doesn't. It gives one only where there is something to press: a part with a fault of the table, or an older terminal service with a terminal in it that this reader is told of. Otherwise it says `nothing`, the same for a resting part, a well one, and an older terminal service that holds only what this reader may not see. So the word tells nobody that a part rested or woke, and nobody ends terminals none of which they were shown.
 
-An older terminal service is told in the same way: `machine.check` answers, beside the statement and not in it, `older: true` where the reader may manage and is told of a terminal in it. X12's statement stays free of anything that comes from a session.
+An older terminal service is told in the same way: `machine.check` answers, beside the statement and not in it, `older: true` where `machine.stops` would answer the reader and tell them of a terminal in it. X12's statement stays free of anything that comes from a session.
 
 ## The restart
 
 **[binding]** `machine.restart {part, start}`, an act of the endpoint, `machine-admin`, with the step-up every such act takes, under the endpoint's own ledger.
 
-- *What was shown.* `start` is what `machine.stops` gave. Another one there, a part that is well again, or one for which this reader would now be told `nothing`: refused `changed`, nothing done, and the page reads the machine again. For terminals the comparing and the exit are one step, with no start let in between; one that would come is held for the new service.
+- *What was shown.* `start` is what `machine.stops` gave. Another one there, a part that is well again, or one for which this reader would now be told `nothing`: refused `changed`, nothing done, and the page reads the machine again. For terminals it is compared once before anything stands still for it, so a word that nobody was given holds up nobody. Then the comparing and the exit are one step, with no start let in between; one that would come is held for the new service.
 - *Bound.* The act names the machine's ref and travels on a channel opened under its key. Main keeps the binding (person, ref, keys) the question was asked under and sends nothing under another.
 - *One at a time.* A second press while one is out on that part is refused `busy`: "It is being restarted already."
 - *Its end.* `done` says that it was taken, the same whether it acts at once or waits for a quiet moment, since the difference would tell that somebody's tool runs. For chats the page says beforehand that it happens at the next quiet moment, and until then that it was asked, and when.
-- *The result* is the machine's statement: the part is well, told after the press. For that, "can't write" ends only when the new part has said that it can. A part that is well doesn't say that each chat was taken up; a chat that wasn't says so itself, where it is seen.
+- *The result* is the machine's statement: the part is well, told after the press. For that, "can't write" ends only when the ledger of the new part, another process, has answered. A part that is well doesn't say that each chat was taken up; a chat that wasn't says so itself, where it is seen.
 - *A `mawsd` that starts anew* forgets a handover that waited. The page sees the new start and the old fault, and offers the press again.
 - *A lost answer.* Main writes the press down before a copy leaves: the operation, the binding, the part and the time, no names. An unsettled one is asked about at the next channel and after a quit, for as long as the ledger answers, and never sent again. `mawsd` ending in the middle leaves it `expired`. Then the page says that M can't say whether that press did it, and what M says of itself now.
 - *An endpoint that can't write* refuses it, as every act. The page says so and gives the line to run there.
 
-**[binding]** The host gets one operation of its supervisor for this, `renew(part)`: start a part that has stopped, hand over one that runs (chats), or ask one to exit (terminals). It has no way to a kill.
+**[binding]** The host gets one operation of its supervisor for this, `renew(part)`: start a part that has stopped, hand over one that runs (chats), or ask one to exit (terminals). It can't kill anything that ran before the press; a successor it starts itself that never answers is stopped, as at any start. A terminal service that refuses this build is asked to exit only while it is the process the reader was shown. One that was asked and doesn't go is let go of after a while: the press is over, the place is held without an answer, and nothing is started in it.
 
 ## Update
 

@@ -36,6 +36,7 @@ class Renew implements MachineRenew {
   under: RestartPart | null = null;
   answers: Renewed = 'taken';
   readonly asked: string[] = [];
+  readonly ended: string[] = []; // the process each press named
   listed: () => void | Promise<void> = () => {};
   stands(part: RestartPart): PartStands {
     return part === 'chats' ? this.chatsStand : this.terminalsStand;
@@ -59,9 +60,10 @@ class Renew implements MachineRenew {
     this.asked.push('chats');
     return this.answers;
   }
-  async endTerminals(still: (held: HeldTerminal[]) => Promise<() => boolean>): Promise<Renewed> {
+  async endTerminals(id: string, still: (held: HeldTerminal[]) => Promise<() => boolean>): Promise<Renewed> {
     if (this.terminalsStand.is === 'runs' && !(await still(this.held ?? []))()) return 'changed';
     this.asked.push('terminals');
+    this.ended.push(id);
     return this.answers;
   }
 }
@@ -407,8 +409,9 @@ describe('the press', () => {
     const { f, renew, a, start } = await chats();
     renew.under = 'chats';
     expect(await press(f, a, { part: 'chats', start })).toBe('busy');
-    renew.terminalsStand = STOPPED;
+    renew.terminalsStand = { is: 'refuses', id: '41@at' };
     expect(await press(f, a, { part: 'terminals', start: (await stops(a, 'terminals')).start! })).toEqual(TAKEN);
+    expect(renew.ended).toEqual(['41@at']); // the one that was seen, and no other in its place
     renew.under = null;
     renew.answers = 'busy';
     expect(await press(f, a, { part: 'chats', start })).toBe('busy');
@@ -452,7 +455,7 @@ describe('the press', () => {
     const { start } = await stops(b, 'terminals');
     let still = 0;
     const whole = renew.endTerminals.bind(renew);
-    renew.endTerminals = (agrees) => ((still += 1), whole(agrees));
+    renew.endTerminals = (id, agrees) => ((still += 1), whole(id, agrees));
     expect(await press(f, b, { part: 'terminals', start: 'made up' })).toBe('changed');
     const [shown, hidden] = [renew.held, [shell('p2', { appSessionId: 'app-private' })]];
     renew.held = hidden;
@@ -489,8 +492,8 @@ describe('the press', () => {
     renew.held = [shell('p1', { appSessionId: 'app-seen' })];
     const { start } = await stops(b, 'terminals');
     const whole = renew.endTerminals.bind(renew);
-    renew.endTerminals = (still) =>
-      whole(async (held) => {
+    renew.endTerminals = (id, still) =>
+      whole(id, async (held) => {
         const agrees = await still(held);
         await grant(f, org.B, ['shell']); // after all it reads, and before the step of the exit
         return agrees;

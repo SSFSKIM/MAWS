@@ -31,22 +31,18 @@ describe('room for the chats’ part that would come', () => {
     before.begin('op-1', DAY, claim, () => null);
     before.finish('op-1', { fine: true });
     const name = before.name;
+    const whole = fs.readFileSync(file());
     expect([renew().room(), renew().room()]).toEqual([null, null]);
+    expect(fs.readFileSync(file()).equals(whole)).toBe(true); // a look is no write to it
+    expect(fs.readdirSync(join(dir, 'supervisor'))).toEqual(['ops.jsonl']);
     const after = ledgerOf();
     expect([after.closed, after.name, after.query('op-1', DAY, false)]).toMatchObject([null, name, { state: 'done', outcome: { fine: true } }]);
-    expect(fs.readFileSync(file(), 'utf8')).toMatch(/\}\n$/); // tidied as it opened
     expect(ROOM_BYTES).toBe(JOURNAL_MAX_BYTES);
   });
 
-  it('leaves a last record that lost only its newline, and cuts one that was torn, as the ledger’s own opening does', () => {
-    const before = ledgerOf();
-    before.begin('op-1', DAY, claim, () => null);
-    fs.truncateSync(file(), fs.statSync(file()).size - 1);
+  it('makes no ledger where there is none', () => {
     expect(renew().room()).toBeNull();
-    expect(ledgerOf().query('op-1', DAY, false)).toMatchObject({ state: 'expired' }); // held: nobody finished it
-    fs.appendFileSync(file(), '{"opId":"op-2","opCre');
-    expect(renew().room()).toBeNull();
-    expect(ledgerOf()).toMatchObject({ closed: null });
+    expect(fs.readdirSync(join(dir, 'supervisor'))).toEqual([]);
   });
 
   it('is not there on a disk with room for a small file and no more, counting the ledger, which is written whole again', () => {
@@ -66,6 +62,16 @@ describe('room for the chats’ part that would come', () => {
     fs.chmodSync(join(dir, 'supervisor'), 0o500);
     expect(renew().room()).toBe('no-write');
     fs.chmodSync(join(dir, 'supervisor'), 0o700);
+    ledgerOf().begin('op-1', DAY, claim, () => null);
+    fs.chmodSync(join(dir, 'supervisor'), 0o500); // it takes an append, and can't be written anew beside itself
+    expect(renew().room()).toBe('no-write');
+    fs.chmodSync(join(dir, 'supervisor'), 0o700);
+    for (const mode of [0o400, 0o644]) { // no append; open to others, which its opening refuses
+      fs.chmodSync(file(), mode);
+      expect(renew().room(), mode.toString(8)).toBe('no-write');
+    }
+    fs.chmodSync(file(), 0o600);
+    expect(renew().room()).toBeNull();
     expect(renew({ free: () => { throw new Error('no statfs here'); } }).room()).toBe('no-write');
   });
 });
@@ -97,7 +103,21 @@ describe('how a part stands', () => {
     expect(stands(crashed('incompatible', 5), 'terminals')).toEqual(first); // its count of shells moved, which is nobody's to know
     lock(42);
     expect(stands(crashed('incompatible', 5), 'terminals')).not.toEqual(first);
-    expect(stands(crashed('incompatible'))).toMatchObject({ is: 'refuses' });
+    expect(stands(crashed('incompatible'))).toEqual({ is: 'held' }); // no lock to name it by, so it is nothing to press
+  });
+
+  it('only what was seen is asked to go: the process that refused, handed on as its lock names it', async () => {
+    fs.mkdirSync(join(dir, 'pty'));
+    const lock = (pid: number) => fs.writeFileSync(join(dir, 'pty', 'host.lock'), JSON.stringify({ pid, procStart: `at-${pid}`, protocol: 3, buildId: 'b', socketPath: 's', startedAt: 'T' }));
+    const asked: unknown[] = [];
+    const service = renew({ host: { ...crashed('incompatible'), renew: (async (...args: unknown[]) => (asked.push(args[2]), 'taken')) as never } });
+    lock(41);
+    const seen = service.stands('terminals') as { id: string };
+    lock(42);
+    await expect(service.endTerminals(seen.id, async () => () => true)).resolves.toBe('changed');
+    lock(41);
+    await expect(service.endTerminals(seen.id, async () => () => true)).resolves.toBe('taken');
+    expect(asked).toEqual([{ pid: 41, procStart: 'at-41' }]);
   });
 });
 

@@ -681,11 +681,12 @@ describe('renew', () => {
 
   // An engine host that hands over: how often it was asked to, and what it says of the calls it has in flight.
   async function engine(options: Partial<FakeSupervisorOptions> = {}, inFlight = 0) {
-    const held = { inFlight, asked: 0, fail: false };
+    const held = { inFlight, asked: 0, fail: false, slow: async () => {} };
     const fake: FakeSupervisor = await startFake({
       counts: { liveSessions: 1, rows: 1 },
       register: (on) => {
         on('host.supervisorStatus', async () => calls(fake, held.inFlight) as never);
+        on('host.interest', () => held.slow());
         on('host.handover', async () => {
           held.asked++;
           if (held.fail) throw new Error('no drain here');
@@ -734,7 +735,7 @@ describe('renew', () => {
     held.inFlight = 0;
     fake.emit('host.supervisorStatus', calls(fake, 0) as never);
     await until(() => state(supervisor) === 'ready' && supervisor.snapshot('engine-host').pid !== fake.pid);
-    expect([held.asked, looked.mock.calls.length, supervisor.renewing('engine-host'), fake.exits, processes.kills]).toEqual([1, 1, false, [], []]);
+    expect([held.asked, looked.mock.calls.length, supervisor.renewing('engine-host'), fake.exits, processes.kills]).toEqual([1, 2, false, [], []]);
     expect(supervisor.snapshot('engine-host').restarts).toBe(0);
   });
 
@@ -753,6 +754,23 @@ describe('renew', () => {
     expect([held.asked, state(supervisor), supervisor.snapshot('engine-host').pid]).toEqual([0, 'ready', fake.pid]);
     await expect(supervisor.renew('engine-host', () => true)).resolves.toBe('taken');
     await until(() => held.asked === 1);
+  });
+
+  it('looks for room once more after what was sent is answered: without it the host isn’t asked, and serves on with what was held', async () => {
+    const order: string[] = [];
+    const { fake, supervisor, held } = await engine();
+    held.slow = async () => (await sleep(80), void order.push('answered'));
+    const looked = vi.fn(() => (order.push('looked'), looked.mock.calls.length === 1));
+    const sent = supervisor.dispatch('engine-host', 'host.interest', { sessions: [] });
+    await supervisor.renew('engine-host', looked);
+    await until(() => state(supervisor) !== 'ready');
+    const meanwhile = ping(supervisor); // held for whoever serves next
+    await expect(meanwhile).resolves.toMatchObject({ ok: true, value: { pid: fake.pid } });
+    await expect(sent).resolves.toMatchObject({ ok: true });
+    expect(order).toEqual(['looked', 'answered', 'looked']);
+    await sleep(60);
+    expect([held.asked, state(supervisor), supervisor.snapshot('engine-host').pid, supervisor.renewing('engine-host'), supervisor.handoverState('engine-host'), fake.exits]).toEqual([0, 'ready', fake.pid, false, null, []]);
+    expect(supervisor.snapshot('engine-host').restarts).toBe(0);
   });
 
   it('an update that waits already is held to the same look: without room it goes on waiting', async () => {
@@ -833,10 +851,11 @@ describe('renew', () => {
     // A pty host whose terminals are named after its process, so that an answer says which one gave it
     async function ptyHost(options: Partial<FakeSupervisorOptions> = {}) {
       const at = siblingProfile('pty-host');
+      const spawns: number[] = [];
       const runtime = (pid: number) => {
         let opened = 0;
         return createHostRuntime((on) => {
-          on('pty.spawn', async () => ({ ptyId: `${pid}-${++opened}` as never, pid: 4242 }));
+          on('pty.spawn', async () => (spawns.push(pid), { ptyId: `${pid}-${++opened}` as never, pid: 4242 }));
           on('pty.list', async () => ({ ptys: Array.from({ length: opened }, (_, i) => ({ ptyId: `${pid}-${i + 1}`, appSessionId: 'app-1', label: 't', pid: 4242, cwd: '/', shell: 'sh', cols: 80, rows: 24, spawnedAt: '2026-12-30T00:00:00.000Z', alive: true, paused: false, exit: null, offset: 0 })) }) as never);
         });
       };
@@ -846,8 +865,9 @@ describe('renew', () => {
       const supervisor = makeSupervisor({ 'pty-host': { onDemand: true, detached: detachedOptions({ files: filesOf(at), buildPolicy: 'serve' }) } });
       await supervisor.start();
       supervisor.wake('pty-host');
-      return { fake, supervisor };
+      return { fake, supervisor, at, spawns };
     }
+    const holderOf = (fake: FakeSupervisor) => ({ pid: fake.pid, procStart: processes.alive.get(fake.pid)! });
     const spawnOn = (supervisor: HostSupervisor) => supervisor.dispatch('pty-host', 'pty.spawn', spawnInput);
 
     it('is asked to exit once the look agrees; a terminal asked for meanwhile is the new service’s', async () => {
@@ -888,6 +908,11 @@ describe('renew', () => {
       await expect(late).resolves.toMatchObject({ ok: true, value: { ptyId: `${fake.pid}-2` } });
       expect([fake.exits, supervisor.renewing('pty-host')]).toEqual([[], false]);
       await expect(supervisor.renew('pty-host', async () => Promise.reject(new Error('no list')))).resolves.toBe('changed');
+      const throws = () => {
+        throw new Error('no last look');
+      };
+      await expect(supervisor.renew('pty-host', async () => throws)).resolves.toBe('changed');
+      expect(supervisor.renewing('pty-host')).toBe(false);
       expect(await spawnOn(supervisor)).toMatchObject({ ok: true });
     });
 
@@ -895,9 +920,42 @@ describe('renew', () => {
       const { fake, supervisor } = await ptyHost({ protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 } });
       await until(() => state(supervisor, 'pty-host') === 'crashed');
       const looked = vi.fn();
-      await expect(supervisor.renew('pty-host', looked)).resolves.toBe('taken');
+      await expect(supervisor.renew('pty-host', looked)).resolves.toBe('nothing'); // nobody said which
+      await expect(supervisor.renew('pty-host', looked, holderOf(fake))).resolves.toBe('taken');
       await until(() => state(supervisor, 'pty-host') === 'ready');
       expect([looked.mock.calls.length, fake.exits, processes.kills]).toEqual([0, ['now'], []]);
+    });
+
+    it('one that refuses in the place of the one that was seen is not asked, whether it was there first or came after', async () => {
+      const refuses = { protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 } };
+      const { fake, supervisor, at } = await ptyHost({ ...refuses, onExitNow: (own) => void own.die().then(() => (next = startFake(refuses, at))) });
+      let next: Promise<FakeSupervisor> | null = null;
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await expect(supervisor.renew('pty-host', vi.fn(), { pid: fake.pid, procStart: 'another start' })).resolves.toBe('taken');
+      await until(() => state(supervisor, 'pty-host') === 'crashed' && !supervisor.renewing('pty-host'));
+      expect(fake.exits).toEqual([]);
+      await supervisor.renew('pty-host', vi.fn(), holderOf(fake));
+      await until(() => next !== null);
+      const after = await next!;
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await sleep(TIMING.waitRetryMs * 2);
+      expect([fake.exits, after.exits, spawn.mock.calls.length, supervisor.facts('pty-host').reason]).toEqual([['now'], [], 0, 'incompatible']);
+    });
+
+    it('an exit that never comes ends the press after a while: read as a host that doesn’t answer, given nothing, not killed', async () => {
+      const { fake, supervisor, spawns } = await ptyHost({ onExitNow: () => {} });
+      await spawnOn(supervisor);
+      await expect(supervisor.renew('pty-host', async () => () => true)).resolves.toBe('taken');
+      const late = spawnOn(supervisor);
+      await sleep(TIMING.startTimeoutMs / 2);
+      expect([supervisor.renewing('pty-host'), state(supervisor, 'pty-host')]).toEqual([true, 'ready']);
+      await expect(late).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+      expect([state(supervisor, 'pty-host'), supervisor.facts('pty-host').reason, supervisor.renewing('pty-host')]).toEqual(['crashed', 'held_lock', false]);
+      await sleep(TIMING.startTimeoutMs + TIMING.waitRetryMs * 3); // tried again: it would answer
+      expect([state(supervisor, 'pty-host'), fake.connections.length, spawns, processes.kills, heard('pty.exit')]).toEqual(['crashed', 1, [fake.pid], [], 0]);
+      await fake.die();
+      await until(() => state(supervisor, 'pty-host') === 'ready', 5_000);
+      expect([await spawnOn(supervisor), heard('pty.exit')]).toMatchObject([{ ok: true, value: { ptyId: `${fakes.at(-1)!.pid}-1` } }, 1]);
     });
   });
 });
