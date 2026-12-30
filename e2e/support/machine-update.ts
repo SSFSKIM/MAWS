@@ -311,7 +311,7 @@ export class Machine {
   }
   /** What is started there from now on says all it can. */
   speaks(): void {
-    this.ctl('unset-environment', 'MAWS_E2E_ENDPOINT_WITHOUT');
+    this.ctl('set-environment', 'MAWS_E2E_ENDPOINT_WITHOUT='); // its manager was started with it, which it can't be made to forget
   }
   /** A line somebody runs in a shell there. */
   async types(line: string): Promise<{ code: number | null; said: string }> {

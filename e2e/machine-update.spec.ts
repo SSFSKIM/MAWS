@@ -434,6 +434,9 @@ test('a silent machine is looked at over SSH: started where it stopped, restarte
       s.restore();
       await s.linkIs('up');
       await well(page);
+      await expect(told(page)).not.toContainText('Looked at');
+      await expect(told(page)).toContainText(new RegExp(`MAWS on ${NAME} was restarted, as you asked at ${AT}\\.`)); // what was done there before stays until it is dismissed
+      await told(page).getByRole('button', { name: 'Dismiss' }).click();
       await expect(told(page)).toHaveCount(0);
       await expect(press(page, 'Look over SSH…')).toHaveCount(0);
       await same(s, [chat], before);
