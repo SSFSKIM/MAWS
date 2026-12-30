@@ -2,8 +2,10 @@
 // each press opens a terminal with its line. The page's real stores; main and the machine are played.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beside } from '@shared/customized/beside';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { twoSetups } from '../../../../../test/support/customized';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useDialogs } from '../../sessions/dialogs';
 import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
@@ -14,7 +16,7 @@ import { READY } from './copy';
 import { ReadySheet } from './ReadySheet';
 import { useSetupRuns } from './run';
 import { tryEvery } from './sheet';
-import { AWAY, BARE, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, PEERS, prints, pty, roster, written } from './there.fake';
+import { AWAY, BARE, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, PEERS, prints, pty, replies, roster, written } from './there.fake';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
@@ -297,4 +299,48 @@ it('is what each press of the machine’s page opens, and none is offered where 
   useDialogs.setState({ open: null });
   roster(mini(BARE, { capabilities: PEERS.filter((name) => name !== FOLDER_TERMINALS_CAPABILITY) }));
   expect(PRESSES['install-claude']!.offered!(OTHER_MACHINE)).toBe(false);
+});
+
+describe('its last row, a setup like this Mac’s', () => {
+  const like = () => document.querySelector<HTMLElement>('[data-ready-step="like"]');
+  const mine = (more: Partial<Parameters<typeof mini>[1]> = {}) => mini({}, { mine: true, capabilities: [...PEERS, 'rl2.machine-customized', 'rl2.machine-customize'], ...more });
+  const things = [{ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null }];
+  const asked = (name: string) => main!.callsOf(name as never).length;
+
+  it('is there for the machine’s own people once it answered, reads nothing until it is pressed, and tells how it went', async () => {
+    roster(mini({}));
+    sheet();
+    await past(10);
+    expect(like(), 'not one that is another’s').toBeNull();
+    const looked = asked('customization.beside');
+    roster(mine());
+    await past(5_000);
+    expect(like()!.textContent).toContain(READY.like('mini-linux'));
+    expect(asked('customization.beside')).toBe(looked);
+    replies.set('customization.beside', { is: 'read', at: iso(), beside: beside(twoSetups(Date.now()).here, twoSetups(Date.now()).there) });
+    replies.set('customization.list', { is: 'list', question: 'q', things });
+    replies.set('customization.change', { is: 'sent' });
+    replies.set('customization.changing', null);
+    fireEvent.click(button(READY.seeList)!);
+    await past(10);
+    expect(asked('customization.beside')).toBe(looked + 1);
+    const list = screen.getAllByRole('dialog').at(-1)!;
+    expect(list.textContent).toContain('map-review');
+    replies.set('customization.changing', { sent: iso(), stands: 'going', over: null, things: [{ do: 'plugin-add', id: things[0]!.id, end: null }], now: 0, stopping: false, also: [] });
+    fireEvent.click(list.querySelector('button[type="submit"]')!);
+    await past(10);
+    expect(main!.callsOf('customization.change' as never).at(-1)).toEqual({ machine: OTHER_MACHINE, question: 'q', ticked: [0] });
+    expect(like()!.textContent).toContain(READY.far(0, 1));
+    replies.set('customization.changing', { sent: iso(), stands: 'over', over: iso(), things: [{ do: 'plugin-add', id: things[0]!.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
+    await past(10_000);
+    expect(like()!.dataset.state).toBe('done');
+  });
+
+  it('says of an older one that it needs a newer MAWS', async () => {
+    roster(mine({ capabilities: PEERS }));
+    sheet();
+    await past(10);
+    expect(like()!.textContent).toContain('newer MAWS');
+    expect(button(READY.seeList)).toBeNull();
+  });
 });

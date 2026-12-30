@@ -13,6 +13,7 @@ import { MACHINE_SAYS_CAPABILITY, NEEDS } from '@shared/machine/says';
 import { twoSetups } from '../../../../../test/support/customized';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { actsOf, askedOf, cameWords, endOf, lineOf } from './change-words';
@@ -231,4 +232,10 @@ it('looks once more at a machine whose change ended after the look that is shown
   await reads();
   while (fake.pending('customization.changing') > 0) await answers('customization.changing', over(NOW + 1_000));
   expect(fake.invoked('customization.beside'), 'once of each').toHaveLength(looks);
+});
+
+it('has a way to Discover for the machine, beside the whole list', async () => {
+  await page();
+  press('Add…');
+  expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE, view: 'customize', add: 'all' });
 });
