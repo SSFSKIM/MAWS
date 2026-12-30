@@ -588,3 +588,40 @@ it('a smallest carrier keeps its arrival and its identities, with a cut on just 
   expect(event).toMatchObject({ arrival: [{ taskId: 'agent', toolUseId: 'child', summary: 'Done', outcome: 'completed' }], light: [['arrival.0.detail', arrival.detail.length]] });
   expect(SessionEventSchema.safeParse(isLight(event) ? unmarked(event) : event).success).toBe(true);
 });
+
+const placeForTest = () => {
+  const { seq, id } = ev('session.state');
+  return { seq, id };
+};
+
+it('budgets the newest log and line per plugin rather than counting each as a different plugin', () => {
+  const samples = everyKind();
+  const launch = new LightLaunch();
+  const status = samples.find((e) => e.kind === 'plugin.status')!;
+  const log = samples.find((e) => e.kind === 'plugin.log')!;
+  for (let i = 0; i < 48; ++i) {
+    for (const e of [status, log]) launch.push([SessionEventSchema.parse({ ...e, plugin: 'mod' + i, ...placeForTest() })]);
+  }
+  launch.push(Array.from({ length: 1800 }, () => ev('notice.posted')));
+  const first = launch.first();
+  expect(first.short).toEqual({});
+  expect(first.events.filter((e) => e.kind === 'plugin.status' || e.kind === 'plugin.log')).toHaveLength(96);
+});
+
+it('carries the name a send knew, not a later name or one a rewind took back', () => {
+  const original = everyKind().find((event) => event.kind === 'peer.message')!;
+  const named = (name: string) => SessionEventSchema.parse({ ...original, fromName: name, id: name, messageUuid: name, seq: ev('session.state').seq });
+  const launch = new LightLaunch();
+  launch.push([ev('turn.started', { userMessageUuid: 'before' })]);
+  const who = named('original');
+  const send = (toolUseId: string) => ev('tool.use', { toolUseId, toolName: 'SendMessage', input: { to: 'peer', message: 'hello' } });
+  launch.push([who, ev('turn.ended', { userMessageUuids: ['before'] })]);
+  launch.push(Array.from({ length: 1800 }, () => ev('notice.posted')));
+  launch.push([ev('turn.started', { userMessageUuid: 'send' }), send('first'), ev('tool.result', { toolUseId: 'first' }), ev('turn.ended', { userMessageUuids: ['send'] })]);
+  launch.push([ev('turn.started', { userMessageUuid: 'rename' }), named('other'), ev('turn.ended', { userMessageUuids: ['rename'] })]);
+  expect(launch.first().events).toContainEqual(who);
+  const rewind = SessionEventSchema.parse({ ...everyKind().find((e) => e.kind === 'boundary.rewind'), seq: ev('session.state').seq, targetMessageUuid: 'rename' });
+  launch.push([rewind, ...Array.from({ length: 1800 }, () => ev('notice.posted'))]);
+  launch.push([ev('turn.started', { userMessageUuid: 'again' }), send('second')]);
+  expect(launch.first().events).toContainEqual(who);
+});
