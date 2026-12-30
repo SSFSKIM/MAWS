@@ -14,6 +14,7 @@ import {
 } from '@shared/ipc/schema/layout';
 import { olderChanges, ProjectedSchema, SpacesSchema, StoredSpaceSchema, type SpaceKey } from '@shared/layout/spaces';
 import { addressOf, isAddress } from '@shared/machine/address';
+import { DepartureMarkSchema, type DepartureMark } from '@shared/machine/departures';
 import * as z from 'zod';
 import * as model from './layout-model';
 import { sideGroups } from '../panel/surface-model';
@@ -43,6 +44,7 @@ export interface LayoutRead {
   divided: boolean; // `held` is the older build's one strip divided among the sessions (the first start)
   cardsOpen: CardId[];
   destination: Destination | null;
+  departed: DepartureMark | null;
   /** Writes what the hydrated state holds and the file does not. `left` is told of what the file does not hold after it. */
   write(state: LayoutState, left: (unstored: Unstored) => void): void;
 }
@@ -109,12 +111,13 @@ export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSe
   });
   // UX wave U8b (Interfaces §A): the three keys of the side column; a profile without `panelTools.groups` is read
   // for the first time by this build (below).
-  const [storedGroups, storedWidths, storedCards, storedPage, storedProject] = await Promise.all([
+  const [storedGroups, storedWidths, storedCards, storedPage, storedProject, departed] = await Promise.all([
     readHeld('panelTools.groups', PanelGroupsSchema, PANEL_GROUPS_DEFAULT),
     readHeld('panelTools.widths', PanelWidthsSchema.nullable(), null),
     readHeld('cards.open', CardsOpenSchema, { version: 1, open: [...CARDS_OPEN_DEFAULT] }),
     readHeld('destination', StoredDestinationSchema.nullable(), null), // UX wave U7b: read only where the file holds it
     readHeld('projects.open', OpenProjectSchema.nullable(), null),
+    readHeld('machines.departed', DepartureMarkSchema.nullable(), null), // RW11 H3
   ]);
   const spaceKeys = listed.keys.flatMap((key) => { const space = spaceOfStoreKey(key); return space === null ? [] : [{ key: key as LayoutKey, space }]; });
   const [storedRegions, persistedMain, panelPinned, storedParams, storedNoSession, storedSurfaces, index, projected, panels, spaces] = await Promise.all([
@@ -195,7 +198,7 @@ export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSe
   const stored = pageAtStart({ rawMain: readAs.get('main.tabs'), canonical: stripOf(persistedMain).canonical && readAs.has('main.tabs'), stored: storedPage?.destination ?? null });
   const destination: Destination | null = stored?.kind === 'projects' && storedProject !== null ? { kind: 'projects', project: storedProject.project } : stored;
   return {
-    held, divided: !ours, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination,
+    held, divided: !ours, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination, departed,
     write(state, left) {
       const values = storedLayout(state);
       // No default is written over a value this build cannot read, nor a space or the list of them: a later build's stays until the next change of it.

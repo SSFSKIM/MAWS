@@ -28,6 +28,7 @@ import {
   type TabTarget,
 } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
+import type { DepartureMark, Departures } from '@shared/machine/departures';
 import type { MachineRef } from '@shared/machine/ref';
 import * as model from './layout-model';
 import * as space from './spaces';
@@ -159,6 +160,12 @@ export interface LayoutState {
   // of its list is archived, and stays. After a first start a file or page of one that went is kept, in the home space:
   // the older build's strip held it whatever became of its session.
   settleMachine(machine: MachineRef, gone?: (sessions: AppSessionId[]) => Promise<ReadonlySet<AppSessionId>>): Promise<void>;
+  // RW11 H3 (../ipc/departures.ts): what became of the org's machines, told once: `mark` is stored in the write that holds
+  // what it cleared. The tabs, spaces and folder rows of a removed machine go; what is unsaved in them moves to the home
+  // space, as when a session is removed. What `holds` answers for stays: a session (`tab` null), with its chat alone, or a
+  // tab. Which machines lost a tab.
+  tellDepartures(told: Departures, mark: DepartureMark, holds: (space: space.SpaceKey, tab: TabRef | null) => boolean): MachineRef[];
+  departed: DepartureMark | null;
   // A patch, or an updater for a change that depends on the sidebar it lands on (an early one is replayed over the
   // hydrated value, not the default it was made against).
   setSidebar(patch: Partial<LayoutRegions['sidebar']> | ((sidebar: LayoutRegions['sidebar']) => Partial<LayoutRegions['sidebar']>)): void;
@@ -409,6 +416,7 @@ export function createLayoutStore() {
       dragging: null,
       destination: null,
       settings: null,
+      departed: null,
 
       async hydrate(client, known, opts = {}) {
         set({ knownSession: known });
@@ -426,7 +434,7 @@ export function createLayoutStore() {
         // A tool's params of a tab no space holds now are not kept.
         const live = space.heldToolIds(held);
         const panelParams = Object.fromEntries(Object.entries({ ...held.panelParams, ...get().panelParams }).filter(([id]) => live.has(id)));
-        set({ ...held, panelParams, cardsOpen, destination, hydrated: true });
+        set({ ...held, panelParams, cardsOpen, destination, departed: read.departed, hydrated: true });
         read.write(get(), (unstored) => set({ unstored }));
       },
 
@@ -533,6 +541,32 @@ export function createLayoutStore() {
         const left = gone === undefined ? new Set(unlisted) : await gone(unlisted);
         const keep = (tab: TabRef) => (divided && tab.kind !== 'session' && tab.kind !== 'agent' && tab.kind !== 'tool' ? tab : null);
         for (const id of unlisted) if (left.has(id) && !get().knownSession(id)) act((s) => space.withoutSession(s, id, (tab) => outliving(tab, id) ?? keep(tab), archived));
+      },
+
+      tellDepartures(told, mark, holds) {
+        const lost: MachineRef[] = [];
+        for (const [ref, { is }] of told) {
+          if (is !== 'removed') continue;
+          const machine = ref as MachineRef;
+          const before = space.heldTabs(get()).length;
+          const moved = new Set<string>();
+          // one session after another: what is unsaved in two of them is handed from the first to the second
+          for (const id of space.sessionsOn(get(), machine)) {
+            const [stays, shown] = [holds(id, null), get().shown === id];
+            act((s) => {
+              const without = space.withoutSession(s, id, (tab) => {
+                const kept = outliving(tab, id);
+                if (kept !== null) moved.add(kept.id);
+                return kept;
+              }, archived);
+              return !stays ? without : shown ? space.visit(without, id) : space.withSpace(without, id); // its chat alone
+            });
+          }
+          act((s) => space.withoutMachine(s, machine, (at, tab) => (at === space.HOME && moved.has(tab.id)) || (tab.kind === 'session' && tab.appSessionId === at) || holds(at, tab)));
+          if (space.heldTabs(get()).length < before) lost.push(machine);
+        }
+        set({ departed: mark }); // in the same step as what went, so in the same write (./layout-persist.ts)
+        return lost;
       },
 
       setSidebar: (patch) => act((s) => withRegions(s, (r) => ({ ...r, sidebar: { ...r.sidebar, ...(typeof patch === 'function' ? patch(r.sidebar) : patch) } }))),

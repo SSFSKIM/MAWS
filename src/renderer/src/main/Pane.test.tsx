@@ -15,11 +15,13 @@ import { record, remoteRow } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../app/slots';
+import { docOf, paragraph } from '../composer/editor/doc';
+import { rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { useHubAccess } from '../stores/hub-access';
-import { applyIntent, standLine } from '../stores/intents';
+import { applyIntent, standLine, useIntents } from '../stores/intents';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
@@ -67,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   off();
   cleanup();
+  resetRemoteDrafts();
   resetSlots();
   vi.useRealTimers();
 });
@@ -206,7 +209,15 @@ describe('a session tab of another machine through an outage', () => {
     only('This Mac is no longer allowed on Studio');
     act(() => useMachines.getState().applyRoster([here]));
     only('Studio is no longer one of your machines');
+    // RW11 H3: what the person wrote here and didn't send is said under it, and no other time
+    const wrote = () => document.querySelector('[data-left-words]')?.textContent ?? null;
+    expect(wrote()).toBeNull();
+    act(() => rememberRemoteDraft(TERMINAL, docOf([paragraph({ type: 'text', text: 'and run' }), paragraph({ type: 'text', text: 'the tests' })])));
+    act(() => useIntents.setState((s) => ({ intents: new Map(s.intents) })));
+    expect(wrote()).toBe('and run\nthe tests');
+    expect(statusLine()?.textContent).toBe('Studio is no longer one of your machines');
     act(() => useHubAccess.setState({ standing: 'signed-out' }));
+    expect(wrote()).toBeNull();
     only('This Mac is signed out. Sign in to open this session');
     link('up');
     expect(kept().draft).toBeTruthy();

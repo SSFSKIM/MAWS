@@ -1,0 +1,25 @@
+// RW4: a session's pane once access to it was taken away: why, and nothing of it. RW11 H3: where its machine is none of the
+// person's any more, with what they wrote here and never sent, to read and to copy; nothing sends it.
+import type { AppSessionId } from '@shared/graph/ids';
+import { useMachineLeft } from '../lane-b/access';
+import { useWordsLeftHere } from '../lane-b/left-words';
+import { LinkMiddleWords } from '../lane-b/link-status';
+
+export const NOT_SENT_HERE = 'You wrote this and didn’t send it';
+
+export function GonePane({ appSessionId, words }: { appSessionId: AppSessionId; words: string }) {
+  const left = useMachineLeft(appSessionId);
+  const wrote = useWordsLeftHere(left ? appSessionId : null);
+  if (wrote === null) return <LinkMiddleWords phase="removed" words={words} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+      <div className="min-h-24 flex-1">
+        <LinkMiddleWords phase="removed" words={words} />
+      </div>
+      <section aria-label={NOT_SENT_HERE} className="thread-column flex flex-col gap-1 p-6 text-ui">
+        <p className="m-0 text-ui-sm text-fg-muted">{NOT_SENT_HERE}</p>
+        <p data-left-words="" className="m-0 [overflow-wrap:anywhere] whitespace-pre-wrap text-fg select-text">{wrote}</p>
+      </section>
+    </div>
+  );
+}

@@ -442,6 +442,28 @@ describe('the keys of a removed session, another machine’s too', () => {
     await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
     expect(Object.keys(after()).filter((key) => /^(panel|space)\./.test(key) && key !== 'panel.pinned').sort()).toEqual([`panel.${C}`, `space.${C}`].sort());
   });
+
+  // RW11 H3: told of the org's machines once (../ipc/departures.ts)
+  it('a machine the org removed: its tabs go in the write that says so, which the next start reads; one enrolled again keeps its own', async () => {
+    const onB = addressOf(OTHER_MACHINE, 'app-b' as AppSessionId);
+    const { store, hydrate, commits, after } = over(await ours());
+    await hydrate();
+    expect(store.getState().departed).toBeNull();
+    store.getState().openSession(A);
+    store.getState().openSession(onB);
+    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
+    const [first, second] = [4, 5].map((version) => ({ version, hash: 'h', certified: {} }));
+    const says = (is: 'removed' | 'enrolled', mark: typeof first) => store.getState().tellDepartures(new Map([[OTHER_MACHINE as string, { is, name: 'studio' }]]), mark!, () => false);
+    expect([says('enrolled', first), store.getState().shown]).toEqual([[], onB]);
+    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
+    const before = commits().length;
+    expect([says('removed', second), store.getState().shown]).toEqual([[OTHER_MACHINE], A]);
+    await vi.advanceTimersByTimeAsync(LAYOUT_WRITE_DELAY_MS);
+    expect(commits().slice(before)).toEqual([expect.arrayContaining(['main.tabs', 'machines.departed'])]);
+    const next = over(after());
+    await next.hydrate();
+    expect([next.store.getState().departed, tabsIn(next.store.getState(), onB)]).toEqual([second, []]);
+  });
 });
 
 // UX wave U8b (docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md, M1; Interfaces §A, §G): a profile build F

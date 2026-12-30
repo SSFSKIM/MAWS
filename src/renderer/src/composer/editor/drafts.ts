@@ -90,6 +90,8 @@ export function createDraftWriter(save: (draft: Draft | null) => void, options: 
 // there (../../lane-b/remote-drafts.ts) and the memory holds only what the machine doesn't: everything, for a machine that
 // refuses them (an endpoint older than M6a, ../../lane-b/reader-rows.ts), and a spawn's handed document until the first save.
 const remoteDrafts = new Map<AppSessionId, Draft>();
+/** RW11 H3: what this app's memory has of the session. */
+export const rememberedDraft = (appSessionId: AppSessionId): Draft | null => remoteDrafts.get(appSessionId) ?? null;
 /** RW6: the draft of that version leaves this app's memory; false: it is not there. */
 export function forgetRemembered(appSessionId: AppSessionId, version: string): boolean {
   if (remoteDrafts.get(appSessionId)?.updatedAt !== version) return false;

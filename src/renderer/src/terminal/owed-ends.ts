@@ -2,6 +2,7 @@
 // couldn't be told. No tab of theirs is left, so what ran in them would run on there with nothing to find it by. Each is
 // kept until its machine has done it, past a relaunch, and sent again whenever the machine is up.
 import type { AppSessionId } from '@shared/graph/ids';
+import { readMark, type DepartureMark, type Departures } from '@shared/machine/departures';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
@@ -14,17 +15,28 @@ export type OwedEnd = { machine: MachineRef } & ({ tab: string; pty?: string; ch
 
 const KEY = 'maws.terminals.owed-ends';
 
-function read(): OwedEnd[] {
+/** RW11 H3: up to where these were told of the org's machines is one of the list, an end of no machine's, which a build from before never sends. */
+const MARK = '@departed';
+function stored(): { ends: OwedEnd[]; mark: DepartureMark | null } {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '[]') as OwedEnd[];
+    const all = JSON.parse(localStorage.getItem(KEY) ?? '[]') as OwedEnd[];
+    const mark = all.find((one) => one.chat === MARK);
+    return { ends: all.filter((one) => one.chat !== MARK), mark: mark !== undefined && 'keep' in mark ? readMark(mark.keep[0]) : null };
   } catch {
-    return [];
+    return { ends: [], mark: null };
   }
 }
-function write(kept: OwedEnd[]): void {
-  if (kept.length === 0) localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, JSON.stringify(kept));
+const read = (): OwedEnd[] => stored().ends;
+function write(ends: OwedEnd[], mark = stored().mark): void {
+  const all: OwedEnd[] = mark === null ? ends : [...ends, { machine: '' as MachineRef, chat: MARK, keep: [JSON.stringify(mark)] }];
+  if (all.length === 0) localStorage.removeItem(KEY);
+  else localStorage.setItem(KEY, JSON.stringify(all));
 }
+/** A machine removed, or enrolled again, is owed nothing: what it runs is no longer this window's to end. */
+export const owedEnds = {
+  mark: (): DepartureMark | null => stored().mark,
+  tell: (told: Departures, mark: DepartureMark): void => write(read().filter(({ machine }) => !told.has(machine)), mark),
+};
 const keyOf = (owed: OwedEnd): string => JSON.stringify([owed.machine, owed.chat, 'tab' in owed ? owed.tab : null]);
 
 async function send(owed: OwedEnd): Promise<boolean> {

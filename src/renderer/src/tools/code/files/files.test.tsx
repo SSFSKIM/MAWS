@@ -36,7 +36,11 @@ import { useSetup } from '../../../sessions/store'; // E11
 import { EDITOR_COPY, FILES_COPY } from '../copy'; // E11
 import { showing } from '../../../test-support/spaces';
 import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
-import { HOME, stripOfSpace } from '../../../stores/spaces';
+import { heldTabs, HOME, stripOfSpace } from '../../../stores/spaces';
+import { docOf, paragraph } from '../../../composer/editor/doc';
+import { rememberRemoteDraft, resetRemoteDrafts } from '../../../composer/editor/drafts';
+import { layoutDepartures } from '../../../shell/removed-machine';
+import { useNotices } from '../../../stores/notices';
 
 // P5 O6 M2: the page's ids (S, and the panel's A and B) are addresses; the fake main is asked and emits with bare ids.
 const MAIN_S = 'app-a' as AppSessionId;
@@ -1152,6 +1156,28 @@ describe('a file beside the chat as an editor', () => {
     expect([documentOf(APP), documentOf(LIB)]).toEqual(['// app\nconst a = 1;\n', '// lib\nexport const b = 2;\n']);
     expect(homeTab(OTHER)).toBeUndefined(); // a clean file goes with its session, as any side tab does
     expect(entryOf(OTHER)).toBeUndefined();
+  });
+
+  // RW11 H3 (shell/removed-machine.ts): the same where the org removed their machine, whichever of its sessions held the file
+  it('a removed machine’s tabs go, said once; its unsaved file is the home space’s with its edit, and a session with unsent words keeps its chat', async () => {
+    render(<TestHost />);
+    await openBeside(APP, { keep: true });
+    type('// mine\n');
+    act(() => useLayout.getState().goTo(B));
+    act(() => void openFile(B, APP, null, { keep: true })); // the one document, in both
+    await waitFor(() => expect(entryOf(APP)?.dirty).toBe(true));
+    act(() => rememberRemoteDraft(B, docOf([paragraph({ type: 'text', text: 'and the tests' })])));
+    useNotices.setState({ notices: [] });
+    const mark = { version: 4, hash: 'h', certified: {} };
+    act(() => layoutDepartures.tell(new Map([[TEST_MACHINE as string, { is: 'removed', name: 'studio' }]]), mark));
+    expect(layoutDepartures.mark()).toEqual(mark);
+    expect(heldTabs(useLayout.getState()).map(({ space, tab }) => [space, tab.id])).toEqual(expect.arrayContaining([[HOME, KEY(APP)], [B, `session:${B}`]]));
+    expect(heldTabs(useLayout.getState())).toHaveLength(2);
+    expect(useLayout.getState().shown).toBe(B);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0))); // the unmounts' prunes
+    expect([entryOf(APP)?.dirty, documentOf(APP)]).toEqual([true, '// mine\nconst a = 1;\n']);
+    expect(useNotices.getState().notices.map(({ text }) => text)).toEqual(['studio was removed from your org. Its tabs were closed.']);
+    resetRemoteDrafts();
   });
 
   it('a session that goes while its file saves leaves the file to the home space; the save lands there', async () => {

@@ -45,6 +45,7 @@ import { displayTitle } from '../sessions/title'; // P5 O6 M2: a session tab's l
 import type { RekeyOf } from '../stores/layout-model';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { ipc } from './client';
+import { connectDepartures } from './departures';
 import { askUntilAnswered } from './until-answered';
 import { followPlaces, tabsOfFolder } from './place'; // RW9 F1
 import { connectChosenFolders } from '../sessions/chosen-folder';
@@ -676,6 +677,7 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
       },
     }),
     connectOwedEnds(),
+    connectDepartures(client), // RW11 H3
     tellPlaceWork(),
   ];
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M5): main tells this page alone that a
