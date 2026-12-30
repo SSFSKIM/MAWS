@@ -140,7 +140,7 @@ describe('what it asks', () => {
 });
 
 describe('what it says of a machine', () => {
-  it('distinguishes an org that needs signing from a machine still waiting for the new state', () => {
+  it('distinguishes an org that needs signing from a machine still waiting for the new state', async () => {
     roster(studio({ said: { heard: { at: iso(), live: true, may: { chat: false, terminal: false, folder: true, manage: false, closed: 'org-old' }, facts: FACTS } } }));
     const old = { head: { version: 12, issued: iso(31 * DAY) } };
     const explain = () => document.querySelector('[data-machine-said]')!.textContent;
@@ -149,7 +149,7 @@ describe('what it says of a machine', () => {
     expect(head()).toBe('The org’s state is over a month old, so studio takes nothing from here');
     expect(closedFor(OTHER_MACHINE, 'chat')?.words).toBe(head());
     expect(explain()).toMatch(/Re-sign now.*Org settings/);
-    fireEvent.click(screen.getByRole('button', { name: 'Open Org settings' }));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Open Org settings' })));
     expect(useLayout.getState().settings).toEqual({ section: 'org', target: 'resign' });
     expect(fake.invoked('org.resign')).toEqual([]);
     useLayout.getState().closeSettings();
