@@ -40,6 +40,7 @@ const ConnectorSchema = z.strictObject({
   id: z.string(), is: Is, of: z.enum(['claude', 'maws']), // `maws`: of the chats MAWS runs alone
   here: Reaches, there: Reaches,
   lacks: z.boolean(), // the program it has there, or would have, isn't there
+  private: z.literal(true).optional(),
   address: z.boolean(), // the address, or the program with its arguments, is another
   names: z.array(z.string()), // the headers and variables that are set on one side alone, or otherwise
   sets: z.array(z.string()), // all that are set there, or here where only this Mac has it
@@ -134,11 +135,11 @@ function connectors(of: 'claude' | 'maws', here: readonly ConnectorRow[], there:
     const address = h !== null && t !== null && h.mark !== t.mark;
     const names = h === null || t === null ? [] : [...apart(h.headers, t.headers), ...apart(h.variables, t.variables)];
     const sets = [...(t ?? h)!.headers, ...(t ?? h)!.variables].map(({ name }) => name);
-    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, here: reaches(h), there: reaches(t), lacks, address, names, sets };
+    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, here: reaches(h), there: reaches(t), lacks, address, names, sets, ...((h?.private || t?.private) && { private: true as const }) };
   });
 }
 
-function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
+export function runPairs(here: Look, there: Look, read = both(here.settings, there.settings)) {
   type Run = Look['settings']['runs'][number];
   const once = (rows: readonly Run[]) => [...new Map(rows.map((row) => [`${row.key} ${row.mark}`, row])).values()];
   const others = once(there.settings.runs);
@@ -149,7 +150,10 @@ function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
     ...mine.map((row): [Run, Run | null] => [row, exact.get(row) ?? take((each) => each.key === row.key && each.on === row.on && (row.on === null || (each.program === row.program && each.script === row.script)))]),
     ...others.map((row): [null, Run] => [null, row]),
   ].filter(([h, t]) => (h === null ? read.here : t !== null || read.there));
-  return rows.map(([h, t], at) => {
+  return rows;
+}
+function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
+  return runPairs(here, there, read).map(([h, t], at) => {
     const { key, on } = (h ?? t)!;
     const starts = (row: typeof h) => row && { program: row.program, script: row.script };
     const lacks = lacking(h, t, there.has);

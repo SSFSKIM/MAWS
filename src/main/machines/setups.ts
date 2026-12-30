@@ -17,6 +17,9 @@ import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { CUSTOMIZE_REFUSALS, CustomizedEndsSchema, CustomizingSchema, ItemSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, ValuesSchema, type CustomizeArgs, type Customizing, type End, type Item, type Values } from '@shared/customized/act';
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { isFileItem, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZED_TEXT_CALL, TextAnswerSchema, type FileItem } from '@shared/customized/act-files';
+import { isSettingItem, MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
+import type { LookFile } from '@shared/customized/contract';
+import { packScript, planSettings } from './setup-settings';
 import type { BothAnswer } from '@shared/customized/list-files';
 import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
 import type { PluginOption } from '@shared/ipc/schema/customization';
@@ -114,13 +117,19 @@ const isTime = (at: unknown): at is string => typeof at === 'string' && Number.i
 const KeptSchema = ChangingSchema.pick({ things: true });
 
 /** What is sent for a ticked line with the options that were given; null: it can't be, or isn't what was shown. */
-function goes(line: Planned | undefined, given: readonly Given[]): { item: Item; asks: boolean; files?: Sends; without?: string[] } | null {
+function goes(line: Planned | undefined, given: readonly Given[]): { item: Item; asks: boolean; files?: Sends; script?: LookFile; without?: string[] } | null {
   if (line === undefined || line.listed.no !== null) return null;
   if (line.item !== null && isFileItem(line.item)) {
     const all = filesGo(line.item, line.files!, line.listed.file?.must ?? null, given);
     return all && { ...all, asks: false };
   }
   const { item, own, listed, make } = line;
+  if (item && isSettingItem(item)) {
+    if (line.script?.key && !given.some(({ name, value }) => name === line.script?.path && value === undefined)) return null;
+    const typed = given.find(({ name }) => name === 'variable')?.value;
+    if (item.do === 'variable-put' && typed !== undefined) return { item: { ...item, home: undefined, json: JSON.stringify(typed) }, asks: false };
+    return { item, asks: false, ...(line.script && { script: line.script }) };
+  }
   const values: Values = {};
   for (const { name, value } of given) {
     const is = listed.options.find((each) => each.name === name)?.is;
@@ -355,7 +364,9 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
-      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
+      const settings = at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY) ? await planSettings(held, deps.home, thing).catch(() => null) : [];
+      if (settings === null) return none('look');
+      const shown = { connectors, settings, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
       if (at.files) {
         const large = held.beside.skills.rows.filter(({ id, why }) => why?.side === 'here' && why.of === 'too-large' && (thing === undefined || thing.id === id)).map(({ id }) => id);
         shown.files = large.length === 0 ? {} : await deps.files.amounts(held.here.look.folder, held.key, large).catch(() => ({}));
@@ -384,11 +395,22 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         const { under } = held;
         if (at.under !== under) return { is: 'refused', why: 'rebound' };
         const stillGoes = () => boundNow(machine, under) && deps.mineNow(machine) && !withdrawn.has(question);
+        const settings = chosen.some(({ item }) => isSettingItem(item));
+        if (settings && !at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY)) return { is: 'refused', why: 'not-offered' };
         const sends = chosen.flatMap(({ item, files }) => (files === undefined ? [] : [{ item: item as FileItem, files }]));
-        if (sends.length > 0 && !at.files) return { is: 'refused', why: 'not-offered' };
+        if ((sends.length > 0 || chosen.some(({ script }) => script)) && !at.files) return { is: 'refused', why: 'not-offered' };
         const packed = sends.length === 0 ? { items: [], bundles: [] } : await deps.files.pack(held.held.here.look.folder, held.key, sends);
         const own = packed.items.values(); // in their order; null: it changed here since
         const items = chosen.map(({ item, files }) => (files === undefined ? item : (own.next().value ?? null)));
+        for (const [i, { script, item }] of chosen.entries()) {
+          if (!script || item.do !== 'run-put') continue;
+          const read = await packScript(deps.home, held.held.here.look.folder, held.key, script).catch(() => null);
+          if (!read) items[i] = null;
+          else if (read.bytes.length > 0) {
+            packed.bundles.push(read.bytes);
+            items[i] = { ...item, bundle: read.bundle };
+          }
+        }
         const things = chosen.map(({ item, asks, without }, i): Named => ({ do: item.do, id: item.id, ...(asks && { asks: true }), ...(without !== undefined && without.length > 0 && { without }), ...(items[i] === null && { here: true }) }));
         const args: CustomizeArgs = { key: held.key, folder: held.folder, items: items.filter((item) => item !== null) };
         if (args.items.length === 0) return { is: 'refused', why: 'here-changed' };
@@ -397,7 +419,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         let rec: Rec | null = null;
         let told = false;
         const handle = at.link.act({
-          action: MACHINE_CUSTOMIZE_ACT, args, executor: 'endpoint', stepUp: 'required', requires: things.some((each) => each.do.startsWith('connector-')) ? MACHINE_CONNECTORS_CAPABILITY : MACHINE_CUSTOMIZE_CAPABILITY, atOnce: true,
+          action: MACHINE_CUSTOMIZE_ACT, args, executor: 'endpoint', stepUp: 'required', requires: settings ? MACHINE_SETTINGS_CAPABILITY : things.some((each) => each.do.startsWith('connector-')) ? MACHINE_CONNECTORS_CAPABILITY : MACHINE_CUSTOMIZE_CAPABILITY, atOnce: true,
           open: stillGoes,
           leaving: async ({ opId, opCreated, ledger }) => {
             const next: Rec = { machine, under, at: deps.now(), op: { opId, opCreated, ledger }, things, ends: null, told: [], refused: null, over: null, lost: false, asking: true, now: null, stopping: false, before: held.plugins };

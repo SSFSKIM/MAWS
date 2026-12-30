@@ -9,6 +9,8 @@ import type { MawsToolSet } from '../maws/tool-set'; // board ticket 421
 
 export interface MachineSettingsService {
   state(): MachineSettings;
+  /** RW10 G11: on the writer alone, under the same lock as update. */
+  customize?(key: string, item: import('../customized/act-settings').MawsItem): import('../customized/act').SettingsEnd;
   // resolves once the write persisted and every listener was told; rejects when the file may not be written (a run
   // refused the spine, an invalid or unknown file), changing nothing
   update(patch: SettingsPatch): Promise<MachineSettings>;

@@ -50,9 +50,9 @@ export class CustomizeFiles {
   of(who: Sender, items: CustomizeArgs['items']): (string | undefined)[] | null {
     const files: (string | undefined)[] = [];
     for (const item of items) {
-      const bundle = isFileItem(item) && 'bundle' in item ? item.bundle : undefined;
+      const bundle = 'bundle' in item ? item.bundle : undefined;
       const held = bundle === undefined ? undefined : this.#held.get(this.#id(who, bundle.sha256));
-      const size = !isFileItem(item) ? 0 : item.do === 'skill-put' ? item.files.reduce((sum, file) => sum + file.size, 0) : item.do === 'text-put' ? item.size : 0;
+      const size = item.do === 'run-put' ? item.script?.size ?? 0 : !isFileItem(item) ? 0 : item.do === 'skill-put' ? item.files.reduce((sum, file) => sum + file.size, 0) : item.do === 'text-put' ? item.size : 0;
       if (bundle !== undefined && (held === undefined || bundle.from + size > held.bytes || !fs.existsSync(held.file))) return null;
       held?.timer.refresh();
       files.push(held?.file);

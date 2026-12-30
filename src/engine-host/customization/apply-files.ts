@@ -45,7 +45,7 @@ const none = (error: unknown): boolean => (error as NodeJS.ErrnoException).code 
 const thereIs = async (path: string) => { try { return await lstat(path); } catch (error) { if (none(error)) return null; throw error; } };
 
 /** The Trash of a Mac; elsewhere a folder of MAWS's own, by the day. */
-async function keepIt(path: string, { home, platform }: Where): Promise<Kept> {
+export async function keepIt(path: string, { home, platform }: Where): Promise<Kept> {
   if (platform === 'darwin') {
     await trashFor(process.env, (each) => trashPath(each, { platform, home, env: process.env }))(path);
     return 'trash';

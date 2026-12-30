@@ -9,6 +9,7 @@
 //
 // `read: false` on a kind: it couldn't be read whole, so nothing is claimed of what isn't in it.
 import * as z from 'zod';
+import { scriptPath } from './plain';
 
 /** The endpoint answers `MACHINE_CUSTOMIZED_CALL`; asked of nobody who didn't list it. */
 export const MACHINE_CUSTOMIZED_CAPABILITY = 'rl2.machine-customized';
@@ -24,7 +25,7 @@ const kind = <T extends z.ZodType>(row: T) => z.strictObject({ read: z.boolean()
  * `key`: made for one look, 32 bytes in hex; it is in no log and is gone with the answer. `programs`: the names of the
  * programs this Mac's own setup starts, of which the machine says whether it has them.
  */
-export const LookInputSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), programs: z.array(Name).max(LOOK_BOUNDS.programs) });
+export const LookInputSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), programs: z.array(Name).max(LOOK_BOUNDS.programs), scripts: z.array(z.string().max(1024).refine(scriptPath)).max(LOOK_BOUNDS.programs).optional() });
 export type LookInput = z.infer<typeof LookInputSchema>;
 
 /** What a plugin brings that runs by itself on the machine. */
@@ -65,6 +66,7 @@ export type InstructionKind = (typeof INSTRUCTIONS)[number];
 export const InstructionRowSchema = z.strictObject({ id: z.string().min(1).max(1024) /* its path below Claude's folder */, is: z.enum(INSTRUCTIONS), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional() });
 export const ConnectorRowSchema = z.strictObject({
   id: Name,
+  private: z.literal(true).optional(), // the URL of a MAWS chat connector cannot go on a command line
   transport: z.enum(['stdio', 'http', 'sse', 'ws', 'unknown']),
   host: z.string().max(LOOK_BOUNDS.name).nullable(), // of its address
   program: z.string().max(LOOK_BOUNDS.name).nullable(), // that it starts
@@ -91,6 +93,7 @@ export const LookSchema = z.strictObject({
   connectors: kind(ConnectorRowSchema),
   // Claude Code's own settings of the person, by what may be said of them; `read` is one for its files and for all of them being here
   settings: z.strictObject({ read: z.boolean(), values: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows), entries: z.array(EntryRowSchema).max(LOOK_BOUNDS.rows), runs: z.array(RunRowSchema).max(LOOK_BOUNDS.rows), variables: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows) }),
+  scripts: z.array(z.strictObject({ path: z.string(), file: FileSchema.nullable(), unread: z.boolean() })).max(LOOK_BOUNDS.programs).optional(),
   has: z.record(Name, z.boolean()), // of the asked programs
 });
 export type Look = z.infer<typeof LookSchema>;

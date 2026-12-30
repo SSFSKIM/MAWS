@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { machineSettingsDefaults, SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { settingsPaths, SETTINGS_FILES } from '@shared/settings/paths';
+import { marksUnder } from '@shared/customized/marks';
+import { MawsItemSchema } from '@shared/customized/act-settings';
 import { startMachineSettings } from './machine';
 import { splitSettingsFiles } from './split';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
@@ -35,6 +37,24 @@ beforeEach(() => {
   paths = settingsPaths(profile);
 });
 afterEach(() => rmSync(profile, { recursive: true, force: true }));
+
+it('compares each chosen MAWS setting inside the store update, keeping everything else and refusing a private address', async () => {
+  const key = 'a'.repeat(64);
+  const machine = open();
+  const apply = (item: unknown) => machine.customize!(key, MawsItemSchema.parse(item));
+  const old = machine.state().supervisor.idleExitMinutes;
+  const item = { do: 'maws-set', id: 'idleMinutes', value: 6, was: marksUnder(key)(['maws', 'idleMinutes'], old ?? 0) };
+  await open().update({ supervisor: { idleExitMinutes: 42 } });
+  expect(apply(item)).toEqual({ is: 'changed' });
+  expect(open().state().supervisor.idleExitMinutes).toBe(42);
+  const server = { do: 'chat-put', id: 'maps', url: 'https://example.org/maps', was: 'absent' };
+  expect(MawsItemSchema.safeParse({ ...server, url: server.url + '?token=PLANTED' }).success).toBe(false);
+  expect(apply(server)).toEqual({ is: 'done' });
+  expect(open().state().engine.mcpServers).toEqual([{ type: 'http', name: 'maps', url: server.url }]);
+  expect(open().state().supervisor.idleExitMinutes).toBe(42);
+  expect(apply({ ...item, id: 'defaultRoute' }).is).toBe('refused');
+  expect(apply({ ...item, id: 'tools.artifacts', value: false, was: marksUnder(key)(['maws', 'tools.artifacts'], true) })).toEqual({ is: 'refused', why: 'needs-tools' });
+});
 
 describe("the machine's default route on disk (P5 O7 M9)", () => {
   it('reads a v1 file holding gateway, the old default, as machine, and rewrites nothing', () => {

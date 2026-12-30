@@ -1,0 +1,127 @@
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { ItemSchema } from '@shared/customized/act';
+import { REPLACED_FOLDER } from '@shared/customized/act-files';
+import type { SettingsItem } from '@shared/customized/act-settings';
+import { applySettings, type SettingsDeps } from './apply-settings';
+import { lookAt } from './look';
+
+const key = 'e'.repeat(64);
+
+let root: string, home: string, folder: string, file: string;
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'maws-settings-')));
+  home = join(root, 'home');
+  folder = join(home, '.claude');
+  file = join(folder, 'settings.json');
+  await mkdir(folder, { recursive: true });
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+const captureEnv = async () => ({ HOME: home });
+const look = async () => (await lookAt({ key, programs: [] }, { captureEnv, platform: 'linux', plugins: async () => [], manifests: async () => [], marketplaces: async () => [] })).settings;
+const act = (item: SettingsItem, deps: Partial<SettingsDeps> = {}, bundle?: string) =>
+  applySettings({ key, folder }, ItemSchema.parse(item) as SettingsItem, bundle, { captureEnv, platform: 'linux', ...deps }, () => false);
+const contents = () => readFile(file, 'utf8');
+const kept = async () => {
+  const place = REPLACED_FOLDER.replace('~', home);
+  const all = await readdir(place, { recursive: true, withFileTypes: true });
+  return Promise.all(all.filter((each) => each.isFile()).map((each) => readFile(join(each.parentPath, each.name), 'utf8')));
+};
+
+it('edits only the chosen value, keeping spelling, quoting, nesting and bytes around it', async () => {
+  const before = String.raw` { "env" : {"A.B" : "before",  "B": "keep" }, "n": 1.2300e+4, "other":[true, {"x":"\u0041"}] }` + '\r\n';
+  await writeFile(file, before);
+  const was = (await look()).variables[0]!.mark;
+  const item = { do: 'variable-put', id: 'A.B', was, json: '"PLANTED"' } as const;
+  expect(await act(item)).toEqual({ is: 'done', kept: 'folder' });
+  expect(await contents()).toBe(before.replace('before', 'PLANTED'));
+  expect(await kept()).toContain(before);
+  expect(await act(item)).toEqual({ is: 'already' });
+  await writeFile(file, before.replace('before', 'somebody'));
+  expect(await act(item)).toEqual({ is: 'changed' });
+  expect(await contents()).toContain('somebody');
+});
+
+it('makes parents, adds and removes just one list entry and one hook from a group', async () => {
+  const id = 'sandbox.network.allowedDomains';
+  expect(await act({ do: 'entry-add', id, was: 'absent', json: '"example.org"' })).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ sandbox: { network: { allowedDomains: ['example.org'] } } });
+  const was = (await look()).entries[0]!.mark;
+  await writeFile(file, '{"sandbox":{"network":{"allowedDomains":["x","example.org","y"]}}}');
+  expect(await act({ do: 'entry-remove', id, was })).toMatchObject({ is: 'done' });
+  expect(await contents()).toBe('{"sandbox":{"network":{"allowedDomains":["x","y"]}}}');
+  await writeFile(file, '{"hooks":{"Stop":[{"matcher":"A","hooks":[{"command":"a"}, { "command": "b" }]}]}}');
+  const [first, second] = (await look()).runs;
+  expect(await act({ do: 'run-remove', id: 'hooks', on: 'Stop', was: first!.mark })).toMatchObject({ is: 'done' });
+  expect(await contents()).toContain('"hooks":[{ "command": "b" }]');
+  expect(await act({ do: 'run-remove', id: 'hooks', on: 'Stop', was: second!.mark })).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ hooks: { Stop: [] } });
+});
+
+it('refuses invalid, ambiguous, or unsafe files instead of repairing them', async () => {
+  const item = { do: 'variable-put', id: 'A', was: 'absent', json: '"x"' } as const;
+  for (const invalid of ['{', '[]', 'null', '{"n":1,}', '{"env":[]}', '{"env":{"x":true,"x":false}}']) {
+    await writeFile(file, invalid);
+    expect(await act(item)).toEqual({ is: 'refused', why: 'invalid' });
+    expect(await contents()).toBe(invalid);
+  }
+  await rm(file);
+  await writeFile(join(root, 'elsewhere'), '{}');
+  await symlink(join(root, 'elsewhere'), file);
+  expect(await act(item)).toEqual({ is: 'refused', why: 'elsewhere' });
+  expect(await contents()).toBe('{}');
+});
+
+it('uses the keys this Claude Code takes, reads back even a zero-exit refusal, and never passes a hidden value', async () => {
+  const lines: string[] = [];
+  const config: NonNullable<SettingsDeps['config']> = async (line, _cwd, before, stage) => {
+    await before();
+    lines.push(line);
+    if (line === '/config') return 'Usage: /config key=value [key=value ...]\n  theme=auto|dark|light\n  autoCompact=true|false\n  gitignore=true|false';
+    if (line === '/config theme=dark') return 'PLANTED refused';
+    if (line === '/config gitignore=false') await writeFile(join(home, '.claude.json'), '{"respectGitignore":false}');
+    else await writeFile(join(stage!, 'settings.json'), '{"autoCompactEnabled":true}');
+    return 'Set a choice';
+  };
+  const set = (id: string, value: unknown) => act({ do: 'setting-put', id, json: JSON.stringify(value), was: 'absent' }, { config });
+  expect(await set('theme', 'dark')).toEqual({ is: 'refused', why: 'claude' });
+  expect(await set('copyOnSelect', true)).toEqual({ is: 'refused', why: 'unknown-setting' });
+  expect(await set('respectGitignore', false)).toEqual({ is: 'done' });
+  expect(await set('autoCompactEnabled', true)).toMatchObject({ is: 'done' });
+  expect(await set('theme', 'sk-PLANTED123456789')).toMatchObject({ is: 'refused' });
+  expect(lines.filter((s) => s !== '/config')).toEqual(['/config theme=dark', '/config gitignore=false', '/config autoCompact=true']);
+  expect(JSON.parse(await contents())).toEqual({ autoCompactEnabled: true });
+});
+
+it('checks what is there again when Claude Code has waited for its turn', async () => {
+  const config: NonNullable<SettingsDeps['config']> = async (line, _cwd, before) => {
+    if (line === '/config') return '  theme=dark|light';
+    await writeFile(file, '{"theme":"auto"}');
+    await before();
+    throw new Error('must not start');
+  };
+  expect(await act({ do: 'setting-put', id: 'theme', json: '"dark"', was: 'absent' }, { config })).toEqual({ is: 'changed' });
+  expect(await contents()).toBe('{"theme":"auto"}');
+});
+
+// The other writer replaces by rename, without taking any lock of ours. Even when the winner
+// replaces the loser's version whole, each side's exact bytes must still be recoverable.
+it('races an independent writer repeatedly without losing either version', async () => {
+  for (let round = 0; round < 20; round++) {
+    const before = '{"old":' + round + '}';
+    const theirs = '{"their":' + round + '}';
+    const mine = { do: 'setting-put', id: 'mine', json: String(round), was: 'absent' } as const;
+    await writeFile(file, before);
+    await writeFile(file + '.other', theirs);
+    const [end] = await Promise.all([act(mine), (async () => {
+      await new Promise((resolve) => setTimeout(resolve, round % 7));
+      await rename(file + '.other', file);
+    })()]);
+    expect(['done', 'changed', 'unknown']).toContain(end.is);
+    const all = [await contents(), ...await kept()].map((text) => JSON.parse(text) as Record<string, number>);
+    expect(all.some((v) => v.their === round)).toBe(true);
+    expect(all.some((v) => v.mine === round)).toBe(true);
+  }
+});

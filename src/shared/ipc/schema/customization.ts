@@ -1,9 +1,10 @@
 // UX2-K: cold, read-only configured inventory for Customize. These rows are not engine observations or connection
 // state. Only display metadata crosses IPC; a server's URL, command, arguments, headers and environment never do.
 import * as z from 'zod';
-import { ConnectorEndSchema, CustomizeArgsSchema, FileEndSchema, PluginEndSchema, PluginItemSchema } from '../../customized/act';
+import { ConnectorEndSchema, CustomizeArgsSchema, FileEndSchema, SettingsEndSchema, PluginEndSchema, PluginItemSchema } from '../../customized/act';
 import { CameSchema, ConnectorItemSchema, EntrySchema, VisitSchema } from '../../customized/act-connectors';
 import { FileItemSchema, TextAnswerSchema, TextInputSchema } from '../../customized/act-files';
+import { SettingsItemSchema, MawsItemSchema } from '../../customized/act-settings';
 import { BesideSchema } from '../../customized/beside';
 import { LookInputSchema, LookSchema } from '../../customized/contract';
 import { ChangeAnswerSchema, ChangeInputSchema, ChangingInputSchema, ChangingSchema, ListAnswerSchema, ListInputSchema } from '../../customized/list';
@@ -117,6 +118,8 @@ export const commands = {
   'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: PluginItemSchema }), output: PluginEndSchema, owner: 'engine-host' },
   // P4: the same of a skill or an instruction; `bundle`: the endpoint's file with its bytes
   'customization.applyFiles': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: FileItemSchema, bundle: AbsolutePath.optional() }), output: FileEndSchema, owner: 'engine-host' },
+  'customization.applySettings': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: SettingsItemSchema, bundle: AbsolutePath.optional() }), output: SettingsEndSchema, owner: 'engine-host' },
+  'customization.applyMaws': { input: z.strictObject({ key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: MawsItemSchema }), output: SettingsEndSchema, owner: 'machine' },
   'customization.applyStop': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative() }), output: z.strictObject({ stopped: z.boolean() }), owner: 'engine-host' },
   // P3: one about a connector
   'customization.applyConnector': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, folder: CustomizeArgsSchema.shape.folder, item: ConnectorItemSchema }), output: ConnectorEndSchema, owner: 'engine-host' },

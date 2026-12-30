@@ -12,6 +12,7 @@
 // Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17): the
 // file's migrations (MACHINE_SETTINGS_MIGRATIONS) run at open, rewriting it at version 1 when one changes it, and
 // `machine-migrations.json` beside it records them applied.
+import { customize } from './customize';
 import { dirname, join } from 'node:path';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { MACHINE_MIGRATIONS_VERSION, MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineMigrationsSchema, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineMigrations, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
@@ -75,6 +76,11 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   };
   return {
     state: () => store.value,
+    customize: (key, item) => {
+      const end = customize(key, item, store, sessionDefaults);
+      if (end.is === 'done') tell();
+      return end;
+    },
     // P5 O3-D M5b (Interfaces §G): persisted and told synchronously, as before; the promise settles at once
     // P5 O7 M9: a patch that changes `gateway.defaultRoute` from what the file holds is a choice made in a form that knows
     // only the legacy field (an older client's, or this build's before the route's own control); one that repeats it (a

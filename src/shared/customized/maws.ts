@@ -4,7 +4,7 @@ import type { CommandOutput } from '../ipc/schema';
 import { connectorRow } from './connector';
 import type { Customized, MawsRow } from './contract';
 import type { Marks } from './marks';
-import { plainText } from './plain';
+import { plainAddress, plainText } from './plain';
 
 export function mawsOf({ settings: s, defaultRoute, mawsTools }: CommandOutput<'machineSettings.get'>, mark: Marks): Customized['maws'] {
   const row = (key: string, value: MawsRow['value'] | null | undefined, compared = true): MawsRow[] => {
@@ -28,6 +28,6 @@ export function mawsOf({ settings: s, defaultRoute, mawsTools }: CommandOutput<'
       ...row('memoryLimit', s.engine.memoryBudget.enabled ? (s.engine.memoryBudgetMiB ?? 0) : false, false),
       ...row('ownClaudeCode', s.engine.binaryPath !== null, false),
     ],
-    connectors: s.engine.mcpServers.map(({ name, ...entry }) => connectorRow('maws', name, entry, mark)),
+    connectors: s.engine.mcpServers.map(({ name, ...entry }) => ({ ...connectorRow('maws', name, entry, mark), ...(!plainAddress(entry.url) && { private: true as const }) })),
   };
 }

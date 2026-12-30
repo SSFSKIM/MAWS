@@ -5,10 +5,11 @@ import { MachineRefSchema } from '../machine/ref';
 import { EndSchema, ITEMS_MAX, ItemSchema } from './act';
 import { CONNECTOR_DOS } from './act-connectors';
 import { FILE_DOS } from './act-files';
+import { SETTING_DOS } from './act-settings';
 import { ListedFileSchema } from './list-files';
 
 export type Do = z.infer<typeof ItemSchema>['do'];
-const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove', ...CONNECTOR_DOS, ...FILE_DOS] as const satisfies readonly Do[]);
+const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove', ...CONNECTOR_DOS, ...FILE_DOS, ...SETTING_DOS] as const satisfies readonly Do[]);
 const ThingSchema = z.strictObject({ do: DoSchema, id: z.string().min(1).max(1024) });
 export type Thing = z.infer<typeof ThingSchema>;
 
@@ -39,6 +40,10 @@ export const ListedSchema = ThingSchema.extend({
   command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list
   /** Why it can't go. */
   no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace', 'form' /* a connector with something in it that can't be given to another */, 'large' /* a skill of more than goes */]).nullable(),
+  setting: z.strictObject({
+    here: z.union([z.string(), z.number(), z.boolean()]).nullable(), there: z.union([z.string(), z.number(), z.boolean()]).nullable(),
+    wider: z.boolean(), private: z.boolean(), script: z.string().nullable(), replaces: z.boolean(), event: z.string().nullable(),
+  }).optional(),
   file: ListedFileSchema.optional(), // of a skill or an instruction
 });
 export type Listed = z.infer<typeof ListedSchema>;

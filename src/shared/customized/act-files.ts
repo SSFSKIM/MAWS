@@ -36,7 +36,7 @@ const Size = z.number().int().nonnegative().max(SKILL_MAX);
 const FileSchema = z.strictObject({ path: z.string().min(1).max(1024).refine(below), size: Size, program: z.literal(true).optional() });
 export type SentFile = z.infer<typeof FileSchema>;
 /** Where its bytes are: the bundle by its digest, and the first of them in it. Absent where there are none. */
-const BundleSchema = z.strictObject({ sha256: Digest, from: Size });
+export const BundleSchema = z.strictObject({ sha256: Digest, from: Size });
 export type InBundle = z.infer<typeof BundleSchema>;
 export const sizeOf = (files: readonly SentFile[]): number => files.reduce((sum, { size }) => sum + size, 0);
 

@@ -10,6 +10,7 @@ import type { DeviceMessage } from 'org-protocol';
 import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, marketplaceMark, type End } from '@shared/customized/act';
 import { connectorWord, MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { BUNDLE_MAX, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZE_PART, MACHINE_CUSTOMIZED_TEXT_CALL, type CustomizePartArgs } from '@shared/customized/act-files';
+import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import { beside } from '@shared/customized/beside';
 import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
@@ -132,7 +133,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: join(dir, 'here'), mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -490,6 +491,33 @@ describe('skills and instructions', () => {
     return { machine, app, question: list.question, things: list.things };
   };
   afterEach(() => vi.useFakeTimers());
+
+  it('lists settings by entry, never ticking a grant or exposing a value, and only where offered', async () => {
+    file('here', 'settings.json', JSON.stringify({
+      permissions: { allow: ['Bash(git *)', 'Read'], ask: ['Write'], deny: ['Edit'], defaultMode: 'auto', additionalDirectories: ['/other'] },
+      sandbox: { network: { allowedDomains: ['x.example'], deniedDomains: ['y.example'] } },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notinstalled --token PLANTED-hook' }] }] },
+      env: { TOKEN: 'PLANTED-variable' }, mine: { key: 'PLANTED-unknown' }, effortLevel: 'high',
+    }));
+    file('there', 'settings.json', '{"permissions":{"defaultMode":"plan"}}');
+    const machine = new Machine();
+    const app = new App(machine);
+    const [here, there] = [await looked('here'), await looked('there')];
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    expect(await app.list()).toEqual({ is: 'none', why: 'nothing' });
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY);
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    expect(answer.things).toHaveLength(12);
+    const ticked = answer.things.filter((line) => line.ticked);
+    expect(ticked.map((each) => each.setting?.here).sort()).toEqual(['Edit', 'Write', 'high', 'y.example']);
+    const token = answer.things.find((each) => each.id === 'TOKEN')!;
+    await app.setups.change(MINI, answer.question, [...ticked.map(({ at }) => at), token.at]);
+    expect(JSON.stringify(machine.asked)).toContain('PLANTED-variable');
+    expect(JSON.stringify(machine.asked)).not.toMatch(/PLANTED-unknown|PLANTED-hook/);
+    expect(readFileSync(join(dir, MACHINE_SETUPS_FILE), 'utf8')).not.toContain('PLANTED');
+  });
 
   it('go before the list and before the touch, and only what is ticked of what may be a key', async () => {
     file('here', 'skills/labels/SKILL.md', '# Labels\n');
