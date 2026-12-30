@@ -354,6 +354,12 @@ function machineLabel(ref: string, names: ReadonlyMap<string, string>): { messag
 /** S-13's sentence for an action, up to the machine's name; null: `<action> on <machine>`. */
 function sentenceOf(action: string): string | null {
   switch (action) {
+    case 'machine.update':
+      return 'Update MAWS on';
+    case 'machine.service.start':
+      return 'Start MAWS on';
+    case 'machine.service.restart':
+      return 'Restart MAWS on';
     case 'session.spawn':
       return 'Start a session on';
     case 'sminos.spawn':
