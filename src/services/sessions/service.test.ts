@@ -26,6 +26,9 @@ import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
 import type { Elsewhere } from '@shared/machine/folder-binding'; // RW9 F1
 import type { MachineRef } from '@shared/machine/ref';
 import { FileIntentStore } from './intents';
+import { DeletionManifests } from './delete-manifest';
+import { RewindNotes } from './rewind-note';
+import { SpawnerProofs } from './spawner-proof';
 import { prestartShapeRefusal } from './prestart';
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
 
@@ -874,6 +877,90 @@ describe('session service', () => {
       h.trashFails = null;
       expect(await h.service.remove(record.appId, false)).toMatchObject({ status: 'deleted', trashed: [join(dir, `${SID}.ccr-tip.json`), join(dir, SID), transcript] });
       expect(h.index.sessions.get(record.appId)).toBeNull();
+    });
+
+    it('a remote delete cannot stop a later launch, delete a newer conversation or run without a Trash', async () => {
+      const { record, transcript } = conversation();
+      const id = record.appId;
+      const live = { cwd: h.work, engineSessionId: SID };
+      h.host.reserve(id, { ...live, launchId: 'first' });
+      const preview = await h.service.previewDeletion(id, true);
+      expect(preview).toMatchObject({ shown: { conversation: SID, launch: 'first' } });
+      h.host.reserve(id, { ...live, launchId: 'second' });
+      await expect(h.service.remove(id, true, preview.shown)).rejects.toThrow(/changed/);
+      expect(h.host.calledWith('session.stop')).toEqual([]);
+      h.host.table.delete(id);
+      const idle = await h.service.previewDeletion(id, true);
+      expect(idle.shown).toEqual({ conversation: SID, launch: null });
+      h.host.capabilities = [];
+      await expect(h.service.previewDeletion(id, true)).rejects.toThrow(/update/);
+      await expect(h.service.remove(id, false, idle.shown)).rejects.toThrow(/update/);
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.trashed).toEqual([]);
+    });
+
+    it('does not trash a remote conversation if the launch exits between the check and the bound stop', async () => {
+      const { record } = conversation();
+      const id = record.appId;
+      h.host.reserve(id, { cwd: h.work, engineSessionId: SID, launchId: 'first' });
+      const { shown } = await h.service.previewDeletion(id, true);
+      let reads = 0;
+      h.host.onCall = (name) => {
+        if ((name === 'engine.sessions' && ++reads === 3) || name === 'session.stop') h.host.table.delete(id);
+      };
+      await expect(h.service.remove(id, true, shown)).rejects.toThrow(/changed/);
+      expect(h.trashed).toEqual([]);
+      expect(h.index.sessions.get(id)).not.toBeNull();
+    });
+
+    it('keeps a retryable account of all Trash moves if the host cannot forget the session', async () => {
+      const { record, transcript } = conversation();
+      const id = record.appId;
+      const { shown } = await h.service.previewDeletion(id, true);
+      h.host.unknown.add('session.forget');
+      const result = await h.service.remove(id, false, shown);
+      expect(h.trashed.at(-1)).toBe(transcript);
+      expect(result).toEqual({ status: 'partial', trashed: h.trashed, failed: { path: '', error: expect.stringMatching(/forget/) } });
+      expect(await h.service.listDeletions()).toMatchObject([{ paths: h.trashed, trashed: h.trashed }]);
+      expect(h.index.sessions.get(id)).not.toBeNull();
+      h.host.unknown.delete('session.forget');
+      expect(await h.service.remove(id, false)).toEqual({ status: 'deleted', trashed: [] });
+      expect(h.trashed).toHaveLength(4);
+      expect(await h.service.listDeletions()).toEqual([]);
+    });
+
+    it('reports the Trash moves even if the interrupted manifest cannot be updated', async () => {
+      const { record, transcript } = conversation();
+      h.trashFails = (path) => path === transcript ? 'EPERM' : null;
+      const put = DeletionManifests.prototype.put;
+      const spy = vi.spyOn(DeletionManifests.prototype, 'put').mockImplementation(function (this: DeletionManifests, manifest) {
+        return manifest.trashed.length ? Promise.reject(new Error('ENOSPC')) : put.call(this, manifest);
+      });
+      try {
+        expect(await h.service.remove(record.appId, false)).toEqual({ status: 'partial', trashed: h.trashed, failed: { path: transcript, error: 'EPERM' } });
+        expect(h.trashed).toHaveLength(3);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('keeps a committed delete receipt when clearing its manifest, rewind and proof fails', async () => {
+      const { record, transcript } = conversation();
+      const fail = () => { throw new Error('no access'); };
+      const spies = [
+        vi.spyOn(DeletionManifests.prototype, 'remove').mockImplementation(fail),
+        vi.spyOn(RewindNotes.prototype, 'clear').mockImplementation(fail),
+        vi.spyOn(SpawnerProofs.prototype, 'remove').mockImplementation(fail),
+      ];
+      try {
+        const result = await h.service.remove(record.appId, false);
+        expect(h.trashed.at(-1)).toBe(transcript);
+        expect(h.index.sessions.get(record.appId)).toBeNull();
+        expect(result).toEqual({ status: 'deleted', trashed: h.trashed });
+        for (const spy of spies) expect(spy).toHaveBeenCalled();
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
     });
 
     it('previews what a delete would move: the transcript, its subagent transcripts and its recordings, moving nothing', async () => {

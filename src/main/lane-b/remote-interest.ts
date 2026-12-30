@@ -10,7 +10,8 @@
 //
 // RW9 F6: a chat just started there is held too, tab or none, until its first message has gone or is the person's again
 // (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open. RW10
-// G3: so is a session a reply field is in, on a row or a card (./replying.ts).
+// G3: so is a session a reply field is in, on a row or a card (./replying.ts). RW10 G10: and a side thread a window draws
+// beside its chat, as if a tab held it; in a tab too, it is still held once, until neither shows it.
 //
 // `open` is called for every address a tab holds at each read (opening is the adapter's to make idempotent, and a
 // re-read is how a later click retries a session that could not be placed); `close` once, after the linger, or at once
@@ -44,9 +45,10 @@ export function remoteSessionsInTabs(mainTabs: unknown, local: MachineRef): Map<
 
 /**
  * RW4: whether a window draws the session now, which its machine's owner asks for first (../machines/remote/owner.ts): the
- * session whose space is shown (its pane may stand behind a file, or in the floating card) and the panes' active tabs.
+ * session whose space is shown (its pane may stand behind a file, or in the floating card) and the panes' active tabs,
+ * and (RW10 G10) `showing`, the side threads drawn beside their chats.
  */
-export function shownSessions(layout: Pick<LayoutFileStore, 'get'>, local: MachineRef): (machine: MachineRef, session: string) => boolean {
+export function shownSessions(layout: Pick<LayoutFileStore, 'get'>, local: MachineRef, showing: () => readonly string[] = () => []): (machine: MachineRef, session: string) => boolean {
   let read: readonly unknown[] = [];
   let shown: ReadonlySet<string> = new Set();
   return (machine, session) => {
@@ -55,7 +57,8 @@ export function shownSessions(layout: Pick<LayoutFileStore, 'get'>, local: Machi
       read = now;
       shown = shownIn(now[0], now[1], local);
     }
-    return shown.has(addressOf(machine, session));
+    const address = addressOf(machine, session);
+    return shown.has(address) || showing().includes(address);
   };
 }
 
@@ -83,6 +86,8 @@ export interface RemoteInterestDeps {
   lingerMs: number;
   /** The chats started there whose first message is still to go. */
   starting?(): readonly string[];
+  /** RW10 G10: the side threads the windows draw beside their chats. */
+  showing?(): readonly string[];
   /** RW10 G3: the sessions being replied to from outside a tab. With those just let go they are never more than `REPLIES_MAX`. */
   replying?(): readonly string[];
   open(machine: MachineRef, app: string): void;
@@ -112,6 +117,7 @@ export function createRemoteInterest(deps: RemoteInterestDeps): RemoteInterest {
       }
     };
     want(deps.starting?.() ?? []);
+    want(deps.showing?.() ?? []);
     const others = new Set([...wanted].flatMap(([machine, apps]) => [...apps].map((app) => `${machine}/${app}`)));
     want(deps.replying?.() ?? []);
     for (const [machine, apps] of wanted) {

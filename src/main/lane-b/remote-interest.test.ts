@@ -7,6 +7,7 @@ import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { createRemoteInterest, shownSessions } from './remote-interest';
+import { createReplying } from './replying';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const MINI = 'MiniMachineRef00000000' as MachineRef;
@@ -43,13 +44,21 @@ describe('shownSessions', () => {
     expect(now()).toEqual(['b', 'c', 'd']);
     expect(shown(SOCKET, 'b')).toBe(false);
   });
+
+  it('is a side thread drawn beside its chat too (RW10 G10)', () => {
+    let drawn: string[] = [];
+    const shown = shownSessions(layout(tabs()), LOCAL, () => drawn);
+    expect(shown(MINI, 'thread')).toBe(false);
+    drawn = [at(MINI, 'thread')];
+    expect(shown(MINI, 'thread')).toBe(true);
+  });
 });
 
 describe('createRemoteInterest', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function harness(value: unknown, laneA: Set<string> = new Set(), starting: string[] = [], replying: () => string[] = () => []) {
+  function harness(value: unknown, laneA: Set<string> = new Set(), starting: string[] = [], replying: () => string[] = () => [], showing: () => readonly string[] = () => []) {
     const store = layout(value);
     const calls: string[] = [];
     const interest = createRemoteInterest({
@@ -60,6 +69,7 @@ describe('createRemoteInterest', () => {
       lingerMs: 10_000,
       starting: () => starting,
       replying,
+      showing,
       open: (machine, app) => void calls.push(`open ${machine}/${app}`),
       close: (machine, app) => void calls.push(`close ${machine}/${app}`),
     });
@@ -101,6 +111,63 @@ describe('createRemoteInterest', () => {
     expect(calls).not.toContain(`close ${MINI}/tab`);
     expect(reply('e')).toEqual(['open e']);
     expect(calls).toContain(`close ${MINI}/tab`);
+  });
+
+  // RW10 G10, the bounds of #686: a side thread enters by the read a tab does, and leaves by it however it stops being drawn
+  describe('a side thread drawn beside its chat', () => {
+    const window = (id: string) => {
+      const gone = new Set<() => void>();
+      return { client: { id, onGone: (listener: () => void) => (gone.add(listener), () => void gone.delete(listener)) } as never, close: () => gone.forEach((listener) => listener()) };
+    };
+    function drawing(...held: string[]) {
+      let interest: ReturnType<typeof createRemoteInterest> | null = null;
+      const showing = createReplying(() => interest?.refresh(), Infinity);
+      const made = harness(tabs(...held.map((app) => session(at(MINI, app)))), new Set(), [], () => [], () => showing.now());
+      interest = made.interest;
+      made.calls.length = 0;
+      return { ...made, draw: (page: ReturnType<typeof window>, ...apps: string[]) => showing.set(page.client, apps.map((app) => at(MINI, app))), closes: () => made.calls.filter((call) => call.startsWith('close')) };
+    }
+
+    it('is let go when the pane closes, turns to another thread, or its window closes', () => {
+      const { calls, closes, draw } = drawing();
+      const page = window('one');
+      draw(page, 'a');
+      expect(calls).toEqual([`open ${MINI}/a`]);
+      draw(page, 'b'); // another thread chosen
+      vi.advanceTimersByTime(10_000);
+      expect(closes()).toEqual([`close ${MINI}/a`]);
+      draw(page); // the pane closed, or its chat left the screen
+      vi.advanceTimersByTime(10_000);
+      expect(closes()).toEqual([`close ${MINI}/a`, `close ${MINI}/b`]);
+      draw(page, 'c');
+      page.close(); // or its page loaded again
+      vi.advanceTimersByTime(10_000);
+      expect(closes()).toEqual([`close ${MINI}/a`, `close ${MINI}/b`, `close ${MINI}/c`]);
+    });
+
+    it('is held once with a tab of it, and stays held when either goes', () => {
+      const { closes, draw, store } = drawing('a');
+      const page = window('one');
+      draw(page, 'a');
+      store.write(tabs()); // the tab closed
+      vi.advanceTimersByTime(20_000);
+      expect(closes()).toEqual([]);
+      store.write(tabs(session(at(MINI, 'a'))));
+      draw(page); // the pane closed
+      vi.advanceTimersByTime(20_000);
+      expect(closes()).toEqual([]);
+      store.write(tabs());
+      vi.advanceTimersByTime(10_000);
+      expect(closes()).toEqual([`close ${MINI}/a`]);
+    });
+
+    it('is held for every window that draws one, however many', () => {
+      const { closes, draw } = drawing();
+      const pages = ['one', 'two', 'three'].map(window);
+      pages.forEach((page, at) => draw(page, `t${at}`));
+      vi.advanceTimersByTime(20_000);
+      expect(closes()).toEqual([]);
+    });
   });
 
   it('leaves a tab of a session the org rows list as lane A to lane A’s adapter, and lets one go at once when the rows say so', () => {

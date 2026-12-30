@@ -158,6 +158,21 @@ describe('an act', () => {
 });
 
 describe('after a lost channel', () => {
+  it.each(['session.delete', 'session.worktree.remove'])('%s goes only on its own channel; if the machine never received it, there is no retry', async (action) => {
+    const h = await harness();
+    h.answer({ t: 'ledgers', names: { machine: 'L1' } });
+    const request = { action, executor: 'machine' as const, atOnce: true as const, args: { appSessionId: 'app-1' } };
+    const sent = h.table.act(request, null);
+    h.drop();
+    const late = h.table.act(request, null);
+    h.reconnect();
+    expect(await settled(late.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    expect(h.queries()).toMatchObject([{ opId: sent.opId }]);
+    h.answer({ t: 'queried', opId: sent.opId, state: 'not-received', ledger: 'L1' });
+    expect(h.acts()).toHaveLength(1);
+    expect(await settled(sent.outcome)).toEqual({ state: 'not-sent' });
+  });
+
   it('only asks about an act dropped before its ack: no second copy goes', async () => {
     const h = await harness();
     const handle = h.table.act(SEND, null);
@@ -663,7 +678,7 @@ describe('a request-bound answer', () => {
   };
   const ROLLED_BACK = ['rl2.executor.machine'];
 
-  it.each([BOUND, 'rl2.composer-acts', 'rl2.run-acts' /* RW10 G10 */])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
+  it.each([BOUND, 'rl2.composer-acts', 'rl2.run-acts' /* RW10 G10 */, 'rl2.side-threads'])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
     const h = await harness();
     h.channel.peer = [...ROLLED_BACK, requires];
     const handle = h.table.act({ ...ANSWER, requires }, null);

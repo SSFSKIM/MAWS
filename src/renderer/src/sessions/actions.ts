@@ -6,6 +6,7 @@
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { registerSessionAction } from '../app/session-actions';
+import { isRemoteLaneB } from '../lane-b/remote-session';
 import { ipc } from '../ipc/client';
 import { registerAddProject, registerProjectAction } from '../sidebar/project-actions';
 import { useLayout } from '../stores/layout';
@@ -29,6 +30,7 @@ import { placesStore, type Listing } from '../triage/places';
 const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
 
 function removeWorktree(appSessionId: AppSessionId): void {
+  if (isRemoteLaneB(appSessionId)) return openDialog({ kind: 'removeThere', appSessionId });
   const record = useSessions.getState().records.get(appSessionId);
   const target = record ? cleanupTargetOf(record) : null;
   if (target) openDialog({ kind: 'cleanup', target });

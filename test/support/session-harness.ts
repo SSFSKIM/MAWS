@@ -109,6 +109,7 @@ export class SessionHarness {
       chatFolders: join(this.home, 'MAWS'),
       env: this.env,
       emit: (name, payload) => this.record(name, payload),
+      checkTrash: async () => {},
       trash: async (path) => {
         const failure = this.trashFails?.(path) ?? null;
         if (failure !== null) throw new Error(failure);

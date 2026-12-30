@@ -455,6 +455,10 @@ export class PlaneFeeds implements Plane {
           open.held.set(repoRoot, payload);
         }
       }
+    } else if (name === 'session.removed') {
+      for (const open of this.#open.values()) {
+        if (open.sub.target?.lane === 'B' && open.sub.session.id === payload.appSessionId) this.#send(open, name, payload);
+      }
     } else if (name === 'session.changed' && isObject(payload.record)) {
       const record = payload.record;
       if (typeof payload.revision === 'number' && payload.revision > this.#revision) this.#revision = payload.revision;
