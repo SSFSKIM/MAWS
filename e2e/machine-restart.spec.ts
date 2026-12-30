@@ -19,7 +19,7 @@ test.afterEach(() => rmSync(test.info().outputPath('older'), { recursive: true, 
 
 const WELL = `You can work on ${NAME}`;
 const STOPPED = `The part of MAWS that runs chats on ${NAME} has stopped`;
-const CLOSED = `The part of MAWS that runs chats on ${NAME} takes nothing from here until it is restarted`;
+const CLOSED = `Chats on ${NAME} need a restart`;
 const AT = String.raw`\d+:\d\d\s[AP]M`;
 const WAITS = new RegExp(`You asked to restart chats at ${AT}. It happens at the next moment when none of MAWS’s tools is at work there. Chats that run there go on.`);
 const NO_ROOM = `The disk of ${NAME} is too full for it. Nothing was done. Free some space on ${NAME}, then try again.`;
