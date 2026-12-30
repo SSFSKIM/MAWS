@@ -620,8 +620,8 @@ export const OFFERS: Offers = {
   // P5 O7 M5a: the machine's `artifacts` feed (artifacts-feed.ts). P5 O17 M9a: a session's `browser.inventory`. P5 O8 M7b:
   // a project's `channel` (channel-feed.ts). The question sheet's C6.1: the machine's `sheet` (sheet-feed.ts), served only
   // on a channel where both sides listed `rl2.sheet`.
-  // RW9 F1: a folder's, for a member owner (folder-feed.ts)
-  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder', 'machine'],
+  // RW9 F1: a folder's, for a member owner (folder-feed.ts). RW10 G3: the machine's `summaries` (summary-feed.ts)
+  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder', 'machine', 'summaries'],
 };
 
 /**

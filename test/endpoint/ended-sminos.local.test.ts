@@ -27,6 +27,14 @@ it.skipIf(!tree)('an ended history page under two fresh disk reads with 300 smin
     if (first.done) throw Error(error);
     const cases = JSON.parse(first.value) as Record<string, string>;
     await until(() => f.endpoint.rl10.members.linked(), 'restated');
+    if (f.endpoint.rl10.sminosCapabilities()?.includes('ownerships')) {
+      const batch = await f.endpoint.rl10.ownerships(Object.values(cases));
+      expect(batch?.held.size).toBe(Object.keys(cases).length);
+      for (const id of Object.values(cases)) {
+        const single = await f.endpoint.rl10.ownership(id);
+        expect(batch?.held.get(id)?.statement).toEqual(single?.statement);
+      }
+    }
     const remote = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.light-opening'] });
     const content = 'the first prompt '.repeat(4400);
     f.host.reads.set('history.window', input => {

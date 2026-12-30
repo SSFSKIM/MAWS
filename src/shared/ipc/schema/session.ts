@@ -439,6 +439,7 @@ export type SessionChangeCause = (typeof SESSION_CHANGE_CAUSES)[number];
 const appSession = z.strictObject({ appSessionId: AppSessionIdSchema });
 /** The most hits `session.search` answers (title matches first). */
 export const SESSION_SEARCH_LIMIT = 50;
+export const SEARCH_ENDED_CAPABILITY = 'rl2.search-ended';
 export const SEARCH_PLACES_CAPABILITY = 'rl2.search-places';
 /**
  * P5 O7 M6: the most sessions `session.search`'s `sessions` may name. The endpoint names the sessions a remote member
@@ -453,14 +454,14 @@ const c4Commands = {
       query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(),
       within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional(),
       // G5: ask for a place with each text hit. For a pre-upgrade index, repeat the search with that hit's opaque key to locate it.
-      places: z.literal(true).optional(), locate: z.string().max(64).optional(),
+      ended: z.literal(true).optional(), places: z.literal(true).optional(), locate: z.string().max(64).optional(),
     }),
     output: z.strictObject({
       hits: z.array(z.strictObject({
         appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional(),
-        place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
+        ended: z.literal(true).optional(), lastAt: z.string().max(64).optional(), title: z.string().max(512).optional(), place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
       })),
-      indexing: z.boolean(), incomplete: z.boolean(),
+      indexing: z.boolean(), incomplete: z.boolean(), ended: z.enum(['filling', 'partial', 'complete']).optional(),
     }),
     owner: 'machine',
   },
@@ -590,6 +591,9 @@ export const SessionDigestSchema = z.strictObject({
   // list; of one a terminal holds, driven through its bridge, the engine's record of the process, which says no number.
   // Absent for none, and from a service before wire minor 95.
   background: z.strictObject({ waiting: z.number().int() }).optional(),
+  // RW10 G3: the engine sessions its last line, activity and context are of, each once: a record moves on to the next one
+  // before what is said here does, and who may view only that one is not to be told of the last. Absent for none known.
+  from: z.array(SessionIdSchema).optional(),
   availability: z.enum(AVAILABILITY), // P2-A (2026-10-09; X16): main's read model derives it at every commit
 });
 export type SessionDigest = z.infer<typeof SessionDigestSchema>;
@@ -1007,6 +1011,14 @@ const o3dCommands = {
   'session.engineStatuses': { input: z.void(), output: z.strictObject({ statuses: z.array(EngineSessionStatusSchema) }), owner: 'machine' },
   // RW6 (X4): where an app session's conversation stands as its transcript shows it (src/services/sessions/point.ts)
   'session.point': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ name: z.string().nullable(), mark: z.string().nullable() }), owner: 'machine' },
+  // RW10 G3 (docs/protocol/session-summaries.md): the records, as the reader reads them, and the digests of the sessions
+  // named by the engine session a record names now or by the app's own id; one the index has no record of is left out. It
+  // is made from what the services hold, and wakes no engine host (src/mawsd/discovery-wake.ts).
+  'session.summaries': {
+    input: z.strictObject({ engines: z.array(z.string()).max(10_000).optional(), sessions: z.array(AppSessionIdSchema).max(10_000).optional() }),
+    output: z.strictObject({ sessions: z.array(z.strictObject({ record: SessionRecordSchema, digest: SessionDigestSchema.nullable() })) }),
+    owner: 'machine',
+  },
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union

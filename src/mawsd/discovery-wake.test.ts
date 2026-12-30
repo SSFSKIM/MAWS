@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINK_TIMING } from '../main/machines/socket-link';
 import { REMOTE_TIMING } from '../main/machines/remote/timing';
-import { DISCOVERY_FRESH_MS, DISCOVERY_WAKE_BOUND_MS, DISCOVERY_WAKE_GIVE_UP_MS, DISCOVERY_ANSWER_MARGIN_MS, discoveryWake } from './discovery-wake';
+import { DISCOVERY_FRESH_MS, DISCOVERY_WAKE_BOUND_MS, DISCOVERY_WAKE_GIVE_UP_MS, DISCOVERY_ANSWER_MARGIN_MS, DISCOVERY_READS, discoveryWake } from './discovery-wake';
 import { REQUEST_TIMEOUT_MS as CLI_REQUEST_TIMEOUT_MS } from './machine-client';
 
 let parked: boolean;
@@ -180,4 +180,9 @@ describe('the discovery wake', () => {
     expect(DISCOVERY_ANSWER_MARGIN_MS).toBeGreaterThanOrEqual(1_500);
     expect(DISCOVERY_WAKE_BOUND_MS + DISCOVERY_ANSWER_MARGIN_MS).toBeLessThanOrEqual(tightest);
   });
+});
+
+// RW10 G3: another machine's window asks it again and again; it is made from what the services hold
+it('is no part of what a session says of itself', () => {
+  expect(DISCOVERY_READS.has('session.summaries')).toBe(false);
 });

@@ -121,8 +121,10 @@ export function heldLine(record: SessionRecord): string | null {
   const { holder } = record;
   if (holder.kind === 'terminal') return BRIDGED_LINE(null);
   if (holder.kind !== 'background_job') return null;
-  return holder.jobId !== null ? `bg · ${holder.jobId}` : 'Background job';
+  return holder.jobId !== null ? `bg · ${holder.jobId}` : heldLineOf(holder.kind);
 }
+/** RW10 G3: the same by what another machine told of who runs it. */
+export const heldLineOf = (kind: string | null | undefined): string | null => (kind === 'terminal' ? BRIDGED_LINE(null) : kind === 'background_job' ? 'Background job' : null);
 
 // W7 (charter §4.3 as amended 2026-10-01): who else holds a session MAWS runs (the contested state), as the glyph, the
 // tab and Session info name it; null when MAWS alone holds it, or does not hold it.

@@ -7,7 +7,7 @@ import { MESSAGE } from './copy';
 import type { MessageParty, Row } from './rows';
 export { nameOf } from '@shared/transcript/sminos/address';
 import { fateWords, LEAST_FAR, someWords, type FateStep } from '@shared/sessions/fate'; // RW10 G7
-import { parseAddress, STEP_OF, type Address } from './sminos';
+import { parseAddress, STEP_OF } from './sminos';
 import type { LinePiece } from './told';
 
 type MessageRow = Extract<Row, { kind: 'agent_message' }>;
