@@ -453,6 +453,23 @@ describe('“Send when X is back”', () => {
     expect(usable).not.toHaveBeenCalled();
   });
 
+  it('read access returning is not fresh evidence that the session is still mine alone', async () => {
+    const { app, disk } = await running();
+    const owner = ownerOf(app.link);
+    const view = owner.view({ session: APP, first: () => true, changed: () => {} });
+    view.revoke(true);
+    owner.unbar(APP);
+    app.down();
+    const id = app.press();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(false);
+    expect(await app.wait(id)).toBe(false);
+    expect(disk.words).toEqual([]);
+    app.says();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(true);
+  });
+
   it('access moves while there is nothing yet on disk to follow for the machine', async () => {
     const { app } = await running();
     const owner = ownerOf(app.link);
@@ -1180,6 +1197,26 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     machine.standing = { yours: true, mark: 'm1' };
     await pass(2 * 60_000);
     expect(app.stands(id)).toBe('landed');
+  });
+
+  it('unlock in the last minute: the machine is ready before the words are read', async () => {
+    const { app, disk, machine, reopen, id } = await waiting();
+    app.quit();
+    await pass(23 * HOUR - 30_000);
+    disk.kept.keychain = 'locked';
+    const next = reopen(true);
+    await pass(500);
+    expect(next.said.get(id)).toMatchObject({ stands: 'waits', text: null });
+    const opening = pending<void>();
+    disk.kept.gate = opening.promise;
+    disk.kept.keychain = 'open';
+    next.book.unlocked();
+    await pass(500);
+    expect(machine.entered).toEqual([]);
+    opening.resolve();
+    await pass(1_000);
+    expect(machine.entered).toEqual(['hello']);
+    expect(next.stands(id)).toBe('landed');
   });
 
   it('the Keychain is locked in the next run: nothing goes and nothing is lost, and it goes once it opens', async () => {

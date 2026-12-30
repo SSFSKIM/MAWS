@@ -50,7 +50,7 @@ export interface Reach {
   channel(): boolean;
   /** The link reads up, as it does for 2 s after a loss: a view is shown as current, and files go on over the next channel. */
   up(): boolean;
-  onChange(listener: () => void, access?: () => void): () => void;
+  onChange(listener: () => void): () => void;
 }
 
 /** How messages reach one session, and how it is asked about them. */
@@ -806,7 +806,7 @@ export class IntentBook {
         for (const rec of this.#recs.values()) if (rec.to === to) Object.assign(rec, { tries: 0, nextAt: 0 });
         this.#turn(to);
       };
-      const offs = [this.deps.way(to).reach?.onChange(changed, () => this.#turn(to)) ?? (() => {}), lane === null ? () => {} : waits.follow(to, lane)];
+      const offs = [this.deps.way(to).reach?.onChange(changed) ?? (() => {}), lane === null ? () => {} : waits.follow(to, lane)];
       this.#tended.set(to, { asked: lane !== null, off: () => offs.forEach((off) => off()) });
     }
     this.#turn(to);
@@ -855,14 +855,16 @@ export class IntentBook {
       for (const rec of waiting) this.#asks(rec, BACK_WORDS(rec.machine ?? ''));
       return;
     }
-    if (now >= next.nextAt && waits.stands(to, next.wait!) === 'yes') void this.#go(next);
+    if (now < next.nextAt || waits.stands(to, next.wait!) !== 'yes') return;
+    // A read already in progress will wake this turn. It is not a failed dispatch and spends no retry.
+    if (next.goes === null) void this.#read(next);
+    else void this.#go(next);
   }
 
   async #go(rec: Rec): Promise<void> {
     const way = this.deps.way(rec.to);
     const { wait } = rec;
     const run = (rec.run = new Run());
-    if (rec.goes === null) await this.#read(rec); // they couldn't be before
     const { goes } = rec;
     const point = wait!.point;
     // nothing awaited between the look and the act: from there `take` decides
@@ -921,6 +923,7 @@ export class IntentBook {
     const { text, doc, goes } = read.words;
     Object.assign(rec, { goes, text: rec.text ?? text, doc: rec.doc ?? doc });
     this.#say(rec);
+    if (rec.stands === 'waits') this.#turn(rec.to);
   }
 
   /** Its words are off the disk: what this Mac may keep of the session is over, or nobody can open them. It says nothing of where the message is. */

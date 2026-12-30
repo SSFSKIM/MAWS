@@ -34,7 +34,7 @@ export type SessionAt = { machine: MachineRef; session: string; lane: 'A' | 'B' 
 /** Only these labels, never the binding or address, may go to the log. */
 type Unbound = 'account-unread' | 'signed-out' | 'machine-keys-unread' | 'machine-absent' | 'barred';
 type NotKept = Unbound | 'standing-unbound' | 'standing-unknown' | 'not-exclusive' | 'missing-mark';
-type NotWaiting = NotKept | 'no-wait-support' | 'no-copy' | 'copy-binding' | 'already-stated';
+type NotWaiting = NotKept | 'no-wait-support' | 'inventory-pending' | 'no-copy' | 'copy-binding' | 'copy-superseded';
 
 export interface Kept {
   readonly store: KeptStore;
@@ -93,8 +93,9 @@ export function createKept(deps: KeptDeps): Kept {
   const clears = told<[]>();
   const followed = new Map<MachineRef, Followed>();
   const wanted = new Map<object, SessionAt>(); // `follow`
-  const said = new Map<string, number>(); // by machine and session: how often its machine said something of it
+  const said = new Map<string, number>(); // by machine and session: each statement or loss of access supersedes older evidence
   let loaded = false;
+  let inventoried = false;
   let stopped = false;
   let held: string | null = null; // whose what is kept is, once known
   const account = (): Account => (loaded ? deps.account() : 'unread');
@@ -104,6 +105,35 @@ export function createKept(deps: KeptDeps): Kept {
   const saidUnder = new Map<string, string>();
   /** By machine and session: the last that was not "can't tell", and the binding it was said under: a "no" stands though it can't tell since. */
   const definite = new Map<string, { nth: number; bound: string; standing: Standing }>();
+
+  // Even with no files to follow, a statement can back a later wait. A read grant after a revocation does
+  // not renew an earlier ownership statement, including one whose binding or endpoint answer is still out.
+  const access = new Map<MachineRef, { link: RemoteLink; off(): void } | null>();
+  function watchAccess(machine: MachineRef): void {
+    const held = access.get(machine);
+    const link = remote(machine);
+    if (link === held?.link || stopped) return;
+    held?.off();
+    if (link === null) {
+      access.set(machine, null); // keep listening for its next link
+      return;
+    }
+    const owner = ownerOf(link);
+    const off = owner.onBarred((session, closed) => {
+      if (closed) {
+        const prefix = `${machine} `;
+        // A terminal can have two names; ask the owner, which knows both.
+        if (!said.has(prefix + session)) said.set(prefix + session, 0);
+        for (const name of said.keys()) {
+          if (!name.startsWith(prefix) || !owner.barred(name.slice(prefix.length))) continue;
+          said.set(name, (said.get(name) ?? 0) + 1);
+          saidUnder.delete(name);
+        }
+      }
+      look();
+    });
+    access.set(machine, { link, off });
+  }
 
   /** The machine said that this device is out of the session, or of all of them. A link that only closed says nothing. */
   function barred(machine: MachineRef, session: string): boolean {
@@ -144,16 +174,17 @@ export function createKept(deps: KeptDeps): Kept {
     return { mark: standing.mark, binding: bound.binding };
   }
   function left(machine: MachineRef, session: string): (KeptUnder & { lane: 'A' | 'B' }) | NotWaiting {
-    if (said.has(`${machine} ${session}`)) return 'already-stated';
+    if (said.has(`${machine} ${session}`)) return 'copy-superseded';
     const bound = allowed(machine, session);
     if (typeof bound === 'string') return bound;
     const copy = store.there().find((header) => header.kind === COPY && header.machine === machine && header.session === session);
-    if (copy === undefined) return 'no-copy';
+    if (copy === undefined) return inventoried ? 'no-copy' : 'inventory-pending';
     return copy.binding === bound.binding ? { mark: copy.mark, binding: copy.binding, lane: copy.lane } : 'copy-binding';
   }
   function may(header: Pick<KeptHeader, 'kind' | 'machine' | 'session' | 'mark' | 'binding'>): boolean {
     if (stands(header) === 'yes') return true;
-    const copy = header.kind === COPY ? null : left(header.machine, header.session);
+    if (header.kind === COPY) return false;
+    const copy = left(header.machine, header.session);
     return typeof copy === 'object' && copy.mark === header.mark && copy.binding === header.binding;
   }
 
@@ -233,16 +264,20 @@ export function createKept(deps: KeptDeps): Kept {
   }
 
   /** Follows the links of the machines something is kept of, or asked about. */
-  async function attend(initial = false): Promise<void> {
+  async function attend(): Promise<void> {
     const headers = await store.headers();
     if (stopped) return;
     // Sign-in can finish before the first inventory. An offline machine won't announce the copy we just found.
-    if (initial) changes.tell();
+    if (!inventoried) {
+      inventoried = true;
+      changes.tell();
+    }
     const machines = new Set([...wanted.values(), ...headers].map(({ machine }) => machine));
     for (const [machine, one] of [...followed]) if (!machines.has(machine) || remote(machine) !== one.link) end(machine);
     for (const machine of machines) {
       const link = remote(machine);
       if (link === null || followed.has(machine)) continue;
+      watchAccess(machine);
       const one: Followed = { link, heard: new Set(), asking: false, again: false, tries: 0, timer: null, off: () => offs.forEach((off) => off()) };
       const offs = [
         link.onChannel((event) => {
@@ -251,7 +286,6 @@ export function createKept(deps: KeptDeps): Kept {
           if (event === 'current') void ask(machine, one);
           else changes.tell();
         }),
-        ownerOf(link).onBarred(look),
         link.onState(look), // `removed`
         link.onLedgers?.(changes.tell) ?? (() => {}), // what went is asked of a ledger by its name
       ];
@@ -259,16 +293,18 @@ export function createKept(deps: KeptDeps): Kept {
       if (link.peerCapabilities() !== null) void ask(machine, one);
     }
   }
-  const attending = (initial = false) => void attend(initial).catch((error: Error) => log(`the sessions something is kept of could not be asked about: ${error.message}`));
+  const attending = () => void attend().catch((error: Error) => log(`the sessions something is kept of could not be asked about: ${error.message}`));
 
   const offs = [
     deps.session.onChanged(look),
     deps.onAccount?.(look) ?? (() => {}),
     deps.onRemote(() => {
+      for (const machine of [...access.keys()]) watchAccess(machine);
       attending();
       look();
     }),
     stated.onSaid((machine, session) => {
+      watchAccess(machine);
       const name = `${machine} ${session}`;
       const nth = (said.get(name) ?? 0) + 1;
       said.set(name, nth);
@@ -293,7 +329,7 @@ export function createKept(deps: KeptDeps): Kept {
     .then(() => {
       loaded = true;
       look();
-      attending(true);
+      attending();
     });
 
   return {
@@ -345,6 +381,7 @@ export function createKept(deps: KeptDeps): Kept {
     stop() {
       stopped = true;
       certified.stop();
+      for (const watched of access.values()) watched?.off();
       offs.forEach((off) => off());
       for (const machine of [...followed.keys()]) end(machine);
     },
