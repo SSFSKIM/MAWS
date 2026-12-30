@@ -85,7 +85,15 @@ function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs:
   if (record === null && isRemoteLaneA(appSessionId)) {
     const remote = { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) };
     const port = laneAControls(laneA ?? startingRemoteState(appSessionId), heldRecord(appSessionId), { appSessionId, client, git: inputs.frame?.reads?.git ?? null, remote });
-    return laneA === null || (laneA.bridge === 'starting' && laneA.moving !== true) ? unwatchedControls(port, { appSessionId, client, remote }) : port; // RW10 G1
+    const card = unwatchedControls(port, { appSessionId, client, remote });
+    if (laneA === null || (laneA.bridge === 'starting' && laneA.moving !== true)) return card;
+    // The watch can open before the machine restates its pending set. Until it speaks for this request,
+    // answer by the card's own view, still bound to the launch and appearance the person saw.
+    return { ...port, answer: (item, answer, shown) => {
+      const now = laneAStateOf(appSessionId);
+      const known = now?.pending.some((r) => r.request === item.request.requestId);
+      return (known ? port : card).answer(item, answer, shown);
+    } };
   }
   if (heldElsewhere(record)) return bridged(laneA) ? laneAControls(laneA, record, { appSessionId, client }) : null;
   if (isRemoteLaneB(appSessionId)) return laneBControls(record, { ...inputs, remote: { state: remoteLaneBStateOf(appSessionId) } }); // P5 O7 M2

@@ -230,14 +230,14 @@ describe('what it says of a machine', () => {
     expect(document.body.textContent).not.toMatch(/atlas|Redraw|deploy|secret|1\.4\.2/);
   });
 
-  it('says nothing runs there, or that it has no projects, only once that was read', () => {
+  it('does not rule out a terminal open on another Mac when only the session roster has been read', () => {
     useSessions.setState({ listed: new Map(), projects: new Map() });
     useMachines.setState({ loaded: new Set() });
     roster(studio());
     page();
     expect([part('folders'), part('running')]).toEqual([null, null]);
     act(() => useMachines.getState().setLoaded(OTHER_MACHINE));
-    expect(part('running')!.textContent).toContain('Nothing of yours runs there now.');
+    expect(part('running')!.textContent).toContain('No sessions are listed as running there, and this Mac has no terminal open there.');
     expect(part('folders')!.textContent).toContain('No projects there are known here yet.');
   });
 

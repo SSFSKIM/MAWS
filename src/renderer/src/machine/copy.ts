@@ -14,7 +14,7 @@ export const MACHINE = {
   noFolders: 'No projects there are known here yet.',
   /** `machine` null: this Mac is what is away. */
   keptAsDraft: (machine: string | null) => `A chat you write for one of these is kept as a draft until ${machine === null ? 'this Mac is online' : `${machine} is back`}.`,
-  nothingRuns: 'Nothing of yours runs there now.',
+  nothingRuns: 'No sessions are listed as running there, and this Mac has no terminal open there.',
   stillRuns: 'Whether they still run isn’t known.',
   inATerminal: 'in a terminal',
   asLast: { chats: 'Chats, as last heard:', sminos: 'In a terminal, as last heard:', terminals: 'Terminals, as last heard:' },

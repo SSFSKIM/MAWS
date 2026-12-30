@@ -101,8 +101,16 @@ export const isMachineFeedSub = (m: SubMessage): m is MachineFeedSubMessage => i
 export type CreditMessage = { t: 'credit'; sub: string; bytes: number };
 export type UnsubMessage = { t: 'unsub'; sub: string };
 
+/** RW12: under rl2.live-offers, caps.offers replaces just these h2 names. The channel's transport
+ * and the rest of the handshake are fixed; the engine host behind the endpoint can change. */
+export const ENGINE_OFFERS: ReadonlySet<string> = new Set([
+  'rl2.delete-conversation', 'rl2.run-acts', 'rl2.machine-customized', 'rl2.machine-customize-connectors',
+  'rl2.machine-customize-settings', 'rl2.machine-customize-files', 'rl2.spaces', 'rl2.machine-customize',
+  'rl2.dynamic-sign-in', 'rl2.results', 'rl2.places.ended', 'rl2.places.find', 'rl2.places', 'rl2.first-answer',
+]);
+
 /** RL7's device half: what this device may do on the machine, sent after the handshake and on every change. */
-export type CapsMessage = { t: 'caps'; member: string; device: string; clientClass: DeviceClass; machine: { grades: Right[] }; stateVersion: number };
+export type CapsMessage = { t: 'caps'; member: string; device: string; clientClass: DeviceClass; machine: { grades: Right[] }; stateVersion: number; offers?: string[] };
 export type ResultMessage = { t: 'result'; id: string; ok: true; output: unknown } | { t: 'result'; id: string; ok: false; error: { code: string; message?: string } };
 export type AckMessage = { t: 'ack'; opId: string; state: 'accepted' } | { t: 'ack'; opId: string; state: 'refused'; reason: string };
 export type DoneMessage = { t: 'done'; opId: string; outcome: unknown };
@@ -374,6 +382,7 @@ const FROM_ENDPOINT: Record<string, (m: Fields) => boolean> = {
     isObject(m.machine) &&
     Array.isArray(m.machine.grades) &&
     m.machine.grades.every((g) => GRADES.includes(g as string)) &&
+    optional(m.offers, (v) => Array.isArray(v) && v.length <= 1024 && v.every((name) => isText(name, 64))) &&
     isCount(m.stateVersion),
   result: (m) => isText(m.id, 128) && (m.ok === true ? 'output' in m : m.ok === false && isObject(m.error) && isText(m.error.code, 64) && optional(m.error.message, (v) => typeof v === 'string')),
   ack: (m) => isOpId(m.opId) && (m.state === 'accepted' || (m.state === 'refused' && isText(m.reason, 64))),

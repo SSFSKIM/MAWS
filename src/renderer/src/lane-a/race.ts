@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { LaneAAsked, LaneAState } from '@shared/ipc/schema/lane-a';
+import { settles } from '@shared/lane-a/asked';
 import { askedOfView, useAttention } from '../stores/attention';
 import { toldOf, useLaneA, type RequestSettlement } from '../stores/lane-a';
 
@@ -32,7 +33,7 @@ export const pastWindow = (raised: { deadline?: string }, now: number): boolean 
 export function raceOf(state: LaneAState | null, told: RequestSettlement | null, request: RequestId | string | null, now: number, asked: LaneAAsked | null = null): Race {
   const listed = request === null ? undefined : state?.pending.find((p) => p.request === request);
   const raised = listed ?? (request !== null && (state === null || state.bridge === 'starting') ? (asked ?? undefined) : undefined);
-  const fromState = request === null ? undefined : state?.settled.find((s) => s.request === request);
+  const fromState = request === null ? undefined : state?.settled.find((s) => s.request === request && settles(s, asked));
   const settlement: RequestSettlement | null = fromState ? { winner: fromState.winner, outcome: fromState.outcome, by: fromState.by } : toldOf(told, listed === undefined ? asked : { launch: state!.launch, appearance: listed.appearance });
   const decided = settlement !== null && (settlement.winner !== null || settlement.by !== null);
   return {

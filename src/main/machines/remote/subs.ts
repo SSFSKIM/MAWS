@@ -210,7 +210,14 @@ export class SubTable {
         if (sent && this.#deps.current()) this.#deps.send({ t: 'unsub', sub: id });
       },
     };
-    const refusal = ended ?? (this.#entries.size >= MAX_SUBS ? 'busy' : null);
+    // Keep one place per machine report, including between an ending and its retry: a tab can otherwise
+    // take the last place and silence that report for the rest of the channel.
+    const reserved = new Set<SubscribeRequest['feed']>(['attention', 'machine', 'summaries']);
+    reserved.delete(request.feed);
+    if (this.#entries.size >= MAX_SUBS - reserved.size) {
+      for (const held of this.#entries.values()) reserved.delete(held.request.feed);
+    }
+    const refusal = ended ?? (this.#entries.size >= MAX_SUBS - reserved.size ? 'busy' : null);
     if (refusal !== null) {
       entry.ended = true;
       queueMicrotask(() => sink.ended(refusal));

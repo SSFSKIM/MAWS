@@ -243,6 +243,7 @@ type Feed = {
   failed: boolean;
   /** RW10 G1: whether it was last said to have reported. */
   covered: boolean;
+  awaitingTerminals?: boolean; // a ready mark is owed even for an empty snapshot
   /** RW10 G1: its bodies say terminal sessions' items too; and what was read of those requests, by item. */
   terminal: boolean;
   asked: Map<string, CommandOutput<'attention.request'>>;
@@ -337,7 +338,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   const sayAll = (machine: MachineRef, feed: Feed) => sayWhole(machine, feed, [...feed.sessions.values()].flat());
 
   /** RW10 G1: whether what waits on the machine is its own word on the channel that stands. */
-  const covers = (feed: Feed) => feed.fed && !feed.greyed && feed.here && feed.link.state() === 'up';
+  const covers = (feed: Feed) => feed.fed && !feed.greyed && feed.here && !feed.awaitingTerminals && feed.link.state() === 'up';
   /** The machine's state said again where only that moved. */
   function cover(machine: MachineRef, feed: Feed): void {
     if (!stopped && feeds.get(machine) === feed && feed.said && covers(feed) !== feed.covered) say(machine, feed);
@@ -441,6 +442,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.quiet = new Map();
     feed.listed = body.silent !== null;
     feed.terminal = body.terminal;
+    const peers = feed.link.peerCapabilities();
+    feed.awaitingTerminals = body.terminal && peers?.includes('rl2.ready-mark') && peers.includes('rl2.terminal-coverage');
     feed.asked = new Map(); // of a launch before, maybe
     for (const [app, items] of grouped) {
       const session = read(feed, { appSessionId: app, items });
@@ -533,7 +536,16 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           else feed.quiet.delete(session.app);
           placeAgain(machine, feed);
         },
-        paused: () => {},
+        ready: () => {
+          if (!mine()) return;
+          feed.awaitingTerminals = false;
+          cover(machine, feed);
+        },
+        paused: (why) => {
+          if (!mine() || why !== 'service') return;
+          feed.awaitingTerminals = true;
+          cover(machine, feed);
+        },
         resumed: () => {},
         ended: (reason) => {
           if (!mine()) return;

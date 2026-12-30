@@ -494,6 +494,21 @@ describe('a machine that says what its terminal sessions ask', () => {
     to.sink.snapshot({ epoch: EPOCH, seq: 0 }, { items, silent: [], terminal: true, launches: {}, groups: Object.fromEntries(items.map((one) => [one.id, P])) });
   };
 
+  it('does not report an empty roster as an all-clear while sminos coverage is missing', () => {
+    const l = asks();
+    l.mini.peers = [...BOTH, 'rl2.ready-mark', 'rl2.terminal-coverage'];
+    body(l, []);
+    const report = () => l.said('remote.attention').at(-1)?.reported;
+    expect(report()).toBeUndefined();
+    const { sink } = l.feed();
+    sink.ready!({ epoch: EPOCH, seq: 0 }, []);
+    expect(report()).toBe(true);
+    sink.paused('service');
+    expect(report()).toBeUndefined();
+    sink.ready!({ epoch: EPOCH, seq: 0 }, []);
+    expect(report()).toBe(true);
+  });
+
   it('puts each under its session, and takes it away by its group', () => {
     const l = asks();
     body(l, [raised()]);

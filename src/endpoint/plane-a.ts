@@ -106,10 +106,12 @@ class Upstream {
 export class PendingSets {
   readonly #projects = new Map<string, Map<string, Raised>>();
 
-  set(project: string, raised: readonly unknown[]): void {
+  set(project: string, raised: readonly unknown[]): { before: ReadonlyMap<string, Raised>; after: ReadonlyMap<string, Raised> } {
+    const before = this.#projects.get(project) ?? new Map<string, Raised>();
     const set = new Map<string, Raised>();
     for (const r of raised) if (isRaised(r)) set.set(r.request, r);
     this.#projects.set(project, set);
+    return { before, after: set };
   }
 
   /** A session-wide `raised` or `settled`. */
@@ -230,7 +232,21 @@ export class PlaneA implements Plane<SessionSubscription> {
 
   /** A project's pending set, restated whole (RL10's `pending`). */
   pendingSet(project: string, raised: readonly unknown[]): void {
-    this.pending.set(project, raised);
+    const { before, after } = this.pending.set(project, raised);
+    // sminos may hold its opening set until the bridges answer, after a watch already has its snapshot.
+    // Number new raises into the same stream (including a detached watch's replay ring). A disappearance
+    // without a settlement needs a fresh snapshot: nothing says who answered, or even that anyone did.
+    for (const up of [...this.#upstreams.values()]) {
+      if (up.project !== project || up.agentId !== null || !up.snapshot) continue;
+      if ([...before.values()].some((r) => r.session === up.session && after.get(r.request)?.session !== up.session)) {
+        this.#restart(up, 'a pending request went without a settlement');
+        continue;
+      }
+      for (const body of after.values()) {
+        if (body.session !== up.session || JSON.stringify(before.get(body.request)) === JSON.stringify(body)) continue;
+        this.#add(up, 'ev', { project, session: up.session, kind: 'raised', sub: null, n: null, body });
+      }
+    }
     for (const [sub, card] of this.#cards) {
       if (sub.ended || this.#ctx.member(sub.session.id)?.project !== project) continue;
       this.#cardSnap(sub, card);

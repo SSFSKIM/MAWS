@@ -213,7 +213,8 @@ for (const direct of [false, true]) {
           return row(page).textContent();
         }, { timeout: 60_000, intervals: [1_500] }).toContain('chats have stopped');
         await expect(head(page)).toHaveText(`The part of MAWS that runs chats on ${NAME} has stopped`);
-        await expect(shown(page).locator('[data-machine-there] code')).toHaveText('mawsd restart');
+        await expect(shown(page).getByRole('button', { name: 'Restart chats', exact: true })).toBeVisible();
+        await expect(shown(page).locator('[data-machine-there]')).toHaveCount(0);
         await picture(page, 'chats-stopped');
         await scene.b.restart();
         await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });

@@ -5,7 +5,7 @@
 // session makes it (src/services/attention/service.ts), over the input as its bridge raised it: the view of a question
 // keeps only its questions.
 import type { SessionEvent } from '@shared/graph/events';
-import type { LaneAAsked, LaneAPresentedAnswer, LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneAAsked, LaneAPresentedAnswer, LaneARaised, LaneASettled, LaneAState } from '@shared/ipc/schema/lane-a';
 import { shownSha256 } from './answers';
 
 export async function askedOf(raised: LaneARaised, launch: string | null): Promise<LaneAAsked> {
@@ -39,6 +39,11 @@ export async function presentedOf(event: SessionEvent, asked: LaneAAsked): Promi
     ...(suggestions?.length === 1 && { suggestionSha256: await shownSha256(suggestions[0]) }),
   };
 }
+
+/** A watch keeps old settlements across snapshots. Only the raise it actually saw settle can close
+ * a card that carries its own view; an unbound settlement may belong to an earlier use of the id. */
+export const settles = (settled: LaneASettled, shown: Pick<LaneAAsked, 'appearance' | 'launch'> | null | undefined): boolean =>
+  shown == null || (shown.appearance !== undefined && shown.appearance === settled.appearance && shown.launch === settled.launch);
 
 /** Whether what was read now is what `presented` was shown. */
 export const isAsked = (presented: LaneAPresentedAnswer, asked: LaneAAsked): boolean =>

@@ -26,8 +26,9 @@
 //   as `raised` right after it. `settled` keeps the last 100, across snapshots.
 // - `accepted` (UX wave U1a, UC-1): the requests main heard the session's machine say it took (`done` to this device's own
 //   answer), as the adapter holds them, of those the plane still lists while the bridge is live.
-import type { LaneAAct, LaneACatalog, LaneADelivery, LaneALink, LaneAMode, LaneARaised, LaneASettled, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
+import type { LaneAAct, LaneACatalog, LaneADelivery, LaneALink, LaneAMode, LaneAPresentedAnswer, LaneARaised, LaneASettled, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import type { AppSessionId } from '@shared/graph/ids';
+import { settles } from '@shared/lane-a/asked';
 import { controlsMissingReason } from '@shared/lane-a/bridge';
 import { laterMode, presenceModeOf, reportsMode } from '@shared/lane-a/mode';
 import { stepEndFields } from '@shared/lane-a/step-end';
@@ -120,13 +121,15 @@ export class RemoteFold {
         this.#settled.delete(body.request); // a later appearance may reuse the same id
         this.#pending.set(body.request, { ...body, session: typeof body.session === 'string' ? body.session : this.session } as unknown as LaneARaised);
         return;
-      case 'settled':
+      case 'settled': {
         if (typeof body.request !== 'string') return;
+        const appearance = this.#pending.get(body.request)?.appearance;
         this.#pending.delete(body.request);
         this.#settled.delete(body.request);
-        this.#settled.set(body.request, { ...body, session: this.session } as unknown as LaneASettled);
+        this.#settled.set(body.request, { ...body, session: this.session, ...(appearance !== undefined && { appearance, launch: this.launch() }) } as unknown as LaneASettled);
         while (this.#settled.size > SETTLED_KEPT) this.#settled.delete(this.#settled.keys().next().value as string);
         return;
+      }
       case 'catalog':
         if (typeof body.fingerprint === 'string') this.#catalog = body as unknown as LaneACatalog;
         return;
@@ -213,8 +216,9 @@ export class RemoteFold {
     return this.#pending.get(request) ?? null;
   }
 
-  settledOf(request: string): LaneASettled | null {
-    return this.#settled.get(request) ?? null;
+  settledOf(request: string, shown?: LaneAPresentedAnswer): LaneASettled | null {
+    const settlement = this.#settled.get(request);
+    return settlement && settles(settlement, shown) ? settlement : null;
   }
 
   state({ appSessionId, status, deliveries, link, acts, accepted }: { appSessionId: string; status: StatusRead | null; deliveries: LaneADelivery[]; link?: LaneALink; acts?: LaneAAct[]; accepted?: readonly string[] }): LaneAState {
