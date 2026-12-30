@@ -229,6 +229,20 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       }
     });
 
+    it('is let go where its refund came late: what waited for it stays here', async () => {
+      const l = await running();
+      await typed(l, 'long paste\r');
+      vi.setSystemTime(Date.now() + 3_600_000);
+      const slept = l.last();
+      slept.sink.going!();
+      expect(slept.closed).not.toBeNull();
+      slept.sink.credit(5);
+      expect(l.last().request.pty).toMatchObject({ inputFrom: 11, inputSent: 11 });
+      l.last().sink.opened(OPEN);
+      expect(sent(l)).toBe('');
+      expect(said(l)).toEqual(['let go', 'taken']);
+    });
+
     it('goes on while the machine takes a long paste piece by piece', async () => {
       const l = await running();
       await typed(l, 'x'.repeat(100));
@@ -252,6 +266,16 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       await l.cmd('pty.ack', { ptyId: 'pty-1', offset: 100 });
       l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('\x03q');
+      // so it is while each stream closes behind again before it said anything, on a channel that stands
+      l.last().sink.credit(2);
+      l.last().sink.closed('behind');
+      await typed(l, '\x03');
+      vi.setSystemTime(Date.now() + 30_000); // the wait before the next stream, as long as it gets
+      expect(await typed(l, 'q')).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(400);
+      l.last().sink.opened(OPEN);
+      expect(sent(l)).toBe('\x03q');
+      expect(said(l)).toEqual([]);
       // but not for a machine that went meanwhile
       l.last().sink.credit(2);
       l.last().sink.data(100, new Uint8Array(100));

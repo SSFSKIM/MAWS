@@ -120,8 +120,10 @@ type Pty = {
   inputSent: number;
   /** Since when input is held: its oldest, or the machine's last taking of some. */
   heldSince: number | null;
-  /** Since when no stream is open though one is wanted (not `behind`). */
+  /** Since when no stream is open though one is wanted. */
   closedSince: number | null;
+  /** The next stream waits for a backlog of output (`behind`), not for the machine: only a lost channel counts against it. */
+  backlog: boolean;
   /** Whether input is taken; its next check while the machine owes an answer. */
   taking: boolean;
   check: ReturnType<typeof setTimeout> | null;
@@ -198,7 +200,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     const again = ownerOf(link).retry({ backoffMs: deps.timing.streamRetryMs });
     let pty = ptys.get(key);
     if (pty === undefined) {
-      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, heldSince: null, closedSince: null, taking: true, check: null, geometry: null, attach: null, again, exitSaid: false };
+      pty = { machine: link.machine, link, ptyId, op, stream: null, serial: 0, live: false, phase: 'streaming', next: 0, openedAt: 0, credited: 0, rendered: 0, inputNext: 0, held: [], heldBytes: 0, inputSent: 0, heldSince: null, closedSince: null, backlog: false, taking: true, check: null, geometry: null, attach: null, again, exitSaid: false };
       ptys.set(key, pty);
     }
     pty.again.stop();
@@ -213,6 +215,10 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.live = false;
     pty.openedAt = pty.next;
     pty.closedSince ??= deps.now();
+    if (pty.backlog) {
+      pty.backlog = false;
+      if (pty.heldSince !== null) pty.heldSince = deps.now(); // it waited for the backlog, not for the machine
+    }
     if (pty.taking && overdue(pty)) letGo(pty); // before the offsets are named
     const mine = () => serial === pty.serial;
     // Input is sent in order and refunded only once sent, so the first unrefunded offset never passes the end of what
@@ -228,6 +234,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
       {
         opened: (opened) => mine() && onOpened(pty, opened),
         data: (offset, bytes) => mine() && onData(pty, offset, bytes),
+        going: () => mine() && pty.taking && overdue(pty) && passOver(pty),
         credit: (bytes) => mine() && taken(pty, bytes),
         closed: (reason) => mine() && onClosed(pty, reason),
       },
@@ -241,7 +248,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   function owes(pty: Pty): number | null {
     if (pty.phase === 'exiting' || pty.phase === 'ended') return null;
     const lost = lostAt.get(pty.link) ?? null;
-    const since = pty.phase === 'behind' ? [lost] : [lost, pty.closedSince, pty.heldSince];
+    const since = pty.backlog ? [lost] : [lost, pty.closedSince, pty.heldSince];
     return since.reduce((first, at) => (at !== null && (first === null || at < first) ? at : first), null);
   }
   const overdue = (pty: Pty): boolean => {
@@ -397,10 +404,11 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
       case 'behind':
         // An attach collects its ring again from its start, and a stream that said nothing new opens again on the
         // backoff (which starts over only when output is said): neither can loop tighter than it.
+        pty.backlog = true;
+        pty.closedSince = null;
         if (pty.attach !== null || pty.next === pty.openedAt) return later(pty);
         log(pty, 'behind: opened again from its last offset once the renderer has taken what it was given');
         pty.phase = 'behind';
-        pty.closedSince = null;
         return caughtUp(pty);
       case 'exit':
         if (pty.phase === 'exiting') return end(pty, null);
@@ -422,7 +430,6 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   function caughtUp(pty: Pty): void {
     if (pty.phase !== 'behind' || pty.rendered < pty.next) return;
     pty.phase = 'streaming';
-    if (pty.heldSince !== null) pty.heldSince = deps.now(); // it waited for this app, not for the machine
     reopen(pty);
   }
 
@@ -457,6 +464,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.check = null;
     pty.taking = true; // it is gone, which says enough
     pty.closedSince = null;
+    pty.backlog = false;
     dropHeld(pty); // a terminal bound again goes on in the same epoch from there
     if (reason !== null) log(pty, `ended (${reason})`);
     sayExit(pty, null);
