@@ -64,7 +64,7 @@ class Reader {
 }
 
 describe('the seams of a first answer', () => {
-  for (const seed of [1, 2, 3, 4, 5, 6]) it(`keeps each contiguous suffix through ${order(seed).join(', ')}`, async () => {
+  for (const seed of Array.from({ length: 40 }, (_, i) => i + 1)) it(`keeps each contiguous suffix through ${order(seed).join(', ')}`, async () => {
     const host = new FakeEngineHost();
     const session = host.add(app);
     const { launchId } = session;
