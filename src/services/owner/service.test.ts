@@ -928,6 +928,25 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
     index.sessions.setHolder(SID, { kind: 'none' });
     expect(t.projections.at(-1)!.items.map((i) => i.kind).sort()).toEqual(['async_input', 'essential_unread']);
   });
+
+  // RW10 X8: opening a mark at its original conversation does not change who may see the item.
+  it('names the engine session its items are of while the session has had one alone', async () => {
+    const t = await harness({ launch: false });
+    t.service.transcriptMarks(app, [said('essential', 't-4', 'The old key stops working tonight.')], SID);
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([SID]);
+    const next = '5eed0000-0000-4000-8000-0000000000e2' as typeof SID;
+    index.sessions.continueSession(SID, next, 'registry');
+    t.service.transcriptMarks(app, [said('essential', 't-5', 'And the backup key too.')], next);
+    expect(index.sessions.get(app)?.engineSessionId).toBe(next);
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null]);
+    // cleared, which leaves nothing of the one before beside the record
+    const cleared = '5eed0000-0000-4000-8000-0000000000e3' as typeof SID;
+    index.sessions.bindEngineId(app, cleared);
+    t.service.transcriptMarks(app, [said('essential', 't-6', 'One more.')], cleared);
+    expect(index.sessions.get(app)?.continuedFrom).toBeUndefined();
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null, null]);
+    expect(t.projections.at(-1)!.items.map((i) => i.markConversation)).toEqual([SID, next, cleared]);
+  });
 });
 
 // C4's backfill of a transcript, as `session.events` answers for a session no process holds.

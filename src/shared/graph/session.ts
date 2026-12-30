@@ -100,6 +100,10 @@ export const SessionRecordSchema = z.strictObject({
   // the app session had before its current one, oldest first, each superseded when the engine moved the conversation to
   // a new session id in another process; absent, none.
   continuedFrom: z.array(SessionIdSchema).min(1).optional(),
+  // RW10 X8 (docs/protocol/whose-session.md; X1, additive): the engine session whose transcript the record's title, facts
+  // and text are of, while that is not `engineSessionId` (a session that just moved to a successor which has written none
+  // yet). Whoever tells another member any of them asks for their right on this one too. Absent: they are its own.
+  describes: SessionIdSchema.optional(),
   // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The facts it needs"; X1,
   // additive): what the transcript says between the session and the person, absent while no build that reads it has read
   // the transcript as it now is; and how the process that holds the session elsewhere says it stands, absent for a

@@ -25,7 +25,7 @@ const LABEL: Record<OwnerKind, string> = { async_input: 'Question', essential_un
 const summaryOf = (kind: OwnerKind, head: string) => (head === '' ? LABEL[kind] : `${LABEL[kind]} — ${head}`);
 
 export interface ProjectionContext {
-  sessionId: SessionId | null; // the engine session the items name
+  sessionId: SessionId | null; // the engine session the items name; null where the session has had several, a mark not saying which (RW10 X8)
   foreignHeld: boolean; // a terminal or a background job holds the session
 }
 

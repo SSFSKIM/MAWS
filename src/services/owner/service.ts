@@ -67,7 +67,7 @@ const UNREADABLE_AFTER = 3;
 
 export interface OwnerChannelServiceDeps {
   store: OwnerChannelStore;
-  sessions: Pick<SessionStore, 'get' | 'onChange'>; // the holder (foreign-held), the archive and the engine session id
+  sessions: Pick<SessionStore, 'get' | 'onChange' | 'onlySession'>; // the holder (foreign-held), the archive and the engine session id
   appEnabled: () => boolean; // settings' mods.toHuman.enabled
   attention: { setOwnerItems(appSessionId: AppSessionId, items: AttentionItem[], silent: readonly AttentionId[]): void };
   dispatch: HostDispatch;
@@ -774,7 +774,7 @@ export class OwnerChannelService {
       if (record !== null) this.held.set(appSessionId, `${isForeign(record)}:${record.archived}`);
       const on = record !== null && !record.archived && laneInEffect(this.deps.appEnabled(), this.deps.store.session(appSessionId));
       const { items, quiet } = on
-        ? ownerItemsOf(appSessionId, this.deps.store.marks(appSessionId), { sessionId: (record?.engineSessionId ?? null) as SessionId | null, foreignHeld: isForeign(record) })
+        ? ownerItemsOf(appSessionId, this.deps.store.marks(appSessionId), { sessionId: this.deps.sessions.onlySession(appSessionId), foreignHeld: isForeign(record) })
         : { items: [], quiet: [] };
       this.deps.attention.setOwnerItems(appSessionId, items, silent ? items.map((item) => item.id) : quiet);
     } catch (error) {

@@ -132,6 +132,11 @@ const BY_RECORD: ReadonlySet<string> = new Set<string>([...TERMINAL_RECORD_COMMA
 const TAGGED = ['artifacts.', 'library.', 'pty.'];
 /** Whether another machine knows a terminal session by its record's app session id in `name`'s input and answer. */
 export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(name) || TAGGED.some((namespace) => name.startsWith(namespace));
+/**
+ * RW10 X8: the capability an endpoint lists once its `attention` feed and `session.search` take `terminal: true`
+ * (docs/protocol/whose-session.md).
+ */
+export const WHOSE_SESSION_CAPABILITY = 'rl2.whose-session';
 /** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */

@@ -11,7 +11,6 @@
 // build, as the bundle guard is; class 1a builds first.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, type ByteDuplex, type Channel, type ChannelMessage, type SignedOrgState } from 'org-protocol';
@@ -70,7 +69,11 @@ const FAKE = ${JSON.stringify(TAILNET)};
 os.networkInterfaces = () => ({ utun99: [{ address: FAKE, netmask: '255.255.255.255', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: FAKE + '/32' }] });
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (...args) {
-  if (args[0] && typeof args[0] === 'object' && args[0].host === FAKE) args[0] = { ...args[0], host: '127.0.0.1' };
+  if (args[0] && typeof args[0] === 'object' && args[0].host === FAKE) {
+    if (args[0].port !== Number(process.env.MAWS_ENDPOINT_PORT)) throw new Error('wrong direct port');
+    args[0] = { ...args[0], host: '127.0.0.1', port: 0 };
+    this.once('listening', () => require('node:fs').writeFileSync(__dirname + '/port-' + process.pid, String(this.address().port)));
+  }
   return listen.apply(this, args);
 };
 `,
@@ -228,8 +231,8 @@ async function subscribe(r: Remote, s: FakeSminos, sub: string, session: string,
 describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
   it('enrolls with the code on stdin, serves a device over the relay and the direct listener, and is resumed by cursor across a restart', async () => {
     const { profile, env: base } = newProfile('one');
-    const port = await freePort();
-    const env = { ...base, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(port) };
+    // Check the configured port in the preload, but let the kernel allocate the actual one at each bind.
+    const env = { ...base, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: '47831' };
     const first = await runDaemon(profile, env);
 
     // Unenrolled, the daemon has not loaded the endpoint (lever (a)): daemon.status says unenrolled from the seam, and so
@@ -262,19 +265,23 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
       const s = await endpointStatus(env);
       return s.hub.connected && s.listener.bound;
     }, () => `hub link and listener:\n${log(profile)}`);
-    const record = await until(async () => {
-      const response = await hub.fetchAs(ADMIN, `/api/machines/${ref}/endpoint`);
-      if (response.status !== 200) return void (await response.body?.cancel());
-      const served = (await response.json()) as MachineEndpoint;
-      return served.record.body.addresses.length > 0 ? served.record : null;
-    }, 'the endpoint record');
-    expect(record.body.addresses).toEqual([`ws://${TAILNET}:${port}`]);
-    const direct = () => dialDirect(`ws://127.0.0.1:${port}`); // the record's address, reached through loopback
+    const direct = async ({ child }: Daemon) => {
+      const port = readFileSync(join(scratch, `port-${child.pid}`), 'utf8');
+      const address = `ws://${TAILNET}:${port}`;
+      const record = await until(async () => {
+        const response = await hub.fetchAs(ADMIN, `/api/machines/${ref}/endpoint`);
+        if (response.status !== 200) return void (await response.body?.cancel());
+        const served = (await response.json()) as MachineEndpoint;
+        return served.record.body.addresses.includes(address) ? served.record : null;
+      }, `the endpoint record for ${address}`);
+      expect(record.body.addresses).toEqual([address]);
+      return dialDirect(`ws://127.0.0.1:${port}`);
+    };
 
     let s = await sminosOn(profile, ['la-relayed', 'la-direct']);
     let relay = await RelayDialer.open(hub.url, ref, credentials(ADMIN));
     const relayed = await openRemote(ref, () => relay.dial());
-    const straight = await openRemote(ref, direct);
+    const straight = await openRemote(ref, () => direct(first));
     // The h2 names mawsd's build: the bundle's own id, which the endpoint was built with.
     const buildId = /build ([0-9a-f]{16}) starting/.exec(log(profile))?.[1];
     expect(buildId).toBeDefined();
@@ -308,7 +315,7 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
 
     // The daemon comes back (as its unit would start it), enrolled from its state, and the device resumes by cursor. A
     // restart loses the endpoint's rings, so each resume is a snapshot under a new epoch: nothing lost, nothing doubled.
-    await runDaemon(profile, env, 2);
+    const second = await runDaemon(profile, env, 2);
     expect(log(profile)).toContain('loading the endpoint: an enrollment is on disk'); // at its start, before any command
     await until(async () => {
       const status = await endpointStatus(env);
@@ -317,7 +324,7 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     s = await sminosOn(profile, ['la-relayed', 'la-direct']);
     relay = await RelayDialer.open(hub.url, ref, credentials(ADMIN));
     const back = await openRemote(ref, () => relay.dial());
-    const backDirect = await openRemote(ref, direct);
+    const backDirect = await openRemote(ref, () => direct(second));
     for (const [r, sub, session] of [
       [back, 'r1', 'la-relayed'],
       [backDirect, 'd1', 'la-direct'],
@@ -336,14 +343,3 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     relay.close();
   });
 });
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => done(port));
-    });
-  });
-}
