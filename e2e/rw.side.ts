@@ -109,9 +109,10 @@ for (const carrier of ['direct', 'relay'] as const) {
       const panel = page.locator('[data-region="panel"]');
       const threadIn = (id: string) => page.locator(`[data-region="panel"] [data-side-thread-view="${addressOf(b.ref, id)}"]`);
       const pick = async () => {
-        await panel.locator('[data-browser-comment]').click();
         let view: Page | undefined;
         await expect.poll(() => (view = client!.app.windows().find((w) => w !== page && !w.isClosed() && w.url() === pageUrl)) !== undefined, { timeout: 30_000, message: said() }).toBe(true);
+        await expect(view!.locator('#increment')).toBeVisible({ timeout: 30_000 }); // a load ends the pick
+        await panel.locator('[data-browser-comment]').click();
         await expect(view!.locator('maws-comment-shield')).toBeAttached({ timeout: 15_000 });
         const box = await view!.locator('#increment').evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
         await view!.mouse.move(box.x, box.y);
