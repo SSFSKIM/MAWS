@@ -583,17 +583,19 @@ describe('the shell per machine', () => {
     }
   });
 
-  it('a verified terminal watch recovers the last offline edit even if its failure arrives afterwards', async () => {
+  it.each(['terminal', 'app'])('a verified %s view recovers the last offline edit without another keystroke', async (lane) => {
     const { fake, disconnect } = setup(0, { machines: [LOCAL_ENTRY, other('up', 1)] });
     try {
       await answerSnapshots(fake);
-      const id = onB('terminal');
+      const id = onB(lane);
       const edit = { doc: { text: 'while offline' }, attachments: [], updatedAt: 'v1' };
       void saveRemoteDraft(fake.client, id, edit, () => {});
       await fake.reply('session.drafts.get', null);
       await vi.waitFor(() => expect(fake.pending('session.drafts.set')).toBe(1));
-      fake.event('remote.view', { appSessionId: 'terminal', watch: 'w', view: { state: 'current', reason: null, missing: [], verifies: true } }, OTHER_MACHINE);
-      await fake.fail('session.drafts.set', 'Not sent', 'host_unavailable');
+      const failed = () => fake.fail('session.drafts.set', 'Not sent', 'host_unavailable');
+      if (lane === 'app') await failed();
+      fake.event('remote.view', { appSessionId: lane, ...(lane === 'terminal' && { watch: 'w' }), view: { state: 'current', reason: null, missing: [], verifies: true } }, OTHER_MACHINE);
+      if (lane === 'terminal') await failed(); // the reconnect can also beat the refusal
       await vi.waitFor(() => expect(fake.pending('session.drafts.get')).toBe(1));
       await fake.reply('session.drafts.get', null);
       await vi.waitFor(() => expect(fake.pending('session.drafts.set')).toBe(1));
