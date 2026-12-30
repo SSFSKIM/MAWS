@@ -20,7 +20,7 @@ import { appHost } from '../../test/support/rw/app-host';
 import { invoke, value } from './c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
 import { endProfileProcesses, isAlive } from './processes';
-import { startRemoteScene, type RemoteScene } from './remote-scene';
+import { freePort, startRemoteScene, type Elsewhere, type RemoteScene } from './remote-scene';
 import { showView, sidebarOf } from './sidebar';
 
 export const NAME = 'studio';
@@ -58,6 +58,10 @@ export interface StageOptions {
   /** Where B's profile is made; a folder of a small filesystem. */
   under?: string;
   second?: boolean;
+  /** B is installed as a service of a system of its own (./machine-update.ts): its home, and how it is started for the hub at that port. */
+  installed?: { home: string; start(hubPort: number): Elsewhere };
+  /** What A is started with besides, and what its profile holds before it first is. */
+  a?: { env?: Record<string, string>; prepare?(userData: string, scene: RemoteScene): void };
 }
 type Lock = { pid: number; procStart: string; buildId: string };
 
@@ -90,9 +94,9 @@ export class Stage {
   }
 
   async #start(): Promise<void> {
-    const { direct = false, buildRoot, under = '/tmp', second } = this.options;
-    this.home = realpathSync(mkdtempSync('/tmp/mrh-'));
-    this.#undo.push(() => rmSync(this.home, { recursive: true, force: true }));
+    const { direct = false, buildRoot, under = '/tmp', second, installed } = this.options;
+    this.home = installed?.home ?? realpathSync(mkdtempSync('/tmp/mrh-'));
+    if (installed === undefined) this.#undo.push(() => rmSync(this.home, { recursive: true, force: true }));
     this.folder = join(this.home, 'code', FOLDER);
     mkdirSync(this.folder, { recursive: true });
     writeFileSync(join(this.folder, 'README.md'), 'Atlas\n');
@@ -102,14 +106,20 @@ export class Stage {
     mkdirSync(dirname(bin), { recursive: true });
     writeFileSync(bin, `#!/bin/sh\ncase "$1" in --version) echo '2.1.358 (Claude Code)';; auth) echo '{"loggedIn": true}';; *) exec '${engine}' "$@";; esac\n`, { mode: 0o755 });
     for (const name of ['a', 'c']) mkdirSync(join(this.root, name));
+    const trusted = (config: string) => writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.folder]: { hasTrustDialogAccepted: true } } }));
+    if (installed !== undefined) {
+      mkdirSync(join(this.home, '.claude'));
+      trusted(join(this.home, '.claude'));
+    }
     this.scene = await startRemoteScene({
       scratch: join(this.root, 'scene'), aUserData: join(this.root, 'a'), ...(second && { secondUserData: join(this.root, 'c') }),
       route: { direct, pipe: (way, target) => (way === (direct ? 'direct' : 'relay') ? eared(target, this.ear) : pipeTo(target)) },
       b: {
         root: under, name: NAME, ...(buildRoot !== undefined && { buildRoot }),
         env: { HOME: this.home, MAWS_E2E_ENGINE_BIN: bin, DISABLE_AUTOUPDATER: '1', MAWS_MACHINE_ROLE: 'laptop', MAWS_E2E_ATTENTION_GRACE_MS: '0' },
-        prepare: ({ claudeConfigDir }) => writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.folder]: { hasTrustDialogAccepted: true } } })),
+        prepare: ({ claudeConfigDir }) => trusted(claudeConfigDir),
       },
+      ...(installed !== undefined && { elsewhere: installed.start(await freePort()) }),
     });
     this.#undo.push(() => this.scene.stop());
     const { b } = this;
@@ -121,6 +131,7 @@ export class Stage {
       if (pid !== undefined && !this.chatsParts.includes(pid)) this.chatsParts.push(pid);
     }, 25);
     this.#undo.push(() => clearInterval(watching));
+    this.options.a?.prepare?.(join(this.root, 'a'), this.scene);
     await this.launch();
     if (second) {
       this.c = await this.#app('c');
@@ -141,7 +152,7 @@ export class Stage {
   async #app(which: 'a' | 'c'): Promise<MawsLaunch> {
     const app = await launchMaws({
       ...(this.options.appRoot !== undefined && { root: this.options.appRoot }), userData: join(this.root, which),
-      env: { MAWS_DEV_ORG: this.scene.devOrgDir(this.options.direct === true, which === 'a' ? 'first' : 'second'), MAWS_MACHINE_NAME: which.toUpperCase(), MAWS_E2E_STEP_UP: 'accept' },
+      env: { MAWS_DEV_ORG: this.scene.devOrgDir(this.options.direct === true, which === 'a' ? 'first' : 'second'), MAWS_MACHINE_NAME: which.toUpperCase(), MAWS_E2E_STEP_UP: 'accept', ...this.options.a?.env },
     });
     this.#children.set(app, app.app.process()); // which can't be asked for once it is gone
     this.#undo.push(() => this.#close(app));
@@ -160,6 +171,10 @@ export class Stage {
     child.kill('SIGKILL');
     await gone;
     await this.#close(this.a).catch(() => undefined);
+  }
+  /** The app quit, as a person quits it. */
+  async quit(): Promise<void> {
+    await this.#close(this.a);
   }
   /** On Linux an app's close waits for the output of its own `mawsd`, which goes on without it: that one is ended once the app is gone. */
   async #close(app: MawsLaunch): Promise<void> {

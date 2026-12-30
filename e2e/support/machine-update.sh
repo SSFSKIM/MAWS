@@ -41,7 +41,7 @@ build() { # <older|newer> <commit> <version>
     # each its own build of the terminal service too, which is named by what is in it: the smaller of the two hosts
     host=$(find out/main -maxdepth 1 -name 'index-*.js' -printf '%s %p\n' | sort -n | head -1 | cut -d' ' -f2-)
     printf '\n// %s\n' "$1" >>"$host"
-    node scripts/mawsd-pack.mjs --no-build --no-page --out "$stage/packs" >"$stage/$1.pack" )
+    node scripts/mawsd-pack.mjs --no-build --no-page --out "$stage/packs/$1" >"$stage/$1.pack" )
 }
 head=$(git rev-parse HEAD)
 if [ ! -f "$stage/ready" ] || { [ -z "${MAWS_MACHINE_UPDATE_STAGE:-}" ] && [ "$(cat "$stage/ready")" != "$head" ]; }; then
