@@ -70,6 +70,8 @@ for (const carrier of ['direct', 'relay'] as const) {
       await b.request('session.start', { appSessionId: app, message: { content: 'Remember the word ZEBRA.', display: 'Remember the word ZEBRA.' }, options: {} });
       const status = (id: string) => b.request<{ process: string; turn: unknown; journalPath: string }>('session.status', { appSessionId: id }).catch(() => null);
       await expect.poll(async () => { const s = await status(app); return s && [s.process, s.turn]; }, { timeout: 60_000, message: b.log().slice(-3000) }).toEqual(['ready', null]);
+      const inHand = (id: string) => expect.poll(async () => (await status(id))?.process, { timeout: 60_000 }).toBe('ready');
+      // sminos on B says of a session, as it does once its engine has started, whose it is; until then nobody else may see it
       const listed = (engine: string, id: string, title: string) => scene!.sminos.list({ engine, app: id, owners: [scene!.member], project: 'notes', title, cwd });
       await listed(CHAT, app, 'Remember the word');
 
@@ -133,17 +135,17 @@ for (const carrier of ['direct', 'relay'] as const) {
         await card.getByRole('textbox', { name: 'Comment' }).fill(COMMENT);
         await picture('comment');
         await card.getByRole('button', { name: 'Send' }).dblclick(); // pressed twice, one thread
+        await expect.poll(async () => (thread = (await threadsOf('comment'))[0] ?? ''), { timeout: 60_000 }).not.toBe('');
+        await inHand(thread);
+        await listed(COMMENTED, thread, LABEL);
         await quoting(expect(card.getByText(COMMENTED_REPLY)).toBeVisible({ timeout: 60_000 }), said);
         await picture('card');
-        const opened = await threadsOf('comment');
-        expect(opened).toHaveLength(1);
-        thread = opened[0]!;
+        expect(await threadsOf('comment')).toHaveLength(1);
         const [blocks] = (await written(thread)) as { type: string; text?: string; source?: { data: string } }[][];
         const crops = join(aUserData, 'browser', 'crops');
         expect(readdirSync(crops).map((name) => readFileSync(join(crops, name)).toString('base64'))).toContain(blocks![0]!.source!.data);
         expect(blocks![1]!.text).toContain(COMMENT);
         expect(JSON.stringify(blocks)).not.toContain(aUserData);
-        await listed(COMMENTED, thread, LABEL);
         expect(await held(thread)).toBe(true);
       });
 
@@ -190,6 +192,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         await quoting(expect(card.locator('[data-side-exchange="answered"]').first()).toContainText('ZEBRA', { timeout: 60_000 }), said);
         await card.getByRole('button', { name: 'Continue as thread' }).click();
         await expect.poll(async () => (taken = (await threadsOf('btw'))[0] ?? ''), { timeout: 60_000 }).not.toBe('');
+        await inHand(taken);
         await listed(PROMOTED, taken, 'Side question');
         await quoting(expect(threadIn(taken).getByText(PROMOTED_REPLY)).toBeVisible({ timeout: 60_000 }), said);
         await picture('promoted');
