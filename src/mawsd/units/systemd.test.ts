@@ -100,6 +100,36 @@ describe('the systemd user unit through fake managers', () => {
     expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user restart mawsd.service']);
   });
 
+  // RW11 H5: what a client that failed leaves behind is asked of the manager, and only its own word is taken
+  describe('a restart whose client fails', () => {
+    const RESTART = 'systemctl --user restart mawsd.service';
+    const JOB = 'systemctl --user show mawsd.service -p Job --value';
+    const restarts = async (status: number | null) => {
+      const unit = systemdUnit(SPEC.label, deps());
+      await unit.apply(systemdUnitText(SPEC));
+      managers.script(RESTART, { status, stderr: 'said' });
+      return () => unit.restart();
+    };
+    it.each([
+      ['fails', { status: 1, stderr: 'Failed to connect to bus' }],
+      ['is ended', { status: null }],
+      ['can’t be read', { status: 0, stdout: 'n/a\n' }],
+    ])('is under way as far as anybody knows where the look for its job %s', async (_, job) => {
+      for (const status of [1, null]) {
+        const restart = await restarts(status);
+        managers.script(JOB, job);
+        expect(restart).toThrow(expect.objectContaining({ name: 'UnderWayError', message: expect.stringMatching(/couldn’t be told|could not be told/) }));
+      }
+    });
+    it.each([['nothing', ''], ['0', '0\n']])('has failed where the manager says %s of a job and the process is the one of before', async (_, stdout) => {
+      for (const status of [1, null]) {
+        const restart = await restarts(status);
+        managers.script(JOB, { status: 0, stdout });
+        expect(restart).toThrow(expect.objectContaining({ name: 'UnitError' }));
+      }
+    });
+  });
+
   it('enables lingering through sudo -n when the plain call is refused, and fails when neither may', async () => {
     managers.lingerNeedsSudo = true;
     const unit = systemdUnit(SPEC.label, deps());

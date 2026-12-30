@@ -13,7 +13,8 @@ import { IDENTITY_FILE, readMachineRef } from '@shared/machine/identity-file';
 import { keyOnDisk } from '../endpoint/presence';
 import { currentRelease, installedBuild, realOr, releaseIdentity, releasesRoot } from './release';
 import { InstallRefusal } from './refusal';
-import { must, readIfPresent, type Unit, type UnitDeps } from './units/unit';
+import { mainPid } from './units/systemd';
+import { must, readIfPresent, UnitError, type Unit, type UnitDeps } from './units/unit';
 
 /** `runs`: the build asked for runs already; `lies`: it is the current one and doesn't run; `differs`: what was confirmed is there. */
 export type Stands = 'runs' | 'lies' | 'differs';
@@ -43,8 +44,9 @@ const procExe = (pid: number): string | null => {
 
 /** The release the unit's main process runs from; null: it has none; `elsewhere`: from none of ours. */
 export function runningRelease(unit: Pick<Unit, 'name'>, { run, home, exeOf = procExe }: LookDeps): string | null | 'elsewhere' {
-  const pid = Number(must(run, 'systemctl', ['--user', 'show', unit.name, '-p', 'MainPID', '--value']).stdout.trim());
-  if (!(pid > 0)) return null;
+  const pid = mainPid(run, unit.name);
+  if (pid === null) throw new UnitError(`systemctl --user names no main process of ${unit.name}, nor says that it has none`);
+  if (pid === 0) return null;
   const releases = join(releasesRoot(home), 'releases');
   const exe = exeOf(pid);
   // the kernel names the real path, where a home may be reached through a link
@@ -56,13 +58,17 @@ const changed = (what: 'ref' | 'key' | 'build', why: string, there: string | nul
 
 /**
  * A look at the machine against what was confirmed, as often as it is asked. Its ten minutes began at `since`, by the
- * machine's own running, else now.
+ * machine's own running, which each look reads anew: one that can't be read, or is less, is no word that there is time left.
+ * Without `since` they begin now.
  */
 export function lastLook(confirmed: Confirmed, profileDir: string, unit: Unit, deps: LookDeps, since?: number): () => Stands {
-  const up = since === undefined ? 0 : (deps.uptime ?? procUptime)();
-  const spent = since === undefined ? 0 : up === null || up < since ? Infinity : (up - since) * 1_000;
   const now = deps.now ?? Date.now;
   const [began, ticked] = [now(), performance.now()]; // the clock may be set, and the ticks stand still while a machine sleeps
+  const spent = (): number => {
+    if (since === undefined) return Math.max(now() - began, performance.now() - ticked);
+    const up = (deps.uptime ?? procUptime)();
+    return up !== null && up >= since ? (up - since) * 1_000 : Infinity;
+  };
   return () => {
     let ref: string | null = null;
     try {
@@ -80,7 +86,7 @@ export function lastLook(confirmed: Confirmed, profileDir: string, unit: Unit, d
     const lies = installed.state === 'identified' && installed.identity.sha === confirmed.asked;
     const current = currentRelease(deps.home);
     if (runs === null && !lies && current !== confirmed.ran) throw changed('build', `the current release is ${current ?? 'none'}`, current);
-    if (spent + Math.max(now() - began, performance.now() - ticked) > UPDATE_LASTS_MS) throw new InstallRefusal('late', '--update: it began too long ago; nothing was changed');
+    if (spent() > UPDATE_LASTS_MS) throw new InstallRefusal('late', '--update: it began too long ago, or how long ago can’t be told; nothing was changed');
     return lies ? 'lies' : 'differs';
   };
 }

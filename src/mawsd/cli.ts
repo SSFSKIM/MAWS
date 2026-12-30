@@ -45,7 +45,7 @@ import { downloadTo, installRenderRuntime, renderRuntimeStatus, uninstallRenderR
 import type { FileLock } from './file-lock';
 import { readElectronPin, readRenderRuntime, zipName } from './render-runtime';
 import { USAGE as RUN_USAGE } from './run-args';
-import { DEFAULT_LABEL, LingerError, UnderWayError, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
+import { DEFAULT_LABEL, LingerError, NotRunningError, UnderWayError, UnitError, type CommandRunner, type UnitProgram } from './units/unit';
 
 export const EXIT = { done: 0, failed: 1, unavailable: 2, notRunning: 3, notListed: 4 } as const;
 const WAIT_DEFAULT_S = 300; // a bare `--wait`'s seconds, and `provision`'s wait when it is given none (the module's)
@@ -752,11 +752,13 @@ function installAnswer(result: InstallResult) {
 }
 
 // `install --json`'s refusal: `--if-newer`'s reason, `linger` with the user, `no-user-manager` where a unit is not
-// available (exit 2), or `failed`
+// available (exit 2), `under-way` where nobody can say yet what runs, `not-running` where it failed and mawsd doesn't run,
+// or `failed`: what ran before runs
 function installRefusal(error: unknown) {
   const detail = error instanceof Error ? error.message : String(error);
   if (error instanceof InstallRefusal) return { ok: false, reason: error.reason, detail, ...(error.what !== undefined && { what: error.what, there: error.there ?? null }) };
   if (error instanceof UnderWayError) return { ok: false, reason: 'under-way', detail };
+  if (error instanceof NotRunningError) return { ok: false, reason: 'not-running', detail };
   if (error instanceof LingerError) return { ok: false, reason: 'linger', detail, user: error.user };
   if (error instanceof UnitError && error.code === EXIT.unavailable) return { ok: false, reason: 'no-user-manager', detail };
   return { ok: false, reason: 'failed', detail };
