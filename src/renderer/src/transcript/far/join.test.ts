@@ -6,7 +6,8 @@ import { applyEvents, createState } from '../model/reduce';
 import { rowsOf } from '../model/derive';
 import type { RowId } from '../model/rows';
 import { BASH_RESULT, builder, uuid, type Builder } from '../model/test-events';
-import { meetingAt, nameOfRow } from './join';
+import { nameOfRow } from '../model/keys';
+import { meetingAt } from './join';
 
 const state = (events: SessionEvent[]) => applyEvents(createState(null, null), events);
 const from = (build: (b: Builder) => void) => {

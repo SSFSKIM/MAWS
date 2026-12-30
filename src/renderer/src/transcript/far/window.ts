@@ -8,6 +8,7 @@ import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
 import type { HistoryFrom, HistoryStretch, PlaceGone } from '@shared/graph/history-place';
 import type { AgentId, MessageUuid } from '@shared/graph/ids';
+import { asLeftOut } from '../model/cut';
 import { farKeyOf } from '../model/keys';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import { historyHost } from './ask';
@@ -54,7 +55,7 @@ export class FarWindow implements TranscriptSource {
     return () => void this.listeners.delete(listener);
   }
   snapshot(): Promise<SessionEvent[]> {
-    return Promise.resolve([...this.held.events]);
+    return Promise.resolve(this.drawn(this.held.events));
   }
   onRebuild(listener: () => void): () => void {
     this.rebuilds.add(listener);
@@ -70,6 +71,12 @@ export class FarWindow implements TranscriptSource {
     this.run = -1;
     this.offBack?.();
     this.offBack = null;
+  }
+
+  /** The events as the rows read them: a result past what an answer carries is one left out, which its row says. */
+  private drawn(events: readonly SessionEvent[]): SessionEvent[] {
+    const { omitted } = this.held;
+    return events.map((event) => ((event.kind === 'tool.result' || event.kind === 'tool.use') && omitted.has(event.id) ? asLeftOut(event) : event));
   }
 
   private ask(from: HistoryFrom) {
@@ -99,7 +106,7 @@ export class FarWindow implements TranscriptSource {
     if (joined.is === 'other') return this.anew();
     if (joined.is === 'joined') this.held = joined.stretch;
     if (joined.is === 'joined' && (joined.text || (side === 'before' && joined.added.length > 0))) this.rebuild(side === 'before' && joined.text);
-    else if (joined.is === 'joined' && joined.added.length > 0) for (const listener of [...this.listeners]) listener([...joined.added]);
+    else if (joined.is === 'joined' && joined.added.length > 0) for (const listener of [...this.listeners]) listener(this.drawn(joined.added));
     this.tell();
   }
 

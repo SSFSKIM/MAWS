@@ -3,6 +3,7 @@
 // themselves: a group is named by its first call alone, and one side can hold a call the other took back.
 import type { EventId } from '@shared/graph/ids';
 import { lightFrom } from '../model/derive';
+import { nameOfRow } from '../model/keys';
 import type { TranscriptState } from '../model/reduce';
 import type { RowId, TurnId } from '../model/rows';
 
@@ -45,16 +46,6 @@ export function listOf(state: TranscriptState, part?: ReadonlyMap<EventId, unkno
     }
   }
   return list;
-}
-
-const CALLS = /^(?:cell|cell:reads|plan|question|sheet|ask|delivery|to-human|artifact|browser|agents):(?!think:|reads:)(.+)$/;
-/** What a row is of, as `listOf` names it; null for a row that isn't the engine's own by name (a boundary, a turn's line). */
-export function nameOfRow(id: RowId): string | null {
-  const cell = id.startsWith('group:') ? id.slice('group:'.length) : id;
-  if (/^(user|text|think):/.test(cell)) return cell;
-  if (cell.startsWith('cell:think:')) return cell.slice('cell:'.length);
-  const call = CALLS.exec(cell);
-  return call === null ? null : `call:${call[1]}`;
 }
 
 export type Meeting =

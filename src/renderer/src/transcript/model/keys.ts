@@ -107,3 +107,18 @@ export function endRequestOf(requestId: RequestId): { appSessionId: AppSessionId
     return null; // a malformed escape: no id this module made
   }
 }
+
+// RW10 P4: every id a row of a call can have
+const CALLS = /^(?:cell|cell:reads|plan|question|sheet|ask|delivery|to-human|artifact|browser|agents):(?!think:|reads:)(.+)$/;
+/**
+ * What a row or a cell is of, by the engine's own id and whichever way it is drawn: `user:<message>`, `text:` or `think:`
+ * with its block, `call:<tool use>`; a group and a cell of several reads by their first. Null for one that isn't the
+ * engine's own by name (a boundary, a turn's line).
+ */
+export function nameOfRow(id: RowId | CellId): string | null {
+  const cell: string = id.startsWith('group:') ? id.slice('group:'.length) : id;
+  if (/^(user|text|think):/.test(cell)) return cell;
+  if (cell.startsWith('cell:think:')) return cell.slice('cell:'.length);
+  const call = CALLS.exec(cell);
+  return call === null ? null : `call:${call[1]}`;
+}
