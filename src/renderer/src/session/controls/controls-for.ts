@@ -26,6 +26,7 @@ import { press, type Go } from '../../intents/press'; // RW6
 import { contentWords } from '../../intents/words';
 import { holderWords } from '../../sessions/holder-words';
 import { conversationOf } from '../../sessions/runs-where';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
 import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, remoteViewOf, useIsRemoteLaneB, useRemoteLaneBState, useRemoteView } from '../../lane-b/remote-session'; // P5 O7 M2
@@ -78,7 +79,7 @@ function gated(controls: SessionControls | null, appSessionId: AppSessionId): Se
 function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs: LaneBInputs): SessionControls | null {
   const { appSessionId, client } = inputs;
   if (record === null && isRemoteLaneA(appSessionId)) {
-    return laneAControls(laneA ?? startingRemoteState(appSessionId), null, { appSessionId, client, remote: { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) } });
+    return laneAControls(laneA ?? startingRemoteState(appSessionId), heldRecord(appSessionId), { appSessionId, client, git: inputs.frame?.reads?.git ?? null, remote: { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) } });
   }
   if (heldElsewhere(record)) return bridged(laneA) ? laneAControls(laneA, record, { appSessionId, client }) : null;
   if (isRemoteLaneB(appSessionId)) return laneBControls(record, { ...inputs, remote: { state: remoteLaneBStateOf(appSessionId) } }); // P5 O7 M2
