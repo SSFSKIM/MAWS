@@ -26,7 +26,7 @@ import type { LaunchSpec } from '@shared/engine/launch-spec';
 import { DAEMON_FILES, daemonPaths } from '@shared/daemon/files';
 import type { HostStatus } from '@shared/ipc/schema/host';
 import { invoke, launchReady, value } from './c7-replay';
-import { launchMaws, onLaunched, REPO_ROOT, type MawsLaunch } from './launch';
+import { launchMaws, onLaunched, quitForRestart, REPO_ROOT, type MawsLaunch } from './launch';
 import { killScratchProcesses } from './processes';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { stubLaunchReady, stubResumeJournal, writeStubEngine, type StubEngine, type StubSceneOptions } from './stub-engine'; // P5 O16 M2b
@@ -332,8 +332,9 @@ export class Scratch {
       // Playwright's close is the same app.quit() followed by its inspector's detach, so main's end never waits on the
       // inspector: with it still attached, Node holds the exited main loop until Playwright reads that wait's stderr line
       // (run 41995538110's red ended on that line). The exit is still what the bound waits for.
-      const closing = run.maws.app.close().catch(() => {});
-      await bounded(run.exited, 20_000, () => {
+      // On Linux the daemon inherits the app's pipe, so Playwright's close may outlive the app.
+      const closing = process.platform === 'linux' ? null : run.maws.app.close().catch(() => {});
+      await bounded(closing === null ? quitForRestart(run.maws.app) : run.exited, 20_000, () => {
         const phases = Object.entries(at).map(([name, ms]) => `${name} +${ms} ms`).join(', ') || 'no line';
         return `MAWS did not quit; the guard said ${JSON.stringify(run.quitLines())}; seen: ${phases}; stacks: ${sampleStuck(run.child.pid)}`;
       });
