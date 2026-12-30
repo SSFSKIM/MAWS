@@ -98,6 +98,10 @@ class App {
 
   constructor(readonly machine: Machine, readonly disk: Disk, up = true) {
     if (!up) this.link.set('down');
+    // link.adopt drains acts before telling consumers that the new channel is current.
+    this.link.onChannel((event) => {
+      if (event === 'current') this.link.table.onCurrent();
+    });
     const channel = () => this.link.peerCapabilities() !== null;
     this.link.table = new ActTable({
       machine: MINI,
@@ -172,9 +176,8 @@ class App {
   back(): void {
     clearTimeout(this.#down);
     this.loses = 'nothing';
-    this.link.set('up');
+    if (this.link.state() !== 'up') this.link.set('up'); // no state change in the link's grace
     this.link.relink();
-    this.link.table.onCurrent();
     this.#told();
   }
   quit(): void {
@@ -458,6 +461,18 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     await pass(2 * 60_000);
     expect(machine.ran).toHaveLength(ran);
     expect(app.stands(id)).toBe(end);
+  });
+
+  it('does not send on a channel that came back past the press’s limit before the Mac’s timers woke', async () => {
+    const { app, machine } = await running();
+    app.cut();
+    const id = app.press();
+    await pass();
+    vi.setSystemTime(Date.now() + 6_000);
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe(NO_ANSWER);
   });
 
   it.each([

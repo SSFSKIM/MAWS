@@ -22,7 +22,7 @@ import { isUndelivered, TERMINAL_WAKING_SEND, WAKING_SEND, wakingWords } from '@
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
-import type { ActRecord, Attempt, IntentBook, Reach, Way } from './book';
+import { SWAP_MS, type ActRecord, type Attempt, type IntentBook, type Reach, type Way } from './book';
 import { fateOf, fateOfDelivery, fateOfError, mayHaveRunHere, type Fate } from './fates';
 import { isPlain, type KeptOp } from './store';
 import { fateOfWaited, WAITED_SEND } from './waits';
@@ -34,9 +34,6 @@ const ASK_AGAIN_MS = [250, 1_000, 2_000, 5_000, 15_000] as const;
 /** A claim refused because the session's launch had moved on is made again, after each of these, on what the session says then. */
 const CONTEXT_WAITS_MS = [100, 500, 1_500, 3_000] as const;
 const RESTARTING_WORDS = notSentWords('the session was restarting');
-
-/** A channel that ends for a better one is followed by it at once: not a loss. */
-const SWAP_MS = 100;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 export const horizonOf = (op: { opCreated: string }) => Date.parse(op.opCreated) + OP_HORIZON_S * 1000;
@@ -115,7 +112,7 @@ export interface RemoteWayDeps {
 }
 
 /** A machine's link by turns: `null` while there is none, another one after a roster change. */
-function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef, changed: () => void): () => void {
+function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef, changed: () => void, lost?: () => void): () => void {
   let link: RemoteLink | null = null;
   let off = () => {};
   const look = () => {
@@ -124,7 +121,11 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
     off();
     link = now;
     if (now === null) return void (off = () => {});
-    const offs = [now.onState(() => changed()), now.onChannel((event) => void (event === 'current' ? changed() : setTimeout(changed, SWAP_MS).unref?.()))];
+    const offs = [now.onState(() => changed()), now.onChannel((event) => {
+      if (event === 'current') return changed();
+      lost?.();
+      setTimeout(changed, SWAP_MS).unref?.();
+    })];
     off = () => offs.forEach((each) => each());
   };
   look();
@@ -140,7 +141,7 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
 
 /** Whether `machine` can be reached now, and each change of that. */
 export function reachOf(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef): Reach {
-  return { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
+  return { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener, lost) => followLink(deps, machine, listener, lost) };
 }
 
 /** The machine's link, or null at `until` with none that is alive (not `spent`, a closed one) by then. */

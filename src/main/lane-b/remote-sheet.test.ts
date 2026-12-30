@@ -136,7 +136,7 @@ describe('the gate (Z3)', () => {
     expect(l.feeds()).toHaveLength(1);
   });
 
-  it('with no channel current, sends no call and no `sub`, and holds a put as one act made and not transmitted', async () => {
+  it('with no channel current, sends no call and no `sub`, and returns a failed put', async () => {
     const l = lab();
     l.link.lose();
     l.rosterIs(new Map([[MINI, l.link]]));
@@ -146,33 +146,9 @@ describe('the gate (Z3)', () => {
     expect(await l.cmd('sheet.list', {})).toEqual({ ok: true, value: { sessions: [], door: { known: false } } });
     expect(l.link.calls).toEqual([]);
 
-    // as the act table holds it: waiting for a channel, nothing on the wire
-    l.link.onAct = (act) => {
-      if (l.link.peerCapabilities() === null) act.move('waiting');
-    };
-    const answers: unknown[] = [];
-    void l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] }).then((answer) => answers.push(answer));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts).toHaveLength(1);
-    expect(l.link.acts[0]!.progress()).toBe('waiting');
-    expect(l.link.acts[0]!.request).toMatchObject({ requires: 'rl2.sheet' });
-
-    // its first channel's endpoint lists no `rl2.sheet`: the table ends it `not-offered`, unsent, and the Send is released
-    l.link.relink([...OLDER]);
-    l.link.acts[0]!.settle({ state: 'refused', reason: 'not-offered' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(answers).toEqual([{ ok: true, value: { ok: false, why: 'refused', message: 'update MAWS on mini and try again' } }]);
-
-    // a put held for a channel whose endpoint serves the sheet goes there, and answers the door's word
-    l.link.lose();
-    void l.cmd('sheet.put', { session: S1, lines: [line('maws-00000002')] }).then((answer) => answers.push(answer));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts[1]!.progress()).toBe('waiting');
-    l.link.relink([...SERVES]);
-    l.link.acts[1]!.move('accepted');
-    l.link.acts[1]!.settle({ state: 'done', result: SENT });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(answers[1]).toEqual({ ok: true, value: SENT });
+    // A temporary refusal leaves the lines with the window for an explicit retry under the same keys.
+    l.link.onAct = (act) => act.settle({ state: 'refused', reason: 'offline' });
+    expect(await l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] })).toMatchObject({ ok: true, value: { ok: false, why: 'failed' } });
   });
 });
 
@@ -252,7 +228,7 @@ describe('the put (Z5)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts).toHaveLength(1);
     const { request } = l.link.acts[0]!;
-    expect(request).toEqual({ action: 'sheet.put', args: { session: S1, lines }, executor: 'machine', requires: 'rl2.sheet', sendBy: expect.any(Number) });
+    expect(request).toEqual({ action: 'sheet.put', args: { session: S1, lines }, executor: 'machine', requires: 'rl2.sheet', atOnce: true, sendBy: expect.any(Number) });
     expect(request).not.toHaveProperty('session');
     expect(request).not.toHaveProperty('context');
     expect(request).not.toHaveProperty('requestDigest');

@@ -340,7 +340,23 @@ describe('whether its first message goes by itself', () => {
       await vi.advanceTimersByTimeAsync(20_000);
       expect(app.now?.cut).toBe(false); // however long the start takes
       app.cut();
-      await vi.advanceTimersByTimeAsync(5_100);
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(app.now?.cut).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('keeps the words in the box when the Mac slept through the cut (already reconnected: %s)', async (back) => {
+    vi.useFakeTimers();
+    try {
+      const app = new App(new Machine());
+      app.starts.begin(INPUT, app.page);
+      await vi.waitFor(() => expect(app.now?.stands).toBe('started'));
+      app.cut();
+      vi.setSystemTime(Date.now() + 6_000); // no timer fired, and the link still reads up
+      if (back) app.back();
+      expect(app.starts.take('tab-1', app.page)).toEqual({ won: true, sends: false });
       expect(app.now?.cut).toBe(true);
     } finally {
       vi.useRealTimers();

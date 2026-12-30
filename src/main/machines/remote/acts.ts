@@ -208,11 +208,13 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
 const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, SHEET_PICTURES_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY, RUN_ACTS_CAPABILITY, TERMINAL_WAKES_CAPABILITY, COMPOSER_ACTS_CAPABILITY, ADD_DIRECTORY_CAPABILITY, WORKTREE_FORK_CAPABILITY, DELETE_CONVERSATION_CAPABILITY, REMOVE_WORKTREE_CAPABILITY, SIDE_THREADS_CAPABILITY]);
+/** No answer may wait for a first channel, nor follow a lost one automatically. */
+export const ANSWER_ACTS: ReadonlySet<string> = new Set(['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss']);
 /** RW6: every Stop and every answer, which go again only when a person makes them again; and a message that waited, whose record says when it goes again. */
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...SPACE_WRITES, 'mods.setSessionOverride',
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
-  ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss'],
+  ...ANSWER_ACTS,
   'session.send.waited', 'session.delete', 'session.worktree.remove', 'session.bash', 'session.memoryAppend',
   TERMINAL_WAKING_SEND, // A wake may already have started the session. Ask about that operation, never create another.
   'machine.restart', // RW11 H5: what stops was read before it, and may be other things by now
@@ -386,6 +388,7 @@ export class ActTable {
   /** The table's entry for a built act, and its caller's handle. */
   #enter(request: ActRequest, built: Built): { entry: Entry; handle: ActHandle } {
     const { action, createdAt, tagged } = built;
+    const atOnce = request.atOnce === true || ANSWER_ACTS.has(request.action);
     let resolve!: (outcome: ActOutcome) => void;
     const outcome = new Promise<ActOutcome>((done) => (resolve = done));
     const entry: Entry = {
@@ -395,8 +398,8 @@ export class ActTable {
       needs: [...(request.requires === undefined ? [] : [request.requires]), ...(tagged ? [BYTES_CAPABILITY] : [])],
       copyOnly: request.requires !== undefined && COPY_ONLY.has(request.requires) ? [request.requires] : [],
       oneChannel: request.oneChannel === true,
-      atOnce: request.atOnce === true,
-      strayed: (request.oneChannel === true || request.atOnce === true) && !this.#deps.current(),
+      atOnce,
+      strayed: (request.oneChannel === true || atOnce) && !this.#deps.current(),
       mode: request.stepUp ?? 'if-asked',
       action,
       signed: false,

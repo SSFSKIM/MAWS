@@ -48,13 +48,17 @@ export interface Attempt {
   out(attempt: KeptAttempt): Promise<boolean>;
 }
 
+/** A channel that ends for a better one is followed by it at once: not a loss. */
+export const SWAP_MS = 100;
+
 /** Whether the machine can be reached now, and each change of that. */
 export interface Reach {
   /** A channel is there. */
   channel(): boolean;
   /** The link reads up, as it does for 2 s after a loss: a view is shown as current, and files go on over the next channel. */
   up(): boolean;
-  onChange(listener: () => void): () => void;
+  /** `lost` hears the end at once, before the wait to tell a swap from a loss. */
+  onChange(listener: () => void, lost?: () => void): () => void;
 }
 
 /** How messages reach one session, and how it is asked about them. */
@@ -149,6 +153,8 @@ type Rec = {
   /** The window that holds this press while it is not handed over: it alone can send it, once. */
   holder: ClientRef | null;
   run: Run | null;
+  /** During a loss, the latest the channel may return for this press. */
+  backBy?: number;
   /** Ends what follows its present stand: the grace's watch, a terminal's fate. */
   off: (() => void) | null;
 };
@@ -1061,8 +1067,18 @@ export class IntentBook {
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
     if (!reach.up()) return this.#never(rec, noAnswerWords(machine), 'offline');
+    const until = rec.pressedAt + GRACE_MS;
+    const lost = () => {
+      const now = this.deps.now();
+      rec.backBy ??= now < until ? until : now + SWAP_MS;
+    };
+    if (!reach.channel()) lost();
     const look = () => {
-      if (rec.off !== off || !this.#late(rec, way)) return;
+      if (rec.off !== off) return;
+      const late = this.#late(rec, way);
+      if (reach.channel()) delete rec.backBy;
+      else lost();
+      if (!late) return;
       if (rec.stands !== 'ready' && rec.stands !== 'out') return this.#unwatch(rec);
       // Confirmed files are already in the terminal, but their words have not left the window.
       if (rec.stands === 'out' && rec.less && rec.run === null && rec.attempt === null) {
@@ -1071,9 +1087,10 @@ export class IntentBook {
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
     };
-    const timer = setTimeout(look, Math.max(0, rec.pressedAt + GRACE_MS - this.deps.now()));
-    const changed = reach.onChange(look);
+    const timer = setTimeout(look, Math.max(0, until - this.deps.now()));
+    const changed = reach.onChange(look, lost);
     const off = () => {
+      delete rec.backBy;
       clearTimeout(timer);
       changed();
     };
@@ -1085,7 +1102,10 @@ export class IntentBook {
     // While the prefixes are in flight sendParts counts grace from the loss, not from
     // the press. Only the final operation gets a handle; Cancel remains free to take it back.
     if (rec.run?.uploading && rec.run.handle === null) return false;
-    return reach !== null && this.deps.now() >= rec.pressedAt + GRACE_MS && !(rec.run === null && rec.files ? reach.up() : reach.channel());
+    const now = this.deps.now();
+    if (reach === null || now < rec.pressedAt + GRACE_MS) return false;
+    // After sleep, acts try to leave on the new channel before either the timer or the return notice runs.
+    return rec.run === null && rec.files ? !reach.up() : !reach.channel() || now >= (rec.backBy ?? Infinity);
   }
 
   /** One that may have left and whose answer this process does not wait for: its ledger is asked, to the horizon. */

@@ -158,6 +158,15 @@ describe('an act', () => {
 });
 
 describe('after a lost channel', () => {
+  it.each(['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss'])('%s cannot wait for a first channel', async (action) => {
+    const h = await harness();
+    h.drop();
+    const answer = h.table.act({ action, args: {} }, null);
+    h.reconnect();
+    expect(h.acts()).toEqual([]);
+    expect(await settled(answer.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+  });
+
   it.each(['session.delete', 'session.worktree.remove'])('%s goes only on its own channel; if the machine never received it, there is no retry', async (action) => {
     const h = await harness();
     h.answer({ t: 'ledgers', names: { machine: 'L1' } });
@@ -634,13 +643,13 @@ describe('an op asked about again', () => {
 
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, B3, Z19's first fact):
 // a sheet's put as lane B's adapter builds it (`putActOf`), on this table, goes never to a peer that lists no `rl2.sheet`.
-// Its reseal and its query after a loss are any act's (`after a lost channel`).
+// Like other answers it never waits for a connection; a copy that may have gone is only asked about.
 describe('a sheet’s put', () => {
   const SHEET_PEER = ['rl2.executor.machine', 'rl2.sheet'];
   const line = { v: 1 as const, key: 'maws-00000001', kind: 'answer' as const, id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' as const };
   const put = () => putActOf({ session: '5eed0000-0000-4000-8000-000000000001', lines: [line] }, Date.now() + 60_000);
 
-  it('is not sent on a next channel whose endpoint lists no `rl2.sheet`, whether a copy went out before or none did', async () => {
+  it('is not sent again on a next channel whose endpoint lists no `rl2.sheet`', async () => {
     const h = await harness();
     h.channel.peer = SHEET_PEER;
     const went = h.table.act(put(), null);
@@ -650,14 +659,16 @@ describe('a sheet’s put', () => {
     expect(await settled(went.outcome)).toEqual({ state: 'unknown', reason: 'not-offered' });
     expect(h.acts()).toHaveLength(1);
     expect(h.queries()).toEqual([]);
+  });
 
-    const held = await harness();
-    held.drop();
-    const waited = held.table.act(put(), null); // made with no channel: held for the channel that judges it
-    held.channel.peer = ['rl2.executor.machine'];
-    held.reconnect();
-    expect(await settled(waited.outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
-    expect(held.sent).toEqual([]);
+  it('an answer pressed as the channel drops goes nowhere on the next one, even with no picture', async () => {
+    const h = await harness();
+    h.drop();
+    const answer = h.table.act(put(), null);
+    h.channel.peer = SHEET_PEER;
+    h.reconnect();
+    expect(h.sent).toEqual([]);
+    expect(await settled(answer.outcome)).toEqual({ state: 'refused', reason: 'offline' });
   });
 });
 

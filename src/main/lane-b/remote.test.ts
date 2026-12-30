@@ -2498,6 +2498,14 @@ describe('an act pressed on what has ended', () => {
     l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: statusOf(APP, launch) });
   };
 
+  it.each(LAUNCH.filter(([name]) => name.endsWith('.answer')))('%s cannot wait through a cut even with its original launch still running', async (name, args) => {
+    const l = await opened(WAKES);
+    l.link.lose();
+    const result = await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: `eng-${APP}` });
+    expect(l.link.acts).toEqual([]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: expect.stringContaining('Not sent') } });
+  });
+
   it.each(LAUNCH)('%s starts nothing once the session ended, whether the window had heard so or not', async (name, args) => {
     const l = await opened(WAKES);
     ends(l);
