@@ -59,9 +59,9 @@ function word(): string {
   localStorage.setItem(WORD, made);
   return made;
 }
-const holderOn = (machine: MachineRef): Holder => {
+const holderOn = (machine: MachineRef, chat = word()): Holder => {
   const name = useMachines.getState().machines.get(machine)?.name ?? '';
-  return { appSessionId: addressOf(ipc.localMachine, word()) as AppSessionId, machine, chat: word(), start: () => homeOn(machine, name) };
+  return { appSessionId: addressOf(ipc.localMachine, chat) as AppSessionId, machine, chat, start: () => homeOn(machine, name) };
 };
 
 const change = (machine: MachineRef, run: SetupRun | null): void =>
@@ -106,11 +106,6 @@ function hold(machine: MachineRef): Promise<boolean> {
 const follows = new Map<TerminalId, () => void>();
 /** Follows the terminal from its prompt on: types the line once, and tells when what was sent has ended. */
 function follow(machine: MachineRef, terminal: TerminalId): void {
-  const began = Date.now();
-  let heardAt = 0;
-  let sentAt = 0; // their last Return
-  let askedAt = 0;
-  let asking = false;
   const mine = () => {
     const run = runOn(machine);
     return run?.terminal === terminal ? run : undefined;
@@ -121,6 +116,34 @@ function follow(machine: MachineRef, terminal: TerminalId): void {
     change(machine, { ...run, at, ...(at === 'ended' && { endedAt: Date.now() }) });
     if (at === 'ended') setups.get(machine)?.ended();
   };
+  followLine(machine, terminal, word(), mine, move);
+}
+
+export type TerminalLine = Pick<SetupRun, 'terminal' | 'at' | 'line' | 'closing'>;
+
+/** A short-lived setup in another sheet. Give it its own word: it must never type into or end a machine setup. */
+export function openSetupLine(machine: MachineRef, label: string, line: string, show: (run: TerminalLine) => void): () => void {
+  const chat = `setup-${crypto.randomUUID()}`;
+  const holder = holderOn(machine, chat);
+  const terminal = terminals.open({ appSessionId: holder.appSessionId, holder, label, cwd: '~' });
+  let run: TerminalLine | undefined = { terminal, at: 'starting', line, closing: null };
+  show(run);
+  followLine(machine, terminal, chat, () => run, (at) => {
+    if (run && run.at !== at) show(run = { ...run, at });
+  });
+  return () => {
+    run = undefined;
+    follows.get(terminal)?.();
+    void terminals.close(terminal).catch(() => console.warn('[machine] a setup terminal could not be ended'));
+  };
+}
+
+function followLine(machine: MachineRef, terminal: TerminalId, chat: string, mine: () => TerminalLine | undefined, move: (at: RunAt) => void): void {
+  const began = Date.now();
+  let heardAt = 0;
+  let sentAt = 0; // their last Return
+  let askedAt = 0;
+  let asking = false;
   const offs = [
     ipc.on('pty.data', ({ ptyId }) => {
       if (ptyId === terminals.get(terminal)?.info.ptyId) heardAt = Date.now();
@@ -149,7 +172,7 @@ function follow(machine: MachineRef, terminal: TerminalId): void {
     if (!due) return;
     asking = true;
     askedAt = now;
-    const listed = await ipc.invoke('pty.listBefore', { chat: word() }, { machine });
+    const listed = await ipc.invoke('pty.listBefore', { chat }, { machine });
     asking = false;
     if (!listed.ok || mine()?.at !== run.at) return; // it can't say, and is asked again
     const shell = listed.value.ptys.find((pty) => pty.ptyId === info.ptyId && pty.alive);

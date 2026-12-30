@@ -53,7 +53,10 @@ export class GitHub {
     const server = createHttpsServer({ key: readFileSync(ssh('github.key')), cert: readFileSync(ssh('github.pem')) }, (request, response) => {
       const url = `${request.headers.host}${request.url}`;
       hub.asked.push(url);
-      if (url === `raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh`) return void createReadStream(join(STAGE, 'newer', 'scripts', 'install-mawsd.sh')).pipe(response);
+      const api = 'api.github.com/repos/SSFSKIM/MAWS';
+      if (url === `${api}/actions/workflows/mawsd-packs.yml/runs?branch=master&event=push&status=success&per_page=1`) return void response.end(JSON.stringify({ workflow_runs: [{ head_sha: sha }] }));
+      if (url === `${api}/git/commits/${sha}`) return void response.end(JSON.stringify({ committer: { date: committedAt } }));
+      if (url === 'raw.githubusercontent.com/SSFSKIM/MAWS/master/scripts/install-mawsd.sh' || url === `raw.githubusercontent.com/SSFSKIM/MAWS/${sha}/scripts/install-mawsd.sh`) return void createReadStream(join(STAGE, 'newer', 'scripts', 'install-mawsd.sh')).pipe(response);
       if (url === `${at}.json`) return void response.end(manifest);
       if (url !== `${at}-linux-x64.tar.gz`) return void response.writeHead(404).end();
       response.writeHead(200, { 'content-length': statSync(archive).size });
@@ -166,6 +169,13 @@ export class Machine {
 
   /** `m`, or `n`: another one. */
   constructor(readonly at = join(RUN, 'm')) {
+    // Before touching files or matching processes, require the wrapper's private mount and service cgroup.
+    if (process.platform !== 'linux' || !/^\/tmp\/mu\.[a-zA-Z0-9]{6}$/.test(RUN)
+      || ![join(RUN, 'm'), join(RUN, 'n')].includes(at) || realpathSync(at) !== at
+      || !readFileSync('/proc/self/mountinfo', 'utf8').split('\n').some(line => line.split(' ')[4] === at && line.includes(' - tmpfs '))
+      || !CGROUP.startsWith('/sys/fs/cgroup/') || !/\/mu-\d+$/.test(CGROUP) || !existsSync(join(CGROUP, 'cgroup.procs'))) {
+      throw new Error('Machine requires the private Linux system in e2e/support/machine-update.sh');
+    }
     this.home = join(at, 'h');
     this.profile = join(this.home, '.config', 'MAWS');
     this.mawsd = join(this.home, '.local', 'share', 'maws', 'mawsd');
@@ -180,8 +190,9 @@ export class Machine {
   async start(more: Record<string, string> = {}): Promise<void> {
     const { username } = userInfo();
     this.#env = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', USER: username, LOGNAME: username, SHELL: '/bin/bash', LANG: 'C.UTF-8', HOME: this.home, XDG_RUNTIME_DIR: join(this.at, 'r'), TMPDIR: join(this.at, 't'), CLAUDE_CONFIG_DIR: join(this.home, '.claude') };
-    this.#cgroup = join(CGROUP, `s${process.pid}-${(systems += 1)}`);
-    mkdirSync(this.#cgroup);
+    const cgroup = join(CGROUP, `s${process.pid}-${(systems += 1)}`);
+    mkdirSync(cgroup);
+    this.#cgroup = cgroup;
     const log = openSync(join(this.at, 'system.log'), 'a');
     this.#manager = spawn('/bin/bash', ['-c', 'echo $$ >"$0/cgroup.procs"; exec /lib/systemd/systemd --user --log-target=console', this.#cgroup], { env: { ...this.#env, ...more }, stdio: ['ignore', log, log] });
     const another = this.at !== join(RUN, 'm');
@@ -268,6 +279,15 @@ export class Machine {
 
   /** The machine as the scene's B: `build` installed, its service up and asked over its own socket. */
   async daemon(build: Build, more: Record<string, string>): Promise<ProfileDaemon> {
+    try {
+      return await this.#installDaemon(build, more);
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+
+  async #installDaemon(build: Build, more: Record<string, string>): Promise<ProfileDaemon> {
     const given = { ...more, HOME: this.home };
     await this.start({ MAWS_E2E: '1', MAWS_SHEET_PAGE: '0', ...given });
     this.install(build);
@@ -313,6 +333,7 @@ export class Machine {
   speaks(): void {
     this.ctl('set-environment', 'MAWS_E2E_ENDPOINT_WITHOUT='); // its manager was started with it, which it can't be made to forget
   }
+  get shellEnv(): Record<string, string> { return { ...this.#env }; }
   /** A line somebody runs in a shell there. */
   async types(line: string): Promise<{ code: number | null; said: string }> {
     const child = spawn('/bin/bash', ['-c', line], { env: this.#env, cwd: this.home, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

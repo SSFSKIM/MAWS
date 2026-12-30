@@ -103,6 +103,7 @@ import { randomUUID } from 'node:crypto';
 import { MACHINE_CUSTOMIZED_CALL, type Customized, type Look, type LookInput } from '@shared/customized/contract';
 import { marksUnder } from '@shared/customized/marks';
 import { mawsOf } from '@shared/customized/maws';
+import { MACHINE_CUSTOMIZED_TEXT_CALL, type TextInput } from '@shared/customized/act-files';
 import { MACHINE_CUSTOMIZING_CALL, type CustomizingInput } from '@shared/customized/act';
 import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
@@ -111,7 +112,7 @@ import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
-import { ENGINE_SPACES_CAPABILITY, ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_FILES_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_SPACES_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
@@ -234,7 +235,7 @@ const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session
 export const HISTORY_READS = 3;
 
 type Fields = Record<string, unknown>;
-type Result = { ok: true; output: unknown } | { ok: false; code: string; message?: string };
+type Result = { ok: true; output: unknown; current?: () => boolean } | { ok: false; code: string; message?: string };
 /**
  * What a run answers when its answer is made as it goes: the step taken as it is sent, which answers the result, or (the
  * question sheet's standing check, prepared again: sheet-standing.ts) a promise of the next such step.
@@ -598,6 +599,7 @@ export class Calls {
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
     else if (m.name === MACHINE_CUSTOMIZING_CALL) run = this.ctx.customizing?.(channel.member, m.input as CustomizingInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
+    else if (m.name === MACHINE_CUSTOMIZED_TEXT_CALL) run = this.#customizedText(dispatch, m, decision);
     else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
     else if (m.name === 'spaces.instructions' && !this.ctx.engineHostOffers(ENGINE_SPACES_CAPABILITY)) run = Promise.resolve({ ok: false, code: 'not-offered' });
     else if (row?.owners === 'member' && m.name.startsWith('folder.')) run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
@@ -649,7 +651,7 @@ export class Calls {
         return answer({ ok: true, output: rows }, sessionCurrent);
       }
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
-      answer(made);
+      answer(made, made.ok ? made.current : undefined);
     };
     run.then(settle, failed);
   }
@@ -947,6 +949,18 @@ export class Calls {
     return () => {
       stands();
       return look.ok ? { ok: true, output: { look: look.value as Look, maws } satisfies Customized } : { ok: false, code: 'unavailable' };
+    };
+  }
+
+  /** RW10 G11, P4: one instruction's text as it is here, by the rule of the look; what holds a key is said and not sent. */
+  async #customizedText(dispatch: EndpointServices['dispatch'], m: CallMessage, decision: Granted): Promise<Result | Step> {
+    const stands = () => { if (decision.stands?.() === false) throw new DecisionMoved(); };
+    stands();
+    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY)) return { ok: false, code: 'not-offered' };
+    const read = await dispatch('engine-host', 'customization.text', m.input as TextInput);
+    return () => {
+      stands();
+      return read.ok ? { ok: true, output: read.value } : { ok: false, code: 'unavailable' };
     };
   }
 

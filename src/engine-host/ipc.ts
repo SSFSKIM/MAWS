@@ -1418,7 +1418,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   registerCustomizationInventory(on, inventoryDeps);
   const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items, until) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd, until), listMarketplaces: () => listMarketplaces(cwd, until) }) }; // RW10 G11
   registerLook(on, lookDeps);
-  registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
+  registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), mcp: (...args) => plugins.mcp(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {
     const [check, env] = await Promise.all([binaryProbe(), captureEnv()]);
     const home = env.HOME || homedir();

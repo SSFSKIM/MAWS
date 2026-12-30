@@ -360,7 +360,7 @@ async function org(): Promise<Org & { OWNER: string; BEA: string }> {
   return { state, admin, app, recovery, chain: [await signOrgState(state, [admin.stepUp])], OWNER, BEA };
 }
 
-export async function harness(options: { machine?: Partial<Machine> } = {}): Promise<Harness> {
+export async function harness(options: { machine?: Partial<Machine>; pollMs?: number } = {}): Promise<Harness> {
   const o = await org();
   const dir = mkdtempSync(join(tmpdir(), 'maws-ssh-add-run-'));
   const files = orgFiles({ userData: dir, log: () => {} });
@@ -479,7 +479,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     waits: (pub) => waitingStateLists(store, pub),
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => statusListeners.forEach((l) => l()),
-    timing: { ENROLL_POLL_MS: 10 },
+    timing: { ENROLL_POLL_MS: options.pollMs ?? 10 },
     log: () => {},
   });
   h.port = createEnrollPort({

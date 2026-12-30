@@ -521,6 +521,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     register: registerMainHandler,
     dispatchLocal,
     invokeOwn,
+    openUrl: (url, machine) => { const answer = openForMachine(url, machine); return 'opened' in answer && answer.opened; }, // RW10 G11
     budgets: COMMAND_BUDGETS_MS, // P5 O7 M5a: a cold machine's export is waited for its budget, not the link's 10 s
     // panel scalpel-3#2: whether this Mac's machine serves the project acts, as its daemon's welcome says; UX wave U5b-2
     // (M8): and the git reads, so the window asks this Mac what it asks another machine

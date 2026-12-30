@@ -2,6 +2,8 @@
 // "Consent and the client port"): the port's answers per kind, and a consent's callback listener on this Mac's loopback,
 // its life on each ending path, its relays and their bounds. The listener is a real one on 127.0.0.1; the link is the
 // suites' fake, its acts and its `connectors.callback` answered by each test.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
@@ -45,7 +47,7 @@ function lab(options: { timing?: Partial<RemotePortTiming>; listen?: RemotePortD
   });
   ports.push(port);
   /** A consent asked: its act (made once the listener bound) and the command's answer, which the act's outcome gives. */
-  async function consent(name: 'connectors.connect' | 'connectors.reconnect' | 'connectors.signIn' | 'connectors.signInServer', fields: Record<string, unknown>) {
+  async function consent(name: 'delivery.connect' | 'connectors.connect' | 'connectors.reconnect' | 'connectors.signIn' | 'connectors.signInServer', fields: Record<string, unknown>) {
     const before = link.acts.length;
     const answer = port.consent(link, name, fields, (withCallback, onHandle) => {
       const handle = link.act({ action: name, args: withCallback, executor: 'machine' });
@@ -54,7 +56,7 @@ function lab(options: { timing?: Partial<RemotePortTiming>; listen?: RemotePortD
     });
     await until(() => link.acts.length > before, 'act');
     const act = link.acts.at(-1)! as FakeAct;
-    return { act, answer, port: (act.request.args as { callback: { port: number } }).callback.port };
+    return { act, answer, port: (act.request.args as { callback?: { port: number } }).callback?.port ?? 0 };
   }
   return {
     link,
@@ -89,6 +91,52 @@ describe('the port’s answers', () => {
 });
 
 describe('the callback listener', () => {
+  it('cancels a Send to consent while the port is binding, before there is an act to cancel', async () => {
+    let bound!: (server: CallbackServer) => void;
+    let sent = false;
+    let closed = false;
+    const l = lab({ listen: () => new Promise((resolve) => { bound = resolve; }) });
+    const runId = crypto.randomUUID();
+    const pending = l.port.consent(l.link, 'delivery.connect', { runId, target: 'notion' }, async () => {
+      sent = true;
+      throw new Error('the sheet closed before this could go');
+    });
+    expect(l.port.cancel(l.link, runId)).toBe(true);
+    bound({ port: 42000, close: () => { closed = true; } });
+    expect(await pending).toEqual({ ok: true, value: { ok: false, why: 'cancelled' } });
+    expect({ sent, closed }).toEqual({ sent: false, closed: true });
+  });
+
+  it('opens Drive only for its waiting run after binding the CLI’s exact port, and relays only its path and state', async () => {
+    const l = lab();
+    const free = await new Promise<number>((resolve) => {
+      const server = createServer().listen(0, '127.0.0.1', () => {
+        const port = (server.address() as AddressInfo).port;
+        server.close(() => resolve(port));
+      });
+    });
+    const runId = crypto.randomUUID();
+    const c = await l.consent('delivery.connect', { artifactId: ART, runId, target: 'drive' });
+    c.act.move('accepted');
+    expect(c.port).toBe(0);
+    const url = 'https://accounts.google.com/o/oauth2/auth?state=s&redirect_uri=' + encodeURIComponent(`http://localhost:${free}/`);
+    expect(await l.link.ask('openExternal', { url, driveRunId: 'not-this' })).toEqual({ noClient: true });
+    expect(l.opened).toEqual([]);
+    expect(await l.link.ask('openExternal', { url, driveRunId: runId })).toEqual({ opened: true });
+    expect(l.opened).toEqual([[url, MINI]]);
+    expect(l.alive()).toEqual([free]);
+    expect((await get(free, '/?state=other&code=test')).status).toBe(404);
+    expect((await get(free, '/other?state=s&code=test')).status).toBe(404);
+    expect(l.link.calls).toEqual([]);
+    l.link.answers.set('connectors.callback', () => ({ ok: true, output: { status: 200, body: 'done' } }));
+    expect((await get(free, '/?state=s&code=test')).status).toBe(200);
+    expect(l.link.calls).toEqual([{ name: 'connectors.callback', input: { port: free, method: 'GET', url: '/?state=s&code=test' } }]);
+    c.act.settle({ state: 'done', result: { ok: true } });
+    await c.answer;
+    expect(await refused(free)).toBe(true);
+    expect(l.logs.join(' ')).not.toMatch(/accounts\.google|code=test|state=s/);
+  });
+
   it('binds before the act goes, which carries its port, and relays each request whole, writing the machine’s answer', async () => {
     const l = lab();
     const relayed: unknown[] = [];

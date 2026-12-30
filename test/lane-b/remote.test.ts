@@ -83,6 +83,7 @@ import { FakeLink } from './fake-link'; // UX wave U6f: the device's link whose 
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
 import type { DirectSource } from '@shared/ipc/schema/connectors';
 import { createServicesFront, type ServicesFront } from '../../src/mawsd/front';
+import { startDelivery } from '../../src/services/delivery';
 import { composeConnectors } from '../../src/services/connectors';
 import { fileKeyCustody } from '../../src/services/connectors/custody';
 import type { DirectRoute } from '../../src/services/connectors/direct-route';
@@ -1630,7 +1631,7 @@ function fakeRouteD(provider: () => ConnectorOAuthProvider | null): DirectRoute 
       const connected = identity !== null && (await provider()?.state(identity))?.state === 'connected';
       return connected ? { ok: true, tools: [{ name: 'search', readOnly: true }] } : { ok: false, failure: 'unavailable', reason: 'unauthorized' };
     },
-    locate: async () => [],
+    locate: async (tool) => tool === 'notion-create-pages' ? [NOTES] : [],
     send: async () => {
       throw new Error('no case here sends to a connector');
     },
@@ -1696,7 +1697,9 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
   const directory = join(root, 'connectors', 'oauth');
   let provider: ConnectorOAuthProvider | null = null;
   const direct = fakeRouteD(() => provider);
+  const relayed = createRelayedCallbacks();
   const part = composeConnectors({
+    relayed,
     hosts: { dispatch: dispatch as never, onEvent: host.onEvent as never, onState: host.onState as never, onStreaming: host.onStreaming as never, streaming: host.streaming as never },
     bus: bus as never,
     view: connectorView(),
@@ -1716,6 +1719,8 @@ function machineConnectors(l: Lab, options: MachineConnectorsOptions = {}) {
         })),
     }),
   });
+  const delivery = startDelivery({ bus: bus as never, hosts: { dispatch: dispatch as never }, connectors: part.delivery, relayed, shellEnv: async () => ({}), port, artifactsRoot: root });
+  cleanups.push(() => delivery.stop());
   cleanups.push(() => part.stop());
   return {
     host,
@@ -1872,6 +1877,37 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     l.f.services.engineHostOffers = () => false;
     const older = await l.device('mac3');
     expect(older.link.peerCapabilities()).not.toContain('rl2.dynamic-sign-in');
+  });
+
+  it('connects Notion for Send to, and accepts no late answer after cancel or a lost channel', async () => {
+    vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
+    cleanups.push(() => vi.unstubAllGlobals());
+    const { services, front } = withClientPort();
+    const { l, m } = await leaseLab({ endpoint: { services }, routeD: true, front });
+    const look = () => l.a.cmd('delivery.status', { artifactId: LIVE, target: 'notion' }) as Promise<{ state: string; source: { key: string } }>;
+    for (const end of ['denied', 'cancelled', 'lost', 'connected']) {
+      const status = await look();
+      expect(status.state).toBe('signIn');
+      const runId = crypto.randomUUID();
+      const n = l.a.opened.length;
+      const answer = l.a.route('delivery.connect', { artifactId: LIVE, target: 'notion', source: status.source.key, runId });
+      await until(() => l.a.opened.length > n, 'the Notion consent');
+      const consent = new URL(l.a.opened[n]!);
+      const back = consent.searchParams.get('redirect_uri')!;
+      const page = (query: string) => browse(`${back}?${query}&state=${consent.searchParams.get('state')}`);
+      expect(m.named('delivery.connect').at(-1)?.input.callback).toEqual({ port: Number(new URL(back).port) });
+      if (end === 'cancelled') expect(await l.a.cmd('delivery.cancel', { runId })).toEqual({ cancelled: true });
+      if (end === 'lost') l.a.carriers.at(-1)!.carrier.close('dropped');
+      if (end === 'denied') await page('error=access_denied').catch(() => null);
+      if (end === 'connected') expect((await page('code=c-1')).status).toBe(200);
+      expect(await answer).toMatchObject(end === 'lost' ? { ok: false, error: { code: 'host_unavailable' } } : { ok: true, value: end === 'connected' ? { ok: true } : { ok: false, why: end } });
+      await expect(page('code=late')).rejects.toThrow();
+      if (end === 'lost') await until(() => l.a.link.peerCapabilities() !== null, 'reconnected');
+      expect(m.sealed()).toHaveLength(end === 'connected' ? 1 : 0);
+    }
+    expect((await look()).state).toBe('ready');
+    expect(m.named('delivery.send')).toEqual([]);
+    expect(l.a.logs.join(' ')).not.toMatch(/authorize\?|access_denied|code=|state=|at-1|rt-1/);
   });
 
   it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {

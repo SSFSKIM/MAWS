@@ -10,7 +10,8 @@ const record = (value: unknown): Record<string, unknown> => (typeof value === 'o
 
 /** `place`: whose list it is in. `found` is the reader's to fill in. */
 export function connectorRow(place: string, id: string, entry: Record<string, unknown>, mark: Marks): ConnectorRow {
-  const { headers, env, type, ...rest } = entry;
+  const { headers, env, type, args, ...others } = entry;
+  const rest = args === undefined || (Array.isArray(args) && args.length === 0) ? others : { ...others, args }; // none is none, written or not
   const url = typeof entry.url === 'string' ? entry.url : null;
   const command = typeof entry.command === 'string' ? entry.command : null;
   const transport = type === undefined ? (command !== null ? 'stdio' : url !== null ? 'http' : 'unknown') : type === 'stdio' || type === 'http' || type === 'sse' || type === 'ws' ? type : type === 'streamable-http' ? 'http' : 'unknown';

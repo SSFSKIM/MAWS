@@ -13,8 +13,9 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { marketplaceMark } from '@shared/customized/act';
+import { TextIdSchema } from '@shared/customized/act-files';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
@@ -25,8 +26,9 @@ import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plu
 import { readableInside, walk, within, type Home } from '@shared/machine/home-folders';
 import { configFileOf, legacyConfigFileOf, nodeSourceFiles } from '../connectors/source-entry';
 import type { PluginListRow } from '../plugins/cli-result';
+import { recover } from './file-swap';
 
-export const FILES_BOUND = { skill: 20 * 1024 * 1024, file: 1024 * 1024, all: 96 * 1024 * 1024, depth: 12 } as const;
+export const FILES_BOUND = { skill: 20 * 1024 * 1024, all: 96 * 1024 * 1024, depth: 12 } as const;
 const JSON_MAX = 16 * 1024 * 1024;
 /** A kind that isn't read by then is said not to be: the whole answer is within a host request's own bound. */
 export const KIND_MS = 7_000;
@@ -48,7 +50,7 @@ const record = (value: unknown): Record<string, unknown> | null => (typeof value
 const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 const named = (name: string): boolean => name.length > 0 && name.length <= LOOK_BOUNDS.name;
 
-class Looking {
+export class Looking {
   private left = FILES_BOUND.all;
   private many = LOOK_BOUNDS.allFiles;
   readonly where: Home;
@@ -108,17 +110,17 @@ class Looking {
         if (size > FILES_BOUND.skill) return 'too-large'; // it grew
         const part = buffer.subarray(0, bytesRead);
         hash.update(part);
-        if (info.size <= FILES_BOUND.file) kept.push(part);
+        kept.push(part);
       }
       this.left -= size;
       const program = (info.mode & 0o100) !== 0;
-      const key = isKeyFile(path) || holdsKeyForm(Buffer.concat(kept).toString('utf8'));
+      const key = isKeyFile(path) || isKeyFile(real) || holdsKeyForm(Buffer.concat(kept).toString('utf8'));
       return { path, size, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], [hash.digest('hex'), program]), ...(program && { program }), ...(key && { key }) };
     } catch { return 'unread'; } finally { await handle.close(); }
   }
 
   /** Everything below a folder, in the order of its paths, with what a link in it leads to; one that can't be followed leaves the whole of it untold. */
-  async files(real: string, place: readonly string[]): Promise<LookFile[] | Why> {
+  async files(real: string, place: readonly string[], destination = real): Promise<LookFile[] | Why> {
     const found: LookFile[] = [];
     let size = 0;
     const below = async (folder: string, named: string, depth: number, inside: readonly string[]): Promise<Why | null> => {
@@ -135,15 +137,17 @@ class Looking {
         let to = at;
         let folderToo = entry.isDirectory();
         if (entry.isSymbolicLink()) {
-          const leads = await this.place(at, true);
+          // Links in a staged skill came from the original. Resolve there: the copy is one folder deeper.
+          const original = real !== destination && within(at, real) ? join(destination, relative(real, at)) : at;
+          const leads = await this.place(original, true);
           if (leads === null) continue; // gone meanwhile
           if (typeof leads === 'string') return leads;
-          if (inside.includes(leads.real)) { // into itself
+          to = real !== destination && within(leads.real, destination) ? join(real, relative(destination, leads.real)) : leads.real;
+          if (inside.includes(to)) { // into itself
             const [says, info] = await Promise.all([readlink(at), lstat(at)]);
             found.push({ path, size: 0, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], ['link', this.tilde(says)]) });
             continue;
           }
-          to = leads.real;
           folderToo = (await lstat(to)).isDirectory();
         } else if (!folderToo && !entry.isFile()) continue;
         if (folderToo) { const why = await below(to, path, depth + 1, [...inside, to]); if (why !== null) return why; continue; }
@@ -180,33 +184,51 @@ function aboutOf(text: string): string | null {
   return said === undefined || /^[>|]/.test(said) ? null : plainWords(said, 400);
 }
 
-async function skills(l: Looking): Promise<Kind<'skills'>> {
+// A missing destination can mean the first half of a swap, not permission to install a fresh copy.
+const heldIn = (pending: ReadonlySet<string>, folder: string): string[] => [...pending].filter((path) => dirname(path) === folder).map((path) => basename(path));
+
+async function skills(l: Looking, pending: ReadonlySet<string>): Promise<Kind<'skills'>> {
   const folder = await l.place(join(l.root, 'skills'));
-  if (folder === null) return { read: true, rows: [] };
   if (typeof folder === 'string') return NONE;
+  const real = folder?.real ?? join(l.root, 'skills');
   const rows: Kind<'skills'>['rows'] = [];
-  for (const entry of await readdir(folder.real, { withFileTypes: true })) {
-    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name === 'synced' || NOT_THE_PERSONS.has(entry.name) || !named(entry.name)) continue; // `synced`: the account's
-    const at = await l.place(join(folder.real, entry.name));
+  const names = new Set(heldIn(pending, real));
+  if (folder) for (const entry of await readdir(real, { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(entry.name);
+  for (const id of names) {
+    if (id === 'synced' || NOT_THE_PERSONS.has(id) || !named(id)) continue;
+    const path = join(real, id);
+    const at = await l.place(path);
+    if (pending.has(path) || (at && typeof at !== 'string' && pending.has(at.real))) { rows.push({ id, files: null, why: 'unread' }); continue; }
     if (at === null) continue;
-    if (typeof at === 'string') { rows.push({ id: entry.name, files: null, why: at }); continue; }
+    if (typeof at === 'string') { rows.push({ id, files: null, why: at }); continue; }
     const words = await l.words(join(at.real, 'SKILL.md'));
     if (words === null) continue; // a folder of something else
-    const files = typeof words === 'string' ? words : await l.files(at.real, ['skill', entry.name]);
+    const files = typeof words === 'string' ? words : await l.files(at.real, ['skill', id]);
     const about = typeof words === 'string' ? null : aboutOf(words.text);
-    rows.push({ id: entry.name, ...(about !== null && { about }), ...(typeof files === 'string' ? { files: null, why: files } : { files }) });
+    rows.push({ id, ...(about !== null && { about }), ...(typeof files === 'string' ? { files: null, why: files } : { files }) });
   }
   return { read: rows.length <= LOOK_BOUNDS.rows, rows: byId(rows) };
 }
 
 const FOLDERS: readonly [string, InstructionKind][] = [['rules', 'rule'], ['agents', 'agent'], ['commands', 'command'], ['output-styles', 'style']];
-async function instructions(l: Looking): Promise<Kind<'instructions'>> {
+async function instructions(l: Looking, pending: ReadonlySet<string>): Promise<Kind<'instructions'>> {
   const rows: Kind<'instructions'>['rows'] = [];
   let read = true;
+  const held = new Set<string>();
+  const withhold = (id: string, is: InstructionKind) => {
+    if (!held.has(id)) rows.push({ id, is, file: null, why: 'unread' });
+    held.add(id);
+  };
+  for (const path of pending) {
+    const id = relative(l.root, path);
+    if (TextIdSchema.safeParse(id).success) withhold(id, FOLDERS.find(([folder]) => id.startsWith(folder + '/'))?.[1] ?? 'memory');
+  }
   const one = async (path: string, is: InstructionKind) => {
+    const id = relative(l.root, path);
+    if (held.has(id)) return;
     const at = await l.place(path, true);
     if (at === null) return;
-    const id = relative(l.root, path);
+    if (typeof at !== 'string' && pending.has(at.real)) return withhold(id, is);
     const file = typeof at === 'string' ? at : await l.file(at.real, id, ['instruction']);
     rows.push(typeof file === 'string' ? { id, is, file: null, why: file } : { id, is, file });
   };
@@ -218,6 +240,10 @@ async function instructions(l: Looking): Promise<Kind<'instructions'>> {
       if (at === null || (typeof at !== 'string' && inside.includes(at.real))) return; // or it leads into itself
       if (typeof at === 'string' || inside.length > FILES_BOUND.depth || rows.length > LOOK_BOUNDS.rows) return void (read = false);
       let entries;
+      for (const name of heldIn(pending, at.real)) {
+        const id = relative(l.root, join(path, name));
+        if (TextIdSchema.safeParse(id).success) withhold(id, is);
+      }
       try { entries = await readdir(at.real, { withFileTypes: true }); } catch { return void (read = false); }
       for (const entry of entries) {
         if (NOT_THE_PERSONS.has(entry.name)) continue;
@@ -349,6 +375,28 @@ export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ fold
   return { folder: written, cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
 }
 
+/** One connector of the person's as Claude Code's file has it now, and as a look tells it. */
+export interface ConnectorNow { folder: string; cwd: string; home: string; entry: Record<string, unknown> | null; row: Kind<'connectors'>['rows'][number] | undefined; rowOf(entry: Record<string, unknown>): Kind<'connectors'>['rows'][number] }
+/** It throws where that file can't be read. */
+export async function lookAtConnectors(key: string, ids: readonly string[], { captureEnv, platform = process.platform }: Pick<LookDeps, 'captureEnv' | 'platform'>): Promise<ReadonlyMap<string, ConnectorNow>> {
+  const env = await captureEnv();
+  const home = env.HOME || homedir();
+  const written = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
+  const whole = await walk(written, { home, platform }, { opened: () => false, outside: true });
+  const l = new Looking(home, whole.ok ? whole.real : written, written, env, marksUnder(key), platform, new AbortController().signal);
+  const configured = { ...env, HOME: home };
+  const [file, legacy] = [configFileOf(configured), legacyConfigFileOf(configured)];
+  const global = file === null || legacy === null || (await nodeSourceFiles.exists(legacy)) ? null : await l.json(file);
+  const servers = global === null ? null : global.value?.mcpServers === undefined ? {} : record(global.value.mcpServers);
+  if (servers === null) throw new Error('the connectors are not read');
+  return new Map(ids.map((id) => {
+    const rowOf = (entry: Record<string, unknown>) => connectorRow('connector', id, { ...l.tilde(entry), ...(entry.headers !== undefined && { headers: entry.headers }) }, l.mark);
+    const entry = Object.hasOwn(servers, id) ? record(servers[id]) : null;
+    if (entry === null && Object.hasOwn(servers, id)) throw new Error('a connector is not read');
+    return [id, { folder: written, cwd: whole.ok ? whole.real : home, home, entry, row: entry === null ? undefined : rowOf(entry), rowOf }];
+  }));
+}
+
 /** The statement. Each kind answers for itself: one that can't be read says so and takes no other with it. */
 export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Promise<Look> {
   const env = await deps.captureEnv();
@@ -365,6 +413,7 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
   for (const program of programs) has[program] = (await l.has(program)) === true;
   if (root === null) return { folder: written, ...nothing, has };
 
+  const pending = whole.ok ? await recover(root, l.where).catch(() => null) : new Set<string>();
   const configured = { ...env, HOME: home };
   const globalFile = configFileOf(configured);
   const legacy = legacyConfigFileOf(configured);
@@ -375,8 +424,8 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
   const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => Promise.race([reading.catch(() => none), over.then(() => none)]);
   const cwd = whole.ok ? root : home;
   const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = await Promise.all([
-    kind(skills(l), NONE),
-    kind(instructions(l), NONE),
+    pending ? kind(skills(l, pending), NONE) : NONE,
+    pending ? kind(instructions(l, pending), NONE) : NONE,
     global === null ? NONE : kind(connectors(l, global.value), NONE),
     own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
     kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),

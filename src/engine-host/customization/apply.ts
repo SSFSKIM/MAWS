@@ -5,7 +5,12 @@
 // looked at again in that queue right before Claude Code is started: what isn't as it was shown is left. What came of it
 // is what the listing says afterwards, and Claude Code's own words are read here for the reason alone and go nowhere.
 import { createHash } from 'node:crypto';
-import { marketplaceWord, marksOfSource, pluginWord, type End, type Item, type Values, type WhyRefused } from '@shared/customized/act';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type * as z from 'zod';
+import { marketplaceWord, marksOfSource, pluginWord, type ConnectorEndSchema, type End, type FileEndSchema, type PluginEndSchema, type PluginItem, type Values, type WhyRefused } from '@shared/customized/act';
+import { connectorWord, entryOf, isConnectorItem, type ConnectorItem, type Visit } from '@shared/customized/act-connectors';
+import { TEXT_MAX, type FileItem } from '@shared/customized/act-files';
 import { marksUnder } from '@shared/customized/marks';
 import type { HostOn } from '@shared/host/runtime';
 import type { PluginOption } from '@shared/ipc/schema/customization';
@@ -13,9 +18,13 @@ import type { PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { PluginsAction, PluginsActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import type { PreRunCheck } from '../plugins/runner';
-import { lookAtPlugins, type LookDeps } from './look';
+import { ApplyingFiles, sweepReplaced, type Asked } from './apply-files';
+import { doConnector, visited, type ConnectorDeps } from './connectors';
+import { lookingAt, textOf } from './files';
+import type { Login } from './login';
+import { lookAtConnectors, lookAtPlugins, type LookDeps } from './look';
 
-export interface ApplyDeps extends LookDeps {
+export interface ApplyDeps extends LookDeps, ConnectorDeps {
   binary(): Promise<BinaryCheck>;
   one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
   /** Sets a plugin's options, in the same queue. */
@@ -57,36 +66,57 @@ function endOf({ error }: Failed): End {
 export class Applying {
   #token: string | null = null; // the item at work, by the word its asker gave it
   #opId: string | null = null;
+  #login: Login | null = null; // a connector's sign-in, which is outside the runner's queue: it waits for a person
   #stopped = false;
+  readonly #files: ApplyingFiles;
 
-  constructor(private readonly deps: ApplyDeps) {}
+  constructor(private readonly deps: ApplyDeps) {
+    this.#files = new ApplyingFiles(deps);
+  }
 
   /** Ends the item at work, if it is that one, where Claude Code can be ended. */
   stop(token: string): boolean {
     if (this.#token !== token) return false;
     this.#stopped = true;
     if (this.#opId !== null) this.deps.cancel(this.#opId);
+    this.#login?.stop();
     return true;
   }
 
+  /** Where the item at work waits for its person's browser, if it is that one; `came`: what the browser came back with. */
+  async visit(token: string, came: string | undefined): Promise<Visit | null> {
+    return this.#token === token ? visited(this.#login, came) : null;
+  }
+
   /** `asked`: the key of the look it was asked by, and Claude's folder here as that look had it. */
-  async one(token: string, asked: { key: string; folder: string }, item: Item): Promise<End> {
+  async one(token: string, asked: Asked, item: PluginItem | ConnectorItem): Promise<End> {
+    return this.#turn(token, async () => {
+      const binary = await this.deps.binary();
+      if (!binary.ok) return refused('no-claude');
+      if (isConnectorItem(item)) return await doConnector(asked, item, binary, { stopped: () => this.#stopped, ref: (opId) => { this.#opId = opId; }, signIn: (login) => { this.#login = login; }, halted: HALTED, endOf }, this.deps);
+      const did = { some: false };
+      const end = await this.#do(asked, item, binary.path, did);
+      return did.some && end.is !== 'done' && end.is !== 'already' ? { ...end, part: true } : end;
+    });
+  }
+  /** A skill or an instruction (./apply-files.ts). `bundle`: the endpoint's file that has its bytes. */
+  async file(token: string, asked: Asked, item: FileItem, bundle?: string): Promise<z.infer<typeof FileEndSchema>> {
+    return this.#turn(token, () => this.#files.one(asked, item, bundle, () => this.#stopped));
+  }
+
+  async #turn<T>(token: string, work: () => Promise<T>): Promise<T | { is: 'not-begun' }> {
     if (this.#token !== null) return { is: 'not-begun' }; // the endpoint gives one at a time
     this.#token = token;
     this.#stopped = false;
-    const did = { some: false };
     try {
-      const { ok, path } = await this.deps.binary();
-      if (!ok) return refused('no-claude');
-      const end = await this.#do(asked, item, path, did);
-      return did.some && end.is !== 'done' && end.is !== 'already' ? { ...end, part: true } : end;
+      return await work();
     } finally {
       this.#token = this.#opId = null;
     }
   }
 
   /** `did`: something of it is done. */
-  async #do({ key, folder }: { key: string; folder: string }, item: Item, binary: string, did: { some: boolean }): Promise<End> {
+  async #do({ key, folder }: Asked, item: PluginItem, binary: string, did: { some: boolean }): Promise<End> {
     const mark = marksUnder(key);
     const look = () => lookAtPlugins(key, this.deps);
     const plugin = ({ plugins }: Looked) => plugins.find(({ id }) => id === item.id);
@@ -230,8 +260,16 @@ const tokenOf = (op: string, at: number): string => createHash('sha256').update(
 
 export function registerApply(on: HostOn, deps: ApplyDeps): void {
   const applying = new Applying(deps);
-  on('customization.apply', async ({ op, at, key, folder, item }) => applying.one(tokenOf(op, at), { key, folder }, item));
+  on('customization.apply', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item)) as z.infer<typeof PluginEndSchema>);
+  on('customization.applyConnector', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item as ConnectorItem)) as z.infer<typeof ConnectorEndSchema>);
+  on('customization.applyFiles', async ({ op, at, key, folder, item, bundle }) => applying.file(tokenOf(op, at), { key, folder }, item, bundle));
   on('customization.applyStop', async ({ op, at }) => ({ stopped: applying.stop(tokenOf(op, at)) }));
+  on('customization.applyVisit', async ({ op, at, came }) => ({ visit: await applying.visit(tokenOf(op, at), came) }));
+  on('customization.connectors', async ({ key, ids }) => {
+    const mark = marksUnder(key);
+    const all = [...(await lookAtConnectors(key, ids, deps))];
+    return { home: all[0]?.[1].home ?? '/', connectors: all.flatMap(([id, { entry, row }]) => (entry === null ? [] : [{ id, word: connectorWord(mark, row), entry: entryOf(entry) }])) };
+  });
   on('customization.options', async ({ plugins }) => {
     const env = await deps.captureEnv();
     const told: [string, PluginOption[]][] = [];
@@ -239,6 +277,14 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
     await Promise.all(Array.from({ length: 4 }, async () => { for (const id of next) told.push([id, await deps.options(id, env.HOME || '/').catch(() => [])]); }));
     return { plugins: Object.fromEntries(told) };
   });
+  // RW10 G11, P4: an instruction as it is here, for the owner who asks to see both, and what was replaced long ago
+  on('customization.text', async ({ key, id }) => {
+    const env = await deps.captureEnv();
+    const home = env.HOME || homedir();
+    const l = await lookingAt({ home, folder: env.CLAUDE_CONFIG_DIR || join(home, '.claude'), platform: deps.platform ?? process.platform }, key);
+    return l === null ? { is: 'unread' as const } : textOf(l, id, TEXT_MAX);
+  });
+  if ((deps.platform ?? process.platform) === 'linux') void deps.captureEnv().then((env) => sweepReplaced(env.HOME || homedir(), Date.now())).catch(() => {});
   on('customization.applied', async () => {
     const env = await deps.captureEnv();
     deps.reloadAll(env.HOME || '/');

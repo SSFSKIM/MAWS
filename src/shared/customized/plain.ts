@@ -13,7 +13,8 @@ const WHOLE_KEYS = new RegExp(`(?:^|[^A-Za-z0-9])(?:${[
   String.raw`(?:AKIA|ASIA)[A-Z0-9]{16}`, String.raw`AIza[\w-]{30,}`, String.raw`ya29\.[\w-]{20,}`, String.raw`eyJ[\w-]{10,}\.[\w-]{10,}`,
 ].join('|')})`);
 /** A name with its password in an address, not the bare name of `ssh://git@…`. */
-const USER_WITH_PASSWORD = /[a-z][a-z\d+.-]*:\/\/[^/\s?#:@]*:[^/\s?#@]+@/i;
+// Start at the separator: searching for an unbounded scheme at every letter is quadratic in a long file.
+const USER_WITH_PASSWORD = /:\/\/[^/\s?#:@]*:[^/\s?#@]+@/i;
 const USER_INFO = /[a-z][a-z\d+.-]*:\/\/[^/\s?#]*@/i;
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE)/;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -74,6 +75,20 @@ export function hostOf(address: string): string | null {
 
 /** An address whose every part may be said: no query, no fragment, nobody's name, no part that looks random. */
 export const plainAddress = (address: string): boolean => hostOf(address) !== null && !/[?#]/.test(address) && plainText(address, 2048) !== null;
+
+/** What by its name is a key, whatever its value looks like. */
+const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
+/** Read in words: `device_pin` and `accessPin` have a `pin` in them. */
+export const namesAKey = (name: string): boolean => NAMED_KEY.test(name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' '));
+/** Whether a program and what it is given may be said: every word, and none that is given for something called a key. A word with a space in it can be a line of its own (`sh -c '…'`), so only a path has one. */
+export const plainCommand = (words: readonly string[]): boolean =>
+  words.every((word, at) => {
+    const own = /^-{0,2}([\w.-]+)=(?=.)/.exec(word)?.[1];
+    const before = /^--?[A-Za-z]/.test(word) ? undefined : /^--?([A-Za-z][\w.-]*)$/.exec(words[at - 1] ?? '')?.[1];
+    const addresses = [...(/^[a-z][a-z\d+.-]*:/i.test(word) ? [word] : []), ...(word.match(/[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi) ?? [])];
+    const line = /\s/.test(word) && (before !== undefined || !/^(?:\/|~\/|[A-Za-z]:\\)[^"'`$;&|<>=]*$/.test(word) || /\s-/.test(word));
+    return plainText(word) !== null && !line && !/[?&][\w.-]+=/.test(word) && addresses.every(plainAddress) && [own, before].every((name) => name === undefined || !namesAKey(name));
+  });
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 /** What a command starts, as it is written. */

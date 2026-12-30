@@ -110,7 +110,7 @@ function ConfigHome() {
   return (
     <>
       <p className="m-0">
-        {ENGINE.configHome} · <span className="font-mono text-fg">{state.data ? homeAbbreviated(state.data.configHome) : state.isError ? state.error.message : '…'}</span> · {ENGINE.readOnly}
+        {ENGINE.configHome} · <span className="font-mono text-fg">{state.data ? homeAbbreviated(state.data.configHome) : state.isError ? state.error.message : '…'}</span> · {ENGINE.asked}
       </p>
       <p className="m-0">{ENGINE.configHomeNote}</p>
     </>

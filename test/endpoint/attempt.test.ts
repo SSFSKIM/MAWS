@@ -87,6 +87,14 @@ function watchLink(m: Machine) {
 }
 
 describe('a first enrollment', () => {
+  it('the public enrollment route tells even a machine with an expired credential only whether the hub knows attempts', async () => {
+    const response = await fetch(`${hub.url}/machine/enroll`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(response.headers.has('X-Desk-Build')).toBe(false);
+    expect(await response.json()).toEqual({ features: ['attempts'] });
+  });
+
   it('waits in one file, says so, and is the machine once listed', async () => {
     const m = await machine();
     const issued = await code('first');
@@ -109,6 +117,28 @@ describe('a first enrollment', () => {
     expect(file(m, 'attempt.json')).toBeNull();
     expect(file(m, 'machine-key.json')).toMatchObject({ keyId: await keyId(posted!.pub) });
     await until(() => m.endpoint.hub.connected, 'the hub link');
+  });
+
+  it.each([false, true])('listed and dropped while off: the sheet clears and a new code works immediately (replacement: %s)', async (replace) => {
+    const name = replace ? 'drop-replacement' : 'drop-first';
+    const m = replace ? await enrolled(name) : await machine();
+    const issued = await code(name, replace);
+    expect((await m.endpoint.cli('enroll', replace ? ['--replace', '--json'] : ['--json'], issued.code)).code).toBe(4);
+    await stop(m);
+    const listed = await member.list(issued.enrollment, issued.k);
+    const { pub, ref } = listed.state.machines.find((entry) => entry.name === name)!;
+    const id = await keyId(pub);
+    await member.amend('drop', (s) => {
+      s.machines = s.machines.filter((entry) => entry.ref !== ref);
+      if (replace) s.revoked.push({ keyId: id, holder: { machine: ref } });
+      else s.retired.push({ keyId: id, pub, holder: { machine: ref }, notAfter: s.issued });
+    });
+    const back = await machine(m.services);
+    await back.endpoint.cli('sync', ['--json']);
+    expect(json((await back.endpoint.cli('local-enrollment', [])).out)).toEqual({ state: 'empty' });
+    expect(file(back, 'attempt.json')).toBeNull();
+    const next = await code(name);
+    expect(json((await back.endpoint.cli('local-enrollment', ['start'], next.code)).out)).toMatchObject({ state: 'waiting', name, ref });
   });
 
   it('ended at the hub leaves the machine not enrolled, a command that waits told, and its name free', async () => {

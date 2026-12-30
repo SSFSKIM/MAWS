@@ -4,7 +4,7 @@
 // the secrets planted in both are searched for in all that is kept, said and written down on either side.
 //
 // MAWS_MACHINE_SETUP_PICTURES: a folder that gets the pictures as files.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -55,13 +55,13 @@ const THERE: Files = {
   'CLAUDE.md': `Speak at length. ${PLANTED}-words-there\n`, 'rules/units.md': 'Metres\n', 'hooks/notify.sh': '#!/bin/sh\n',
 };
 
-interface Count { bytes: number }
+interface Count { bytes: number; /** Called once so many have gone. */ at?: { bytes: number; then(): void } | undefined }
 async function counted(target: string, count: Count): Promise<LoopbackPipe> {
   const port = Number(new URL(target).port);
   const server = createServer((from) => {
     const to = connect(port, '127.0.0.1');
     for (const [a, b] of [[from, to], [to, from]] as const) {
-      a.on('data', (chunk) => { count.bytes += chunk.length; b.write(chunk); });
+      a.on('data', (chunk) => { count.bytes += chunk.length; b.write(chunk); if (count.at !== undefined && count.bytes >= count.at.bytes) { const { then } = count.at; count.at = undefined; then(); } });
       a.on('error', () => b.destroy());
       a.on('close', () => b.destroy());
     }
@@ -72,7 +72,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
 }
 
 interface Stage { here: PluginCliStub; there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
-async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}, own: Files = {}): Promise<Stage> {
+async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}, own: Files = {}, env: Record<string, string> = {}): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
   const claude = join(home, '.claude');
@@ -90,7 +90,8 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    copyFileSync(join(__dirname, '../test/support/mcp-cli-script.js'), join(there.dir, 'mcp-cli-script.js'));
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
       route: { direct, pipe: (way, target) => (way === (direct ? 'direct' : 'relay') ? counted(target, count) : pipeTo(target)) },
@@ -98,7 +99,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     });
     undo.push(() => scene.stop());
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' }, sessions: { archiveInactiveDays: 7 } } });
-    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept' }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, { ...HERE, ...own }) });
+    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept', ...env }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, { ...HERE, ...own }) });
     a.page.setDefaultTimeout(30_000);
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
@@ -231,7 +232,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   test.setTimeout(600_000);
   const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
   const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-  const s = await stage(false, undefined, (here, there) => {
+  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-files' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
     here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
@@ -346,6 +347,269 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   } finally {
     for (const { description } of test.info().annotations) console.log(`[machine-setup] ${description}`);
     await s.stop();
+  }
+});
+
+test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, and what changed meanwhile or leads away is left`, async () => {
+  test.setTimeout(600_000);
+  const s = await stage(false, 'rl2.machine-customize-connectors', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; }, {
+    'skills/elsewhere/SKILL.md': 'Here it is a skill\n', 'skills/atlas/SKILL.md': 'An atlas\n', 'skills/atlas/sheets.bin': 'x', 'skills/huge/SKILL.md': 'Too much\n', 'skills/huge/sheets.bin': 'x',
+  });
+  const { page, scene, claude } = s;
+  const mine = join(s.a.userData, 'claude-config');
+  const home = dirname(claude);
+  const keeps = () => { const folder = join(home, '.local/share/maws/replaced'); return existsSync(folder) ? readdirSync(folder).flatMap((day) => readdirSync(join(folder, day)).map((name) => [name, join(folder, day, name)] as const)) : []; };
+  const says = (path: string) => readFileSync(join(claude, path), 'utf8');
+  const sheet = (name: string) => page.getByRole('dialog', { name });
+  const row = (kind: string, name: string) => part(page, kind).getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
+  const again = async () => { await setup(page).getByRole('button', { name: 'Look again' }).click(); await expect(setup(page)).toContainText('Looked just now', { timeout: 60_000 }); };
+  try {
+    chmodSync(join(mine, 'skills/label-placement/place.py'), 0o755);
+    truncateSync(join(mine, 'skills/atlas/sheets.bin'), 9 * 1024 * 1024);
+    truncateSync(join(mine, 'skills/huge/sheets.bin'), 23 * 1024 * 1024);
+    write(claude, { 'skills/survey-import/notes.md': 'Only there\n' });
+    write(s.root, { 'away/SKILL.md': 'Nobody’s business\n' });
+    symlinkSync(join(s.root, 'away'), join(claude, 'skills/elsewhere'));
+    await open(page);
+
+    await test.step('what can’t be looked into is said, and offers no change', async () => {
+      await expect(row('skills', 'elsewhere')).toContainText(`leads outside the home folder on ${NAME}`, { timeout: 60_000 });
+      await expect(row('skills', 'elsewhere').getByRole('button', { name: /^(Add|Use|Remove)/ })).toHaveCount(0);
+      await expect(row('skills', 'huge')).toContainText('too large to compare here');
+      await row('skills', 'huge').hover();
+      await row('skills', 'huge').getByRole('button', { name: `Add to ${NAME} huge` }).click();
+      const alone = sheet(`Add huge to ${NAME}`);
+      await expect(alone).toContainText('23.0 MB in 2 files, which is too much to send', { timeout: 60_000 });
+      await expect(alone.getByRole('button', { name: `Add to ${NAME}` })).toBeDisabled();
+      await picture(page, 'files-too-large');
+      await alone.getByRole('button', { name: 'Cancel' }).click();
+    });
+
+    const list = sheet(`Make ${NAME} like this Mac`);
+    const line = (name: string) => list.getByRole('listitem').filter({ hasText: name });
+    await test.step('the list says what goes, its programs and what stays here; an instruction is seen both ways first', async () => {
+      await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+      await expect(line('label-placement')).toContainText('Skill, 2 files. Has a program: place.py', { timeout: 60_000 });
+      await expect(line('label-placement')).toContainText('Stays here, since it looks like it holds a key');
+      await expect(line('reviewer')).toContainText('Agent');
+      await expect(line('survey-import')).toContainText('notes.md is only there and stays');
+      await picture(page, 'files-list');
+      await expect(list.getByRole('checkbox', { name: /^CLAUDE\.md/ })).toBeDisabled();
+      await list.getByRole('button', { name: 'See both: CLAUDE.md' }).click();
+      const both = list.getByRole('region', { name: 'CLAUDE.md on both' });
+      await expect(both).toContainText('Speak at length.', { timeout: 60_000 });
+      await expect(both).toContainText('Speak plainly.');
+      await list.getByRole('checkbox', { name: /^CLAUDE\.md/ }).check();
+      await list.getByRole('checkbox', { name: /^survey-import/ }).check();
+      await picture(page, 'files-both');
+      expect(keeps(), 'nothing before the press').toEqual([]);
+    });
+
+    await test.step('what changed on either side since then is left, and the rest is put there', async () => {
+      write(claude, { 'skills/survey-import/SKILL.md': 'Somebody’s\n' });
+      write(mine, { 'agents/reviewer.md': 'Changed here\n' });
+      const at = Date.now();
+      await list.getByRole('button', { name: `Change ${NAME}` }).click();
+      await expect(setup(page)).toContainText('3 of 5 things were done at', { timeout: 90_000 });
+      test.info().annotations.push({ type: 'figure', description: `three skills and instructions of 9 MB took ${Date.now() - at} ms` });
+      await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`);
+      await expect(part(page, 'undone')).toContainText('It changed on this Mac since you looked it over, so it wasn’t sent');
+      await expect(part(page, 'yours')).toContainText('went without its .env');
+      await expect(part(page, 'done')).toContainText(`What was replaced is in ~/.local/share/maws/replaced on ${NAME} for 30 days`);
+      await picture(page, 'files-came-of-it');
+      expect(readdirSync(join(claude, 'skills/label-placement')).sort()).toEqual(['SKILL.md', 'place.py']);
+      expect(statSync(join(claude, 'skills/label-placement/place.py')).mode & 0o777).toBe(0o755);
+      expect(statSync(join(claude, 'skills/atlas/sheets.bin')).size).toBe(9 * 1024 * 1024);
+      expect([says('CLAUDE.md'), says('skills/survey-import/SKILL.md'), says('skills/survey-import/notes.md'), existsSync(join(claude, 'agents'))]).toEqual([HERE['CLAUDE.md'], 'Somebody’s\n', 'Only there\n', false]);
+      expect(keeps().map(([name, path]) => [name, readFileSync(path, 'utf8')])).toEqual([['CLAUDE.md', THERE['CLAUDE.md']]]);
+      expect(readFileSync(join(s.root, 'away/SKILL.md'), 'utf8')).toBe('Nobody’s business\n');
+      expect([...readdirSync(claude), ...readdirSync(join(claude, 'skills'))].filter((name) => name.startsWith('.maws'))).toEqual([]);
+    });
+
+    await test.step('a skill replaced keeps what only that machine has in it', async () => {
+      await again();
+      await row('skills', 'survey-import').hover();
+      await row('skills', 'survey-import').getByRole('button', { name: 'Use this Mac’s survey-import' }).click();
+      await sheet(`Use this Mac’s survey-import on ${NAME}`).getByRole('button', { name: `Use on ${NAME}` }).click();
+      await expect(setup(page)).toContainText('survey-import was copied at', { timeout: 60_000 });
+      expect([says('skills/survey-import/SKILL.md'), says('skills/survey-import/notes.md')]).toEqual(['Import a survey\n', 'Only there\n']);
+      expect(readFileSync(join(Object.fromEntries(keeps())['survey-import']!, 'SKILL.md'), 'utf8')).toBe('Somebody’s\n');
+    });
+
+    await test.step('a cut in the middle of its files: nothing of it is there, and pressed again it goes', async () => {
+      write(mine, { 'skills/charts/SKILL.md': 'Charts\n', 'skills/charts/sheets.bin': 'x' });
+      truncateSync(join(mine, 'skills/charts/sheets.bin'), 15 * 1024 * 1024);
+      await again();
+      const add = async () => {
+        await row('skills', 'charts').hover();
+        await row('skills', 'charts').getByRole('button', { name: `Add to ${NAME} charts` }).click();
+        await sheet(`Add charts to ${NAME}`).getByRole('button', { name: `Add to ${NAME}` }).click();
+      };
+      await expect(row('skills', 'charts')).toBeVisible({ timeout: 60_000 });
+      let cut = false;
+      s.count.at = { bytes: s.count.bytes + 6 * 1024 * 1024, then: () => { cut = true; scene.aHub.cut(); } };
+      await add();
+      await expect.poll(() => cut, { timeout: 60_000 }).toBe(true);
+      await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 60_000 });
+      expect([existsSync(join(claude, 'skills/charts')), holding(scene.b.userData, [])]).toEqual([false, []]);
+      scene.aHub.restore();
+      await expect(setup(page).getByRole('alert')).toContainText(`Not all of the files got to ${NAME}, so nothing was done there.`, { timeout: 120_000 });
+      await picture(page, 'files-cut');
+      await add();
+      await expect(setup(page)).toContainText('charts was copied at', { timeout: 90_000 });
+      expect(statSync(join(claude, 'skills/charts/sheets.bin')).size).toBe(15 * 1024 * 1024);
+      const staged = join(scene.b.userData, 'mawsd/endpoint/customize-files');
+      expect(readdirSync(staged)).toEqual([]);
+    });
+
+    await test.step('removed, and kept', async () => {
+      const own = row('skills', 'label-placement');
+      await part(page, 'skills').getByRole('button', { name: /the same/ }).click();
+      await own.hover();
+      const remove = own.getByRole('button', { name: 'Remove label-placement' });
+      await remove.click();
+      await expect(sheet(`Remove label-placement from ${NAME}`)).toContainText('It is kept in ~/.local/share/maws/replaced there for 30 days', { timeout: 60_000 });
+      await picture(page, 'files-remove');
+      await sheet(`Remove label-placement from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
+      await expect(setup(page)).toContainText('label-placement was removed at', { timeout: 60_000 });
+      expect(existsSync(join(claude, 'skills/label-placement'))).toBe(false);
+      expect(keeps().map(([name]) => name).sort()).toEqual(['CLAUDE.md', 'label-placement', 'survey-import']);
+    });
+
+    expect(scene.b.log()).not.toContain(PLANTED);
+    expect(holding(s.a.userData, [mine]), 'kept here').toEqual([]);
+    expect(holding(scene.b.userData, []), 'kept there').toEqual([]);
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    for (const { description } of test.info().annotations) console.log(`[machine-setup] ${description}`);
+    await s.stop();
+  }
+});
+
+test(`connectors are added, replaced, signed in to and removed on ${NAME}, each value only by its own tick`, async () => {
+  test.setTimeout(600_000);
+  const opened = join(realpathSync(mkdtempSync(join(tmpdir(), 'maws-opened-'))), 'opened.log');
+  // both machines are this one, so this Mac listens one port on from where Claude Code there does
+  const s = await stage(false, undefined, () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
+  const { page, scene, there, claude } = s;
+  const sheet = (name: string) => page.getByRole('dialog', { name });
+  const row = (name: string) => part(page, 'connectors').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
+  type Servers = Record<string, { url?: string; headers?: Record<string, string> }>;
+  const config = () => JSON.parse(readFileSync(join(claude, '.claude.json'), 'utf8')) as { hasCompletedOnboarding: boolean; mcpServers: Servers };
+  const change = (over: (servers: Servers) => void) => { const all = config(); over(all.mcpServers); writeFileSync(join(claude, '.claude.json'), JSON.stringify(all)); };
+  const calls = () => { const path = join(there.dir, 'mcp-calls.log'); return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []; };
+  const pages = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n').map((line) => line.replace('openExternal ', '')) : []);
+  const from = async (name: string, act: string) => {
+    await row(name).hover();
+    const direct = row(name).getByRole('button', { name: `${act} ${name}` });
+    if (await direct.count() > 0) return direct.click();
+    await row(name).getByRole('button', { name: `More for ${name}` }).click();
+    await page.getByRole('menuitem', { name: act }).click();
+  };
+  /** What the browser does once the person answered on the page that was opened last. */
+  const comesBack = async (query: string) => {
+    const page_ = new URL(pages().at(-1)!);
+    const back = new URL(page_.searchParams.get('redirect_uri')!);
+    const answer = await fetch(`http://127.0.0.1:${Number(back.port) + 1}${back.pathname}?${query}&state=${page_.searchParams.get('state')}`);
+    return answer.status;
+  };
+  const signIn = async (name: string, nth: number) => {
+    await from(name, 'Sign in');
+    await sheet(`Sign in to ${name} on ${NAME}`).getByRole('button', { name: 'Open the page' }).click();
+    await expect(setup(page)).toContainText('Its page is open in your browser', { timeout: 60_000 });
+    await expect.poll(() => pages().length).toBe(nth);
+  };
+  try {
+    await test.step('one is added with a value that is ticked by itself, and what it is given stays off every line', async () => {
+      await open(page);
+      await expect(row('linear')).toContainText(`not on ${NAME}`, { timeout: 60_000 });
+      await from('linear', 'Add');
+      const add = sheet(`Add linear to ${NAME}`);
+      await expect(add).toContainText('Connector at mcp.linear.app/mcp', { timeout: 60_000 });
+      await add.getByRole('checkbox', { name: 'This Mac’s X-Team' }).check();
+      await picture(page, 'connector-add');
+      await add.getByRole('button', { name: `Add to ${NAME}` }).click();
+      await expect(setup(page)).toContainText('linear was added at', { timeout: 60_000 });
+      expect(config().mcpServers.linear).toEqual({ type: 'http', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': `${PLANTED}-header-here` } });
+      expect(config().hasCompletedOnboarding).toBe(true);
+      expect(calls()).toEqual(['add-json linear - --scope user']);
+    });
+
+    await test.step('the whole list ticks none that can’t start or whose address may be a key', async () => {
+      await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+      const list = sheet(`Make ${NAME} like this Mac`);
+      await expect(list.getByRole('listitem').filter({ hasText: 'tiles' }).first()).toContainText(`${NAME} has no tilecut, so it can’t start there yet`, { timeout: 60_000 });
+      await expect(list.getByRole('checkbox', { name: 'tiles' })).not.toBeChecked();
+      await expect(list.getByRole('checkbox', { name: 'notes' })).not.toBeChecked();
+      await list.getByRole('checkbox', { name: 'notes' }).check();
+      await expect(list.getByRole('button', { name: `Change ${NAME}` }), 'its box alone sends nothing').toBeDisabled();
+      await picture(page, 'connector-list');
+      expect(await list.innerText()).not.toContain(PLANTED);
+      await list.getByRole('button', { name: 'Cancel' }).click();
+    });
+
+    await test.step('one that is otherwise there is replaced, and one somebody changed meanwhile is left', async () => {
+      await from('notes', 'Use this Mac’s');
+      const put = sheet(`Use this Mac’s notes on ${NAME}`);
+      await expect(put.getByRole('button', { name: 'Use this Mac’s' })).toBeDisabled({ timeout: 60_000 });
+      await put.getByRole('checkbox', { name: 'This Mac’s Its address' }).check();
+      await picture(page, 'connector-put');
+      change((servers) => void (servers.notes!.url = 'https://notes.example/theirs'));
+      await put.getByRole('button', { name: 'Use this Mac’s' }).click();
+      await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`, { timeout: 60_000 });
+      expect(config().mcpServers.notes).toEqual({ type: 'http', url: 'https://notes.example/theirs' });
+      await expect(row('notes').getByRole('button', { name: /Use this Mac/ })).toBeAttached({ timeout: 60_000 });
+      await from('notes', 'Use this Mac’s');
+      await put.getByRole('checkbox', { name: 'This Mac’s Its address' }).check({ timeout: 60_000 });
+      await put.getByRole('button', { name: 'Use this Mac’s' }).click();
+      await expect(part(page, 'yours')).toContainText('replaced. Sign in to it if it asks for that', { timeout: 60_000 });
+      expect(config().mcpServers.notes).toEqual({ type: 'http', url: `https://notes.example/mcp?key=${PLANTED}-address-here` });
+      expect(calls().slice(1)).toEqual(['remove notes --scope user', 'add-json notes - --scope user']);
+    });
+
+    await test.step('a sign-in whose page is agreed to while the link is cut ends there', async () => {
+      await part(page, 'connectors').getByRole('button', { name: '2 the same' }).click({ timeout: 60_000 }); // it was added as it is here
+      await signIn('linear', 1);
+      await picture(page, 'connector-sign-in');
+      scene.aHub.cut();
+      await expect(setup(page)).toContainText(`${NAME} doesn’t answer now.`, { timeout: 90_000 });
+      expect([await comesBack('code=agreed'), calls().at(-1)]).toEqual([200, 'login linear --no-browser']);
+      scene.aHub.restore();
+      await expect(setup(page)).toContainText('linear was signed in at', { timeout: 120_000 });
+      expect(calls().at(-1)).toBe('came with a code');
+    });
+
+    await test.step('one that is refused on its page, and one that is stopped', async () => {
+      await signIn('linear', 2);
+      expect(await comesBack('error=access_denied')).toBe(200);
+      await expect(part(page, 'undone')).toContainText('The page said no', { timeout: 60_000 });
+      await signIn('linear', 3);
+      await setup(page).getByRole('button', { name: 'Stop' }).click();
+      await expect(part(page, 'undone')).toContainText('Stopped in the middle', { timeout: 60_000 });
+      await expect.poll(() => comesBack('code=agreed').catch(() => 'nobody listens')).toBe('nobody listens');
+    });
+
+    await test.step('and one is removed', async () => {
+      await from('linear', 'Remove');
+      await sheet(`Remove linear from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
+      await expect(setup(page)).toContainText('linear was removed at', { timeout: 60_000 });
+      expect(Object.keys(config().mcpServers)).toEqual(['notes']);
+    });
+
+    const kept = [...holding(s.a.userData, [join(s.a.userData, 'claude-config'), s.here.dir]), ...holding(scene.b.userData, [])];
+    expect([kept, calls().join('\n').includes(PLANTED), scene.b.log().includes(PLANTED), scene.b.log().includes('state-of-this-sign-in')]).toEqual([[], false, false, false]);
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] asked there: ${JSON.stringify(calls())}\n[machine-setup] opened: ${pages().length}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    await s.stop();
+    rmSync(dirname(opened), { recursive: true, force: true });
   }
 });
 

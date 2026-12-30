@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EndSchema, marketplaceWord, pluginWord, type PluginItem as Item } from '@shared/customized/act';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EndSchema, marketplaceWord, pluginWord, type Item } from '@shared/customized/act';
 import { marksUnder } from '@shared/customized/marks';
 import { commandLine, configureLine, optionsLine } from '@shared/plugins/cli';
 import type { StubPlugin, StubState } from '../../../test/support/plugin-cli-stub';
@@ -44,6 +44,7 @@ const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
   plugins: () => Promise.resolve(pluginRowsOf(claude(['plugin', 'list', '--json']).stdout)),
   marketplaces: () => Promise.resolve(marketplacesOf(claude(['plugin', 'marketplace', 'list', '--json']).stdout)),
   binary: () => Promise.resolve({ ok: true, path: '/bin/claude', version: '2.1.337', testedVersion: '2.1.337', error: null }),
+  mcp: () => Promise.reject(new Error('no connector here')), // ./connectors.test.ts
   one: async (action, input, _cwd, _binary, check, ref) => {
     ref('op');
     meanwhile();

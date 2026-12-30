@@ -12,6 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { SPACE_WRITES } from '@shared/ipc/names/spaces';
 import { CustomizeArgsSchema, CustomizingInputSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZING_CALL } from '@shared/customized/act';
+import { CustomizePartArgsSchema, MACHINE_CUSTOMIZE_PART, MACHINE_CUSTOMIZED_TEXT_CALL, TextInputSchema } from '@shared/customized/act-files';
 import { LookInputSchema, MACHINE_CUSTOMIZED_CALL } from '@shared/customized/contract';
 import { MACHINE_RESTART_ACT, MACHINE_STOPS_CALL, RestartArgsSchema, StopsInputSchema } from '@shared/machine/restart';
 import type { PermissionMode } from '@shared/graph/enums';
@@ -484,6 +485,10 @@ export const OFFERS: Offers = {
     [MACHINE_CUSTOMIZED_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => LookInputSchema.safeParse(input).success },
     // The change of it, one list with one touch, and how far one's own is, or its stop (customize.ts).
     [MACHINE_CUSTOMIZE_ACT]: { kind: 'act', executor: 'endpoint', target: 'machine', grade: 'machine-admin', owners: 'member', accepts: (input) => CustomizeArgsSchema.safeParse(input).success },
+    // The bytes of a list's skills and instructions, before it: they wait here for the list, whose touch is theirs too, and
+    // change nothing by themselves. And an instruction's text, for the owner who asks to see both.
+    [MACHINE_CUSTOMIZE_PART]: { kind: 'act', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => CustomizePartArgsSchema.safeParse(input).success },
+    [MACHINE_CUSTOMIZED_TEXT_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => TextInputSchema.safeParse(input).success },
     [MACHINE_CUSTOMIZING_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => CustomizingInputSchema.safeParse(input).success },
     'machine.identity': { kind: 'call', executor: 'machine', target: 'machine' },
     // P5 O7 M6: the machine's attention items and conversation search, each answering for every session. `list` admits any
@@ -566,6 +571,9 @@ export const OFFERS: Offers = {
     'delivery.send': artifact('act', 'machine'),
     'delivery.cancel': artifact('act', 'machine'),
     // The owner's connections, sign-ins and grants: `machine-admin`, as O4 graded them.
+    // Notion needs the asker's port and the source it saw. Drive's program picks its own return port.
+    'delivery.connect': { ...machineAdmin, accepts: (input) => isFields(input, ['artifactId', 'target', 'runId', 'source', 'callback']) &&
+      (input.target === 'notion' ? input.callback !== undefined && input.source !== undefined : input.callback === undefined && input.source === undefined) },
     'connectors.servers': machineAdmin,
     'connectors.connect': machineAdmin,
     'connectors.reconnect': machineAdmin,

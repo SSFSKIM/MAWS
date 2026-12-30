@@ -1,18 +1,26 @@
 // A list of changes to another machine's setup (RW10 G11, P2) under cuts, quits and lost answers, over the link's own act
 // table, the record on a real disk, and a machine this file plays: what reached it, how often, and what the window is told.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceMessage } from 'org-protocol';
 import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, marketplaceMark, type End } from '@shared/customized/act';
+import { connectorWord, MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
+import { BUNDLE_MAX, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZE_PART, MACHINE_CUSTOMIZED_TEXT_CALL, type CustomizePartArgs } from '@shared/customized/act-files';
 import { beside } from '@shared/customized/beside';
+import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
-import { marksUnder } from '@shared/customized/marks';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
+import { marksUnder } from '@shared/customized/marks';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { MachineRef } from '@shared/machine/ref';
+import { IncomingParts } from '@shared/transfer/incoming';
+import { lookingAt, textOf } from '../../engine-host/customization/files';
+import { lookAt } from '../../engine-host/customization/look';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import type { Bound } from '../keep/binding';
 import type { SignedIn } from '../org/session';
@@ -20,6 +28,8 @@ import type { HeldLook } from './customized';
 import { ActTable, type ActHandle, type ActRequest } from './remote/acts';
 import type { CallResult } from './remote/link';
 import { timingOf } from './remote/timing';
+import type { OwnConnector } from './setup-connectors';
+import { createSetupFiles } from './setup-files';
 import { createMachineSetups, MACHINE_SETUPS_FILE, type Given, type MachineSetups } from './setups';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
@@ -57,10 +67,26 @@ class Machine {
   far: unknown = { known: false, ends: [], at: null };
   readonly asked: ReturnType<typeof CustomizeArgsSchema.parse>[] = [];
   readonly calls: unknown[] = [];
+  readonly incoming = new IncomingParts(BUNDLE_MAX);
+  readonly staged: Buffer[] = [];
+  parts = 0;
+  cutAt = 0;
+  cut = (): void => {};
   readonly ops = new Map<string, Record<string, unknown>>();
   hear(message: DeviceMessage): Record<string, unknown>[] {
     if (message.t === 'act') {
       const { opId, args, action } = message.action;
+      if (action === MACHINE_CUSTOMIZE_PART) {
+        expect(message.action.stepUp).toBeUndefined();
+        this.parts += 1;
+        const { part } = args as CustomizePartArgs;
+        if (this.parts === this.cutAt) return this.cut(), [];
+        const answer = this.incoming.accept({ member: 'm1', device: 'd1' }, {}, part);
+        if (Buffer.isBuffer(answer)) this.staged.push(answer);
+        const outcome = { state: 'done', result: Buffer.isBuffer(answer) ? { status: 'staged' } : answer };
+        this.ops.set(opId, { state: 'done', outcome });
+        return [{ t: 'ack', opId, state: 'accepted' }, { t: 'done', opId, outcome }];
+      }
       expect([action, message.action.stepUp]).toEqual([MACHINE_CUSTOMIZE_ACT, expect.any(String)]);
       if (this.ops.has(opId)) throw new Error('a second copy of a list reached the machine');
       this.asked.push(CustomizeArgsSchema.parse(args));
@@ -92,6 +118,8 @@ class App {
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [MARKET];
   options: PluginOption[] = [];
+  connectors: OwnConnector[] = [];
+  readonly opened: string[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
   readonly setups: MachineSetups;
   readonly logs: string[] = [];
@@ -104,7 +132,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -155,7 +183,7 @@ class App {
     return ChangeAnswerSchema.parse(await answering);
   }
   async changing(stop?: string) {
-    return ChangingSchema.nullable().parse(await this.setups.changing(MINI, stop));
+    return ChangingSchema.nullable().parse(await this.setups.changing(MINI, { stop }));
   }
   quit(): void {
     this.setups.stop();
@@ -436,5 +464,211 @@ describe('while it goes', () => {
     app.bound = { is: 'none' };
     app.setups.departures.tell(new Map([[MINI, 'removed']]) as never, null as never);
     expect(kept().lists).toEqual([]);
+  });
+});
+
+describe('skills and instructions', () => {
+  beforeEach(() => void vi.useRealTimers());
+  const file = (side: 'here' | 'there', path: string, says: string | Buffer) => {
+    const to = join(dir, side, '.claude', path);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, says);
+  };
+  const looked = async (side: 'here' | 'there') => {
+    mkdirSync(join(dir, side, '.claude'), { recursive: true });
+    return { look: await lookAt({ key: KEY, programs: [] }, { captureEnv: async () => ({ HOME: join(dir, side) }), plugins: async () => [], marketplaces: async () => [], manifests: async () => [] }), maws: { read: true, rows: [], connectors: [] } };
+  };
+  const start = async () => {
+    const machine = new Machine();
+    const app = new App(machine);
+    app.link!.peers = [...app.link!.peers, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced'];
+    const [here, there] = [await looked('here'), await looked('there')];
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    app.link!.answers.set(MACHINE_CUSTOMIZED_TEXT_CALL, async (input) => ({ ok: true, output: await textOf((await lookingAt({ home: join(dir, 'there'), folder: join(dir, 'there/.claude'), platform: process.platform }, String(input.key)))!, String(input.id), 1024) }) as CallResult);
+    const list = await app.list();
+    if (list.is !== 'list') throw new Error(list.why);
+    return { machine, app, question: list.question, things: list.things };
+  };
+  afterEach(() => vi.useFakeTimers());
+
+  it('go before the list and before the touch, and only what is ticked of what may be a key', async () => {
+    file('here', 'skills/labels/SKILL.md', '# Labels\n');
+    file('here', 'skills/labels/.env', 'PLANTED');
+    file('here', 'agents/reviewer.md', 'You review.');
+    const { machine, app, question, things } = await start();
+    expect(things.map(({ do: act, id }) => `${act} ${id}`)).toEqual(['skill-put labels', 'text-put agents/reviewer.md']);
+    app.confirming = () => (expect(machine.staged.map(String)).toEqual(['# Labels\nYou review.']), true);
+    expect(await app.setups.change(MINI, question, [0, 1])).toMatchObject({ is: expect.stringMatching(/over|sent/) });
+    expect(machine.asked[0]!.items).toMatchObject([{ do: 'skill-put', files: [{ path: 'SKILL.md', size: 9 }], bundle: { from: 0 } }, { do: 'text-put', size: 11, bundle: { from: 9 } }]);
+    await expect.poll(async () => (await app.changing())?.stands).toBe('over');
+    expect((await app.changing())!.things).toEqual([{ do: 'skill-put', id: 'labels', without: ['.env'], end: DONE }, { do: 'text-put', id: 'agents/reviewer.md', end: DONE }]);
+    expect(`${readFileSync(join(dir, MACHINE_SETUPS_FILE), 'utf8')}${app.logs.join('\n')}`).not.toMatch(/PLANTED|# Labels|You review/);
+  });
+
+  it('one that changed here since isn’t sent, and that is told among the others’ ends, also after a quit', async () => {
+    file('here', 'skills/labels/SKILL.md', '# Labels\n');
+    file('here', 'agents/reviewer.md', 'You review.');
+    const { machine, app, question } = await start();
+    file('here', 'skills/labels/SKILL.md', '# Changed\n');
+    machine.ends = [{ is: 'done', kept: 'trash' }];
+    await app.setups.change(MINI, question, [0, 1]);
+    expect(machine.asked[0]!.items.map(({ id }) => id)).toEqual(['agents/reviewer.md']);
+    const ends = [{ do: 'skill-put', id: 'labels', here: true, end: { is: 'refused', why: 'here' } }, { do: 'text-put', id: 'agents/reviewer.md', end: { is: 'done', kept: 'trash' } }];
+    await expect.poll(async () => (await app.changing())?.things).toEqual(ends);
+    app.quit();
+    expect((await new App(machine).changing())!.things).toEqual(ends);
+  });
+
+  it('all of which changed here: nothing is sent, and nobody is asked to confirm', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    file('here', 'CLAUDE.md', 'changed');
+    app.confirming = () => { throw new Error('nothing to confirm'); };
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'here-changed' });
+    expect([machine.parts, machine.asked, existsSync(join(dir, MACHINE_SETUPS_FILE))]).toEqual([0, [], false]);
+  });
+
+  it('a cut in the middle of the parts that lasts: nothing is asked for, and the list can be pressed again', async () => {
+    file('here', 'skills/big/SKILL.md', '# Big\n');
+    file('here', 'skills/big/data.bin', Buffer.alloc(5 * 1024 * 1024, 'x'));
+    const { machine, app, question } = await start();
+    machine.cutAt = 2;
+    machine.cut = () => app.cut();
+    app.confirming = () => { throw new Error('nothing to confirm'); };
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'files' });
+    expect([machine.parts, machine.asked, existsSync(join(dir, MACHINE_SETUPS_FILE))]).toEqual([2, [], false]);
+    app.back();
+    app.confirming = () => true;
+    machine.ends = [DONE];
+    expect((await app.setups.change(MINI, question, [0])).is).not.toBe('refused');
+    expect([machine.staged.map(({ length }) => length), machine.asked.length]).toEqual([[5 * 1024 * 1024 + 6], 1]);
+  }, 20_000);
+
+  it('taken back while they are on their way: no touch is asked for and no list goes', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    app.confirming = () => { throw new Error('nothing to confirm'); };
+    const pressed = app.setups.change(MINI, question, [0]);
+    await app.setups.changing(MINI, { question });
+    expect(await pressed).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(machine.asked).toEqual([]);
+  });
+
+  it('a text takes another one’s place only once both were asked for, and what holds a key there isn’t shown', async () => {
+    file('here', 'CLAUDE.md', 'Be brief.\n');
+    file('there', 'CLAUDE.md', 'Be thorough.\n');
+    const { machine, app, question, things } = await start();
+    expect(things[0]).toMatchObject({ group: 'otherwise', ticked: false, file: { both: true } });
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'changed' });
+    expect(await app.setups.both(MINI, 'another', 0)).toEqual({ is: 'none', why: 'look' });
+    expect(await app.setups.both(MINI, question, 0)).toEqual({ is: 'both', here: 'Be brief.\n', there: 'Be thorough.\n' });
+    file('there', 'CLAUDE.md', 'Since.\n');
+    expect(await app.setups.both(MINI, question, 0)).toEqual({ is: 'none', why: 'look' });
+    machine.ends = [DONE];
+    expect((await app.setups.change(MINI, question, [0])).is).not.toBe('refused');
+    file('there', 'CLAUDE.md', `Use ghp_${'a1'.repeat(18)}`);
+    const keyed = await start();
+    expect(await keyed.app.setups.both(MINI, keyed.question, 0)).toEqual({ is: 'none', why: 'key' });
+    keyed.app.mine = false;
+    expect(await keyed.app.setups.both(MINI, keyed.question, 0)).toEqual({ is: 'none', why: 'gone' });
+  });
+
+  it('withholds a local key from both texts and sends it privately only after its own tick', async () => {
+    file('here', 'CLAUDE.md', 'Use ghp_' + 'a1'.repeat(18));
+    file('there', 'CLAUDE.md', 'ordinary');
+    const { machine, app, question } = await start();
+    expect(await app.setups.both(MINI, question, 0)).toEqual({ is: 'none', why: 'key-here' });
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'changed' });
+    expect(machine.staged).toEqual([]);
+    machine.ends = [DONE];
+    expect((await app.setups.change(MINI, question, [0], [{ at: 0, name: 'CLAUDE.md' }])).is).not.toBe('refused');
+    expect(machine.asked[0]!.items).toMatchObject([{ do: 'text-put', private: true }]);
+  });
+
+  it('of a machine that takes none of these, there are none in its list', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { app } = await start();
+    app.link!.peers = [MACHINE_CUSTOMIZE_CAPABILITY];
+    expect(await app.list()).toEqual({ is: 'none', why: 'nothing' });
+  });
+});
+
+describe('connectors', () => {
+  const SECRET = 'PLANTED-header';
+  const URL_ = 'https://mcp.linear.app/mcp';
+  const mark = marksUnder(KEY);
+  function withConnectors(app: App, theirs: Record<string, Record<string, unknown>>): App {
+    const rows = (all: Record<string, Record<string, unknown>>) => ({ read: true, rows: Object.entries(all).map(([id, entry]) => connectorRow('connector', id, entry, mark)) });
+    const [here, there] = [side([]), side([])];
+    here.look.connectors = rows({ linear: { type: 'http', url: URL_, headers: { Authorization: SECRET } } });
+    there.look.connectors = rows(theirs);
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    app.connectors = [{ id: 'linear', word: connectorWord(mark, here.look.connectors.rows[0]), entry: { type: 'http', url: URL_, headers: [{ name: 'Authorization', value: SECRET }] } }];
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    return app;
+  }
+
+  it('a value goes only by its own tick or as it was typed, and is in no answer and no record', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.machine.ends = [DONE];
+    const list = await app.list();
+    expect(list).toMatchObject({ is: 'list', things: [{ do: 'connector-add', id: 'linear', ticked: true, from: 'mcp.linear.app/mcp', options: [{ name: 'header Authorization', is: 'either' }] }] });
+    const change = async (options: Given[]) => {
+      const answering = app.setups.change(MINI, await app.question(), [0], options);
+      await settle();
+      return ChangeAnswerSchema.parse(await answering);
+    };
+    await change([]);
+    expect(app.machine.asked.at(-1)!.items).toEqual([{ do: 'connector-add', id: 'linear', was: 'absent', entry: { type: 'http', url: URL_, headers: [] } }]);
+    expect(await app.changing()).toMatchObject({ things: [{ asks: true, end: DONE }] });
+    await change([{ at: 0, name: 'header Authorization' }]);
+    expect(app.machine.asked.at(-1)!.items).toMatchObject([{ entry: { headers: [{ name: 'Authorization', value: SECRET }] } }]);
+    await change([{ at: 0, name: 'header Authorization', value: 'typed' }]);
+    expect(app.machine.asked.at(-1)!.items).toMatchObject([{ entry: { headers: [{ name: 'Authorization', value: 'typed' }] } }]);
+    expect(await change([{ at: 0, name: 'header Other' }])).toEqual({ is: 'refused', why: 'changed' });
+    expect(JSON.stringify([list, await app.changing(), app.logs]) + readFileSync(file(), 'utf8')).not.toMatch(/PLANTED|typed/);
+  });
+
+  it('one that can’t go is ticked nowhere and holds nothing else up, and a press for one that is another thing by now is looked at anew', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.connectors = [{ ...app.connectors[0]!, entry: null }];
+    expect(await app.list()).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    expect(await app.list({ do: 'connector-add', id: 'linear' })).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    const meanwhile = withConnectors(new App(new Machine()), { linear: { type: 'http', url: 'https://theirs.example/mcp' } });
+    expect(await meanwhile.list({ do: 'connector-add', id: 'linear' })).toEqual({ is: 'none', why: 'look' });
+  });
+
+  it('is offered to no machine that takes none, and one changed here since is looked at anew', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.connectors = [{ ...app.connectors[0]!, word: 'A'.repeat(22) }];
+    expect(await app.list()).toEqual({ is: 'none', why: 'look' });
+    app.link!.peers.pop();
+    expect(await app.list()).toEqual({ is: 'none', why: 'nothing' });
+  });
+
+  it('a sign-in’s page opens once this Mac can hear what it comes back with, and is written down nowhere', async () => {
+    const machine = new Machine();
+    machine.how = 'silent';
+    const theirs = { linear: { type: 'http', url: URL_ } };
+    const app = withConnectors(new App(machine), theirs);
+    const list = await app.list({ do: 'connector-signin', id: 'linear' });
+    expect(list).toMatchObject({ things: [{ do: 'connector-signin', id: 'linear', from: 'mcp.linear.app' }] });
+    machine.far = { known: true, ends: [], at: 0 };
+    vi.useRealTimers(); // it listens on this machine for a while
+    const other = createServer().listen(0, '127.0.0.1');
+    await once(other, 'listening');
+    const back = `http://localhost:${(other.address() as AddressInfo).port}/callback`;
+    const url = `https://sign.example/authorize?redirect_uri=${encodeURIComponent(back)}&state=s`;
+    app.link!.answers.set(MACHINE_CUSTOMIZING_CALL, () => ({ ok: true, output: { ...(machine.far as object), visit: { url, back } } }) as CallResult);
+    const answer = await app.setups.change(MINI, (list as { question: string }).question, [0]);
+    expect(answer).toEqual({ is: 'sent' });
+    await expect.poll(async () => (await app.changing())?.visit).toBe('port');
+    expect(app.opened).toEqual([]);
+    await new Promise((resolve) => other.close(resolve));
+    const { sent } = (await app.changing())!;
+    expect(ChangingSchema.parse(await app.setups.changing(MINI, { open: sent })).visit).toBe('open');
+    expect(app.opened).toEqual([url]);
+    app.quit();
+    expect(readFileSync(file(), 'utf8')).not.toContain('sign.example');
   });
 });

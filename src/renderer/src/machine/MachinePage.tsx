@@ -35,6 +35,7 @@ import { LINK } from './See';
 import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
 import { ASKING, RESTART_LABELS, useRestart } from './Restart';
+import { setupRestart } from './setup/may';
 import { RunningNow } from './RunningNow';
 import { ToDoThere } from './ToDoThere';
 import { isPressed, ownLine } from './update';
@@ -111,6 +112,8 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
   const { ref, name } = entry;
   // while its link is on its way the head says that alone, and what was found before has nothing to press or to do there
   const first = condition.linking !== null && condition.first?.asOf != null ? null : condition.first;
+  // Keep the heading about what blocks the most work. A setup that needs a terminal has a repair of its own first.
+  const repair = first?.presses.some((press) => PRESSES[press]?.terminal) ? setupRestart(condition) : null;
   useWaiting(entry);
   const hub = useHubAccess((s) => (entry.owner === undefined ? null : s.access));
   const seen = useSessions((s) => s.registry.seen[ref]);
@@ -129,6 +132,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
       <Heading words={head.words} name={name} />
       <div className="mt-2 max-w-[620px] text-fg-muted" data-machine-said="">
         {head.more.length > 0 && <>{head.more.join(' ')} </>}
+        {repair !== null && <>{repair.words}. </>}
         {first?.name === 'no-right' && <MayGive machine={ref} />}{' '}
         {up && (
           <span className="whitespace-nowrap">
@@ -140,7 +144,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
         )}
       </div>
       <UpkeepPart entry={entry} condition={condition} now={now} />
-      <Acts entry={entry} condition={condition} first={first} look={look} />
+      <Acts entry={entry} condition={condition} first={repair ?? first} look={look} />
       <div className="mt-[26px] border-b border-border">
         {mayKnow === true && <Folders entry={entry} condition={condition} now={now} />}
         {mayKnow !== false && <RunningNow entry={entry} condition={condition} heard={heard === 0 ? null : heard} now={now} />}
@@ -254,12 +258,14 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
   const shown = press === 'check' && first!.there === null ? null : press;
   const act = shown === null ? undefined : PRESSES[shown];
   // three dots where a question comes first: nothing stops with a part that has stopped already
-  const label = isRestart(shown) ? `${RESTART_LABELS[shown]}${first!.why === 'stopped' ? '' : '…'}` : act?.label;
+  const label = isRestart(shown) ? `${RESTART_LABELS[shown]}${first!.why === 'stopped' ? '' : '…'}`
+    : shown === 'start-sminos' && first?.name === 'sminos-apart' ? 'Restart sminos…'
+    : act?.label;
   const run = async () => {
     if (isRestart(shown)) return restart.begin(shown, first);
     if (act === undefined || shown === null || going !== null) return;
     setTold(null);
-    setGoing(act.going ?? act.label);
+    setGoing(act.going ?? label ?? act.label);
     const answer = await (shown === 'check' || shown === 'try' ? look().then((ok) => (ok ? null : shown === 'try' ? `${name} still doesn’t answer.` : `${name} didn’t answer that check.`)) : act.run(ref, name)).catch((error: unknown) => {
       console.warn('[machine] a press failed', error);
       return null;

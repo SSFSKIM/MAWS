@@ -633,6 +633,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /** A29: the candidate the hub shows, compared with the machine's own keys over this connection. */
   async function compare(run: Run, answered: number): Promise<void> {
     const e = run.enroll!;
+    await port.posted(e.generation!);
+    if (!at(run, 'enrolling')) return;
     for (;;) {
       const status = port.status();
       if (status === null || status.generation !== e.generation) return stopAfterCode(run, { reason: 'enroll', step: 'enrolling', technical: 'the enrollment ended before the hub showed the key' });

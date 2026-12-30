@@ -53,6 +53,7 @@ export type EnrollPort = {
   start(input: { name: string; ref?: string }, asker: ClientId): Promise<EnrollStartResult>;
   status(): OrgEnrollingStatus;
   onChanged(listener: () => void): () => void;
+  posted(generation: number): Promise<void>;
   matched(generation: number, digest: string): void;
   approve(input: { generation: number; digest: string }): Promise<SignResult>;
   cancelRun(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
@@ -114,6 +115,7 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
     start: (input, asker) => enrollment.start(input, asker, 'ssh'),
     status: () => enrollment.status(),
     onChanged: (listener) => deps.onChanged(listener),
+    posted: (generation) => enrollment.posted(generation),
     matched: (generation, digest) => enrollment.matched(generation, digest),
     approve: (input) => enrollment.approve(input, 'ssh'),
     cancelRun: (input, asker) => enrollment.cancelRun(input, asker, 'ssh'),

@@ -5,6 +5,8 @@
 // from here is asked in ./ChangeSheet.tsx, and how it goes and what came of it is told in place of, and then over, the lines.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
+import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
 import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -29,13 +31,14 @@ import { Part } from '../Part';
 import { PRESSES } from '../presses';
 import { CameOfIt, UnderWay, useChanging } from './Changes';
 import { useChange } from './ChangeSheet';
-import { actsOf, anyToList, cameWords, CHANGE, goingHead, type Act } from './change-words';
+import { actsOf, anyToList, cameWords, CHANGE, goingHead, leftOf, type Act } from './change-words';
 import { RowActs } from './RowActs';
 import { setsUp } from './SetupRow';
-import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type Why } from './words';
+import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type SectionName, type Why } from './words';
 
 type Read = Extract<BesideAnswer, { is: 'read' }>;
-interface Held { read: Read | null; why: Why | null; at: number }
+/** `under`: whose it is (MachineState's `bound`): a machine enrolled anew under the same ref, or another person's sign-in, is shown nothing of it. */
+interface Held { read: Read | null; why: Why | null; at: number; under: string | undefined }
 
 export function SetupPage({ machine }: { machine: MachineRef }) {
   const now = useNow();
@@ -48,7 +51,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
         {tab !== null && found !== null && (
           <button type="button" onClick={() => go({ kind: 'machine', ref: machine })} className={`${MORE} mb-1 -ml-2 inline-flex items-center gap-1`}><ChevronLeftIcon className="size-3.5" />{found.entry.name}</button>
         )}
-        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
+        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={found.entry.bound ?? ''} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
       </div>
     </div>
   );
@@ -57,7 +60,10 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
 function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: number }) {
   const { ref: machine, name } = entry;
   const theirs = setsUp(entry);
-  const [held, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const { bound } = entry;
+  const [kept, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const held = kept?.under === bound ? kept : null;
+  const [unfolded, setUnfolded] = useKept<readonly SectionName[]>('the same', []); // here, since the sections go while a list is under way
   const [out, setOut] = useState(false);
   const asked = useRef(0);
   useEffect(() => () => void (asked.current += 1), []); // an answer that comes after the page is nobody's
@@ -74,19 +80,19 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
     setOut(false);
     const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
     const at = Date.now();
-    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at } : { read: said.why === 'gone' || said.why === 'not-offered' ? null : (was?.read ?? null), why: said.why, at }));
+    setHeld((was) => (said.is === 'read' ? { read: said, why: null, at, under: bound } : { read: said.why === 'gone' || said.why === 'not-offered' || was === null || was.under !== bound ? null : was.read, why: said.why, at, under: bound }));
     return said.is === 'read' ? said.at : null;
-  }, [machine, setHeld]);
+  }, [machine, bound, setHeld]);
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
   const { changing, ask } = useChanging(machine, theirs, held?.read?.at ?? null, () => void look());
-  const change = useChange({ machine, name, look: held?.read?.at ?? null, again: look, sent: () => void ask() });
+  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
   if (changing?.stands === 'going') return (
     <>
       <Head told={goingHead(name, changing, up, now)} name={name} />
-      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask(changing.sent)} />
+      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask({ stop: changing.sent })} onOpen={() => void ask({ open: changing.sent })} />
     </>
   );
   const read = held?.read ?? null;
@@ -97,7 +103,9 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
-  const acts = can ? actsOf(read!.beside) : null;
+  const takes = { connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true, files: entry.capabilities?.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) === true ? name : null };
+  const acts = can ? actsOf(read!.beside, takes) : null;
+  const any = read !== null && anyToList(read.beside, takes);
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
   return (
     <>
@@ -114,15 +122,15 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {update !== null && <div className="mt-4"><button type="button" className={PRIMARY} onClick={() => void update.run(machine, name)}>{update.label}</button></div>}
       {up && why === null && (
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {can && anyToList(read!.beside) && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
-          {(change.told !== null || !able || (changing === null && anyToList(read!.beside))) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
+          {can && any && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
+          {(change.told !== null || !able || (changing === null && any)) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
         </div>
       )}
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} fills={(id) => read.beside.plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null)} />}
-          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} open={up ? (id) => void openFolder({ machine, path: `${read.beside.folder}/skills/${id}`, label: id }) : null} />}
+          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} more={unfolded.includes(section.name)} onMore={(open) => setUnfolded((names) => (open ? [...names, section.name] : names.filter((each) => each !== section.name)))} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}
     </>
@@ -141,14 +149,13 @@ function Head({ told, name, children }: { told: { words: string; more: string[] 
 const lastOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 type Open = ((path: string, label: string) => void) | null;
 interface Acting { acts: ReadonlyMap<string, Act[]> | null; begin(thing: Thing): void }
-function Kind({ section, open, machine, folder, acts, begin }: { section: Section; open: Open; machine: string; folder: string } & Acting) {
+function Kind({ section, more, onMore, open, machine, folder, acts, begin }: { section: Section; more: boolean; onMore(open: boolean): void; open: Open; machine: string; folder: string } & Acting) {
   const { name, label, rows, same, notes } = section;
-  const [more, setMore] = useKept(`same ${name}`, false);
   return (
     <Part label={label} name={name}>
       {rows.length > 0 && <ul className="m-0 list-none p-0">{rows.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>}
       {same.length > 0 && (
-        <CountedFold summary={BESIDE.same(same.length)} open={more} onOpenChange={setMore} className="px-2 py-[3px] text-ui-sm">
+        <CountedFold summary={BESIDE.same(same.length)} open={more} onOpenChange={onMore} className="px-2 py-[3px] text-ui-sm">
           <ul className="-mx-2 my-0 list-none p-0 pt-0.5 text-ui">{same.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>
         </CountedFold>
       )}

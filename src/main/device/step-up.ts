@@ -36,6 +36,7 @@
 // signed, and `live` is read once after a yes. It is neither an org state nor an act, so it goes through neither of
 // their signers, and only the record domains (`RECORD_DOMAINS`) are signed here.
 import { systemPreferences, type SystemPreferences } from 'electron';
+import { hostOf, plainAddress, plainCommand, programOf } from '@shared/customized/plain';
 import { OWN_STARTS } from '@shared/sessions/waking';
 import { json, shown } from './prompt-text';
 import {
@@ -392,7 +393,7 @@ function sentenceOf(action: string): string | null {
     case 'spaces.delete': return 'Delete a Space on';
     case 'spaces.setInstructions': return 'Save Space instructions on';
     case 'machine.customize':
-      return 'Change plugins on';
+      return 'Change the setup of';
     case 'forward.open':
       return 'Forward a port from';
     case 'artifacts.grantConnectorTool':
@@ -414,12 +415,22 @@ export function renderAction(a: Action, view: NamingView = null): StepUpPrompt {
   return renderNamed(a, machineNames(view));
 }
 
-/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; the look's key says nothing to a person and isn't told. */
+/** A connector as it is given: where it leads and the names of what is set for it. All of it can hold a key, so what isn't plain is told as that. */
+function connectorWords(entry: unknown): string[] {
+  const { url, command, args, headers, env } = entry as Record<string, unknown>;
+  const names = ((Array.isArray(headers) ? headers : Array.isArray(env) ? env : []) as unknown[]).map((each) => json((each as Record<string, unknown>).name));
+  const line = typeof command === 'string' ? [command, ...(Array.isArray(args) ? args.map(String) : [])] : null;
+  const where = typeof url === 'string' ? (plainAddress(url) ? json(url) : `an address at ${json(hostOf(url))} with more in it than is shown`)
+    : line === null ? '' : plainCommand(line) ? `starts ${json(line.join(' '))}` : `starts ${json(programOf(line[0]!))} with more than is shown`;
+  return [where, ...(names.length > 0 ? [`its ${names.join(', ')}`] : [])];
+}
+
+/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; a skill by its files, and none of what is in them; the look's key says nothing to a person and isn't told. */
 function customizeLines({ items }: Action['args']): string[] {
   return (Array.isArray(items) ? (items as unknown[]) : []).map((item, at) => {
-    const { do: act, id, values, ...more } = item as Record<string, unknown>;
-    const names = typeof values === 'object' && values !== null ? Object.keys(values) : [];
-    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => name !== 'was' && name !== 'market').map(([name, value]) => `${name} ${json(value)}`), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : [])].join(', ');
+    const { do: act, id, values, entry, files, ...more } = item as Record<string, unknown>;
+    const names = Array.isArray(values) ? values.map((each) => String((each as Record<string, unknown>).name)) : typeof values === 'object' && values !== null ? Object.keys(values) : [];
+    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'home', 'bundle', 'size', 'private'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
   });
 }
 

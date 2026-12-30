@@ -21,6 +21,7 @@
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import type { DirectSource } from '@shared/ipc/schema/connectors';
+import type { ListenLoopback } from './oauth-callback';
 import type { DirectRoute, DirectSendAnswer } from './direct-route';
 import type { ConnectorOAuthConnectFailure, ConnectorOAuthProvider, ConnectorOAuthState } from './oauth-provider';
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
@@ -46,7 +47,7 @@ export interface OwnerDelivery {
   // The verified sources that can take `tool` (a report lists it, or an HTTP server on one of `urlHosts`), each with its
   // connection, the usable first, and how many live sessions there were to read; null when the host could not be asked.
   find(request: { tool: string; urlHosts: readonly string[]; artifactId?: string }, signal: AbortSignal): Promise<{ sources: DeliverySource[]; live: number } | null>;
-  connect(source: DirectSource, signal: AbortSignal, client: ClientRef | null): Promise<DeliveryConnectResult>; // `client`: the consent's
+  connect(source: DirectSource, signal: AbortSignal, client: ClientRef | null, listen?: ListenLoopback): Promise<DeliveryConnectResult>; // `client`: the consent's
   send(source: DirectSource, request: { artifactId: string; tool: string; arguments: Record<string, unknown> }, signal: AbortSignal): Promise<DirectSendAnswer>;
 }
 
@@ -145,7 +146,7 @@ export function createOwnerDelivery(deps: OwnerDeliveryDeps): OwnerDelivery {
       const found = await Promise.all(unique.map(async (source) => ({ source, connection: await connectionOf(source, signal) })));
       return { sources: found.sort((a, b) => RANK[a.connection] - RANK[b.connection]), live: live ?? 0 };
     },
-    async connect(source, signal, client) {
+    async connect(source, signal, client, listen) {
       if (source.transport !== 'http') return { ok: true };
       const identity = oauthIdentityOf(source);
       if (!identity || !deps.oauth) return { ok: false, why: 'notHttp' };
@@ -159,7 +160,8 @@ export function createOwnerDelivery(deps: OwnerDeliveryDeps): OwnerDelivery {
         if (open.reason !== 'unauthorized') return { ok: false, why: 'listing' };
       }
       if (signal.aborted) return { ok: false, why: 'cancelled' };
-      const made = state.state === 'needsReconnect' ? await deps.oauth.reconnect(source, signal, client) : await deps.oauth.connect(source, signal, client);
+      const make = state.state === 'needsReconnect' ? 'reconnect' : 'connect';
+      const made = await deps.oauth[make](source, signal, client, listen);
       if (!made.ok) return { ok: false, why: made.why };
       const listed = await deps.direct.discover(source, signal);
       if (listed.ok) return { ok: true };

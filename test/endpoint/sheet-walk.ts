@@ -318,8 +318,14 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { shown: false };
     case 'machine.browserControl':
       return { appSessionId: appId, epoch: 'walk-epoch' };
+    case 'delivery.connect':
+      return { artifactId: WALK_ARTIFACT, target: 'drive', runId: 'a7000000-0000-4000-8000-00000000a1c1' };
     case 'machine.customize':
-      return { key: 'a'.repeat(64), items: [{ do: 'plugin-off', id: 'a@b', was: 'absent' }] };
+      return { key: 'a'.repeat(64), folder: '/walk/.claude', items: [{ do: 'plugin-off', id: 'a@b', was: 'absent' }] };
+    case 'machine.customizePart':
+      return { part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'YQ==', bytes: 1, offset: 0 } };
+    case 'machine.customizedText':
+      return { key: 'a'.repeat(64), id: 'CLAUDE.md' };
     case 'machine.customizing':
       return { op: 'nobody-s' };
     case 'machine.customized':

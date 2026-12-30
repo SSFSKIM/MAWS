@@ -8488,7 +8488,7 @@ test('the question sheet: the calm row under Needs attention, the waiting card, 
       await look.ensureSheet(page, sid.sheet!);
       await look.refusedSend(page, door);
     }, { check: () => look.refusedNote(page) });
-    await shot(page, meta('qs-queued-stopped', 'An answer queued while the session is stopped', 'The note closed; the same answer sent again, the door taking it', 'q3’s card reading its answer back, “Queued. The session is stopped and gets this when it resumes.”, Take back and Edit'), async () => {
+    await shot(page, meta('qs-queued-stopped', 'An answer queued while the session is stopped', 'The note closed; the same answer sent again, the door taking it', 'q3’s card reading its answer back, “Queued. The session may start automatically to pick up your answer.”, Take back and Edit'), async () => {
       await look.ensureSheet(page, sid.sheet!);
       await look.queueAnswer(page, door);
     }, { check: () => look.queuedStopped(page) });

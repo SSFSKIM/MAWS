@@ -762,6 +762,11 @@ export class Registry extends DurableObject<Env> {
     }
   }
 
+  /** Public, even after Access has withdrawn a token: only the enrollment features this Registry understands. */
+  enrollmentFeatures(): string[] {
+    return ['attempts'];
+  }
+
   /** The attempt a credential belongs to; `resolve` finds no machine under it. The Worker's attempt routes alone ask. */
   attemptOf(identity: AccessIdentity): AttemptCaller | null {
     return identity.kind === 'human' ? null : this.attempts.caller(identity.clientId);

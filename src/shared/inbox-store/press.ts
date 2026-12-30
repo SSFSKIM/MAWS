@@ -48,7 +48,7 @@ export function readPresses(names: readonly string[]): InboxPress[] {
   return presses;
 }
 
-/** A reply to `message`, for the engine session its head showed: `text` is what the session will read (`replyWords`). */
+/** A reply to `message`, for the engine session its head showed: `text` is what the session will read. */
 export function replyPress(message: string, session: string, text: string): InboxPress {
   const line: ReplyLine = { v: 1, key: crypto.randomUUID(), act: REPLY_ACT, session, text };
   return { kind: INBOX_KIND, record: message, bound: null, lines: [line], bytes: [] };

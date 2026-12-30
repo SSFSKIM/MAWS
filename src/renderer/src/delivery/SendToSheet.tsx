@@ -8,8 +8,7 @@
 // sign-in kept by the CLI), or a Terminal tab running gws's install or setup. The run (./run.ts) is the sheet's, outside
 // React; closing the sheet cancels what has not written yet.
 // P5 O7 M5c (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Consent and the client port"): another machine's
-// artifact is exported and sent there, through that machine's connections, so what it needs first is done there: its
-// Connect, sign-in and gws Terminal actions stay, greyed with "Connect <service> on <machine>".
+// artifact is exported and sent there. Where offered, both consents open here; gws setup uses a terminal there.
 import { useId, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { destinationIdOf, type DeliveryDestination, type DeliveryTarget } from '@shared/delivery/destination';
@@ -20,7 +19,10 @@ import { formatAgo } from '@shared/app/date-format';
 import { addressOf } from '@shared/machine/address';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
-import { REMOTE_SURFACE_WORDS } from '../artifacts/remote-surfaces';
+import { connectElsewhere } from '../artifacts/remote-surfaces';
+import { canTypeOn } from '../machine/setup/may';
+import { LineTerminal } from '../machine/setup/SetupTerminal';
+import { useMachines } from '../stores/machines';
 import { useArtifactMachine } from '../artifacts/use-artifact-machine';
 import { useExportFormats } from '../library/export';
 import { panelHost } from '../panel/host';
@@ -89,7 +91,7 @@ function SendToSheet({ subject, run }: { subject: SendToSubject; run: SendToRun 
   return (
     <Sheet title={C.title(subject.title)} width="w-[min(500px,92vw)]" onClose={close} data-send-to={target}>
       <form
-        className="flex flex-col gap-3"
+        className="flex max-h-[72vh] flex-col gap-3 overflow-y-auto"
         onSubmit={(event) => {
           event.preventDefault();
           // a design's PNG pictures the board its Export would (a PDF prints every board)
@@ -111,7 +113,7 @@ function SendToSheet({ subject, run }: { subject: SendToSubject; run: SendToRun 
             </button>
           ))}
         </div>
-        <Connection target={target} phase={phase} run={run} terminal={terminal} />
+        <Connection key={target} target={target} phase={phase} run={run} terminal={terminal} />
         {target === 'drive' && (
           <label className="flex items-center gap-3">
             <span className="w-16 shrink-0 text-ui-sm text-fg-muted">{C.format}</span>
@@ -164,7 +166,7 @@ function SendToSheet({ subject, run }: { subject: SendToSubject; run: SendToRun 
             </>
           ) : (
             <>
-              <button type="button" onClick={close} className={SECONDARY}>
+              <button type="button" onClick={phase.phase === 'connecting' && run.elsewhere !== null ? run.cancelConsent : close} className={SECONDARY}>
                 {busy ? C.cancel : C.close}
               </button>
               <button type="submit" disabled={!canSend} className={PRIMARY}>
@@ -181,8 +183,12 @@ function SendToSheet({ subject, run }: { subject: SendToSubject; run: SendToRun 
 // What MAWS sends through, and what it needs first when it cannot send yet.
 function Connection({ target, phase, run, terminal }: { target: DeliveryTarget; phase: SendToPhase; run: SendToRun; terminal(command: string): void }) {
   const status = statusOf(phase);
-  // P5 O7 M5c: what is done first on another machine is done there (its sign-in, its gws), so it is offered greyed
-  const there = run.elsewhere === null ? null : REMOTE_SURFACE_WORDS.connectOn(target === 'drive' ? 'Drive' : 'Notion', run.elsewhere);
+  const [settingUp, setup] = useState(false);
+  const entry = useMachines((s) => s.machines.get(run.machine));
+  const elsewhere = run.elsewhere;
+  const needsTerminal = status?.state === 'absent' || status?.state === 'needsSetup';
+  const there = elsewhere === null ? null : connectElsewhere(entry, elsewhere, target)
+    ?? (needsTerminal && (!entry || !canTypeOn(entry) || entry.rights?.includes('shell') === false) ? C.needsTerminal(elsewhere) : null);
   let greyed = false; // a greyed action is in this line: it says why
   const sourceId = useId();
   const line = (text: ReactNode, actions?: ReactNode, code?: string, described?: ReactNode) => (
@@ -193,6 +199,9 @@ function Connection({ target, phase, run, terminal }: { target: DeliveryTarget; 
         </p>
       )}
       {described}
+      {elsewhere !== null && there === null && !needsTerminal && actions && !greyed && status && ['signIn', 'reconnect', 'signedOut', 'expired', 'noDrive'].includes(status.state) && (
+        <p className="m-0 text-ui-sm text-fg-muted">{C.savedOn(elsewhere)}</p>
+      )}
       {code && <code className="block rounded-sm bg-bg-raised px-2 py-1 font-mono text-ui-sm text-fg">{code}</code>}
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       {greyed && there !== null && (
@@ -207,8 +216,7 @@ function Connection({ target, phase, run, terminal }: { target: DeliveryTarget; 
       {label}
     </button>
   );
-  // an action that acts on the artifact's machine's connections: here, or greyed for another machine's, keeping the
-  // keyboard with why as its tip and description (board ticket 815)
+  // A greyed action keeps the keyboard, with why as its tip and description.
   const here = (label: string, onClick: () => void) => {
     if (there === null) return button(label, onClick);
     greyed = true;
@@ -256,6 +264,14 @@ function Connection({ target, phase, run, terminal }: { target: DeliveryTarget; 
       default:
         return line(C.notionUnavailable, again);
     }
+  }
+  if (elsewhere !== null && needsTerminal && there === null) {
+    const install = status.state === 'absent';
+    const command = install ? GWS_INSTALL : 'gws auth setup'; // login afterwards, with the browser here
+    const words = install ? C.installThere(elsewhere) : C.setupThere(elsewhere);
+    if (settingUp) return line(words, button(C.checkAgain, () => { setup(false); void run.check(); }), undefined,
+      <LineTerminal machine={run.machine} name={elsewhere} label="gws" line={command} />);
+    return line(words, <>{button(install ? C.installInTerminal : C.setupInTerminal, () => setup(true))}{again}</>, command);
   }
   switch (status.state) {
     case 'ready':
