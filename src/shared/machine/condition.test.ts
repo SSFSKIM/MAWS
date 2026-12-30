@@ -2,15 +2,17 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { awayReason, closedNow, conditionOf, faultWords, NOTHING_KNOWN, rowWords, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, endsOlder, faultWords, linkFault, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
+import type { Pressed } from './press';
 import type { MachineRef } from './ref';
+import { MACHINE_RESTART_CAPABILITY } from './restart';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type MachineFacts, type MachineMay, type Part, type PartSays } from './says';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const DAY = 86_400_000;
-const PEERS = [MACHINE_SAYS_CAPABILITY, 'rl2.executor.pty-host', 'rl2.streams', 'rl2.folders', 'rl2.read-open'];
+const PEERS = [MACHINE_SAYS_CAPABILITY, 'rl2.executor.pty-host', 'rl2.streams', 'rl2.folders', 'rl2.read-open', MACHINE_RESTART_CAPABILITY];
 const MAY: MachineMay = { chat: true, terminal: true, folder: true, manage: true };
 const WELL: MachineFacts = {
   platform: 'darwin', needs: NEEDS,
@@ -49,8 +51,10 @@ describe('a machine’s condition', () => {
     ['its org state too old', machine({}, { may: { chat: false, terminal: false, folder: true, manage: false, closed: 'org-old' } }), undefined, 'permission', 'studio hasn’t had the org’s state for a month, so it takes nothing from here', 'org state too old', 'org-settings'],
     ['unreadable', machine({ ...DOWN, incompatible: true }), undefined, 'service', 'Connecting to studio got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs', 'can’t be read', 'try'],
     ['chats stopped', facts({ chats: { is: 'down', why: 'stopped' } }), undefined, 'service', 'The part of MAWS that runs chats on studio has stopped', 'chats have stopped', 'restart-chats'],
-    ['chats held by another build', facts({ chats: { is: 'down', why: 'other-build' } }), undefined, 'service', 'Another version of MAWS on studio still runs chats, and this one waits for it', 'waits for another MAWS', 'restart-chats'],
-    ['chats out of reach', facts({ chats: { is: 'down', why: 'no-answer' } }), undefined, 'service', 'The part of MAWS that runs chats on studio doesn’t answer it', 'chats don’t answer', 'restart-chats'],
+    ['chats held by another build', facts({ chats: { is: 'down', why: 'other-build' } }), undefined, 'service', 'Another version of MAWS on studio still runs chats, and this one waits for it', 'waits for another MAWS', 'check'],
+    ['terminals held by another build', facts({ terminals: { is: 'down', why: 'other-build' } }), undefined, 'service', 'Another version of MAWS on studio still runs terminals, and this one waits for it', 'waits for another MAWS', 'restart-terminals'],
+    ['terminals out of reach', facts({ terminals: { is: 'down', why: 'no-answer' } }), undefined, 'service', 'The part of MAWS that runs terminals on studio doesn’t answer it', 'terminals don’t answer', 'check'],
+    ['chats out of reach', facts({ chats: { is: 'down', why: 'no-answer' } }), undefined, 'service', 'The part of MAWS that runs chats on studio doesn’t answer it', 'chats don’t answer', 'check'],
     ['chats can’t write', facts({ chats: { is: 'down', why: 'record' } }), undefined, 'service', 'The part of MAWS that runs chats on studio takes nothing from here until it is restarted', 'chats need a restart', 'restart-chats'],
     ['terminals stopped', facts({ terminals: { is: 'down', why: 'stopped' } }), undefined, 'service', 'The part of MAWS that runs terminals on studio has stopped', 'terminals have stopped', 'restart-terminals'],
     ['restarting', facts({ chats: { is: 'restarting' } }), undefined, 'service', 'The part of MAWS that runs chats on studio is restarting', 'restarting', undefined],
@@ -204,4 +208,72 @@ describe('why it is away, within another sentence', () => {
     ['an answer it can’t read', 'offline', { incompatible: true }, 'this MAWS can’t read what studio answers'],
     ['removed there', 'removed', {}, 'this Mac isn’t allowed on studio'],
   ] as const)('%s', (_what, phase, why, words) => expect(awayReason(phase, 'studio', { ...NOTHING_KNOWN, ...why })).toBe(words));
+});
+
+describe('a restart that was asked for', () => {
+  const STOPPED: PartSays = { is: 'down', why: 'stopped' };
+  const asked = (stands: Pressed['stands'], { press = 'restart-chats' as Pressed['press'], min = 1 } = {}): Pressed[] => [{ press, at: ago(min * 60_000), stands }];
+  const chats = (says: PartSays | undefined, pressed: Pressed[] | undefined, more: Partial<MachineState> = {}, heard: Partial<Heard> = {}) => machine({ ...(pressed && { pressed }), ...more }, { facts: parts({ chats: says }), ...heard });
+
+  it('is offered to who may manage the machine as it says now, where it takes one; without either the line to run stays', () => {
+    const offered = of(chats(STOPPED, undefined)).first!;
+    expect([offered.presses, offered.there!.line]).toEqual([['restart-chats', 'check'], 'mawsd restart']);
+    for (const entry of [
+      chats(STOPPED, undefined, { capabilities: PEERS.slice(0, -1) }),
+      chats(STOPPED, undefined, {}, { may: { ...MAY, manage: false } }),
+      chats(STOPPED, undefined, {}, { may: undefined }),
+      chats(STOPPED, undefined, {}, { live: false, at: ago(5_000) }),
+    ]) expect(of(entry).first).toMatchObject({ presses: ['check'], there: { line: 'mawsd restart' } });
+  });
+
+  it.each(['sent', 'taken'] as const)('and is %s is told as under way on every surface, whatever the part says of itself meanwhile, for five minutes and no longer', (stands) => {
+    for (const why of ['stopped', 'no-answer', 'other-build'] as const) {
+      const condition = of(chats({ is: 'down', why }, asked(stands)));
+      expect(condition.first).toMatchObject({ kind: 'service', words: 'The part of MAWS that runs chats on studio is being restarted', presses: [], there: null });
+      expect([rowWords(condition), closedNow(condition, 'chat')!.words]).toEqual(['restarting', condition.first!.words]);
+    }
+    expect(rowWords(of(chats(STOPPED, asked(stands, { min: UNDER_WAY_MS / 60_000 }))))).toBe('chats have stopped');
+  });
+
+  it('is told of its own part alone, and never of one that works', () => {
+    expect(rowWords(of(chats(STOPPED, asked('taken', { press: 'restart-terminals' }))))).toBe('chats have stopped');
+    expect(of(chats({ is: 'ok' }, asked('taken'))).faults).toEqual([]);
+    expect(of(chats(undefined, asked('taken')))).toMatchObject({ faults: [], does: { chat: { is: 'unknown' } } });
+    expect(of(machine({ pressed: asked('taken', { press: 'end-older-terminals' }) })).faults).toEqual([]);
+  });
+
+  it('and waits for a quiet moment closes nothing more and is said by no surface as under way; it isn’t offered twice', () => {
+    const record: PartSays = { is: 'down', why: 'record' };
+    const [before, waits] = [of(chats(record, undefined)), of(chats(record, asked('taken', { min: 600 })))];
+    expect(waits.does.chat.is).toBe(before.does.chat.is);
+    expect([rowWords(waits), waits.first!.words]).toEqual([rowWords(before), before.first!.words]);
+    expect([before.first!.presses, waits.first!.presses, waits.first!.there]).toEqual([['restart-chats', 'check'], ['check'], null]);
+    expect(rowWords(of(chats(record, asked('taken'), DOWN)))).toBe('doesn’t answer');
+  });
+
+  it.each(['forgotten', 'lost', 'undone', 'again'] as const)('and is %s leaves the machine told as it is, with the press again', (stands) => {
+    expect(of(chats(STOPPED, asked(stands)))).toEqual(of(chats(STOPPED, undefined)));
+  });
+
+  it('makes a silence that comes in the middle of it no “doesn’t answer”, in a sentence of its own or as another’s reason', () => {
+    const silent = (min: number, stands: Pressed['stands'] = 'taken') => of(chats(STOPPED, asked(stands, { min }), DOWN));
+    expect(silent(3).first).toMatchObject({ name: 'restarting', kind: 'route', words: 'MAWS on studio is being restarted', short: 'restarting', presses: ['try'] });
+    expect([silent(5).first!.words, silent(3, 'lost').first!.words]).toEqual(['studio doesn’t answer', 'studio doesn’t answer']);
+    const why = { ...NOTHING_KNOWN, restarting: true };
+    expect(awayReason('offline', 'studio', why)).toBe('MAWS on studio is being restarted');
+    expect(linkFault('offline', 'studio', { ...why, here: true })!.name, 'what is this Mac’s own is told as that').toBe('here');
+    expect(linkFault('reconnecting', 'studio', why)).toBeNull();
+  });
+});
+
+describe('terminals that run on in an older service', () => {
+  const older = (more: Partial<MachineState> = {}, heard: Partial<Heard> = {}) => machine(more, { older: true, ...heard });
+  it('are no fault: nothing is blocked, coloured, counted or offered first for them', () => {
+    expect(of(older())).toEqual(of(machine()));
+  });
+  it('can be ended by who may manage the machine, where it takes that, while it answers; each fact taken away takes the press', () => {
+    const ends = (entry: MachineState) => endsOlder(entry, of(entry));
+    expect(ends(older())).toBe(true);
+    for (const entry of [machine(), machine({}, null), older({ capabilities: PEERS.slice(0, -1) }), older({ capabilities: undefined }), older({}, { may: { ...MAY, manage: false } }), older({}, { may: undefined }), older({}, { live: false }), older(DOWN)]) expect(ends(entry)).toBe(false);
+  });
 });
