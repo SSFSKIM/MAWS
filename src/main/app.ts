@@ -60,6 +60,8 @@ import { storeLinks } from './store/links'; // the hosted store's H8
 import { registerStoreHandlers } from './store/register'; // the hosted store's H8
 import { createStore } from './store/store'; // the hosted store's H8
 import { createStoreWaits, type StoreWaits } from './store/waits';
+import { readLocalEnrollment } from '@shared/machine/local-enrollment';
+import { REDEEM_BUDGET_MS, ADMIT_MS } from '@shared/machine/enroll-budgets';
 import { orgStanding } from '@shared/org/standing'; // the hosted store's H8
 import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
@@ -324,7 +326,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const profile = app.getPath('userData');
   // D11: a scenario's path made absolute before mawsd is started with this environment, so its own root is never consulted
   absoluteScenarioPath();
-  const { hosts, daemon } = createHosts(MAIN_BUILD, launch, { machineBudgetsMs: COMMAND_BUDGETS_MS }); // E11 §2.7: main's build for host.status; P5 O2 M7: the launch's daemon
+  const { hosts, daemon } = createHosts(MAIN_BUILD, launch, { machineBudgetsMs: { ...COMMAND_BUDGETS_MS, 'daemon.endpoint': REDEEM_BUDGET_MS + ADMIT_MS + 60_000 } }); // E11 §2.7: main's build for host.status; P5 O2 M7: the launch's daemon
   // P5 O3-D M5b (§G, D20): the machine half mirrors mawsd's, from machine-settings.json read and never written; a client
   // change waits for mawsd's settings split at the first launch on a profile before it (composeSettings)
   const mirror = createMachineSettingsMirror({ file: settingsPaths(profile).machine, hosts, log: (line) => console.log(line) });
@@ -460,6 +462,14 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M7a: the project channels (org/channel/), composed in the production session; org.channel.changed forwarded
   // for the app's life
   let rowsHeld = false; // a harness build's registry fixture seeds the rows (org/registry-fixture.ts)
+  // The machine being added needn't even be signed in. Never forward a renderer-supplied command or
+  // target, and never return the endpoint's free text (including parser diagnostics) to a window.
+  registerMainHandler('org.localEnrollment', async (input) => {
+    const args = input.action === 'read' ? [] : input.action === 'start' ? ['start'] : [input.action, input.keyId];
+    const request = { command: 'local-enrollment', args, ...(input.action === 'start' && { secret: input.code }) };
+    const answer = await hosts.dispatch('machine', 'daemon.endpoint', request);
+    return readLocalEnrollment(answer.ok ? answer.value as CommandOutput<'daemon.endpoint'> : { code: 1, out: '' });
+  });
   const unpublishOrgStatus = registerOrgHandlers({
     register: registerMainHandler,
     emit: (name, status) => void emit(name, status),
@@ -472,7 +482,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // P5 O8 M4a Task 8: the Org page's e2e look seeds org.* from a fixture (org/page-fixture.ts), which also stops the
   // session's org.changed. The guard folds to false outside a harness build, which then carries none of it.
   if (typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__) {
-    installOrgPageFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
+    installOrgPageFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus, changed: (status) => void emit('org.changed', status) });
     // P5 O8 M7a Task 3: the Channel tab's e2e look seeds org.status and a project's org.channel.open (org/channel-fixture.ts)
     installChannelFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, unpublish: unpublishOrgStatus });
     installRegistryFixture({ env: process.env, packaged: app.isPackaged, intercept: interceptCommand, standIn: standInForMachines, emit, onEmitted, unpublish: unpublishOrgStatus, holdRows: () => void (rowsHeld = true) }); // the project registry's M11: org.* and org.projects seeded, the other machines' project acts stood in for (org/registry-fixture.ts)

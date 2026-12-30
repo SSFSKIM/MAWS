@@ -45,7 +45,7 @@ class FakeEndpoint implements EndpointModule {
   async cli(command: string, args: readonly string[], secret?: string): Promise<{ code: number; out: string }> {
     this.calls.push([command, args, secret]);
     await this.held; // the command waits for this answer, its terminal readable meanwhile
-    return { code: 0, out: 'enrolled' };
+    return { code: 0, out: JSON.stringify({ state: 'approved', name: 'studio', ref: 'ref', keyId: 'key' }) };
   }
 }
 
@@ -105,7 +105,7 @@ describe.skipIf(!existsSync(MAWSD))('mawsd enroll at a terminal', () => {
     await run.finish();
     expect(run.output()).not.toContain('CODE-TYPED-SECRET');
     expect(run.output()).toContain('EXIT=0');
-    expect(endpoint.calls).toEqual([['enroll', [], 'CODE-TYPED-SECRET']]);
+    expect(endpoint.calls).toEqual([['local-enrollment', ['prompt'], 'CODE-TYPED-SECRET']]);
   });
 
   it('abandons the enrollment at ^C, sending nothing, and leaves the terminal cooked', async () => {
