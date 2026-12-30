@@ -138,7 +138,7 @@ export class TestHost implements HistoryHost {
       }
       const end = start + words.length;
       [at, offset] = earlier ? [i, start] : end === text.length ? [i + 1, 0] : [i, end];
-      return answer({ conversation, message: (event as { messageUuid: MessageUuid }).messageUuid, words, ...(event.kind === 'assistant.block.complete' && { block: event.blockIndex }), start, end, edge: edgeAt(text.length > this.textBound ? `${i}/${start}` : i) });
+      return answer({ conversation, message: (event as { messageUuid: MessageUuid }).messageUuid, words, ...(event.kind === 'assistant.block.complete' && { block: event.blockIndex }), start, end, source: { from: start, to: end }, edge: edgeAt(text.length > this.textBound ? `${i}/${start}` : i) });
     }
     return answer(null);
   }

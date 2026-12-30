@@ -2,7 +2,8 @@
 // is passed over; and what ends it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import { pieceText, type HistoryEdge } from '@shared/graph/history-place';
+import { lightOf } from '@shared/graph/light-event';
+import { HistoryFindAnswerSchema, pieceText, type HistoryEdge } from '@shared/graph/history-place';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
@@ -18,6 +19,9 @@ import { goToPlace } from './go';
 import { farOf, leaveFar, openFar, openFarAgent } from './store';
 import { TestHost } from './test-host';
 import { FarWindow } from './window';
+import { PageCache } from '../../../../engine-host/fs/page-cache';
+import { Places } from '../../../../engine-host/fs/places';
+import { MemoryFileReader } from '../../../../../test/support/memory-reader';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 
 const file = scenarioFile('nine-sessions');
@@ -213,6 +217,24 @@ describe('a message held in part', () => {
     expect(targetIn()).toBe('text:m11:2');
   });
 
+  it('searches the undrawn part of a light turn, including whole blocks before its last unread block', async () => {
+    const b = builder();
+    b.turn('start');
+    b.text('early', 0, 'a sextant');
+    b.text('long', 0, 'word '.repeat(200));
+    b.text('tail', 0, 'the part in view');
+    b.end(['start']);
+    const { events } = host.keep(C, b.events, APP);
+    useTranscriptStore.getState().drop(APP);
+    await useTranscriptStore.getState().attach(APP, { subscribe: () => () => {}, snapshot: async () => events.map(event => lightOf(event)) });
+    const rows = useTranscriptStore.getState().entries[APP]!.rows.map(row => row.id);
+    expect(rows).toContain('text:tail:0');
+    expect(rows).not.toContain('text:early:0');
+    expect(await search('earlier', { words: 'sextant' })).toBe('there');
+    expect(host.searches.at(-1)!.ask.from).toEqual({ branch: 'b1', place: { message: 'tail-u0', block: 0 } });
+    expect(targetIn()).toBe('text:early:0');
+  });
+
   it('is looked for from the block the present begins at', async () => {
     const events = inBlocks();
     host.keep(C, events, APP);
@@ -277,7 +299,7 @@ describe('what the engine or an agent said', () => {
     const at = events.findIndex((event) => messageOf(event) === message);
     host.firstFinds.push({ is: 'searched', conversation: C, branch: 'b1', match: null, share: 1, next: 'end' as HistoryEdge, done: true }, {
       is: 'searched', conversation: C, branch: 'b1', share: 0.5, next: String(at) as HistoryEdge, done: false,
-      match: { conversation: C, message: message as MessageUuid, words: 'sextant', start: 4, end: 11, edge: String(at) as HistoryEdge },
+      match: { conversation: C, message: message as MessageUuid, words: 'sextant', start: 4, end: 11, source: { from: 4, to: 11 }, edge: String(at) as HistoryEdge },
     });
   };
   it.each([
@@ -292,6 +314,57 @@ describe('what the engine or an agent said', () => {
     expect(await search('earlier', { words: 'sextant' })).toBe('there');
     if (typeof row === 'string') expect(targetIn()).toBe(row);
     else expect(targetIn()).toMatch(row);
+  });
+});
+
+describe('from a real history.find answer to the row that draws it', () => {
+  const user = (content: string) => ({ type: 'user', uuid: 'u', parentUuid: null, cwd: '/work', message: { role: 'user', content } });
+  const read = (...rows: object[]) => {
+    const file = new MemoryFileReader(rows.map(row => JSON.stringify(row) + '\n').join(''));
+    const places = new Places(120000);
+    const source = {
+      conversation: C, appSessionId: APP, path: file.path, open: () => file,
+      options: { sessionId: C, appSessionId: APP, agent: null, holders: () => 1, cache: new PageCache(1024 * 1024) },
+    };
+    host.ask = (_, ask) => places.window({ ...ask, maxBytes: 8192 }, source);
+    host.find = async (_, ask) => HistoryFindAnswerSchema.parse(await places.find(ask, source));
+    return () => places.stop();
+  };
+
+  it.each(['SendMessage', 'MessageAgent', 'SpawnThread'])('lands on the sibling tool.use row of a %s block', async (name) => {
+    const input = name === 'SpawnThread' ? { prompt: 'the sextant' } : { to: 'parent', message: 'the sextant' };
+    const stop = read(user('start'), { type: 'assistant', uuid: 'reply', parentUuid: 'u', message: { role: 'assistant', id: 'api', content: [
+      { type: 'tool_use', name, id: 'one', input },
+      { type: 'tool_use', name, id: 'two', input },
+    ] } });
+    try {
+      expect(await search('earlier', { words: 'sextant' })).toBe('there');
+      const call = far().held.events.find(event => event.kind === 'tool.use' && event.toolUseId === 'two')!;
+      expect(targetIn()).toBe(`agentmsg:${call.id}`);
+    } finally {
+      stop();
+    }
+  });
+
+  it('finds a formatted word straddling the raw edge of the page', async () => {
+    const around = { around: { message: 'u' as MessageUuid } };
+    const filler = 'x'.repeat(40000);
+    const probe = read(user(filler));
+    const first = await host.ask(TEST_MACHINE, { of: { conversation: C }, from: around });
+    probe();
+    if (first.is !== 'window') throw Error(first.is);
+    const cut = first.pieces![0]!.to;
+    const stop = read(user(filler.slice(0, cut - 7) + ' **needle** ' + filler.slice(cut + 5)));
+    try {
+      await goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, ...around.around } });
+      await useTranscriptStore.getState().attach(far().key, far());
+      expect(pieceText(far().held.events.at(-1)!)).toMatch(/\*\*need$/);
+      expect(await search('later', { words: 'needle' })).toBe('there');
+      expect(targetIn()).toBe('user:u');
+      expect(await search('later', { words: 'needle' })).toBe('none');
+    } finally {
+      stop();
+    }
   });
 });
 

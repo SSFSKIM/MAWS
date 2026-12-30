@@ -126,6 +126,8 @@ export const HistoryFindFromSchema = z.union([
 ]);
 export const HistoryMatchSchema = PlaceSchema.extend({
   edge: HistoryEdgeSchema,
+  // Pieces and edges count source units. The drawing's start and end omit Markdown syntax.
+  source: z.strictObject({ from: z.number().int().nonnegative(), to: z.number().int().positive() }),
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
 });

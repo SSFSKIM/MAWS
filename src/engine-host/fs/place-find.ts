@@ -133,13 +133,12 @@ function scan(part: SearchText, query: string, offset: number, earlier: boolean,
     : hits.find(h => (crossing ? end(h) > edge : start(h) >= edge) && (short || start(h) < far));
   return {
     next: hit ? earlier ? start(hit) : end(hit) : far,
-    at: hit ? start(hit) : 0,
     // The next slice cannot start inside the last match that began in this one.
     restart: () => {
       const last = hits.findLast(h => start(h) < far);
       return last ? Math.max(far, end(last)) : far;
     },
-    hit: hit && { start: lo + hit.start, end: lo + hit.end },
+    hit: hit && { start: lo + hit.start, end: lo + hit.end, source: { from: start(hit), to: end(hit) } },
   };
 }
 
@@ -266,11 +265,11 @@ export async function placeFind(
         }
         const aligned = needsAlignment && (earlier || crossing) && length > SLICE ? await align(p, query, part, offset || length, budget) : undefined;
         if (aligned === PAUSE) return result(cursor, null, offset / length);
-        const { hit, next, at } = scan(part, query, offset, earlier, aligned, crossing);
+        const { hit, next } = scan(part, query, offset, earlier, aligned, crossing);
         cursor = next <= 0 || next >= length ? beyond : gap(i, next);
         if (hit) {
           const raw = pieceText(event);
-          const sourceAt = raw && at < raw.length ? at : 0;
+          const sourceAt = raw && hit.source.from < raw.length ? hit.source.from : 0;
           return result(cursor, {
             conversation, message: messageUuid, block: part.block, words: ask.words,
             ...hit, edge: encode(branch, gap(i, sourceAt)),
