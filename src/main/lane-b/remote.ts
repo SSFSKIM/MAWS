@@ -117,12 +117,12 @@ import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
-import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY, COMPOSER_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY, COMPOSER_ACTS_CAPABILITY, ADD_DIRECTORY_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
-import { ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { BUILTIN_MODELS } from '@shared/sessions/models';
@@ -408,7 +408,9 @@ const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.l
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
 // The newer field on a waking press goes only to an endpoint offering the act itself.
 function pressedCapability(pressed: unknown): string {
-  return record(pressed)?.host === ENGINE_COMPOSER_ACTS_CAPABILITY ? COMPOSER_ACTS_CAPABILITY : PRESSED_WAKES_CAPABILITY;
+  const host = record(pressed)?.host;
+  if (host === ENGINE_ADD_DIRECTORY_CAPABILITY) return ADD_DIRECTORY_CAPABILITY;
+  return host === ENGINE_COMPOSER_ACTS_CAPABILITY ? COMPOSER_ACTS_CAPABILITY : PRESSED_WAKES_CAPABILITY;
 }
 
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
@@ -1054,7 +1056,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const not = (why: string, issues?: unknown) => failure('host_unavailable', notPressedWords(wakes.name, why), issues);
     if (lane.acquiring === null) {
       const { sendBy = deadline } = wakes;
-      const host = REMOTE_NEEDS[wakes.name] === COMPOSER_ACTS_CAPABILITY ? ENGINE_COMPOSER_ACTS_CAPABILITY : undefined;
+      const host = wakes.name === 'session.addDirectory' ? ENGINE_ADD_DIRECTORY_CAPABILITY : REMOTE_NEEDS[wakes.name] === COMPOSER_ACTS_CAPABILITY ? ENGINE_COMPOSER_ACTS_CAPABILITY : undefined;
       const pressed = wakes.pressed && host ? { ...wakes.pressed, host } : wakes.pressed;
       const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy, ...(host && { atOnce: true }) }); // RW6: nothing is started later for a message that then doesn't go
       lane.acquiring = acquiring;
@@ -1732,7 +1734,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
-    if (name === 'session.interrupt' || name === 'session.tellAgent' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
+    if (name === 'session.interrupt' || name === 'session.tellAgent' || name === 'session.addDirectory' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
     return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
   }
 

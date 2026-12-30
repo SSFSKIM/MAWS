@@ -108,6 +108,7 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
  */
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
+export const ADD_DIRECTORY_CAPABILITY = 'rl2.add-directory';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -189,7 +190,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
-  'session.addDirectory': 'rl2.add-directory',
+  'session.addDirectory': ADD_DIRECTORY_CAPABILITY,
   'session.bash': COMPOSER_ACTS_CAPABILITY,
   'session.memoryAppend': COMPOSER_ACTS_CAPABILITY,
   'session.tellAgent': RUN_ACTS_CAPABILITY,

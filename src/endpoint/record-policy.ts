@@ -17,11 +17,11 @@
 //   - Placing is the async step (`placeListings`); what is owned and what the frames say is read in the step the answer
 //     goes in (`policies`), against the members then.
 import type { Member } from './rl10/members';
-import type { Access, Share, SessionTarget } from './sources';
+import { MACHINE_OWNERS, type Access, type Share, type SessionTarget } from './sources';
 import { RECORD_CAPABILITY } from './rl10/link';
 import type { RecordPlacement } from './targets';
 
-export type PolicyEntry = { session: string; access: Access; shares: Share[]; policyRev: number } | { session: string; unavailable: true };
+export type PolicyEntry = { session: string; access: Access; shares: Share[]; policyRev: number; coOwners?: boolean } | { session: string; unavailable: true };
 export type PolicyAnswer = { supported: false } | { supported: true; policies: PolicyEntry[] };
 
 /** A session as the machine holds it now: its member frame, the id it is listed under (null before), its target. */
@@ -64,7 +64,7 @@ export async function placeListings(held: readonly HeldSession[], place: (appSes
  * frame among `held` (the members as they are now); or of the one named. A listing whose record couldn't be placed is
  * `unavailable` to a caller who owns a member under it.
  */
-export function policies(held: readonly HeldSession[], records: ListingRecords, owns: (target: SessionTarget) => boolean, named?: string): PolicyEntry[] {
+export function policies(held: readonly HeldSession[], records: ListingRecords, owns: (target: SessionTarget) => boolean, named?: string, machineOwners?: readonly string[]): PolicyEntry[] {
   const out = new Map<string, PolicyEntry>();
   const unavailable = (session: string): PolicyEntry => ({ session, unavailable: true });
   for (const [listingId, target] of records) {
@@ -74,7 +74,14 @@ export function policies(held: readonly HeldSession[], records: ListingRecords, 
     }
     if (!owns(target)) continue;
     const member = held.find((h) => h.listingId === listingId && h.member.session === target.session)?.member;
-    out.set(listingId, member?.policyRev === undefined ? unavailable(listingId) : { session: listingId, access: member.access ?? 'listed', shares: (member.shares ?? []).map((share) => ({ member: share.member, grade: share.grade })), policyRev: member.policyRev });
+    if (member?.policyRev === undefined) {
+      out.set(listingId, unavailable(listingId));
+      continue;
+    }
+    // Only a named read that asks for this gets the extra field. Earlier readers parse a strict shape.
+    const entry: PolicyEntry = { session: listingId, access: member.access ?? 'listed', shares: (member.shares ?? []).map((share) => ({ member: share.member, grade: share.grade })), policyRev: member.policyRev };
+    if (machineOwners) entry.coOwners = new Set(member.owners.flatMap((owner) => owner === MACHINE_OWNERS ? machineOwners : [owner])).size > 1;
+    out.set(listingId, entry);
   }
   if (named !== undefined && !out.has(named)) out.set(named, unavailable(named));
   return [...out.values()];

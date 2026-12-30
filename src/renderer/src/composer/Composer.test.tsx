@@ -638,16 +638,18 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(within(composerOf(0)).queryByRole('note', { name: 'Permission mode notice' })).toBeNull();
   });
 
-  it('warns before a shared chat gains a folder and does nothing on Cancel', async () => {
+  it.each([true, null])('checks current reach before adding locally, warning for co-owners or unknown reach (%s)', async (coOwners) => {
     live(A);
     const { usePolicies } = await import('../stores/policies');
-    usePolicies.setState({ reads: new Map([[TEST_MACHINE, { machine: TEST_MACHINE, ok: true, supported: true, policies: [{ session: A_ID, access: 'org-view', shares: [], policyRev: 1 }] }]]) });
+    usePolicies.setState({ reads: new Map([[TEST_MACHINE, { machine: TEST_MACHINE, ok: true, supported: true, policies: [{ session: A_ID, access: 'private', shares: [], policyRev: 1 }] }]]) });
     try {
       mount([{ index: 0, id: A }]);
       const user = userEvent.setup();
       await user.click(plusOf());
       await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
-      expect((await screen.findByRole('dialog')).textContent).toContain('People who can read this chat');
+      await waitFor(() => expect(fake.pending('org.policy.get')).toBe(1));
+      await act(() => fake.reply('org.policy.get', coOwners === null ? { ok: false, machine: TEST_MACHINE, reason: 'unavailable' } : { ok: true, supported: true, machine: TEST_MACHINE, policies: [{ session: A_ID, access: 'private', shares: [], policyRev: 2, coOwners }] }));
+      expect((await screen.findByRole('dialog')).textContent).toContain(coOwners === null ? 'Anyone who can read this chat' : 'People who can read this chat');
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
       expect(invoked('session.addDirectory')).toEqual([]);
     } finally {

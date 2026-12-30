@@ -21,6 +21,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { ipc } from '../../ipc/client';
+import { untilKnown } from '../../lane-b/late-outcome';
 import { branchLabel, type GitBranchAnswer } from '../../sessions/branch-label'; // W9 (H2)
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { liveModeBinding, MODE_OPTIONS, MODE_REFUSAL_WORDS, type ModeBinding } from '../../statusline';
@@ -145,7 +146,7 @@ export function intentBindings(hook: SetupIntentHook, gate: { starting: boolean 
       autoUnavailable: chosen !== undefined && chosen.supportsAutoMode !== true ? MODE_REFUSAL_WORDS.auto_mode_model : null, // W3: absent is not auto
       set: through((permissionMode) => ({ permissionMode })),
     },
-    directories: { value: intent.additionalDirectories, options: [], disabled: gated, set: through((additionalDirectories: string[]) => ({ additionalDirectories })) },
+    directories: { value: intent.additionalDirectories, options: [], disabled: gated, set: through((additionalDirectories: string[]) => ({ additionalDirectories: [...new Set(additionalDirectories)] })) },
     // a set chosen and then left behind by choosing another machine stays on the intent, for when the person comes back
     tools:
       intent.kind === 'create' && tools.honoured && !tools.elsewhere
@@ -253,17 +254,18 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       set: async (next, progress) => {
         const refused = await acquired(progress); // P2-A
         if (refused) return refused;
-        return addOneDirectory(client, appSessionId, next, directories, reads);
+        return addOneDirectory(client, appSessionId, next, reads);
       },
     },
     tools: null, // board ticket 421: a started session keeps the set it started with (D1)
   };
 }
 
-async function addOneDirectory(client: MawsBridge, appSessionId: EngineSessionStatus['appSessionId'], next: string[], held: string[], reads: LiveReads): Promise<HookResult> {
-  const directory = next.find((dir) => !held.includes(dir));
+async function addOneDirectory(client: MawsBridge, appSessionId: EngineSessionStatus['appSessionId'], next: string[], reads: LiveReads): Promise<HookResult> {
+  // A folder already in the live rules may not have made it to the record.
+  const directory = next.at(-1);
   if (!directory) return { ok: true };
-  const result = await client.invoke('session.addDirectory', { appSessionId, directory });
+  const result = await untilKnown(client, await client.invoke('session.addDirectory', { appSessionId, directory }));
   if (!result.ok) return { ok: false, error: result.error.message };
   reads.refresh?.();
   if (!result.value.saved) return { ok: false, error: 'The folder was added, but couldn’t be saved. It’s available until this chat next starts.' };

@@ -56,7 +56,7 @@ import { trustKeyOf, trustStateOf, type TrustDeps } from './trust';
 import { awaitedChatFolder, awaitsChatFolder } from '@shared/machine/chat-folder';
 import { findPane, paneCall, readProcesses } from './pane-holder';
 import { pauseTakeOver, until } from './pause-take-over';
-import { holderAuthority } from './holders';
+import { canonicalPath, holderAuthority } from './holders';
 import { reservationOf } from './context';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { releaseHolder, type TakeOverDeps } from './take-over'; // W7
@@ -83,7 +83,7 @@ import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
 import { HostCommandError } from '@shared/host/runtime';
-import { ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
+import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
 import { PrestartRequests, prestartLaunch, prestartShapeRefusal, skipped, type PrestartAnswer } from './prestart'; // ticket 851, M3
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // ticket 851, M3's review
 
@@ -1136,7 +1136,7 @@ export class SessionService {
     this.log(`acquire ${appSessionId} (${reason}, from another machine${pressed === undefined ? ', which names no press' : ''})`);
     const mayStart = async (record: SessionRecord) => {
       // A command must not start the chat before discovering that the host cannot take it.
-      if (pressed?.host !== undefined && (pressed.host !== ENGINE_COMPOSER_ACTS_CAPABILITY || !(await this.hostLists(pressed.host)))) {
+      if (pressed?.host !== undefined && (![ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_ADD_DIRECTORY_CAPABILITY].includes(pressed.host) || !(await this.hostLists(pressed.host)))) {
         throw new HostCommandError({ code: 'host_unavailable', message: 'The engine host is finishing an update.', issues: { refusal: 'host-older' } });
       }
       if (pressed !== undefined) return pressedWake(this.s, this.deps.userData, record, pressed, false);
@@ -1488,10 +1488,16 @@ export class SessionService {
     return this.serial(appSessionId, async () => {
       const s = await this.ready();
       if (op) await checkSetupDirectory(directory, input.opened ?? [], thisGuard(), { trustFiles: false });
+      // A fork checks canonical paths, and refuses a repeated directory or the chat’s own.
+      const record = s.sessions.get(appSessionId);
+      if (record) {
+        const [chosen, ...held] = await Promise.all([directory, record.directory, ...record.additionalDirectories].map(canonicalPath));
+        if (held.includes(chosen)) return { saved: true };
+      }
       try {
         await hostCall(s.dispatch, 'session.applyDirectory', { appSessionId, directory, context });
       } catch (error) {
-        if (error instanceof HostError && error.code === 'unknown_command') throw new Error('The engine host is finishing an update. Try again once it has handed the session over.');
+        if (error instanceof HostError && error.code === 'unknown_command') throw new Error('The engine host is finishing an update. Try again once it has handed the session over.', { cause: error });
         throw error;
       }
       try {

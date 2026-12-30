@@ -16,7 +16,7 @@ import { DropdownMenu } from 'radix-ui';
 import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { isAddress, machineOf } from '@shared/machine/address';
-import { DirectorySheet, useOtherReaders } from '../frame/DirectorySheet';
+import { DirectorySheet, localReach } from '../frame/DirectorySheet';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
@@ -62,11 +62,15 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
   const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
   const addDirectory = useAddDirectory(directories ?? NO_DIRECTORIES, cwd);
-  const [choosing, setChoosing] = useState<{ appSessionId: AppSessionId; picked?: string } | null>(null);
-  const shared = useOtherReaders(appSessionId);
+  const [choosing, setChoosing] = useState<{ appSessionId: AppSessionId; picked?: { path: string; shared: true | null } } | null>(null);
   const chooseDirectory = () => {
     if (appSessionId && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine) setChoosing({ appSessionId });
-    else if (appSessionId && shared) void addDirectory.add(undefined, (picked) => setChoosing({ appSessionId, picked }));
+    else if (appSessionId && isAddress(appSessionId)) void addDirectory.add(undefined, async (path) => {
+      const shared = await localReach(appSessionId);
+      if (shared === false) return true;
+      setChoosing({ appSessionId, picked: { path, shared } });
+      return false;
+    });
     else void addDirectory.add();
   };
   const connectors = useConnectorMenu(appSessionId, { enabled: open });

@@ -237,7 +237,7 @@ const isRecordArgs =
     return keys.length === Object.keys(change).length && keys.every((key) => Object.hasOwn(change, key) && change[key](fields[key]));
   };
 /** `record.policy`'s input: none, or exactly the one session it names. */
-export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session']) && (input.session === undefined || isRecordId(input.session)));
+export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session', 'coOwners']) && (input.session === undefined ? input.coOwners === undefined : isRecordId(input.session) && (input.coOwners === undefined || input.coOwners === true)));
 const recordAct = (change: Readonly<Record<string, (value: unknown) => boolean>>): OfferRow => ({ kind: 'act', executor: 'sminos', target: 'record', grade: 'manage', accepts: isRecordArgs(change), sminos: 'record' });
 /**
  * The UX wave (U9, UC-7.4; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §1): `session.update`

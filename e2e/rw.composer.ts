@@ -128,8 +128,8 @@ for (const carrier of ['direct', 'relay'] as const) {
         await openSurface(page, 'Files');
         await quoting(expect(page.locator(`[data-files-tree] [data-path="${extra}"]`).first()).toBeVisible({ timeout: 30_000 }), said);
         await composerOf(page).click();
-        await page.keyboard.type('@glossary');
-        await quoting(expect(page.getByRole('option').filter({ hasText: 'glossary.md' }).first()).toBeVisible({ timeout: 30_000 }), said);
+        await page.keyboard.type('@/glossary');
+        await quoting(expect(page.getByRole('option', { name: join(extra, 'glossary.md'), exact: true })).toBeVisible({ timeout: 30_000 }), said);
         await picture('directory-files');
         await page.keyboard.press('Escape');
         await page.keyboard.press('ControlOrMeta+a');

@@ -58,6 +58,10 @@ describe('session service', () => {
     await h.settled(appSessionId);
     const add = (directory: string) => h.service.addDirectory({ appSessionId, directory });
     const folders = ['one', 'two', 'three'].map((part) => { const path = join(h.work, part); mkdirSync(path); return path; });
+    const alias = join(h.work, 'alias');
+    symlinkSync(h.work, alias);
+    expect(await add(alias)).toEqual({ saved: true });
+    expect(h.host.calledWith('session.applyDirectory')).toEqual([]);
     h.host.unknown.add('session.applyDirectory');
     await expect(add(folders[0])).rejects.toThrow(/update/);
     expect(h.index.sessions.get(appSessionId)?.additionalDirectories).toEqual([]);

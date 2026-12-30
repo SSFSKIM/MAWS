@@ -99,6 +99,16 @@ describe('the frame binds its chips to the setup intent or to the live session',
     });
   });
 
+  it('can save a folder already live after a failed write, even when the answer is late', async () => {
+    const { client, invoke } = bridge({
+      'session.addDirectory': { ok: false, error: { issues: { pending: 'save' } } },
+      'remote.outcome': { ok: true, value: { ok: true, value: { saved: false } } },
+    });
+    const b = liveBindings(status(APP), record(APP), { models: null, directories: ['/a'] }, client);
+    expect(await b.directories.set(['/a', '/a'])).toMatchObject({ ok: false, error: expect.stringContaining('couldn’t be saved') });
+    expect(invoke.mock.calls).toEqual([['session.addDirectory', { appSessionId: APP, directory: '/a' }], ['remote.outcome', { act: 'save' }]]);
+  });
+
   it('applies a live session’s model, effort and directories through C3, and keeps location and branch read-only', async () => {
     const saved = { ok: true, value: { saved: true } };
     const { client, invoke } = bridge({ 'session.setModel': { ok: true, value: { ok: true, error: null, code: null } }, 'session.addDirectory': saved });
