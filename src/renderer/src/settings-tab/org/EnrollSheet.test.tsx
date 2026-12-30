@@ -24,7 +24,7 @@ afterEach(() => {
 const CODE = 'mawsenroll2.eyJodWIiOiJodHRwczovL2h1YiJ9-the-secret-k-within';
 const EXPIRES = '2026-10-28T13:00:00.000Z';
 const CANDIDATE = { name: 'gpu-box', ref: 'GpuBoxRef00000000011', keyId: 'gpuBoxKeyId0011', digest: 'candidateDigest0011' };
-const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', ...patch });
+const enrolling = (patch: Partial<NonNullable<OrgEnrollingStatus>> = {}): OrgEnrollingStatus => ({ generation: 1, name: 'gpu-box', replace: null, expires: EXPIRES, candidate: null, problem: null, owner: 'sheet', beside: true, ended: null, ender: null, holder: null, ...patch });
 const started: EnrollStartResult = { ok: true, code: CODE, expires: EXPIRES, generation: 1 };
 
 function deferred<T>() {
@@ -89,7 +89,7 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     await choose(await found('mini'), 'Actions for mini', 'Re-enroll…'); // its row's "…" menu (the word cut, G173)
     const sheet = await screen.findByRole('dialog', { name: 'Re-enroll mini' });
     expect(within(sheet).queryByRole('textbox')).toBeNull();
-    expect(within(sheet).getByText('mini keeps its ref and its owners. The key it posts replaces its old one, which is retired.')).toBeTruthy();
+    expect(within(sheet).getByText('mini gets a new key. It stays the same machine, with the same owners and the same rights for others.')).toBeTruthy();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a code' }));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toEqual([{ name: 'mini', replace: MINI }]));
     emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI }) }));
@@ -189,5 +189,157 @@ describe('the enrollment sheet’s run, at the state boundary (fix wave)', () =>
     // and no other: a run of the same name at another generation ends it, before or after
     expect(observed(answered, status({ generation: 4 }), 'org/me/dev')).toEqual({ at: 'ended', why: 'gone', generation: 3 });
     expect(observed(answered, status({ generation: 2 }), 'org/me/dev')).toEqual({ at: 'ended', why: 'gone', generation: 3 });
+  });
+});
+
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, "The app")
+describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', () => {
+  const reenroll = async (answers: Parameters<typeof renderSection>[1]) => {
+    renderSection(signing(ROOT), { 'org.enroll.start': () => started, ...answers });
+    await choose(await found('mini'), 'Actions for mini', 'Re-enroll…');
+    return screen.findByRole('dialog', { name: 'Re-enroll mini' });
+  };
+  const said = (sheet: HTMLElement, text: string | RegExp) => within(sheet).findByText(text);
+
+  it('says before the code what a new key interrupts, and where a key someone else may have goes', async () => {
+    for (const [effect, line] of [
+      [{ effect: 'works' }, 'It keeps working under its old key until you approve the new one.'],
+      [{ effect: 'stops', older: 'machine' }, /^It stops working when the code is used there, until you approve\. MAWS on it is older/],
+      [{ effect: 'stops', older: 'hub' }, /The hub is older than this MAWS\.$/],
+      [{ effect: 'unknown', silent: 'machine' }, /^MAWS can’t reach mini now\./],
+    ] as const) {
+      const sheet = await reenroll({ 'org.enroll.effect': () => effect });
+      await said(sheet, line);
+      await said(sheet, /drop the machine, and choose “Its key may be compromised”/);
+      resetHarness();
+    }
+  });
+
+  it('makes no code before it is known what that interrupts, and an older MAWS there is said to the end', async () => {
+    let answer!: (effect: { effect: 'stops'; older: 'machine' }) => void;
+    const sheet = await reenroll({ 'org.enroll.effect': () => new Promise((resolve) => (answer = resolve)) });
+    const make = () => within(sheet).getByRole('button', { name: 'Make a code' }) as HTMLButtonElement;
+    expect(make().disabled).toBe(true);
+    answer({ effect: 'stops', older: 'machine' });
+    await vi.waitFor(() => expect(make().disabled).toBe(false));
+    fireEvent.click(make());
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI, beside: true }) }));
+    await said(sheet, CODE);
+    await said(sheet, /MAWS on it is older/);
+    emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI, beside: true, candidate: CANDIDATE, expires: '2026-10-29T12:00:00.000Z' }) }));
+    await said(sheet, /^You can approve it until Thu.*It works again once you do\.$/);
+  });
+
+  it('a hub that turns out older says so with the code', async () => {
+    const sheet = await reenroll({});
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Make a code' }));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ name: 'mini', replace: MINI, beside: false }) }));
+    await said(sheet, CODE);
+    await said(sheet, /The hub is older than this MAWS\.$/);
+  });
+
+  it('a computer being enrolled as another: says as what and by whom, and starts again once that one is ended', async () => {
+    renderSection(signing(ROOT), { 'org.enroll.start': () => started, 'org.enroll.end': () => ({ ok: true, state: 'ended' }) });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'gpu-box');
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    const underWay = { id: 'f'.repeat(32), by: 'ana@example.com', since: '2026-10-29T12:00:00.000Z', mine: false };
+    emit(signing(ROOT, { enrolling: enrolling({ problem: 'held', holder: 'studio', underWay }) }));
+    await said(sheet, /^ana@example\.com has been enrolling that computer as studio since Thu/);
+    const end = within(sheet).getByRole('button', { name: 'End it and start again' });
+    expect(within(sheet).getAllByRole('button').map((b) => b.textContent), 'no second way on').toEqual(['Close', 'End it and start again']);
+    expect(document.activeElement).not.toBe(end);
+    fireEvent.submit(end.closest('form')!); // Return pressed out of habit
+    expect(sent('org.enroll.end')).toEqual([]);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
+    await vi.waitFor(() => expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }]));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
+  });
+
+  it('a name whose machine is gone: the same computer goes on under it, another gets the free name', async () => {
+    const bound: EnrollStartResult = { ok: false, reason: 'name-bound', suggest: 'studio-2' };
+    const answers = { 'org.enroll.start': (input: { name: string; same?: true }) => (input.name === 'studio' && input.same !== true ? bound : started) };
+    renderSection(signing(ROOT), answers);
+    let sheet = await openEnroll();
+    makeCode(sheet, 'studio');
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'It’s the same one' }));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toEqual([{ name: 'studio' }, { name: 'studio', same: true }]));
+
+    resetHarness();
+    renderSection(signing(ROOT), answers);
+    sheet = await openEnroll();
+    makeCode(sheet, 'studio');
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Use studio-2' }));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toEqual([{ name: 'studio' }, { name: 'studio-2' }]));
+  });
+
+  it('a name another enrollment holds: whose and since when; ended by a press, the start goes again; approved meanwhile, it says so', async () => {
+    const underWay = { id: 'e'.repeat(32), by: 'ana@example.com', since: '2026-10-28T09:00:00.000Z', mine: false };
+    const ends: string[] = ['listed', 'ended'];
+    let open = true;
+    renderSection(signing(ROOT), {
+      'org.enroll.start': () => (open ? ({ ok: false, reason: 'attempt-open', underWay } satisfies EnrollStartResult) : started),
+      'org.enroll.end': () => {
+        const state = ends.shift();
+        open = state !== 'ended';
+        return { ok: true, state };
+      },
+    });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'studio');
+    await said(sheet, /^ana@example\.com has been enrolling studio since .+\. It isn’t approved yet\. If you end it, theirs stops\.$/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
+    await said(sheet, 'studio was approved in the meantime and is in your org.');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
+    expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }, { id: underWay.id }]);
+  });
+
+  it('who keeps rights is what the machine’s own ledger says: not who is only being given some, and whose are only asked back still do', async () => {
+    renderSection(signing(ROOT), {
+      'org.enroll.start': () => started,
+      'org.grants.view': () => ({
+        ok: true,
+        ref: CANDIDATE.ref,
+        live: true,
+        asOf: null,
+        missing: [],
+        digest: null,
+        grants: [
+          { member: 'new-one', rights: ['machine-admin'], version: 1, state: 'pending' },
+          { member: 'leaving', rights: [], version: 3, state: 'pending', now: ['shell'] },
+        ],
+      }),
+    });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'gpu-box');
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, expires: '2026-10-29T12:00:00.000Z' }) }));
+    await said(sheet, /^These people keep their rights on it: [^()]+ \(terminal\)\.$/);
+  });
+
+  it('beside what to compare: who keeps rights and until when; an approval another change overtook leaves Approve; an end says who', async () => {
+    renderSection(signing(ROOT), {
+      'org.enroll.start': () => started,
+      'org.grants.view': () => ({ ok: true, ref: CANDIDATE.ref, live: true, asOf: null, missing: [], digest: null, grants: [{ member: 'nobody', rights: ['spawn', 'shell'], version: 1, state: 'on-machine' }] }),
+      'org.enroll.approve': () => ({ ok: false, reason: 'overtaken', kept: false }) satisfies SignResult,
+    });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'gpu-box');
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, expires: '2026-10-29T12:00:00.000Z' }) }));
+    await said(sheet, /^These people keep their rights on it: .+ \(sessions and terminal\)\.$/);
+    await said(sheet, /^You can approve it until Thu/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Approve…' }));
+    await said(sheet, /Another change to the org was signed first\. Nothing was changed: approve again\./);
+    expect((within(sheet).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(false);
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, problem: 'ended', ended: 'time' }) }));
+    await said(sheet, 'It wasn’t approved within a day, so it ended. Nothing was changed.');
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE, problem: 'ended', ended: 'member', ender: { name: 'Ana', you: false } }) }));
+    await said(sheet, 'Ana ended this enrollment. Nothing was changed.');
+    emit(signing(ROOT, { enrolling: enrolling({ candidate: null, problem: 'ref-taken', holder: 'mini' }) }));
+    await said(sheet, /^That computer has the same MAWS identity as mini/);
   });
 });

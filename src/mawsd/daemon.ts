@@ -144,7 +144,7 @@ import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models'; // P5 O7 M9
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
-import { everyPty } from '@shared/terminal/every-pty'; // RW9 F5
+import { everyPty, ptysCounted } from '@shared/terminal/every-pty'; // RW9 F5
 import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
@@ -493,6 +493,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         onDemand: true,
         detached: {
           buildPolicy: 'replace',
+          counted: ptysCounted, // RW11 H5
           files: ptyHostFiles(paths.ptyHost),
           identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
           start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },

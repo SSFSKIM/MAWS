@@ -88,6 +88,7 @@ import { Actions } from './actions';
 import { runCli } from './cli';
 import { EndpointActions, type EffectResult } from './endpoint-actions';
 import { Forwards } from './forwards';
+import { HeldAttempt } from './attempt';
 import { current, delegationLapsed, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { Freshness } from './freshness';
 import { Gate } from './gate';
@@ -414,6 +415,8 @@ export class Endpoint implements EndpointModule {
   #stopped = false;
   /** Records the hub refused for now, tried again while the connection lasts. */
   readonly #retries = new RecordRetries();
+  /** The enrollment under way beside the one in force (RW11 H3); null before `start`. */
+  #attempt: HeldAttempt | null = null;
   /** The changes of the enrollment begun, one after another (`EnrollContext.lifecycle`). */
   #lifecycle: Promise<unknown> = Promise.resolve();
   /**
@@ -643,6 +646,7 @@ export class Endpoint implements EndpointModule {
           this.registry.hubWelcomed();
           this.peerRpc.hubWelcomed(capabilities);
           void this.syncNow();
+          void this.#attempt?.look();
           void this.endpointRecords.issue();
           void this.listings.welcome().then(() => this.notifier.welcome());
         },
@@ -665,7 +669,10 @@ export class Endpoint implements EndpointModule {
         ...(this.store === null ? {} : { storeAsk: (frame: StoreAskFrame) => this.store?.asked(frame) }),
         confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
-        stopped: () => this.#syncRl10(),
+        stopped: () => {
+          this.#syncRl10();
+          void this.#attempt?.look(); // RW11 H3: the credential refused may be the one its attempt took the place of
+        },
         refusal: (refusal) => {
           log(`endpoint: the hub refused a \`${refusal.frame}\` frame: ${refusal.status} ${refusal.error}`);
           this.#refused(refusal);
@@ -1308,6 +1315,35 @@ export class Endpoint implements EndpointModule {
     });
     this.#state = state;
     this.#org = org;
+    this.#attempt = new HeldAttempt({
+      state,
+      org,
+      deps: this.deps,
+      log,
+      hold: () => services.hold('the look at an enrollment under way'),
+      recordsMoved: () => this.enrollContext().recordsMoved(),
+      switched: (key, head, resumed) => {
+        this.enrollContext().keyChanged(key);
+        // another chain than the one held before: everything that follows a head follows this one
+        if (head !== null) this.#adopted({ previous: null, head, rewound: false, removed: { members: [], devices: [], keys: [] } });
+        else if (resumed && org.ready) this.#follow(org.head(), false);
+      },
+      interrupted: () => {
+        // What is on disk is part the one enrollment and part the other: no key speaks, over any channel or link, until
+        // `switched`, or a restart, which finishes the change before it serves.
+        this.#key = null;
+        this.#judgments++;
+        this.#speaks = false;
+        this.#syncRl10();
+        this.peerRpc.closeAll('removed');
+        this.channels.keyReplaced('');
+        void this.hub.stop();
+        this.hub.reset();
+        this.links.hub = { connected: false };
+        this.#reach?.judge();
+        this.registry.statementsMoved();
+      },
+    });
     // What notify told the hub before a restart, read before anything below feeds it.
     this.notifier.restore();
     // Lane B's live events and their availability (none at start; an app's attachment, or P5 O3-D's permanent link), for
@@ -1362,6 +1398,8 @@ export class Endpoint implements EndpointModule {
     if (state.refusing !== null) return;
     // A provisioning interrupted mid-set (O14 M1) is whole again before anything below reads the directory.
     await completeProvisioning(state, org, log, () => this.rl10.forgetRecords());
+    // So is a machine changing over to the key of an attempt that was listed (RW11 H3).
+    await this.#attempt.restore();
     // FV2: Fleet View's reader hears sminos's link from its first telling, so before RL10 can serve
     this.#fleet?.start();
     this.#tasks?.start(); // H3: the board's kind hears sminos's link from its first telling too
@@ -1394,6 +1432,7 @@ export class Endpoint implements EndpointModule {
     const env = this.#options.env ?? process.env;
     if (services.machine.kind === 'unit' || env.MAWS_ENDPOINT_DIRECT === '1') this.#direct = this.#listener(env);
     if (state.enrolled) this.#keepSynced();
+    this.#attempt.start();
     // the hosted store: the kinds' watches and the slow pass, once the directory is whole; nothing is called before a
     // `store-ask` names a link
     if (this.store !== null) {
@@ -1408,6 +1447,7 @@ export class Endpoint implements EndpointModule {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#attempt?.stop();
     this.#reach?.stop(); // C6.4 (R6): the registration withdrawn first, before anything it describes ends
     this.#retries.clear();
     if (this.#timer !== null) clearInterval(this.#timer);
@@ -1477,6 +1517,7 @@ export class Endpoint implements EndpointModule {
     return {
       state: parts.state,
       org: parts.org,
+      attempt: this.#attempt as HeldAttempt,
       ref: parts.services.machine.ref,
       deps: this.deps,
       log: (line) => parts.services.log(line),
@@ -1542,7 +1583,9 @@ export class Endpoint implements EndpointModule {
   async #unenroll(): Promise<{ aside: string; keyIds: string[] }> {
     const parts = this.parts;
     if (parts === null) throw new Error('the endpoint has not started');
+    const leftAttempt = this.#attempt?.leaving();
     const result = await parts.org.exclusive(() => parts.state.unenroll(this.deps.now()));
+    leftAttempt?.(); // RW11 H3: its key is destroyed with the rest; the hub hears that nobody waits
     // C6.3 (§Q5): the count ends with the enrollment: its watch stops (nothing more is written of it), and the notifier
     // reads the state as it is now (its files moved aside: nothing told, nothing kept), so a new enrollment counts anew
     this.sheetCount?.stop();
@@ -1825,24 +1868,31 @@ export class Endpoint implements EndpointModule {
     const parts = this.parts;
     if (parts === null) return;
     this.artifactRanks.clear(); // P5 O7 M5a: before anything re-checks under the new head
+    // RW11 H3: a head that lists the key of the attempt held is taken with it, before it is judged by the key it retires.
+    this.#attempt?.adopted(change.head);
     // Removal closes at once, before anything else hears of the new head (M4): the machine's own standing first, then
     // each device's.
     if (!this.#plainlyStands(change.head)) {
       this.#judgments++;
       this.#stand(false);
     }
-    this.channels.adopted(change.head.state);
+    const { members, devices, keys } = change.removed;
+    if (members.length + devices.length + keys.length > 0) {
+      parts.services.log(`endpoint: org state ${change.head.state.version}${change.rewound ? ' (a recovery rewind)' : ''} removed ${members.length} member(s), ${devices.length} device(s), revoked ${keys.length} key(s)`);
+    }
+    this.#follow(change.head, change.previous === null);
+  }
+
+  /** What follows from the head now held, but for the machine's own standing; `first`: this enrollment's first. Again where a failed write cut it short (RW11 H3). */
+  #follow(head: SignedOrgState, first: boolean): void {
+    this.channels.adopted(head.state);
     this.peerRpc.adopted();
     // A notice's read chased no further than this head (`#chase`).
     if (this.#target > 0 && !this.#short()) this.#chase();
-    const log = (line: string) => parts.services.log(line);
-    void stateHash(change.head.state).then((hash) => (this.#headHash = hash));
-    const { members, devices, keys } = change.removed;
-    if (members.length + devices.length + keys.length > 0) {
-      log(`endpoint: org state ${change.head.state.version}${change.rewound ? ' (a recovery rewind)' : ''} removed ${members.length} member(s), ${devices.length} device(s), revoked ${keys.length} key(s)`);
-    }
-    this.#endRevokedGrants(change.head.state, log);
-    this.#followLegacy(change.head.state, change.previous === null, log);
+    const log = (line: string) => this.#services?.log(line);
+    void stateHash(head.state).then((hash) => (this.#headHash = hash));
+    this.#endRevokedGrants(head.state, log);
+    this.#followLegacy(head.state, first, log);
     void this.#judge();
     // The machine's owners or the admins may have changed: `@machine` listings are re-issued.
     void this.listings.refresh();
