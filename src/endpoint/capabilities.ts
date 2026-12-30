@@ -230,6 +230,9 @@ export const LATER_CAPABILITIES = [
   'rl2.delete-conversation',
   'rl2.remove-worktree',
   'rl2.side-threads', // SIDE_THREADS_CAPABILITY (RW10 G10): side.thread.open, a comment's pictures in it as their bytes
+  // RW10 G11 (docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md): this endpoint tells a member who owns the
+  // machine how it is set up (`machine.customized`), while its engine host can say it.
+  'rl2.machine-customized', // MACHINE_CUSTOMIZED_CAPABILITY
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

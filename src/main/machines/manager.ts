@@ -103,6 +103,7 @@ interface Entry {
   since: string;
   /** U9: whether the signed-in member owns the machine, as the roster says (an RL2 machine's alone); undefined when unsaid. */
   owner?: boolean | undefined;
+  mine?: true | undefined;
 }
 
 export function createConnectionManager(deps: ConnectionManagerDeps): ConnectionManager {
@@ -162,6 +163,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         ...(capabilities === null ? {} : { capabilities: [...capabilities] }),
         ...(build === null ? {} : { build }),
         ...(entry.dir === null && entry.owner !== undefined ? { owner: entry.owner } : {}), // U9: an RL2 machine's alone
+        ...(entry.dir === null && entry.mine === true ? { mine: true as const } : {}),
         ...(said === undefined ? {} : { said }),
         ...(pressed === undefined ? {} : { pressed }),
         ...(upkeep === undefined ? {} : { upkeep }),
@@ -252,15 +254,16 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
           held.name = machine.name;
           differs = true;
         }
-        if (held.owner !== machine.owner) {
+        if (held.owner !== machine.owner || held.mine !== machine.mine) {
           held.owner = machine.owner;
+          held.mine = machine.mine;
           differs = true;
         }
         continue;
       }
       if (machine.ref === local) continue;
       const link = remote.connect(machine) as Described;
-      const entry: Entry = { dir: null, link, ref: machine.ref, name: machine.name, state: 'connecting', since: new Date().toISOString(), ...(machine.owner === undefined ? {} : { owner: machine.owner }) };
+      const entry: Entry = { dir: null, link, ref: machine.ref, name: machine.name, state: 'connecting', since: new Date().toISOString(), ...(machine.owner === undefined ? {} : { owner: machine.owner }), ...(machine.mine && { mine: true }) };
       remoteEntries.set(machine.ref, entry);
       differs = true;
       let described = '';

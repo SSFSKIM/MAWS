@@ -113,7 +113,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
     <PagePlaceContext.Provider value={place}>
       <div ref={box} tabIndex={-1} data-page-tab={kind} onKeyDown={onKeyDown} onScrollCapture={onScroll} {...held} className="@container/page-tab flex h-full min-h-0 min-w-0 flex-col bg-bg text-ui text-fg outline-none">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <PageBody key={to.kind === 'machine' ? to.ref : kind} destination={to} />
+          <PageBody key={to.kind === 'machine' ? `${to.ref} ${to.view ?? ''}` : kind} destination={to} />
         </div>
       </div>
     </PagePlaceContext.Provider>

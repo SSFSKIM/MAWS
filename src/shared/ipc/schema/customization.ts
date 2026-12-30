@@ -1,6 +1,9 @@
 // UX2-K: cold, read-only configured inventory for Customize. These rows are not engine observations or connection
 // state. Only display metadata crosses IPC; a server's URL, command, arguments, headers and environment never do.
 import * as z from 'zod';
+import { BesideSchema } from '../../customized/beside';
+import { LookInputSchema, LookSchema } from '../../customized/contract';
+import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
 
 // A normal coverage boundary, not a configuration read failure: a mark on the wire, which the window finds by equality
@@ -89,9 +92,20 @@ export const SkillFileOutputSchema = z.discriminatedUnion('status', [
 ]);
 export type SkillFileOutput = z.infer<typeof SkillFileOutputSchema>;
 
+// RW10 G11. `not-offered`: its MAWS, or the engine host that runs there, is older. `gone`: it isn't this person's to read
+// (any more). `here`, `there`: that side couldn't be looked at.
+export const BesideAnswerSchema = z.discriminatedUnion('is', [
+  z.strictObject({ is: z.literal('read'), at: z.string(), beside: BesideSchema }),
+  z.strictObject({ is: z.literal('unread'), why: z.enum(['offline', 'not-offered', 'gone', 'here', 'there']) }),
+]);
+export type BesideAnswer = z.infer<typeof BesideAnswerSchema>;
+
 export const commands = {
   'customization.inventory': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: CustomizationInventorySchema, owner: 'engine-host' },
   'customization.serverEndpoints': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: z.strictObject({ servers: z.array(CustomizationEndpointSchema), pluginServers: z.array(CustomizationPluginEndpointSchema).optional() /* UX wave U11h (§A): absent from an earlier build */ }), owner: 'engine-host' }, // P4-AGG M4, main-only
+  'customization.look': { input: LookInputSchema, output: LookSchema, owner: 'engine-host' }, // RW10 G11, main-only: this machine's half of a comparison, with a key the window never has
+  // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
+  'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },
   'customization.skillFile': { input: z.strictObject({ cwd: AbsolutePath.nullable(), path: AbsolutePath, app: z.enum(SKILL_FILE_APPS) }), output: SkillFileOutputSchema, owner: 'main' }, // UX wave U11
 } as const satisfies Record<`customization.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 export const events = {} as const;

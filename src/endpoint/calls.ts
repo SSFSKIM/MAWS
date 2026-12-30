@@ -100,6 +100,9 @@
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { sendHistory } from './history-window';
 import { randomUUID } from 'node:crypto';
+import { MACHINE_CUSTOMIZED_CALL, type Customized, type Look, type LookInput } from '@shared/customized/contract';
+import { marksUnder } from '@shared/customized/marks';
+import { mawsOf } from '@shared/customized/maws';
 import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
@@ -107,7 +110,8 @@ import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
-import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import type { CommandOutput } from '@shared/ipc/schema';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
@@ -589,6 +593,7 @@ export class Calls {
     else if (m.name === 'fs.unfollow' && row?.executor === 'engine-host' && !this.ctx.engineHostLists(FOLLOW_OWNERS_CAPABILITY)) run = Promise.resolve(this.#unownedUnfollow());
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
+    else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
     else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
@@ -627,6 +632,7 @@ export class Calls {
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
       if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
+      if (m.name === MACHINE_CUSTOMIZED_CALL && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
       answer(made);
@@ -909,6 +915,24 @@ export class Calls {
       if (moved()) throw new DecisionMoved(); // while the protected folder was looked up
       keep?.(member);
       return result;
+    };
+  }
+
+  /**
+   * RW10 G11: how the machine is set up, as its engine host states it, with MAWS's own settings beside it. It goes only
+   * while the decision stands, asked again in the step the answer is sent. What failed is named by no word of its own: an
+   * error of a program there can quote what is configured.
+   */
+  async #customized(dispatch: EndpointServices['dispatch'], m: CallMessage, decision: Granted): Promise<Result | Step> {
+    const stands = () => { if (decision.stands?.() === false) throw new DecisionMoved(); };
+    stands();
+    if (!this.ctx.engineHostOffers(ENGINE_LOOK_CAPABILITY)) return { ok: false, code: 'not-offered' };
+    const input = m.input as LookInput;
+    const [look, own] = await Promise.all([dispatch('engine-host', 'customization.look', input), dispatch('machine', 'machineSettings.get', undefined).catch(() => null)]);
+    const maws = own?.ok === true ? mawsOf(own.value as CommandOutput<'machineSettings.get'>, marksUnder(input.key)) : { read: false, rows: [], connectors: [] };
+    return () => {
+      stands();
+      return look.ok ? { ok: true, output: { look: look.value as Look, maws } satisfies Customized } : { ok: false, code: 'unavailable' };
     };
   }
 
