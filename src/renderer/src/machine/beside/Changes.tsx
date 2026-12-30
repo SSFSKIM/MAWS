@@ -75,7 +75,7 @@ export function UnderWay({ changing, name, up, onStop, onOpen }: { changing: Cha
               return (
                 <li key={`${thing.do} ${thing.id}`} className="flex min-w-0 items-center gap-2.5 px-2 py-[5px]">
                   {at === now && up ? <span aria-hidden className={SPINNER} /> : thing.end === null ? <Ring /> : part === 'done' ? <Tick /> : <Warning />}
-                  <span className={`min-w-0 truncate ${thing.end === null && at !== now ? 'text-fg-muted' : ''}`} title={thing.id}>{nameOf(thing)}</span>
+                  <span className={`max-w-[60%] shrink-0 truncate ${thing.end === null && at !== now ? 'text-fg-muted' : ''}`} title={thing.id}>{nameOf(thing)}</span>
                   <span className="min-w-0 text-ui-sm text-fg-muted">{at === now && visit !== null ? visit.words(name) : words}</span>
                   {at === now && visit !== null && visit.act !== null && <button type="button" className={`${ROW_ACT} ml-auto shrink-0`} onClick={onOpen}>{visit.act}</button>}
                 </li>

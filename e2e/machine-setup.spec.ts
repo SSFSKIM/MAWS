@@ -382,7 +382,7 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
   const signIn = async (name: string, nth: number) => {
     await from(name, 'Sign in');
     await sheet(`Sign in to ${name} on ${NAME}`).getByRole('button', { name: 'Open the page' }).click();
-    await expect(setup(page)).toContainText('Its page is open in your browser.', { timeout: 60_000 });
+    await expect(setup(page)).toContainText('Its page is open in your browser', { timeout: 60_000 });
     await expect.poll(() => pages().length).toBe(nth);
   };
   try {

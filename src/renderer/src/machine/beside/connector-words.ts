@@ -50,7 +50,7 @@ export const connectorOption = ({ kept, required }: Option, machine: string): st
 
 /** While a sign-in waits for its page. */
 export const VISIT: Record<NonNullable<Changing['visit']>, { words: (machine: string) => string; act: string | null }> = {
-  open: { words: () => 'Its page is open in your browser. Come back once you have agreed there', act: 'Open it again' },
+  open: { words: () => 'Its page is open in your browser', act: 'Open it again' },
   ready: { words: () => 'Its page waits to be opened', act: 'Open the page' },
   port: { words: () => 'Another program on this Mac listens where the page comes back to. Quit it, then open the page', act: 'Open the page' },
   back: { words: (machine) => `You agreed. ${machine} finishes it`, act: null },

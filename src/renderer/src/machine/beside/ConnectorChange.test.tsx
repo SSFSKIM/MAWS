@@ -88,7 +88,7 @@ it('a sign-in says where its page is and opens it once more, and one that is add
   expect(more).toBeTruthy();
   cleanup();
   await page(changing({ visit: 'open' }));
-  expect(screen.getByText('Its page is open in your browser. Come back once you have agreed there')).toBeTruthy();
+  expect(screen.getByText('Its page is open in your browser')).toBeTruthy();
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('notes is being signed in on studio');
   press('Open it again');
   expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, open: AT });
