@@ -79,14 +79,16 @@ export const UNDER_WAY_MS = 5 * 60_000;
 type Asked = Pick<MachineState, 'pressed' | 'said'>;
 /** The restart asked of the part whose end nobody said yet, however long ago it was asked. */
 export const askedOf = ({ pressed }: Pick<Asked, 'pressed'>, part: RestartPart): Pressed | null => pressed?.find(({ press, stands }) => press !== 'end-older-terminals' && partOf(press) === part && (stands === 'sent' || stands === 'taken')) ?? null;
-/** Whether the restart of the part waits for a quiet moment: one that can't write what is asked serves on until then. */
-export const waits = (entry: Asked, part: RestartPart): boolean => part === 'chats' && askedOf(entry, part) !== null && entry.said?.heard?.facts?.parts.chats?.why === 'record';
+/** Chats' part can't write what is asked, by its own word. */
+const cantWrite = ({ said }: Asked): boolean => said?.heard?.facts?.parts.chats?.why === 'record';
+/** Whether the restart of the part waits for a quiet moment, which the machine took it for: one that can't write what is asked serves on until then. */
+export const waits = (entry: Asked, part: RestartPart): boolean => part === 'chats' && askedOf(entry, part)?.stands === 'taken' && cantWrite(entry);
 const isUnderWay = (entry: Asked, part: RestartPart, now: number): boolean => {
   const asked = askedOf(entry, part);
   return asked !== null && now - Date.parse(asked.at) < UNDER_WAY_MS && !waits(entry, part);
 };
 /** A restart of chats that was given up for a reason that still stands. */
-const notYet = ({ pressed }: Asked, part: RestartPart): boolean => part === 'chats' && pressed?.some(({ press, stands, why }) => press === 'restart-chats' && stands === 'undone' && why !== undefined) === true;
+const notYet = (entry: Asked, part: RestartPart): boolean => part === 'chats' && cantWrite(entry) && entry.pressed?.some(({ press, stands, why }) => press === 'restart-chats' && stands === 'undone' && why !== undefined) === true;
 /** Whether main is to look, while the machine's page is open, what has become of a restart that waits there or was given up. */
 export const looksAfter = (entry: Asked): boolean => waits(entry, 'chats') || notYet(entry, 'chats');
 
@@ -163,7 +165,7 @@ function hostFault(part: RestartPart, { is, why }: PartSays, machine: string, bl
   if (is === 'ok' || is === 'unknown') return null;
   const { runs, short, press, mends, record } = HOSTS[part];
   const it = `The part of MAWS that ${runs} on ${machine}`;
-  if (restart === 'under-way' && is !== 'restarting') return fault(part, 'service', blocks, `${it} is being restarted`, 'restarting');
+  if (restart === 'under-way' && is !== 'restarting') return fault(part, 'service', blocks, `${it} is being restarted`, 'restarting', why === 'record' ? { why } : {});
   const presses: readonly Press[] = restart === 'offered' && (mends as readonly PartSays['why'][]).includes(why) ? [press, 'check'] : ['check'];
   if (is === 'restarting') return fault(part, 'service', blocks, `${it} is restarting`, 'restarting');
   if (why === 'other-build') {
@@ -309,8 +311,9 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
 
 /** Whether this person may ask a restart of it: by its own word now, and where it takes one. */
 const mayRestart = ({ said, capabilities }: MachineState, live: boolean): boolean => live && said?.heard?.may?.manage === true && capabilities?.includes(MACHINE_RESTART_CAPABILITY) === true;
-/** Whether terminals of an older service can be ended from here. They work, so they are no fault, and only the machine's page tells of them. */
-export const endsOlder = (entry: MachineState, { phase }: Condition): boolean => entry.said?.heard?.older === true && mayRestart(entry, phase === 'up' && entry.said.heard.live);
+/** Whether terminals of an older service can be ended from here, by who may use the terminals there too, since nobody else is told of one. They work, so they are no fault, and only the machine's page tells of them. */
+export const endsOlder = (entry: MachineState, { phase, parts }: Condition): boolean =>
+  entry.said?.heard?.older === true && parts.terminals?.is === 'ok' && entry.said.heard.may?.terminal === true && mayRestart(entry, phase === 'up' && entry.said.heard.live);
 
 /**
  * Whether what runs there is told only as it was last heard, of a machine that is reached: the part that knows of it has

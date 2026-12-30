@@ -2,7 +2,7 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { awayReason, closedNow, conditionOf, endsOlder, faultWords, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, endsOlder, faultWords, looksAfter, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
 import type { Pressed } from './press';
 import type { MachineRef } from './ref';
@@ -253,6 +253,14 @@ describe('a restart that was asked for', () => {
     expect(rowWords(of(chats(record, asked('taken'), DOWN)))).toBe('doesn’t answer');
   });
 
+  it('that nobody answered for waits for no quiet moment: under way for five minutes, and then the machine is told as it is, with the press', () => {
+    const record: PartSays = { is: 'down', why: 'record' };
+    expect(of(chats(record, asked('sent', { min: 4 }))).first).toMatchObject({ words: 'The part of MAWS that runs chats on studio is being restarted', short: 'restarting', presses: [], there: null });
+    expect(of(chats(record, asked('sent', { min: 5 })))).toEqual(of(chats(record, undefined)));
+    expect(looksAfter(chats(record, asked('taken')))).toBe(true);
+    expect(looksAfter(chats(record, asked('sent')))).toBe(false);
+  });
+
   it.each(['forgotten', 'lost', 'undone', 'again'] as const)('and is %s leaves the machine told as it is, with the press again', (stands) => {
     expect(of(chats(STOPPED, asked(stands)))).toEqual(of(chats(STOPPED, undefined)));
   });
@@ -267,6 +275,9 @@ describe('a restart that was asked for', () => {
     const undone = (why?: Pressed['why']) => of(chats(record, [{ ...asked('undone')[0]!, ...(why && { why }) }])).first!;
     expect(undone().presses).toEqual(['restart-chats', 'check']);
     for (const why of ['no-room', 'no-write', 'older'] as const) expect(undone(why)).toMatchObject({ presses: ['check'], there: null });
+    const other = chats(STOPPED, [{ ...asked('undone')[0]!, why: 'no-room' }]);
+    expect(of(other), 'why that one couldn’t be mended says nothing of another fault').toEqual(of(chats(STOPPED, undefined)));
+    expect([looksAfter(chats(record, other.pressed)), looksAfter(other)]).toEqual([true, false]);
     const older = { capabilities: PEERS.slice(0, -1) };
     expect(of(chats(record, undefined, older)).first!.there).toEqual({ words: 'To restart it, see that the disk of studio has room, and run this there:', line: 'mawsd restart --engine-host' });
     expect(of(chats(STOPPED, undefined, older)).first!.there).toEqual({ words: 'To start it again, see that the disk of studio has room, and run this there. What runs there goes on:', line: 'mawsd restart' });
@@ -274,13 +285,14 @@ describe('a restart that was asked for', () => {
 });
 
 describe('terminals that run on in an older service', () => {
+  const STOPPED: PartSays = { is: 'down', why: 'stopped' };
   const older = (more: Partial<MachineState> = {}, heard: Partial<Heard> = {}) => machine(more, { older: true, ...heard });
   it('are no fault: nothing is blocked, coloured, counted or offered first for them', () => {
     expect(of(older())).toEqual(of(machine()));
   });
-  it('can be ended by who may manage the machine, where it takes that, while it answers; each fact taken away takes the press', () => {
+  it('can be ended by who may manage the machine and use its terminals, where it takes that, while it answers and says that its terminals’ part is well; each fact taken away takes the press', () => {
     const ends = (entry: MachineState) => endsOlder(entry, of(entry));
     expect(ends(older())).toBe(true);
-    for (const entry of [machine(), machine({}, null), older({ capabilities: PEERS.slice(0, -1) }), older({ capabilities: undefined }), older({}, { may: { ...MAY, manage: false } }), older({}, { may: undefined }), older({}, { live: false }), older(DOWN)]) expect(ends(entry)).toBe(false);
+    for (const entry of [machine(), machine({}, null), older({ capabilities: PEERS.slice(0, -1) }), older({ capabilities: undefined }), older({}, { may: { ...MAY, manage: false } }), older({}, { may: { ...MAY, terminal: false } }), older({}, { may: undefined }), older({}, { facts: parts({ terminals: STOPPED }) }), older({}, { facts: parts({ terminals: undefined }) }), older({}, { live: false }), older(DOWN)]) expect(ends(entry)).toBe(false);
   });
 });

@@ -46,7 +46,7 @@ export const MachineStateSchema = z.strictObject({
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): what another machine said of itself, for
   // ../../machine/condition, which makes every sentence of it. `heard`: its last statement and when, in this Mac's time;
   // `live`: the feed it came on stands on the channel there is now. `may` is of this run alone, `facts` are kept over a
-  // restart. `older`: the last look found terminals that run on in the service of an older build. `check`: what became of the last look. `signIn`: what a chat this person sees met there since that look.
+  // restart. `older`: terminals run on there in the service of an older build, by the last answer that said it. `check`: what became of the last look. `signIn`: what a chat this person sees met there since that look.
   // Main-to-renderer only.
   said: z.strictObject({
     heard: z.strictObject({ at: z.string(), live: z.boolean(), may: MaySchema.optional(), facts: FactsSchema.optional(), older: z.literal(true).optional() }).optional(),
@@ -69,8 +69,8 @@ export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSch
 export const commands = {
   'machines.list': { input: z.void(), output: MachinesSchema, owner: 'main' },
   // RW11 H1: a person looks at the machine or presses Check again: one look there where its link stands, else the link is
-  // asked to try now and the look follows if it comes up soon. What it found comes as `machines.changed`.
-  'machines.check': { input: z.strictObject({ machine: MachineRefSchema }), output: z.strictObject({ answered: z.boolean() }), owner: 'main' },
+  // asked to try now and the look follows if it comes up soon. `chats`: RW11 H5, those not started yet that hold terminals there. What it found comes as `machines.changed`.
+  'machines.check': { input: z.strictObject({ machine: MachineRefSchema, chats: StopsInputSchema.shape.chats }), output: z.strictObject({ answered: z.boolean() }), owner: 'main' },
   // RW11 H5: what a restart of a part there would stop, asked of the machine now; and the restart that question was about.
   // It goes at once or not at all, and only while the person and the machine are those the question was asked under.
   'machines.stops': { input: z.strictObject({ machine: MachineRefSchema, press: z.enum(RESTART_PRESSES), chats: StopsInputSchema.shape.chats }), output: StopsAnswerSchema, owner: 'main' },

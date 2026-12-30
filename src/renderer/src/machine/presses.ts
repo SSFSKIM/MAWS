@@ -9,6 +9,8 @@ import { ipc } from '../ipc/client';
 import { startRun } from '../machines-add/start';
 import { useLayout } from '../stores/layout';
 import { linkOf, useSshAdd } from '../stores/ssh-add';
+import { useTerminals } from '../stores/terminals';
+import { chatsHeldOn } from './there';
 
 export interface PressAct {
   label: string;
@@ -23,9 +25,10 @@ const openOrg = (): null => {
   useLayout.getState().openSettings('org');
   return null;
 };
-/** Looks at the machine, or asks its link to try now where none stands; whether it answered. */
+/** Looks at the machine, also at the terminals of older services there, or asks its link to try now where none stands; whether it answered. */
 export async function checkMachine(machine: MachineRef): Promise<boolean> {
-  const result = await ipc.invoke('machines.check', { machine });
+  const chats = chatsHeldOn(machine, useTerminals.getState().terminals);
+  const result = await ipc.invoke('machines.check', { machine, ...(chats.length > 0 && { chats }) });
   if (!result.ok) console.warn('[machine] machines.check failed', result.error.code);
   return result.ok && result.value.answered;
 }

@@ -1,6 +1,7 @@
 // The words of a restart asked of another machine (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md):
 // what its question says, why nothing was done, and what the machine's page tells of one that was asked for. That it is
-// under way is ./condition's, for every surface.
+// under way is ./condition's, for every surface. What the question says of what happens is by the machine's answer to it, and
+// never by what the page said of the part before.
 //
 // What the machine couldn't tell is said as not known, never as nothing; and where terminals end, that other people's may
 // be among them is said always, since the machine tells no manager of work they can't see.
@@ -18,33 +19,34 @@ const NOT_YET_WORDS: Record<NonNullable<Pressed['why']>, (machine: string) => st
   older: () => 'the MAWS that runs chats there is too old for it',
 };
 
-/** What the page says of the restarts that were asked for: beside a part that doesn't work, or a silence. */
+/** What the page says of the restarts that were asked for: beside a part that doesn't work, or a silence; and of one that nobody can tell of, whatever the part says. */
 export function askedWords(entry: MachineState, { parts, first }: Condition, now: number): string[] {
   const { name: machine } = entry;
   const silent = first?.kind === 'route';
   return (entry.pressed ?? []).flatMap((asked) => {
-    const { press, stands, why } = asked;
+    const { press, stands } = asked;
     if (press === 'end-older-terminals') return [];
     const part = partOf(press);
-    const is = parts[part]?.is;
-    if (is !== 'down' && is !== 'restarting') return [];
+    const { is, why: fault } = parts[part] ?? {};
     const at = atTime(Date.parse(asked.at), now);
+    if (stands === 'lost') return `${machine} can’t say whether the restart of ${part} you asked for at ${at} happened.`;
+    if (is !== 'down' && is !== 'restarting') return [];
     const it = `The restart of ${part} you asked for at ${at}`;
     const did = `You asked to restart ${part} at ${at}`;
     switch (stands) {
       case 'forgotten':
         return `${it} didn’t happen: MAWS on ${machine} itself was restarted first.`;
-      case 'lost':
-        return `${machine} can’t say whether the restart of ${part} you asked for at ${at} happened.`;
-      case 'undone':
-        return `${it} didn’t happen${why === undefined ? '' : `: ${NOT_YET_WORDS[why](machine)}`}.${parts[part]?.why === 'record' && !silent ? ` ${GO_ON}` : ''}${why === undefined || why === 'older' ? '' : ` Free some space on ${machine}, then it can be asked for again.`}`;
+      case 'undone': {
+        const why = fault === 'record' ? asked.why : undefined; // why that one couldn't be mended
+        return `${it} didn’t happen${why === undefined ? '' : `: ${NOT_YET_WORDS[why](machine)}`}.${fault === 'record' && !silent ? ` ${GO_ON}` : ''}${why === undefined || why === 'older' ? '' : ` Free some space on ${machine}, then it can be asked for again.`}`;
+      }
       case 'again':
         return `${part === 'chats' ? 'Chats' : 'Terminals'} were restarted at ${at}, as you asked, and that didn’t last.`;
     }
     if (silent) return `${did}.`; // which a restart of a part is no reason for
     if (waits(entry, part)) return `${did}. It happens at the next moment when none of MAWS’s tools is at work there. ${GO_ON}`;
     if (is === 'restarting' || !TOO_LONG(asked, now)) return `${did}.`;
-    return stands === 'sent' ? `${did}. ${machine} hasn’t said yet whether it did.` : `${did}, and that hasn’t helped.`;
+    return stands === 'sent' ? `${machine} can’t say yet whether the restart of ${part} you asked for at ${at} happened.` : `${did}, and that hasn’t helped.`;
   });
 }
 
@@ -58,7 +60,7 @@ export function olderWords({ name: machine, pressed }: MachineState, now: number
   const then =
     asked.stands === 'lost' ? `${machine} can’t say whether it ended them, as you asked at ${at}.`
     : asked.stands === 'undone' ? `They weren’t ended when you asked at ${at}.`
-    : asked.stands === 'sent' ? `You asked to end them at ${at}. ${machine} hasn’t said yet whether it did.`
+    : asked.stands === 'sent' ? `${machine} can’t say yet whether it ended them, as you asked at ${at}.`
     : `You asked to end them at ${at}, and some still run.`;
   return { words: `${run} ${then}`, offered: true };
 }
@@ -77,12 +79,12 @@ const TITLE: Record<RestartPress, [title: (machine: string) => string, act: stri
   'end-older-terminals': [(machine) => `End the older terminals on ${machine}?`, 'End terminals'],
 };
 
-/** What is asked before a restart: `why`, the part's own word for what is the matter with it. */
-export function questionOf(press: RestartPress, why: Fault['why'], machine: string, { stops, goesOn, known }: StopsAsked): Question {
+/** What is asked before a restart, by what the machine said it would do now. */
+export function questionOf(press: RestartPress, machine: string, { quiet, stops, goesOn, known }: StopsAsked): Question {
   const [title, act] = TITLE[press];
-  const quiet = press === 'restart-chats' && why === 'record';
+  const terminals = press !== 'restart-chats' && (stops.length > 0 || !known.stops); // some end, or may
   const ends =
-    press !== 'restart-chats' && (stops.length > 0 || !known.stops)
+    terminals
       ? [...(stops.length === 0
         ? [press === 'end-older-terminals' ? 'Every older terminal there. Which ones run isn’t known.' : 'Every terminal there. Which ones run isn’t known.']
         : ['What runs in them ends with them.', ...(known.stops ? [] : ['Others may end too. Which ones isn’t known.'])]), 'Terminals other people opened there may be among them.']
@@ -94,7 +96,7 @@ export function questionOf(press: RestartPress, why: Fault['why'], machine: stri
     title: title(machine), act, stops: ends,
     lead:
       quiet ? 'It happens at the next moment when none of MAWS’s tools is at work there. Until then chats go on as they are.'
-      : press === 'restart-terminals' && why === 'other-build' ? 'Another version of MAWS still runs the terminals there. It is asked to end, and this one takes over.'
+      : press === 'restart-terminals' && terminals ? 'Another version of MAWS still runs the terminals there. It is asked to end, and this one takes over.'
       : null,
     goesOn:
       known.goesOn ? (goesOn.length > 0 ? [] : ['Nothing else of yours runs there.'])

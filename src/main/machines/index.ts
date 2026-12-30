@@ -94,7 +94,7 @@ export function startMachines(deps: MachinesDeps): Machines {
   const onFocus = () => remote.probeAll('focus');
   app.on('browser-window-focus', onFocus);
   deps.register('machines.list', () => ({ machines: manager.list() }));
-  deps.register('machines.check', async ({ machine }) => ({ answered: (await said?.check(machine as MachineRef)) ?? false }));
+  deps.register('machines.check', async ({ machine, chats }) => ({ answered: (await said?.check(machine as MachineRef, chats)) ?? false }));
   deps.register('machines.stops', async ({ machine, press, chats }) => (await presses?.stops(machine as MachineRef, press, chats)) ?? { answered: false, why: 'offline' });
   deps.register('machines.restart', async ({ machine, question }) => (await presses?.restart(machine as MachineRef, question)) ?? { is: 'refused', why: 'offline' });
   deps.register('machines.waiting', ({ machine }) => presses?.waiting(machine as MachineRef));
@@ -129,7 +129,7 @@ export function startMachines(deps: MachinesDeps): Machines {
             manager.moved();
           },
         }));
-        presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), check: (machine) => follows.check(machine), changed: () => manager.moved() });
+        presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
       }
       manager.moved();
     },

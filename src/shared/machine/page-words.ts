@@ -32,7 +32,7 @@ export interface Head {
 }
 
 const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>> = {
-  chats: (_, { why }) => (why === 'record' ? 'No chat there can be started or answered until then.' : 'No chat there can be started, read or answered until it runs again.'),
+  chats: (_, { why, short }) => `No chat there can be started${why === 'record' ? ' or answered' : ', read or answered'} until ${why === 'record' && short !== 'restarting' ? 'then' : 'it runs again'}.`,
   terminals: () => 'No terminal there can be opened or used until it runs again.',
   'claude-missing': () => 'Chats there get no answer until it is.',
   'claude-signed-out': () => 'Chats there get no answer until somebody signs in.',
