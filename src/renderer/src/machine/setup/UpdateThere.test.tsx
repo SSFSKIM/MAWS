@@ -122,7 +122,7 @@ it('gives the line to copy where the shell ends before its first prompt', async 
   press('Open a terminal there');
   await past(50);
   pty.alive = false;
-  act(() => main!.emit('pty.exit', { ptyId: pty.id, exitCode: 1, signal: null }, OTHER_MACHINE));
+  act(() => main!.emit('pty.exit', { ptyId: pty.id, exitCode: 1, signal: null } as never, OTHER_MACHINE));
   await past(50);
   expect(dialog()!.textContent).toContain(READY.gone('mini-linux'));
   expect(dialog()!.querySelector('[data-setup-line] code')!.textContent).toBe(LINE);
