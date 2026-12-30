@@ -7,10 +7,10 @@ import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support/fixtures';
-import { launchOf, numbers } from '../../../test/support/launches';
+import { everyKind, launchOf, numbers } from '../../../test/support/launches';
 import { contentOf, openingOf } from '../../../test/support/launch-window';
-import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import { isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
+import { EVENT_KINDS, SessionEventSchema, type SessionEvent } from '@shared/graph/events';
+import { marksApart, SMALLEST_EVENT_BYTES, smallestOf, isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
 import { rowsOf, turnRows, withAllExpanded } from '../../renderer/src/transcript/model/derive';
@@ -294,5 +294,24 @@ describe('an opening of the engine’s recorded sessions', () => {
       expect(pieces.filter((event) => !held.has(event.id)), `${pass}/${name}`).toEqual([]);
     }
     expect(interrupted, 'the recordings hold one').toBeGreaterThan(5);
+  });
+});
+
+describe('first answer', () => {
+  it('has a valid smallest form for every real kind, including an oversized question, command and pane list', () => {
+    const all = everyKind();
+    expect(all.map((event) => event.kind).sort()).toEqual([...EVENT_KINDS].sort());
+    const huge = '안녕'.repeat(200_000);
+    for (const event of [...all, ev('tool.use', { toolName: 'AskUserQuestion', input: { questions: [{ question: huge }] } }),
+      ev('question.requested', { questions: [{ question: huge, header: 'Which', options: [], multiSelect: false }] }),
+      ev('user.message', { content: huge }), ev('assistant.block.delta', { textDelta: huge }),
+      ev('tool.result', { content: Array(1000).fill({ type: 'text', text: 'small' }) })]) {
+      const small = smallestOf(event);
+      expect(small).not.toBeNull();
+      const { events, light } = marksApart([small!]);
+      expect(SessionEventSchema.parse(events[0])).toMatchObject({ id: event.id, kind: event.kind, ...('toolUseId' in event && { toolUseId: event.toolUseId }) });
+      expect(Buffer.byteLength(JSON.stringify({ events, light }))).toBeLessThanOrEqual(SMALLEST_EVENT_BYTES);
+      if (Buffer.byteLength(JSON.stringify(event)) > SMALLEST_EVENT_BYTES) expect(light).toHaveLength(1);
+    }
   });
 });
