@@ -12,8 +12,8 @@ import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
 import { plainAddress, plainCommand } from '@shared/customized/plain';
 import type { CatalogItem } from '@shared/ipc/schema/catalog';
-import { isMcpName, isMcpUrl, type McpEntry, type McpPair } from '@shared/plugins/cli';
-import { patternCheck } from '@shared/plugins/connector-url';
+import { isMcpName, type McpEntry, type McpPair } from '@shared/plugins/cli';
+import { takesAddress } from '@shared/plugins/connector-url';
 
 /** This Mac's own: `word` as the statement has it; `entry` null: it has something in it that can't be given to another. */
 export interface OwnConnector { id: string; word: string; entry: McpEntry | null }
@@ -31,14 +31,13 @@ export const connectorsToRead = ({ connectors }: Beside, of?: Thing): string[] =
 export function listedConnector({ install: route, scanBlocked }: CatalogItem, of: Thing, there: Look): ConnectorLine | null {
   if (route.kind !== 'connector' || scanBlocked !== null || of.do !== 'connector-add' || !isMcpName(of.id) || !there.connectors.read || there.connectors.rows.some(({ id }) => id === of.id)) return null;
   const { url, urlOptions, urlPattern, transport } = route;
-  const among = urlOptions.map(({ url: at, label }) => ({ url: at, label }));
-  const takes = (at: string): boolean => isMcpUrl(at) && (among.length > 0 ? among.some((each) => each.url === at) : urlPattern !== null && patternCheck(at, urlPattern) === 'match');
+  const address = { among: urlOptions.map(({ url: at, label }) => ({ url: at, label })), like: urlOptions.length > 0 ? null : urlPattern };
   return {
     thing: of, own: {},
-    given: { group: 'asked', from: url?.replace(/^https:\/\//, '') ?? null, options: url !== null ? [] : [{ name: ADDRESS, title: 'Its address', is: 'typed', value: null, required: true, address: { among, like: among.length > 0 ? null : urlPattern } }] },
+    given: { group: 'asked', from: url?.replace(/^https:\/\//, '') ?? null, options: url !== null ? [] : [{ name: ADDRESS, title: 'Its address', is: 'typed', value: null, required: true, address }] },
     make: (given) => {
       const at = url ?? given[ADDRESS];
-      return at === undefined || (url === null && !takes(at)) ? null : { do: 'connector-add', id: of.id, was: 'absent', entry: { type: transport, url: at, headers: [] } };
+      return at === undefined || (url === null && !takesAddress(at, address)) ? null : { do: 'connector-add', id: of.id, was: 'absent', entry: { type: transport, url: at, headers: [] } };
     },
   };
 }

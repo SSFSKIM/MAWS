@@ -20,6 +20,8 @@ import type { PluginsScope } from '@shared/plugins/cli';
 import { SECONDARY } from '../../sessions/ui';
 import { OperationLine, useManage } from '../../widgets/plugins/manage';
 import { TextButton } from '../../widgets/parts';
+import { OnMachines, useOwnMachines } from '../../machine/beside/OnMachines';
+import { ON } from '../../machine/beside/on-words';
 import { ItemImage } from '../image/ItemImage';
 import { KindWord, NoLastControl, NoMenu } from '../KindWord';
 import { NarrowRow, PathLine, useNarrowRow } from '../narrow';
@@ -101,6 +103,9 @@ export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, li
         : signInViewOf({ live, liveRead, posture, last: record, transport: row.transport });
   const busy = ops.entries.get(row.key)?.state.phase === 'working';
   const narrow = useNarrowRow();
+  // RW10 G11 P6: a connector has no page of its own, so its row unfolds what a plugin's page says
+  const others = useOwnMachines().length > 0 && row.kind === 'configured' && row.scope === 'user';
+  const [unfolded, setUnfolded] = useState(false);
   const image = <ItemImage kind="connector" seed={shown} iconUrl={iconUrl} size="row" />;
   const stateShown = state?.text ? (
     <span data-sign-in-state className={`text-ui-sm ${TONE[state.tone]}`}>
@@ -135,6 +140,7 @@ export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, li
       {/* offered once main has said which configuration this is, so the result can be tied to it */}
       {signInHere && session !== null && target !== null && fingerprint !== null && signIn(() => void startSignIn(target, fingerprint, session))}
       {!narrow && needsSession}
+      {others && <button type="button" aria-expanded={unfolded} aria-label={`${ON.others}: ${shown}`} className={BUTTON} onClick={() => setUnfolded(!unfolded)}>{ON.others}</button>}
       {remove && (
         <button type="button" aria-label={C.removeName(shown)} disabled={busy} className={BUTTON} onClick={() => askIn(row.key, remove, runIn)}>
           {C.remove}
@@ -143,9 +149,12 @@ export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, li
     </>
   );
   const operation = (
-    <div className="text-ui-sm empty:hidden">
-      <OperationLine opKey={row.key} />
-    </div>
+    <>
+      <div className="text-ui-sm empty:hidden">
+        <OperationLine opKey={row.key} />
+      </div>
+      {others && unfolded && <div className="pt-1.5 pb-0.5"><OnMachines what={{ kind: 'connector', id: row.name }} /></div>}
+    </>
   );
   return (
     <li {...marks} className="flex min-w-0 items-start gap-3 border-b border-border px-2 py-2 last:border-b-0">

@@ -20,6 +20,7 @@ import { PLUGIN_MANAGEMENT as W } from '../copy';
 import { addStepOf, argvOf, commandWords, dependencyWords, DESTRUCTIVE, overridesWords, SCOPED, scopeOf, targetOf, thenWords, uninstallsWords, writesWords, type CatalogInstall, type PluginsRequest } from './present';
 import { CATALOG_INSTALL as D } from './catalog-words';
 import { SheetDetails } from './SheetDetails';
+import { useOn } from '../../machine/beside/on';
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip } from '../../ui/tip';
 import { FOCUSABLE_WORD } from '../parts';
@@ -77,6 +78,8 @@ export function ConfirmSheet({ request, declared, env, onConfirm, onClose }: { r
   const then = thenWords(request.action, env.readySessions);
   const catalog = declared === null && request.action === 'install' ? (request.catalog ?? null) : null;
   const addStep = catalog ? addStepOf(asked) : null;
+  // RW10 G11 P6: and on the person's other machines; what is of this Mac alone is shown while it is one of them
+  const on = useOn({ what: catalog === null ? null : { kind: 'plugin', id: target }, catalog: catalog?.id ?? '', name: catalog?.name ?? '', project: scope !== 'user' });
   const writes = (paths: { configHome: string; cwd: string; globalConfig: string }) => [...new Set([...(addStep ? writesWords(addStep, paths) : []), ...writesWords(asked, paths)])];
   // The exact commands (the add step first) and the files they write: behind Details, except on the second sheet, where
   // the command is the decision.
@@ -112,9 +115,13 @@ export function ConfirmSheet({ request, declared, env, onConfirm, onClose }: { r
   return (
     <Sheet title={declared ? W.declaredTitle(target) : W.title(W.verb[request.action], target)} width="w-[min(520px,90vw)]" onClose={onClose} data-plugins-sheet={request.action}>
       <SheetForm
-        canSubmit={engine !== null && (!destructive || acknowledged)}
-        onSubmit={() => engine && onConfirm(asked, engine.binary)}
-        submitLabel={declared ? W.runIt : W.submit[request.action]}
+        canSubmit={(engine !== null || !on.here) && on.ready && (!destructive || acknowledged)}
+        onSubmit={() => {
+          on.begin();
+          if (!on.here) onClose();
+          else if (engine) onConfirm(asked, engine.binary);
+        }}
+        submitLabel={on.label ?? (declared ? W.runIt : W.submit[request.action])}
         submitClass={destructive ? DANGER : PRIMARY}
         focusSubmit={!destructive}
       >
@@ -129,7 +136,8 @@ export function ConfirmSheet({ request, declared, env, onConfirm, onClose }: { r
             </div>
           )}
           {catalog && <CatalogSummary catalog={catalog} plugin={target} scope={scope} adds={addStep !== null} />}
-          {env.engine.state === 'error' ? (
+          {on.field}
+          {!on.here ? null : env.engine.state === 'error' ? (
             <p role="alert" className="m-0 text-ui-sm text-danger">
               {env.engine.error}
             </p>
@@ -137,7 +145,7 @@ export function ConfirmSheet({ request, declared, env, onConfirm, onClose }: { r
             <QuietSpinner label={W.resolving} />
           ) : null}
           {declared && commands}
-          {scoped && (
+          {scoped && on.here && (
             <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
               <legend className="mb-1 p-0 text-ui-sm text-fg-muted">{W.scope}</legend>
               <div className="flex gap-3">
@@ -154,14 +162,14 @@ export function ConfirmSheet({ request, declared, env, onConfirm, onClose }: { r
           {fixedScope && <FixedScope scope={fixedScope} />}
           {declared && files}
           {uninstalls && <p className="m-0 text-ui-sm text-fg">{uninstalls}</p>}
-          {then !== null && <p className="m-0 text-ui-sm text-fg-muted">{then}</p>}
+          {then !== null && on.here && <p className="m-0 text-ui-sm text-fg-muted">{then}</p>}
           {destructive && (
             <label className="flex items-center gap-2 text-ui-sm text-fg">
               <input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} className={CHOICE} />
               {W.understand}
             </label>
           )}
-          {!declared && engine && (
+          {!declared && engine && on.here && (
             <SheetDetails>
               {commands}
               {files}

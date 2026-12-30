@@ -22,7 +22,10 @@ import { useCondition } from '../condition';
 import { MACHINE } from '../copy';
 import { openMachine } from '../open';
 import { checkMachine } from '../presses';
+import { openSetup } from '../beside/OnMachines';
+import { setsUp } from '../beside/SetupRow';
 import { READY } from './copy';
+import { LikeThisMac } from './LikeThisMac';
 import { canTypeOn } from './may';
 import { beginRun, endRun, useSetupRuns, type SetupRun } from './run';
 import { Line, SetupTerminal } from './SetupTerminal';
@@ -154,6 +157,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
             <Steps
               steps={ready.steps}
               grouped={!well}
+              last={(added || lead !== undefined) && ready.chat !== 'no' && setsUp(found!.entry) ? <LikeThisMac entry={found!.entry} onSee={() => (openSetup(machine), close())} /> : null}
               row={(step) => (
                 <Row
                   key={step.id} step={step} next={!well} machine={machine} name={name} run={run} may={may} elsewhere={elsewhere}
@@ -228,16 +232,18 @@ function Waiting({ machine, name, added, waited }: { machine: MachineRef; name: 
   );
 }
 
-function Steps({ steps, grouped, row }: { steps: readonly ReadyStep[]; grouped: boolean; row(step: ReadyStep): ReactNode }) {
+/** `last`: a row that is none of what a chat needs. */
+function Steps({ steps, grouped, row, last }: { steps: readonly ReadyStep[]; grouped: boolean; row(step: ReadyStep): ReactNode; last: ReactNode }) {
   const groups = grouped ? [{ label: READY.before, of: steps.filter((step) => step.id !== 'sessions') }, { label: READY.sessions, of: steps.filter((step) => step.id === 'sessions') }] : [{ label: null, of: steps }];
   return (
     <div className="flex flex-col gap-3">
       {groups.map(({ label, of }) => (
         <section key={label ?? 'all'} aria-label={label ?? undefined}>
           {label !== null && <h3 className="m-0 mb-1.5 text-ui-sm font-normal text-fg-muted">{label}</h3>}
-          <ol className="m-0 list-none divide-y divide-border border-y border-border p-0">{of.map(row)}</ol>
+          <ol className="m-0 list-none divide-y divide-border border-y border-border p-0">{of.map(row)}{!grouped && last}</ol>
         </section>
       ))}
+      {grouped && last !== null && <ol className="m-0 list-none border-y border-border p-0">{last}</ol>}
     </div>
   );
 }

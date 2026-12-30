@@ -19,6 +19,7 @@ import { leavePage } from '../projects/open';
 import { ProjectsView } from '../projects/ProjectsView';
 import { PullsPage } from '../pulls/PullsPage';
 import { FleetPage } from '../fleet-page/FleetPage';
+import { AddPage } from '../machine/beside/AddPage';
 import { SetupPage } from '../machine/beside/SetupPage';
 import { MachinePage } from '../machine/MachinePage';
 import { useLayout } from '../stores/layout';
@@ -33,7 +34,7 @@ const available = (element: Element | null): element is HTMLElement =>
   element instanceof HTMLElement && element !== document.body && element.isConnected && !element.closest('[inert], [hidden], [aria-hidden="true"]');
 
 // What is another page and not the same one at something else: every machine has its own.
-const pageKey = (at: Destination): string => (at.kind === 'machine' ? `machine:${at.ref}${at.view === undefined ? '' : `:${at.view}`}` : at.kind);
+const pageKey = (at: Destination): string => (at.kind === 'machine' ? `machine:${at.ref}${at.view === undefined ? '' : `:${at.view}`}${at.add === undefined ? '' : ':add'}` : at.kind);
 
 export function DestinationPage() {
   const destination = useLayout((s) => s.destination);
@@ -124,7 +125,7 @@ export function PageBody({ destination }: { destination: Destination }) {
     case 'pulls':
       return <PullsPage />;
     case 'machine':
-      return destination.view === 'customize' ? <SetupPage machine={destination.ref} /> : <MachinePage machine={destination.ref} />;
+      return destination.add !== undefined ? <AddPage machine={destination.ref} show={destination.add} /> : destination.view === 'customize' ? <SetupPage machine={destination.ref} /> : <MachinePage machine={destination.ref} />;
     case 'library':
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;

@@ -26,6 +26,7 @@ import { DiscoverPane } from './discover/DiscoverPane';
 import { SkillsDiscover } from './discover/SkillsDiscover';
 import type { Inventory } from './inventory';
 import { InventoryState } from './InventoryState';
+import { pluginOnMachines } from './on-machines';
 import { useOpenMine } from './open';
 import { dropOpenRequest, useClearSearch, useCustomizePage, useOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { usePlace, WithoutReload } from './place';
@@ -132,7 +133,7 @@ function PluginsAt({ directory, show, onDetail, toList }: { directory: string; s
   );
   return (
     <div data-customize-body="plugins" className="flex min-h-0 flex-1 flex-col px-1 pt-2">
-      <PluginsList library={library} session={session} selection={rowSelection} search={{ text, clear: clearSearch }} />
+      <PluginsList library={library} session={session} selection={rowSelection} search={{ text, clear: clearSearch }} onMachines={pluginOnMachines} />
     </div>
   );
 }

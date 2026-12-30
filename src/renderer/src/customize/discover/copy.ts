@@ -45,6 +45,9 @@ export const DISCOVER = {
   // a card
   add: 'Add',
   addName: (name: string) => `Add ${name}`,
+  addTo: (machine: string) => `Add to ${machine}`, // another machine's Discover (RW10 G11, P6)
+  addNameTo: (name: string, machine: string) => `Add ${name} to ${machine}`,
+  installedOn: (machine: string) => `Installed on ${machine}`,
   adding: 'Adding', // ticket 815: why the + is greyed while its change runs
   view: (name: string) => `View ${name}`,
   installed: 'Installed',

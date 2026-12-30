@@ -15,6 +15,7 @@ import { ToolsLine } from '../ToolsLine';
 import { DISCOVER as D } from './copy';
 import { useCatalogHome, useCatalogRefresh, useCatalogSources } from './read';
 import { NO_CHOICES, useDiscoverStore, useSetChoices } from './store';
+import { useWhose } from './whose';
 
 type Tab = CatalogTab; // P4-AGG M4: Connectors too
 const CHIPS: readonly CatalogChip[] = ['anthropic', 'partner', 'community', 'added'];
@@ -106,6 +107,7 @@ export function FilterRow({ tab, cwd }: { tab: Tab; cwd: string | null }) {
   const choices = useDiscoverStore((s) => s[tab]);
   const setChoices = useSetChoices();
   const home = useCatalogHome(tab, cwd);
+  const whose = useWhose();
   const categories = home.data?.categories ?? [];
   const words: Record<string, string> = { [ANY]: D.anyCategory, ...Object.fromEntries(categories.map((c) => [c.value, `${c.title} · ${c.total}`])) };
   const toggle = (chip: CatalogChip) => setChoices(tab, { chips: choices.chips.includes(chip) ? choices.chips.filter((c) => c !== chip) : [...choices.chips, chip] });
@@ -139,10 +141,11 @@ export function FilterRow({ tab, cwd }: { tab: Tab; cwd: string | null }) {
           <span className="text-ui-sm text-fg-muted">{choices.category ? null : D.category}</span>
         </span>
       )}
-      <label className="inline-flex h-7 items-center gap-1.5 px-1 text-ui-sm text-fg-muted">
+      {/* main narrows by what this Mac has */}
+      {whose === null && <label className="inline-flex h-7 items-center gap-1.5 px-1 text-ui-sm text-fg-muted">
         <input type="checkbox" checked={choices.notInstalled} onChange={(event) => setChoices(tab, { notInstalled: event.target.checked })} className="accent-accent" />
         {D.notInstalled}
-      </label>
+      </label>}
       {choices.source && <Removable name={choices.source.title} onRemove={() => setChoices(tab, { source: null })} />}
       {choices.category && <Removable name={choices.category.title} onRemove={() => setChoices(tab, { category: null })} />}
       {(choices.chips.length > 0 || choices.notInstalled || choices.source || choices.category) && (
