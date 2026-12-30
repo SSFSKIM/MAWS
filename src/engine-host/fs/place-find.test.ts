@@ -96,6 +96,18 @@ describe('history.find', () => {
     stop();
   });
 
+  it('finds an agent message once in either direction, not its envelope or its tool result', async () => {
+    const { all, stop } = setup(
+      user('u', null),
+      reply('a', 'u', { type: 'tool_use', name: 'MessageAgent', id: 'm', input: { to: 'parent', message: 'the needle' } }),
+      user('r', 'a', [{ type: 'tool_result', tool_use_id: 'm', content: 'the needle sent' }]),
+      { ...user('p', 'r', '<agent-message from="worker">\nfound the needle\n</agent-message>'), isMeta: true, origin: { kind: 'peer' } },
+    );
+    expect(await all('needle')).toEqual([['p', undefined, 10], ['a', 0, 4]]);
+    expect(await all('worker')).toEqual([]);
+    stop();
+  });
+
   it('resumes from the edge of what was loaded and rejects its continuation after a rewind', async () => {
     const { file, ask, search, window, stop } = setup(user('a', null, 'needle'), reply('b','a','needle'), user('c','b','needle'+' '.repeat(10000)));
     const last = await window(end, 8192);

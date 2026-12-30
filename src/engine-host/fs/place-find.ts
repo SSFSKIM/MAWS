@@ -29,17 +29,20 @@ class Ask {
   left = LIMIT;
   readonly memo = new Map<number, SessionEvent>();
   private since = performance.now();
+  private turnBytes = 0;
 
   constructor(private source: PlaceSource, private list: HistoryBranch, private file: FileReader, private deadline: number) {}
 
   async ready(cost: number): Promise<boolean> {
     const now = performance.now();
-    if (now - this.since >= 4 || cost >= STEP) {
+    if (now - this.since >= 4 || this.turnBytes + cost >= STEP) {
       await giveWay();
       this.since = performance.now();
+      this.turnBytes = 0;
     }
     if (this.left < cost || performance.now() >= this.deadline) return false;
     this.left -= cost;
+    this.turnBytes += cost;
     return true;
   }
 
@@ -192,10 +195,15 @@ export async function placeFind(
   const alignReverse = earlier && (query + query).indexOf(query, 1) < query.length;
   for (let i = cursor.at - (earlier && !cursor.offset ? 1 : 0); i >= 0 && i < n; i += step) {
     const p = positions[i]!;
-    const { kind, messageUuid } = source.index.fields(p);
+    const fields = source.index.fields(p);
+    const { kind } = fields;
+    // The subagent companion carries no id: its prompt in this very row does.
+    const carrier = kind === 'subagent.message' && i > 0 && source.index.sourceOf(positions[i - 1]!) === source.index.sourceOf(p)
+      ? source.index.fields(positions[i - 1]!) : null;
+    const messageUuid = carrier?.kind === 'user.message' ? carrier.messageUuid : fields.messageUuid;
     const beyond = gap(earlier ? i : i + 1);
     if (!await budget.ready(0)) return result(cursor);
-    if (!messageUuid || (kind !== 'user.message' && kind !== 'assistant.block.complete' && kind !== 'peer.message')) {
+    if (!messageUuid || (kind !== 'user.message' && kind !== 'assistant.block.complete' && kind !== 'peer.message' && kind !== 'subagent.message')) {
       cursor = beyond;
       continue;
     }

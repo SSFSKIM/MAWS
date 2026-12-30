@@ -9,7 +9,8 @@ import { BREAK, partsOf, type FindRow } from '@shared/transcript/find';
 import { past } from '@shared/transcript/inflect';
 import { bubbleSegmentsOf, localCommandOutput, userTextOf } from '@shared/transcript/user-text';
 
-type Node = { type: string; value?: unknown; children?: Node[]; position?: { start: { offset?: number } } };
+// mdast's content map also holds renderer extensions with opaque children.
+type Node = { type: string; value?: unknown; children?: unknown[]; position?: { start: { offset?: number } } };
 type Cell = { id: string; paths: string[]; detail: { kind: string } };
 type Row = FindRow<string, Cell>;
 const firstLine = (text: string) => text.slice(0, 2048).trim().split(/\r?\n/, 1)[0]!.replace(/(?<!\.)\.$/, '');
@@ -40,7 +41,7 @@ function markdown(source: string) {
       const block = ['root', 'blockquote', 'list', 'listItem'].includes(node.type);
       for (const child of node.children ?? []) {
         if (block) split();
-        draw(child);
+        draw(child as Node);
       }
     }
   };
@@ -89,10 +90,16 @@ export function findWords(event: SessionEvent, sent: boolean): SearchText | null
     if (block.type === 'text' && typeof block.text === 'string') return select({ kind: 'assistant_text', id, live: false }, block.text, blockIndex);
     if (block.type !== 'tool_use' || typeof block.name !== 'string') return null;
     if (isMessageTool(block.name)) return select({ kind: 'to_human', id, pending: !sent }, messageCallText(block.input) ?? '', blockIndex);
+    if (['SendMessage', 'MessageAgent', 'SpawnThread', 'SubagentHandback'].includes(block.name)) {
+      const fields = block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : {};
+      const body = block.name === 'SpawnThread' ? fields.prompt : fields.message ?? fields.content;
+      if (typeof body === 'string') return select({ kind: 'agent_message', id, whole: body }, '', blockIndex);
+    }
     if (['AskUserQuestion', 'ExitPlanMode'].includes(block.name)) return null;
     return select({ kind: 'cell', id, paths: [], detail: { kind: 'call' } }, callLine(block.name, block.input), blockIndex);
   }
-  if (event.kind === 'peer.message') return select({ kind: 'agent_message', id, whole: event.text }, '');
+  if (event.kind === 'subagent.message' && event.task) return select({ kind: 'relayed', id }, event.text);
+  if (event.kind === 'peer.message' || event.kind === 'subagent.message') return select({ kind: 'agent_message', id, whole: event.text }, '');
   if (event.kind !== 'user.message' || event.bash || event.origin === 'peer') return null;
   const arrivals = carriedOf(event.arrival);
   if (arrivals.some(a => a.class === 'consent')) return null;
