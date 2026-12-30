@@ -499,10 +499,9 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     const result = await base(machine, name, SENDS.has(name) ? withoutResume(input) : input, ctx);
     const app = (input as { appSessionId?: unknown } | null | undefined)?.appSessionId;
     if (name === 'session.get' && typeof app === 'string' && remote(machine) !== null) laneB.replay(machine, app);
-    // P5 O7 M6 fix wave 1: an endpoint older than M6 offers no search; to the renderer's merge it is a machine left out, as
-    // an offline one is
+    // Keep the older error code, but let the palette tell a machine too old to search from a link that went down.
     if (name === 'session.search' && !result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-offered' && remote(machine) !== null) {
-      return { ok: false, error: ipcError('host_unavailable', `session.search: machine ${remote(machine)!.name} offers no search`) };
+      return { ok: false, error: ipcError('host_unavailable', `session.search: machine ${remote(machine)!.name} offers no search`, { refusal: 'not-offered' }) };
     }
     return result;
   };
