@@ -334,7 +334,7 @@ async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Ki
  * What of it an item about a plugin or a marketplace is checked by, read now; it throws where it can't be read. `used`: the
  * marketplaces a plugin is installed from, in a project too, which a look doesn't tell.
  */
-export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ cwd: string; plugins: Kind<'plugins'>['rows']; marketplaces: Kind<'marketplaces'>['rows']; used: ReadonlySet<string> }> {
+export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ folder: string; cwd: string; plugins: Kind<'plugins'>['rows']; marketplaces: Kind<'marketplaces'>['rows']; used: ReadonlySet<string> }> {
   const env = await deps.captureEnv();
   const home = env.HOME || homedir();
   const written = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
@@ -346,11 +346,11 @@ export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ cwd:
   if (own === null) throw new Error('settings.json is not read');
   const listed = await deps.plugins(cwd, l.until);
   const [plugin, market] = await Promise.all([plugins(l, { ...deps, plugins: () => Promise.resolve(listed), manifests: () => Promise.resolve([]) }, cwd, own.value ?? {}), marketplaces(l, deps, cwd)]);
-  return { cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
+  return { folder: written, cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
 }
 
 /** One connector of the person's as Claude Code's file has it now, and as a look tells it. */
-export interface ConnectorNow { cwd: string; home: string; entry: Record<string, unknown> | null; row: Kind<'connectors'>['rows'][number] | undefined; rowOf(entry: Record<string, unknown>): Kind<'connectors'>['rows'][number] }
+export interface ConnectorNow { folder: string; cwd: string; home: string; entry: Record<string, unknown> | null; row: Kind<'connectors'>['rows'][number] | undefined; rowOf(entry: Record<string, unknown>): Kind<'connectors'>['rows'][number] }
 /** It throws where that file can't be read. */
 export async function lookAtConnectors(key: string, ids: readonly string[], { captureEnv, platform = process.platform }: Pick<LookDeps, 'captureEnv' | 'platform'>): Promise<ReadonlyMap<string, ConnectorNow>> {
   const env = await captureEnv();
@@ -367,7 +367,7 @@ export async function lookAtConnectors(key: string, ids: readonly string[], { ca
     const rowOf = (entry: Record<string, unknown>) => connectorRow('connector', id, { ...l.tilde(entry), ...(entry.headers !== undefined && { headers: entry.headers }) }, l.mark);
     const entry = Object.hasOwn(servers, id) ? record(servers[id]) : null;
     if (entry === null && Object.hasOwn(servers, id)) throw new Error('a connector is not read');
-    return [id, { cwd: whole.ok ? whole.real : home, home, entry, row: entry === null ? undefined : rowOf(entry), rowOf }];
+    return [id, { folder: written, cwd: whole.ok ? whole.real : home, home, entry, row: entry === null ? undefined : rowOf(entry), rowOf }];
   }));
 }
 

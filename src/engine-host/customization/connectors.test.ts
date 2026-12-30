@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { End } from '@shared/customized/act';
-import { connectorWord, entryOf } from '@shared/customized/act-connectors';
+import { connectorWord, entryOf, type ConnectorItem } from '@shared/customized/act-connectors';
 import { marksUnder } from '@shared/customized/marks';
 import type { McpEntry } from '@shared/plugins/cli';
-import { doConnector, movedHome, type AtWork, type ConnectorDeps, type ConnectorItem } from './connectors';
+import { doConnector, movedHome, type AtWork, type ConnectorDeps } from './connectors';
 import type { Login } from './login';
 import { lookAtConnectors } from './look';
 
@@ -48,7 +48,7 @@ const deps: ConnectorDeps = {
 };
 const work = (stopped = () => false): AtWork => ({ stopped, ref: () => {}, signIn: () => {}, halted: HALTED, endOf: () => ({ is: 'refused', why: 'claude' }) });
 const wordOf = async (id: string): Promise<string> => connectorWord(marksUnder(KEY), (await lookAtConnectors(KEY, [id], deps)).get(id)!.row);
-const one = (item: ConnectorItem, version: string | null = '2.1.358', at = work()): Promise<End> => doConnector(KEY, item, { ok: true, path: '/claude', version } as never, at, deps);
+const one = (item: ConnectorItem, version: string | null = '2.1.358', at = work()): Promise<End> => doConnector({ key: KEY, folder: join(home, '.claude') }, item, { ok: true, path: '/claude', version } as never, at, deps);
 const HTTP: McpEntry = { type: 'http', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: SECRET }] };
 
 test('what isn’t there is added, a path of the asker’s home as this one’s, and the second time it is there', async () => {
@@ -111,7 +111,7 @@ test('a sign-in is of the one that was shown', async () => {
   set({ linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } });
   const asked: string[] = [];
   const login = ({ name }: { name: string }): Login => { asked.push(name); return { visit: () => null, came: () => Promise.resolve(false), end: Promise.resolve({ is: 'done' }), stop: () => {} }; };
-  const go = (was: string) => doConnector(KEY, { do: 'connector-signin', id: 'linear', was }, { ok: true, path: '/claude', version: null } as never, work(), { ...deps, login });
+  const go = (was: string) => doConnector({ key: KEY, folder: join(home, '.claude') }, { do: 'connector-signin', id: 'linear', was }, { ok: true, path: '/claude', version: null } as never, work(), { ...deps, login });
   expect(await go('A'.repeat(22))).toEqual({ is: 'changed' });
   expect(await go(await wordOf('linear'))).toEqual({ is: 'done' });
   expect(asked).toEqual(['linear']);

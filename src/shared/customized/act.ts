@@ -6,7 +6,7 @@
 // What comes back is a word of a closed list for each item, and nothing that a program there printed; the one text is the
 // command a marketplace asks to run, which has to be read before it is agreed to.
 import * as z from 'zod';
-import { CameSchema, CONNECTOR_ITEMS, VisitSchema } from './act-connectors';
+import { CameSchema, CONNECTOR_ITEMS, VisitSchema, WHY_CONNECTORS } from './act-connectors';
 import { LOOK_BOUNDS, type Look, type Marks } from './contract';
 
 /** The endpoint takes `MACHINE_CUSTOMIZE_ACT` and answers `MACHINE_CUSTOMIZING_CALL`; asked of nobody who didn't list it. */
@@ -31,7 +31,7 @@ export const ValuesSchema = z.record(OptionName, z.string().max(OPTION_BOUNDS.va
 export type Values = z.infer<typeof ValuesSchema>;
 const Options = ValuesSchema.optional(); // set once the rest of it is done
 
-export const ItemSchema = z.discriminatedUnion('do', [
+const PLUGIN_ITEMS = [
   // `from`: where its marketplace is, which wasn't there; else `market`, that one's own word as it was there
   z.strictObject({ do: z.literal('plugin-add'), id: Plugin, was: z.literal('absent'), from: SourceSchema.optional(), market: Word.optional(), accept: Accept, values: Options }).refine(({ from, market }) => (from === undefined) !== (market === undefined)),
   z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept, values: Options }),
@@ -39,11 +39,14 @@ export const ItemSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: SourceSchema }),
   z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
-  ...CONNECTOR_ITEMS,
-]);
+] as const;
+/** Those `customization.apply` does on the machine: each further kind has a command of its own there. */
+export const PluginItemSchema = z.discriminatedUnion('do', PLUGIN_ITEMS);
+export type PluginItem = z.infer<typeof PluginItemSchema>;
+export const ItemSchema = z.discriminatedUnion('do', [...PLUGIN_ITEMS, ...CONNECTOR_ITEMS]);
 export type Item = z.infer<typeof ItemSchema>;
-/** `key`: the look's, under which each `was` was made. */
-export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
+/** `key`: the look's, under which each `was` was made. `folder`: Claude's folder there, as that look had it: where it is another now, nothing of the list is done. */
+export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), folder: z.string().min(1).max(4096), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
 export type CustomizeArgs = z.infer<typeof CustomizeArgsSchema>;
 
 /**
@@ -53,7 +56,7 @@ export type CustomizeArgs = z.infer<typeof CustomizeArgsSchema>;
  */
 export const ENDS = ['done', 'already', 'changed', 'refused', 'asks', 'stopped', 'not-begun', 'unknown'] as const;
 export type EndIs = (typeof ENDS)[number];
-export const WHY_REFUSED = [
+const WHY_PLUGINS = [
   'no-claude', // no Claude Code there that can be asked
   'no-plugin', // its marketplace has no such plugin (any more)
   'no-access', // the machine can't read the repository
@@ -64,16 +67,15 @@ export const WHY_REFUSED = [
   'read-only', // the machine takes no change now
   'unwritten', // its beginning couldn't be written down
   'values', // the plugin takes no such value
-  'no-page', // the sign-in gave no page to open, or its browser came back to nothing
-  'denied', // the page said no
-  'old-claude', // Claude Code there is too old for it
-  'gone', // it was taken away to be given anew, and Claude Code took neither the new one nor the old one back
+  'no-newer', // its marketplace there has nothing newer
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
+export const WHY_REFUSED = [...WHY_PLUGINS, ...WHY_CONNECTORS] as const;
 export type WhyRefused = (typeof WHY_REFUSED)[number];
-/** `unset`: it is done, and its options weren't taken. */
-export const EndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_REFUSED).optional(), unset: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+/** `unset`: it is there, and its options weren't taken. `part`: it isn't done, and something of it was done before that. */
+export const PluginEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_PLUGINS).optional(), unset: z.literal(true).optional(), part: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+export const EndSchema = PluginEndSchema.extend({ why: z.enum(WHY_REFUSED).optional() });
 export type End = z.infer<typeof EndSchema>;
 
 /** The act's result, an end for each item in its order. */
@@ -90,7 +92,8 @@ export type Customizing = z.infer<typeof CustomizingSchema>;
 type PluginRow = Look['plugins']['rows'][number];
 type MarketplaceRow = Look['marketplaces']['rows'][number];
 /** What was shown of a thing, as a word: of what a change to it rests on, and not of what was only told beside it. */
-export const pluginWord = (mark: Marks, row: PluginRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set]));
+/** `market`: its marketplace there, since a plugin of the same name from another one is another plugin. */
+export const pluginWord = (mark: Marks, row: PluginRow | undefined, market: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set, market?.mark ?? null]));
 export const marketplaceWord = (mark: Marks, row: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'marketplace', row.name], row.mark));
 
 /** One repository of GitHub, however it was named; anything else as it is. The place both sides mark a marketplace by. */

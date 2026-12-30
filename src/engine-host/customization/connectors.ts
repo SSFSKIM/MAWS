@@ -2,8 +2,8 @@
 // entry whole on standard input and changes none, so one that is there is taken away and given anew, and given back as it
 // was where Claude Code doesn't take the new one. What it says is read for the reason alone: it can quote a key.
 import { homedir } from 'node:os';
-import type { End, Item, WhyRefused } from '@shared/customized/act';
-import { connectorWord, type Visit } from '@shared/customized/act-connectors';
+import type { End, WhyRefused } from '@shared/customized/act';
+import { connectorWord, type ConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { marksUnder } from '@shared/customized/marks';
 import type { PluginsOutcome } from '@shared/ipc/schema/plugins';
 import { ADD_JSON_STDIN_VERSION, mcpEntryJson, type McpEntry, type McpPair } from '@shared/plugins/cli';
@@ -13,8 +13,6 @@ import { pluginsEnvironment, type PreRunCheck } from '../plugins/runner';
 import { login as startLogin, type Login } from './login';
 import { lookAtConnectors, type ConnectorNow, type LookDeps } from './look';
 
-export type ConnectorItem = Extract<Item, { do: `connector-${string}` }>;
-export const isConnectorItem = (item: Item): item is ConnectorItem => item.do.startsWith('connector-');
 type Failed = Extract<PluginsOutcome, { ok: false }>;
 
 export interface ConnectorDeps extends Pick<LookDeps, 'captureEnv' | 'platform'> {
@@ -56,12 +54,13 @@ function goalOf(item: Extract<ConnectorItem, { do: 'connector-add' | 'connector-
   return keep.some((name) => typeof theirs[name] !== 'string') ? null : keep.length === 0 ? goal : { ...goal, [field]: { ...Object.fromEntries(keep.map((name) => [name, theirs[name]])), ...asRecord(goal[field]) } };
 }
 
-export async function doConnector(key: string, item: ConnectorItem, { path, version }: BinaryCheck, work: AtWork, deps: ConnectorDeps): Promise<End> {
+export async function doConnector({ key, folder }: { key: string; folder: string }, item: ConnectorItem, { path, version }: BinaryCheck, work: AtWork, deps: ConnectorDeps): Promise<End> {
   const mark = marksUnder(key);
   const look = async (): Promise<ConnectorNow> => (await lookAtConnectors(key, [item.id], deps)).get(item.id)!;
   const word = (row: ConnectorNow['row']): string => connectorWord(mark, row);
   const first = await look();
   const { cwd } = first;
+  if (first.folder !== folder) return { is: 'changed' };
   if (item.do === 'connector-remove' && first.row === undefined) return { is: 'already' };
 
   if (item.do === 'connector-signin') {
@@ -87,7 +86,8 @@ export async function doConnector(key: string, item: ConnectorItem, { path, vers
     if (stoppable && work.stopped()) return { is: 'stopped' };
     let halted: End | null = null;
     const outcome = await deps.mcp(item.id, json, cwd, path, async () => {
-      halted = word((await look()).row) === be ? null : { is: 'changed' };
+      const now = await look();
+      halted = now.folder === folder && word(now.row) === be ? null : { is: 'changed' };
       return halted === null ? null : work.halted;
     }, (opId) => { if (stoppable) work.ref(opId); });
     work.ref(null);

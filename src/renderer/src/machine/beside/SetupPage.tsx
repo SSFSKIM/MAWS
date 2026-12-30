@@ -5,6 +5,7 @@
 // from here is asked in ./ChangeSheet.tsx, and how it goes and what came of it is told in place of, and then over, the lines.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -29,7 +30,7 @@ import { Part } from '../Part';
 import { PRESSES } from '../presses';
 import { CameOfIt, UnderWay, useChanging } from './Changes';
 import { useChange } from './ChangeSheet';
-import { actsOf, anyToList, cameWords, CHANGE, goingHead, type Act } from './change-words';
+import { actsOf, anyToList, cameWords, CHANGE, goingHead, leftOf, type Act } from './change-words';
 import { RowActs } from './RowActs';
 import { setsUp } from './SetupRow';
 import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type Why } from './words';
@@ -86,7 +87,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   if (changing?.stands === 'going') return (
     <>
       <Head told={goingHead(name, changing, up, now)} name={name} />
-      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask(true)} />
+      <UnderWay changing={changing} name={name} up={up} onStop={() => void ask({ stop: changing.sent })} onOpen={() => void ask({ open: changing.sent })} />
     </>
   );
   const read = held?.read ?? null;
@@ -94,10 +95,12 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   if (read === null && why === null) return <p role="status" className="m-0 flex items-center gap-2 text-fg-muted"><span aria-hidden className={SPINNER} />{BESIDE.looking}</p>;
   const at = read === null ? null : Date.parse(read.at);
   const head = why !== null ? unreadHead(name, why, at === null ? null : atWords(at, now)) : headOf(name, read!.beside);
-  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, now)] } : head;
+  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
-  const acts = can ? actsOf(read!.beside) : null;
+  const takes = { connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true };
+  const acts = can ? actsOf(read!.beside, takes) : null;
+  const any = read !== null && anyToList(read.beside, takes);
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
   return (
     <>
@@ -114,14 +117,14 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {update !== null && <div className="mt-4"><button type="button" className={PRIMARY} onClick={() => void update.run(machine, name)}>{update.label}</button></div>}
       {up && why === null && (
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {can && anyToList(read!.beside) && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
-          {(change.told !== null || !able || (changing === null && anyToList(read!.beside))) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
+          {can && any && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
+          {(change.told !== null || !able || (changing === null && any)) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
         </div>
       )}
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} fills={(id) => read.beside.plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null)} />}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} />}
           {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}

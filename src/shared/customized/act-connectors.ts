@@ -26,7 +26,18 @@ export const CONNECTOR_ITEMS = [
   z.strictObject({ do: z.literal('connector-remove'), id: Name, was: Word }),
   z.strictObject({ do: z.literal('connector-signin'), id: Name, was: Word }), // the person's consent, in the browser of who asked
 ] as const;
+export const ConnectorItemSchema = z.discriminatedUnion('do', CONNECTOR_ITEMS);
+export type ConnectorItem = z.infer<typeof ConnectorItemSchema>;
+export const isConnectorItem = (item: { do: string }): item is ConnectorItem => item.do.startsWith('connector-');
 export const CONNECTOR_DOS = ['connector-add', 'connector-put', 'connector-set', 'connector-remove', 'connector-signin'] as const;
+export type ConnectorDo = (typeof CONNECTOR_DOS)[number];
+
+export const WHY_CONNECTORS = [
+  'no-page', // the sign-in gave no page to open
+  'denied', // the page said no
+  'old-claude', // Claude Code there is too old for it
+  'gone', // it was taken away to be given anew, and Claude Code took neither the new one nor the old one back
+] as const;
 
 /** Where a sign-in waits for its person: `url` is theirs to open, and the browser comes back to this address of their own machine. */
 export const VisitSchema = z.strictObject({ url: z.string().max(8192), back: z.string().max(256) });

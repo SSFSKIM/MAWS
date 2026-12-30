@@ -60,8 +60,11 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
 }
 
 const ORDER = ['added', 'raised', 'otherwise', 'asked'] as const;
-/** Whether anything of a line goes: one of options alone needs one of them. */
-const says = (thing: Listed, given: Given): boolean => thing.do !== 'plugin-set' || thing.options.some(({ is, name }) => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== ''));
+/** Whether a line can go: what it can't do without is given, and one of values alone has one of them. */
+const says = (thing: Listed, given: Given): boolean => {
+  const has = ({ is, name }: Option): boolean => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== '');
+  return ((thing.do !== 'plugin-set' && thing.do !== 'connector-set') || thing.options.some(has)) && thing.options.every((option) => !option.required || !thing.do.startsWith('connector-') || has(option));
+};
 function Question({ name, open, onSet, onConfirm, onClose }: { name: string; open: Open; onSet(next: Partial<Pick<Open, 'ticked' | 'given'>>): void; onConfirm(): void; onClose(): void }) {
   const { of, list, ticked, given, note, sending } = open;
   const about = useId();
@@ -107,7 +110,7 @@ function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing:
   const { words, runs } = lineOf(thing, machine);
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{CHANGE.runs}</span> {runs}</>}</span>;
   const can = thing.no === null;
-  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed').map((option) => <OptionLine key={option.name} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing.do} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
   if (alone) return <li className="py-[3px]">{says}{options}</li>;
   return (
     <li>
@@ -121,10 +124,11 @@ function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing:
   );
 }
 
-/** One option of a plugin that doesn't go by itself: a box for this Mac's, or a field for a secret. */
-function OptionLine({ option, machine, alone, given, onGive }: { option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+/** One value that doesn't go by itself: a box for this Mac's, a field for a secret, or both. */
+function OptionLine({ of, option, machine, alone, given, onGive }: { of: Thing['do']; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
   const id = useId();
-  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine)}</span>;
+  const mine = given !== undefined && given.value === undefined; // this Mac's, by its tick
+  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>
@@ -138,7 +142,13 @@ function OptionLine({ option, machine, alone, given, onGive }: { option: Option;
       {!alone && <span />}
       <span className="truncate" title={option.name}>{option.title}</span>
       <span className="flex min-w-0 flex-col gap-1">
-        <input type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />
+        {option.is === 'either' && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" aria-label={CHANGE.mineOf(option.title)} aria-describedby={id} className={`${CHOICE} m-0 size-3.5`} checked={mine} onChange={(event) => onGive(event.target.checked)} />
+            <span>{CHANGE.mine}</span>
+          </label>
+        )}
+        {!mine && <input type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />}
         {words}
       </span>
     </div>

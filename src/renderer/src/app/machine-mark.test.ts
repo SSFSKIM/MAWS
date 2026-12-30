@@ -10,7 +10,7 @@ import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
-import { phaseOf, useAwayReason, useLinkPhase, useLinkWords, useMachineMark, usePhaseClock } from './machine-mark';
+import { lastSeen, phaseOf, useAwayReason, useLinkPhase, useLinkWords, useMachineMark, usePhaseClock } from './machine-mark';
 
 const THIRD_MACHINE = 'ThirdMachineRef0000000' as MachineRef;
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
@@ -21,6 +21,11 @@ const roster = (...machines: MachineState[]) => act(() => useMachines.getState()
 
 beforeEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 afterEach(() => vi.useRealTimers());
+
+it('names a machine that just dropped out in the past', () => {
+  expect(lastSeen(ago(59_999), NOW)).toBe('last heard from just now');
+  expect(lastSeen(ago(60_000), NOW)).toBe('last heard from 1m ago');
+});
 
 describe('phaseOf: O-39’s table in roster terms', () => {
   it('reads each row of the table from the roster’s state, generation, since and refusal', () => {

@@ -5,7 +5,9 @@
 // looked at again in that queue right before Claude Code is started: what isn't as it was shown is left. What came of it
 // is what the listing says afterwards, and Claude Code's own words are read here for the reason alone and go nowhere.
 import { createHash } from 'node:crypto';
-import { marketplaceWord, marksOfSource, pluginWord, type End, type Item, type Values, type WhyRefused } from '@shared/customized/act';
+import type * as z from 'zod';
+import { marketplaceWord, marksOfSource, pluginWord, type End, type PluginEndSchema, type PluginItem, type Values, type WhyRefused } from '@shared/customized/act';
+import { connectorWord, entryOf, isConnectorItem, type ConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { marksUnder } from '@shared/customized/marks';
 import type { HostOn } from '@shared/host/runtime';
 import type { PluginOption } from '@shared/ipc/schema/customization';
@@ -13,9 +15,11 @@ import type { PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { PluginsAction, PluginsActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import type { PreRunCheck } from '../plugins/runner';
-import { lookAtPlugins, type LookDeps } from './look';
+import { doConnector, visited, type ConnectorDeps } from './connectors';
+import type { Login } from './login';
+import { lookAtConnectors, lookAtPlugins, type LookDeps } from './look';
 
-export interface ApplyDeps extends LookDeps {
+export interface ApplyDeps extends LookDeps, ConnectorDeps {
   binary(): Promise<BinaryCheck>;
   one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
   /** Sets a plugin's options, in the same queue. */
@@ -57,6 +61,7 @@ function endOf({ error }: Failed): End {
 export class Applying {
   #token: string | null = null; // the item at work, by the word its asker gave it
   #opId: string | null = null;
+  #login: Login | null = null; // a connector's sign-in, which is outside the runner's queue: it waits for a person
   #stopped = false;
 
   constructor(private readonly deps: ApplyDeps) {}
@@ -66,34 +71,46 @@ export class Applying {
     if (this.#token !== token) return false;
     this.#stopped = true;
     if (this.#opId !== null) this.deps.cancel(this.#opId);
+    this.#login?.stop();
     return true;
   }
 
-  async one(token: string, key: string, item: Item): Promise<End> {
+  /** Where the item at work waits for its person's browser, if it is that one; `came`: what the browser came back with. */
+  async visit(token: string, came: string | undefined): Promise<Visit | null> {
+    return this.#token === token ? visited(this.#login, came) : null;
+  }
+
+  /** `asked`: the key of the look it was asked by, and Claude's folder here as that look had it. */
+  async one(token: string, asked: { key: string; folder: string }, item: PluginItem | ConnectorItem): Promise<End> {
     if (this.#token !== null) return { is: 'not-begun' }; // the endpoint gives one at a time
     this.#token = token;
     this.#stopped = false;
+    const did = { some: false };
     try {
-      const { ok, path } = await this.deps.binary();
-      return ok ? await this.#do(key, item, path) : refused('no-claude');
+      const binary = await this.deps.binary();
+      if (!binary.ok) return refused('no-claude');
+      if (isConnectorItem(item)) return await doConnector(asked, item, binary, { stopped: () => this.#stopped, ref: (opId) => { this.#opId = opId; }, signIn: (login) => { this.#login = login; }, halted: HALTED, endOf }, this.deps);
+      const end = await this.#do(asked, item, binary.path, did);
+      return did.some && end.is !== 'done' && end.is !== 'already' ? { ...end, part: true } : end;
     } finally {
       this.#token = this.#opId = null;
     }
   }
 
-  async #do(key: string, item: Item, binary: string): Promise<End> {
+  /** `did`: something of it is done. */
+  async #do({ key, folder }: { key: string; folder: string }, item: PluginItem, binary: string, did: { some: boolean }): Promise<End> {
     const mark = marksUnder(key);
     const look = () => lookAtPlugins(key, this.deps);
     const plugin = ({ plugins }: Looked) => plugins.find(({ id }) => id === item.id);
     const market = item.id.slice(item.id.lastIndexOf('@') + 1);
     const marketplace = ({ marketplaces }: Looked, name = market) => marketplaces.find((row) => row.name === name);
-    const ours = (now: Looked, name: string, from: string): boolean => marksOfSource(mark, name, from).includes(marketplace(now, name)!.mark);
-    const word = (now: Looked): string => (item.do.startsWith('plugin') ? pluginWord(mark, plugin(now)) : marketplaceWord(mark, marketplace(now, item.id)));
+    const ours = (now: Looked, name: string, from: string): boolean => marksOfSource(mark, name, from).includes(marketplace(now, name)?.mark ?? '');
+    const word = (now: Looked): string => (item.do.startsWith('plugin') ? pluginWord(mark, plugin(now), marketplace(now)) : marketplaceWord(mark, marketplace(now, item.id)));
     /** Whether it is as it was asked to be; null: only the run itself can say, as of an update. */
     const there = (now: Looked): boolean | null => {
       switch (item.do) {
         case 'plugin-add': return plugin(now)?.on === true;
-        case 'marketplace-add': return marketplace(now, item.id) !== undefined && ours(now, item.id, item.from);
+        case 'marketplace-add': return ours(now, item.id, item.from);
         case 'plugin-on': return plugin(now)?.on === true;
         case 'plugin-update': return plugin(now) === undefined ? false : null;
         case 'plugin-off': return plugin(now)?.on === false;
@@ -104,59 +121,70 @@ export class Applying {
     };
     /** What keeps it from being begun, with everything as it stands now. */
     const halts = (now: Looked): End | null => {
-      if (there(now) === true) return { is: 'already' };
-      if (item.do === 'marketplace-add' && marketplace(now, item.id) !== undefined) return refused('other-marketplace');
-      if (word(now) !== item.was) return { is: 'changed' };
+      if (now.folder !== folder) return { is: 'changed' };
       if (item.do === 'plugin-add') {
         if (item.market !== undefined && marketplaceWord(mark, marketplace(now)) !== item.market) return { is: 'changed' };
         if (item.from !== undefined && marketplace(now) !== undefined && !ours(now, market, item.from)) return refused('other-marketplace');
       }
+      if (there(now) === true) return { is: 'already' };
+      if (item.do === 'marketplace-add' && marketplace(now, item.id) !== undefined) return refused('other-marketplace');
+      if (word(now) !== item.was) return { is: 'changed' };
       if (item.do === 'marketplace-remove' && now.used.has(item.id)) return refused('needed'); // Claude Code would take its plugins with it, a project's too
       return null;
     };
 
     const first = await look();
-    const before = halts(first);
-    if (before !== null) return before;
     const { cwd } = first;
-    /** One run of Claude Code; null: it did what it was asked. `more`: what else must hold right before it. */
+    /** The same plugin still, from the marketplace it was asked of. */
+    const same = (now: Looked): boolean => now.folder === folder && plugin(now) !== undefined && (marketplace(now)?.mark === marketplace(first)?.mark || (item.do === 'plugin-add' && item.from !== undefined && ours(now, market, item.from)));
+    /** One run of Claude Code; null: it did what it was asked. `check`: what keeps it from that, read in the runner's queue right before it. */
     let result: Record<string, unknown> = {};
-    const run = async <A extends PluginsAction>(action: A, input: PluginsActionInputs[A], more: (now: Looked) => End | null = () => null): Promise<End | null> => {
+    const run = async (start: (check: PreRunCheck, ref: (opId: string) => void) => Promise<PluginsOutcome>, check: (now: Looked) => End | null): Promise<End | null> => {
       if (this.#stopped) return { is: 'stopped' };
       let halted: End | null = null;
-      const outcome = await this.deps.one(action, input, cwd, binary, async () => {
-        const now = await look();
-        halted = halts(now) ?? more(now);
-        return halted === null ? null : HALTED;
-      }, (opId) => { this.#opId = opId; });
+      const outcome = await start(async () => ((halted = check(await look())) === null ? null : HALTED), (opId) => { this.#opId = opId; });
       this.#opId = null;
-      if (outcome.ok) result = outcome.result;
+      if (outcome.ok) {
+        result = outcome.result;
+        did.some = true;
+      }
       return halted ?? (outcome.ok ? null : endOf(outcome));
     };
+    const does = <A extends PluginsAction>(action: A, input: PluginsActionInputs[A], check = halts) => run((before, ref) => this.deps.one(action, input, cwd, binary, before, ref), check);
 
-    /** Null: it is there under its name. A repository can call its marketplace otherwise than it was shown here: what came is taken away again. */
+    /** Null: it is there under its name. A repository can call its marketplace otherwise than it was shown here: what came is taken away again, where it is still that one and has no plugin installed. */
     const brought = async (name: string, from: string): Promise<End | null> => {
-      const added = await run('marketplace-add', { source: from, scope: 'user' });
+      const added = await does('marketplace-add', { source: from, scope: 'user' });
       if (added !== null) return added;
       const named = result.marketplace;
       if (typeof named !== 'string' || named === name) return null;
-      if (marketplace(first, named) === undefined) await this.deps.one('marketplace-remove', { name: named, scope: 'user' }, cwd, binary, () => Promise.resolve(null), () => {});
+      if (marketplace(first, named) !== undefined) did.some = false; // it was there before
+      else {
+        const away = await this.deps.one('marketplace-remove', { name: named, scope: 'user' }, cwd, binary, async () => {
+          const now = await look();
+          return ours(now, named, from) && !now.used.has(named) ? null : HALTED;
+        }, () => {});
+        did.some = !away.ok;
+      }
       return refused('other-marketplace');
     };
 
-    /** Its options, once the rest is done; null: they were taken. */
-    const set = async (values: Values, check: PreRunCheck): Promise<End | null> => {
-      if (this.#stopped) return { is: 'stopped' };
-      const outcome = await this.deps.configure(item.id, values, cwd, binary, check, (opId) => { this.#opId = opId; });
-      this.#opId = null;
-      return outcome.ok ? null : endOf(outcome);
+    /** Its options, once the rest is done, each still as it was in `then`; null: they were taken. */
+    const set = (values: Values, then: Looked): Promise<End | null> => {
+      const of = (now: Looked) => JSON.stringify(Object.keys(values).sort().map((name) => plugin(now)?.set?.find((each) => each.name === name)?.mark ?? null));
+      return run((before, ref) => this.deps.configure(item.id, values, cwd, binary, before, ref), (now) => (same(now) && of(now) === of(then) ? null : { is: 'changed' }));
     };
 
-    if (item.do === 'plugin-set') {
-      let halted: End | null = null;
-      const end = await set(item.values, async () => ((halted = halts(await look())) === null ? null : HALTED));
-      return halted ?? end ?? { is: 'done' };
+    const before = halts(first);
+    if (before?.is === 'already' && item.do === 'plugin-add' && item.values !== undefined) {
+      // another item brought it, or somebody did: its options are set where it has none of these yet
+      const names = await this.deps.options(item.id, cwd).then((all) => all.filter((each) => each.set).map(({ name }) => name), () => null);
+      const free = names !== null && !Object.keys(item.values).some((name) => names.includes(name) || plugin(first)?.set?.some((each) => each.name === name));
+      return free && (await set(item.values, first)) === null ? { is: 'done' } : { is: 'already', unset: true };
     }
+    if (before !== null) return before;
+
+    if (item.do === 'plugin-set') return (await run((check, ref) => this.deps.configure(item.id, item.values, cwd, binary, check, ref), halts)) ?? { is: 'done' };
     if (item.do === 'marketplace-add') {
       const end = await brought(item.id, item.from);
       if (end !== null) return end;
@@ -165,27 +193,35 @@ export class Applying {
         const end = await brought(market, item.from!);
         if (end !== null) return end;
       }
-      const end = await run('install', { plugin: item.id, scope: 'user', acceptCommand: item.accept }, (now) => (marketplace(now) === undefined ? { is: 'changed' } : null));
+      const end = await does('install', { plugin: item.id, scope: 'user', acceptCommand: item.accept }, (now) => halts(now) ?? (marketplace(now) === undefined ? { is: 'changed' } : null));
       if (end !== null) return end;
     } else {
-      const end = await (item.do === 'plugin-update' ? run('update', { plugin: item.id, scope: 'user', acceptCommand: item.accept })
-        : item.do === 'plugin-on' ? run('enable', { plugin: item.id, scope: 'user' })
-          : item.do === 'plugin-off' ? run('disable', { plugin: item.id, scope: 'user' })
-            : item.do === 'plugin-remove' ? run('uninstall', { plugin: item.id, scope: 'user' })
-              : item.do === 'marketplace-update' ? run('marketplace-update', { name: item.id })
-                : run('marketplace-remove', { name: item.id, scope: 'user' }));
+      const end = await (item.do === 'plugin-update' ? does('update', { plugin: item.id, scope: 'user', acceptCommand: item.accept })
+        : item.do === 'plugin-on' ? does('enable', { plugin: item.id, scope: 'user' })
+          : item.do === 'plugin-off' ? does('disable', { plugin: item.id, scope: 'user' })
+            : item.do === 'plugin-remove' ? does('uninstall', { plugin: item.id, scope: 'user' })
+              : item.do === 'marketplace-update' ? does('marketplace-update', { name: item.id })
+                : does('marketplace-remove', { name: item.id, scope: 'user' }));
       if (end !== null) return end;
-      if (item.do === 'plugin-update' && item.on === true) {
-        if (this.#stopped) return { is: 'stopped' };
-        const outcome = await this.deps.one('enable', { plugin: item.id, scope: 'user' }, cwd, binary, () => Promise.resolve(null), (opId) => { this.#opId = opId; });
-        this.#opId = null;
-        const on = outcome.ok ? null : endOf(outcome);
+    }
+    const now = await look();
+    let newer = true;
+    if (item.do === 'plugin-update') {
+      const version = plugin(now)?.version ?? null;
+      const said = result.updateOutcome;
+      newer = said === undefined ? version === null || version !== plugin(first)?.version : said !== 'up_to_date';
+      did.some = newer;
+      if (item.on === true) {
+        const on = await does('enable', { plugin: item.id, scope: 'user' }, (then) => (!same(then) ? { is: 'changed' } : plugin(then)!.on ? { is: 'already' } : null));
         if (on !== null && on.is !== 'already') return on;
       }
     }
-    if (there(await look()) === false) return refused('claude');
-    if (item.do !== 'plugin-add' && item.do !== 'plugin-update') return { is: 'done' };
-    return item.values === undefined || (await set(item.values, () => Promise.resolve(null))) === null ? { is: 'done' } : { is: 'done', unset: true };
+    if (there(now) === false) return refused('claude');
+    if ((item.do === 'plugin-add' || item.do === 'plugin-update') && item.values !== undefined) {
+      const took = (await set(item.values, plugin(first) === undefined ? now : first)) === null;
+      if (newer) return took ? { is: 'done' } : { is: 'done', unset: true };
+    }
+    return newer ? { is: 'done' } : refused('no-newer');
   }
 }
 
@@ -194,8 +230,15 @@ const tokenOf = (op: string, at: number): string => createHash('sha256').update(
 
 export function registerApply(on: HostOn, deps: ApplyDeps): void {
   const applying = new Applying(deps);
-  on('customization.apply', async ({ op, at, key, item }) => applying.one(tokenOf(op, at), key, item));
+  on('customization.apply', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item)) as z.infer<typeof PluginEndSchema>);
+  on('customization.applyConnector', async ({ op, at, key, folder, item }) => applying.one(tokenOf(op, at), { key, folder }, item as ConnectorItem));
   on('customization.applyStop', async ({ op, at }) => ({ stopped: applying.stop(tokenOf(op, at)) }));
+  on('customization.applyVisit', async ({ op, at, came }) => ({ visit: await applying.visit(tokenOf(op, at), came) }));
+  on('customization.connectors', async ({ key, ids }) => {
+    const mark = marksUnder(key);
+    const all = [...(await lookAtConnectors(key, ids, deps))];
+    return { home: all[0]?.[1].home ?? '/', connectors: all.flatMap(([id, { entry, row }]) => (entry === null ? [] : [{ id, word: connectorWord(mark, row), entry: entryOf(entry) }])) };
+  });
   on('customization.options', async ({ plugins }) => {
     const env = await deps.captureEnv();
     const told: [string, PluginOption[]][] = [];

@@ -236,6 +236,7 @@ export const LATER_CAPABILITIES = [
   // and takes a list of changes to it (`machine.customize`, with `machine.customizing` for how far it is), while its engine
   // host can do each of them.
   'rl2.machine-customize', // MACHINE_CUSTOMIZE_CAPABILITY
+  'rl2.machine-customize-connectors', // MACHINE_CONNECTORS_CAPABILITY: the list may hold connectors, a sign-in with its person's browser elsewhere among them
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

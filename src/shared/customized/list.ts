@@ -56,7 +56,7 @@ export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, que
 export const ChangeAnswerSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.enum(['over', 'sent']) }), z.strictObject({ is: z.literal('refused'), why: z.string() })]);
 export type ChangeAnswer = z.infer<typeof ChangeAnswerSchema>;
 
-/** The last list that went to the machine. `lost`: nobody can say any more what became of what has no end here. */
+/** The last list that went to the machine. `sent`: when, which is also what it is named by. `lost`: nobody can say any more what became of what has no end here. */
 export const ChangingSchema = z.strictObject({
   sent: z.string(),
   stands: z.enum(['going', 'over', 'lost']),
@@ -64,7 +64,11 @@ export const ChangingSchema = z.strictObject({
   things: z.array(ThingSchema.extend({ end: EndSchema.nullable(), asks: z.literal(true).optional() /* an option of it was left to be filled in */ })),
   now: z.number().int().nonnegative().nullable(), // the one at work
   stopping: z.boolean(),
+  visit: z.enum(['open', 'ready', 'port', 'back']).optional(), // the sign-in at work: its page is open here; waits to be opened; can't come back to this Mac, whose port another program has; or came back
   also: z.array(z.string()), // the plugins that came with them, by the look after it
+  refused: z.string().optional(), // why the machine did nothing of it, once it had left
 });
 export type Changing = z.infer<typeof ChangingSchema>;
-export const ChangingInputSchema = z.strictObject({ machine: MachineRefSchema, stop: z.literal(true).optional() });
+/** `stop`: ends the one that was `sent` then, as the window shows it, and no later one. */
+export const ChangingInputSchema = z.strictObject({ machine: MachineRefSchema, stop: z.string().max(64).optional(), open: z.string().max(64).optional() /* the sign-in's page once more, of the list sent then */ });
+export type ChangingInput = z.infer<typeof ChangingInputSchema>;

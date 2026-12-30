@@ -54,7 +54,7 @@ it('adds what isn’t there, brings up what is behind, and leaves what is ahead 
   const [added, raised] = lines(of);
   expect(added!.item).toEqual({ do: 'plugin-add', id: 'new@tools', was: 'absent', market: marketplaceWord(mark, of.there.marketplaces.rows[0]) });
   expect(added!.listed).toMatchObject({ runs: ['hooks'], from: null, on: true });
-  expect(raised!.item).toEqual({ do: 'plugin-update', id: 'behind@tools', was: pluginWord(mark, of.there.plugins.rows[0]), on: true });
+  expect(raised!.item).toEqual({ do: 'plugin-update', id: 'behind@tools', was: pluginWord(mark, of.there.plugins.rows[0], of.there.marketplaces.rows[0]), on: true });
   expect(raised!.listed).toMatchObject({ versions: { here: '1.10.0', there: '1.9.0' }, on: true });
 });
 
@@ -96,12 +96,12 @@ it('names what comes with a plugin and isn’t there', () => {
 
 it('has a plugin’s options by what may be said of each: the plain go along, one that may be a key alone, a secret only typed', () => {
   const option = (name: string, value: string | null, more: Partial<PluginOption> = {}): PluginOption => ({ name, title: name.toUpperCase(), secret: false, several: false, required: false, set: value !== null, value, ...more });
-  const OPTIONS = [option('region', 'eu'), option('site', 'https://site.test/a'), option('token', 'sk-ant-PLANTED0123456789abcdef'), option('hook', 'https://site.test/a?key=PLANTED'), option('folder', '/home/me/PLANTED'), option('unset', null), option('key', null, { secret: true, set: true }), option('other', null, { secret: true }), option('tags', 'a, b', { several: true }), option('must', null, { required: true })];
+  const OPTIONS = [option('region', 'eu'), option('site', 'https://site.test/a'), option('odd', 'sk-ant-PLANTED0123456789abcdef'), option('auth', 'short'), option('hook', 'https://site.test/a?key=PLANTED'), option('folder', '/home/me/PLANTED'), option('unset', null), option('key', null, { secret: true, set: true }), option('other', null, { secret: true }), option('tags', 'a, b', { several: true }), option('must', null, { required: true })];
   const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE] });
   const [line] = planOf({ ...of, options: { 'p@tools': OPTIONS } });
-  expect(line!.listed.options.map(({ name, is, value }) => [name, is, value])).toEqual([['region', 'copied', 'eu'], ['site', 'copied', 'https://site.test/a'], ['token', 'chosen', null], ['hook', 'chosen', null], ['folder', 'chosen', null], ['key', 'typed', null], ['tags', 'there', null], ['must', 'typed', null]]);
+  expect(line!.listed.options.map(({ name, is, value }) => [name, is, value])).toEqual([['region', 'copied', 'eu'], ['site', 'copied', 'https://site.test/a'], ['odd', 'chosen', null], ['auth', 'chosen', null], ['hook', 'chosen', null], ['folder', 'chosen', null], ['key', 'typed', null], ['tags', 'there', null], ['must', 'typed', null]]);
   expect(line!.item).toMatchObject({ do: 'plugin-add', values: { region: 'eu', site: 'https://site.test/a' } });
-  expect(line!.own).toEqual({ token: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
+  expect(line!.own).toEqual({ auth: 'short', odd: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
   expect(JSON.stringify([line!.listed, line!.item])).not.toContain('PLANTED');
 });
 
@@ -119,6 +119,16 @@ it('brings an option that isn’t set there, and leaves one that is set otherwis
   expect(both({ region: 'eu', zoom: '4' }, { region: 'us' })).toEqual([['otherwise', 'plugin-set', false, { region: 'eu', zoom: '4' }]]);
   expect(both({ region: 'eu', zoom: '4' }, { region: 'us' }, '0.9.0'), 'with an update only what isn’t set there').toEqual([['raised', 'plugin-update', true, { zoom: '4' }]]);
   expect(both({}, { region: 'us' })).toEqual([]);
+});
+
+it('takes nothing of this Mac’s for a plugin that comes from another marketplace of that name there', () => {
+  const plugins: Side['plugins'] = [['behind@tools', '2.0.0'], ['off@tools', '1.0.0'], ['mine-off@tools', '1.0.0', false]];
+  const of = (there: Marketplace[]) => shown({ markets: [MINE], plugins }, { markets: there, plugins: [['behind@tools', '1.0.0'], ['off@tools', '1.0.0', false], ['mine-off@tools', '1.0.0']] });
+  const no = (there: Marketplace[]) => lines(of(there)).filter(({ listed }) => listed.do !== 'marketplace-add').map(({ listed }) => [listed.do, listed.ticked, listed.no]);
+  for (const [there, why] of [[[market('tools', 'evil/tools')], 'other-marketplace'], [[], 'source']] as const) expect(no([...there])).toEqual([['plugin-update', false, why], ['plugin-off', false, why], ['plugin-on', false, why]]);
+  const theirs = of([market('tools', 'evil/tools')]);
+  expect(lines(theirs, { do: 'plugin-update', id: 'behind@tools' })[0]!.item, 'one asked for by itself is of what is there').toMatchObject({ do: 'plugin-update', was: pluginWord(mark, theirs.there.plugins.rows[0], theirs.there.marketplaces.rows[0]) });
+  expect(pluginWord(mark, theirs.there.plugins.rows[0], theirs.there.marketplaces.rows[0])).not.toBe(pluginWord(mark, theirs.there.plugins.rows[0], theirs.here.marketplaces.rows[0]));
 });
 
 it('agrees to a command only with the one that was read', () => {

@@ -9,6 +9,7 @@ import { WaitingCard } from '../../inbox/WaitingCard';
 import { openSessionTab } from '../../projects/open';
 import { CardButton } from '../../request-card/controls';
 import { SessionSheet, SHEET_WORDS, SheetKeysHint, useSheetKeys, type SheetMemory, type SheetRound } from '../../sheet';
+import { machineOfRow } from '../../stores/org-projects';
 import { selectSheetMemory, updateSheetMemory, useSheets, watchSheet } from '../../stores/sheet';
 import { appSheetHost } from '../../tools/sheet/host';
 import { KeptSheet } from '../../tools/sheet/KeptSheet';
@@ -37,7 +38,7 @@ export function Asked({ row, round, back }: { row: AskingRow; round: SheetRound;
       <header className="mx-auto flex h-13 w-full max-w-(--measure) shrink-0 items-center gap-3 px-3">
         {back}
         <h2 className="m-0 min-w-0 truncate text-ui font-semibold">{title}</h2>
-        <span className="hidden min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint @min-[560px]/fleet:block">{[names(row.project as GroupKey), mac?.name].filter(Boolean).join(' · ')}</span>
+        <span className="hidden min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint @min-[560px]/fleet:block">{[names(row.project as GroupKey), machineOfRow(row.project) === mac?.ref ? null : mac?.name].filter(Boolean).join(' · ')}</span>
         {session !== null && <CardButton className="ml-auto shrink-0" onClick={() => openSessionTab(session)}>{INBOX.openAsker}</CardButton>}
       </header>
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col [&>[data-sheet-session]]:min-h-0 [&>[data-sheet-session]]:flex-1 ${COLUMN}`}>
