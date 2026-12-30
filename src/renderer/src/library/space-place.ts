@@ -3,9 +3,17 @@ import { SPACES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { setsUp } from '../machine/beside/SetupRow';
-import { useMachines } from '../stores/machines';
+import { useMachines, type MachinesStore } from '../stores/machines';
 
 export type SpacePlace = { machine: MachineRef; name: string | null };
+
+// Owners can still see and move between Spaces on a machine that predates remote Space management.
+export function ownsSpaces(machine: MachineRef, state: MachinesStore, local = ipc.localMachine): boolean {
+  const entry = state.machines.get(machine);
+  return machine === local || (entry !== undefined && setsUp(entry));
+}
+
+export const useOwnsSpaces = (machine: MachineRef): boolean => useMachines(state => ownsSpaces(machine, state));
 
 export function useSpacePlace(machine: MachineRef): { place: SpacePlace | null; why?: string } {
   const entry = useMachines(s => s.machines.get(machine));

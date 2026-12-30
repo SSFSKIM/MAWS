@@ -16,12 +16,12 @@ import { installFakeMain, ok } from '../test-support/code';
 import { artifactId, countsOf, libraryRow } from '../test-support/remote-artifacts';
 import { resetShellStores } from '../test-support/shell-stores';
 import { Library } from './Library';
-import { connectLibrary, resetLibrary } from './store';
+import { connectLibrary, library, libraryList, resetLibrary } from './store';
 import { resetLibraryView } from './view';
 
 const DOWN_MACHINE = 'DownMachineRef00000000' as MachineRef;
 const HERE: LibraryRow[] = [libraryRow(1, { title: 'Notes on this Mac' })];
-const STUDIO: LibraryRow[] = [libraryRow(2, { title: 'Deck on the studio', kind: 'presentation', space: { id: artifactId(80), name: 'Studio work' } })];
+const STUDIO: LibraryRow[] = [libraryRow(2, { title: 'Deck on the studio', kind: 'presentation', spaceId: artifactId(80), space: { id: artifactId(80), name: 'Studio work' } })];
 const SPACES: Record<string, LibrarySpace[]> = {
   [TEST_MACHINE]: [{ id: artifactId(81), name: 'Home', createdAt: 1, count: 0 }],
   [OTHER_MACHINE]: [{ id: artifactId(80), name: 'Studio work', createdAt: 1, count: 1 }, { id: artifactId(85), name: 'Only on studio', createdAt: 2, count: 0 }],
@@ -183,6 +183,25 @@ describe('the library’s machine menu', () => {
     expect(screen.queryByRole('button', { name: /New Space/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Instructions' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Only on studio' })).toBeNull();
+    expect(screen.queryByText('Studio work')).toBeNull();
+    await screen.findByRole('article', { name: 'Deck on the studio' });
+    expect(libraryList(library.getState(), {}, OTHER_MACHINE).value?.rows[0]).not.toHaveProperty('spaceId');
+    expect(screen.queryByRole('radio', { name: 'General' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'By Space' })).toBeNull();
+  });
+
+  it('keeps artifact edits but offers no move to a chat manager who does not own the machine', async () => {
+    const user = userEvent.setup();
+    roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct', mine: undefined, capabilities: ['rl2.read-open', 'rl2.spaces'], rights: ['machine-admin'] });
+    render(<Library />);
+    await user.click(await waitFor(() => menu()!));
+    await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
+    const article = await screen.findByRole('article', { name: 'Deck on the studio' });
+    await user.click(within(article).getByRole('button', { name: 'Actions for Deck on the studio' }));
+    const actions = within(await screen.findByRole('menu'));
+    expect(actions.getByRole('menuitem', { name: /Rename/ })).toBeTruthy();
+    expect(actions.queryByRole('menuitem', { name: 'Move to Space' })).toBeNull();
+    expect(screen.queryByText('Studio work')).toBeNull();
   });
 
   // fix wave 1 (the task review): the list kept while the next is read is the same machine's, never another's

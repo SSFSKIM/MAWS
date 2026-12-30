@@ -31,8 +31,7 @@ export const MENU = 'z-50 min-w-48 rounded-md border border-border-strong bg-bg-
 export const MENU_ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-disabled:text-fg-faint data-highlighted:bg-bg-hover';
 const ALL = 'all'; // the radio value of All types (no kind is it)
 
-function ViewSwitch() {
-  const view = useLibraryView((s) => s.view);
+function ViewSwitch({ view, owns }: { view: LibraryViewName; owns: boolean }) {
   const setLibraryView = useSetLibraryView();
   const item = 'h-6 rounded-sm px-2.5 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 data-[state=on]:bg-bg data-[state=on]:text-fg data-[state=on]:ring-1 data-[state=on]:ring-border';
   return (
@@ -44,7 +43,7 @@ function ViewSwitch() {
       onValueChange={(next) => setLibraryView({ view: next === '' ? view : (next as LibraryViewName), spaceId: null })}
       className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-bg-active p-0.5"
     >
-      {VIEWS.map((v) => (
+      {VIEWS.filter(v => owns || v === 'all' || v === 'pinned').map((v) => (
         <ToggleGroup.Item key={v} value={v} className={item}>
           {P.views[v]}
         </ToggleGroup.Item>
@@ -130,7 +129,7 @@ function TypeFilter({ counts, funnel }: { counts: LibraryCounts | undefined; fun
   );
 }
 
-export function LibraryHeader({ counts }: { counts: LibraryCounts | undefined }) {
+export function LibraryHeader({ counts, view, owns }: { counts: LibraryCounts | undefined; view: LibraryViewName; owns: boolean }) {
   const query = useLibraryView((s) => s.query);
   const setLibraryView = useSetLibraryView();
   const { place, why } = useSpacePlace(useLibraryView((s) => s.machine) ?? ipc.localMachine);
@@ -140,7 +139,7 @@ export function LibraryHeader({ counts }: { counts: LibraryCounts | undefined })
       <div className="mx-auto flex max-w-(--measure-wide) flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3">
         <HiddenHeading level={1}>{P.title}</HiddenHeading>
         <LibraryMachineMenu />
-        <ViewSwitch />
+        <ViewSwitch view={view} owns={owns} />
         <span className="ml-auto flex min-w-0 items-center gap-1.5">
           <KindChip funnel={funnel} />
           <SearchField label={P.search} value={query} onChange={(next) => setLibraryView({ query: next })} />

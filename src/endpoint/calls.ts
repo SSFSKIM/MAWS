@@ -353,6 +353,7 @@ function bySession(items: unknown[]): unknown[] {
  */
 /** RW10 X8: the cuts by whose a thing is (whose-session.ts). */
 type Cut = {
+  spaces: boolean;
   hits(found: unknown[]): unknown[];
   /** Whose `came` is, of the record under the app session `id`, where the caller holds the grade on that. */
   whose(id: string, came: Came): Whose | null;
@@ -429,7 +430,7 @@ const EACH_SESSION: Record<string, EachSession> = {
     // A row's own sessions (its cut), every other it names (its creator, its last editor), each placed for the
     // projection, and the session the listing is filtered by.
     sessions: (output, input) => [...namedSessions('library.list', output), ...(filteredBy(input) === null ? [] : [filteredBy(input)!])],
-    keep: (output, kept, ownsMachine, input) => {
+    keep: (output, kept, ownsMachine, input, { spaces }) => {
       if (!isObject(output)) return output;
       // A listing by a session the caller doesn't view lists nothing, as one by a session nobody minted, whoever asks:
       // an id is no way to learn what a hidden session touched.
@@ -438,7 +439,7 @@ const EACH_SESSION: Record<string, EachSession> = {
       // A machine owner holds every artifact, so keeps every row; what any row says of a session the caller doesn't
       // view is withheld, theirs too (session-safe.ts).
       const rows = listed.filter((row) => holdsArtifact({ sessions: rowSessions(row), orphan: rowSessions(row).length === 0 }, ownsMachine, (id) => kept(id)));
-      const projected = projectSessions('library.list', { ...output, rows }, (id) => kept(id));
+      const projected = projectSessions('library.list', { ...output, rows }, (id) => kept(id), spaces);
       return isObject(projected) ? keptByKind(projected, input) : projected;
     },
     ask: (input) => {
@@ -637,7 +638,9 @@ export class Calls {
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
       if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
-      if ((m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL || m.name === 'library.spaces' || m.name === 'spaces.instructions') && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
+      // Private setup and Space fields must still be theirs after waiting for a turn on the channel.
+      const library = m.name === 'library.list' || m.name === 'library.get' || m.name === 'artifacts.get' || m.name === 'artifacts.list';
+      if ((library || m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL || m.name === 'library.spaces' || m.name === 'spaces.instructions') && made.ok) return answer(made, () => decision.stands?.() !== false);
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
       if (m.name === 'mods.list' && made.ok) {
         // Only this chat's override and its default, never the machine's summaries or style names.
@@ -1257,7 +1260,7 @@ export class Calls {
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(known, seen(id), came, grade), record: (record) => withoutEarlier(record, known) }) };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { spaces: ranks.ownsItself?.() === true, hits, whose: (id, came) => whose(known, seen(id), came, grade), record: (record) => withoutEarlier(record, known) }) };
     };
   }
 

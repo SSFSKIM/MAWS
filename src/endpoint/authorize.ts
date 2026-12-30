@@ -575,6 +575,14 @@ export class Authorizer {
     if (row.owners === true && !(await reads.owners()).includes(who.member)) return no('owners-only');
     if (row.owners === 'member' && !(await reads.memberOwners()).includes(who.member)) return no('owners-only'); // RW9 F1
 
+    // A chat manager may edit its artifacts, but cannot learn even whether a Space exists.
+    // General (spaceId: null) is a choice of Space too.
+    if (isObject(input)) {
+      const filter = (name === 'library.list' || name === 'artifacts.list') && isObject(input.filter) ? input.filter : null;
+      const move = (name === 'artifacts.update' || name === 'artifacts.create') && input.spaceId !== undefined;
+      if ((move || filter?.spaceId !== undefined) && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');
+    }
+
     // RW9 F6: a start in a certain folder is a member owner's, whatever right to spawn a grant gives
     const intoFolder = name === 'session.spawn' && typeof input === 'object' && input !== null && (input as { folder?: unknown }).folder !== undefined;
     if (intoFolder && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');

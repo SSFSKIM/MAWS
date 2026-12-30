@@ -20,14 +20,14 @@
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import type { CommandName, CommandResult, InvokeRest, MawsBridge } from '@shared/ipc/schema';
+import type { MawsBridge } from '@shared/ipc/schema';
 import type { LibraryCounts, LibraryFilter, LibraryRow, LibrarySpace } from '@shared/ipc/schema/library';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactKey } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
-import { setsUp } from '../machine/beside/SetupRow';
+import { ownsSpaces, useOwnsSpaces } from './space-place';
 import { busyPause } from '../ipc/busy';
 
 const UNWATCHED_KEPT = 16;
@@ -169,21 +169,30 @@ function watch(key: string, reader: Reader, on: MachineRef, client: MawsBridge):
   };
 }
 
-const ask =
-  <N extends CommandName>(name: N, input: unknown, ...opts: InvokeRest<N>): Reader =>
-  (client) =>
-    client.invoke(name, input as never, ...opts) as Promise<CommandResult<N>>;
+// Older endpoints sent Space fields on shared artifacts. Cut those answers here too.
+function withoutSpace(row: LibraryRow): LibraryRow {
+  const clean = { ...row };
+  delete clean.space;
+  delete clean.spaceId;
+  return clean;
+}
 
 // `machine`: the machine asked, when the filter names none (the library's machine menu, a remote session's All).
 export const watchLibraryList = (filter?: LibraryFilter, client: MawsBridge = ipc, machine?: MachineRef): (() => void) => {
   const normalized = normalize(filter);
   const on = listMachine(normalized, machine);
-  return watch(listKey(normalized, machine), ask('library.list', { filter: normalized }, { machine: on }), on, client);
+  return watch(listKey(normalized, machine), async (c) => {
+    const result = await c.invoke('library.list', { filter: normalized }, { machine: on });
+    if (!result.ok || ownsSpaces(on, useMachines.getState(), c.localMachine)) return result;
+    return { ok: true, value: { ...result.value, rows: result.value.rows.map(withoutSpace) } };
+  }, on, client);
 };
 export const watchLibraryRow = (artifactId: string, machine: MachineRef, client: MawsBridge = ipc): (() => void) =>
   watch(rowKey(artifactId, machine), async (c) => {
     const result = await c.invoke('library.get', { artifactId }, { machine });
-    return result.ok ? { ok: true, value: result.value.row } : result;
+    if (!result.ok) return result;
+    const { row } = result.value;
+    return { ok: true, value: row && !ownsSpaces(machine, useMachines.getState(), c.localMachine) ? withoutSpace(row) : row };
   }, machine, client);
 export const watchLibrarySpaces = (client: MawsBridge = ipc, machine: MachineRef = client.localMachine): (() => void) =>
   watch(spacesKey(machine), async (c) => {
@@ -209,10 +218,29 @@ export function refreshLibrary(client: MawsBridge = ipc, machine?: MachineRef): 
 // App.tsx's P3-L block: a machine's announcements of a committed index change, and (P5 O7 M5a) the re-read its artifacts
 // feed asks at each opening; each reads again that machine's reads.
 export function connectLibrary(client: MawsBridge = ipc): () => void {
+  // A cached answer (even a filter's counts) may name a Space. Invalidate pending answers too,
+  // then ask again for the shared rows that are still on screen.
+  const offOwners = useMachines.subscribe((next, previous) => {
+    for (const machine of new Set(machineOfKey.values())) {
+      if (machine === client.localMachine || ownsSpaces(machine, previous, client.localMachine) === ownsSpaces(machine, next, client.localMachine)) continue;
+      const reads = new Map(library.getState().reads);
+      for (const [key, on] of machineOfKey) {
+        if (on !== machine) continue;
+        tickets.delete(key);
+        rest(key);
+        reads.delete(key);
+      }
+      library.setState({ reads });
+      for (const key of watchers.keys()) {
+        if (machineOfKey.get(key) === machine && (key.startsWith('row:') || key.startsWith('list:'))) read(key, client);
+      }
+    }
+  });
   const offChanged = client.on('library.changed', (_change, from) => refreshLibrary(client, from.machine));
   const offResync = client.on('artifacts.resync', (_resync, from) => refreshLibrary(client, from.machine));
   const offSpaces = client.on('spaces.changed', (_change, from) => refreshSpaceInstructions(client, from.machine));
   return () => {
+    offOwners();
     offChanged();
     offResync();
     offSpaces();
@@ -272,10 +300,7 @@ export function useLibraryRow(artifactId: string | null, machine: MachineRef): L
 
 export function useLibrarySpaces(machine: MachineRef = ipc.localMachine): LibraryRead<LibrarySpace[]> {
   // The list includes private folder paths and whole-library counts. Stop showing a previous owner's copy immediately.
-  const allowed = useMachines(s => {
-    const entry = s.machines.get(machine);
-    return machine === ipc.localMachine || (entry !== undefined && setsUp(entry));
-  });
+  const allowed = useOwnsSpaces(machine);
   useEffect(() => allowed ? watchLibrarySpaces(ipc, machine) : undefined, [allowed, machine]);
   return useLibrary((s) => allowed ? librarySpaces(s, machine) : IDLE);
 }

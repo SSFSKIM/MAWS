@@ -13,7 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
-import { onMachine, useSpacePlace } from './space-place';
+import { onMachine, useOwnsSpaces, useSpacePlace } from './space-place';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { DANGER, FIELD, PRIMARY, SECONDARY } from '../sessions/ui';
 import { deleteArtifact, duplicateArtifact, moveArtifactToSpace, renameArtifact, setArtifactPinned, useOpenArtifact } from './actions';
@@ -41,6 +41,7 @@ const reportFailure = async (pending: Promise<{ ok: true } | { ok: false; error:
 function RowMenuItems({ M, row, machine }: { M: Menu; row: LibraryRow; machine: MachineRef }) {
   const openArtifact = useOpenArtifact();
   const { place } = useSpacePlace(machine);
+  const owns = useOwnsSpaces(machine);
   const spaces = useLibrarySpaces(machine).value ?? [];
   const ref: ArtifactRef = { id: row.id, machine, title: row.title };
   return (
@@ -54,39 +55,41 @@ function RowMenuItems({ M, row, machine }: { M: Menu; row: LibraryRow; machine: 
       <M.Item className={MENU_ITEM} onSelect={() => openLibraryDialog({ kind: 'rename', artifact: ref })}>
         {R.rename}
       </M.Item>
-      <M.Sub>
-        <M.SubTrigger onPointerLeave={preserveSubmenuPointer} className={`${MENU_ITEM} justify-between data-[state=open]:bg-bg-hover`}>
-          {R.moveToSpace}
-          <span aria-hidden className="text-fg-faint">
-            ›
-          </span>
-        </M.SubTrigger>
-        <M.Portal>
-          <M.SubContent sideOffset={4} className={MENU}>
-            <M.RadioGroup value={row.space?.id ?? NO_SPACE} onValueChange={(next) => void reportFailure(moveArtifactToSpace(row.id, machine, next === NO_SPACE ? null : next))}>
-              {spaces.map((space) => (
-                <M.RadioItem key={space.id} value={space.id} className={MENU_ITEM}>
+      {owns && (
+        <M.Sub>
+          <M.SubTrigger onPointerLeave={preserveSubmenuPointer} className={`${MENU_ITEM} justify-between data-[state=open]:bg-bg-hover`}>
+            {R.moveToSpace}
+            <span aria-hidden className="text-fg-faint">
+              ›
+            </span>
+          </M.SubTrigger>
+          <M.Portal>
+            <M.SubContent sideOffset={4} className={MENU}>
+              <M.RadioGroup value={row.space?.id ?? NO_SPACE} onValueChange={(next) => void reportFailure(moveArtifactToSpace(row.id, machine, next === NO_SPACE ? null : next))}>
+                {spaces.map((space) => (
+                  <M.RadioItem key={space.id} value={space.id} className={MENU_ITEM}>
+                    <Indicator M={M} />
+                    <span className="max-w-60 truncate">{space.name}</span>
+                  </M.RadioItem>
+                ))}
+                <M.RadioItem value={NO_SPACE} className={MENU_ITEM}>
                   <Indicator M={M} />
-                  <span className="max-w-60 truncate">{space.name}</span>
+                  {R.noSpace}
                 </M.RadioItem>
-              ))}
-              <M.RadioItem value={NO_SPACE} className={MENU_ITEM}>
-                <Indicator M={M} />
-                {R.noSpace}
-              </M.RadioItem>
-            </M.RadioGroup>
-            {place && (
-              <>
-                <M.Separator className="my-1 h-px bg-border" />
-                <M.Item className={MENU_ITEM} onSelect={() => openLibraryDialog({ kind: 'newSpace', place, moveArtifact: ref })}>
-                  <span className="w-3.5" />
-                  {place.name === null ? R.newSpace : onMachine('New Space', place) + '…'}
-                </M.Item>
-              </>
-            )}
-          </M.SubContent>
-        </M.Portal>
-      </M.Sub>
+              </M.RadioGroup>
+              {place && (
+                <>
+                  <M.Separator className="my-1 h-px bg-border" />
+                  <M.Item className={MENU_ITEM} onSelect={() => openLibraryDialog({ kind: 'newSpace', place, moveArtifact: ref })}>
+                    <span className="w-3.5" />
+                    {place.name === null ? R.newSpace : onMachine('New Space', place) + '…'}
+                  </M.Item>
+                </>
+              )}
+            </M.SubContent>
+          </M.Portal>
+        </M.Sub>
+      )}
       <M.Item className={MENU_ITEM} onSelect={() => void reportFailure(duplicateArtifact(row.id, machine))}>
         {R.duplicate}
       </M.Item>
