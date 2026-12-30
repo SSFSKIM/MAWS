@@ -217,7 +217,10 @@ export class MachineSaysFeeds {
   #sminosSays({ installed, running, version, looked }: PartsNow['sminos']): PartSays {
     const linked = this.#ctx.sminos();
     if (linked !== null) return (this.#lastSminos = { is: 'ok', ...(linked.version !== null && { version: linked.version }), can: linked.can });
-    if (this.#sminos !== null) return this.#sminos;
+    // Give a bridge time to connect, not an installation we just found missing or stopped.
+    // A dropped link keeps its last word: the look may predate the connection.
+    const absent = installed === false || (installed === true && running === false);
+    if (this.#sminos !== null && !(this.#sminos.is === 'unknown' && absent)) return this.#sminos;
     const found = { ...(version !== null && { version }), ...(looked !== undefined && { looked }) };
     if (installed === false) return { is: 'missing', ...found };
     return running === false ? { is: 'down', why: 'not-running', ...found } : { is: 'down', why: 'not-connected', ...(version !== null && { version }) };

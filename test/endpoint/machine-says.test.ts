@@ -219,6 +219,21 @@ it('a device that left before its look began has none started for it, though its
 describe('sminos', () => {
   const part = async (r: Remote, count: number): Promise<PartSays | undefined> => (await last(r, count)).facts?.parts.sminos;
 
+  it.each([
+    [false, false, { is: 'missing', looked: LOOKED }],
+    [true, false, { is: 'down', why: 'not-running', looked: LOOKED }],
+    [true, true, { is: 'unknown' }], // a service starting up gets time to connect
+    [null, null, { is: 'unknown' }], // the look couldn't tell
+  ] as const)('a first look during startup: installed %s, running %s', async (installed, running, expected) => {
+    const { f, parts } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    await feed(a);
+    expect(await part(a, 1)).toEqual({ is: 'unknown' });
+    parts.onLook = () => { parts.facts.sminos = { installed, running, version: null, looked: LOOKED }; };
+    expect((await check(a)).facts?.parts.sminos).toEqual(expected);
+    expect(await part(a, 2)).toEqual(expected);
+  });
+
   it('is not known until it had its time to come, and then as the disk and its service show it', async () => {
     const { f, parts } = await machine();
     const a = await openRemote(f, org.a1, org.A);
@@ -236,14 +251,16 @@ describe('sminos', () => {
   });
 
   it('names its version and what it can do; gone and back as it was is told to nobody, back with less at once', async () => {
-    const { f } = await machine();
+    const { f, parts } = await machine();
     const a = await openRemote(f, org.a1, org.A);
+    parts.set({ sminos: { installed: false, running: false, version: null, looked: LOOKED } });
     let s = await sminos(f, [laneAMember()], ['record', 'locations']);
     await feed(a);
     const before = await part(a, 1);
     expect(before).toEqual({ is: 'ok', version: 'test', can: ['record', 'locations'] });
     s.close();
     await until(() => !f.endpoint.rl10.connected, 'sminos gone');
+    expect((await check(a)).facts?.parts.sminos).toEqual(before); // the look still says missing
     s = await sminos(f, [laneAMember()], ['record', 'locations']);
     await sleep(50);
     expect(told(a)).toHaveLength(1);
