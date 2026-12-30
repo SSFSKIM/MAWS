@@ -138,10 +138,13 @@ import { startVoice } from './voice/register';
 import { readdirSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { endSshNow, listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment } from './ssh';
+import { endSshNow, listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment, type SshAsk, type SshTarget } from './ssh';
 import { PACKS_BASE, packSource } from './ssh-add';
 import { LINKS_FILE, openLinks } from './ssh-add/links';
 import { registerSshAddHandlers } from './ssh-add/register';
+import { UPKEEP_FILE } from './upkeep/kept';
+import { registerUpkeepHandlers } from './upkeep/register';
+import { createUpkeepRuns } from './upkeep/run';
 import { createSshAddRun } from './ssh-add/run';
 import { readSshAddScene } from './ssh-add/e2e-scene'; // M6: a harness build's only
 // Board ticket 934 end
@@ -487,7 +490,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     machineOwners.clear();
     for (const machine of listed) machineOwners.set(machine.ref, machine.owner ?? null);
   });
-  // Board ticket 934: the machines as machines.list says them, for Update mawsd (§10: a link's machine up, and its build)
+  // Board ticket 934: the machines as machines.list says them, for what is done to them over SSH
   let machineStates: readonly MachineState[] = [];
   const machineStateListeners = new Set<(machines: readonly MachineState[]) => void>();
   onEmitted('machines.changed', ({ machines: listed }) => {
@@ -1515,33 +1518,30 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('voice', () => voice.dispose());
   // E9 end
   // Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5): ssh.*, the
-  // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) or updates its mawsd
-  // with this build's pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
+  // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) with this build's
+  // pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
   // Under MAWS_DEV_ORG there is no org session and no run. Quit ends the run and joins every run's SSH teardown.
   // M6: in a harness build, the e2e scene (ssh-add/e2e-scene.ts, beside the Org page's fixture) gives the run its ssh
   // program, its packs and build, a scripted enrollment port and the machines' builds; everything else is the product's.
   const sshScene = typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__ ? readSshAddScene(process.env, app.isPackaged) : null;
   const sshPort = sshScene?.port ?? orgSession?.enrollPort() ?? null;
   const sshBuild = sshScene?.build ?? __MAWS_SOURCE__;
-  const sshMachines = () => (sshScene === null ? machineStates : [...machineStates.filter((m) => sshScene.observedBuild(m.ref) === null), ...sshScene.machines()]);
   const sshLinks = openLinks({ file: join(app.getPath('userData'), LINKS_FILE), log: (line) => console.log(line) });
+  const openSsh = async (target: SshTarget, ask: SshAsk, signal: AbortSignal) =>
+    openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await captureShellEnvironment()) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal);
+  const sshPacks = packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') });
   const sshRun =
     sshPort === null
       ? null
       : createSshAddRun({
           port: sshPort,
-          open: async (target, ask, signal) =>
-            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await captureShellEnvironment()) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
-          packs: packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
+          open: openSsh,
+          packs: sshPacks,
           app: sshBuild === null ? null : { sha: sshBuild.sha, order: sshBuild.order },
           links: sshLinks,
           observedBuild: (ref) => sshScene?.observedBuild(ref) ?? machineStates.find((m) => m.ref === ref)?.build ?? null,
           log: (line) => console.log(line),
         });
-  if (sshScene !== null && sshRun !== null)
-    sshRun.onChanged((status) => {
-      if (status?.outcome?.kind === 'updated') for (const link of sshLinks.read(null)) if ('alias' in link.host ? link.host.alias === status.host : link.host.typed === status.host) sshScene.updated(link.ref);
-    });
   const sshAdd = registerSshAddHandlers({
     register: registerMainHandler,
     emit,
@@ -1550,22 +1550,36 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path), statSync: (path) => statSync(path) }, home: sshScene?.home ?? home }),
     head: async () => (sshPort === null ? null : sshPort.head()),
     onHeadChanged: (listener) => (sshPort === null ? () => {} : sshPort.onChanged(listener)),
-    machines: sshMachines,
-    onMachines: (listener) => {
-      const heard = () => listener(sshMachines());
-      machineStateListeners.add(heard);
-      const off = sshScene?.onMachines(heard);
-      return () => {
-        machineStateListeners.delete(heard);
-        off?.();
-      };
-    },
-    app: { sha: sshBuild?.sha ?? null, commit: MAIN_BUILD.commit },
     log: (line) => console.log(line),
   });
+  // RW11 H5: another machine's MAWS updated, looked at, started or restarted over the same ssh (src/main/upkeep/)
+  const upkeep = createUpkeepRuns({
+    file: join(app.getPath('userData'), UPKEEP_FILE),
+    app: { version: MAIN_BUILD.version, sha: sshBuild?.sha ?? null, order: sshBuild?.order ?? null, builtAt: MAIN_BUILD.builtAt },
+    states: () => machineStates,
+    onStates(listener) {
+      machineStateListeners.add(listener);
+      return () => void machineStateListeners.delete(listener);
+    },
+    session,
+    bound: (machine) => keptHere.bound(machine),
+    boundAt: (machine) => keptHere.boundAt(machine),
+    onBound: (listener) => keptHere.onChange(listener),
+    start: (machine) => machines.start(machine),
+    remote: (machine) => machines.remote(machine),
+    links: sshLinks,
+    packs: sshPacks,
+    open: openSsh,
+    changed: () => machines.upkeepMoved(),
+    told: (status) => void emit('ssh.upkeep.changed', status),
+    now: Date.now,
+    log: (line) => console.log(line),
+  });
+  machines.followUpkeep((machine) => upkeep.of(machine));
+  registerUpkeepHandlers({ register: registerMainHandler, runs: upkeep });
   shutdown.add('ssh add', () => {
     sshAdd.dispose();
-    return sshRun?.close();
+    return Promise.all([sshRun?.close(), upkeep.close()]).then(() => undefined);
   });
   // and whatever that close had not ended when the quit's bound came: every ssh process group and askpass directory,
   // synchronously, right before the exit (A33)

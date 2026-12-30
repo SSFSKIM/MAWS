@@ -56,6 +56,11 @@ export interface Machines {
   onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void; // RW9 F5: whose each machine of the roster is (remote/source.ts)
   /** RW11 H1: what the machines say of themselves is followed from here on, for whom and under which keys as given (./said.ts). */
   followSaid(whose: Pick<MachineSaidDeps, 'bound' | 'boundAt' | 'onBound'>): void;
+  /** RW11 H5: the start its mawsd named last, and whether that is its word of now (./said.ts). */
+  start(machine: MachineRef): { start: string; live: boolean } | null;
+  /** RW11 H5: what became of an act over SSH is told with the machine's state (../upkeep/run.ts), and that it is another. */
+  followUpkeep(of: NonNullable<ConnectionManagerDeps['upkeep']>): void;
+  upkeepMoved(): void;
   /** Each event a session of another machine says to the windows, for what it tells of the machine. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
   stop(): Promise<void>;
@@ -66,8 +71,10 @@ export function startMachines(deps: MachinesDeps): Machines {
   const log = (line: string) => console.log(`[machines] ${line}`);
   const remote = createRemoteSource({ session: deps.session, local, userData, log, linkDeps: { budgets: deps.budgets, reach: deps.reach, ...deps.linkDeps } });
   let said: MachinesSaid | null = null;
+  let upkeep: ConnectionManagerDeps['upkeep'];
   const manager = createConnectionManager({
     said: (machine) => said?.of(machine),
+    upkeep: (machine) => upkeep?.(machine),
     local,
     localName,
     localLink: createLocalLink({ ref: local, name: localName, dispatchLocal }),
@@ -117,6 +124,12 @@ export function startMachines(deps: MachinesDeps): Machines {
       });
       manager.moved();
     },
+    start: (machine) => said?.start(machine) ?? null,
+    followUpkeep(of) {
+      upkeep = of;
+      manager.moved();
+    },
+    upkeepMoved: () => manager.moved(),
     heard: (machine, name, payload) => said?.heard(machine, name, payload),
     async stop() {
       offWake();
