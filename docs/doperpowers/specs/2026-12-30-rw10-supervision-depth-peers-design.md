@@ -178,15 +178,15 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| G1 | direct | `1778c5c78b` | [X8 #1402](https://github.com/SSFSKIM/MAWS/pull/1402); `rw10-g1b` | in-flight | X8 landed (`05234eb630`). Its screens next, then the full rule for sessions sminos has dropped (`theirsAlone`), which also closes the earlier title that `session.get` and `session.terminalRecord` still give |
+| G1 | direct | `1778c5c78b` | [X8 #1402](https://github.com/SSFSKIM/MAWS/pull/1402); #1422 | in-flight | X8 landed (`05234eb630`). Its screens next, then the full rule for sessions sminos has dropped (`theirsAlone`), which also closes the earlier title that `session.get` and `session.terminalRecord` still give |
 | G2 | direct | `1778c5c78b` | `rw10-g2` | in-flight | |
 | G3 | direct | `05234eb630` | #1412; `rw10-g3` | in-flight | The list of folders is cut by its reader (`9f0152c652`); the rows next |
 | G4 | spec | `1778c5c78b` | [X9 #1416](https://github.com/SSFSKIM/MAWS/pull/1416); `rw10-g4-ended` | in-flight | Places landed (`dff53cce8b`): a jump near the beginning of 30 MB in 0.14–0.16 s, 1.9–2.7 s before. G13 next, then Find and ended conversations |
-| G5 | direct | `dff53cce8b` | `rw10-g5` | in-flight | Sessions that are listed first; ended ones with G4's door to them |
-| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411 | in-flight | A paste too large is refused in words (`d437b19fa2`). Its reads stand on X9 |
+| G5 | direct | `dff53cce8b` | #1421; doperpowers #1106 | in-flight | Sessions that are listed first; ended ones with G4's door to them |
+| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411, #1419 | in-flight | Landed: a paste too large is refused in words (`d437b19fa2`); first files go to the folder the chat started in (`896bf022b4`) |
 | G7 | spec | `1778c5c78b` | doperpowers #1102, #1103; `rw10-g7` | in-flight | sminos's parts landed (1.160.0, 1.161.0), proved on a hosted Mac too; MAWS's next |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
-| G9 | direct | `05234eb630` | #1410; doperpowers #1105 | in-flight | sminos's part landed (1.162.0) |
+| G9 | direct | `05234eb630` | [#1410](https://github.com/SSFSKIM/MAWS/pull/1410); doperpowers #1105 | landed | `537879748`, sminos 1.162.0. Files and pictures into a terminal session are G6's |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
 | G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
 | G12 | direct | — | — | not-dispatched | G1–G10, G13 |

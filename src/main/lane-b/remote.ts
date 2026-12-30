@@ -315,7 +315,7 @@ export interface RemoteLaneB {
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
   artifacts: Pick<RemoteArtifacts, 'openCopy' | 'files' | 'scheme' | 'assets' | 'copyInto'>; // P5 O7 M5b: scheme, assets; UX wave U6b-2: copyInto
   /** 2026-12-23: the records of the sessions terminals hold on other machines (./remote-terminal.ts). */
-  terminals: Pick<RemoteTerminals, 'inward' | 'answer' | 'held' | 'machineId'>;
+  terminals: Pick<RemoteTerminals, 'inward' | 'answer' | 'held' | 'machineId' | 'terminal'>;
   /** Every subscription, feed, stream and forwarded port's listener closed: before the links, in the shutdown order. */
   stop(): void;
   /** M4c fix wave 2: the spawn attempts kept, by tab (tests): an act out, or its answer. */
@@ -361,6 +361,7 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'connectors.signInServer', // P5 O7 M8: the session's MCP widget's Sign in, the entry read on the machine
   'session.projects.addFolder', // P5 O7 M9: the remote setup's registration (`machine-admin`, the machine's owners')
   'session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove', // the project registry (M9, §I's acts): the machine's owners' (`machine-admin`)
+  'session.terminalDraft.set',
   'session.drafts.set', // P5 O8 M6a: the caller's own draft, kept per member on the machine (`converse`)
   // the UX wave (U9): behind `rl2.session-acts`; archive, unarchive and rename `manage`, a dismissal `converse`; M2: a fork
   // in place, the machine's owners', stepped up and answered within its command's budget, never through the spawn table
@@ -384,7 +385,7 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
  * adapter's to send for that reason, a call by name on the channel it was checked on.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.terminalDraft.get']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
@@ -528,6 +529,12 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     }
     const held = name === 'session.get' && typeof app === 'string' ? laneB.terminals.held(machine, app) : undefined;
     if (held !== undefined) return { ok: true, value: held } as CommandResult<CommandName>;
+    if ((name === 'session.drafts.get' || name === 'session.drafts.set') && typeof app === 'string' && laneB.terminals.terminal(machine, app)) {
+      const { appSessionId: session, ...draft } = input as CommandInput<'session.drafts.set'>;
+      const answer = await routed(machine, name === 'session.drafts.get' ? 'session.terminalDraft.get' : 'session.terminalDraft.set', { session, ...draft }, ctx);
+      if (name === 'session.drafts.set' && answer.ok) return { ok: true, value: undefined }; // legacy command stays void
+      return barred() ? refused() : answer;
+    }
     const asked = laneB.terminals.inward(machine, name, input, ctx);
     const answer = laneB.terminals.answer(machine, name, await routed(machine, name, asked.input, asked.ctx));
     return barred() ? refused() : withoutBarred(name, answer, (id) => owner.closedSince(mark, id));

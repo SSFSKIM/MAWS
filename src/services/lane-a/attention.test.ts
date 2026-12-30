@@ -134,6 +134,20 @@ describe('lane A attention items', () => {
 describe('an answer the bridge accepted, not yet settled', () => {
   const ids = () => last().map((e) => e.item.request.requestId);
 
+  it('hides only a dismissal’s own launch and appearance, including an immediate replacement', () => {
+    const a = start();
+    const pending = (appearance: string) => a.update(APP, view([raised('r1', { appearance })]));
+    pending('new');
+    a.accepted(APP, 'r1', { launch: 'launch-1', appearance: 'old' });
+    expect(ids()).toEqual(['r1']);
+    a.accepted(APP, 'r1', { launch: 'old', appearance: 'new' });
+    expect(ids()).toEqual(['r1']);
+    a.accepted(APP, 'r1', { launch: 'launch-1', appearance: 'new' });
+    expect(ids()).toEqual([]);
+    pending('again');
+    expect(ids()).toEqual(['r1']);
+  });
+
   it('hides the request at once; the settlement takes it away and the mark is forgotten', () => {
     const a = start();
     a.update(APP, view([raised('r1'), raised('r2')]));
