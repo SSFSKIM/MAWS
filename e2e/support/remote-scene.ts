@@ -345,7 +345,7 @@ export async function startRemoteScene(opts: {
           held.plane = plane().laneA(held.project, held.session);
         }
         for (const session of listedB.values()) await listOnB(session);
-        if (whole) return plane().restated();
+        if (whole) return plane().restated?.();
         // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
         // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
         const unlisted = () => {

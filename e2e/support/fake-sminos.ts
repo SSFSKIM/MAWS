@@ -67,7 +67,7 @@ export interface FakeSminos {
   /** A terminal session of the machine's, listed and served on the session plane (2026-11-06). */
   laneA(project: string, session: LaneASession): LaneAPlane;
   /** Ends a restatement left open (`open`): the endpoint withdraws the listings it left out, and no other. */
-  restated(): void;
+  restated?(): void;
   /** What the endpoint wrote, for a failure to quote. */
   said(): string;
   close(): void;
