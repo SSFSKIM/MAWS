@@ -121,6 +121,11 @@ async function queue(stage: TwoMachines, s: Session, text: string): Promise<stri
   await open(stage, s);
   await expect(main(stage.page).getByText(stage.lastRow(s)).last()).toBeVisible(within);
   await expect.poll(async () => (await state(stage.native, s)).conversation?.mark ?? null, within).not.toBeNull();
+  // The full reader can paint before the separate standing that permits offline waiting.
+  await expect.poll(async () => {
+    const saved = await invoke<{ copy: { text: string } | null }>(stage.page, 'remote.saved', { of: s.address });
+    return saved.copy?.text.includes(stage.lastRow(s)) ?? false;
+  }, { ...soon, message: 'A knows who may keep this conversation and has its latest rows' }).toBe(true);
   await cut(stage);
   stage.expects(s, text);
   await replace(stage.page, text);
@@ -325,15 +330,25 @@ async function offlineEdit(stage: TwoMachines, s: Session, text: string): Promis
 // Check the warning and the window's recovered words, not just the box that has never unmounted.
 async function conflict(stage: TwoMachines, s: Session, here: string, there: string | null): Promise<void> {
   stage.route.restore();
-  await expect(stage.page.locator('[data-toast-viewport]')).toContainText('This draft was also changed on another device', within);
+  const notice = stage.page.locator('[data-toast-viewport]').getByText(/This draft was also changed on another device/);
+  const told = notice.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
   await stage.linkUp();
+  await expect(main(stage.page).locator('[data-link-phase]:visible')).toHaveCount(0, within);
   await expect(message(stage.page)).toHaveText(here);
-  expect(words(await apart(stage.page, s))).toBe(here);
-  expect(words(await kept(stage, s))).toBe(there);
+  const warned = await told;
+  const stored = words(await apart(stage.page, s)) === here;
+  const theirs = words(await kept(stage, s)) === there;
   await stage.page.reload();
   await open(stage, s);
-  await expect(message(stage.page)).toHaveText(here, within);
-  expect(words(await kept(stage, s))).toBe(there);
+  const restored = await expect(message(stage.page)).toHaveText(here, { timeout: 10_000 }).then(() => true, () => false);
+  const retained = words(await kept(stage, s)) === there;
+  console.log('RW12 recovered draft:', { warned, stored, theirs, restored, retained });
+  if (!restored) {
+    await message(stage.page).focus();
+    await stage.page.keyboard.press('ControlOrMeta+z');
+    console.log('RW12 recovered by Undo:', await message(stage.page).textContent() === here);
+  }
+  expect({ warned, stored, theirs, restored, retained }).toEqual({ warned: true, stored: true, theirs: true, restored: true, retained: true });
 }
 
 export async function drafts(stage: TwoMachines): Promise<void> {
