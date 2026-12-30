@@ -55,7 +55,7 @@ const WORDS: Readonly<Record<FateStep, Words>> = {
       transcript: () => 'the session’s conversation isn’t there',
       cwd: () => 'the session’s folder is gone',
       protected: () => 'macOS protects the session’s folder, and would ask before it starts',
-      mode: () => 'started now, the session would stop to ask for approval',
+      mode: () => 'it would stop to ask for approval as soon as it starts',
       failed: () => 'the session couldn’t be started, and is tried again',
       lane: () => 'MAWS stopped the session to save memory; it gets this once MAWS runs it again',
     },

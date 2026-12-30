@@ -1630,7 +1630,7 @@ test('a sent message says what became of it at every step, and one to several sa
   await expect(several.locator('.transcript-peer-parties > li')).toHaveText([
     /planner.*answered$/,
     /timber.*on its way to garage/,
-    /roofer.*held on attic; started now, the session would stop to ask for approval/,
+    /roofer.*held on attic; it would stop to ask for approval as soon as it starts/,
     /carpenter.*cellar takes nothing from other machines/,
     /painter$/,
   ]);

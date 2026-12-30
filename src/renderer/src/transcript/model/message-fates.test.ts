@@ -53,7 +53,7 @@ describe('a sent message’s row', () => {
   it('lists each of several by itself', () => {
     const state = withFates(stateOf((b) => send(b, 11, ['@planner', '@drafts'], `${ON_ITS_WAY}\ndrafts: sent`)), known([11, { step: 'held', why: 'mode', machine: 'mini' }]));
     const [row] = messages(rowsOf(state));
-    expect(row!.peer!.parties!.map(partyWords)).toEqual(['held on mini; started now, the session would stop to ask for approval', null]);
+    expect(row!.peer!.parties!.map(partyWords)).toEqual(['held on mini; it would stop to ask for approval as soon as it starts', null]);
     expect(deliveryOf(row!)?.text).toBe('1 held');
   });
 

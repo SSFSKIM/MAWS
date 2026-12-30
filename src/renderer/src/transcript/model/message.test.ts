@@ -63,7 +63,7 @@ describe('how far a message is said to have come', () => {
     const said = (step: FateStep, why?: Fate['why']) => deliveryOf(withFates(row, [{ step, ...(why && { why }) }]));
     expect(said('left')).toEqual({ text: 'on its way to mini', why: 'nothing known since; sent again, it may arrive twice' });
     expect(said('there')?.text).toBe('waiting on mini');
-    expect(said('held', 'mode')).toEqual({ text: 'held on mini', why: 'started now, the session would stop to ask for approval' });
+    expect(said('held', 'mode')).toEqual({ text: 'held on mini', why: 'it would stop to ask for approval as soon as it starts' });
     expect(said('undelivered', 'ended')).toEqual({ text: 'not delivered', tone: 'bad', why: 'the session ended first; if it is started again, send the message again' });
     expect(said('handed')?.text).toBe('handed over');
     expect(said('entered')).toBeNull();
