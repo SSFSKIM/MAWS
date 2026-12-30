@@ -74,7 +74,7 @@ describe('the words', () => {
   });
   it('of what a row offers, by how the thing is there', () => {
     const { here, there } = twoSetups(NOW);
-    const acts = actsOf(beside(here, there), { connectors: false });
+    const acts = actsOf(beside(here, there), { connectors: false, files: null });
     const of = (key: string) => acts.get(key)?.map(({ label }) => label);
     expect([of('plugin map-review@cartographers'), of('plugin code-review@claude-plugins-official'), of('plugin sketch-kit@tide-tools'), of('plugin sheet-export@tide-tools')]).toEqual([['Add…'], ['Update…', 'Turn off…', 'Remove…'], ['Turn on…', 'Update…', 'Remove…'], ['Turn off…', 'Update…', 'Remove…']]);
     expect(of('marketplace tide-tools'), 'plugins there are from it').toEqual(['Update…']);

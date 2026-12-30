@@ -41,7 +41,7 @@ import { accessibleDescription, accessibleText } from '../test-support/accessibl
 import { showing } from '../test-support/spaces';
 
 // P2-C's `mods.list` stood in (X20): no rows unless a case gives some
-const NO_MODS = (): BuiltInModsState => ({ read: { state: 'ready', rows: [] }, failure: null, setEnabled: async () => {}, setOverride: async () => {}, setFoldSummaries: async () => {} });
+const NO_MODS = (): BuiltInModsState => ({ machine: null, writing: false, read: { state: 'ready', rows: [] }, failure: null, setEnabled: async () => {}, setOverride: async () => {}, setFoldSummaries: async () => {} });
 const mods = vi.hoisted(() => ({ hook: null as unknown as BuiltInModsState }));
 vi.mock('./plugins/builtin-mods', () => ({ useBuiltInMods: vi.fn() }));
 

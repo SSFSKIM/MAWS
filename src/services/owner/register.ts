@@ -11,6 +11,7 @@
 // binds nothing (§A, A4). `ownerChannel.folds`
 // answers the runs of the to-human mod's file for a session (./folds.ts); `mods.setFoldSummaries` writes the switch.
 import { homedir } from 'node:os';
+import type { Action } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { TranscriptAttention } from '@shared/wire/store'; // MAWS #1047
@@ -171,7 +172,17 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
   deps.register('ownerChannel.folds', ({ appSessionId, ...scope }) => storedFolds({ sessions: deps.index.sessions, configHome: mods.configHome }, appSessionId as AppSessionId, scope));
 
   deps.register('mods.list', ({ appSessionId }) => modsList(mods, appSessionId as AppSessionId | undefined));
-  deps.register('mods.setSessionOverride', ({ appSessionId, id, value }) => {
+  deps.register('mods.setSessionOverride', async ({ appSessionId, id, value }, ctx) => {
+    // The ledger may have waited after admission. Check again immediately before the synchronous index write.
+    if (ctx?.op) {
+      const pin = (ctx.op.action as Action | undefined)?.context;
+      if (pin?.lane !== 'B') throw new Error('The chat’s launch isn’t known.');
+      const status = await hostCall(deps.dispatch, 'session.status', { appSessionId });
+      const recorded = deps.index.ownerChannel.session(appSessionId as AppSessionId)?.launchId;
+      if (status.launchId !== pin.launchId || status.engineSessionId !== pin.engineSessionId || status.process === 'exiting' || status.process === 'exited' ||
+          (recorded != null && recorded !== pin.launchId) || deps.index.sessions.get(appSessionId as AppSessionId)?.engineSessionId !== pin.engineSessionId)
+        throw new Error('The chat ended or started again.');
+    }
     setSessionOverride(mods, { appSessionId: appSessionId as AppSessionId, id, value });
     service.laneChanged(appSessionId as AppSessionId); // M4: presentation and items follow at once
   });

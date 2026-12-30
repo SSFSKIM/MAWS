@@ -388,6 +388,10 @@ function sentenceOf(action: string): string | null {
       return 'Change who can reach a session on';
     case 'machine.restart':
       return 'Restart a part of MAWS on';
+    case 'spaces.create': return 'Create a Space on';
+    case 'spaces.update': return 'Change a Space on';
+    case 'spaces.delete': return 'Delete a Space on';
+    case 'spaces.setInstructions': return 'Save Space instructions on';
     case 'machine.customize':
       return 'Change the setup of';
     case 'forward.open':
@@ -421,12 +425,12 @@ function connectorWords(entry: unknown): string[] {
   return [where, ...(names.length > 0 ? [`its ${names.join(', ')}`] : [])];
 }
 
-/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; the look's key says nothing to a person and isn't told. */
+/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; a skill by its files, and none of what is in them; the look's key says nothing to a person and isn't told. */
 function customizeLines({ items }: Action['args']): string[] {
   return (Array.isArray(items) ? (items as unknown[]) : []).map((item, at) => {
-    const { do: act, id, values, entry, ...more } = item as Record<string, unknown>;
+    const { do: act, id, values, entry, files, ...more } = item as Record<string, unknown>;
     const names = Array.isArray(values) ? values.map((each) => String((each as Record<string, unknown>).name)) : typeof values === 'object' && values !== null ? Object.keys(values) : [];
-    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => name !== 'was' && name !== 'market' && name !== 'home').map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : [])].join(', ');
+    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'home', 'bundle', 'size', 'private'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
   });
 }
 

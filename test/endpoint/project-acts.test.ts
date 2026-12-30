@@ -8,7 +8,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Action } from 'org-protocol';
+import type { Action, ByteDuplex } from 'org-protocol';
+import { dialDirect } from './carriers';
+import { successor } from './org-fixtures';
 import { OwnProjects } from '../../src/endpoint/projects';
 import { NO_PROJECTS_KEPT } from '../../src/endpoint/state/store';
 import { Index } from '../../src/services/index/index';
@@ -68,6 +70,125 @@ async function admitted(r: Remote, a: Action): Promise<{ state: string; result?:
   return (await done(r, a, from)) as never;
 }
 const claimed = (f: Fixture, name: string) => f.spine.claimed.filter((c) => c.name === name);
+
+describe('Spaces and a chat’s To-human switch', () => {
+  it('keeps the library and its counts with member owners, and puts only checked folders in its ledger', async () => {
+    const { f, a, b, home } = await setup();
+    const spaceId = '01000000-0000-4000-8000-000000000001';
+    const space = { id: spaceId, name: 'Notes', createdAt: 1 };
+    f.spine.handle('library.spaces', () => ({ spaces: [{ ...space, count: 4 }] }));
+    f.host.reads.set('spaces.instructions', () => ({ instructions: [{ spaceId, text: 'Private', at: 1 }] }));
+    for (const [name, input] of [['library.spaces', null], ['spaces.instructions', {}]] as const) {
+      expect(code(await call(b, name, input))).toBe('owners-only');
+      expect(code(await call(a, name, input))).toBe('ok');
+    }
+    expect(await act(a, await stepped(f, a, 'spaces.setInstructions', { spaceId, text: 'Blind edit' }))).toBe('malformed');
+    for (const [name, args] of [
+      ['spaces.create', { name: 'Notes', linkedDir: '~/work/moved' }],
+      ['spaces.update', { spaceId, linkedDir: null }], ['spaces.setInstructions', { spaceId, text: 'Use metres.', expectedDigest: 'b'.repeat(64) }], ['spaces.delete', { spaceId }],
+    ] as const) {
+      f.host.handlers.set(name, () => name === 'spaces.create' || name === 'spaces.update' ? { space } : undefined);
+      expect(await act(b, action(f, b, name, args))).toBe('owners-only');
+      expect(await act(a, action(f, a, name, args))).toBe('step-up');
+      const change = await stepped(f, a, name, args);
+      expect(await admitted(a, change)).toMatchObject({ state: 'done' });
+      expect(f.host.artifactRuns.at(-1)?.input).toEqual(name === 'spaces.create' ? { name: 'Notes', linkedDir: join(home, 'work/moved') } : args);
+    }
+    mkdirSync(join(home, 'Desktop'));
+    const outside = tempDir('escape-');
+    symlinkSync(outside, join(home, 'link'));
+    for (const [linkedDir, reason] of [[outside, 'outside-home'], ['~/link', 'symlink-escape'], ['~/Desktop', 'protected']] as const)
+      expect(await act(a, await stepped(f, a, 'spaces.update', { spaceId, linkedDir }))).toBe(reason);
+    expect(f.host.artifactRuns).toHaveLength(4);
+  });
+
+  it('checks ownership again when a Space write and its recovered answer leave the paced queue', async () => {
+    const f = await startEndpoint(org, started);
+    const pending: (() => void)[] = [];
+    let hold = false;
+    const dial = async (): Promise<ByteDuplex> => {
+      const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+      return {
+        send: bytes => io.send(bytes), close: reason => io.close(reason), onClose: gone => io.onClose?.(gone),
+        onBytes: read => io.onBytes(bytes => hold ? pending.push(() => read(bytes)) : read(bytes)),
+      };
+    };
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.paced'], dial });
+    const space = { id: '01000000-0000-4000-8000-000000000001', name: 'Private', createdAt: 1, linkedDir: '/private/' + 'x'.repeat(5000) };
+    f.host.handlers.set('spaces.create', () => ({ space }));
+    f.spine.handle('library.spaces', () => ({ spaces: [{ ...space, count: 1, linkedDir: 'x'.repeat(256 * 1024) }] }));
+    // Hold acknowledgements of a large read. Observe both replies entering the real scheduler before changing owners.
+    const queued = new Set<string>();
+    const execute = f.endpoint.actions.execute.bind(f.endpoint.actions);
+    f.endpoint.actions.execute = (channel, m, decision) => {
+      const send = channel.send.bind(channel);
+      channel.send = (message, as) => {
+        if (message.t === 'done' || message.t === 'queried') queued.add(message.t);
+        return send(message, as);
+      };
+      execute(channel, m, decision);
+    };
+    const change = await stepped(f, a, 'spaces.create', { name: space.name });
+    hold = true;
+    // Fill the live window too, including the allowance past bulk traffic.
+    await a.channel.send({ t: 'call', id: 'fill', name: 'library.spaces', input: null, as: 'live' });
+    await until(() => pending.length >= 2, 'the read under way');
+    await a.channel.send({ t: 'act', action: change });
+    await until(() => queued.has('done'), 'the write’s answer queued');
+    await a.channel.send({ t: 'query', opId: change.opId, opCreated: change.opCreated, executor: 'engine-host' });
+    await until(() => queued.has('queried'), 'the recovered answer queued');
+    const next = await successor(f.chain.at(-1)!, [org.a1], state => { state.machines[0]!.owners = [org.B]; });
+    expect(await f.endpoint.parts!.org.adopt([next], [])).toMatchObject({ adopted: 1 });
+    hold = false;
+    for (const resume of pending) resume();
+    expect(code(await waitFor(a, m => m.t === 'result' && m.id === 'fill', 'the large read'))).toBe('ok');
+    const recovered = await waitFor(a, m => m.t === 'queried' && m.opId === change.opId, 'the query answer');
+    expect.soft(await done(a, change)).toMatchObject({ state: 'unknown' });
+    expect.soft(recovered.state).toBe('unavailable');
+    expect(recovered).not.toHaveProperty('outcome');
+  });
+
+  it('withholds the library even from an administrator of an organization-owned machine', async () => {
+    const f = await startEndpoint(org, started, { owners: 'org' as never });
+    const a = await openRemote(f, org.a1, org.A);
+    expect(code(await call(a, 'library.spaces', null))).toBe('owners-only');
+    expect(code(await call(a, 'spaces.instructions', {}))).toBe('owners-only');
+    expect(await act(a, await stepped(f, a, 'spaces.create', { name: 'Notes' }))).toBe('owners-only');
+    expect(f.host.artifactRuns).toEqual([]);
+  });
+
+  it('only lets the manager see and change this chat, and refuses a different launch', async () => {
+    const { f, a, b } = await setup();
+    const app = 'app-mods';
+    const s = f.host.add(app);
+    f.spine.set(app, s.engineSessionId);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.B], access: 'private' }, app);
+    let linked = true;
+    Object.assign(f.records, { linked: () => linked, knows: (id: string) => id === s.engineSessionId });
+    const row = { id: 'maws.to-human', name: 'To-human', version: 1, description: 'Send messages', source: 'off', perSession: 'off', enabled: true };
+    f.spine.handle('mods.list', () => [{ ...row, summaries: true, mismatch: { resolved: 'private', observed: 'another' } }]);
+    f.spine.handle('mods.setSessionOverride', () => undefined);
+    const args = { appSessionId: app, id: 'maws.to-human', value: 'off' };
+    const change = (r: Remote, launchId = s.launchId) => r.device.action({
+      machine: f.ref, action: 'mods.setSessionOverride', session: app,
+      context: { lane: 'B', launchId, engineSessionId: s.engineSessionId! }, args,
+    });
+    expect(code(await call(a, 'mods.list', { appSessionId: app }))).toBe('grade');
+    expect(code(await call(b, 'mods.list', {}))).not.toBe('ok');
+    expect((await call(b, 'mods.list', { appSessionId: app })).output).toEqual([row]);
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.B], shares: [{ member: org.A, grade: 'approve' }] }, app);
+    expect(code(await call(a, 'mods.list', { appSessionId: app }))).toBe('grade');
+    expect(await act(a, change(a))).toBe('grade');
+    expect(await act(b, change(b, 'not-that-launch'))).toBe('context');
+    expect(await act(b, action(f, b, 'mods.setSessionOverride', args))).toBe('malformed');
+    linked = false;
+    expect(await act(b, change(b))).toBe('unavailable');
+    linked = true;
+    expect(claimed(f, 'mods.setSessionOverride')).toHaveLength(0);
+    await admitted(b, change(b));
+    expect(claimed(f, 'mods.setSessionOverride').map(c => c.input)).toEqual([args]);
+  });
+});
 
 describe('the project acts over the network', () => {
   it('adding a session folder takes both ownerships and passes only the checked path', async () => {

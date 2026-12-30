@@ -103,6 +103,7 @@ import { randomUUID } from 'node:crypto';
 import { MACHINE_CUSTOMIZED_CALL, type Customized, type Look, type LookInput } from '@shared/customized/contract';
 import { marksUnder } from '@shared/customized/marks';
 import { mawsOf } from '@shared/customized/maws';
+import { MACHINE_CUSTOMIZED_TEXT_CALL, type TextInput } from '@shared/customized/act-files';
 import { MACHINE_CUSTOMIZING_CALL, type CustomizingInput } from '@shared/customized/act';
 import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
@@ -111,7 +112,7 @@ import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
 import { MESSAGE_MAX_BYTES, packMessage, type CallMessage, type Listing, type SendAs, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
-import { ENGINE_LOOK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_FILES_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_SPACES_CAPABILITY, FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { CommandOutput } from '@shared/ipc/schema';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
@@ -353,6 +354,7 @@ function bySession(items: unknown[]): unknown[] {
  */
 /** RW10 X8: the cuts by whose a thing is (whose-session.ts). */
 type Cut = {
+  spaces: boolean;
   hits(found: unknown[]): unknown[];
   /** Whose `came` is, of the record under the app session `id`, where the caller holds the grade on that. */
   whose(id: string, came: Came): Whose | null;
@@ -429,7 +431,7 @@ const EACH_SESSION: Record<string, EachSession> = {
     // A row's own sessions (its cut), every other it names (its creator, its last editor), each placed for the
     // projection, and the session the listing is filtered by.
     sessions: (output, input) => [...namedSessions('library.list', output), ...(filteredBy(input) === null ? [] : [filteredBy(input)!])],
-    keep: (output, kept, ownsMachine, input) => {
+    keep: (output, kept, ownsMachine, input, { spaces }) => {
       if (!isObject(output)) return output;
       // A listing by a session the caller doesn't view lists nothing, as one by a session nobody minted, whoever asks:
       // an id is no way to learn what a hidden session touched.
@@ -438,7 +440,7 @@ const EACH_SESSION: Record<string, EachSession> = {
       // A machine owner holds every artifact, so keeps every row; what any row says of a session the caller doesn't
       // view is withheld, theirs too (session-safe.ts).
       const rows = listed.filter((row) => holdsArtifact({ sessions: rowSessions(row), orphan: rowSessions(row).length === 0 }, ownsMachine, (id) => kept(id)));
-      const projected = projectSessions('library.list', { ...output, rows }, (id) => kept(id));
+      const projected = projectSessions('library.list', { ...output, rows }, (id) => kept(id), spaces);
       return isObject(projected) ? keptByKind(projected, input) : projected;
     },
     ask: (input) => {
@@ -597,8 +599,10 @@ export class Calls {
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
     else if (m.name === MACHINE_CUSTOMIZING_CALL) run = this.ctx.customizing?.(channel.member, m.input as CustomizingInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
+    else if (m.name === MACHINE_CUSTOMIZED_TEXT_CALL) run = this.#customizedText(dispatch, m, decision);
     else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
-    else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
+    else if (m.name === 'spaces.instructions' && !this.ctx.engineHostOffers(ENGINE_SPACES_CAPABILITY)) run = Promise.resolve({ ok: false, code: 'not-offered' });
+    else if (row?.owners === 'member' && m.name.startsWith('folder.')) run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
@@ -636,8 +640,16 @@ export class Calls {
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
       if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
-      if ((m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL) && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
+      // Private setup and Space fields must still be theirs after waiting for a turn on the channel.
+      const library = m.name === 'library.list' || m.name === 'library.get' || m.name === 'artifacts.get' || m.name === 'artifacts.list';
+      if ((library || m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL || m.name === 'library.spaces' || m.name === 'spaces.instructions') && made.ok) return answer(made, () => decision.stands?.() !== false);
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
+      if (m.name === 'mods.list' && made.ok) {
+        // Only this chat's override and its default, never the machine's summaries or style names.
+        const rows = Array.isArray(made.output) ? made.output.filter(r => r.id === 'maws.to-human').map(({ id, name, description, version, enabled, source, perSession, pending }) =>
+          ({ id, name, description, version, enabled, source, perSession, pending })) : [];
+        return answer({ ok: true, output: rows }, sessionCurrent);
+      }
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
       answer(made, made.ok ? made.current : undefined);
     };
@@ -937,6 +949,18 @@ export class Calls {
     return () => {
       stands();
       return look.ok ? { ok: true, output: { look: look.value as Look, maws } satisfies Customized } : { ok: false, code: 'unavailable' };
+    };
+  }
+
+  /** RW10 G11, P4: one instruction's text as it is here, by the rule of the look; what holds a key is said and not sent. */
+  async #customizedText(dispatch: EndpointServices['dispatch'], m: CallMessage, decision: Granted): Promise<Result | Step> {
+    const stands = () => { if (decision.stands?.() === false) throw new DecisionMoved(); };
+    stands();
+    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY)) return { ok: false, code: 'not-offered' };
+    const read = await dispatch('engine-host', 'customization.text', m.input as TextInput);
+    return () => {
+      stands();
+      return read.ok ? { ok: true, output: read.value } : { ok: false, code: 'unavailable' };
     };
   }
 
@@ -1250,7 +1274,7 @@ export class Calls {
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(known, seen(id), came, grade), record: (record) => withoutEarlier(record, known) }) };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { spaces: ranks.ownsItself?.() === true, hits, whose: (id, came) => whose(known, seen(id), came, grade), record: (record) => withoutEarlier(record, known) }) };
     };
   }
 

@@ -338,14 +338,14 @@ export function registerArtifacts(on: HostOn, emit: HostEmit, client: Pick<HostC
   serve('spaces.delete', async ({ spaceId }) => {
     await storeOf().deleteSpace(spaceId);
   });
-  // UX wave U10b (M9, §E.1): a Space's instructions, this machine's windows' alone (not offered over the link)
+  // UX wave U10b (M9, §E.1): a Space's instructions, held on the machine that owns the Space
   serve('spaces.instructions', () => {
     const store = storeOf();
     return store.readCommitted(() => ({ instructions: store.allSpaceInstructions() }));
   });
-  serve('spaces.setInstructions', async ({ spaceId, text }) => {
+  serve('spaces.setInstructions', async ({ spaceId, text, expectedDigest }) => {
     const store = storeOf();
-    await store.writeCommitted(() => store.setSpaceInstructions(spaceId, text)); // a Space gone is store state too
+    await store.writeCommitted(() => store.setSpaceInstructions(spaceId, text, expectedDigest)); // a Space gone is store state too
   });
 
   const offs: (() => void)[] = [];

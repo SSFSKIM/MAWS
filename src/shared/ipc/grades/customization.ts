@@ -7,6 +7,7 @@ export const grades = {
   'customization.list': 'client',
   'customization.change': 'client', // main's act, which that machine grades
   'customization.changing': 'client',
+  'customization.both': 'client', // P4: this app's read of that machine, under its rules
   'customization.skillFile': 'client', // UX wave U11: this app's Finder, on this machine's inventory
   // main-only
   'customization.serverEndpoints': 'internal',
@@ -18,4 +19,6 @@ export const grades = {
   'customization.connectors': 'internal', // their keys are in it: main's alone
   'customization.options': 'internal', // a value can be a key: main's alone, for a list its person makes
   'customization.applied': 'internal',
+  'customization.applyFiles': 'internal',
+  'customization.text': 'internal', // the endpoint's
 } as const satisfies CommandGrades<'customization'>;

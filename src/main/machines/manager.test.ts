@@ -78,7 +78,7 @@ interface FakeRemote extends RemoteSource {
   set(roster: { ref: MachineRef; name: string; owner?: boolean }[]): void;
   links: Map<MachineRef, FakeLink & { carrierNow: string | null; refusalNow: string | null; carrier(): string | null; refusal(): string | null }>;
 }
-function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean }[] = []): FakeRemote {
+function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean; mine?: true }[] = []): FakeRemote {
   let roster = initial;
   const listeners = new Set<() => void>();
   const links: FakeRemote['links'] = new Map();
@@ -321,6 +321,13 @@ describe('RL2 machines (P5 O7 M1)', () => {
     pressed = [{ press: 'restart-chats', at: new Date().toISOString(), stands: 'taken' }];
     m.manager.moved();
     expect(m.changes.at(-1)!.find((x) => x.ref === D)).toMatchObject({ pressed });
+  });
+
+  it('says under what a machine of the person’s own is known, and nothing of it for another', () => {
+    const own = manager([], undefined, fakeRemote([{ ref: D, name: 'mini', mine: true }]), undefined, { bound: () => 'word-1' });
+    expect(own.manager.list().find((x) => x.ref === D)).toMatchObject({ mine: true, bound: 'word-1' });
+    const other = manager([], undefined, fakeRemote([{ ref: D, name: 'mini' }]), undefined, { bound: () => 'word-1' });
+    expect(other.manager.list().find((x) => x.ref === D)).not.toHaveProperty('bound');
   });
 
   it('reports a link’s refusal while it holds', () => {

@@ -403,7 +403,7 @@ export const RELOAD = {
 // E8: plugin management in `/plugins` (E8 execution document, M2): the sections, the confirm sheet and a row's
 // operation line. The engine's own `message` and `failureCode` are shown as it printed them, never paraphrased.
 export const PLUGIN_MANAGEMENT = {
-  otherMachine: 'This session runs on another machine; its plugins can’t be managed here yet.', // P5 O6 M4: until O4 spans machines
+  otherMachine: 'For plugins, open Customize on the machine’s page.',
   reloadMods: 'Reload plugins', // E11 §2.2: one name for `reload_plugins` here, in the panel and as `/reload-plugins`
   reloadSkills: 'Reload skills',
   // Installed, Available and Marketplaces: P2-B's library (`LIBRARY`) draws them; Add marketplace keeps E8's field words

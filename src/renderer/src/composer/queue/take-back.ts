@@ -43,7 +43,7 @@ import { machineName } from '../../stores/org-projects';
 import { useQueueStore, type SessionQueue } from '../../stores/queue';
 import { markPersisted } from '../editor/attachments';
 import { attachmentsOf, type ComposerDoc } from '../editor/doc';
-import { draftOf } from '../editor/drafts';
+import { draftOf, draftRevision } from '../editor/drafts';
 import { STACK_WORDS } from './stack';
 import { entryDoc } from './entry-text';
 
@@ -223,7 +223,7 @@ export async function takeBack(appSessionId: AppSessionId, row: Row, deps: TakeB
   const name: Name = row.kind === 'next' ? { kind: 'steer', ref: row.messageUuid! } : { kind: 'entry', ref: row.queueId! };
   const mark: TakeBackMark = { ref: name.ref, kind: name.kind, since: row.createdAt };
   const doc = entryDoc(row.content);
-  const stage = draftOf({ ...doc, attrs: { ...doc.attrs, takeBack: mark } }, new Date().toISOString(), { whole: true })!;
+  const stage = draftOf({ ...doc, attrs: { ...doc.attrs, takeBack: mark } }, draftRevision(), { whole: true })!;
   await inHandFor(appSessionId, async () => {
     await clearUnderLine(deps.client, appSessionId); // RW6: a message on its way keeps its words in its line
     const claimed = await setDraft(deps.client, appSessionId, stage, DRAFT_CLAIM);
@@ -414,7 +414,7 @@ async function load(appSessionId: AppSessionId, stage: Draft, deps: TakeBackDeps
 // The box holds the message: its line, if the record left one, and the stage settled as the box's draft.
 async function loaded(appSessionId: AppSessionId, stage: Draft, deps: TakeBackDeps, doc: ComposerDoc, line: string | null): Promise<void> {
   if (line !== null) notice(appSessionId, line);
-  await settle(appSessionId, stage, deps, draftOf(doc, new Date().toISOString()));
+  await settle(appSessionId, stage, deps, draftOf(doc, draftRevision()));
 }
 
 // Where the agent has the message: the stage is cleared by a save that settles it, and the stack says so.

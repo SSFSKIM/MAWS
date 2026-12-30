@@ -179,6 +179,15 @@ export function startIsOut(tab: AppSessionId, target: SpawnTarget): boolean {
   return held !== null && held.open && held.left !== true && sameFolder(held.target, target);
 }
 
+/** An explicit new start after an upgrade leaves the legacy key behind. A late success already heard still wins. */
+export function checksLegacyStart(tab: AppSessionId, target: SpawnTarget, fresh: boolean): boolean {
+  if (!startIsOut(tab, target)) return false;
+  const held = unconfirmed.get(tab)!;
+  if (!fresh || held.spawned !== undefined) return true;
+  unconfirmed.set(tab, { ...held, open: false, left: true });
+  return false;
+}
+
 export const targetFor = (chosen: ReadonlyMap<AppSessionId, SpawnTarget>, tab: AppSessionId, key: string | null): SpawnTarget | null => {
   const target = chosen.get(tab);
   return target !== undefined && (target.key === null || target.key === key) ? target : null;

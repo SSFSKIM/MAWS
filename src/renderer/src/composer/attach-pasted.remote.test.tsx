@@ -66,6 +66,7 @@ describe('a session on another machine (finding 4)', () => {
     store.put(EARLIER);
     const kept = store.revision();
     const port = rememberingRemoteDrafts(ipcDrafts(store.client, R), R, () => true, store.client);
+    port.took?.((await port.load()) as Draft);
     store.hold(SET);
     void port.save({ doc: docOf([paragraph(textNode('newer words'))]), attachments: [], updatedAt: '2026-11-17T10:30:00.000Z' });
     await settle();

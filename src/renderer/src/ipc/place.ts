@@ -43,7 +43,7 @@ export type Place = { machine: MachineRef } & (
 
 // ---- what the machine last said of a chat's folder -------------------------------------------------------------
 
-export type FolderStanding = { at: 'opening' } | { at: 'refused'; reason: FolderReason; path?: string } | { at: 'unreached' };
+export type FolderStanding = { at: 'opening'; answer: Promise<CommandResult<'folder.open'> | null> } | { at: 'refused'; reason: FolderReason; path?: string } | { at: 'unreached' };
 type Standings = { said: ReadonlyMap<AppSessionId, { of: string; standing: FolderStanding }> };
 
 /** Of the choice it was asked for: chosen again elsewhere, it says nothing any more. */
@@ -54,7 +54,7 @@ const useStandings = create<Standings>()(() => ({ said: new Map() }));
 export function sayFolder(tab: AppSessionId, target: SpawnTarget, standing: FolderStanding | null): void {
   const { said } = useStandings.getState();
   const of = choiceOf(target);
-  if (standing === null ? !said.has(tab) : same(said.get(tab), { of, standing })) return;
+  if (standing === null ? !said.has(tab) : standing.at !== 'opening' && same(said.get(tab), { of, standing })) return;
   const next = new Map(said);
   if (standing === null) next.delete(tab);
   else next.set(tab, { of, standing });

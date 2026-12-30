@@ -6,8 +6,7 @@
 // registry's own state, not an engine read's (a session with no ready process still has its mods). Writes: the app's
 // switch is `settings.set` on `mods.toHuman.enabled`, a session's override `mods.setSessionOverride`; a refused write is
 // kept in main's words for the section to say, and the rows read again show what holds.
-// P5 O7 M8: the mods a session on another machine runs are that machine's (`mods.list` is declared not offered there,
-// lane-b/remote-unavailable.ts): nothing is asked, and the section says why.
+// RW10 G11: on another machine only the chat's own override is offered, never either machine switch.
 // UX wave U2b (M7; the execution document, §M, "The switch"): the summaries' switch, this machine's one fact, written by
 // `mods.setFoldSummaries`; one write at a time, a refused one kept as the others are, the rows read again after it, and
 // on main's word that it was written (`mods.foldSummariesChanged`, panel finding 3), by this list or any other.
@@ -16,6 +15,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ModId, ModRow } from '@shared/mods/registry';
 import type { LaneOverride } from '@shared/owner/state';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { untilKnown } from '../../lane-b/late-outcome';
+import { useSessions } from '../../stores/sessions';
+import { useRemoteStanding } from '../../lane-b/remote-standing';
 import { ipc } from '../../ipc/client';
 import { useRemoteUnavailable } from '../../lane-b/remote-unavailable'; // P5 O7 M8
 
@@ -23,6 +26,8 @@ import { useRemoteUnavailable } from '../../lane-b/remote-unavailable'; // P5 O7
 export type ModRowsRead = { state: 'loading' } | { state: 'ready'; rows: ModRow[] } | { state: 'unavailable'; reason: string; elsewhere?: true };
 
 export interface BuiltInModsState {
+  machine: string | null;
+  writing: boolean;
   read: ModRowsRead;
   failure: string | null; // why this surface's last write was refused (main's words); cleared by the next write
   setEnabled(id: ModId, enabled: boolean): Promise<void>; // the app's switch
@@ -35,24 +40,35 @@ export interface BuiltInModsState {
 const LOADING: ModRowsRead = { state: 'loading' };
 
 export function useBuiltInMods(appSessionId: AppSessionId | null, client: MawsBridge = ipc): BuiltInModsState {
-  const [fetched, setRead] = useState<{ session: AppSessionId | null; read: ModRowsRead } | null>(null);
-  const greyed = useRemoteUnavailable(appSessionId, 'mods.list');
-  const read: ModRowsRead = greyed !== null ? { state: 'unavailable', reason: greyed, elsewhere: true } : fetched !== null && fetched.session === appSessionId ? fetched.read : LOADING;
+  const [fetched, setRead] = useState<{ session: AppSessionId | null; launchId?: string; read: ModRowsRead } | null>(null);
+  const remote = appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine;
+  const standing = useRemoteStanding(appSessionId ?? ('' as AppSessionId));
+  const machine = remote ? standing?.machine ?? 'the other machine' : null;
+  const launchId = useSessions(s => {
+    const launch = remote && appSessionId !== null ? s.engine.get(appSessionId) : undefined;
+    return launch?.process === 'ready' ? launch.launchId : undefined;
+  });
+  const unavailable = useRemoteUnavailable(appSessionId, 'mods.list', 'mods.setSessionOverride');
+  const greyed = unavailable ?? (!remote ? null : standing === null ? 'Waiting for the chat’s machine…'
+    : launchId === undefined ? `Start this chat on ${machine} to change To-human.` : null);
+  const [writing, setWriting] = useState(false);
+  const read: ModRowsRead = greyed !== null ? { state: 'unavailable', reason: greyed, elsewhere: true } : fetched !== null && fetched.session === appSessionId && fetched.launchId === launchId ? fetched.read : LOADING;
   const [asked, setAsked] = useState(0); // bumped to read again
   const [failure, setFailure] = useState<string | null>(null);
   const again = useCallback(() => setAsked((n) => n + 1), []);
 
+  if (greyed !== null && fetched !== null) setRead(null);
   useEffect(() => {
     if (greyed !== null) return;
     let live = true;
     void client.invoke('mods.list', appSessionId === null ? {} : { appSessionId }).then((result) => {
       if (!live) return;
-      setRead({ session: appSessionId, read: result.ok ? { state: 'ready', rows: result.value } : { state: 'unavailable', reason: result.error.message } });
+      setRead({ session: appSessionId, launchId, read: result.ok ? { state: 'ready', rows: result.value } : { state: 'unavailable', reason: result.error.message } });
     });
     return () => {
       live = false;
     };
-  }, [appSessionId, asked, client, greyed]);
+  }, [appSessionId, asked, client, greyed, launchId]);
 
   useEffect(() => {
     const offs = [
@@ -65,28 +81,34 @@ export function useBuiltInMods(appSessionId: AppSessionId | null, client: MawsBr
 
   const setEnabled = useCallback(
     async (id: ModId, enabled: boolean) => {
+      if (remote) return;
       void id; // one mod today: the to-human lane's switch
       setFailure(null);
       const result = await client.invoke('settings.set', { mods: { toHuman: { enabled } } }, { machine: client.localMachine }); // P5 O6 M4: this machine's settings (O3)
       if (!result.ok) setFailure(result.error.message);
       again();
     },
-    [again, client],
+    [again, client, remote],
   );
   const setOverride = useCallback(
     async (id: ModId, value: LaneOverride) => {
-      if (appSessionId === null) return;
+      if (appSessionId === null || greyed !== null || writing) return;
       setFailure(null);
-      const result = await client.invoke('mods.setSessionOverride', { appSessionId, id, value });
-      if (!result.ok) setFailure(result.error.message);
-      again();
+      setWriting(true);
+      try {
+        const result = await untilKnown(client, await client.invoke('mods.setSessionOverride', { appSessionId, id, value }));
+        if (!result.ok) setFailure(result.error.message);
+        again();
+      } finally {
+        setWriting(false);
+      }
     },
-    [again, appSessionId, client],
+    [again, appSessionId, client, greyed, writing],
   );
   const writingSummaries = useRef(false);
   const setFoldSummaries = useCallback(
     async (on: boolean) => {
-      if (writingSummaries.current) return;
+      if (remote || writingSummaries.current) return;
       writingSummaries.current = true;
       setFailure(null);
       const result = await client.invoke('mods.setFoldSummaries', { on }, { machine: client.localMachine });
@@ -94,7 +116,7 @@ export function useBuiltInMods(appSessionId: AppSessionId | null, client: MawsBr
       if (!result.ok) setFailure(result.error.message);
       again();
     },
-    [again, client],
+    [again, client, remote],
   );
-  return { read, failure, setEnabled, setOverride, setFoldSummaries };
+  return { machine, writing, read, failure, setEnabled, setOverride, setFoldSummaries };
 }

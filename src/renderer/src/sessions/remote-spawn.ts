@@ -183,7 +183,7 @@ export const stricterMode = (refused: string, now: string): StricterMode | null 
 /** The mode of a start asked for again in `instead`: never a looser one than the chat is in by now. */
 export const lowered = (instead: 'default' | undefined, now: string): string => (instead === undefined || looseness(now) < looseness(instead) ? now : instead);
 
-const setSpawning = (tab: AppSessionId, words: string | null) =>
+export const setSpawning = (tab: AppSessionId, words: string | null) =>
   useRemoteSpawn.setState((s) => {
     const spawning = new Map(s.spawning);
     if (words === null) spawning.delete(tab);

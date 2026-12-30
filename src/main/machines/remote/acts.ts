@@ -53,6 +53,7 @@
 //   act or a field of its args that an older peer can't read, and nothing of its ledger. It is judged at every copy (the
 //   first, a following one's), but a query, which carries only the opId to the same executor, goes without it: an act a
 //   copy of which went out before its peer rolled back is asked about there, and settled by that executor's ledger alone.
+import { SPACE_WRITES } from '@shared/ipc/names/spaces';
 import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type LedgersMessage, type RefusalReason, type RequestDigest, type SendAs } from '../../../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SignedIn } from '../../org/session';
@@ -209,6 +210,7 @@ const encoder = new TextEncoder();
 const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, SHEET_PICTURES_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY, RUN_ACTS_CAPABILITY, TERMINAL_WAKES_CAPABILITY, COMPOSER_ACTS_CAPABILITY, ADD_DIRECTORY_CAPABILITY, WORKTREE_FORK_CAPABILITY, DELETE_CONVERSATION_CAPABILITY, REMOVE_WORKTREE_CAPABILITY, SIDE_THREADS_CAPABILITY]);
 /** RW6: every Stop and every answer, which go again only when a person makes them again; and a message that waited, whose record says when it goes again. */
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
+  ...SPACE_WRITES, 'mods.setSessionOverride',
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
   ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss'],
   'session.send.waited', 'session.delete', 'session.worktree.remove', 'session.bash', 'session.memoryAppend',
@@ -235,7 +237,7 @@ const WAITS_POLL_MS = 500;
 const sendAs = ({ action, opId }: Entry): SendAs => {
   // A short prompt must not pass a large paste, nor make a live send wait behind it.
   if (action?.action === 'session.history.append') return { flow: `history:${action.args.conversation as string}`, as: 'bulk' };
-  if (action === null || action.action === 'sheet.uploadPart' || action.action === 'endpoint.mediaPart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
+  if (action === null || action.action === 'sheet.uploadPart' || action.action === 'endpoint.mediaPart' || action.action === 'machine.customizePart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
   return { flow: `act:${action.session ?? ''}`, as: 'live' };
 };
 
@@ -690,6 +692,7 @@ export class ActTable {
 
   /** RW6: whether an act its named ledger never got goes once more by itself (the module's header). */
   #follows(entry: Entry): boolean {
+    if (entry.action?.action === 'artifacts.update' && 'spaceId' in entry.action.args) return false;
     return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.pressedAt + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
   }
 

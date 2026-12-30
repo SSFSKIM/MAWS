@@ -36,7 +36,7 @@ const CLIENT_RULES = {
   // hello (main's start budget and host.status's reason read it); a linked machine's app reaches that engine host
   // through the services front, whose hellos it never holds, as host.supervisorStatus is the app's own
   // UX wave U2b (panel finding 3): `mods.foldSummariesChanged` is the machine's own switch said to its own app's mods lists;
-  // no list of another machine's mods is drawn here (`mods.list` is not offered over a link, remote-unavailable.ts)
+  // another machine's chat only offers its session override, never the summaries switch
   names: ['attention.navigate', 'attention.notified', 'attention.windowFocusChanged' /* ticket 979: a page's own native window */, 'engine.budget', 'host.status', 'host.supervisorStatus', 'clientPort.request', 'daemon.engineHandover', 'host.browserIdle', 'engine.prestart' /* ticket 851 (R4-6): the engine host's word to mawsd's endpoint about a prestart's hidden row, heard by no app and no link */, 'projects.act.request', 'projects.act.withdrawn' /* the project registry's M12: mawsd's request to its own app and its withdrawal, never a link's */, 'mods.foldSummariesChanged',
     'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app, which no profile's mawsd relays; C6.2: main's adapter says it for an RL2 machine from that machine's `sheet` feed (src/main/lane-b/remote-sheet.ts) */,
     'folder.git.changed' /* RW9 F4: likewise */,

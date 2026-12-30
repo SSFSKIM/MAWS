@@ -65,7 +65,7 @@ export const ENGINE = {
     chosen: { note: 'Runs claude update in a terminal tab. New sessions stay on your chosen binary until Use installed. Running sessions keep theirs.' },
   },
   configHome: 'Config home', // in the Binary row's note (G128), and its name in the search
-  readOnly: 'read-only to MAWS',
+  asked: 'MAWS changes it only when you ask', // a plugin, a connector, and from another Mac of yours a skill or an instruction
   configHomeNote: 'Where the engine keeps transcripts, settings and trust.',
 };
 

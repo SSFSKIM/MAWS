@@ -20,6 +20,8 @@ export interface TrashOptions {
   home: string;
   env: NodeJS.ProcessEnv;
   now?: () => Date;
+  /** An entry detached into a setup workspace: its original name. The workspace retires the source after a copy. */
+  detached?: string;
   rename?: (from: string, to: string) => Promise<void>; // a test's EXDEV
 }
 
@@ -64,15 +66,16 @@ export async function trashPath(path: string, options: TrashOptions): Promise<vo
         throw error;
       }
       if (link === null) await cp(source, to, { recursive: true, force: true, verbatimSymlinks: true }); // a symlink's claim is its copy
-      await rm(source, { recursive: true, force: true });
+      if (!options.detached) await rm(source, { recursive: true, force: true });
     }
   };
 
   if (options.platform === 'darwin') {
-    const dir = join(options.home, '.Trash');
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const scratch = options.env.MAWS_E2E === '1' && options.env.MAWS_E2E_TRASH_DIR;
+    const dir = scratch || join(options.home, '.Trash');
+    if (!scratch) await mkdir(dir, { recursive: true, mode: 0o700 });
     for (;;) {
-      const to = join(dir, await freeName(basename(source), now, (name) => present(join(dir, name))));
+      const to = join(dir, await freeName(basename(options.detached ?? source), now, (name) => present(join(dir, name))));
       if (await claim(to)) return move(to);
     }
   }

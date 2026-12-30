@@ -112,6 +112,22 @@ function siblingProfile(name: string): FakeProfile {
 }
 const filesOf = (at: FakeProfile): HostFiles => ({ dir: at.dir, lock: 'host.lock', token: 'host.token', socket: at.socketPath, log: 'host.log' });
 
+describe('a local edit of a Space’s instructions', () => {
+  it.each([true, false])('sends the comparison only if the serving host supports it (engine.spaces: %s)', async (supports) => {
+    const received: unknown[] = [];
+    await startFake({
+      capabilities: supports ? ['engine.spaces'] : [],
+      register: on => on('spaces.setInstructions', async input => { received.push(input); }),
+    });
+    const supervisor = makeSupervisor();
+    await supervisor.start();
+    const plain = { spaceId: '8abb3237-50cf-463b-9b96-63392af41256', text: 'Use metres.' };
+    const checked = { ...plain, expectedDigest: 'a'.repeat(64) };
+    expect(await supervisor.dispatch('engine-host', 'spaces.setInstructions', checked)).toMatchObject({ ok: true });
+    expect(received).toEqual([supports ? checked : plain]);
+  });
+});
+
 describe('an external ready line (readyBy: external)', () => {
   it('runs no resync and sends no ready until sayReady: no burst before it, the stream after it', async () => {
     const fake = await startFake();

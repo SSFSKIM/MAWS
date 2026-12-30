@@ -110,6 +110,7 @@ import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a c
 import type { ClientRef, Reader } from '@shared/ipc/client';
 import { gradeOf as declaredGrade, type Grade, type GradeSpec, type MachineGrade, type SessionRank } from '@shared/ipc/grades';
 import { REGISTRY, type WireRegistry } from '@shared/ipc/registry';
+import { isSpaceWrite } from '@shared/ipc/names/spaces';
 import { holdsArtifact, type ArtifactRanks, type PlacedArtifact } from './artifacts';
 import { BY_EFFECT, NO_RULE, QUESTION_REQUESTS, type EffectReads } from './by-effect';
 import { machineOwnerMembers } from './grants';
@@ -473,14 +474,14 @@ export class Authorizer {
       }
       // A retained share can look unchanged while the link or this conversation is being restated.
       // Check it here and again through stands() when the gate hands the write to machine.op.
-      const history = request.kind === 'act' && request.name === 'session.history.append' && standing.decision.ok ? standing.decision.target : undefined;
+      const current = request.kind === 'act' && (request.name === 'session.history.append' || request.name === 'mods.setSessionOverride') && standing.decision.ok ? standing.decision.target : undefined;
       const moved = () => reads.recordsMoved() || reads.artifactsMoved() || reads.ceilingMoved() || !sameStamp(before, this.#stamp())
-        || (history !== undefined && (this.ctx.records.linked?.() !== true || this.ctx.records.knows?.(history.session) !== true));
+        || (current !== undefined && (this.ctx.records.linked?.() !== true || this.ctx.records.knows?.(current.session) !== true));
       if (moved()) continue;
       // An act's admission says whether it stands still, for an executor that awaits before its ledger (actions.ts); so
       // does a stream's, for its opening's publication and its re-checks (streams.ts; P5 O7 M5b); P5 O8 M6a: and a call's,
       // whose reader its executor checks in the step a reader's request goes to the machine (calls.ts).
-      const stands = (decision: Decision): Decision => (decision.ok && request.kind !== 'query' && request.kind !== 'sub' ? { ...decision, stands: () => !moved() } : decision);
+      const stands = (decision: Decision): Decision => (decision.ok && request.kind !== 'sub' && (request.kind !== 'query' || decision.artifact !== undefined) ? { ...decision, stands: () => !moved() } : decision);
       if (standing.presence === undefined) return stands(standing.decision);
       const decision = await standing.presence();
       return moved() ? refuse('unavailable') : stands(decision);
@@ -574,6 +575,14 @@ export class Authorizer {
     if (row.owners === true && !(await reads.owners()).includes(who.member)) return no('owners-only');
     if (row.owners === 'member' && !(await reads.memberOwners()).includes(who.member)) return no('owners-only'); // RW9 F1
 
+    // A chat manager may edit its artifacts, but cannot learn even whether a Space exists.
+    // General (spaceId: null) is a choice of Space too.
+    if (isObject(input)) {
+      const filter = (name === 'library.list' || name === 'artifacts.list') && isObject(input.filter) ? input.filter : null;
+      const move = (name === 'artifacts.update' || name === 'artifacts.create') && input.spaceId !== undefined;
+      if ((move || filter?.spaceId !== undefined) && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');
+    }
+
     // RW9 F6: a start in a certain folder is a member owner's, whatever right to spawn a grant gives
     const intoFolder = name === 'session.spawn' && typeof input === 'object' && input !== null && (input as { folder?: unknown }).folder !== undefined;
     if (intoFolder && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');
@@ -588,6 +597,9 @@ export class Authorizer {
     if (row.grade === undefined || this.#registered(name) ? !this.#validInput(name, input) : row.accepts?.(input) === false) return no('malformed');
     // P5 O7 M8: a registry command's row may narrow the input it takes from another machine (`fs.unfollow` names an agent)
     if (this.#registered(name) && row.accepts?.(input) === false) return no('malformed');
+
+    // Local clients predate the comparison. Remote edits always name the text they replace.
+    if (name === 'spaces.setInstructions' && (!isObject(input) || input.expectedDigest === undefined)) return no('malformed');
 
     // 3. The class. C6.3 (V4): the phone names a body by a reference's hash alone, judged from the input before anything
     // of a session is placed or asked.
@@ -634,6 +646,8 @@ export class Authorizer {
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return noRank(noStanding);
+    // The override is the manager's to read as well as change. No call of the machine-wide registry is offered.
+    if (name === 'mods.list' && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'manage')) return noRank(noStanding);
     // A shell command also speaks in this session: its output goes to the model.
     if (name === 'session.bash' && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'converse')) return noRank(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
@@ -676,15 +690,16 @@ export class Authorizer {
     // a switch to it from another machine is held to the ceiling a spawn is held to; the engine no longer refuses it
     if (name === 'session.setPermissionMode' && (input as { mode?: unknown }).mode === 'bypassPermissions' && aboveCeiling('bypassPermissions', policy, () => reads.settingsMode())) return no('ceiling');
     let setup: SetupTarget | undefined;
-    if (SETUP_DIRECTORY_COMMANDS.has(name)) {
-      const checked = await this.#setup.check(who.member, name, input);
+    const linkedDir = isSpaceWrite(name) ? (input as { linkedDir?: string | null }).linkedDir : undefined;
+    if (SETUP_DIRECTORY_COMMANDS.has(name) || linkedDir != null) {
+      const checked = await this.#setup.check(who.member, name, linkedDir == null ? input : { directory: linkedDir });
       if (!checked.ok) return no(checked.reason);
       setup = { directory: checked.directory, opened: this.#setup.openedBy(who.member) };
     }
 
     // RW9 F1: who asks for a folder, as the machine's services judge the folder by it
     let folder: FolderAsker | undefined;
-    if (row.owners === 'member' || intoFolder) {
+    if ((row.owners === 'member' && (row.executor === 'endpoint' || name.startsWith('folder.') || name === 'pty.spawnIn')) || intoFolder) {
       folder = (await this.ctx.folderAsker?.(who.member)) ?? undefined;
       if (folder === undefined) return no('unavailable');
     }
@@ -850,7 +865,7 @@ export class Authorizer {
     if (binding.member !== who.member) return refuse('grade');
     const destructive = request.name === 'session.delete' || request.name === 'session.worktree.remove';
     if (destructive && !(await reads.owners()).includes(who.member)) return refuse('owners-only');
-    if (request.name === MACHINE_CUSTOMIZE_ACT && !(await reads.memberOwners()).includes(who.member)) return refuse('owners-only'); // RW10 G11: what came of it tells what is set up here
+    if ((request.name === MACHINE_CUSTOMIZE_ACT || isSpaceWrite(request.name)) && !(await reads.memberOwners()).includes(who.member)) return refuse('owners-only'); // RW10 G11: what came of it tells what is set up here
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.
     if (binding.artifact !== undefined) {
@@ -870,7 +885,7 @@ export class Authorizer {
       const rank = sessionRank(record, who.member, await reads.owners());
       if (destructive && !owns(record, who.member, await reads.owners())) return refuse('grade');
       if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
-      return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
+      return rankAtLeast(rank, request.name === 'mods.setSessionOverride' ? 'manage' : 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
     }
     // The machine's own target: a spawn's (or another machine-graded operation's) right, still held.
     const row = Object.hasOwn(this.#offers.commands, request.name) ? this.#offers.commands[request.name] : undefined;
