@@ -3,7 +3,8 @@ import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
 import { SESSION_SEARCH_LIMIT } from '@shared/ipc/schema/session';
 import type { Db } from './db';
 
-export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null }
+/** RW10 X8: `sessionId`, the engine session whose conversation (its text, or the title it gave) matched, read with the match. */
+export interface SessionSearchHit { appSessionId: AppSessionId; snippet: string | null; sessionId: SessionId | null }
 interface TextStamp { appId: AppSessionId; sessionId: SessionId; size: number; mtimeMs: number }
 const TITLE = "coalesce(json_extract(s.title_override, '$.text'), s.custom_title, s.ai_title, s.first_prompt, '')";
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a row's text is its described
@@ -101,19 +102,19 @@ export class SessionSearchStore {
     const query = raw.trim();
     const only = sessions === undefined ? '' : 'AND s.app_id IN (SELECT value FROM json_each(?))';
     const named = sessions === undefined ? [] : [JSON.stringify(sessions)];
-    const titles = this.db.all<SessionSearchHit>(`SELECT s.app_id AS appSessionId, NULL AS snippet FROM sessions s WHERE s.archived = 0 AND instr(lower(${TITLE}), lower(?)) > 0 ${only} ORDER BY s.updated_at DESC, s.app_id LIMIT ?`, query, ...named, limit);
+    const titles = this.db.all<SessionSearchHit>(`SELECT s.app_id AS appSessionId, NULL AS snippet, ${DESCRIBED} AS sessionId FROM sessions s WHERE s.archived = 0 AND instr(lower(${TITLE}), lower(?)) > 0 ${only} ORDER BY s.updated_at DESC, s.app_id LIMIT ?`, query, ...named, limit);
     if (!query || titles.length === limit) return titles;
     const long = [...query].length >= 3;
     const where = long ? 'session_text MATCH ?' : 'instr(lower(session_text.body), lower(?)) > 0';
     const snippet = long ? "snippet(session_text, 0, '', '', '…', 48)" : 'substr(session_text.body, max(1, instr(lower(session_text.body), lower(?)) - 60), 180)';
     // The first matching chunk per session supplies its snippet; dedup before LIMIT.
     const rows = this.db.all<SessionSearchHit>(`WITH matches AS MATERIALIZED (
-      SELECT s.app_id AS appSessionId, s.updated_at, c.id, ${snippet} AS snippet
+      SELECT s.app_id AS appSessionId, s.updated_at, c.id, ${snippet} AS snippet, st.session_id AS sessionId
       FROM session_text JOIN session_text_chunks c ON c.id = session_text.rowid
       JOIN session_text_state st ON st.app_id = c.app_id
       JOIN sessions s ON s.app_id = st.app_id AND ${DESCRIBED} = st.session_id
       WHERE s.archived = 0 AND ${where} AND instr(lower(${TITLE}), lower(?)) = 0 ${only}
-    ) SELECT appSessionId, snippet FROM (
+    ) SELECT appSessionId, snippet, sessionId FROM (
       SELECT *, row_number() OVER (PARTITION BY appSessionId ORDER BY id) AS ordinal FROM matches
     ) WHERE ordinal = 1 ORDER BY updated_at DESC, appSessionId LIMIT ?`, ...(long ? [] : [query]), long ? `"${query.replaceAll('"', '""')}"` : query, query, ...named, limit - titles.length);
     return [...titles, ...rows];

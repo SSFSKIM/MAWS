@@ -58,6 +58,17 @@ describe('lane A attention items', () => {
     expect(items[3]!.request.toolUseId).toBe('toolu_outer');
   });
 
+  it('says the launch each was raised under, and says it again when another launch raises the same (RW10 X8)', () => {
+    const a = start();
+    const under = (launch: string | null): LaneAView => ({ state: { ...state([raised('r1')]), launch }, fresh: true, tool: null });
+    a.update(APP, under('launch-1'));
+    expect(last().map((e) => e.launch)).toEqual(['launch-1']);
+    a.update(APP, under('launch-2'));
+    expect(last().map((e) => e.launch)).toEqual(['launch-2']);
+    a.update(APP, under(null));
+    expect(last()[0]).not.toHaveProperty('launch');
+  });
+
   it('drops a request at its settlement, and tells nothing when nothing changed', () => {
     const a = start();
     a.update(APP, view([raised('r1'), raised('r2')]));

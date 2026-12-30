@@ -319,6 +319,7 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], hel
     ...mawsToolsOfRow(row), // board ticket 421
     ...factsOf(row), // UX wave U8c-2: each fact only while its stamp is the row's size and mtime
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
+    ...(runsAsOf(row) !== null && { describes: row.described_session_id as SessionId }), // RW10 X8
     ...personOf(row),
     ...pullRequestsOf(row),
     ...readAheadOf(row),

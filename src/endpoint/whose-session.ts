@@ -1,0 +1,91 @@
+// RW10 X8 (docs/protocol/whose-session.md, which has the rules and their examples): the endpoint's one way from a record
+// of the machine's index to the session that is really there, and from something that is sent to the session it is of.
+//
+// The index keeps a record of every session it finds, under an id of its own, and says of none who runs it. sminos does:
+// it holds one record per engine session, a terminal's (lane A) or one of MAWS's own (lane B). So a record is a terminal
+// session where sminos holds a terminal's record under the engine session it names (`sessionOf`), and the machine lists
+// that session by its engine session id.
+//
+// What is sent has its own answer (`whose`). A request, a summary or a snippet is of the engine session it came from,
+// and a request of the process that raised it, neither of which a record need name any more: it moves on with a /clear,
+// and with a session that goes to the background, before what hangs on it does.
+import { isLaneAItem } from '@shared/attention/lane-a-item';
+import type { SessionRank } from '@shared/ipc/grades';
+import type { LaneASession, SessionRanks } from './authorize';
+import { isMark } from './board-mark';
+import type { RecordSource, SessionTarget } from './sources';
+import type { Placement } from './targets';
+
+type RunByMaws = Extract<SessionTarget, { lane: 'B' }>;
+type Ranks = Pick<SessionRanks, 'holds' | 'terminal'>;
+
+/** Whether sminos holds a terminal's record of an engine session. */
+export const isTerminal = (records: Pick<RecordSource, 'record'>, engineSession: string): boolean => records.record({ lane: 'A', session: engineSession }) !== null;
+
+/** The session a record is, which names `target`'s engine session: a terminal's, or as `target` has it the one MAWS runs. */
+export const sessionOf = (target: RunByMaws, terminal: boolean): SessionTarget => (terminal ? { lane: 'A', session: target.session, appSessionId: target.appSessionId } : target);
+
+/** Whether the member holds `grade` on the session a record is, whichever kind it is. */
+export function holdsSession(ranks: Ranks, placement: Placement, grade: SessionRank): boolean {
+  if (placement === null) return false;
+  const target = sessionOf(placement.target, (ranks.terminal?.(placement.target.session) ?? null) !== null);
+  return ranks.holds(target.lane === 'A' ? { target } : placement, grade);
+}
+
+/** Where something that is sent came from. */
+export type Came = {
+  /** Its engine session; null where that isn't said: then every one the record was seen to name. */
+  session: string | null;
+  /**
+   * Of what lives and ends with a process (a request): which one, a terminal's by the launch its bridge names (null for
+   * none), or MAWS's. Absent for what stays with the conversation whoever runs it (its text, a turn's failure).
+   */
+  by?: { launch: string | null } | 'maws';
+};
+
+/** The session something is of, by the lane and the id it is listed under. */
+export type Whose = { lane: 'A' | 'B'; address: string };
+
+/**
+ * Whose `came` is, where the member holds `grade` on that; else null, without a reason: a session they don't, one that is
+ * gone, a request of a process that isn't the one there now, a record that moved under the read. `seen`: every placement
+ * the caller read or heard of the record it hangs on, the latest last; none may widen a right.
+ */
+export function whose(ranks: Ranks, seen: readonly Placement[], came: Came, grade: SessionRank): Whose | null {
+  const named = seen.at(-1) ?? null;
+  const from = came.session ?? named?.target.session;
+  if (from === undefined) return null;
+  const terminal = ranks.terminal?.(from) ?? null;
+  if (terminal !== null) {
+    if (came.session === null && seen.some((placement) => placement?.target.session !== from)) return null;
+    if (came.by === 'maws' || (came.by !== undefined && came.by.launch !== terminal.launch)) return null;
+    const target: LaneASession['target'] = { lane: 'A', session: from };
+    return ranks.holds({ target }, grade) ? { lane: 'A', address: from } : null;
+  }
+  if (named === null || (came.by !== undefined && came.by !== 'maws')) return null;
+  if (!seen.every((placement) => ranks.holds(placement, grade))) return null;
+  // of an engine session the record has moved on from, or hasn't got to: held on that one too
+  if (named.target.session !== from && !ranks.holds({ ...named, target: { ...named.target, session: from } }, grade)) return null;
+  return { lane: 'B', address: named.target.appSessionId };
+}
+
+/** The kinds of attention item read from a conversation; any other is a process's, asked or lost by it. */
+const OF_THE_CONVERSATION: ReadonlySet<unknown> = new Set(['error', 'async_input', 'essential_unread']);
+
+/** Where an attention item came from; `launch`, the one it was raised under, as the attention service says it (`launches`). */
+export function cameOf(item: unknown, launch: string | undefined): Came {
+  const { id, sessionId, kind } = (typeof item === 'object' && item !== null ? item : {}) as { id?: unknown; sessionId?: unknown; kind?: unknown };
+  const session = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+  if (typeof id === 'string' && isLaneAItem(id)) return { session, by: { launch: launch ?? null } };
+  return OF_THE_CONVERSATION.has(kind) ? { session } : { session, by: 'maws' };
+}
+
+/**
+ * Whose an attention item is, where the member views that and the device is told of its kind; a sheet's item is judged by
+ * the sheet's own check instead. `asked`: it asked for terminal sessions' items. One that didn't is told of theirs
+ * a blocking task's mark alone, and that where it lists `rl2.sheet` (`listed`), as before it could ask.
+ */
+export function whoseItem(ranks: Ranks, seen: readonly Placement[], item: unknown, launch: string | undefined, device: { listed: boolean; asked: boolean }): Whose | null {
+  const found = whose(ranks, seen, cameOf(item, launch), 'view');
+  return found?.lane !== 'A' || device.asked || (device.listed && isMark(item)) ? found : null;
+}

@@ -56,17 +56,26 @@
 // only marks is, to them, about nothing at all: no frame, nothing ended, and nothing of the session worked out sooner
 // (a sheet item held back goes on its retry). A queued output holding a mark is taken back once the member no longer
 // owns the machine, and a placement read only a mark needed, failing after that, ends nothing.
+//
+// RW10 X8 (docs/protocol/whose-session.md): every item that is not of a sheet is judged on the session it came from
+// (whose-session.ts' `whoseItem`), not on the one its group's record names now. A device that asks with `terminal: true`
+// is told what waits in terminal sessions too: its bodies are `{items, silent, terminal: true, launches}` and
+// `{appSessionId, items, silent, launches}`. Each item then names its session by the id it is listed under, a sheet's and
+// a mark included. The body's own `appSessionId` stays the machine's group, which the items of one change replace:
+// one group can hold items of two sessions while one moves on to the other.
 import { randomBytes } from 'node:crypto';
+import { isMachineFeedSub } from 'org-protocol';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
-import { isMark, marksFor, viewsMarked } from './board-mark';
+import { isMark, marksFor } from './board-mark';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { admitsItem, Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
-import { prepareSheetStanding, unavailableWhy, type SheetStanding } from './sheet-standing';
+import { prepareSheetStanding, unavailableWhy, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
+import { whoseItem } from './whose-session';
 
 export type AttentionFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -101,6 +110,8 @@ type Feed = {
   sub: Subscription;
   /** The question sheet's C6.1: both sides listed `rl2.sheet` on its channel. */
   listed: boolean;
+  /** RW10 X8: it asked for terminal sessions' items. */
+  asked: boolean;
   seq: number;
   /** Its `subbed` was queued (once: a snapshot taken back is replaced under it). */
   subbed: boolean;
@@ -155,9 +166,31 @@ type Feed = {
 /** How one session's items are cut now: what is due, and what the sheet's check could not judge (`why`, A-T5: for the log). */
 type Cut = { due: Items | null; deferred: boolean; heldUnjudged: boolean; moved: boolean; why?: string };
 
+/**
+ * RW10 X8: the launch each lane A item was raised under, kept with the item itself: a list queued under one launch is judged
+ * on that one, whatever the machine has said since.
+ */
+const raisedUnder = new WeakMap<object, string>();
+const withLaunches = (items: Items, launches: unknown): Items => {
+  if (isObject(launches)) for (const item of items) if (isObject(item) && typeof item.id === 'string' && Object.hasOwn(launches, item.id) && isId(launches[item.id])) raisedUnder.set(item, launches[item.id] as string);
+  return items;
+};
+const launchOf = (item: unknown): string | undefined => (isObject(item) ? raisedUnder.get(item) : undefined);
+/** An item as it is sent to a device that asked, under the id its session is listed by. */
+const named = (item: unknown, address: string): unknown => {
+  if (!isObject(item) || item.appSessionId === address) return item;
+  const sent = { ...item, appSessionId: address };
+  const launch = raisedUnder.get(item);
+  if (launch !== undefined) raisedUnder.set(sent, launch);
+  return sent;
+};
+
+const launchesOf = (items: Items): Record<string, string> => Object.fromEntries(items.flatMap((item) => (launchOf(item) === undefined ? [] : [[idOf(item)!, launchOf(item)!]])));
+
 const SNAPSHOT = 'attention';
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
+const addressOf = (item: unknown): unknown => (isObject(item) ? item.appSessionId : undefined);
 const idOf = (item: unknown): string | null => (isObject(item) && typeof item.id === 'string' ? item.id : null);
 const holdsSheet = (items: Items): boolean => items.some((item) => sheetSessionOf(item) !== null);
 /** Items not of a sheet: what an app session's placement is read for (a sheet item is placed on its own engine session). */
@@ -175,7 +208,8 @@ export class AttentionFeeds {
 
   open(sub: Subscription): void {
     const listed = this.#ctx.sheetListed?.(sub.channel) === true;
-    const feed: Feed = { sub, listed, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), unheld: new Set(), full: true };
+    const asked = isMachineFeedSub(sub.message) && sub.message.terminal === true;
+    const feed: Feed = { sub, listed, asked, seq: 0, subbed: false, snapshotted: false, items: null, early: new Map(), placed: new Map(), placing: new Map(), given: new Map(), pending: null, ranks: null, standing: null, rankReads: 0, silent: new Map(), earlySilent: new Map(), deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs), preparingFor: null, givenWire: new Map(), told: new Set(), unheld: new Set(), full: true };
     this.#feeds.set(sub, feed);
     // The device took some of the stream, or credit came: the queued output may be taken, and the next one due.
     sub.onRoom = () => this.#settle(feed, null);
@@ -205,7 +239,7 @@ export class AttentionFeeds {
     if (!isObject(payload)) return;
     if (name === 'attention.changed' && isId(payload.appSessionId) && Array.isArray(payload.items)) {
       const id = payload.appSessionId;
-      const items: Items = payload.items;
+      const items: Items = withLaunches(payload.items, payload.launches);
       const silent = silentOf(payload.silent);
       for (const feed of this.#feeds.values()) {
         const before: [Items, ReadonlySet<string>] = [feed.items?.get(id) ?? [], feed.silent.get(id) ?? new Set<string>()];
@@ -269,7 +303,7 @@ export class AttentionFeeds {
       const session = sheetSessionOf(item);
       return session === null || held.has(session);
     };
-    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(this.#sent(feed, items).filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(this.#sent(feed, items).filter(kept).map((item) => [item, quiet.has(idOf(item) ?? ''), launchOf(item)]));
     return shown(before) === shown(after);
   }
 
@@ -282,7 +316,7 @@ export class AttentionFeeds {
     const ranks = feed.ranks;
     if (!feed.snapshotted || ranks === null || !ranks.current() || ranks.ownsMachine()) return false;
     if (!before[0].some(isMark) && !after[0].some(isMark)) return false;
-    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(marksFor(items, false).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(marksFor(items, false).map((item) => [item, quiet.has(idOf(item) ?? ''), launchOf(item)]));
     return shown(before) === shown(after);
   }
 
@@ -295,15 +329,17 @@ export class AttentionFeeds {
 
   async #readItems(feed: Feed): Promise<void> {
     // the question sheet's C6.1: where both sides listed `rl2.sheet`, the items with the ids the machine holds silent
-    const read = feed.listed ? 'attention.snapshot' : 'attention.list';
-    const answer = await dispatchAs(this.#ctx.dispatch, feed.sub.channel.client)('machine', read, feed.listed ? {} : undefined).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
+    const whole = feed.listed || feed.asked;
+    const read = whole ? 'attention.snapshot' : 'attention.list';
+    const answer = await dispatchAs(this.#ctx.dispatch, feed.sub.channel.client)('machine', read, whole ? {} : undefined).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
     if (this.#feeds.get(feed.sub) !== feed) return;
-    const list = !answer.ok ? null : feed.listed ? (isObject(answer.value) && Array.isArray(answer.value.items) ? answer.value.items : null) : Array.isArray(answer.value) ? answer.value : null;
+    const list = !answer.ok ? null : whole ? (isObject(answer.value) && Array.isArray(answer.value.items) ? answer.value.items : null) : Array.isArray(answer.value) ? answer.value : null;
     if (!answer.ok || list === null) {
       this.#ctx.log(`endpoint: an attention feed's snapshot could not be read: ${answer.ok ? 'not a list' : `${answer.error.code} (${answer.error.message})`}`);
       return void feed.sub.end('unavailable');
     }
-    const quiet = feed.listed && isObject(answer.value) ? silentOf(answer.value.silent) : new Set<string>();
+    const quiet = whole && isObject(answer.value) ? silentOf(answer.value.silent) : new Set<string>();
+    if (whole && isObject(answer.value)) withLaunches(list, answer.value.launches);
     const items = new Map<string, Items>();
     const grouped = new Map<string, unknown[]>();
     for (const item of list as unknown[]) {
@@ -433,16 +469,14 @@ export class AttentionFeeds {
     return pending.kind === 'snapshot' ? pending.sessions.has(id) : pending.appSessionId === id;
   }
 
-  /** Whether the member views the session now (false while its placement is unknown). */
-  #views(feed: Feed, id: string): boolean {
-    const ranks = feed.ranks;
-    return ranks !== null && feed.placed.has(id) && feed.placed.get(id)!.every((placement) => ranks.holds(placement, 'view'));
-  }
-
-  /** Whether the member views the session a blocking task marks (board-mark.ts). */
-  #viewsMark(feed: Feed, id: string): boolean {
-    const ranks = feed.ranks;
-    return ranks !== null && feed.placed.has(id) && feed.placed.get(id)!.every((placement) => viewsMarked(ranks, placement, feed.listed));
+  /**
+   * RW10 X8: an item of the group `id` that is not of a sheet, as the device is sent it now, or null: where the member views
+   * the session it came from (false while its record is read), and the device is told of its kind.
+   */
+  #sees(feed: Feed, id: string, item: unknown): unknown {
+    const [ranks, seen] = [feed.ranks, feed.placed.get(id)];
+    const found = ranks === null || seen === undefined ? null : whoseItem(ranks, seen, item, launchOf(item), feed);
+    return found === null ? null : feed.asked ? named(item, found.address) : item;
   }
 
   /**
@@ -463,17 +497,23 @@ export class AttentionFeeds {
       for (const item of items) {
         const session = sheetSessionOf(item);
         if (session === null) {
-          if (!(isMark(item) ? this.#viewsMark(feed, id) : this.#views(feed, id))) stands = false;
+          const now = this.#sees(feed, id, item);
+          if (now === null || addressOf(now) !== addressOf(item)) stands = false;
           continue;
         }
         const verdict = feed.standing(session, 'view');
         if (verdict.is === 'moved') return 'unknown';
         // the branch review: on the keeper the item names, as a cut judges it, so an item queued under the old keeper's
         // group is taken back at a keeper change
-        if (!admitsItem(admits, verdict, item)) stands = false;
+        if (!admitsItem(admits, verdict, item) || addressOf(this.#ofSheet(feed, verdict, item)) !== addressOf(item)) stands = false;
       }
     }
     return stands ? 'stands' : 'withdrawn';
+  }
+
+  /** RW10 X8: a sheet's item as the device is sent it, once admitted: to one that asked, under its keeper's listing. */
+  #ofSheet(feed: Feed, verdict: SheetVerdict, item: unknown): unknown {
+    return !feed.asked || verdict.is !== 'holds' ? item : named(item, verdict.lane === 'A' ? verdict.keeper : verdict.appSessionId);
   }
 
   /** The question sheet's C6.1: what a sheet item's verdict must be to go on this feed's channel (§P7's two columns). */
@@ -483,7 +523,7 @@ export class AttentionFeeds {
 
   /**
    * One session's items cut now: a sheet item where the sheet's check admits it on the item's own keeper (`admitsItem`),
-   * any other where the member views the session. A cut that keeps every item is the list itself, so a session holding no sheet item is cut as before. A sheet
+   * any other as `#sees` says. A sheet
    * item the check cannot judge (the bindings cannot be read) is withheld: `heldUnjudged` where the device holds it,
    * `deferred` where it does not.
    */
@@ -492,19 +532,18 @@ export class AttentionFeeds {
     const step = feed.standing!;
     const admits = this.#admits(feed);
     const held = new Set((feed.given.get(id) ?? []).map(idOf));
-    const views = this.#views(feed, id);
-    const viewsMark = this.#viewsMark(feed, id);
     const kept: unknown[] = [];
     const cut: Cut = { due: null, deferred: false, heldUnjudged: false, moved: false };
     for (const item of items) {
       const session = sheetSessionOf(item);
       if (session === null) {
-        if (isMark(item) ? viewsMark : views) kept.push(item);
+        const sent = this.#sees(feed, id, item);
+        if (sent !== null) kept.push(sent);
         continue;
       }
       const verdict = step(session, 'view');
       if (verdict.is === 'moved') cut.moved = true;
-      else if (admitsItem(admits, verdict, item)) kept.push(item);
+      else if (admitsItem(admits, verdict, item)) kept.push(this.#ofSheet(feed, verdict, item));
       else if (verdict.is === 'unavailable') {
         if (held.has(idOf(item))) {
           cut.heldUnjudged = true;
@@ -512,7 +551,7 @@ export class AttentionFeeds {
         } else cut.deferred = true;
       }
     }
-    cut.due = kept.length === 0 ? null : kept.length === items.length ? items : kept;
+    cut.due = kept.length === 0 ? null : kept;
     return cut;
   }
 
@@ -576,7 +615,7 @@ export class AttentionFeeds {
       feed.pending = { kind: 'snapshot', sessions, wire: new Map([...sessions].map(([id, list]) => [id, this.#wire(feed, id, list)])) };
       const flat = [...sessions.values()].flat();
       // the question sheet's C6.1: where both sides listed `rl2.sheet`, the items with those of them the machine holds silent
-      const body = feed.listed ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)) } : flat;
+      const body = feed.listed || feed.asked ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)), ...(feed.asked && { terminal: true, launches: launchesOf(flat) }) } : flat;
       sub.snap(at, body, SNAPSHOT, this.#predicate(feed, flat));
       if (deferred.length > 0) feed.deferral.defer();
       return true;
@@ -621,7 +660,7 @@ export class AttentionFeeds {
       const { id, due, wire } = next;
       this.#workedOut(feed, id, next.deferred);
       feed.pending = { kind: 'change', appSessionId: id, items: due, wire };
-      const body = feed.listed ? { appSessionId: id, items: due ?? [], silent: this.#silentOf(feed, id, due ?? []) } : { appSessionId: id, items: due ?? [] };
+      const body = { appSessionId: id, ...this.#told(feed, id, due ?? []) };
       sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, body, this.#predicate(feed, due ?? []));
       return true;
     }
@@ -673,9 +712,14 @@ export class AttentionFeeds {
     return marksFor(items, feed.ranks?.ownsMachine() === true);
   }
 
-  /** One session's items as they go on the wire: the items, and where both sides listed `rl2.sheet` their silent ids. */
+  /** One session's items as a change says them: where both sides listed `rl2.sheet`, or the device asked, with their silent ids. */
+  #told(feed: Feed, id: string, items: Items): { items: Items; silent?: string[]; launches?: Record<string, string> } {
+    return { items, ...((feed.listed || feed.asked) && { silent: this.#silentOf(feed, id, items) }), ...(feed.asked && { launches: launchesOf(items) }) };
+  }
+
+  /** The same as one string to compare. */
   #wire(feed: Feed, id: string, items: Items): string {
-    return JSON.stringify(feed.listed ? { items, silent: this.#silentOf(feed, id, items) } : items);
+    return JSON.stringify(this.#told(feed, id, items));
   }
 
   /**

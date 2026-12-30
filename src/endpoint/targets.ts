@@ -82,6 +82,7 @@ import { isBindingUnread, isSheetSession } from '@shared/sheet/model';
 import type { TargetRule } from './offers';
 import type { EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
+import { isTerminal, sessionOf } from './whose-session';
 
 export type Resolved =
   /**
@@ -288,7 +289,7 @@ export type SheetPlacement = { target: SessionTarget; launchedBy?: Spawner } | n
  */
 export function sheetPlacement(session: string, indexed: SheetIndexed, records: Pick<RecordSource, 'record'>): SheetPlacement {
   if (!isSheetSession(session)) return null;
-  if (records.record({ lane: 'A', session }) !== null) return { target: { lane: 'A', session } };
+  if (isTerminal(records, session)) return { target: { lane: 'A', session } };
   if (indexed === null) return null;
   return { target: { lane: 'B', session, appSessionId: indexed.appSessionId }, ...(indexed.launchedBy === undefined ? {} : { launchedBy: indexed.launchedBy }) };
 }
@@ -384,7 +385,7 @@ async function laneB(appSessionId: string, { dispatch, log, live = true, byRecor
   const launchedBy = isId(spawner) ? { launchedBy: { member: spawner } } : {};
   const placed = (engine: string): Extract<Resolved, { kind: 'session' }> => ({ kind: 'session', target: { lane: 'B', session: engine, appSessionId }, ...launchedBy });
   const recorded = field(record.value, 'engineSessionId');
-  if (isId(recorded) && (await terminal?.(recorded)) === true) return { kind: 'session', target: { lane: 'A', session: recorded, appSessionId } };
+  if (isId(recorded) && (await terminal?.(recorded)) === true) return { kind: 'session', target: sessionOf({ lane: 'B', session: recorded, appSessionId }, true) };
   if (byRecord && isId(recorded)) return placed(recorded);
   const status = await dispatch('engine-host', 'session.status', { appSessionId });
   if (!status.ok && (status.error.code === 'host_unavailable' || status.error.code === 'timeout')) return unavailable;

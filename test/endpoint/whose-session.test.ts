@@ -1,0 +1,293 @@
+// RW10 X8 (docs/protocol/whose-session.md): what a device is told of the sessions the machine's index keeps, each piece
+// judged on the session it came from. The `attention` feed and `session.search`, asked with `terminal: true` and not,
+// over a real sealed channel; terminal sessions as sminos reports them on RL10. Who gets what at every grade, a session
+// closed to a member meanwhile, one engine session id two processes hold in turn, and a session that goes to the
+// background with a request open.
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { SessionId } from '@shared/graph/ids';
+import { Index } from '../../src/services/index/index';
+import { registerIndexHandlers } from '../../src/services/index/register';
+import type { Access, Share } from '../../src/endpoint/sources';
+import { summary, tempDir } from '../support/index-fixture';
+import { evs, laneAMember, makeOrg, of, openRemote, sleep, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+
+/** The engine session a terminal holds, and the app session the index keeps its record under. */
+const E = '5eed0000-0000-4000-8000-0000000000e1';
+const P = 'app-term';
+/** What it is called once it has moved to the background. */
+const NEXT = '5eed0000-0000-4000-8000-0000000000e2';
+/** A session MAWS runs, and its app session. */
+const RUN = '5eed0000-0000-4000-8000-0000000000d1';
+const APP = 'app-run';
+const AT = '2026-12-30T10:00:00.000Z';
+
+let org: Org;
+const started: Fixture[] = [];
+beforeAll(async () => {
+  org = await makeOrg();
+});
+afterEach(() => stopAll(started));
+afterAll(() => stopAll(started));
+
+type Item = Record<string, unknown>;
+type Policy = { access?: Access; shares?: Share[] };
+const NOBODY: Policy = { access: 'private', shares: [] };
+const base = (id: string, group: string, session: string | null, kind: string): Item => ({
+  id, appSessionId: group, sessionId: session, kind, request: { requestId: id, toolUseId: `tu-${id}`, taskId: null, agentId: null }, summary: `${kind} ${id}`, createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null,
+});
+/** What a terminal's bridge asks, as the machine lists it: under the index's app session. */
+const asked = (name: string, kind = 'permission', session = E): Item => base(`lane-a:${session}:${name}`, P, session, kind);
+/** The same as a device that asked for it is sent it. */
+const listed = (item: Item, address: string): Item => ({ ...item, appSessionId: address });
+
+async function machine(terminals: Record<string, Policy & { launch?: string }> = { [E]: {} }) {
+  const f = await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: () => null } });
+  const groups = new Map<string, { items: Item[]; launches: Record<string, string> }>();
+  const all = () => [...groups.values()];
+  f.spine.handle('attention.list', () => all().flatMap((g) => g.items));
+  f.spine.handle('attention.snapshot', () => ({ items: all().flatMap((g) => g.items), silent: [], launches: Object.assign({}, ...all().map((g) => g.launches)) as Record<string, string> }));
+  f.spine.set(P, E, { appId: P });
+  f.spine.set(APP, RUN, { appId: APP });
+  const frame = (session: string, { launch = 'L1', ...policy }: Policy & { launch?: string }) => laneAMember({ session, launch, policyRev: 1, ...policy });
+  const s = await sminos(f, Object.entries(terminals).map(([session, policy]) => frame(session, policy)));
+  return {
+    f,
+    /** The group's items now, each raised under `launch`; told, where `tell`. */
+    set(group: string, items: Item[], launch: string | null = 'L1', tell = true): void {
+      const launches = launch === null ? {} : Object.fromEntries(items.map((item) => [item.id as string, launch]));
+      if (items.length === 0) groups.delete(group);
+      else groups.set(group, { items, launches });
+      if (tell) f.host.emitMachine('attention.changed', { appSessionId: group, items, silent: [], ...(launch !== null && { launches }) });
+    },
+    member: (session: string, policy: Policy & { launch?: string }) => s.send({ t: 'member', ...frame(session, policy) }),
+    left: (session: string) => s.send({ t: 'member', session, gone: true }),
+    run: (policy: Policy, session = RUN, app = APP) => f.records.set({ lane: 'B', session, owners: ['@machine'], ...policy }, app),
+    /** The index's record of the group names another engine session, as a move does. */
+    names(group: string, session: string, more: Record<string, unknown> = {}): void {
+      f.host.emitMachine('session.changed', { record: f.spine.set(group, session, { appId: group, ...more }), cause: 'facts', revision: 2 });
+    },
+  };
+}
+const to = (member: string, grade: Share['grade']): Policy => ({ access: 'private', shares: [{ member, grade }] });
+
+async function feed(r: Remote, how: { terminal?: true; credit?: number } = { terminal: true }): Promise<Msg & { body: Record<string, unknown> }> {
+  const from = r.inbox.length;
+  await r.channel.send({ t: 'sub', sub: 'att', feed: 'attention', cursor: null, credit: how.credit ?? 4 * 1024 * 1024, ...(how.terminal && { terminal: true }) });
+  expect(await waitFor(r, (m) => m.sub === 'att' && (m.t === 'subbed' || m.t === 'ended'), 'the feed’s answer', from)).toMatchObject({ t: 'subbed' });
+  return (await snapshot(r, 'att', from)) as never;
+}
+const bodies = (r: Remote) => evs(r, 'att').map((e) => e.body);
+async function search(r: Remote, input: Record<string, unknown>): Promise<unknown[]> {
+  const id = `c${r.inbox.length}-${Math.random().toString(36).slice(2, 8)}`;
+  await r.channel.send({ t: 'call', id, name: 'session.search', input });
+  const result = await waitFor(r, (m) => m.t === 'result' && m.id === id, 'the search’s answer');
+  expect(result).toMatchObject({ ok: true });
+  return (result.output as { hits: unknown[] }).hits;
+}
+const settle = () => sleep(60);
+
+describe('a terminal session, to a device that asks for them', () => {
+  it('its requests come under the id it is listed by, with the launch that raised them, and leave as they are settled', async () => {
+    const m = await machine();
+    m.set(P, [asked('r1'), asked('r2', 'plan')], 'L1', false);
+    const a = await openRemote(m.f, org.a1, org.A);
+    const [one, two, three] = [asked('r1'), asked('r2', 'plan'), asked('r3', 'question')].map((item) => listed(item, E));
+    expect((await feed(a)).body).toEqual({ items: [one, two], silent: [], terminal: true, launches: { [one.id as string]: 'L1', [two.id as string]: 'L1' } });
+    m.set(P, [asked('r2', 'plan'), asked('r3', 'question')]);
+    m.set(P, []);
+    await until(() => evs(a, 'att').at(-1)?.body !== undefined && JSON.stringify(bodies(a).at(-1)) === JSON.stringify({ appSessionId: P, items: [], silent: [], launches: {} }), 'the settled list');
+    for (const body of bodies(a).slice(0, -1)) expect(body).toEqual({ appSessionId: P, items: [two, three], silent: [], launches: { [two.id as string]: 'L1', [three.id as string]: 'L1' } });
+  });
+
+  it('a failed turn of its conversation too, which no launch raised', async () => {
+    const m = await machine();
+    const failed = base(`${P}:error:t1`, P, E, 'error');
+    m.set(P, [failed], null, false);
+    const a = await openRemote(m.f, org.a1, org.A);
+    expect((await feed(a)).body).toMatchObject({ items: [listed(failed, E)], launches: {} });
+  });
+
+  it('its sheet’s question and its blocking task’s mark come under that id as well', async () => {
+    const m = await machine();
+    const question = base(`sheet:${E}:q1`, P, E, 'async_input');
+    const mark = base('board:t1', P, E, 'async_input');
+    m.set(P, [question, mark], null, false);
+    const a = await openRemote(m.f, org.a1, org.A, { capabilities: ['rl2.sheet'] });
+    expect((await feed(a)).body).toEqual({ items: [listed(question, E), listed(mark, E)], silent: [], terminal: true, launches: {} });
+    const older = await openRemote(m.f, org.a1, org.A, { capabilities: ['rl2.sheet'] });
+    expect((await feed(older, {})).body, 'as before, to one that doesn’t ask').toEqual({ items: [question, mark], silent: [] });
+  });
+
+  it('is told of to whoever views it, and to nobody below: at every grade, in the feed and in a search', async () => {
+    const m = await machine({ [E]: NOBODY });
+    m.set(P, [asked('r1')], 'L1', false);
+    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: P, snippet: 'its words', sessionId: E }], indexing: false, incomplete: false }));
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b)).body).toMatchObject({ items: [] });
+    const hit = { appSessionId: E, snippet: 'its words', lane: 'A' };
+    const table: Array<[string, Policy, boolean]> = [
+      ['org-view', { access: 'org-view' }, true], ['nothing', NOBODY, false], ['org-converse', { access: 'org-converse' }, true], ['listed', { access: 'listed' }, false],
+      ['view', to(org.B, 'view'), true], ['list', to(org.B, 'list'), false], ['converse', to(org.B, 'converse'), true], ['another’s share', to(org.C, 'approve'), false], ['approve', to(org.B, 'approve'), true],
+    ];
+    for (const [name, policy, sees] of table) {
+      const from = evs(b, 'att').length;
+      m.member(E, policy);
+      await until(() => evs(b, 'att').length > from, `the feed at ${name}`);
+      expect([name, (bodies(b).at(-1) as { items: Item[] }).items]).toEqual([name, sees ? [listed(asked('r1'), E)] : []]);
+      expect([name, await search(b, { query: 'words', terminal: true })]).toEqual([name, sees ? [hit] : []]);
+      expect([name, await search(b, { query: 'words' })], 'to a device that doesn’t ask').toEqual([name, []]);
+    }
+    // whose it is, though they hold no share of it
+    const a = await openRemote(m.f, org.a1, org.A);
+    expect(await search(a, { query: 'words', terminal: true })).toEqual([hit]);
+  });
+
+  it('says nothing to a member who may only list it: no frame at any change, and the same answers as for no session', async () => {
+    const m = await machine({ [E]: to(org.B, 'list') });
+    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: P, snippet: 'its words', sessionId: E }], indexing: false, incomplete: false }));
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b)).body).toEqual({ items: [], silent: [], terminal: true, launches: {} });
+    m.set(P, [asked('r1')]);
+    m.set(P, [asked('r2')]);
+    m.set(P, []);
+    await settle();
+    expect(of(b, 'att').filter((x) => x.t === 'ev' || x.t === 'ended')).toEqual([]);
+    expect(await search(b, { query: 'words', terminal: true })).toEqual([]);
+  });
+
+  it('is taken back, unread, when it is closed to the member while it waits to be sent', async () => {
+    const m = await machine({ [E]: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    await feed(b, { terminal: true, credit: 1 }); // the snapshot spent it: the next output is queued
+    m.set(P, [asked('r1')]);
+    await settle();
+    m.member(E, NOBODY);
+    await until(() => m.f.endpoint.rl10.members.get(E)?.access === 'private', 'the record closed');
+    await settle();
+    await b.channel.send({ t: 'credit', sub: 'att', bytes: 1024 * 1024 });
+    await settle();
+    expect(bodies(b)).toEqual([]);
+  });
+});
+
+describe('a device that doesn’t ask', () => {
+  it('is told of the sessions MAWS runs, as before, and of no terminal session', async () => {
+    const m = await machine({ [E]: { access: 'org-converse' } });
+    m.run({ access: 'org-view' });
+    const own = base('att-r1', APP, RUN, 'permission');
+    m.set(P, [asked('r1')], 'L1', false);
+    m.set(APP, [own], null, false);
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b, {})).body).toEqual([own]);
+    m.set(P, [asked('r2')]);
+    m.set(APP, []);
+    await until(() => evs(b, 'att').length > 0, 'the change of its session');
+    await settle();
+    expect(bodies(b)).toEqual([{ appSessionId: APP, items: [] }]);
+  });
+});
+
+describe('one engine session id, two sessions in turn', () => {
+  it('a request goes to those who may see the launch that raised it, never to those of the one that took the id over', async () => {
+    const m = await machine({ [E]: { ...to(org.C, 'view'), launch: 'L1' } });
+    m.set(P, [asked('r1')], 'L1', false);
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b)).body).toMatchObject({ items: [] });
+    // the terminal closed and another took the conversation up, shared with B: sminos says so before the machine's own
+    // list has dropped what the first one asked
+    m.member(E, { ...to(org.B, 'view'), launch: 'L2' });
+    await until(() => m.f.endpoint.rl10.members.get(E)?.launch === 'L2', 'the second launch');
+    await settle();
+    expect(bodies(b)).toEqual([]);
+    m.set(P, [asked('r1')], 'L2'); // the second asks, under the same request id
+    await until(() => evs(b, 'att').length > 0, 'the second launch’s request');
+    expect(bodies(b)).toEqual([{ appSessionId: P, items: [listed(asked('r1'), E)], silent: [], launches: { [asked('r1').id as string]: 'L2' } }]);
+  });
+
+  it('what MAWS’s own process asked is no request of the terminal that holds the id now, nor the other way round', async () => {
+    const m = await machine({ [RUN]: { access: 'org-view' } });
+    m.set(APP, [base('att-r1', APP, RUN, 'permission'), base(`${APP}:interrupted:x`, APP, RUN, 'interrupted')], null, false);
+    m.set(P, [asked('r1')], 'L1', false);
+    m.run({ access: 'org-view' }, E, P); // the terminal's id, run by MAWS now
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b)).body).toMatchObject({ items: [] });
+  });
+
+  it('is one session: found under two records of the index, its hit comes once', async () => {
+    const m = await machine();
+    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: P, snippet: 'one', sessionId: E }, { appSessionId: 'app-twin', snippet: 'two', sessionId: E }], indexing: false, incomplete: false }));
+    m.f.spine.set('app-twin', NEXT, { appId: 'app-twin', describes: E });
+    const a = await openRemote(m.f, org.a1, org.A);
+    expect(await search(a, { query: 'o', terminal: true })).toEqual([{ appSessionId: E, snippet: 'one', lane: 'A' }]);
+  });
+});
+
+describe('a session that moves to the background with a request open', () => {
+  it('the request stays with the terminal that asked, whoever may see the session it became', async () => {
+    const m = await machine({ [E]: to(org.B, 'view'), [NEXT]: to(org.C, 'view') });
+    m.set(P, [asked('r1')], 'L1', false);
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b)).body).toMatchObject({ items: [listed(asked('r1'), E)] });
+    m.names(P, NEXT, { describes: E });
+    await settle();
+    expect(bodies(b), 'still theirs, and still the terminal’s').toEqual([]);
+    m.left(E); // sminos drops the terminal: nobody can be shown to see what it asked
+    await until(() => evs(b, 'att').length === 1, 'the request withdrawn');
+    expect(bodies(b)).toEqual([{ appSessionId: P, items: [], silent: [], launches: {} }]);
+  });
+
+  it('the one that follows asks under its own name, beside what is still open at the first, and each goes to its own', async () => {
+    const m = await machine({ [E]: { access: 'org-view' }, [NEXT]: NOBODY });
+    m.names(P, NEXT, { describes: E });
+    m.set(P, [asked('r1'), asked('r9', 'permission', NEXT)], 'L1', false);
+    const [a, b] = [await openRemote(m.f, org.a1, org.A), await openRemote(m.f, org.b1, org.B)];
+    expect((await feed(a)).body).toMatchObject({ items: [listed(asked('r1'), E), listed(asked('r9', 'permission', NEXT), NEXT)] });
+    expect((await feed(b)).body).toMatchObject({ items: [listed(asked('r1'), E)] });
+  });
+
+  it('words of the conversation before, found under the record that has moved on, are the earlier session’s', async () => {
+    const dir = tempDir('whose-session-');
+    const index = new Index(join(dir.path, 'index.db'));
+    try {
+      const m = await machine({ [E]: to(org.B, 'view'), [NEXT]: to(org.C, 'view') });
+      registerIndexHandlers(index, m.f.spine.bus as never);
+      m.f.spine.handle('session.get', (input) => index.sessions.get((input as { appSessionId: string }).appSessionId as never));
+      const { record } = index.sessions.upsertFromSummary(summary({ sessionId: E as SessionId, customTitle: 'Plans', transcriptPath: join(dir.path, `${E}.jsonl`) }));
+      index.sessionSearch.replace(record.appId, E as SessionId, 100, 1000, 'the needle was said before it moved');
+      const b = await openRemote(m.f, org.b1, org.B);
+      const found = [{ appSessionId: E, snippet: expect.stringContaining('needle') as string, lane: 'A' }];
+      expect(await search(b, { query: 'needle', terminal: true })).toEqual(found);
+      index.sessions.continueSession(E as SessionId, NEXT as SessionId, 'registry');
+      expect(index.sessions.get(record.appId)).toMatchObject({ engineSessionId: NEXT, describes: E });
+      expect(await search(b, { query: 'needle', terminal: true })).toEqual(found);
+      // shared with B is now the one that follows alone, whose words these are not
+      m.member(E, NOBODY);
+      m.member(NEXT, to(org.B, 'view'));
+      await until(() => m.f.endpoint.rl10.members.get(NEXT)?.shares?.[0]?.member === org.B, 'the shares changed');
+      expect(await search(b, { query: 'needle', terminal: true })).toEqual([]);
+      expect(await search(b, { query: 'Plans', terminal: true }), 'nor the title it gave').toEqual([]);
+      index.sessions.upsertFromSummary(summary({ sessionId: NEXT as SessionId, customTitle: 'Plans', transcriptPath: join(dir.path, `${NEXT}.jsonl`) }));
+      expect(index.sessions.get(record.appId)?.describes).toBeUndefined();
+      expect(await search(b, { query: 'Plans', terminal: true })).toEqual([{ appSessionId: NEXT, snippet: null, lane: 'A' }]);
+    } finally {
+      index.close();
+      dir.dispose();
+    }
+  });
+
+  it('of a session MAWS runs, what is of the engine session it had asks for the right on that one too', async () => {
+    const m = await machine();
+    m.run({ access: 'org-view' });
+    const before = base(`${APP}:error:t0`, APP, 'eng-before', 'error');
+    m.set(APP, [before], null, false);
+    m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: APP, snippet: 'said before', sessionId: 'eng-before' }], indexing: false, incomplete: false }));
+    const b = await openRemote(m.f, org.b1, org.B);
+    expect((await feed(b, {})).body).toEqual([]);
+    expect(await search(b, { query: 'said' })).toEqual([]);
+    m.run({ access: 'org-view' }, 'eng-before');
+    await until(() => evs(b, 'att').length === 1, 'the item, once it can be shown to be theirs');
+    expect(bodies(b)).toEqual([{ appSessionId: APP, items: [before] }]);
+    expect(await search(b, { query: 'said' })).toEqual([{ appSessionId: APP, snippet: 'said before' }]);
+  });
+});

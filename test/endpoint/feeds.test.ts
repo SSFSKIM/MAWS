@@ -1030,21 +1030,23 @@ describe('attention.list’s sheet items (the question sheet’s C6.1)', () => {
   it('answers its sessions by the earliest item of each it is sent, alike whether an item the caller cannot view is earlier still or made a session known to the machine first (N23)', async () => {
     const [T0, T2, T3] = [iso(Date.UTC(2026, 10, 1, 9, 0)), iso(Date.UTC(2026, 10, 1, 9, 2)), iso(Date.UTC(2026, 10, 1, 9, 3))];
     const answers: unknown[] = [];
+    const SECOND = '5eed0000-0000-4000-8000-0000000000b3';
+    const perm = (app: string, session: string, createdAt: string) => ({ ...att(app, 'perm'), sessionId: session, createdAt });
     for (const hidden of [true, false]) {
       const m = await sheetMachine();
       m.run(MOVED, 'app-p', 'view');
-      m.run('5eed0000-0000-4000-8000-0000000000b3', 'app-q', 'view'); // a second MAWS-run session B views
+      m.run(SECOND, 'app-q', 'view'); // a second MAWS-run session B views
       m.run(RUN, 'app-r', null); // one B does not view, whose sheet item app-p's list carries, earlier than anything B is sent
       const secret = { ...sheetAtt('app-p', RUN), createdAt: T0 };
       // the machine lists its sessions in the order it first heard of each: with the hidden item, app-p first
       if (hidden) m.items.set('app-p', [secret]);
-      m.items.set('app-q', [{ ...att('app-q', 'perm'), createdAt: T2 }]);
-      m.items.set('app-p', hidden ? [{ ...att('app-p', 'perm'), createdAt: T3 }, secret] : [{ ...att('app-p', 'perm'), createdAt: T3 }]);
+      m.items.set('app-q', [perm('app-q', SECOND, T2)]);
+      m.items.set('app-p', hidden ? [perm('app-p', MOVED, T3), secret] : [perm('app-p', MOVED, T3)]);
       const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
       const { ok, output } = (await call(b, 'attention.list', null)) as { ok?: unknown; output?: unknown };
       answers.push({ ok, output });
     }
-    expect(answers[1]).toEqual({ ok: true, output: [{ ...att('app-q', 'perm'), createdAt: T2 }, { ...att('app-p', 'perm'), createdAt: T3 }] });
+    expect(answers[1]).toEqual({ ok: true, output: [perm('app-q', SECOND, T2), perm('app-p', MOVED, T3)] });
     expect(answers[0]).toEqual(answers[1]);
   });
 });
