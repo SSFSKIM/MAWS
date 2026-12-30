@@ -16,7 +16,7 @@ import { DropdownMenu } from 'radix-ui';
 import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { ipc } from '../../ipc/client';
-import { placeOf } from '../../ipc/place';
+import { placeOf, usePlace } from '../../ipc/place';
 import { isRemoteLaneB } from '../../lane-b/remote-session';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
@@ -66,9 +66,9 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out
+  const place = usePlace(appSessionId ?? null);
+  const upload = !terminalMedia && (place.at !== 'session' || (appSessionId !== undefined && isRemoteLaneB(appSessionId)));
   const pick = async (kind: 'files' | 'photos') => {
-    const place = placeOf(appSessionId ?? null);
-    const upload = !terminalMedia && (place.at !== 'session' || (appSessionId !== undefined && isRemoteLaneB(appSessionId)));
     const files = ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || upload || cwd === '' ? null : cwd, multiple: true, ...(upload && { upload: true }) }).then((result) => {
       if (placeOf(appSessionId ?? null).machine !== place.machine) return [];
       if (result.ok) return result.value.files;
@@ -80,7 +80,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
     await editor.current?.attachPicked(picked);
   };
   const picker = (kind: 'files' | 'photos') => {
-    const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : 'Files and folders…';
+    const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : upload ? 'Files…' : 'Files and folders…';
     const icon = kind === 'photos' ? <PhotoIcon /> : <AttachIcon />;
     return terminalMedia && !terminalMedia.available
       ? <RefusedMenuItem kit={DropdownMenu} label={label} reason={terminalMedia.reason} lead={icon} className={`${ACTION} aria-disabled:text-fg-faint`} />

@@ -50,8 +50,9 @@ describe('the @ menu across a change of the agent’s folder', () => {
     await waitFor(() => expect(fake.pending('git.lsFiles')).toBe(2));
     await act(() => fake.fail('git.lsFiles', 'unavailable'));
     await act(() => fake.reply('git.lsFiles', files(['note.md'])));
-    expect(options()).toContainEqual(['/extra/note.md', null]);
-    expect(options()).toContainEqual([expect.stringMatching(/couldn’t read.*files/i), 'true']);
+    expect(options()).toEqual([['/extra/note.md', null]]);
+    expect(document.querySelector('[role=option][aria-selected=true]')?.textContent).toBe('/extra/note.md');
+    expect(document.querySelector('[role=status]')?.textContent).toMatch(/couldn’t read.*files/i);
   });
 
   it('withdraws a removed additional folder’s matches while a path search refreshes', async () => {

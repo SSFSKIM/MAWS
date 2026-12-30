@@ -2090,7 +2090,7 @@ describe('a lane B session on another machine', () => {
     mount([{ index: 0, id: R }]);
     const user = userEvent.setup();
     await user.click(plusOf());
-    await user.click(await screen.findByRole('menuitem', { name: 'Files and folders…' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Files…' }));
     await waitFor(() => expect(remote.invoked('layout.pickFiles')).toHaveLength(1));
     expect(remote.invoked('layout.pickFiles')).toEqual([{ kind: 'files', multiple: true, directory: null, upload: true }]);
     await act(() => remote.reply('layout.pickFiles', { files: [{ path: '/Users/me/log', name: 'log', data: 'YWJj', bytes: 3, mediaType: null }] }));

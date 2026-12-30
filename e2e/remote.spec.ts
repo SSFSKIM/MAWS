@@ -458,7 +458,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       writeFileSync(path, PICKED.content);
       await a!.app.evaluate((_electron, file) => void (process.env.MAWS_E2E_PICK_PATHS = file), path);
       await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
-      await page.getByRole('menuitem', { name: 'Files and folders…' }).click();
+      await page.getByRole('menuitem', { name: 'Files…' }).click();
       await expect(main(page).getByRole('list', { name: 'attachments' }).getByText(PICKED.name)).toBeVisible();
       await a!.app.evaluate(() => void delete process.env.MAWS_E2E_PICK_PATHS);
       await composerOf(page).click();
