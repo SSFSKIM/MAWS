@@ -96,21 +96,21 @@ describe('a run as it goes', () => {
 });
 
 const JARGON = /mawsd|systemd|glibc|musl|profile|launchd|linger|known_hosts|\bref\b|undefined|null|NaN|\{/;
-const refused = (why: Extract<RunEnd, { is: 'refused' }>['why'], act: UpkeepRun['act'] = 'update', values: Record<string, string> = {}): RunEnd & { is: 'refused' } => ({ is: 'refused', why, step: 'checking', values, technical: '' });
+const refused = (why: Extract<RunEnd, { is: 'refused' }>['why'], values: Record<string, string> = {}): RunEnd & { is: 'refused' } => ({ is: 'refused', why, step: 'checking', values, technical: '' });
 const end = (one: RunEnd, act: UpkeepRun['act'] = 'update') => endWords(run({ act, end: one }), 'studio', NEW)!;
 
 describe('how a run ended', () => {
   it('says of every reason, for every act, what kept it from being done, in plain words and with nothing missing', () => {
     for (const act of ['update', 'start', 'restart', 'look'] as const)
       for (const why of UPKEEP_REFUSALS) {
-        const told = end(refused(why, act), act);
+        const told = end(refused(why), act);
         const all = `${told.title} ${told.words} ${told.there?.words ?? ''}`;
         expect(all, `${act} ${why}`).not.toMatch(JARGON);
         expect(told.words, `${act} ${why}`).toMatch(/[.:]$/);
       }
   });
   it('that nothing was changed, but where that isn’t so', () => {
-    const title = (why: Parameters<typeof refused>[0], act: UpkeepRun['act'] = 'update') => end(refused(why, act), act).title;
+    const title = (why: Parameters<typeof refused>[0], act: UpkeepRun['act'] = 'update') => end(refused(why), act).title;
     expect(title('no-room')).toBe('MAWS on studio wasn’t updated, and nothing was changed there.');
     expect(title('no-room', 'start')).toBe('MAWS on studio wasn’t started, and nothing was changed there.');
     expect(title('auth', 'restart')).toBe('MAWS on studio wasn’t restarted, and nothing was changed there.');
@@ -120,17 +120,17 @@ describe('how a run ended', () => {
     expect(title('broken-off', 'restart')).toBe('The restart of MAWS on studio was broken off.');
   });
   it.each<[string, RunEnd, string, string | undefined]>([
-    ['no room', refused('no-room', 'update', { n: '212' }), 'studio is too full for it: it needs 212 MB free in your home folder there. Free some, then try again.', undefined],
+    ['no room', refused('no-room', { n: '212' }), 'studio is too full for it: it needs 212 MB free in your home folder there. Free some, then try again.', undefined],
     ['no room, how much isn’t told', refused('no-room'), 'studio is too full for it. Free some space in your home folder there, then try again.', undefined],
     ['another key', refused('another-key'), 'The machine at dev@build-box says it is studio, but its key isn’t the one your org has.', undefined],
-    ['changed, and to what', refused('changed', 'update', { version: '1.23.0' }), 'It runs MAWS 1.23.0 now, which isn’t what you were asked about. Ask again to see what is there now.', undefined],
+    ['changed, and to what', refused('changed', { version: '1.23.0' }), 'It runs MAWS 1.23.0 now, which isn’t what you were asked about. Ask again to see what is there now.', undefined],
     ['changed', refused('changed'), 'What runs there has changed since you were asked. Ask again to see what is there now.', undefined],
-    ['a host key that changed', refused('host-key-changed', 'update', { hostname: '[build-box]:2222', file: '/Users/j/my hosts' }), 'SSH finds another key at dev@build-box than this Mac knows. Only if you expected that, remove the old one with this line on this Mac, then try again:', 'ssh-keygen -f \'/Users/j/my hosts\' -R \'[build-box]:2222\''],
+    ['a host key that changed', refused('host-key-changed', { hostname: '[build-box]:2222', file: '/Users/j/my hosts' }), 'SSH finds another key at dev@build-box than this Mac knows. Only if you expected that, remove the old one with this line on this Mac, then try again:', 'ssh-keygen -f \'/Users/j/my hosts\' -R \'[build-box]:2222\''],
     ['a host key that changed, which isn’t told', refused('host-key-changed'), 'SSH finds another key at dev@build-box than this Mac knows. Only if you expected that, remove the old one from this Mac, then try again.', undefined],
-    ['the user’s services end with their sign-in', refused('linger', 'update', { user: 'dev' }), 'MAWS would stop there as soon as you sign out. Allow it to go on with this line on studio, then try again:', 'sudo loginctl enable-linger dev'],
-    ['the same, for a name no shell should get', refused('linger', 'update', { user: 'dev; rm -r ~' }), 'MAWS would stop there as soon as you sign out. Whoever runs studio can allow it to go on.', undefined],
-    ['a Mac behind the link', refused('unsupported', 'update', { os: 'Darwin', arch: 'arm64' }), 'studio is a Mac, and a Mac isn’t updated over SSH. Install the newer MAWS there and open it.', undefined],
-    ['no MAWS for it', refused('unsupported', 'update', { os: 'FreeBSD', arch: 'amd64' }), 'There is no MAWS for FreeBSD (amd64), which it runs.', undefined],
+    ['the user’s services end with their sign-in', refused('linger', { user: 'dev' }), 'MAWS would stop there as soon as you sign out. Allow it to go on with this line on studio, then try again:', 'sudo loginctl enable-linger dev'],
+    ['the same, for a name no shell should get', refused('linger', { user: 'dev; rm -r ~' }), 'MAWS would stop there as soon as you sign out. Whoever runs studio can allow it to go on.', undefined],
+    ['a Mac behind the link', refused('unsupported', { os: 'Darwin', arch: 'arm64' }), 'studio is a Mac, and a Mac isn’t updated over SSH. Install the newer MAWS there and open it.', undefined],
+    ['no MAWS for it', refused('unsupported', { os: 'FreeBSD', arch: 'amd64' }), 'There is no MAWS for FreeBSD (amd64), which it runs.', undefined],
     ['broken off', refused('broken-off'), 'Either version may run there now. Update it again, and it is completed.', undefined],
     ['it runs already', { is: 'current' }, 'studio runs MAWS 1.24.0 already, so nothing was done there.', undefined],
   ])('%s', (_, one, words, line) => {
