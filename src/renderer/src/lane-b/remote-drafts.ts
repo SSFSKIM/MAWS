@@ -55,7 +55,7 @@ import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
-import type { ComposerDoc } from '../composer/editor/doc';
+import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { boxWords, withoutFiles } from '../intents/box-words';
 import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
@@ -77,7 +77,12 @@ type Recovery = { base?: Kept; stranded: boolean; verified: boolean };
 type Saves = { recovery?: Recovery; latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number; heard: ((taken: boolean) => void)[] };
 const saves = new Map<AppSessionId, Saves>();
 /** What the machine was last known to keep: no document (`none`) or one, and what a save on top of it names; absent while not known. */
-type Kept = { none: boolean; revision: string | null };
+type Kept = { none: boolean; revision: string | null; files?: ReadonlySet<string> };
+// Only bytes the store took, or the store's own note on a read. A save names files it left out too, without proving the store has them.
+function keptFiles(draft: Draft, left: readonly Withheld[] = []): ReadonlySet<string> {
+  const files = attachmentsOf((draft.doc ?? {}) as ComposerDoc);
+  return new Set([...files, ...left].map(({ id }) => id));
+}
 const there = new Map<AppSessionId, Kept>();
 /** The version this window's text started from, by its `updatedAt` (null: no document); absent: no box took one in, and the first read decides. */
 const bases = new Map<AppSessionId, string | null>();
@@ -94,9 +99,9 @@ const APART = 'maws.draft.apart:';
 /** RW6: the kept version a load answered none for, a message's words: what the box that took none in started from. */
 const underLine = new Map<AppSessionId, string>();
 /** RW6: the versions of the session that somebody waits to hear its store has. */
-const hearing = new Map<AppSessionId, { version: string; heard(): void }[]>();
+const hearing = new Map<AppSessionId, { version: string; heard(files: ReadonlySet<string>): void }[]>();
 /** `heard` once the session's store has answered that it has that version, now or later; never, where it doesn't come to. */
-export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void): void {
+export function whenKept(appSessionId: AppSessionId, version: string, heard: (files: ReadonlySet<string>) => void): void {
   hearing.set(appSessionId, [...(hearing.get(appSessionId) ?? []), { version, heard }]);
   hearKept(appSessionId);
 }
@@ -107,7 +112,7 @@ function hearKept(appSessionId: AppSessionId): void {
   const rest = waiting.filter(({ version }) => version !== kept.revision);
   if (rest.length === 0) hearing.delete(appSessionId);
   else hearing.set(appSessionId, rest);
-  for (const { version, heard } of waiting) if (version === kept.revision) heard();
+  for (const { version, heard } of waiting) if (version === kept.revision) heard(kept.files ?? new Set());
 }
 /** RW9 F6: whether files of the draft the session's store has are in this window alone. */
 export const keepsFilesHere = (appSessionId: AppSessionId): boolean => wholeHere.has(appSessionId);
@@ -356,7 +361,7 @@ function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | n
   apartSaid.delete(appSessionId);
   unkeptSaid.delete(appSessionId);
   bases.set(appSessionId, draft?.updatedAt ?? null);
-  if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt });
+  if (draft !== null) there.set(appSessionId, { none: false, revision: draft.updatedAt, ...(whole && { files: keptFiles(draft) }) });
   else if (cleared !== undefined) there.set(appSessionId, { none: true, revision: cleared });
   else if (overLink(client, appSessionId)) there.delete(appSessionId); // the machine stamped the clear: read before the next save
   else there.set(appSessionId, { none: true, revision: DRAFT_CLAIM });
@@ -400,9 +405,10 @@ async function readKept(client: MawsBridge, appSessionId: AppSessionId, current?
   if (result.ok) {
     unreadSaid.delete(appSessionId);
     // this Mac's own read answers a cleared draft as none, so only the claim names one
-    there.set(appSessionId, { none: result.value === null || result.value.doc === null, revision: result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM) });
-    hearKept(appSessionId);
     const { withheld } = result.value === null ? { withheld: [] } : takeWithheld(result.value);
+    const revision = result.value?.updatedAt ?? (link ? null : DRAFT_CLAIM);
+    there.set(appSessionId, result.value === null || result.value.doc === null ? { none: true, revision } : { none: false, revision, files: keptFiles(result.value, withheld) });
+    hearKept(appSessionId);
     if (withheld.length > 0) leftThere.set(appSessionId, withheld);
     else leftThere.delete(appSessionId);
   }

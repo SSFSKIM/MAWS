@@ -31,12 +31,12 @@ import { docOfDraft, draftOf, isEmptyDoc, liveDraftDoc } from '../composer/edito
 import { boxOf, giveBackWords, untilStored, watchAcceptedSends } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
-import { boxWords, withoutFiles } from '../intents/box-words';
+import { boxWords, withoutFiles, type BoxDoc } from '../intents/box-words';
 import { press } from '../intents/press';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { isRemoteLaneB, useRemoteLaneB } from '../lane-b/remote-session';
-import { draftHeldAs, keepsFilesHere, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
+import { draftHeldAs, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
 import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
@@ -288,10 +288,14 @@ async function asMessage(client: MawsBridge, to: AppSessionId, id: string, doc: 
   const ends = [until(() => settled(id), [useIntents])];
   if (record !== undefined && doc !== null && !settled(id)) {
     const words = record.less ? withoutFiles(doc) : doc;
-    if (record.text === null) void tellWords(client, id, boxWords(words));
+    // A box opened before recovery may have supplied only the files that fitted over the link.
+    const files = attachmentsOf(words).map(({ id }) => id);
+    const line = record.doc as BoxDoc | null;
+    const shown = new Set(line?.from === 'box' ? attachmentsOf(line.doc).map(({ id }) => id) : []);
+    if (record.text === null || files.some((file) => !shown.has(file))) void tellWords(client, id, boxWords(words));
     const { draft } = record;
     if (draft !== null) {
-      ends.push(new Promise((resolve) => whenKept(to, draft, () => !keepsFilesHere(to) && resolve())));
+      ends.push(new Promise((resolve) => whenKept(to, draft, (kept) => files.every((file) => kept.has(file)) && resolve())));
       if (store && draftHeldAs(to) === undefined) tookRemoteDraft(to, null); // the chat had no draft when it was sent: one from another device since stays, and is said
       if (store) void saveRemoteDraft(client, to, draftOf(words, draft, { whole: true }), () => {});
     }

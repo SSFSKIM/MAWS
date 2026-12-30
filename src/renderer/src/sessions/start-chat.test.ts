@@ -16,7 +16,7 @@ import { attachmentsOf, docOf, paragraph, textNode, type Attachment, type Compos
 import { draftOf, registerLiveDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { forgetSubmissions, STORED_LOOK_MS } from '../composer/editor/controller';
 import { folderStandingOf } from '../ipc/place';
-import { unsavedRemoteDraft } from '../lane-b/remote-drafts';
+import { loadRemoteDraft, unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
@@ -405,6 +405,33 @@ describe('after a quit', () => {
     void fake.fail('session.drafts.get', 'away', 'timeout');
     await pass(10_000);
     expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
+  });
+
+  it.each(['box first', 'start first', 'kept on host', 'already uploaded'])('only lets go once the chat holds every first attachment (%s)', async (order) => {
+    const big = { ...pdf, id: 'a2', name: 'big.pdf', bytes: 6 * 1024 * 1024, data: 'A'.repeat(8 * 1024 * 1024) };
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read both', [pdf, big]), 'v1', { whole: true }) }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9', less: order === 'already uploaded' });
+    const loadBox = async () => {
+      const read = loadRemoteDraft(fake.client, CHAT, () => null);
+      const short = doc('read both', [pdf]);
+      if (order === 'kept on host') short.attrs = { ...short.attrs, withheldAttachments: [{ id: big.id, name: big.name }] };
+      await reply('session.drafts.get', { doc: short, updatedAt: 'v9' });
+      expect(await read).toBeNull();
+    };
+    if (order !== 'start first') await loadBox();
+    await load();
+    if (order === 'start first') await loadBox();
+    await pass();
+    const line = intentOf(left.message)!.doc as { doc: ComposerDoc };
+    const held = order === 'kept on host' || order === 'already uploaded';
+    expect.soft(main.order.includes('discard')).toBe(held);
+    expect(attachmentsOf(line.doc).map(({ id }) => id)).toEqual(order === 'already uploaded' ? [] : ['a1', 'a2']);
+    expect(fake.invoked('session.send')).toEqual([]);
+    if (!held) {
+      fake.intents.set(left.message, { stands: 'landed' });
+      await pass();
+      expect(main.order).toContain('discard');
+    }
   });
 
   it('sends nothing again where the message had left: its line has the words back, and the New chat goes once it has landed', async () => {
