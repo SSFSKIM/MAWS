@@ -168,8 +168,9 @@ test('an older machine linked over SSH is updated from its page: asked, run, tol
 
 const runsNow = (version: string) => new RegExp(`${NAME} runs MAWS ${version} now, as you asked at ${AT}\\.`);
 /** Updated by its own word, and once. */
-const updated = async ({ s, m, newer: next }: Scene, starts: () => number) => {
+const updated = async ({ s, m, newer: next }: Scene, starts: () => number, followed: () => Promise<void>) => {
   await expect(told(s.page)).toContainText(runsNow(next.version), { timeout: 180_000 });
+  await followed(); // The new daemon has its own socket. Terminal sessions aren't ready until sminos follows it.
   await well(s.page);
   expect([m.runs(), m.current(), m.lies().uploads, starts()], 'the new build, started once').toEqual([next.release, next.release, [], 1]);
 };
@@ -204,6 +205,7 @@ test('SSH shows a key this Mac doesn’t know and asks for the password; Return 
     });
 
     const starts = m.starts();
+    const followed = s.scene.sminos.follows();
     await test.step('asked again and trusted: the password, a wrong one first, and the update', async () => {
       await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
       await confirm(page);
@@ -216,7 +218,7 @@ test('SSH shows a key this Mac doesn’t know and asks for the password; Return 
       await expect(sshAsks('password')).toContainText('That password wasn’t accepted.', { timeout: 60_000 });
       await field.fill(PASSWORD());
       await page.keyboard.press('Enter');
-      await updated(scene, starts);
+      await updated(scene, starts, followed);
       expect(readFileSync(join(RUN, 'ssh', 'known'), 'utf8'), 'ssh keeps the key').toContain('ssh-ed25519');
       for (const text of [await page.locator('body').innerText(), readFileSync(join(s.root, 'a', 'logs', 'main.log'), 'utf8')]) expect(text.includes(PASSWORD()), 'the password is nowhere').toBe(false);
     });
@@ -306,9 +308,8 @@ test('an update that is broken off: stopped, the app gone before and after its l
       await picture(page, 'unknown');
       await byItself();
       s.restore();
-      await updated(scene, starts);
+      await updated(scene, starts, followed);
       await picture(page, 'done-after-quit');
-      await followed();
       await s.sameProcesses([chat]);
       await exchange(s, chat);
     });
@@ -354,11 +355,11 @@ test('a silent machine is looked at over SSH: started where it stopped, restarte
       const heard = await words(page);
       await told(page).getByRole('button', { name: 'Start MAWS' }).click();
       await expect(told(page)).toContainText(new RegExp(`MAWS on ${NAME} was started, as you asked at ${AT}\\.`), { timeout: 120_000 });
+      await followed();
       await well(page);
       console.log(`[machine-update] a start: ${JSON.stringify(await heard())}`);
       expect([m.runs(), again()], 'started once').toEqual([build.release, 1]);
       await picture(page, 'started');
-      await followed();
       await same(s, [chat], before);
       await exchange(s, chat);
     });
@@ -382,11 +383,11 @@ test('a silent machine is looked at over SSH: started where it stopped, restarte
       const heard = await words(page);
       await confirm(page, 'Restart MAWS');
       await expect(told(page)).toContainText(new RegExp(`MAWS on ${NAME} was restarted, as you asked at ${AT}\\.`), { timeout: 240_000 });
+      await followed();
       await well(page);
       console.log(`[machine-update] a restart: ${JSON.stringify(await heard())}`);
       expect([m.runs(), starts(), isAlive(hung)], 'another one, once').toEqual([build.release, 1, false]);
       await picture(page, 'restarted');
-      await followed();
       await same(s, [chat], before);
       await exchange(s, chat);
     });
@@ -474,9 +475,8 @@ test('an older machine that is stopped gets the update in place of a start; one 
     await expect(running(page)).toBeVisible();
     await expect(head(page)).toHaveText(UPDATED);
     await picture(page, 'run-of-a-silent-one');
-    await updated(scene, starts);
+    await updated(scene, starts, followed);
     console.log(`[machine-update] a stopped one updated: ${JSON.stringify(await heard())}`);
-    await followed();
     await s.sameProcesses([chat]);
     await exchange(s, chat);
   });
@@ -536,10 +536,10 @@ test('a Linux machine this Mac has no link to is updated in a terminal there, wi
       expect([m.runs(), m.current(), starts()], 'started once').toEqual([next.release, next.release, 1]);
       await sheet.getByRole('button', { name: 'Done' }).click();
       await expect(sheet).toHaveCount(0);
+      await followed();
       await well(page);
       await expect.poll(async () => (await shells(s)).length, { timeout: 30_000, message: 'its terminal is ended' }).toBe(0);
       await expect(newer(page)).toHaveCount(0);
-      await followed();
       await s.sameProcesses([chat]);
       await exchange(s, chat);
     });
@@ -560,9 +560,11 @@ test('where no terminal can be opened there, the line is given to run by hand, a
     await question(page).getByRole('button', { name: 'Close' }).last().click();
     expect(m.runs()).toBe(older.release);
     m.speaks();
+    const followed = s.scene.sminos.follows();
     const ran = await m.types(line);
     expect([ran.code, m.runs()], ran.said).toEqual([0, next.release]);
     await s.linkIs('up');
+    await followed();
     await well(page);
     await expect(newer(page)).toHaveCount(0, { timeout: 60_000 });
     await expect(part(page, 'versions')).toContainText(next.version);
@@ -605,9 +607,10 @@ test('no room there: refused before the copy and in the middle of it, with what 
     });
     await test.step('with room it is updated', async () => {
       const starts = m.starts();
+      const followed = s.scene.sminos.follows();
       await told(page).getByRole('button', { name: 'Update MAWS…' }).click();
       await confirm(page);
-      await updated(scene, starts);
+      await updated(scene, starts, followed);
     });
   });
 });
