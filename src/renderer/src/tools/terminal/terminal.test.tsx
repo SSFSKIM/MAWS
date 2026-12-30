@@ -83,6 +83,7 @@ const registry = vi.hoisted(() => {
             title: null,
             acceleration: 'webgl',
             keysAway: null,
+            inputRefusal: null,
             visible: false,
             reconnect: null,
             error: null,

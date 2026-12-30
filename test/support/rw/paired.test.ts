@@ -100,7 +100,7 @@ test('fixture service restricts directory and engine verbs to this generated che
   expect(() => check('session.stop',{appSessionId:'foreign',reason:'stop'})).toThrow();
   expect(() => check('session.start',{appSessionId:'first',message:{content:'any',display:'any'},options:{command:'execute'}})).toThrow();
   expect(() => check('session.create',{projectId:'project',location:{kind:'directory',path:'/tmp/other'}})).toThrow();
-  expect(() => check('daemon.status',undefined)).not.toThrow();
+  expect(() => check('machine.identity',undefined)).not.toThrow();
   expect(() => check('machine.identity',undefined)).not.toThrow();
   expect(() => check('daemon.endpoint',{command:'enroll'})).toThrow();
   expect(() => check('constructor',{})).toThrow();

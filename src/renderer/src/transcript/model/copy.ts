@@ -524,6 +524,8 @@ export const EARLIER = { loading: 'Loading earlier work', failed: 'Earlier work 
 /** Of a call that ran as the copy its row is drawn from was made. */
 export const RAN_THEN = 'was running then';
 export const LEFT_OUT = (machine: string): string => `Not saved on this Mac. It’s here once ${machine} answers.`;
+/** The same in a far window (RW10): an answer has no room for it. */
+export const LEFT_OUT_THERE = 'Too large to show here.';
 export const LARGE = {
   head: (length: number) => `The beginning of ${sizeCopy(length)}`,
   loading: SPILL.loading,
@@ -538,9 +540,9 @@ export const OLDER = { failed: (reason: string) => `Older messages didn’t load
 // when it did not land.
 export const REACH = {
   loading: (progress: number | null) => `Finding the message${progress === null ? '…' : ` · ${Math.round(progress * 100)}%`}`, // the word cut (T114)
-  missing: 'That message is no longer in this transcript.',
+  missing: 'This message isn’t in this conversation any more.',
   failed: (reason: string) => `Earlier messages didn’t load: ${reason}`,
-  stop: 'Stop',
+  stop: 'Cancel',
   retry: 'Retry',
   dismiss: 'Dismiss',
 } as const;

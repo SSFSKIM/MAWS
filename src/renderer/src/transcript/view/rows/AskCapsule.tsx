@@ -15,7 +15,7 @@ import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
 import { ASK, askAnswerCopy, askQuestionTitle, askStateCopy, askStateWhy } from '../../model/copy';
 import type { AskRowData, Row } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useGiven, useRowSession } from '../context';
 import { QuestionIcon } from './icons';
 
 type AskRow = Extract<Row, { kind: 'ask' }>;
@@ -52,14 +52,14 @@ function AnswerLine({ question, row }: { question: AskQuestion; row: AskRow }) {
 }
 
 export function AskCapsule({ row, form = null }: { row: AskRow; form?: ReactNode }) {
-  const actions = useActions();
+  const openAsk = useGiven('openAsk');
   const appSessionId = useRowSession();
   const describedBy = useId();
   const count = ASK.count(row.questions.length);
   const heading = row.title ?? count;
   const why = askStateWhy(row);
-  const open = () => appSessionId && actions.openAsk(appSessionId, askRowData(row));
-  const pressed = form === null && row.state === 'answered'; // the top row is itself the press
+  const open = () => appSessionId && openAsk?.(appSessionId, askRowData(row));
+  const pressed = openAsk !== null && form === null && row.state === 'answered'; // the top row is itself the press
   // spaces between the parts, which the flex row does not draw, so a name read from them reads as words
   const top = (
     <>
@@ -92,9 +92,11 @@ export function AskCapsule({ row, form = null }: { row: AskRow; form?: ReactNode
       ) : (
         <div className="transcript-ask-top">
           {top}{' '}
-          <button type="button" className="transcript-ask-open" disabled={appSessionId === null} onClick={open}>
-            {form !== null ? ASK.openBeside : ASK.open}
-          </button>
+          {openAsk !== null && (
+            <button type="button" className="transcript-ask-open" disabled={appSessionId === null} onClick={open}>
+              {form !== null ? ASK.openBeside : ASK.open}
+            </button>
+          )}
         </div>
       )}
       {form !== null && <div className="transcript-ask-form">{form}</div>}

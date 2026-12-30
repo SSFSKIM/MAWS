@@ -475,9 +475,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // the step it is asked
     const bindings: SheetBindings = {
       ready: () => index.unavailable === null,
+      conversationOf: app => index.sessions.get(app as AppSessionId)?.engineSessionId ?? null,
       of: (engineSessionId) => {
         const record = index.sessions.getByEngineId(engineSessionId as SessionId);
-        return record === null ? null : { appSessionId: record.appId, launchedBy: record.launchedBy?.member ?? null, engineSessionId: record.engineSessionId, archived: record.archived };
+        // A newly joined continuation can still describe the old file. Only its first summary confirms the switch.
+        const confirmed = record?.continuedFrom && record.engineSessionId !== engineSessionId && index.sessions.describedSessionOf(record.appId) === record.engineSessionId;
+        return record === null ? null : { appSessionId: record.appId, ...(confirmed && { continuedFrom: record.continuedFrom }), launchedBy: record.launchedBy?.member ?? null, engineSessionId: record.engineSessionId, archived: record.archived };
       },
     };
     registerSheetRemote(service, bus.register, { bindings });

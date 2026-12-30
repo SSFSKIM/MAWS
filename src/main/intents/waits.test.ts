@@ -15,6 +15,7 @@ import { keptDisk, memoryStore, type KeptDisk } from '../../../test/support/kept
 import { createKept, type Kept } from '../keep';
 import type { Account } from '../keep/binding';
 import { ActTable, type ActHandle, type ActRequest } from '../machines/remote/acts';
+import { ownerOf } from '../machines/remote/owner';
 import { timingOf } from '../machines/remote/timing';
 import { heldOrgSession, type SignedIn } from '../org/session';
 import { createStatedSessions, type StatedSessions } from '../sessions/stated';
@@ -41,6 +42,11 @@ const CANT_SAY = 'mini can’t say whether this arrived';
 beforeEach(() => void vi.useFakeTimers({ now: Date.parse('2026-12-27T14:05:00.000Z') }));
 afterEach(() => void vi.useRealTimers());
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
 
 /** X: its session, and what its endpoint, services and engine host make of a message that waited, in one step here. */
 class Machine {
@@ -130,6 +136,7 @@ const signedInAs = (member: string, pub = 'pub-1'): SignedIn =>
   ({ identity: { org: 'org-1', member, device: 'd1' }, view: { head: () => ({ state: { machines: [{ ref: MINI, pub }] } }), certificates: () => ({ certs: [], retirements: [] }) }, stepUp: {} }) as unknown as SignedIn;
 
 class App {
+  readonly log: string[] = [];
   readonly link = new CutLink();
   readonly said = new Map<string, Intent>();
   readonly page = endableClientRef(`page-${Math.random()}`);
@@ -168,11 +175,11 @@ class App {
     this.book = new IntentBook({
       store: disk,
       way: (to) => remoteWay(way, to),
-      waits: messagesKept({ kept: this.kept, stated: this.stated, remote, local: LOCAL, now: () => Date.now() }),
+      waits: messagesKept({ kept: this.kept, stated: this.stated, remote, local: LOCAL }),
       changed: (intent) => void this.said.set(intent.id, intent),
       gone: (id) => void this.said.delete(id),
       now: () => Date.now(),
-      log: () => {},
+      log: (line) => void this.log.push(line),
     });
     void this.book.start();
     if (up) this.#told();
@@ -251,6 +258,63 @@ async function reopened(options: { lane?: 'A' | 'B' } = {}) {
 }
 
 describe('after a start with X away, over the copy of the conversation', () => {
+  it('the first inventory finishes after sign-in and the press, with no channel to announce it', async () => {
+    const { app, disk, reopen } = await reopened();
+    app.quit();
+    const inventory = pending<void>();
+    disk.kept.inventory = inventory.promise;
+    const next = reopen();
+    await pass();
+    const id = next.press('hello', null);
+    await pass();
+    expect(next.said.get(id)?.waitable).toBe(false);
+    inventory.resolve();
+    await pass();
+    expect(next.said.get(id)?.waitable).toBe(true);
+    expect(await next.wait(id)).toBe(true);
+  });
+
+  it('the words of a cancelled message come back after the inventory and the account', async () => {
+    const { app, disk, reopen } = await reopened();
+    const id = app.press();
+    await pass();
+    expect(await app.wait(id)).toBe(true);
+    expect(await app.cancel(id)).toBe(true);
+    app.quit();
+    const read = pending<void>();
+    disk.kept.gate = read.promise;
+    const next = reopen();
+    await pass();
+    expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', text: null, waitable: false });
+    read.resolve();
+    await pass();
+    expect(next.said.get(id)).toMatchObject({ text: 'hello', waitable: true });
+    expect(await next.wait(id)).toBe(true);
+  });
+
+  it('a fresh draft read supplies the words a record was missing, but a partial message cannot wait', async () => {
+    const { app, disk, reopen } = await reopened();
+    const id = app.press();
+    await pass();
+    expect(await app.wait(id)).toBe(true);
+    expect(await app.cancel(id)).toBe(true);
+    app.book.words(id, { draft: 'v1' });
+    await pass();
+    app.quit();
+    const read = pending<void>();
+    disk.kept.gate = read.promise;
+    const next = reopen();
+    await pass();
+    next.book.words(id, { of: 'v1', text: 'hello' });
+    await pass();
+    expect(next.said.get(id)).toMatchObject({ text: 'hello', waitable: true });
+    next.book.words(id, { less: true });
+    read.resolve();
+    await pass();
+    expect(next.said.get(id)?.waitable).toBe(false);
+    expect(await next.wait(id)).toBe(false);
+  });
+
   it.each(['A', 'B'] as const)('a message waits under what the copy was kept under, and asks when X is back (%s)', async (lane) => {
     const { app, machine, disk, reopen } = await reopened({ lane });
     const id = app.press('hello', null);
@@ -317,6 +381,126 @@ describe('after a start with X away, over the copy of the conversation', () => {
 });
 
 describe('“Send when X is back”', () => {
+  it('one shared Keychain check retries a transient no without another press, and rechecks whose session it is', async () => {
+    const { app, disk, machine } = await running();
+    app.down();
+    disk.kept.keychain = 'locked';
+    const usable = vi.spyOn(app.kept.store, 'usable');
+    const id = app.press();
+    const second = app.press();
+    await pass();
+    expect(usable).toHaveBeenCalledTimes(1);
+    expect(app.said.get(id)?.waitable).toBe(false);
+    const probe = pending<boolean>();
+    usable.mockReturnValueOnce(probe.promise);
+    await pass(60_000);
+    expect(usable).toHaveBeenCalledTimes(2);
+    machine.standing = { yours: false, mark: null };
+    app.says();
+    disk.kept.keychain = 'open';
+    probe.resolve(true);
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(false);
+    expect(await app.wait(id)).toBe(false);
+    machine.standing = { yours: true, mark: 'm2' };
+    app.says();
+    expect([id, second].map((one) => app.said.get(one)?.waitable)).toEqual([true, true]);
+    expect(await app.wait(id)).toBe(true);
+  });
+
+  it('unlock rechecks a no even when the probe is still answering', async () => {
+    const { app, disk } = await running();
+    app.down();
+    disk.kept.keychain = 'locked';
+    const probe = pending<boolean>();
+    vi.spyOn(app.kept.store, 'usable').mockReturnValueOnce(probe.promise);
+    const id = app.press();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(false);
+    disk.kept.keychain = 'open';
+    app.book.unlocked();
+    probe.resolve(false);
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(true);
+  });
+
+  it('a locked read of a cancelled line is retried even with X still away', async () => {
+    const { app, disk, reopen } = await reopened();
+    const id = app.press();
+    await pass();
+    expect(await app.wait(id)).toBe(true);
+    expect(await app.cancel(id)).toBe(true);
+    app.quit();
+    disk.kept.keychain = 'locked';
+    const next = reopen();
+    await pass();
+    expect(next.said.get(id)).toMatchObject({ text: null, waitable: false });
+    disk.kept.keychain = 'open';
+    await pass(61_000);
+    expect(next.said.get(id)).toMatchObject({ text: 'hello', waitable: true });
+  });
+
+  it('does not keep asking about a dismissed line', async () => {
+    const { app, disk } = await running();
+    app.down();
+    disk.kept.keychain = 'locked';
+    const usable = vi.spyOn(app.kept.store, 'usable');
+    const id = app.press();
+    await pass();
+    expect(await app.edit(id)).toBe(true);
+    usable.mockClear();
+    await pass(120_000);
+    expect(usable).not.toHaveBeenCalled();
+  });
+
+  it('read access returning is not fresh evidence that the session is still mine alone', async () => {
+    const { app, disk } = await running();
+    const owner = ownerOf(app.link);
+    const view = owner.view({ session: APP, first: () => true, changed: () => {} });
+    view.revoke(true);
+    owner.unbar(APP);
+    app.down();
+    const id = app.press();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(false);
+    expect(await app.wait(id)).toBe(false);
+    expect(disk.words).toEqual([]);
+    app.says();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(true);
+  });
+
+  it('access moves while there is nothing yet on disk to follow for the machine', async () => {
+    const { app } = await running();
+    const owner = ownerOf(app.link);
+    const view = owner.view({ session: APP, first: () => true, changed: () => {} });
+    app.down();
+    const id = app.press();
+    await pass();
+    expect(app.said.get(id)?.waitable).toBe(true);
+    view.revoke(true);
+    expect(app.said.get(id)?.waitable).toBe(false);
+    expect(await app.wait(id)).toBe(false);
+    app.says(); // a fresh positive statement is not enough while access is still closed
+    expect(app.said.get(id)?.waitable).toBe(false);
+    owner.unbar(APP);
+    expect(app.said.get(id)?.waitable).toBe(true);
+  });
+
+  it('logs the changed condition alone, not the words, the account, the address or the refusal text', async () => {
+    const { app, machine } = await running();
+    app.down();
+    app.account = 'unread';
+    const id = app.press('secret /path');
+    await pass();
+    app.account = 'in';
+    machine.standing = { yours: false, mark: null };
+    app.says();
+    app.says();
+    app.book.end(id, 1, { is: 'not-sent', why: 'secret /path', code: 'private' }, app.page);
+    expect(app.log).toEqual(['wait: account-unread', 'wait: not-exclusive', 'wait: other-refusal']);
+  });
+
   it('is offered once X can’t be reached and the Keychain answered, and the message then says until when it waits', async () => {
     const { app } = await running();
     app.down();
@@ -930,6 +1114,24 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     expect(app.said.get(id)?.waitable).toBe(false);
   });
 
+  it('a known revocation wins while the account is unread, even if read access returns before it resolves', async () => {
+    const { app, disk, id, machine } = await waiting();
+    const owner = ownerOf(app.link);
+    const view = owner.view({ session: APP, first: () => true, changed: () => {} });
+    app.account = 'unread';
+    app.session.changed();
+    expect(disk.words).toEqual(['hello']);
+    view.revoke(true);
+    owner.unbar(APP);
+    app.account = 'in';
+    app.session.changed();
+    app.back();
+    await pass(1_000);
+    expect(machine.entered).toEqual([]);
+    expect(disk.words).toEqual([]);
+    expect(app.stands(id)).toBe(STANDING);
+  });
+
   it('X ended this Mac’s access to it altogether: the words are off the disk', async () => {
     const { app, disk, id } = await waiting();
     app.link.end('removed');
@@ -1013,6 +1215,26 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     machine.standing = { yours: true, mark: 'm1' };
     await pass(2 * 60_000);
     expect(app.stands(id)).toBe('landed');
+  });
+
+  it('unlock in the last minute: the machine is ready before the words are read', async () => {
+    const { app, disk, machine, reopen, id } = await waiting();
+    app.quit();
+    await pass(23 * HOUR - 30_000);
+    disk.kept.keychain = 'locked';
+    const next = reopen(true);
+    await pass(500);
+    expect(next.said.get(id)).toMatchObject({ stands: 'waits', text: null });
+    const opening = pending<void>();
+    disk.kept.gate = opening.promise;
+    disk.kept.keychain = 'open';
+    next.book.unlocked();
+    await pass(500);
+    expect(machine.entered).toEqual([]);
+    opening.resolve();
+    await pass(1_000);
+    expect(machine.entered).toEqual(['hello']);
+    expect(next.stands(id)).toBe('landed');
   });
 
   it('the Keychain is locked in the next run: nothing goes and nothing is lost, and it goes once it opens', async () => {

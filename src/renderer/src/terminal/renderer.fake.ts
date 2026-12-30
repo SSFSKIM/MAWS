@@ -33,7 +33,8 @@ export class FakeRenderer implements TerminalRenderer {
   selection = '';
   screen: { text: string; wrapped?: boolean }[] = [];
   linkHandler: ((url: string, ev: MouseEvent) => void) | null = null;
-  private readonly dataListeners = new Set<(input: string) => void>();
+  private readonly dataListeners = new Set<(input: string, byPerson: boolean) => void>();
+  private readonly parsedListeners = new Set<() => void>();
   private readonly titleListeners = new Set<(title: string) => void>();
   private readonly accelerationListeners = new Set<(a: Acceleration) => void>();
 
@@ -46,17 +47,26 @@ export class FakeRenderer implements TerminalRenderer {
     const text = typeof data === 'string' ? data : decoder.decode(data);
     this.writes.push(text);
     if (replayed) this.replayed.push(text);
-    if (this.autoParse) onParsed();
-    else this.unparsed.push(onParsed);
+    const parsed = () => {
+      onParsed();
+      this.parsedListeners.forEach((cb) => cb());
+    };
+    if (this.autoParse) parsed();
+    else this.unparsed.push(parsed);
   }
 
   parseAll(): void {
     this.unparsed.splice(0).forEach((cb) => cb());
   }
 
-  onData(cb: (input: string) => void): () => void {
+  onData(cb: (input: string, byPerson: boolean) => void): () => void {
     this.dataListeners.add(cb);
     return () => this.dataListeners.delete(cb);
+  }
+
+  onWriteParsed(cb: () => void): () => void {
+    this.parsedListeners.add(cb);
+    return () => this.parsedListeners.delete(cb);
   }
 
   onTitle(cb: (title: string) => void): () => void {
@@ -156,8 +166,8 @@ export class FakeRenderer implements TerminalRenderer {
   }
 
   // Drivers: what a user or a program does to a real renderer.
-  type(input: string): void {
-    this.dataListeners.forEach((cb) => cb(input));
+  type(input: string, byPerson = true): void {
+    this.dataListeners.forEach((cb) => cb(input, byPerson));
   }
 
   setTitle(title: string): void {

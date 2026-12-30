@@ -1,0 +1,384 @@
+// RW10 P4 and P5 as the tab draws them: a far window over the present, with nothing in it that acts, the way back and what
+// it says, and the handover where both stand alike. happy-dom lays nothing out, so rows get heights here and stand where
+// the list puts them.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AttentionItem } from '@shared/graph/attention';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AgentId, AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { item } from '../../../../../test/support/builders';
+import { fakeClient } from '../../../../../test/support/fake-client';
+import { TEST_MACHINE } from '../../../../../test/support/machine';
+import { useAttention } from '../../stores/attention';
+import { useLayout } from '../../stores/layout';
+import { useSessions } from '../../stores/sessions';
+import { useTranscriptStore } from '../../stores/transcript';
+import { preloadOf } from '../../test-support/preload-of';
+import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../../test-support/shell-stores';
+import { chunksSettled } from '../lazy';
+import { builder, parent, task, tool } from '../model/test-events';
+import { registerTranscriptActions } from '../view/registry';
+import { Transcript } from '../view/Transcript';
+import { setHistoryHost } from './ask';
+import { WithFar } from './FarLayer';
+import { goToPlace } from './go';
+import { farOf, leaveFar } from './store';
+import { TestHost } from './test-host';
+
+const file = scenarioFile('nine-sessions');
+const APP = pageScenario(file).sessions[0]!.appId as AppSessionId;
+const C = 'conversation' as SessionId;
+const PANE = 400;
+let farHeight: (id: string) => number = () => 40; // a row's height in a far window; 40 px in the present
+
+const rowIdOf = (element: Element) => element.closest('[data-row-id]')?.getAttribute('data-row-id') ?? '';
+beforeAll(async () => {
+  await chunksSettled;
+});
+function layout() {
+  const heightOf = (element: Element) => (element.closest('[data-far]') === null ? 40 : farHeight(rowIdOf(element)));
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-transcript-scroller') ? PANE : this.hasAttribute('data-index') ? heightOf(this) : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-transcript-scroller') ? PANE : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-transcript-scroller') ? Math.max(PANE, Number.parseFloat((this.firstElementChild as HTMLElement).style.height)) : 0;
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.targets.add(target);
+      queueMicrotask(() => {
+        if (!this.targets.has(target) || !target.isConnected) return;
+        const box = { inlineSize: 800, blockSize: (target as HTMLElement).offsetHeight };
+        this.callback([{ target, contentRect: new DOMRect(0, 0, 800, box.blockSize), borderBoxSize: [box], contentBoxSize: [box], devicePixelContentBoxSize: [box] }], this as never);
+      });
+    }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  });
+  const offsets = new WeakMap<Element, number>();
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return offsets.get(this) ?? 0; });
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, value: number) {
+    const next = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight));
+    if (next === (offsets.get(this) ?? 0)) return;
+    offsets.set(this, next);
+    queueMicrotask(() => this.dispatchEvent(new Event('scroll')));
+  });
+  HTMLElement.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number, y?: number) { this.scrollTop = (typeof options === 'number' ? y : options?.top) ?? 0; } as never;
+  HTMLElement.prototype.scrollBy = function (this: HTMLElement, options?: ScrollToOptions | number, y?: number) { this.scrollTop += (typeof options === 'number' ? y : options?.top) ?? 0; } as never;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const scroller = this.closest('[data-transcript-scroller]');
+    if (scroller === this) return new DOMRect(0, 0, 800, PANE);
+    const row = this.closest<HTMLElement>('[data-row-id]');
+    if (row === null || scroller === null) return new DOMRect(0, 0, 800, 0);
+    return new DOMRect(0, Number.parseFloat(row.style.top) - scroller.scrollTop, 800, heightOf(row));
+  });
+}
+
+const talk = (from: number, to: number) => {
+  const b = builder();
+  for (let n = 1; n <= to; n++) {
+    b.turn(`u${n}`);
+    b.text(`m${n}`, 0, `answer ${n}`);
+    b.end([`u${n}`]);
+  }
+  return b.events.slice((from - 1) * 4).map((event) => ({ ...event, sessionId: C }));
+};
+let host: TestHost;
+let fake: ReturnType<typeof fakeClient>;
+const offs: (() => void)[] = [];
+let hear: (events: SessionEvent[]) => void = () => {};
+
+beforeEach(() => {
+  layout();
+  farHeight = () => 40;
+  resetShellStores();
+  fillStores(file);
+  fake = fakeClient({});
+  window.maws = preloadOf(fake);
+  const record = { ...useSessions.getState().records.get(APP)!, engineSessionId: C };
+  useSessions.setState({ records: new Map([...useSessions.getState().records, [APP, record]]), engine: new Map() });
+  useAttention.setState({ bySession: new Map() });
+  useLayout.getState().openSession(APP);
+  host = new TestHost();
+  offs.push(setHistoryHost(host));
+});
+afterEach(() => {
+  act(() => leaveFar(APP));
+  cleanup();
+  offs.splice(0).forEach((off) => off());
+  useTranscriptStore.getState().drop(APP);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function shown(present: SessionEvent[]) {
+  const source = { key: APP, subscribe: (listener: typeof hear) => { hear = listener; return () => {}; }, snapshot: () => Promise.resolve(present) };
+  render(<StrictMode><WithFar tab={APP}><Transcript source={source} variant="session" /></WithFar></StrictMode>); // as the app mounts it
+  await waitFor(() => expect(useTranscriptStore.getState().entries[APP]?.phase).toBe('live'));
+}
+const go = (message: string, more: object = {}) => act(() => goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, message: message as MessageUuid, ...more } }));
+const far = () => document.querySelector<HTMLElement>('[data-far]')!;
+const under = () => document.querySelector<HTMLElement>('[data-present]')!;
+const farRows = () => useTranscriptStore.getState().entries[farOf(APP).open!.window.key]!.rows;
+const scrollerIn = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+const settle = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+/** The reader's own wheel, one notch, as the browser scrolls for it. */
+async function wheel(root: HTMLElement, by: number) {
+  const scroller = scrollerIn(root);
+  await act(async () => {
+    fireEvent.wheel(scroller, { deltaY: by });
+    if (scroller.isConnected) scroller.scrollTop += by;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  });
+}
+
+describe('a far window over its tab', () => {
+  it('covers the present, which stays and hears, says what it is, and lands on the message', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(36, 40));
+    await go('m2-u0', { words: 'answer' });
+    await settle();
+    expect(far().getAttribute('aria-label')).toBe('Earlier in this conversation');
+    expect(under().inert).toBe(true);
+    expect(within(under()).getByText('answer 40')).toBeTruthy();
+    expect(document.activeElement?.textContent).toContain('answer 2');
+    expect(document.activeElement?.hasAttribute('data-landed')).toBe(true);
+    expect(within(far()).queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  });
+
+  it('is asked for anew at the block being read, once its machine has lost the reading', async () => {
+    const b = builder();
+    b.turn('u1');
+    for (let block = 0; block < 12; block++) b.text('m1', block, `part ${block}`);
+    b.toolUse('t1', 'Bash', { command: 'ls' });
+    b.result('t1', 'done');
+    b.end(['u1']);
+    const one = b.events.map((event) => (event.kind === 'assistant.block.complete' && event.apiMessageId === 'm1' ? { ...event, messageUuid: 'm1' as MessageUuid } : event));
+    host.keep(C, [...one, ...talk(2, 40).slice(-8)]);
+    await shown(talk(39, 40));
+    await go('m1', { block: 7 });
+    await settle();
+    const { window } = farOf(APP).open!;
+    const top = [...far().querySelectorAll('[data-row-id^="text:m1:"]')].find((row) => row.getBoundingClientRect().bottom > scrollerIn(far()).getBoundingClientRect().top + 1)!.getAttribute('data-row-id')!;
+    expect(top).not.toBe('text:m1:0');
+    const asked = host.asked.length;
+    host.restart();
+    await act(async () => window.loadNewer());
+    await settle();
+    expect(host.asked.slice(asked).flatMap(({ ask }) => ('around' in ask.from ? [ask.from.around] : []))).toEqual([{ message: 'm1', block: Number(top.split(':')[2]) }]);
+  });
+
+  it('goes back at one press, and says when something new is there and when it waits for the person', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(36, 40));
+    await go('m2-u0');
+    const back = () => within(far()).getByRole('button', { name: /Back to now/ });
+    expect(back().textContent).toBe('Back to now');
+    act(() => hear(talk(41, 41)));
+    expect(back().textContent).toBe('New messages');
+    act(() => useAttention.setState({ bySession: new Map([[APP, [item(APP, 'question', '2026-12-30T10:00:00.000Z') as AttentionItem]]]) }));
+    expect(back().textContent).toBe('Waiting for you');
+    fireEvent.click(back());
+    expect(far()).toBeNull();
+    expect(under().inert).toBe(false);
+    expect(within(under()).getByText('answer 41')).toBeTruthy();
+  });
+
+  it('gives way to a message the person sends and to a jump in the present', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(36, 40));
+    await go('m2-u0');
+    act(() => useTranscriptStore.getState().requestSendFollow(APP));
+    expect(far()).toBeNull();
+    await go('m2-u0');
+    act(() => useTranscriptStore.getState().jumpTo(APP, 'text:m40:0' as never));
+    expect(far()).toBeNull();
+  });
+
+  it('says of an ended conversation when and where it ended, and goes back to the present under it', async () => {
+    host.keep(C, talk(1, 9)).ended = { at: '2026-12-01T12:00:00.000Z', title: 'Old work' };
+    await shown(talk(8, 9));
+    await go('m2-u0');
+    expect(within(far()).getByRole('heading').textContent).toBe('Old work');
+    expect(far().textContent).toMatch(/Ended .*Dec.* · on /);
+    fireEvent.click(within(far()).getByRole('button', { name: /Back to now/ }));
+    expect(far()).toBeNull();
+  });
+});
+
+describe('nothing in a far window acts (P5)', () => {
+  function everything() {
+    const b = builder();
+    b.turn('u1', 'Look at /repo/a.ts');
+    b.toolUse('read', 'Read', { file_path: '/repo/a.ts' });
+    b.result('read', '1\tx', { structured: { type: 'text', file: { filePath: '/repo/a.ts', content: 'x', numLines: 1, startLine: 1, totalLines: 1 } } as never });
+    b.toolUse('edit', 'Edit', { file_path: '/repo/a.ts', old_string: 'x', new_string: 'y' });
+    b.result('edit', 'ok', { structured: { filePath: '/repo/a.ts', oldString: 'x', newString: 'y', originalFile: 'x', structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-x', '+y'] }], userModified: false, replaceAll: false } as never });
+    b.toolUse('denied', 'Bash', { command: 'rm -rf x' });
+    b.result('denied', 'No', { isError: true, denial: 'permission-rule' as never });
+    b.toolUse('agent', 'Agent', { description: 'Survey', prompt: 'Look around', subagent_type: 'Explore' });
+    b.emit('subagent.started', { taskId: task('task-1'), toolUseId: tool('agent'), agentId: 'a1', description: 'Survey', subagentType: 'Explore', prompt: 'Look around', isBackground: false } as never);
+    b.emit('tool.use', { toolUseId: tool('inner'), toolName: 'Bash', input: { command: 'ls' }, apiMessageId: 'x' as never, messageUuid: 'x' as never }, { parentToolUseId: parent('agent') });
+    b.result('agent', 'found it', { structured: { agentId: 'a1' } as never });
+    b.toolUse('send', 'SendMessage', { to: 'other', message: 'hello' });
+    b.result('send', 'ok');
+    b.toolUse('list', 'ListAgents', {});
+    b.result('list', 'none');
+    b.toolUse('plan', 'ExitPlanMode', { plan: '# A plan\n\n1. Do it' });
+    b.text('m1', 0, 'See [the docs](https://example.com) and `/repo/a.ts`.\n\n```ts\nconst a = 1;\n```');
+    b.toolUse('ask', 'AskUserQuestion', { questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] });
+    return b.events;
+  }
+  const given = () => ({
+    openFile: vi.fn(), openExternal: vi.fn(), openSubagent: vi.fn(), openFullLog: vi.fn(), reviewChanges: vi.fn(), editAndResubmit: vi.fn(), editPrompt: vi.fn(), loadSpill: vi.fn(() => Promise.resolve('')),
+    openAsk: vi.fn(), openArtifact: vi.fn(), openSideThread: vi.fn(), openSheet: vi.fn(), openTaskBoard: vi.fn(), openBrowserUrl: vi.fn(), openBrowserTab: vi.fn(), replyToPeer: vi.fn(() => Promise.resolve()), openDelivered: vi.fn(() => Promise.resolve(null)), revealDelivered: vi.fn(() => Promise.resolve(null)),
+  });
+  async function opened(inPresent: boolean) {
+    host.keep(C, everything()).agents.set('a1', talk(1, 1));
+    if (!inPresent) useSessions.setState({ records: new Map([...useSessions.getState().records].map(([id, record]) => [id, { ...record, engineSessionId: 'another' as SessionId }])) });
+    const acts = given();
+    offs.push(registerTranscriptActions(acts as never));
+    await shown(talk(39, 40).map((event) => ({ ...event, sessionId: (inPresent ? C : 'another') as SessionId })));
+    useAttention.setState({ bySession: new Map([[APP, [item(APP, 'question', '2026-12-30T10:00:00.000Z', { request: { requestId: 'r', toolUseId: 'ask', taskId: null, agentId: null } as never }) as AttentionItem]]]) });
+    await go('u1');
+    if (!inPresent) act(() => farOf(APP).said!.open!());
+    await settle();
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    await settle();
+    return acts;
+  }
+
+  it('holds no control of a question, a permission, a plan or a message, though one of the same call waits now', async () => {
+    const acts = await opened(true);
+    const asked = fake.calls.length;
+    expect(within(far()).getAllByText(/Which one\?/).length).toBeGreaterThan(0);
+    for (const control of far().querySelectorAll<HTMLElement>('button, a, [role="button"], input, textarea')) {
+      if (control.matches('.far-now, .far-goes-on')) continue;
+      act(() => void fireEvent.click(control));
+      act(() => void fireEvent.keyDown(control, { key: 'Enter' }));
+      if (far() === null) throw new Error(`${control.textContent} left the window`);
+    }
+    await settle();
+    for (const [name, act_] of Object.entries(acts)) if (!['openFile', 'openExternal', 'loadSpill'].includes(name)) expect(act_, name).not.toHaveBeenCalled();
+    expect(far().querySelector('[data-request-waiting]')).toBeNull();
+    expect(fake.calls.slice(asked).filter((call) => call.startsWith('invoke ') && call !== 'invoke ownerChannel.state')).toEqual([]);
+  });
+
+  it('opens a file by the session’s own id where the session is in this conversation, and is its name elsewhere', async () => {
+    const acts = await opened(true);
+    fireEvent.click(within(far()).getAllByRole('button', { name: /a\.ts/ }).at(-1)!);
+    expect(acts.openFile).toHaveBeenCalled();
+    expect(acts.openFile.mock.calls.every((call: unknown[]) => call[2] === APP)).toBe(true);
+    cleanup();
+    act(() => leaveFar(APP));
+    useTranscriptStore.getState().drop(APP);
+    const others = await opened(false);
+    expect(far().querySelectorAll('button.transcript-chip').length).toBe(0);
+    expect(far().textContent).toContain('a.ts');
+    expect(others.openFile).not.toHaveBeenCalled();
+  });
+
+  it('opens an agent’s transcript as history over it, and comes back to where it was', async () => {
+    const acts = await opened(true);
+    await act(async () => { fireEvent.click(within(far()).getByRole('button', { name: "Survey" })); });
+    await settle();
+    expect(acts.openSubagent).not.toHaveBeenCalled();
+    expect(far().dataset.far).toBe('agent');
+    expect(host.asked.at(-1)!.ask).toEqual({ of: { conversation: C }, agent: 'a1' as AgentId, from: { end: true } });
+    expect(within(far()).getByText('answer 1')).toBeTruthy();
+    fireEvent.click(within(far()).getByRole('button', { name: /Back to the conversation/ }));
+    await settle();
+    expect(far().dataset.far).toBe('window');
+    expect(farRows().length).toBeGreaterThan(0);
+  });
+});
+
+describe('the seam (P4)', () => {
+  const tops = (root: HTMLElement) => new Map([...root.querySelectorAll('[data-row-id]')].map((row) => [row.getAttribute('data-row-id')!, row.getBoundingClientRect().top] as const).filter(([, top]) => top > -40 && top < PANE));
+  async function towards(steps = 60) {
+    let before = new Map<string, number>();
+    for (let i = 0; i < steps && far() !== null; i++) {
+      before = tops(far());
+      const scroller = scrollerIn(far());
+      const at = scroller.scrollTop;
+      await wheel(far(), 60);
+      if (far() === null) before = new Map([...before].map(([id, top]) => [id, top - (Math.min(at + 60, Infinity) - at)] as const));
+    }
+    return before;
+  }
+
+  it('is the present, standing as the window stood, once the reader comes to it', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(20, 40));
+    await go('m14-u0');
+    await settle();
+    const before = await towards();
+    expect(far()).toBeNull();
+    const after = tops(under());
+    const both = [...before].filter(([id, top]) => after.has(id) && top > 0);
+    expect(both.length).toBeGreaterThan(3);
+    for (const [id, top] of both) expect(Math.abs(after.get(id)! - top), id).toBeLessThanOrEqual(1);
+    expect(document.querySelectorAll('[data-row-id="text:m22:0"]').length).toBeLessThanOrEqual(1);
+  });
+
+  it('never happens under a reader who doesn’t move, or has words selected', async () => {
+    host.keep(C, talk(1, 40));
+    await shown(talk(1, 40).map((event) => (event.kind === 'user.message' && event.messageUuid === 'u3' ? { ...event, messageUuid: 'u3x' as MessageUuid } : event)));
+    await go('u3');
+    await settle(300);
+    expect(far()).not.toBeNull();
+    vi.spyOn(document, 'getSelection').mockReturnValue({ isCollapsed: false, anchorNode: far() } as never);
+    await wheel(far(), 200);
+    await wheel(far(), 200);
+    expect(far()).not.toBeNull();
+  });
+
+  it('is a line that the conversation goes on now where the two are not the same', async () => {
+    const events = talk(1, 24);
+    host.keep(C, events);
+    // the present took back what the transcript still has
+    await shown(events.slice(84).filter((event) => !(event.kind === 'assistant.block.complete' && event.apiMessageId === 'm24')));
+    await go('m21-u0');
+    expect(far()).not.toBeNull();
+    await towards(20);
+    expect(far()).not.toBeNull();
+    const line = within(far()).getByRole('button', { name: 'The conversation goes on now' });
+    fireEvent.click(line);
+    expect(far()).toBeNull();
+    expect(screen.queryByText('The conversation goes on now')).toBeNull();
+  });
+
+  it('waits while a row in view stands elsewhere in the present, and comes once it is behind the reader', async () => {
+    farHeight = (id) => (id === 'text:m15:0' ? 130 : 40); // as one still in its light form there, or drawn by a mod
+    host.keep(C, talk(1, 40));
+    await shown(talk(12, 40));
+    await go('m9-u0');
+    let seen = 0;
+    for (let i = 0; i < 60 && far() !== null; i++) {
+      if (tops(far()).has('text:m15:0')) seen += 1;
+      await wheel(far(), 60);
+    }
+    expect(seen).toBeGreaterThan(3);
+    expect(far()).toBeNull();
+    expect(tops(under()).has('text:m15:0')).toBe(false);
+  });
+
+  it('leaves the present where its reader left it, whatever was tried', async () => {
+    farHeight = () => 44;
+    host.keep(C, talk(1, 40));
+    await shown(talk(12, 40));
+    await go('m9-u0');
+    const at = tops(under());
+    await towards(12);
+    expect(tops(under())).not.toEqual(at);
+    fireEvent.click(within(far()).getByRole('button', { name: 'Back to now' }));
+    await settle();
+    expect(tops(under())).toEqual(at);
+  });
+});
