@@ -9,13 +9,14 @@ import { AppSessionIdSchema, RequestIdSchema } from '../../graph/ids';
 // C3 end
 import { AttentionIdSchema } from '../../graph/ids'; // C5
 import type { CommandSpec } from './common';
+import { LaneAAskedSchema } from './lane-a'; // RW10 G1
 
 // C3 start: the Needs-you surface (C3 execution document, Interfaces "Broker" and "X2"): every session's merged items,
 // one session's whole list on each change, and the originating request event of a broker item.
 const AttentionLaunchesSchema = z.record(AttentionIdSchema, z.string());
 const c3Commands = {
   'attention.list': { input: z.void(), output: z.array(AttentionItemSchema), owner: 'machine' }, // every session's pending and delivered items
-  'attention.request': { input: z.strictObject({ appSessionId: AppSessionIdSchema, requestId: RequestIdSchema }), output: z.strictObject({ event: SessionEventSchema.nullable() }), owner: 'machine' }, // answered through session.pendingRequest
+  'attention.request': { input: z.strictObject({ appSessionId: AppSessionIdSchema, requestId: RequestIdSchema }), output: z.strictObject({ event: SessionEventSchema.nullable(), asked: LaneAAskedSchema.optional() }), owner: 'machine' }, // answered through session.pendingRequest; `asked` (RW10 G1): a terminal session's
 } as const;
 const c3Events = {
   // the session's whole merged list: replace. P5 O3-D (D13): `silent`, the ids among `items` the notifier must not announce
