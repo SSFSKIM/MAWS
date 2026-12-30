@@ -73,7 +73,7 @@ export type OfferRow = {
    * without it the request is refused `not-offered` before anything is read or sent, and with no sminos connected
    * `unavailable` (the machine's condition, asked again later).
    */
-  sminos?: 'record';
+  sminos?: 'record' | 'send.waking';
 };
 
 /**
@@ -434,6 +434,8 @@ export const OFFERS: Offers = {
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.
     'sminos.send': laneA('act', { floor: 'converse', byEffect: true }),
+    // RW10 G8: no slash commands. This can only start and speak to the conversation it names.
+    'sminos.send.waking': { ...laneA('act', 'converse'), sminos: 'send.waking' },
     'sminos.spawn': { kind: 'act', executor: 'sminos', target: 'machine', grade: 'spawn' },
     'sminos.rows': laneA('call', 'view'),
     'sminos.diff': laneA('call', 'view'),

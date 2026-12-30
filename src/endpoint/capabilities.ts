@@ -221,6 +221,7 @@ export const FIRST_CAPABILITIES = [
 /** Every name since: a new one goes at the end of these. */
 export const LATER_CAPABILITIES = [
   'rl2.sheet-pictures', // RW10 G10: sheet.picture and sheet.uploadPart
+  'rl2.terminal-wakes', // RW10 G8
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

@@ -14,7 +14,7 @@
 //   place draws a session with an input. A peer the reader may list and not read says so, with whom to ask.
 // - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer
 //   (what earlier sends to it left unresolved stays drawn); the port's words for one
-//   the reader may not converse with; Stopped on ‹machine› for a stopped thread of another machine; otherwise the field
+//   the reader may not converse with; Stopped on ‹machine› where the machine offers no wake; otherwise the field
 //   (for a stopped thread of this Mac, one that wakes it, M4), a Stop while its turn runs, a line for what a send came
 //   to, and the pending sends of a terminal session, whose Send again goes back through the boundary.
 // - M4: a message the wake had sminos record is a line, "Recorded: sminos delivers it", until its receipt: the message
@@ -217,7 +217,7 @@ function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMac
         </div>
       ) : (
         <>
-          {drawn && <TranscriptSlot appSessionId={target} mount={route.kind === 'port' ? 'peer-live' : 'peer-read-only'} actions={actions} className="min-h-0 flex-1" />}
+          {drawn && <TranscriptSlot appSessionId={target} mount={route.kind === 'port' && !route.wake ? 'peer-live' : 'peer-read-only'} actions={actions} className="min-h-0 flex-1" />}
           {!drawn && <div className="min-h-0 flex-1" />}
           <PeerInput peer={peer} route={route} handle={handle} alias={alias} />
         </>
@@ -300,7 +300,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
           {place}
         </p>
       ) : (
-        <Field peer={peer} label={route.kind === 'wake' ? PEERS_COPY.inputToWake(alias) : PEERS_COPY.input(alias)} text={text} busy={busy} write={write} send={() => void send(text)} />
+        <Field peer={peer} label={route.kind === 'wake' || (route.kind === 'port' && route.wake) ? PEERS_COPY.inputToWake(alias) : PEERS_COPY.input(alias)} text={text} busy={busy} write={write} send={() => void send(text)} />
       )}
     </div>
   );

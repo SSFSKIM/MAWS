@@ -763,6 +763,7 @@ export class Endpoint implements EndpointModule {
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where a kind whose presses reach the words door is on
+      wake: (frame) => this.actions.wake(frame),
       ...(message?.on === true || inbox?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
@@ -1078,6 +1079,7 @@ export class Endpoint implements EndpointModule {
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
     this.planeA = new PlaneA({
+      wakes: () => this.rl10.sminosCapabilities()?.includes('send.waking') === true,
       send: (frame) => this.rl10.send(frame),
       connected: () => this.rl10.connected,
       member: (session) => {

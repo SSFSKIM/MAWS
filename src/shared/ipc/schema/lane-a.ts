@@ -137,6 +137,8 @@ export const LaneAStateSchema = z.strictObject({
   // Board 940 (§5): set while the session is moving to its successor, from the re-point until the successor's bridge is
   // live (with `bridge: 'starting'`); absent outside a move and from a build before it.
   moving: z.literal(true).optional(),
+  // RW10 G8: no terminal is running and the machine offers to start one for a person's message. No bridge controls.
+  wake: z.literal(true).optional(),
 });
 export type LaneAState = z.infer<typeof LaneAStateSchema>;
 

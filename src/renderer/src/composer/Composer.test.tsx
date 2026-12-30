@@ -1922,6 +1922,24 @@ describe('attachments to a remote terminal', () => {
   });
   const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
 
+  it('lets a stopped remote terminal take a message, but not a command or file', async () => {
+    report(['rl2.terminal-wakes', 'rl2.terminal-media']);
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', bridge: 'none', launch: null, wake: true, ops: [], controls: {}, reason: 'the session is not running' }));
+    mount([{ index: 0, id: R }]);
+    await type('carry on');
+    expect(greyed(primary())).toBe(false);
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'carry on' }]));
+    expect(fake.machines('laneA.send')).toEqual([OTHER_MACHINE]);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await type('/rename next');
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('laneA.send')).toHaveLength(1);
+    expect([...invoked('laneA.command'), ...invoked('laneA.media'), ...invoked('session.acquire')]).toEqual([]);
+  });
+
   it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
     mount([{ index: 0, id: R }]);
     await type('look');

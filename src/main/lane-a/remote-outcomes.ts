@@ -5,6 +5,7 @@
 // there is one, that no control acts from this device ("Capabilities": a link down or refused disables every control).
 import { failureWords, refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, LaneADelivery, LaneALink } from '@shared/ipc/schema/lane-a';
+import { isUndelivered, wakingWords } from '@shared/sessions/waking';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { readOnlyWords, removedWords, silentWords } from '@shared/machine/condition';
 import { cantOpenWords, endedWords, isStopped, keptWords } from '@shared/machine/view-words';
@@ -87,6 +88,10 @@ export function controlOf(outcome: ActOutcome, machine: string, rpc?: string): C
  */
 export function sendFate(outcome: ActOutcome, machine: string): Pick<LaneADelivery, 'state' | 'uuid' | 'reason'> & { code?: string } {
   if (outcome.state === 'done') {
+    if (isUndelivered(outcome.result)) {
+      const { why, said } = outcome.result;
+      return { state: 'refused', code: why, reason: wakingWords(why, machine, said) };
+    }
     const result = record(outcome.result);
     if (result?.entered === true) return { state: 'entered', ...(typeof result.uuid === 'string' && { uuid: result.uuid }) };
     return { state: 'unconfirmed', code: 'handed-over' };

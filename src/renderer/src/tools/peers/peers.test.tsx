@@ -3,7 +3,10 @@
 // MAWS knows live, the failures, the revision as the window holds it, and the watch while in view. The store is the
 // product singleton over a fake client (`connectPeers`); the sessions, attention and machines stores are seeded directly.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { peerEventsOf } from '@shared/engine/peer-envelope';
+import { useTranscriptStore } from '../../stores/transcript';
+import { builder, uuid } from '../../transcript/model/test-events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
@@ -16,6 +19,7 @@ import type { PanelToolContext } from '../../panel/tool';
 import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
+import { noteServed, resetServedFor } from '../../sessions/share/served-for';
 import { useOpenPeers } from './open-peers';
 import { peersTool, type PeersHandle } from './PeersTool';
 import { connectPeers, usePeers } from './store';
@@ -46,7 +50,7 @@ beforeEach(() => {
   useOpenPeers.setState({ open: new Map() });
   useSessions.setState({ digests: new Map(), listed: new Map() });
   useAttention.setState({ bySession: new Map() });
-  useMachines.setState({ machines: new Map() });
+  useMachines.setState({ machines: new Map(), left: new Map() });
 });
 afterEach(() => {
   cleanup();
@@ -127,6 +131,124 @@ describe('the list', () => {
     await answer(read(1));
     expect(screen.queryByText('Reading the peers of this session')).toBeNull();
     expect(screen.getByText('No peer sessions')).toBeTruthy();
+  });
+});
+
+describe('a remote SpawnThread answer before the listing', () => {
+  const engine = '9c01d2e3-0000-4000-8000-000000000001';
+  const target = addressOf(OTHER_MACHINE, engine as AppSessionId);
+  const hint = `[sminos: started ${target}]`;
+  const started = 'Started thread fixer (session 9c01d2e3 on studio): a persistent background Claude session with its own permissions. Address: @acme/9c01d2e3 — reach it with MessageAgent.';
+  const request = 'abcd0123456789ef';
+  const accepted = `Accepted thread spawn request ${request} for "fixer" (launch still in progress; @fixer is not yet confirmed).`;
+  const later = `[sminos] SpawnThread\nsminos: the thread you started with SpawnThread runs: @acme/9c01d2e3 (session 9c01d2e3 on studio). Reach it with MessageAgent to "@acme/9c01d2e3". It reports to you by message; no completion notice will come. [sminos: thread request ${request}]\n${hint}`;
+  const pending = () => document.querySelector('[data-pending-spawn]');
+  async function shown(answer: string, message?: string, age = 0, session = S) {
+    const b = builder(new Date(Date.now() - age - 1000).toISOString());
+    b.turn('u1');
+    b.toolUse('t1', 'SpawnThread', { prompt: 'Inspect the import', host: 'studio', name: 'fixer' });
+    b.result('t1', answer);
+    if (message) {
+      const content = `<cross-session-message from-name="caller">\n[sminos chat acme 6d0000ff:1 from caller → @you]\n${message}\n</cross-session-message>`;
+      // Both the normalizer and backfill deliver a peer's envelope as synthetic alongside its companion.
+      b.emit('user.message', { messageUuid: uuid('outcome'), content, isReplay: false, isSynthetic: true, origin: 'peer', bash: null });
+      const event = peerEventsOf(content, uuid('outcome'));
+      if (event?.kind !== 'peer.message') throw new Error('not a message');
+      b.emit('peer.message', event);
+    }
+    b.end(['u1']);
+    await act(() => useTranscriptStore.getState().attach(session, { snapshot: async () => b.events, subscribe: () => () => {} }));
+  }
+  afterEach(() => {
+    act(() => {
+      useTranscriptStore.getState().drop(S);
+      useTranscriptStore.getState().drop(FAR);
+      resetServedFor();
+    });
+    vi.useRealTimers();
+  });
+
+  it('shows the answer even while the first read waits, never opens by alias and gives way only to the projected target', async () => {
+    const { handle } = await mount();
+    await shown(`${started}\n${hint}`);
+    expect(pending()?.textContent).toContain('fixer');
+    await answer(read(1));
+    expect(screen.queryByText('No peer sessions')).toBeNull();
+    expect(pending()?.textContent).toContain('studio');
+    expect(pending()?.querySelector('button')).toBeNull();
+    const twin = peer(at(engine as AppSessionId), 'fixer');
+    act(() => fake.event('peers.changed', { revision: 2, reader: false }));
+    await answer(read(2, { spawned: [twin] }));
+    expect(pending()).not.toBeNull();
+    act(() => fake.event('peers.changed', { revision: 3, reader: false }));
+    await answer(read(3, { spawned: [twin, peer(target, 'renamed', { machine: OTHER_MACHINE, local: false, sameMachine: false })] }));
+    expect(pending()).toBeNull();
+    expect(rows('started')).toEqual(['fixer', 'renamed']);
+    fireEvent.click(rowOf(target).querySelector('[data-part="open"]')!);
+    expect(handle.snapshot().view).toEqual({ kind: 'peer', target, path: [S] });
+    act(() => handle.back());
+    act(() => fake.event('peers.changed', { revision: 4, reader: true }));
+    await answer(read(4));
+    expect(pending()).toBeNull(); // a withdrawn peer isn't starting again
+  });
+
+  it('takes the later answer from sminos alone and loses it with access to the transcript', async () => {
+    await mount();
+    await answer(read(1));
+    await shown(accepted, later);
+    act(() => useTranscriptStore.getState().expandAll(S));
+    const inbound = useTranscriptStore.getState().entries[S]!.rows.find((row) => row.kind === 'agent_message' && row.flow === 'in');
+    expect(inbound?.kind === 'agent_message' && inbound.peer?.body).toBe(later.slice('[sminos] SpawnThread\n'.length, -hint.length - 1));
+    expect(pending()?.textContent).toContain('fixer');
+    expect(pending()?.textContent).toContain('studio');
+    act(() => useTranscriptStore.getState().drop(S));
+    expect(pending()).toBeNull();
+  });
+
+  it.each([
+    [started, undefined], [`${started}\n${hint}\nother words`, undefined],
+    [accepted, ` ${later}`], [accepted, later.slice('[sminos] SpawnThread\n'.length)],
+    [accepted, undefined], [`${started}\n${hint.replace('9c01d2e3', '12345678')}`, undefined],
+    [`${started}\n[sminos: started studio/9c01d2e3]`, undefined],
+  ])('does not invent a row from old or unmarked words (%#)', async (text, message) => {
+    await mount();
+    await answer(read(1));
+    await shown(text, message);
+    expect(pending()).toBeNull();
+  });
+
+  it.each(['A', 'B'] as const)('hides a remote caller’s answer until served to this reader (lane %s), also on member change', async (lane) => {
+    await mount(FAR);
+    await answer(read(1));
+    act(() => useSessions.setState({ member: 'alice', listed: new Map([[FAR, { ...remoteRow(OTHER_MACHINE, 'eng-far', { lane, mine: false }), appId: FAR }]]) }));
+    await shown(`${started}\n${hint}`, undefined, 0, FAR);
+    expect(pending()).toBeNull();
+    act(() => noteServed(FAR));
+    expect(pending()).not.toBeNull();
+    if (lane === 'A') {
+      act(() => useSessions.setState({ listed: new Map([[FAR, { ...remoteRow(OTHER_MACHINE, 'eng-far', { lane, mine: false, policyRev: 2 }), appId: FAR }]]) }));
+      expect(pending()).toBeNull();
+      act(() => noteServed(FAR));
+      expect(pending()).not.toBeNull();
+    }
+    act(() => useSessions.setState({ member: 'bob' }));
+    expect(pending()).toBeNull();
+    act(() => useSessions.setState({ member: null }));
+  });
+
+  it('a missing listing times out without another read, and old history never restarts it', async () => {
+    await mount();
+    await answer(read(1));
+    vi.useFakeTimers();
+    await shown(`${started}\n${hint}`);
+    expect(pending()?.textContent).toContain('Starting');
+    act(() => vi.advanceTimersByTime(61_000));
+    expect(pending()?.textContent).toContain('studio hasn’t shown it yet');
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(pending()).toBeNull();
+    act(() => useTranscriptStore.getState().drop(S));
+    await shown(`${started}\n${hint}`, undefined, 300_000);
+    expect(pending()).toBeNull();
   });
 });
 

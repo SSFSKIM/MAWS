@@ -116,9 +116,9 @@ import type { EndpointActions } from './endpoint-actions';
 import type { Freshness } from './freshness';
 import type { Granted } from './gate';
 import type { Leases } from './leases';
-import { DECISION_MOVED, LaneA } from './lane-a';
+import { DECISION_MOVED, LaneA, type LaneAContext } from './lane-a';
 import { OFFERS, type Offers } from './offers';
-import type { Rl10, RpcResult } from './rl10/link';
+import type { RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
@@ -152,7 +152,7 @@ export type ActionsContext = {
   wakePressed?: WakePressed; // RW10 G2
   freshness: Freshness;
   own: EndpointActions;
-  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
+  rl10: LaneAContext['rl10'];
   dispatch: EndpointServices['dispatch'];
   hold(reason: string): () => void;
   /** Each answer of the engine host's to an act, for what it says of its ledger (`closedLedgerOf`, `ledgerAnswered`). */
@@ -291,6 +291,7 @@ export class Actions {
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
       rl10: ctx.rl10,
+      ranks: ctx.ranks,
       media: ctx.own.media,
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
@@ -508,6 +509,10 @@ export class Actions {
     const found = answer.ok ? FolderPlaceOutputSchema.safeParse(answer.value) : null;
     if (found?.success !== true) return null;
     return found.data.status === 'placed' ? { path: found.data.path, anchor: found.data.anchor } : { refused: found.data.reason };
+  }
+
+  wake(frame: Record<string, unknown>): Promise<() => boolean> {
+    return this.#laneA.wake(frame);
   }
 
   /** sminos's result of a lane A action (lane-a.ts). */
