@@ -220,14 +220,27 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   // ---- The feed ----
 
-  /** All rights there went: what is known of its parts goes with them. */
-  function withdrawn(machine: MachineRef): void {
+  /** No right there: what is known of its parts goes, and that it was said stays for the time the link is down. */
+  function withdrawn(machine: MachineRef, follows: Following): void {
     const one = held.get(machine);
-    if (one === undefined) return;
+    if (one === undefined) {
+      const { channel } = follows;
+      void once(follows.under, (under) => {
+        if (stopped || under === null || followed.get(machine) !== follows || follows.channel !== channel || held.has(machine)) return;
+        held.set(machine, { under, at: deps.now(), ahead: 0, live: false, may: NO_RIGHT });
+        tell();
+      });
+      return;
+    }
     const { facts } = one;
     delete one.facts;
     one.may = NO_RIGHT;
     if (facts !== undefined) keep();
+  }
+  /** A right there again, of a machine that says nothing more of itself. */
+  function granted(machine: MachineRef): void {
+    const one = held.get(machine);
+    if (one?.may === NO_RIGHT && one.facts === undefined) held.delete(machine);
   }
   /** Whether what is kept has another time for it. */
   function unlive(machine: MachineRef, link: RemoteLink): boolean {
@@ -278,6 +291,8 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const current = () => {
       follows.channel += 1;
       follows.under = deps.boundAt(machine);
+      if (noRight(link)) withdrawn(machine, follows);
+      else granted(machine);
       follow(machine, follows);
       const looks = follows.wanted > deps.now() && link.peerCapabilities()?.includes(MACHINE_SAYS_CAPABILITY) === true;
       follows.wanted = 0;
@@ -302,8 +317,11 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       link.onCaps(() => {
         if (stopped || followed.get(machine) !== follows) return;
         const none = noRight(link);
-        if (none) withdrawn(machine);
-        else if (follows.barred) reopen(machine, follows); // what was said without rights is said again with them
+        if (none) withdrawn(machine, follows);
+        else {
+          granted(machine);
+          if (follows.barred) reopen(machine, follows); // what was said without rights is said again with them
+        }
         follows.barred = none;
         tell();
       }),
