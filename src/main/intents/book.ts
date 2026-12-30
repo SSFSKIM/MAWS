@@ -69,6 +69,7 @@ export interface Way {
   send(name: IntentSend, input: unknown, attempt: Attempt, client: ClientRef): Promise<{ result: CommandResult<CommandName>; fate: Fate }>;
   /** Another machine's: a message that waited, handed over as the one operation that checks all it was written under. */
   sendWaited?(waited: Waited, attempt: Pick<Attempt, 'hooks' | 'made'>): Promise<Fate>;
+  rememberWaited?(conversation: string, display: string): void;
   /** What became of an operation of an earlier run, however long it takes; `asking`: whether its machine is being asked. */
   ask(op: KeptOp, asking: (is: boolean) => void): Promise<Fate>;
   /** What becomes of a message its terminal has, or may have: told until something is proved of it, or nobody is left to say (`over`). */
@@ -582,7 +583,17 @@ export class IntentBook {
         this.#wentBefore(rec);
         this.#stand(rec, { stands: 'landed', messageUuid: fate.messageUuid, queueId: fate.queueId, asking: false, hold: null, why: null, code: null, doubt: false });
         // a waited send says so only of one that is in the conversation
-        if (attemptedWaiting(rec)) this.#forget(rec);
+        if (attemptedWaiting(rec)) {
+          // A box keeps its document, not the serialized pastes. Only file the original words when
+          // they are exactly what went, never wire framing or a later conversation's version.
+          const { wait, conversation, goes, doc } = rec;
+          this.#forget(rec);
+          if (wait?.lane === 'B' && conversation && goes && rec.text === goes && (doc as { from?: string } | null)?.from === 'box') {
+            try {
+              if (this.deps.waits?.mine(wait.binding) === true) this.deps.way(rec.to).rememberWaited?.(conversation, goes);
+            } catch { /* history cannot change what happened to the message */ }
+          }
+        }
         this.#saveSoon(false);
         return this.#thin();
       case 'taken':

@@ -7,10 +7,13 @@ import { PASTED_BLOCK } from '@shared/composer/pasted-content';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import { LINE_AFTER_MS } from '@shared/intent/words';
 import { record as sessionRecord, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { expectNoGrantSent, grantsReadFrom, TYPED_CONSENT } from '../../../../test/support/grant-readers';
-import { at } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
+import { addressOf } from '@shared/machine/address';
+import { leaveRl2, overRl2 } from '../test-support/code-disk';
 import { inlineEditOf, resetComposerStore, resubmitRecordOf, setInlineEdit, setInlineText, setResubmit, useComposerStore, type InlineEdit } from '../stores/composer';
 import { prefillToDoc } from './editor/recall';
 import { serializeDraft } from './editor/serialize';
@@ -139,6 +142,30 @@ function sending(): Promise<unknown> {
 }
 
 describe('a bubble edited in place: Send rewinds once and resends', () => {
+  it.each(['blocked', 'edit'] as const)('files a remote %s only on acceptance, under the conversation pressed', async (kind) => {
+    vi.useFakeTimers();
+    const remote = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
+    overRl2(remote);
+    try {
+      useSessions.setState({ engine: new Map([[remote, status('app-r')]]) });
+      setInlineEdit(remote, { messageUuid: u('u-1'), seenCursor: null, kind, text: 'edited words', bodies: {}, images: [], form: null });
+      if (kind === 'edit') setResubmit(remote, 'rewound_awaiting_send');
+      holdSends = true;
+      const send = sendInlineEdit(client, remote);
+      await vi.advanceTimersByTimeAsync(LINE_AFTER_MS + 1);
+      expect(held).toHaveLength(1);
+      expect(await send).toBe('sent'); // the line has the words but the machine has not answered
+      expect(fake.invoked('session.history.append')).toEqual([]);
+      useSessions.setState({ engine: new Map([[remote, status('after-clear')]]) });
+      held[0](true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.invoked('session.history.append')).toEqual([{ appSessionId: remote, conversation: 'eng-app-r', display: 'edited words', pastedContents: {} }]);
+    } finally {
+      cancelInlineEdit(remote);
+      leaveRl2();
+    }
+  });
+
   it('the one-writer rule: a bubble edited to hold the consent sentence is resent reading no grant', async () => {
     editing({ text: `turn one edited\n${TYPED_CONSENT}` });
     const outcome = sending();

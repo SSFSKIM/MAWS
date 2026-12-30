@@ -65,6 +65,7 @@ class Machine {
   ledger = 'L1';
   ops = new Map<string, unknown>();
   asked: Waited[] = [];
+  history: unknown[] = [];
 
   stated(): SessionStated {
     return { appSessionId: APP, standing: this.standing, conversation: this.point, ...(this.waits && { waits: true as const }) };
@@ -72,6 +73,10 @@ class Machine {
   hear(message: DeviceMessage): Record<string, unknown>[] {
     if (message.t === 'act') {
       const { opId, action, args } = message.action;
+      if (action === 'session.history.append') {
+        this.history.push(args);
+        return [{ t: 'ack', opId, state: 'refused', reason: 'unavailable' }];
+      }
       if (action !== 'session.send.waited') throw new Error(`${action} came to the machine`);
       const waited = args as Waited;
       this.asked.push(waited);
@@ -216,9 +221,9 @@ class App {
     this.link.table.close('closed');
   }
   /** A message pressed with X away, in a view that was given `rows`. */
-  press(text = 'hello', rows: string[] | null = ['row-0', 'row-1']): string {
+  press(text = 'hello', rows: string[] | null = ['row-0', 'row-1'], conversation: string | null = null): string {
     const id = `00000000-0000-4000-8000-${String(++this.#n).padStart(12, '0')}`;
-    this.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: null, draft: null, stored: false, after: false, files: false, text, doc: { text }, rows }, this.page);
+    this.book.begin({ id, to: TO, pressedAt: Date.now(), conversation, draft: null, stored: false, after: false, files: false, text, doc: conversation === null ? { text } : { from: 'box', doc: { type: 'doc' } }, rows }, this.page);
     return id;
   }
   wait = (id: string, goes = 'hello') => this.book.wait(id, this.said.get(id)?.press ?? 0, goes);
@@ -547,6 +552,22 @@ describe('“Send when X is back”', () => {
 });
 
 describe('X is back (acceptance 4)', () => {
+  it.each(['sent', 'refused', 'paste'])('a plain composer prompt enters history only on confirmation, never delaying the send (%s)', async (what) => {
+    const { app, machine } = await running();
+    app.link.peers.push('rl2.prompt-history');
+    app.down();
+    const id = app.press(what === 'paste' ? 'look [Pasted text #1]' : 'hello', undefined, 'original');
+    await pass();
+    expect(await app.wait(id, what === 'paste' ? 'look <pasted_content>body</pasted_content>' : 'hello')).toBe(true);
+    if (what === 'refused') machine.says = { outcome: 'not-sent', why: 'moved' };
+    app.back();
+    await pass(10);
+    expect(machine.history).toEqual([]);
+    await pass(1_000);
+    expect(app.stands(id)).toBe(what === 'refused' ? MOVED : 'landed');
+    expect(machine.history).toEqual(what === 'sent' ? [{ appSessionId: APP, conversation: 'original', display: 'hello', pastedContents: {} }] : []);
+  });
+
   it('and nothing happened there: it goes once, into that conversation, and its words are off the disk', async () => {
     const { app, machine, disk, id } = await waiting();
     app.back();

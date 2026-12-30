@@ -32,6 +32,7 @@ import { press } from '../intents/press'; // RW6
 import { contentWords } from '../intents/words';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { listenToLaunch } from '../lane-b/open-launch'; // RW5
+import { isRemoteLaneB } from '../lane-b/remote-session';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { inlineEditOf, resubmitRecordOf, setInlineEdit, setResubmit, useComposerStore, type InlineEdit, type Resubmit, type ResubmitState } from '../stores/composer';
 import { useLayout } from '../stores/layout';
@@ -46,7 +47,7 @@ import { handBackEdit } from './hand-back'; // ticket 733a, the branch's review
 import { prefillToDoc } from './editor/recall';
 import { serializeDraft, type Serialized } from './editor/serialize';
 import { anchoredTextOf } from '../transcript/model/user-text';
-import { precheck, submitSerialized, type Dispatch } from './editor/submit';
+import { appendHistory, precheck, submitSerialized, type Dispatch } from './editor/submit';
 import { sendErrorWords } from './submit/send-human-prompt';
 import type { ContentBlock } from '@shared/graph/events';
 
@@ -234,6 +235,8 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
     const words = contentWords(s.content, { origin: 'composer', display: s.display, when: 'after' });
     const answer = await press(client, { to: appSessionId, words, conversation: conversationOf(appSessionId), draft: null, after: true }, async (message) => {
       const result = await message.send('session.send', { appSessionId, content: s.content });
+      // The line can take the edit before the machine answers. Only that answer confirms a remote send.
+      if (result.ok && isRemoteLaneB(appSessionId)) appendHistory(client, appSessionId, s, null, message.conversation);
       return result.ok ? { disposition: 'sent', started: false } : { disposition: 'refused', started: false, reason: sendErrorWords(result.error) };
     });
     return answer.line !== null || answer.result.disposition !== 'refused' ? null : (answer.result.reason ?? 'The message was not sent');

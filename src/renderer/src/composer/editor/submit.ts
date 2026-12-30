@@ -87,9 +87,11 @@ export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s:
   const remote = isOverRl2(appSessionId);
   if (remote && (!isRemoteLaneB(appSessionId) || !conversation)) return;
   const input = { appSessionId, display: s.display, pastedContents: s.pastedContents, ...(remote && conversation ? { conversation } : project === null ? {} : { project }) };
-  void client.invoke('session.history.append', input).then((result) => {
+  const save = async () => {
+    const result = await client.invoke('session.history.append', input);
     if (!result.ok) console.warn('[composer] session.history.append failed', result.error);
-  }).catch((error: unknown) => console.warn('[composer] session.history.append failed', error));
+  };
+  void save().catch((error: unknown) => console.warn('[composer] session.history.append failed', error));
 }
 
 // RW6 (docs/doperpowers/specs/2026-12-27-rw6-intent-report.md): the composer's message. It goes through the session's
