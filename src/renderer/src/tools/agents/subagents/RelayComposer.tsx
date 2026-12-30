@@ -85,16 +85,17 @@ export function RelayComposer(props: Props) {
   const controls = useSessionControls(props.appSessionId); // P5 O9 M5: a session driven through its bridge tells the agent itself
   // The direct tell: a session whose engine took the built-in mod tells it too (lane B, which has no turn of its own);
   // without the mod, in plan mode and on a machine that doesn't offer it its `tell` is closed and the parent relays
-  const direct = controls !== null && controls.turn() === null && controls.capability('tell').available;
-  return controls && (controls.turn() !== null || direct) ? <TellComposer {...props} controls={controls} resumesFinished={direct} /> : <EngineRelayComposer {...props} />;
+  const [telling, setTelling] = useState(false); // RW10 G10: a tell on its way keeps its box, whatever closes meanwhile: the parent is never offered the same words
+  const own = controls !== null && controls.turn() === null;
+  const direct = own && (telling || controls.capability('tell').available);
+  return controls && (!own || direct) ? <TellComposer {...props} controls={controls} resumesFinished={direct} sending={telling} setSending={setTelling} /> : <EngineRelayComposer {...props} />;
 }
 
 // P5 O9 M5 start: the bridge's `tell` reaches the agent itself, so no parent relays it: the box is open while the agent
 // has not ended and the session's `tell` control is, and the line says what the bridge answered. The direct tell
 // (`resumesFinished`): the engine's own send resumes a finished agent with the message (uxwave-tell-builtin-ended), so
 // only a stopped one, or one that ended with its session, stays closed.
-function TellComposer({ agentId, node, draft, onDraft, onSent, controls, resumesFinished }: Props & { controls: SessionControls; resumesFinished: boolean }) {
-  const [sending, setSending] = useState(false);
+function TellComposer({ agentId, node, draft, onDraft, onSent, controls, resumesFinished, sending, setSending }: Props & { controls: SessionControls; resumesFinished: boolean; sending: boolean; setSending(on: boolean): void }) {
   const [line, setLine] = useState<{ text: string; failed: boolean } | null>(null);
   const title = node ? rowTitle(node) : agentId;
   const tell = controls.capability('tell');
@@ -107,6 +108,7 @@ function TellComposer({ agentId, node, draft, onDraft, onSent, controls, resumes
     const result = await controls.tell(agentId, draft.trim());
     setSending(false);
     if (result.state === 'refused') return setLine({ text: RELAY_COPY.driven.failed(result.message), failed: true }); // the draft stays
+    if (result.state === 'unknown' && resumesFinished) return setLine({ text: RELAY_COPY.driven.unsure, failed: true }); // and so does this one
     setLine({ text: result.state === 'done' ? (finished ? RELAY_COPY.driven.resumes(title) : RELAY_COPY.driven.told) : RELAY_COPY.driven.unknown, failed: false });
     onSent();
   };

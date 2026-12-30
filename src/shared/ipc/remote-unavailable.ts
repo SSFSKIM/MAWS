@@ -316,6 +316,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
 /** The rank a `grade` refusal of `command` was made at: a by-effect command's offered form (an unarchive takes `manage`). */
 function refusedAt(command: CommandName): string | undefined {
   if (command === 'session.update') return 'manage';
+  if (command === 'session.applyFlagSettings') return 'converse'; // RW10 G10: Fast alone
   const grade = gradeOf(command);
   return typeof grade === 'object' ? grade.floor : grade;
 }

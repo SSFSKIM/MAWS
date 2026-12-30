@@ -331,3 +331,12 @@ describe('a machine act between its decision and its ledger', () => {
     expect(f.host.calls.some((c) => c.name === 'machine.op')).toBe(false);
   });
 });
+
+// RW10 G10: an earlier engine host serving under this endpoint would drop a plan's mode
+it('says nothing of `rl2.run-acts` while its engine host is older than a request-bound answer', async () => {
+  const services = fakeServices();
+  const f = await startEndpoint(org, started, { services });
+  expect((await openRemote(f, org.a1, org.A)).channel.peer.capabilities).toContain('rl2.run-acts');
+  services.engineHostOffers = (capability) => capability !== ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY;
+  expect((await openRemote(f, org.a1, org.A)).channel.peer.capabilities).not.toContain('rl2.run-acts');
+});
