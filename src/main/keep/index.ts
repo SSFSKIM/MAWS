@@ -147,9 +147,11 @@ export function createKept(deps: KeptDeps): Kept {
   }
 
   function stands({ machine, session, mark, binding: under }: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands {
+    // A known removal cannot be undone by an unread binding followed by a fresh read grant.
+    if (barred(machine, session)) return 'no';
     const bound = boundTo(binding, machine);
     if (bound.is === 'unread') return 'unknown';
-    if (bound.is === 'none' || bound.binding !== under || barred(machine, session)) return 'no';
+    if (bound.is === 'none' || bound.binding !== under) return 'no';
     const last = definite.get(`${machine} ${session}`);
     if (last?.bound === under && !(last.standing.yours && last.standing.mark === mark)) return 'no';
     const standing = standingNow(machine, session);
@@ -158,10 +160,11 @@ export function createKept(deps: KeptDeps): Kept {
   }
 
   function allowed(machine: MachineRef, session: string): { binding: string } | Unbound {
+    if (barred(machine, session)) return 'barred';
     const bound = boundTo(binding, machine);
     if (bound.is === 'unread') return whose(binding) === null ? 'account-unread' : 'machine-keys-unread';
     if (bound.is === 'none') return account() === 'out' ? 'signed-out' : 'machine-absent';
-    return barred(machine, session) ? 'barred' : bound;
+    return bound;
   }
   function under(machine: MachineRef, session: string): KeptUnder | NotKept {
     const bound = allowed(machine, session);

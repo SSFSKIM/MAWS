@@ -1114,6 +1114,24 @@ describe('what this Mac keeps, and what takes it away (acceptance 7)', () => {
     expect(app.said.get(id)?.waitable).toBe(false);
   });
 
+  it('a known revocation wins while the account is unread, even if read access returns before it resolves', async () => {
+    const { app, disk, id, machine } = await waiting();
+    const owner = ownerOf(app.link);
+    const view = owner.view({ session: APP, first: () => true, changed: () => {} });
+    app.account = 'unread';
+    app.session.changed();
+    expect(disk.words).toEqual(['hello']);
+    view.revoke(true);
+    owner.unbar(APP);
+    app.account = 'in';
+    app.session.changed();
+    app.back();
+    await pass(1_000);
+    expect(machine.entered).toEqual([]);
+    expect(disk.words).toEqual([]);
+    expect(app.stands(id)).toBe(STANDING);
+  });
+
   it('X ended this Mac’s access to it altogether: the words are off the disk', async () => {
     const { app, disk, id } = await waiting();
     app.link.end('removed');
