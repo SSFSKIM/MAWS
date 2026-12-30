@@ -31,6 +31,7 @@ import { createConnectionManager, type ConnectionManagerDeps } from './manager';
 import { createMachinePresses, MACHINE_PRESSES_FILE, type MachinePresses } from './presses';
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
+import type { McpEntry } from '@shared/plugins/cli';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
 import { createRemoteSource, ownsItself, type Enrolled } from './remote/source';
 import { createMachineSetups, MACHINE_SETUPS_FILE, type MachineSetups } from './setups';
@@ -52,6 +53,7 @@ export interface MachinesDeps {
   register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | `customization.${'beside' | 'list' | 'change' | 'changing'}`>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   invokeOwn(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // RW10 G11: main's own calls, a main-only command's among them
+  openUrl(url: string, machine: MachineRef): boolean; // RW10 G11: the page of a connector's sign-in on that machine, in the person's browser
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
 
@@ -171,10 +173,17 @@ export function startMachines(deps: MachinesDeps): Machines {
             const answer = await deps.invokeOwn('customization.options', { plugins: [...plugins] }, { client: mainClient, target: local }) as CommandResult<'customization.options'>;
             return answer.ok ? answer.value.plugins : {};
           },
+          async connectors(key, ids) { // P3
+            const answer = await deps.invokeOwn('customization.connectors', { key, ids: [...ids] }, { client: mainClient, target: local }) as CommandResult<'customization.connectors'>;
+            return answer.ok ? { ...answer.value, connectors: answer.value.connectors.map((each) => ({ ...each, entry: each.entry as McpEntry | null })) } : null;
+          },
+          openUrl: deps.openUrl,
+          // both machines of a scene are this one, where the port is the other's
+          ...(env.MAWS_E2E === '1' && env.MAWS_E2E_CALLBACK_SHIFT !== undefined && { port: (at: number) => at + Number(env.MAWS_E2E_CALLBACK_SHIFT) }),
         }));
         deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
-        deps.register('customization.changing', ({ machine, stop }) => changes.changing(machine as MachineRef, stop));
+        deps.register('customization.changing', ({ machine, stop, open }) => changes.changing(machine as MachineRef, stop, open));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3
       }

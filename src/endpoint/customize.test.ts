@@ -110,7 +110,7 @@ it('takes no second list while one is at work, and tells of it only to whose it 
   const first = ends(list('one', 'two'));
   await expect.poll(() => asked).toEqual(['one@market']);
   expect(await ends(list('three'), 'op-2')).toBe('busy');
-  const told = async (member: string, op: string, stop = false) => (await customizer.customizing(member, op, stop))();
+  const told = async (member: string, op: string, stop = false) => (await customizer.customizing(member, { op, ...(stop && { stop: true }) }))();
   expect(await told('me', 'op-1')).toEqual({ ok: true, output: { known: true, ends: [], at: 0 } });
   expect(await told('another', 'op-1', true)).toEqual({ ok: true, output: { known: false, ends: [], at: null } });
   expect(asked).toEqual(['one@market']);

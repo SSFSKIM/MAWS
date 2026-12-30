@@ -561,6 +561,9 @@ export const OFFERS: Offers = {
     'delivery.send': artifact('act', 'machine'),
     'delivery.cancel': artifact('act', 'machine'),
     // The owner's connections, sign-ins and grants: `machine-admin`, as O4 graded them.
+    // Notion needs the asker's port and the source it saw. Drive's program picks its own return port.
+    'delivery.connect': { ...machineAdmin, accepts: (input) => isFields(input, ['artifactId', 'target', 'runId', 'source', 'callback']) &&
+      (input.target === 'notion' ? input.callback !== undefined && input.source !== undefined : input.callback === undefined && input.source === undefined) },
     'connectors.servers': machineAdmin,
     'connectors.connect': machineAdmin,
     'connectors.reconnect': machineAdmin,

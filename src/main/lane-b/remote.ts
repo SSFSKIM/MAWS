@@ -377,7 +377,7 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   // P5 O7 M5c: a page's two lease commands that run the owner's connector tools (`converse` by effect on the artifact);
   // Send to's send and cancel (`manage`); the owner's connections, sign-ins and grants (`machine-admin`, a step-up each)
   'connectors.call', 'connectors.refresh',
-  'delivery.send', 'delivery.cancel',
+  'delivery.connect', 'delivery.send', 'delivery.cancel',
   'connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel',
   'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
   'connectors.signInDynamicServer',
@@ -432,7 +432,7 @@ const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
   needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? pressedCapability(fields.pressed) : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : offeredBy(name, fields);
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
-const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork', 'side.thread.open']);
+const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['delivery.connect', 'session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork', 'side.thread.open']);
 /**
  * The UX wave (U9, M2): `machine` acts whose work on the machine outlasts the pending bound, answered up to their
  * command's budget past it (`answerMs`): a fork answers once its setup reached `launching`, as a spawn's bound has it.

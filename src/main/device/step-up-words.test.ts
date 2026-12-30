@@ -28,9 +28,21 @@ const action = (name: string, machine = STUDIO, args: Record<string, unknown> = 
 describe('the sheet’s message', () => {
   it('follows a name two machines share with its ref, and takes a certificate’s name where the head names none', () => {
     const change = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'maps@tools', was: 'absent', from: 'acme/tools', values: { region: 'PLANTED-1', key: 'PLANTED-2' } }, { do: 'plugin-off', id: 'loud@tools', was: 'w'.repeat(22) }] }), view());
-    expect(change.summary).toBe(`Change plugins on Loft (${LOFT})`);
+    expect(change.summary).toBe(`Change the setup of Loft (${LOFT})`);
     expect(change.text.split('\n').slice(-2)).toEqual(['1: "plugin-add" "maps@tools", from "acme/tools", its "region", "key"', '2: "plugin-off" "loud@tools"']);
     expect(change.text).not.toMatch(/PLANTED|cccc/);
+    const connectors = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [
+      { do: 'connector-add', id: 'linear', was: 'absent', entry: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'PLANTED-3' }] } },
+      { do: 'connector-put', id: 'db', was: 'w'.repeat(22), home: '/Users/ann', keep: ['PATH'], entry: { type: 'stdio', command: 'npx', args: ['--token', 'sk-PLANTED-1234567890'], env: [{ name: 'K', value: 'PLANTED-4' }] } },
+      { do: 'connector-add', id: 'maps', was: 'absent', entry: { type: 'http', url: 'https://maps.example/mcp?key=PLANTED-5', headers: [] } },
+      { do: 'connector-set', id: 'other', was: 'w'.repeat(22), values: [{ name: 'X-Key', value: 'PLANTED-6' }] },
+      { do: 'connector-add', id: 'tiles', was: 'absent', entry: { type: 'stdio', command: 'tiles', args: ['--url=https://tiles.example/mcp?k=PLANTED-7', '--key', 'PLANTED-8=='], env: [] } },
+    ] }), view()).text;
+    expect(connectors.split('\n').slice(-5)).toEqual([
+      '1: "connector-add" "linear", "https://mcp.linear.app/mcp", its "Authorization"', '2: "connector-put" "db", keep ["PATH"], starts "npx" with more than is shown, its "K"',
+      '3: "connector-add" "maps", an address at "maps.example" with more in it than is shown', '4: "connector-set" "other", its "X-Key"', '5: "connector-add" "tiles", starts "tiles" with more than is shown',
+    ]);
+    expect(connectors).not.toMatch(/PLANTED|ann/);
     expect(renderAction(action('machine.restart', LOFT), view()).summary).toBe(`Restart a part of MAWS on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', LOFT), view()).summary).toBe(`Fork a session on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', CERTIFIED), view()).summary).toBe('Fork a session on Attic');

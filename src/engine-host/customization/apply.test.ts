@@ -44,6 +44,7 @@ const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
   plugins: () => Promise.resolve(pluginRowsOf(claude(['plugin', 'list', '--json']).stdout)),
   marketplaces: () => Promise.resolve(marketplacesOf(claude(['plugin', 'marketplace', 'list', '--json']).stdout)),
   binary: () => Promise.resolve({ ok: true, path: '/bin/claude', version: '2.1.337', testedVersion: '2.1.337', error: null }),
+  mcp: () => Promise.reject(new Error('no connector here')), // ./connectors.test.ts
   one: async (action, input, _cwd, _binary, check, ref) => {
     ref('op');
     meanwhile();

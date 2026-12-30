@@ -24,7 +24,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { PluginsOperationEvent, PluginsOutcome } from '@shared/ipc/schema/plugins';
-import { ADD_JSON_STDIN_VERSION, configureLine, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, addJsonLine, configureLine, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpCommandLine, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import { compareVersions } from '../engine-compat';
 import { CONFIGURATION_UNREAD, configureOutcome, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
@@ -250,6 +250,12 @@ export class PluginsRunner {
   /** RW10 G11: a plugin's own options set, as `one` runs its own; they go on standard input, and nothing Claude Code says of them is told. */
   async configure(plugin: string, values: Readonly<Record<string, string>>, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
     return this.quietly({ action: 'update', input: { plugin }, argv: configureLine(plugin), cwd, binary, check, stdin: JSON.stringify(values), read: configureOutcome }, ref);
+  }
+
+  /** RW10 G11: one of the person's connectors taken away, or given whole: `json` goes on standard input, and nothing Claude Code says of it is told. */
+  async mcp(name: string, json: string | null, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    const [action, argv] = json === null ? (['mcp-remove', mcpCommandLine('mcp-remove', { name, scope: 'user' })] as const) : (['mcp-add', addJsonLine({ name, scope: 'user' }, '-')] as const);
+    return this.quietly({ action, input: { name, scope: 'user' }, argv, cwd, binary, check, stdin: json, read: ({ code, stderr }) => (code === 0 ? { ok: true, result: {} } : { ok: false, error: { code: 'cli_failed', message: stderr, failureCode: null, shownCommand: null } }) }, ref);
   }
 
   private quietly(given: Pick<Operation, 'action' | 'input' | 'argv' | 'cwd' | 'binary' | 'check' | 'stdin' | 'read'>, ref: (opId: string) => void): Promise<PluginsOutcome> {

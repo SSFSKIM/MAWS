@@ -1,7 +1,7 @@
 // How a change of another machine's setup goes (RW10 G11, P2; drawings 05 and 06), by what main knows of the last list that
 // went there (src/main/machines/setups.ts). It is asked while it goes and this page is on screen, and once as the page opens.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Changing, Thing } from '@shared/customized/list';
+import type { Changing, ChangingInput, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
@@ -11,22 +11,25 @@ import { Mark } from '../../ui/Mark';
 import { SPINNER } from '../../ui/spinner';
 import { ROW_ACT } from '../Folders';
 import { Part } from '../Part';
-import { CHANGE, endOf, nameOf, type EndPart } from './change-words';
+import { VISIT } from './connector-words';
+import { CHANGE, endOf, nameOf, type EndPart, type Left } from './change-words';
 
 const ASK_MS = 1_000;
+/** Beside how far it is: end it, or open the page of its sign-in once more. By when it was sent, so that no other list is meant. */
+type Asks = Pick<ChangingInput, 'stop' | 'open'>;
 
 /** `over`: one came to its end that the page's look doesn't know of yet, told once of each. `look`: when the page's look was made, since the one after a list tells what came with it. */
-export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(stop?: string): Promise<void> } {
+export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(how?: Asks): Promise<void> } {
   const [changing, setChanging] = useState<Changing | null>(null);
   const shown = useShown();
   const last = useRef<{ stands: Changing['stands'] | null; told: string | null; look: string | null; over: () => void }>({ stands: null, told: null, look, over });
   useEffect(() => void Object.assign(last.current, { over, look }));
   const asks = useRef({ made: 0, heard: 0, out: 0 });
-  const ask = useCallback(async (stop?: string) => {
+  const ask = useCallback(async (how: Asks = {}) => {
     const at = asks.current;
     const mine = (at.made += 1);
     at.out += 1;
-    const answer = await ipc.invoke('customization.changing', { machine, ...(stop !== undefined && { stop }) });
+    const answer = await ipc.invoke('customization.changing', { machine, ...how });
     at.out -= 1;
     if (mine < at.heard || !answer.ok) return; // a later one was answered first
     at.heard = mine;
@@ -58,8 +61,9 @@ const Tick = () => <CheckIcon className="size-3.5 shrink-0 text-success" />;
 const Ring = () => <Mark className="size-3.5 shrink-0 text-fg-faint"><circle cx="10" cy="10" r="6.5" /></Mark>;
 
 /** While it goes: each thing with where it is. */
-export function UnderWay({ changing, name, up, onStop }: { changing: Changing; name: string; up: boolean; onStop(): void }) {
+export function UnderWay({ changing, name, up, onStop, onOpen }: { changing: Changing; name: string; up: boolean; onStop(): void; onOpen(): void }) {
   const { things, now, stopping } = changing;
+  const visit = changing.visit === undefined || stopping ? null : VISIT[changing.visit];
   return (
     <>
       {up && <div className="mt-4"><button type="button" className={SECONDARY} disabled={stopping} onClick={onStop}>{stopping ? CHANGE.stopping : CHANGE.stop}</button></div>}
@@ -71,8 +75,9 @@ export function UnderWay({ changing, name, up, onStop }: { changing: Changing; n
               return (
                 <li key={`${thing.do} ${thing.id}`} className="flex min-w-0 items-center gap-2.5 px-2 py-[5px]">
                   {at === now && up ? <span aria-hidden className={SPINNER} /> : thing.end === null ? <Ring /> : part === 'done' ? <Tick /> : <Warning />}
-                  <span className={`min-w-0 truncate ${thing.end === null && at !== now ? 'text-fg-muted' : ''}`} title={thing.id}>{nameOf(thing)}</span>
-                  <span className="min-w-0 text-ui-sm text-fg-muted">{words}</span>
+                  <span className={`max-w-[60%] shrink-0 truncate ${thing.end === null && at !== now ? 'text-fg-muted' : ''}`} title={thing.id}>{nameOf(thing)}</span>
+                  <span className="min-w-0 text-ui-sm text-fg-muted">{at === now && visit !== null ? visit.words(name) : words}</span>
+                  {at === now && visit !== null && visit.act !== null && <button type="button" className={`${ROW_ACT} ml-auto shrink-0`} onClick={onOpen}>{visit.act}</button>}
                 </li>
               );
             })}
@@ -83,15 +88,19 @@ export function UnderWay({ changing, name, up, onStop }: { changing: Changing; n
   );
 }
 
-/** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `fills`: the plugin's options can be. */
-export function CameOfIt({ changing, name, begin, fills }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; fills(id: string): boolean }) {
-  const ends = changing.things.map((thing) => ({ thing, ...endOf(thing, name, changing.stands) }));
+/** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `left`: what may still be done for a thing that is there. */
+export function CameOfIt({ changing, name, begin, left }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; left(thing: Changing['things'][number]): Left | null }) {
+  const ends = changing.things.map((thing) => {
+    const end = endOf(thing, name, changing.stands);
+    const more = left(thing);
+    return { thing, ...end, more, ...(end.part === 'done' && more?.words != null && { part: 'yours' as const, words: more.words }) };
+  });
   const of = (part: EndPart) => ends.filter((each) => each.part === part);
-  const next = ({ thing }: (typeof ends)[number]): { label: string; name: string; go(): void } | null => {
+  const next = ({ thing, more }: (typeof ends)[number]): { label: string; name: string; go(): void } | null => {
     const command = thing.end?.command;
     if (begin === null) return null;
     if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
-    return (thing.end?.is === 'done' || thing.end?.unset === true) && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
+    return more === null ? null : { label: more.label, name: more.name, go: () => begin(more.thing) };
   };
   const done = of('done').map(({ thing }) => nameOf(thing));
   const also = changing.also.map((id) => nameOf({ do: 'plugin-add', id }));

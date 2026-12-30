@@ -187,7 +187,7 @@ function checkedEntry(entry: McpEntry): McpEntry {
   return entry;
 }
 
-const addJsonLine = ({ name, scope }: McpEntryAdd, json: string): string[] => ['mcp', 'add-json', name, json, '--scope', scope];
+export const addJsonLine = ({ name, scope }: Pick<McpEntryAdd, 'name' | 'scope'>, json: string): string[] => ['mcp', 'add-json', name, json, '--scope', scope];
 
 /** The first Claude Code whose `add-json <name> -` reads the entry from standard input (its changelog). */
 export const ADD_JSON_STDIN_VERSION = '2.1.327';

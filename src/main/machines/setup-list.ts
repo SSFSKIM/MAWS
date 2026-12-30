@@ -6,14 +6,15 @@ import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
-import { plainAddress, plainText } from '@shared/customized/plain';
+import { namesAKey, plainAddress, plainText } from '@shared/customized/plain';
+import type { ConnectorLine } from './setup-connectors';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 
 /** What was shown, and this Mac's own marketplaces with their sources, which the window never has. */
-export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>> }
-/** `own`: this Mac's values that go only if each is ticked. */
-export interface Planned { listed: Listed; item: Item | null; own: Values }
+export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[] }
+/** `own`: this Mac's values that go only if each is ticked. `make`: the item of a connector, by what was ticked and typed; `item` is what it is with nothing of that. */
+export interface Planned { listed: Listed; item: Item | null; own: Values; make?: ConnectorLine['make'] }
 
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
@@ -25,18 +26,14 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
   return null;
 }
 
-/** An option that by what it is called holds a key, whatever its value looks like. */
-const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
-/** What it is called in words: `device_pin` and `accessPin` have a `pin` in them. */
-const inWords = (name: string): string => name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' ');
 /** Whether a value is plainly no secret, and means the same on another machine. */
 const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
-export function planOf({ key, beside, here, there, markets, home, options }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
+export function planOf({ key, beside, here, there, markets, home, options, connectors = [] }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
   const planned: Planned[] = [];
   const line = (thing: Thing, item: Item | null, given: Partial<Listed>, own: Values = {}): void => {
-    planned.push({ item, own, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, needs: [], options: [], versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
+    planned.push({ item, own, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
   };
   const accept = agreed === undefined ? {} : { accept: agreed.sha256 };
   /** Where a marketplace of this Mac can be had from there, or why it can't. */
@@ -63,7 +60,7 @@ export function planOf({ key, beside, here, there, markets, home, options }: Sho
       if (!set) return toType && required ? as(several ? 'there' : 'typed') : [];
       if (of !== null && !of.has(name)) return [];
       if (several || value === null || !ValuesSchema.safeParse({ [name]: value }).success) return as('there');
-      const goes = plain(value, home) && !NAMED_KEY.test(inWords(`${name} ${title}`));
+      const goes = plain(value, home) && !namesAKey(`${name} ${title}`);
       (goes ? copied : own)[name] = value;
       return goes ? as('copied', value) : as('chosen');
     });
@@ -139,7 +136,8 @@ export function planOf({ key, beside, here, there, markets, home, options }: Sho
       line({ do: 'marketplace-add', id }, 'no' in at ? null : { do: 'marketplace-add', id, was: 'absent', from: at.from }, { group: of === undefined ? 'added' : 'asked', ...('no' in at ? { no: at.no } : { from: said(at.from) }) });
     } else if (market !== undefined && (of.do === 'marketplace-update' || of.do === 'marketplace-remove')) line(of, { do: of.do, id, was: marketplaceWord(mark, market) }, {});
   }
+  for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given, ticked: given.no == null && given.ticked !== false } });
   // what is new there first, and what can't go last in its group
   const order = { added: 0, raised: 1, otherwise: 2, asked: 0 } as const;
-  return planned.sort((a, b) => order[a.listed.group] - order[b.listed.group] || Number(a.item === null) - Number(b.item === null)).map((each, at) => ({ ...each, listed: { ...each.listed, at } }));
+  return planned.sort((a, b) => order[a.listed.group] - order[b.listed.group] || Number(a.listed.no !== null) - Number(b.listed.no !== null)).map((each, at) => ({ ...each, listed: { ...each.listed, at } }));
 }

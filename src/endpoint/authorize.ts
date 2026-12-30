@@ -235,7 +235,7 @@ export type AuthorizeContext = {
   /** P5 O7 M5a: the `artifact` rule's placements, kept per channel; absent, each decision reads its own. */
   artifacts?: ArtifactRanks;
   /** P5 O7 M5c: the leases and runs each channel holds, by which a lease's or a run's command names its artifact (leases.ts). */
-  leases?: { lease(client: ClientRef, leaseId: string): string | null; run(client: ClientRef, runId: string): string | null };
+  leases?: { lease(client: ClientRef, leaseId: string): string | null; run(client: ClientRef, runId: string): string | null; consents?(client: ClientRef, runId: string): boolean };
   /** P5 O7 M9: the setup policy's home and the folders each member opened (policy.ts); absent, this process's home. */
   setup?: MachineSetup;
   /** RW9 F1: a member owner's enrollment word and opened folders, as the services take them; null while they can't be told. */
@@ -579,7 +579,9 @@ export class Authorizer {
     if (intoFolder && !(await reads.memberOwners()).includes(who.member)) return no('owners-only');
 
     // 2. A grade, and an input its command takes.
-    const spec = this.#gradeOf(name, row);
+    // RW10 G11: who began a sign-in on this channel ends it, with no more of the artifact than its status is read by
+    const ownConsent = name === 'delivery.cancel' && who.client !== undefined && typeof (input as { runId?: unknown } | null)?.runId === 'string' && this.ctx.leases?.consents?.(who.client, (input as { runId: string }).runId) === true;
+    const spec = ownConsent ? 'view' : this.#gradeOf(name, row);
     if (spec === undefined) return no('ungraded');
     const floor = spec === null || typeof spec === 'string' ? spec : spec.floor;
     if (floor !== null && isRoutingClass(floor)) return no('grade');

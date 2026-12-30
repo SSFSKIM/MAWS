@@ -24,7 +24,7 @@ const studio = (more: Partial<MachineState> = {}): MachineState => ({
   ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: AT, generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY], build: '1.4.2+b',
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform: 'darwin', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } }, ...more,
 });
-const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], versions: null, on: false, command: null, no: null, ...over });
+const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...over });
 const THINGS: Listed[] = [
   line({ from: 'github.com/cartographers/maps', runs: ['hooks', 'servers'], needs: ['tile-core@cartographers'], on: true }),
   line({ at: 1, id: 'kept-here@mine', ticked: false, no: 'folder' }),
@@ -74,7 +74,7 @@ describe('the words', () => {
   });
   it('of what a row offers, by how the thing is there', () => {
     const { here, there } = twoSetups(NOW);
-    const acts = actsOf(beside(here, there));
+    const acts = actsOf(beside(here, there), { connectors: false });
     const of = (key: string) => acts.get(key)?.map(({ label }) => label);
     expect([of('plugin map-review@cartographers'), of('plugin code-review@claude-plugins-official'), of('plugin sketch-kit@tide-tools'), of('plugin sheet-export@tide-tools')]).toEqual([['Add…'], ['Update…', 'Turn off…', 'Remove…'], ['Turn on…', 'Update…', 'Remove…'], ['Turn off…', 'Update…', 'Remove…']]);
     expect(of('marketplace tide-tools'), 'plugins there are from it').toEqual(['Update…']);

@@ -4,7 +4,7 @@
 // the secrets planted in both are searched for in all that is kept, said and written down on either side.
 //
 // MAWS_MACHINE_SETUP_PICTURES: a folder that gets the pictures as files.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -72,7 +72,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
 }
 
 interface Stage { here: PluginCliStub; there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
-async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}, own: Files = {}): Promise<Stage> {
+async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}, own: Files = {}, env: Record<string, string> = {}): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
   const claude = join(home, '.claude');
@@ -90,7 +90,8 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    copyFileSync(join(__dirname, '../test/support/mcp-cli-script.js'), join(there.dir, 'mcp-cli-script.js'));
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
       route: { direct, pipe: (way, target) => (way === (direct ? 'direct' : 'relay') ? counted(target, count) : pipeTo(target)) },
@@ -98,7 +99,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     });
     undo.push(() => scene.stop());
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' }, sessions: { archiveInactiveDays: 7 } } });
-    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept' }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, { ...HERE, ...own }) });
+    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept', ...env }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, { ...HERE, ...own }) });
     a.page.setDefaultTimeout(30_000);
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
@@ -231,7 +232,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   test.setTimeout(600_000);
   const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
   const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-  const s = await stage(false, undefined, (here, there) => {
+  const s = await stage(false, 'rl2.machine-customize-connectors' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
     here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
@@ -346,6 +347,129 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   } finally {
     for (const { description } of test.info().annotations) console.log(`[machine-setup] ${description}`);
     await s.stop();
+  }
+});
+
+test(`connectors are added, replaced, signed in to and removed on ${NAME}, each value only by its own tick`, async () => {
+  test.setTimeout(600_000);
+  const opened = join(realpathSync(mkdtempSync(join(tmpdir(), 'maws-opened-'))), 'opened.log');
+  // both machines are this one, so this Mac listens one port on from where Claude Code there does
+  const s = await stage(false, undefined, () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
+  const { page, scene, there, claude } = s;
+  const sheet = (name: string) => page.getByRole('dialog', { name });
+  const row = (name: string) => part(page, 'connectors').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
+  type Servers = Record<string, { url?: string; headers?: Record<string, string> }>;
+  const config = () => JSON.parse(readFileSync(join(claude, '.claude.json'), 'utf8')) as { hasCompletedOnboarding: boolean; mcpServers: Servers };
+  const change = (over: (servers: Servers) => void) => { const all = config(); over(all.mcpServers); writeFileSync(join(claude, '.claude.json'), JSON.stringify(all)); };
+  const calls = () => { const path = join(there.dir, 'mcp-calls.log'); return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []; };
+  const pages = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n').map((line) => line.replace('openExternal ', '')) : []);
+  const from = async (name: string, act: string) => {
+    await row(name).hover();
+    const direct = row(name).getByRole('button', { name: `${act} ${name}` });
+    if (await direct.count() > 0) return direct.click();
+    await row(name).getByRole('button', { name: `More for ${name}` }).click();
+    await page.getByRole('menuitem', { name: act }).click();
+  };
+  /** What the browser does once the person answered on the page that was opened last. */
+  const comesBack = async (query: string) => {
+    const page_ = new URL(pages().at(-1)!);
+    const back = new URL(page_.searchParams.get('redirect_uri')!);
+    const answer = await fetch(`http://127.0.0.1:${Number(back.port) + 1}${back.pathname}?${query}&state=${page_.searchParams.get('state')}`);
+    return answer.status;
+  };
+  const signIn = async (name: string, nth: number) => {
+    await from(name, 'Sign in');
+    await sheet(`Sign in to ${name} on ${NAME}`).getByRole('button', { name: 'Open the page' }).click();
+    await expect(setup(page)).toContainText('Its page is open in your browser', { timeout: 60_000 });
+    await expect.poll(() => pages().length).toBe(nth);
+  };
+  try {
+    await test.step('one is added with a value that is ticked by itself, and what it is given stays off every line', async () => {
+      await open(page);
+      await expect(row('linear')).toContainText(`not on ${NAME}`, { timeout: 60_000 });
+      await from('linear', 'Add');
+      const add = sheet(`Add linear to ${NAME}`);
+      await expect(add).toContainText('Connector at mcp.linear.app/mcp', { timeout: 60_000 });
+      await add.getByRole('checkbox', { name: 'This Mac’s X-Team' }).check();
+      await picture(page, 'connector-add');
+      await add.getByRole('button', { name: `Add to ${NAME}` }).click();
+      await expect(setup(page)).toContainText('linear was added at', { timeout: 60_000 });
+      expect(config().mcpServers.linear).toEqual({ type: 'http', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': `${PLANTED}-header-here` } });
+      expect(config().hasCompletedOnboarding).toBe(true);
+      expect(calls()).toEqual(['add-json linear - --scope user']);
+    });
+
+    await test.step('the whole list ticks none that can’t start or whose address may be a key', async () => {
+      await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+      const list = sheet(`Make ${NAME} like this Mac`);
+      await expect(list.getByRole('listitem').filter({ hasText: 'tiles' }).first()).toContainText(`${NAME} has no tilecut, so it can’t start there yet`, { timeout: 60_000 });
+      await expect(list.getByRole('checkbox', { name: 'tiles' })).not.toBeChecked();
+      await expect(list.getByRole('checkbox', { name: 'notes' })).not.toBeChecked();
+      await list.getByRole('checkbox', { name: 'notes' }).check();
+      await expect(list.getByRole('button', { name: `Change ${NAME}` }), 'its box alone sends nothing').toBeDisabled();
+      await picture(page, 'connector-list');
+      expect(await list.innerText()).not.toContain(PLANTED);
+      await list.getByRole('button', { name: 'Cancel' }).click();
+    });
+
+    await test.step('one that is otherwise there is replaced, and one somebody changed meanwhile is left', async () => {
+      await from('notes', 'Use this Mac’s');
+      const put = sheet(`Use this Mac’s notes on ${NAME}`);
+      await expect(put.getByRole('button', { name: 'Use this Mac’s' })).toBeDisabled({ timeout: 60_000 });
+      await put.getByRole('checkbox', { name: 'This Mac’s Its address' }).check();
+      await picture(page, 'connector-put');
+      change((servers) => void (servers.notes!.url = 'https://notes.example/theirs'));
+      await put.getByRole('button', { name: 'Use this Mac’s' }).click();
+      await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`, { timeout: 60_000 });
+      expect(config().mcpServers.notes).toEqual({ type: 'http', url: 'https://notes.example/theirs' });
+      await expect(row('notes').getByRole('button', { name: /Use this Mac/ })).toBeAttached({ timeout: 60_000 });
+      await from('notes', 'Use this Mac’s');
+      await put.getByRole('checkbox', { name: 'This Mac’s Its address' }).check({ timeout: 60_000 });
+      await put.getByRole('button', { name: 'Use this Mac’s' }).click();
+      await expect(part(page, 'yours')).toContainText('replaced. Sign in to it if it asks for that', { timeout: 60_000 });
+      expect(config().mcpServers.notes).toEqual({ type: 'http', url: `https://notes.example/mcp?key=${PLANTED}-address-here` });
+      expect(calls().slice(1)).toEqual(['remove notes --scope user', 'add-json notes - --scope user']);
+    });
+
+    await test.step('a sign-in whose page is agreed to while the link is cut ends there', async () => {
+      await part(page, 'connectors').getByRole('button', { name: '2 the same' }).click({ timeout: 60_000 }); // it was added as it is here
+      await signIn('linear', 1);
+      await picture(page, 'connector-sign-in');
+      scene.aHub.cut();
+      await expect(setup(page)).toContainText(`${NAME} doesn’t answer now.`, { timeout: 90_000 });
+      expect([await comesBack('code=agreed'), calls().at(-1)]).toEqual([200, 'login linear --no-browser']);
+      scene.aHub.restore();
+      await expect(setup(page)).toContainText('linear was signed in at', { timeout: 120_000 });
+      expect(calls().at(-1)).toBe('came with a code');
+    });
+
+    await test.step('one that is refused on its page, and one that is stopped', async () => {
+      await signIn('linear', 2);
+      expect(await comesBack('error=access_denied')).toBe(200);
+      await expect(part(page, 'undone')).toContainText('The page said no', { timeout: 60_000 });
+      await signIn('linear', 3);
+      await setup(page).getByRole('button', { name: 'Stop' }).click();
+      await expect(part(page, 'undone')).toContainText('Stopped in the middle', { timeout: 60_000 });
+      await expect.poll(() => comesBack('code=agreed').catch(() => 'nobody listens')).toBe('nobody listens');
+    });
+
+    await test.step('and one is removed', async () => {
+      await from('linear', 'Remove');
+      await sheet(`Remove linear from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
+      await expect(setup(page)).toContainText('linear was removed at', { timeout: 60_000 });
+      expect(Object.keys(config().mcpServers)).toEqual(['notes']);
+    });
+
+    const kept = [...holding(s.a.userData, [join(s.a.userData, 'claude-config'), s.here.dir]), ...holding(scene.b.userData, [])];
+    expect([kept, calls().join('\n').includes(PLANTED), scene.b.log().includes(PLANTED), scene.b.log().includes('state-of-this-sign-in')]).toEqual([[], false, false, false]);
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] asked there: ${JSON.stringify(calls())}\n[machine-setup] opened: ${pages().length}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    await s.stop();
+    rmSync(dirname(opened), { recursive: true, force: true });
   }
 });
 

@@ -15,10 +15,11 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type End, type WhyRefused } from '@shared/customized/act';
+import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type CustomizingInput, type End, type WhyRefused } from '@shared/customized/act';
+import { isConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { ledgerFile, syncDirectory, writeAll } from '@shared/host/ledger-file';
 import type { OpLedger } from '@shared/host/op-ledger';
-import { ENGINE_CUSTOMIZE_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { SessionRanks } from './authorize';
 import type { EffectResult } from './endpoint-actions';
 import type { EndpointServices } from './services';
@@ -38,7 +39,7 @@ export interface CustomizeContext {
 }
 export type CustomizingResult = { ok: true; output: Customizing } | { ok: false; code: string };
 type Step = () => CustomizingResult | Promise<Step>;
-type Work = { opId: string; member: string; ends: End[]; at: number | null; stopped: boolean };
+type Work = { opId: string; member: string; signIns: ReadonlySet<number> /* the places of those that wait for a browser */; ends: End[]; at: number | null; stopped: boolean };
 
 const FOLDER = 'customize';
 const FILE = /^[\w-]{43}\.jsonl$/;
@@ -78,8 +79,8 @@ export class Customizer {
 
   async run(opId: string, member: string, { key, folder, items }: CustomizeArgs): Promise<EffectResult> {
     if (this.#work !== null) return refused('busy');
-    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY)) return refused('not-offered');
-    const work: Work = { opId, member, ends: [], at: null, stopped: false };
+    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY) || (items.some(isConnectorItem) && !this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY))) return refused('not-offered');
+    const work: Work = { opId, member, signIns: new Set(items.flatMap((item, at) => (item.do === 'connector-signin' ? [at] : []))), ends: [], at: null, stopped: false };
     this.#work = work;
     let begun = false;
     let gone: No | null = null; // seen once, it stays so for the rest of the list, also where the right comes back
@@ -97,7 +98,7 @@ export class Customizer {
         begun = true;
         work.at = at;
         const watched = this.#watch(work, at);
-        const answer = await this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, folder, item }).catch(() => null);
+        const answer = await (isConnectorItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyConnector', { op: opId, at, key, folder, item }) : this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, folder, item })).catch(() => null);
         const lost = watched();
         gone = lost;
         const read = answer?.ok === true ? EndSchema.safeParse(answer.value) : null;
@@ -129,11 +130,15 @@ export class Customizer {
     }
   }
 
-  /** How far one's own list is, made in the step its answer goes in; `stop` ends the item at work and begins no other. */
-  async customizing(member: string, op: string, stop: boolean): Promise<Step> {
+  /**
+   * How far one's own list is, made in the step its answer goes in. `stop` ends the item at work and begins no other; `came`
+   * is handed to the sign-in at work, whose address is told while it waits. `asked`: what that said just now.
+   */
+  async customizing(member: string, input: CustomizingInput, asked?: { at: number; visit: Visit | null }): Promise<Step> {
+    const { op, stop = false, came } = input;
     const ranks = await this.ctx.ranks(member);
     return () => {
-      if (!ranks.current()) return this.customizing(member, op, stop);
+      if (!ranks.current()) return this.customizing(member, input, asked);
       if (!this.#owns(ranks)) return { ok: false, code: 'owners-only' };
       const work = this.#work;
       if (work === null || work.opId !== op || work.member !== member) return { ok: true, output: NONE };
@@ -141,7 +146,13 @@ export class Customizer {
         work.stopped = true;
         if (work.at !== null) void this.ctx.dispatch('engine-host', 'customization.applyStop', { op, at: work.at }).catch(() => {});
       }
-      return { ok: true, output: { known: true, ends: [...work.ends], at: work.at } };
+      const { at } = work;
+      if (at !== null && work.signIns.has(at) && asked?.at !== at) {
+        return this.ctx.dispatch('engine-host', 'customization.applyVisit', { op, at, ...(came !== undefined && { came }) }).then((answer) => (answer.ok ? (answer.value as { visit: Visit | null }).visit : null), () => null)
+          .then((visit) => this.customizing(member, { op }, { at, visit }));
+      }
+      const visit = at !== null && asked?.at === at ? asked.visit : null;
+      return { ok: true, output: { known: true, ends: [...work.ends], at, ...(visit !== null && { visit }) } };
     };
   }
 

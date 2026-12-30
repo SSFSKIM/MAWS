@@ -6,7 +6,7 @@
 // lease ids the device holds are this channel's: the endpoint keeps, per channel, each lease the device opened with the
 // artifact it was opened on (`opened`, from the open's input and its answer), which the `artifact` rule reads for the
 // lease's commands (targets.ts' `HeldNames`) and the `artifacts` feed for its updates (artifacts-feed.ts). A run names its
-// artifact at `delivery.send {runId, artifactId}`, which `delivery.cancel {runId}` is placed by.
+// artifact at `delivery.send` or `delivery.connect` (`{runId, artifactId}`), which `delivery.cancel {runId}` is placed by.
 //
 // A lease outlives the decision that admitted it: the broker's refresh loop runs and publishes on its own, ended only by
 // the owner's close or the ref's end. So a lease is authorized again as a stream is, by the one predicate the call rows
@@ -77,12 +77,12 @@ type Lease = {
 
 /** A cancel waiting on its send: `admit` hands it on (the run now reserved), `drop` has the gate answer it again. */
 export type WaitingCancel = { admit(): void; drop(): void };
-/** A send not yet decided: the artifact it names, and the cancel its channel sent meanwhile. */
-type Pending = { artifactId: string; cancel: WaitingCancel | null };
+/** A send not yet decided: the artifact it names, whether it is a sign-in for one, and the cancel its channel sent meanwhile. */
+type Pending = { artifactId: string; consent: boolean; cancel: WaitingCancel | null };
 
 type Held = { leases: Map<string, Lease>; opening: number; runs: Set<string>; pending: Map<string, Pending> };
 /** A reserved run: its channel, its artifact, and how many of its sends are out. */
-type Run = { client: ClientRef; artifactId: string; sending: number };
+type Run = { client: ClientRef; artifactId: string; consent: boolean; sending: number };
 
 export class Leases {
   readonly #ctx: LeasesContext;
@@ -113,6 +113,12 @@ export class Leases {
     return this.#channels.get(client)?.pending.get(runId)?.artifactId ?? null;
   }
 
+  /** RW10 G11: whether that run is a sign-in (`delivery.connect`), which sends nothing of the artifact. */
+  consents(client: ClientRef, runId: string): boolean {
+    const run = this.#runs.get(runId);
+    return (run !== undefined && run.client === client ? run : this.#channels.get(client)?.pending.get(runId))?.consent === true;
+  }
+
   /** Whether the channel holds `runId` reserved: the one state in which its cancel goes to the machine. */
   reserved(client: ClientRef, runId: string): boolean {
     return this.#runs.get(runId)?.client === client;
@@ -123,10 +129,10 @@ export class Leases {
    * has a send of that id pending already, or holds RUNS_KEPT reserved and pending. A true answer is settled by
    * `reserveRun` or `sendRefused`.
    */
-  pendRun(channel: RemoteChannel, runId: string, artifactId: string): boolean {
+  pendRun(channel: RemoteChannel, runId: string, artifactId: string, consent = false): boolean {
     const held = this.#held(channel);
     if (held === null || held.pending.has(runId) || held.runs.size + held.pending.size >= RUNS_KEPT) return false;
-    held.pending.set(runId, { artifactId, cancel: null });
+    held.pending.set(runId, { artifactId, consent, cancel: null });
     return true;
   }
 
@@ -198,12 +204,12 @@ export class Leases {
    * A true answer is given back by `sendEnded`; the send is no longer pending, and the cancel waiting on it, if any, is
    * handed on in this step, before the caller hands on the send.
    */
-  reserveRun(channel: RemoteChannel, runId: string, artifactId: string): boolean {
+  reserveRun(channel: RemoteChannel, runId: string, artifactId: string, consent = false): boolean {
     const held = this.#held(channel);
     const pending = held?.pending.get(runId);
     if (held === null || this.#runs.has(runId) || held.runs.size + held.pending.size - (pending === undefined ? 0 : 1) >= RUNS_KEPT) return false;
     held.pending.delete(runId);
-    this.#runs.set(runId, { client: channel.client, artifactId, sending: 1 });
+    this.#runs.set(runId, { client: channel.client, artifactId, consent, sending: 1 });
     held.runs.add(runId);
     pending?.cancel?.admit();
     return true;
