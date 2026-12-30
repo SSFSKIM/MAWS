@@ -1267,11 +1267,12 @@ export class FsService {
 
   // The binding names the transcript the record describes. Its 'earlier' ids are joined
   // continuations only, never forks or guesses from a continued-in line. Until the successor
-  // has written its own copy, keep an exact ask on the earlier transcript.
+  // has written its own copy, keep an exact ask on the earlier transcript. A machine's endpoint asks for the one it has
+  // authorized (`exact`), and is given no other.
   private conversationOf(of: HistoryOf): SessionId | null {
     if ('appSessionId' in of) return this.bindings.chainOf(of.appSessionId).runsAs ?? this.bindings.sessionIdOf(of.appSessionId);
     const id = of.conversation;
-    if (this.bindings.appIdOf(id) !== null) return id;
+    if (of.exact === true || this.bindings.appIdOf(id) !== null) return id;
     const later = this.bindings.laterOf(id);
     return later.length === 1 ? later[0]! : id;
   }

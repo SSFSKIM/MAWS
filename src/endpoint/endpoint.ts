@@ -1162,6 +1162,7 @@ export class Endpoint implements EndpointModule {
       now: this.deps.now, // P5 O7 M5c review 1: an acquisition's bound, on the gate's clock
       ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
       engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // P5 O7 M8
+      engineHostOffers: (capability) => this.#services?.engineHostOffers(capability) ?? false, // RW10 X9
       setup,
       cursors: channelCursors,
       readerMoved: (member, appSessionId) => this.planeFeeds.readerMoved(member, appSessionId), // P5 O8 M6a: their other devices
@@ -1661,7 +1662,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
-    if (capability === 'rl2.places') return this.#services?.engineHostLists(ENGINE_PLACES_CAPABILITY) === true;
+    if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
