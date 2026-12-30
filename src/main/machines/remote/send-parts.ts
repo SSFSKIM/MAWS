@@ -12,11 +12,13 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
   let end!: (result: null) => void;
   const cut = new Promise<null>((resolve) => { end = resolve; });
   let lost: number | null = null;
+  let resume: (() => void) | undefined;
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expire = () => {
     expired = true;
     end(null);
+    resume?.();
   };
   const off = link.onChannel((event) => {
     if (event === 'lost' && lost === null) {
@@ -26,11 +28,14 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       if (now() - lost > GRACE_MS) expire();
       clearTimeout(timer);
       lost = null;
+      resume?.();
     }
   });
   try {
     for (let offset = 0; offset < bytes; ) {
-      if (expired || lost !== null) return interrupted;
+      // The channel can close after settling the prefix but before this continuation runs.
+      while (lost !== null && !expired) await new Promise<void>(resolve => { resume = resolve; });
+      if (expired) return interrupted;
       const peers = link.peerCapabilities();
       if (!peers?.includes(capability) || !peers.includes('rl2.paced')) return { state: 'refused', reason: 'not-offered' };
       const next = Math.min(bytes, offset + REMOTE_UPLOAD_PART_BYTES);
