@@ -39,9 +39,9 @@ it.skipIf(!tree)('an ended history page under two fresh disk reads with 300 smin
     });
     const times: number[] = [];
     const ask = f.endpoint.rl10.ownership.bind(f.endpoint.rl10);
-    f.endpoint.rl10.ownership = async session => {
+    f.endpoint.rl10.ownership = async (session, afterPacking) => {
       const start = performance.now();
-      const answer = await ask(session);
+      const answer = await ask(session, afterPacking);
       times.push(performance.now() - start);
       return answer;
     };

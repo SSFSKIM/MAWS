@@ -41,6 +41,18 @@ it('one disk read at a time; only simultaneous asks for one session share it', a
   expect((await fresh)?.statement.standing).toBe('running');
 });
 
+it('a check after packing cannot share a disk read begun before the pack', async () => {
+  const { link, next, reply } = await setup();
+  const one = link.ownership(x);
+  const before = await next();
+  const after = link.ownership(x, true);
+  reply(before);
+  expect((await one)?.statement.standing).toBe('never');
+  const newer = await next();
+  reply(newer, { standing: 'member' });
+  expect((await after)?.statement.standing).toBe('member');
+});
+
 it('times out, refuses a late or incomplete record, and loses all statements on disconnect', async () => {
   const { link, s, next, reply } = await setup();
   const a = link.ownership(x);

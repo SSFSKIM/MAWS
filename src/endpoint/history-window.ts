@@ -53,8 +53,8 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
 
 // A row in MAWS's index says nothing about a live process. A reservation
 // whose engine id isn't known yet could be resuming this very conversation.
-async function ended(ctx: CallsContext, session: string, dispatch: EndpointServices['dispatch']): Promise<OwnershipRead | null> {
-  const held = await ctx.ownership?.(session);
+async function ended(ctx: CallsContext, session: string, dispatch: EndpointServices['dispatch'], afterPacking = false): Promise<OwnershipRead | null> {
+  const held = await ctx.ownership?.(session, afterPacking);
   if (!held?.current()) return null;
   const rows = await dispatch('engine-host', 'engine.sessions', undefined);
   if (!rows.ok || !Array.isArray(rows.value)) return null;
@@ -127,13 +127,13 @@ export async function sendHistory(
     const result = { t: 'result' as const, id: m.id, ok: true as const, output };
     const prepared = bytes > 65536 && channel.capabilities.includes('rl2.light-opening') ? await packMessage(result) : result;
     if (moved || !first.current() || (original && !original.current())) return refuse();
-    const [final, last] = await Promise.all([ctx.ranks(channel.member, true), target ? null : ended(ctx, conversation, dispatch)]);
+    const [final, last] = await Promise.all([ctx.ranks(channel.member, true), target ? null : ended(ctx, conversation, dispatch, true)]);
     if (!first.current() || moved || !current(final)) return refuse();
     if (!target && (!original?.current() || !owns(last, final) || JSON.stringify(last?.statement) !== JSON.stringify(original.statement))) return refuse();
     if (target?.lane === 'B' && heard.get(target.appSessionId)?.some(p => p?.target.session !== conversation)) return refuse();
     channel.send(prepared, { flow: `call:${m.id}`, as: 'bulk' });
   } catch {
-    refuse();
+    return refuse();
   } finally {
     if (active) finds.delete(active);
     unwatch?.();

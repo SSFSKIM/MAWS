@@ -466,8 +466,8 @@ export class Rl10 {
     return this.connected ? this.#sminos : null;
   }
 
-  ownership(session: string) {
-    return this.#ownership.ask(session);
+  ownership(session: string, afterPacking = false) {
+    return this.#ownership.ask(session, afterPacking);
   }
 
   /** Whether RL10 is wanted served (the last `serve` or `unserve` called); the socket follows, one change at a time. */

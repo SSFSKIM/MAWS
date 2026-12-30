@@ -1143,7 +1143,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
-      ownership: session => this.rl10.ownership(session),
+      ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
       watchEngine: (session, changed) => {
         const services = this.#services;
         if (!services) { changed(); return () => {}; }

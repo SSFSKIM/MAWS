@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { theirsAlone } from '../../src/endpoint/whose-session';
-import { mintRef } from './fake-services';
+import { fakeServices, mintRef } from './fake-services';
+import { makeOrg, ORG, HUB, openRemote, sminos, startEndpoint, stopAll, until, waitFor, type Fixture } from './sub-harness';
 import { genesis, iso, memberId, newDevice, revokedDevice, successor, transition } from './org-fixtures';
 
 let dir: string;
@@ -16,8 +17,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const A = memberId();
 const B = memberId();
 const now = Date.now();
-async function setup(owners: Owners = [A], org = 'test', certificate = false) {
-  const state = EndpointState.open(dir);
+async function setup(owners: Owners = [A], org = 'test', certificate = false, path = dir) {
+  const state = EndpointState.open(path);
   const [a, b, key, recovery, delegation] = await Promise.all([newDevice('a'), newDevice('b'), generateSigningKey(true), generateSigningKey(), generateSigningKey()]);
   const d = memberId();
   const ref = certificate ? mintRef(d) : mintRef();
@@ -35,11 +36,11 @@ async function setup(owners: Owners = [A], org = 'test', certificate = false) {
   const cert = await signRecord(SIGNING_DOMAINS.machineCert, { org, machine: ref, name, pub: key.pub, delegation: d, use: 1, issued: iso(now) }, delegation.privateKey, delegation.pub);
   state.setMachineKey({ version: 1, keyId: kid, jwk: await crypto.subtle.exportKey('jwk', key.privateKey), created: iso(now) });
   state.setLedger({ version: 1, heldKeys: [kid], grants: {}, highWater: {} });
-  state.setEnrollment({ version: 1, state: 'org-listed', name, ref, org, hub: 'test', enrollment: 'e', credentials: { clientId: 'id', clientSecret: 'test' }, at: iso(now), ...(certificate && { cert }) });
+  state.setEnrollment({ version: 1, state: 'org-listed', name, ref, org, hub: HUB, enrollment: 'e', credentials: { clientId: 'id', clientSecret: 'test' }, at: iso(now), ...(certificate && { cert }) });
   state.setOrg({ version: 1, org, pinned: { roots: one.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   const view = new EndpointOrg(state, { log: () => {} });
   expect((await view.adopt([one,two], [])).adopted).toBe(2);
-  return { state, view, two, a, recovery, ref, cert };
+  return { state, view, one, two, key, a, recovery, ref, cert };
 }
 
 const alone = async (member = A) => (await theirsAlone(EndpointState.open(dir), member, now))();
@@ -102,6 +103,34 @@ it('a certificate alone can say yes, and a second owner need not move the head',
   await sync([cert, another]);
   await sync([cert]);
   expect(await alone()).toBe(false);
+});
+
+it.each([false, true])('a real device reads through a certificate alone only for its sole owner (shared: %s)', async shared => {
+  const started: Fixture[] = [];
+  const path = join(dir, 'mawsd', 'endpoint');
+  const { key, one, two, cert, ref, a, recovery, view } = await setup(shared ? [A, B] : [A], ORG, true, path);
+  const certificates = { certs: [cert], retirements: [] };
+  await view.sync(async () => ({ head: two, chain: [], transitions: [], certificates, more: false }));
+  const services = fakeServices({ profileDir: dir, ref });
+  const org = { ...await makeOrg(), A, a1: a, recovery };
+  try {
+    const f = await startEndpoint(org, started, { key, chain: [one, two], services });
+    const s = await sminos(f, [], ['ownership']);
+    await until(() => f.endpoint.rl10.members.linked(), 'restated');
+    const remote = await openRemote(f, a, A, { certificates });
+    const conversation = '6c000001-0000-4000-8000-0000000000c1';
+    f.host.reads.set('history.window', () => ({ is: 'window', conversation, branch: 'b', before: null, after: 'e', end: true,
+      session: { is: 'there', appSessionId: null }, events: [] }));
+    await remote.channel.send({ t: 'call', name: 'history.window', id: 'test', input: { of: { conversation }, from: { end: true }, maxBytes: 8192 } });
+    for (let i = 0; i < (shared ? 1 : 2); i++) {
+      const ask = await s.next(m => m.t === 'ownership?', 'sminos read', 1000);
+      s.send({ ...ask, t: 'ownership', standing: 'ended', reason: 'retire', record: 'final', lane: 'B', owners: ['@machine'], named: [], machines: [] });
+    }
+    const out = (await waitFor(remote, m => m.t === 'result' && m.id === 'test', 'page')).output;
+    expect(out).toMatchObject(shared ? { is: 'unavailable' } : { is: 'window', session: { is: 'ended' } });
+  } finally {
+    await stopAll(started);
+  }
 });
 
 it('a delegation with two owners is not one member’s', async () => {

@@ -166,7 +166,7 @@ export type CallsContext = {
   recordSays?(listingId: string): RecordSays | null;
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
   ranks(member: string, history?: boolean): Promise<SessionRanks>;
-  ownership?(session: string): Promise<import('./rl10/ownership').OwnershipRead | null>;
+  ownership?(session: string, afterPacking: boolean): Promise<import('./rl10/ownership').OwnershipRead | null>;
   watchEngine?(session: string, changed: () => void): () => void;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;

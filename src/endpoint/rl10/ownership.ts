@@ -28,14 +28,17 @@ export class OwnershipReads {
 
   constructor(private readonly current: (session: string) => boolean, private readonly send: (frame: object) => void) {}
 
-  ask(session: string): Promise<OwnershipRead | null> {
+  ask(session: string, afterPacking = false): Promise<OwnershipRead | null> {
     if (!UUID.test(session) || !this.current(session)) return Promise.resolve(null);
-    const found = this.#waiting.get(session);
+    // A queued request has not reached disk yet. One already sent can
+    // predate this caller's pack, so it cannot be the check at the send.
+    const found = [...this.#waiting.values()].find(p => p.session === session && (!afterPacking || p !== this.#sent));
     if (found) return found.promise;
     let resolve!: Pending['resolve'];
     const promise = new Promise<OwnershipRead | null>(done => { resolve = done; });
-    const timer = setTimeout(() => this.#finish(session, null), 240).unref(); // includes time behind another ask
-    this.#waiting.set(session, { session, id: randomUUID(), timer, promise, resolve });
+    const id = randomUUID();
+    const timer = setTimeout(() => this.#finish(id, null), 240).unref(); // includes time behind another ask
+    this.#waiting.set(id, { session, id, timer, promise, resolve });
     this.#pump();
     return promise;
   }
@@ -46,7 +49,7 @@ export class OwnershipReads {
     const parsed = statement.safeParse(body);
     const epoch = this.#epoch;
     const current = () => this.#epoch === epoch && this.current(pending.session);
-    this.#finish(pending.session, session === pending.session && parsed.success && current() ? { statement: parsed.data, current } : null);
+    this.#finish(pending.id, session === pending.session && parsed.success && current() ? { statement: parsed.data, current } : null);
   }
 
   reset(): void {
@@ -59,10 +62,10 @@ export class OwnershipReads {
     this.#sent = undefined;
   }
 
-  #finish(session: string, answer: OwnershipRead | null): void {
-    const pending = this.#waiting.get(session);
+  #finish(id: string, answer: OwnershipRead | null): void {
+    const pending = this.#waiting.get(id);
     if (!pending) return;
-    this.#waiting.delete(session);
+    this.#waiting.delete(id);
     if (this.#sent === pending) this.#sent = undefined;
     clearTimeout(pending.timer);
     pending.resolve(answer);
@@ -74,7 +77,7 @@ export class OwnershipReads {
     const pending = this.#waiting.values().next().value;
     if (!pending) return;
     const { session, id } = pending;
-    if (!this.current(session)) return this.#finish(session, null);
+    if (!this.current(session)) return this.#finish(id, null);
     this.#sent = pending;
     this.send({ t: 'ownership?', session, id });
   }
