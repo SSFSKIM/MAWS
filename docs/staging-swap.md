@@ -135,8 +135,18 @@ node scripts/rw-transition-stores.mjs /absolute/path/to/previous/checkout
 devcloud run --os linux --cores 4 --gb 9 --limit 25m -- 'bash scripts/rw-transition.sh'
 ```
 
-The Linux command builds 470ad9ad and the current checkout, crosses the local app
+The Linux command builds the installed version (Staging 21, 70094531; name another with
+`RW_OUTGOING=<full sha>`) and the current checkout, crosses the local app
 and private daemon both ways, also with the service absent in between, then runs
 mixed clients, hosts and hubs on loopback. The synthetic engine and door, stand-in
 Keychain and private service do not prove the installed app, launchd, macOS Keychain
 or a real two-Mac deployment.
+
+The pool receives only the history of the commit it is sent. Staging 21 was cut from a
+branch that master doesn't contain, so send it from a scratch commit that has both:
+
+```sh
+git switch --detach "$(git commit-tree HEAD^{tree} -p HEAD -p 70094531 -m 'scratch: carry the installed build')"
+```
+
+Last run on 31 December 2026: 788ff4e003 against 70094531, all six crossings passed.

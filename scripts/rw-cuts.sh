@@ -17,7 +17,7 @@ case $part in
   all|build|acts|before|after|controls|wake|waits|drafts|copies|checks) ;;
   *) echo 'pnpm e2e:rw-cuts [all|build|acts|before|after|controls|wake|waits|drafts|copies|checks]' >&2; exit 2 ;;
 esac
-pin=9c0b0d8b2646489d6f550e73a24e13a38cc804f5
+pin=9c4bba6f9eb1de4b2e55ecc08ef8fcdbfb6c6f75
 scratch=$(mktemp -d)
 if [[ -z ${DEVCLOUD_CORES:-} ]]; then
   sibling=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/../doperpowers
