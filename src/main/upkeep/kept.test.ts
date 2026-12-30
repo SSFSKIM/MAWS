@@ -94,6 +94,53 @@ describe('a refusal', () => {
   });
 });
 
+describe('a press after one that nobody told the end of', () => {
+  const unsettled = () => {
+    const app = new App();
+    app.kept.begin(M, 'me.keys', UPDATE).step('let-go');
+    const next = again(app);
+    expect(next.stands).toBe('unknown');
+    vi.advanceTimersByTime(60_000);
+    return next;
+  };
+  it.each(['asked', 'checked', 'copying'] as const)('a quit at its “%s” tells of the one before', (step) => {
+    const app = unsettled();
+    const record = app.kept.begin(M, 'me.keys', UPDATE);
+    if (step !== 'asked') record.step(step);
+    const next = again(app);
+    expect(next.kept.of(M)).toMatchObject({ stands: 'unknown', at: '2026-12-30T10:00:00.000Z' });
+    next.says(up(TO));
+    expect(next.stands).toBe('done');
+  });
+  it('takes its place once its own last piece went', () => {
+    const app = unsettled();
+    app.kept.begin(M, 'me.keys', UPDATE).step('let-go');
+    expect(JSON.parse(file()).asked).toHaveLength(1);
+    expect(again(app).kept.of(M)).toMatchObject({ stands: 'unknown', at: '2026-12-30T10:01:00.000Z' });
+  });
+  it('and keeps it where that couldn’t be written', () => {
+    const app = unsettled();
+    const record = app.kept.begin(M, 'me.keys', UPDATE);
+    const was = file();
+    rmSync(join(dir, UPKEEP_FILE));
+    mkdirSync(join(dir, UPKEEP_FILE));
+    expect(() => record.step('let-go')).toThrow();
+    rmSync(join(dir, UPKEEP_FILE), { recursive: true });
+    record.drop();
+    expect(JSON.parse(file()).asked).toEqual([JSON.parse(was).asked[0]]);
+    expect(app.kept.of(M)).toMatchObject({ stands: 'unknown', at: '2026-12-30T10:00:00.000Z' });
+  });
+  it('one of which nothing began is over with the next press', () => {
+    let app = new App();
+    app.kept.begin(M, 'me.keys', UPDATE);
+    app = again(app);
+    expect(app.stands).toBe('closed');
+    vi.advanceTimersByTime(60_000);
+    app.kept.begin(M, 'me.keys', UPDATE).step('checked');
+    expect(again(app).kept.of(M)).toMatchObject({ stands: 'closed', at: '2026-12-30T10:01:00.000Z' });
+  });
+});
+
 describe('after a quit', () => {
   it.each(['asked', 'checked', 'copying'] as const)('at “%s”: MAWS closed before anything began there', (step) => {
     let app = new App();
@@ -146,6 +193,19 @@ describe('after a quit', () => {
     expect(app.stands).toBe('unknown');
     vi.advanceTimersByTime(LASTS + 1_000);
     expect(app.stands).toBe('undone');
+  });
+  it.each<[string, Asked['from'], Partial<Heard>, object]>([
+    ['one that names no build, though it could: that isn’t told as what it ran', UPDATE.from, { commit: null }, { stands: 'lost', build: null }],
+    ['one of another version, too old to name its commit', UPDATE.from, { commit: null, version: '0.24.0', older: true }, { stands: 'other', build: { version: '0.24.0', commit: null } }],
+    ['the same version, too old to name its commit', { version: '0.25.0', commit: null }, { commit: null, version: '0.25.0', older: true }, { stands: 'undone' }],
+    ['another build than the one asked for, where what it ran wasn’t known', null, { commit: OTHER, version: '0.25.5' }, { stands: 'other', build: { version: '0.25.5', commit: OTHER } }],
+  ])('after that time, %s', (_name, from, says, stands) => {
+    let app = new App();
+    app.kept.begin(M, 'me.keys', { ...UPDATE, from }).step('let-go');
+    app = again(app);
+    vi.advanceTimersByTime(LASTS + 1_000);
+    app.says(up(FROM, says));
+    expect(app.kept.of(M)).toMatchObject(stands);
   });
 });
 
@@ -224,20 +284,40 @@ describe('a start and a restart', () => {
 });
 
 describe('whose it is', () => {
-  it('shows nothing of another person or other keys, drops it, and shows nothing while that can’t be told', () => {
+  const other = { is: 'bound', binding: 'you.keys' } as const;
+  const mine = { is: 'bound', binding: 'me.keys' } as const;
+  const under = (app: App, bound: Bound) => ((app.bound = bound), app.kept.look(), app.kept.of(M)?.stands);
+  it('shows nothing of another person or other keys, nor while that can’t be told; what may still be going on there waits for its own', () => {
     let app = new App();
     app.kept.begin(M, 'me.keys', UPDATE).step('let-go');
     app = again(app);
-    app.bound = { is: 'unread' };
-    app.kept.look();
-    expect(app.stands).toBeUndefined();
-    app.bound = { is: 'bound', binding: 'me.keys' };
-    app.kept.look();
+    for (const bound of [{ is: 'unread' }, { is: 'none' }, other, { is: 'bound', binding: 'me.other-keys' }] as const) expect(under(app, bound)).toBeUndefined();
+    app.says(up(TO)); // heard by somebody else: it isn't theirs
+    app = again(app);
+    app.heard = up(TO);
     expect(app.stands).toBe('unknown');
-    app.bound = { is: 'bound', binding: 'me.other-keys' };
-    app.kept.look();
-    expect(app.stands).toBeUndefined();
+    expect(under(app, mine)).toBe('done');
+  });
+  it('and what never began is put away with them', () => {
+    let app = new App();
+    app.kept.begin(M, 'me.keys', UPDATE);
+    app = again(app);
+    under(app, other);
     expect(JSON.parse(file()).asked).toEqual([]);
-    expect(existsSync(join(dir, UPKEEP_FILE))).toBe(true);
+    expect(under(app, mine)).toBeUndefined();
+  });
+  it('one person’s press leaves the other’s as it is, and so does putting it away', () => {
+    const app = new App();
+    app.kept.begin(M, 'me.keys', UPDATE).step('let-go');
+    app.bound = other;
+    app.kept.look();
+    app.kept.begin(M, 'you.keys', RESTART).step('let-go');
+    expect(app.kept.of(M)).toMatchObject({ act: 'restart' });
+    expect(JSON.parse(file()).asked).toHaveLength(2);
+    const next = again(app);
+    expect(under(next, other)).toBe('unknown');
+    next.kept.dismiss(M);
+    expect(next.stands).toBeUndefined();
+    expect(under(next, mine)).toBe('unknown');
   });
 });

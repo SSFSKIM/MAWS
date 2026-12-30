@@ -4,7 +4,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { MACHINE_SAYS_CAPABILITY, type MachineFacts } from '@shared/machine/says';
 import type { LinkRecord } from '../ssh-add/links';
-import { isOlder, offerOf, wayOf, type AppBuild } from './offers';
+import { buildNamed, isOlder, offerOf, wayOf, type AppBuild } from './offers';
 
 const M = 'MiniMachineRef00000000' as MachineRef;
 const APP: AppBuild = { version: '0.26.0', sha: 'a'.repeat(40), order: 200, builtAt: '2026-12-30T00:00:00.000Z' };
@@ -31,6 +31,18 @@ describe('older', () => {
     ['one whose channel hasn’t said what it can', { capabilities: undefined }, null, false],
   ])('%s', (_name, over, record, is) => expect(isOlder(machine(over), record, APP)).toBe(is));
   it('nothing is, for an app that has no release to give', () => expect(isOlder(machine(), null, { ...APP, sha: null })).toBe(false));
+});
+
+describe('the build it names', () => {
+  const says = (version?: string, live = true) => ({ heard: { at: '', live, facts: { parts: { maws: { is: 'ok' as const, ...(version && { version }) } }, needs: {} } } });
+  it.each<[string, Partial<MachineState>, object | null]>([
+    ['is its handshake’s, both the version and the commit, whatever it said before that', { build: '0.26.0+aaaaaaaaaaaa', said: says('0.25.0', false) }, { version: '0.26.0', commit: 'aaaaaaaaaaaa' }],
+    ['the same, also while its last word stands', { build: '0.26.0+aaaaaaaaaaaa', said: says('0.25.0') }, { version: '0.26.0', commit: 'aaaaaaaaaaaa' }],
+    ['a commit without a version', { build: 'x+aaaaaaaaaaaa', said: says('0.25.0') }, { version: null, commit: 'aaaaaaaaaaaa' }],
+    ['its own word’s version, where the handshake names no build', { build: undefined, said: says('0.25.0') }, { version: '0.25.0', commit: null }],
+    ['but not a word of an earlier channel', { build: undefined, said: says('0.25.0', false) }, null],
+    ['of one from before it speaks of itself, the version alone', { capabilities: [], build: '0.24.0+aaaaaaaaaaaa', said: undefined }, { version: '0.24.0', commit: null }],
+  ])('%s', (_name, over, build) => expect(buildNamed(machine(over))).toEqual(build));
 });
 
 describe('the way', () => {

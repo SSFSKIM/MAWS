@@ -78,7 +78,7 @@ describe('an update', () => {
     expect(w.installs()).toHaveLength(1);
     expect(upkeep()).toMatchObject({ stands: 'in' });
     w.says(NOW);
-    expect(upkeep()).toMatchObject({ stands: 'done', build: { version: '0.25.0', commit: APP.sha!.slice(0, 12) } });
+    expect(upkeep()).toMatchObject({ stands: 'done', build: { version: '0.26.0', commit: APP.sha!.slice(0, 12) } });
     for (const status of w.statuses) UpkeepStatusSchema.parse(status);
     expect([...new Set(w.statuses.map(({ runs }) => runs[0]?.step))]).toEqual([undefined, 'connecting', 'checking', 'fetching', 'copying', 'acting'].slice(1));
     expect(w.runs.status().offers).toEqual([]);
@@ -135,7 +135,9 @@ describe('an update', () => {
     w.fetching = async () => void (await meanwhile(w));
     w.app();
     await w.update();
-    expect(await w.ended()).toMatchObject({ is: 'refused', why });
+    await vi.waitFor(() => expect(w.logs.join()).toContain(`ended refused ${why} at`), 20_000);
+    if (why === 'rebound') expect(w.runs.status().runs).toEqual([]); // it was somebody else's machine
+    else expect(w.run()?.end).toMatchObject({ is: 'refused', why });
     expect([w.installs(), w.host.did()]).toEqual([[], []]);
     expect(upkeep()).toBeUndefined();
   });
@@ -185,6 +187,20 @@ describe('an update', () => {
     expect(await w.ended()).toEqual({ is: 'current' });
     expect([w.installs(), w.host.did(), upkeep()]).toEqual([[], [], undefined]);
   });
+  it('that lies there is asked for nothing until the last word goes', async () => {
+    w = await world();
+    w.app();
+    await w.update();
+    await w.ended();
+    w.host.runs(50, OLD);
+    w.over = through(async (command, run) => {
+      if (command.includes('--if-newer')) w.says({ rights: ['spawn'] }); // the installer's command is on its way
+      return run();
+    });
+    await w.update();
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'no-right' });
+    expect(w.installs()).toHaveLength(1);
+  });
   it('that lies there and doesn’t run is completed from there, with nothing copied', async () => {
     w = await world();
     w.app();
@@ -224,9 +240,21 @@ describe('an update', () => {
     w.app();
     await w.update();
     expect(await w.ended()).toMatchObject({ is: 'refused', why: 'broken-off' });
+    expect(upkeep()).toMatchObject({ stands: 'unknown', until: expect.any(String) }); // the flip may be made, or the restart
+    expect(w.asked()).toMatchObject([{ step: 'let-go' }]);
     w.dies(false);
     await w.update();
     expect(await w.ended()).toEqual({ is: 'in' });
+    w.says(NOW);
+    expect(upkeep()?.stands).toBe('done');
+  });
+  it('whose restart is still under way there is not known, and no failure', async () => {
+    w = await world();
+    w.host.set('answer', JSON.stringify({ ok: false, reason: 'under-way', detail: 'd' }));
+    w.app();
+    await w.update();
+    expect(await w.ended()).toEqual({ is: 'unknown' });
+    expect(upkeep()).toMatchObject({ stands: 'unknown' });
   });
   it('whose connection is lost once it went is not known, and is never sent again', async () => {
     w = await world();
@@ -295,6 +323,60 @@ describe('an update', () => {
   });
 });
 
+describe('a run is of whom it was begun by', () => {
+  it('and stopped where another person or key is there while it still can be, and nobody else sees it, answers it or stops it', async () => {
+    w = await world();
+    let here!: () => void;
+    const reached = new Promise<void>((resolve) => (here = resolve));
+    w.fetching = async () => (here(), new Promise((resolve) => setTimeout(resolve, 300)));
+    w.app();
+    await w.update();
+    await reached;
+    w.signOut();
+    expect(w.runs.status().runs).toEqual([]);
+    expect(w.runs.cancel(1)).toBe(false);
+    await vi.waitFor(() => expect(w.logs.at(-1) ?? '').toContain('ended'), 20_000);
+    expect(w.logs.at(-1)).toContain('refused rebound');
+    expect([w.installs(), w.asked()]).toEqual([[], []]);
+    w.signIn();
+    expect(w.runs.status().runs).toEqual([]);
+    expect(upkeep()).toBeUndefined();
+  });
+  it('one that asks ssh’s question asks nobody else', async () => {
+    w = await world();
+    const answers: (string | null)[] = [];
+    w.opening = async (ask, signal) => {
+      const answer = await ask({ kind: 'password', user: 'dev', host: 'mini' } as never, signal);
+      answers.push(answer);
+      throw { reason: answer === null ? 'cancelled' : 'auth', technical: '' };
+    };
+    w.app();
+    await w.update();
+    await w.until((run) => run.prompt !== null);
+    const prompt = w.run()!.prompt!.id;
+    w.signOut();
+    w.runs.answer({ run: 1, prompt, answer: 'correct-horse' });
+    await vi.waitFor(() => expect(w.logs.at(-1) ?? '').toContain('ended'), 20_000);
+    expect(answers).not.toContain('correct-horse');
+  });
+  it('and goes on unseen once its last piece went: its own person is told what became of it, and nobody else', async () => {
+    w = await world();
+    w.over = through(async (command, run) => {
+      const ran = await run();
+      if (command.includes('--if-newer')) w.signIn(w.other, w.theirs);
+      return ran;
+    });
+    w.app();
+    await w.update();
+    await vi.waitFor(() => expect(w.logs.at(-1) ?? '').toContain('ended in'), 20_000);
+    w.says(NOW);
+    expect([w.runs.status().runs, upkeep()]).toEqual([[], undefined]);
+    w.runs.dismiss(M);
+    w.signIn();
+    expect(upkeep()).toMatchObject({ stands: 'done' });
+  });
+});
+
 describe('a quit', () => {
   it('before the last piece went: nothing began there, and the next start says that MAWS closed', async () => {
     w = await world();
@@ -308,6 +390,19 @@ describe('a quit', () => {
     expect([w.installs(), w.opens]).toEqual([[], 1]); // never begun again by itself
     w.runs.dismiss(M);
     expect(upkeep()).toBeUndefined();
+  });
+  it('of a second press before its last piece went tells of the first, which nobody told the end of', async () => {
+    w = await world();
+    w.dies(true);
+    w.app();
+    await w.update();
+    await w.ended();
+    const first = upkeep()!.at;
+    w.fetching = async () => void w.runs.close();
+    await w.update();
+    await vi.waitFor(() => expect(w.logs.at(-1) ?? '').toContain('stopped'), 20_000);
+    w.app();
+    expect(upkeep()).toMatchObject({ stands: 'unknown', at: first });
   });
   it('after it: not known, until the machine says', async () => {
     w = await world();
@@ -433,6 +528,26 @@ describe('a look', () => {
     expect(await w.ended()).toEqual({ is: 'unknown' });
     expect(upkeep()).toMatchObject({ act: 'start', stands: 'unknown' });
     expect(w.host.did()).toEqual(['--user start mawsd.service']);
+  });
+  it('a start whose script was killed is broken off, and may have been made', async () => {
+    w = await world({ state: SILENT });
+    w.host.release(NEW, APP.sha!, APP.order);
+    w.host.makeCurrent(NEW);
+    w.host.stops();
+    w.app();
+    const { press } = await finding();
+    w.over = through(async (command, run) => (command.includes('act=start') ? { code: 137, stdout: '', stderr: 'Killed' } : run()));
+    await w.runs.begin(M, press!.question);
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'broken-off' });
+    expect(upkeep()).toMatchObject({ act: 'start', stands: 'unknown' });
+  });
+  it('an update of one whose service couldn’t be told changes nothing', async () => {
+    w = await world();
+    w.host.set('invocation', '');
+    w.app();
+    await w.update();
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'unread', step: 'checking' });
+    expect(w.installs()).toEqual([]);
   });
   it('of a Mac restarts it by launchd, and never offers an update', async () => {
     w = await world({ os: 'Darwin', state: SILENT });

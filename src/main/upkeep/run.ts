@@ -10,6 +10,8 @@
 //   restart. Directly before it the right and the person are read again and the step is written down. From there the
 //   machine decides by itself: a lost answer is `unknown`, never a failure, and nothing is asked for again.
 // - One run of a machine at a time, and none that begins by itself.
+// - A run is of whom it was begun by: nobody else sees, answers or stops it. Where who is here or the machine's keys are
+//   others, one that can still be stopped is; one that can't goes on unseen, and its record tells its own person.
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { UPDATE_LASTS_MS, UPDATE_ROOM_BYTES } from '@shared/daemon/confirmed';
 import { onlyUnread } from '@shared/daemon/unit-profile';
@@ -36,6 +38,15 @@ import { confirmed, keysOf, mayPress } from './right';
 import { ACT_MS, buildOfRelease, readActed, readThere, releaseThere, serviceScript, type MachineThere } from './service';
 
 const STOPS_MS = 15_000;
+/** The installer of the release that lies there, once the word comes; without it nothing begins. */
+const LYING_SH = [
+  'unset MAWS_USER_DATA MAWS_MAWSD_LABEL',
+  'since=',
+  '[ ! -r /proc/uptime ] || read -r since rest </proc/uptime',
+  'read -r word && [ "$word" = go ] || exit 90',
+  '[ -z "$since" ] || set -- "$@" --since "${since%%.*}"',
+  'exec "$@" </dev/null',
+].join('; ');
 
 export interface UpkeepDeps {
   /** The record's file. */
@@ -114,6 +125,12 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   const stateOf = (machine: MachineRef) => deps.states().find(({ ref }) => ref === machine);
   const linkOf = (machine: MachineRef): LinkRecord | null => (links ??= new Map(deps.links.read(null).map((link) => [link.ref, link]))).get(machine) ?? null;
   const certified = (machine: MachineRef) => deps.session.current()?.view.certificates().certs.some(({ body }) => body.machine === machine) === true;
+  /** Whether what was begun under it is whoever's is here; `other`: it is somebody else's, or under other keys; null: that can't be told now. */
+  function whose(machine: MachineRef, under: string): 'theirs' | 'other' | null {
+    const bound = deps.bound(machine);
+    return bound.is === 'unread' ? null : bound.is === 'bound' && bound.binding === under ? 'theirs' : 'other';
+  }
+  const seen = () => [...runs.values()].filter(({ told, under }) => whose(told.machine, under) === 'theirs');
   const going = (machine: MachineRef) => runs.get(machine)?.told.end === null;
 
   // ---- What is told ----
@@ -131,7 +148,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       const offer = going(machine.ref) ? null : offerOf(machine, { link: linkOf(machine.ref), app, line, certified: certified(machine.ref) });
       return offer === null ? [] : [offer];
     });
-    return { offers, runs: [...runs.values()].map(({ told }) => told) };
+    return { offers, runs: seen().map(({ told }) => told) };
   }
   let shown = '';
   function tell(): void {
@@ -143,18 +160,23 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     deps.told(next);
   }
   function moved(): void {
-    for (const [machine, { under }] of questions) {
-      const bound = deps.bound(machine);
-      if (bound.is !== 'unread' && (bound.is === 'none' || bound.binding !== under)) questions.delete(machine);
-    }
-    for (const [machine, { under, told }] of runs) {
-      const bound = deps.bound(machine);
-      if (told.end !== null && (bound.is === 'none' || (bound.is === 'bound' && bound.binding !== under))) runs.delete(machine); // what it found was found for another
+    for (const [machine, { under }] of questions) if (whose(machine, under) === 'other') questions.delete(machine);
+    for (const [machine, run] of runs) {
+      if (whose(machine, run.under) !== 'other') continue;
+      if (run.told.end !== null) runs.delete(machine); // what it found was found for another
+      else if (run.told.stoppable) halt(run, 'rebound');
     }
     kept.look();
     tell();
   }
   const offs = [deps.onStates(moved), deps.onBound(moved), deps.links.onChanged(() => ((links = null), tell()))];
+
+  function halt(run: Live, why: 'stopped' | 'rebound'): void {
+    run.stop.abort(why);
+    run.told = { ...run.told, stoppable: false };
+    run.talk.end();
+    void run.session?.close().catch(() => undefined);
+  }
 
   function hold(machine: MachineRef, question: Question extends infer Q ? (Q extends Question ? Omit<Q, 'id'> : never) : never): string {
     const id = String((asked += 1));
@@ -191,7 +213,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       log(`upkeep: ${act} of ${machine} ended ${end.is}${end.is === 'refused' ? ` ${end.why} at ${end.step}` : ''}`);
       over(end);
       set(run, { end, prompt: null, progress: null, stoppable: false });
-      kept.look();
+      moved();
     })();
     tell();
     return run.told.run;
@@ -205,7 +227,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     const refused = (why: UpkeepRefusal, values: Record<string, string> = {}, technical = ''): RunEnd =>
       ({ is: 'refused', why, step, values: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, talk.scrub(value)])), technical: talk.scrub(technical) });
     if (error instanceof Untold) return { is: 'unknown' };
-    if (run.stop.signal.aborted) return refused('stopped');
+    if (run.stop.signal.aborted) return refused(run.stop.signal.reason === 'rebound' ? 'rebound' : 'stopped');
     if (error instanceof Refused) return refused(error.why, error.values, error.technical);
     const { reason, values, technical } = failureOf(error);
     if (reason === 'cancelled') return refused('stopped', {}, technical);
@@ -241,6 +263,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     const there = await readThere(session);
     if (there.failed !== null) throw new Refused('unread', {}, there.failed);
     const { facts, key, identity, service } = there;
+    if (service.is === 'untold') throw new Refused('unread', {}, 'the service manager there names no process, and doesn’t say that there is none');
     if (targetOf(facts)?.platform !== 'linux') throw new Refused('unsupported', { os: facts.os, arch: facts.arch }, facts.userland32 ?? '');
     if (facts.ref !== machine) throw new Refused('another-ref');
     if (key === null || !keys.includes(key)) throw new Refused('another-key');
@@ -280,12 +303,16 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     };
     try {
       if (lies) {
-        // it lies there whole, so its own installer completes it, and nothing is copied
-        await lettingGo();
-        set(run, { step: 'acting' });
+        // it lies there whole, so its own installer completes it, and nothing is copied. Its last piece is one word, for which
+        // the command there waits, so that its time counts from then too
+        async function* word(): AsyncGenerator<Uint8Array> {
+          await lettingGo();
+          set(run, { step: 'acting' });
+          yield Buffer.from('go\n');
+        }
         const root = `${facts.home}/.local/share/maws/mawsd/releases/${current!}`;
         const args = [`${root}/runtime/bin/node`, `${root}/out/main/mawsd.js`, '--profile', facts.profile, '--label', DEFAULT_LABEL, 'install', '--json', '--unprivileged', '--if-newer', '--update', JSON.stringify(told)];
-        const ran = await session.run(remoteCommand({ sh: 'unset MAWS_USER_DATA MAWS_MAWSD_LABEL; exec "$@" </dev/null', args }), { timeoutMs: activateMs });
+        const ran = await session.run(remoteCommand({ sh: LYING_SH, args }), { stdin: word(), timeoutMs: activateMs });
         answer = readAnswer(ran.stdout);
         technical = `${ran.stdout}\n${ran.stderr}`.slice(-4_000).trim() || `mawsd install exited ${ran.code}`;
       } else {
@@ -313,6 +340,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       throw new Untold(); // it has all it needs: the connection ended, or its time here
     }
     if (answer === null) throw new Refused('broken-off', {}, technical);
+    if (!answer.ok && answer.reason === 'under-way') throw new Untold(); // its service manager is at the restart still
     if (answer.ok) return { is: answer.unit === 'unchanged' ? 'current' : 'in' };
     throw refusalOf(answer);
   }
@@ -441,6 +469,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
         const work = (run: Live, session: SshSession) => (question.act === 'update' ? update(run, session, record, question, keys) : serve(run, session, record, question, keys));
         const over = (end: RunEnd) => {
           if (end.is === 'in' || end.is === 'unknown') return record.end(end.is);
+          if (end.is === 'refused' && end.why === 'broken-off') return record.end('unknown'); // ended there in the middle, after the flip or before it
           if (!closed || end.is !== 'refused' || end.why !== 'stopped') record.drop(); // a quit leaves it, to be told that MAWS closed
         };
         return { is: 'begun', run: start(machine, question.under, link, question.act, work, over) };
@@ -449,20 +478,18 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       }
     },
     answer({ run, prompt, answer }) {
-      for (const { told, talk } of runs.values()) if (told.run === run && told.end === null) talk.answer(prompt, answer);
+      for (const { told, talk } of seen()) if (told.run === run && told.end === null) talk.answer(prompt, answer);
     },
     cancel(id) {
-      const run = [...runs.values()].find(({ told }) => told.run === id);
+      const run = seen().find(({ told }) => told.run === id);
       if (run === undefined || !run.told.stoppable) return false;
-      run.stop.abort();
-      set(run, { stoppable: false });
-      run.talk.end();
-      void run.session?.close().catch(() => undefined);
+      halt(run, 'stopped');
+      tell();
       return true;
     },
     dismiss(machine) {
-      if (going(machine)) return;
-      runs.delete(machine);
+      if (seen().some(({ told }) => told.machine === machine && told.end === null)) return;
+      if (!going(machine)) runs.delete(machine);
       questions.delete(machine);
       kept.dismiss(machine);
       tell();

@@ -12,11 +12,14 @@ import { barredBy } from './right';
 /** This app's own build. `sha` null: a tree without git, which has no release to give. */
 export interface AppBuild { version: string; sha: string | null; order: number | null; builtAt: string }
 
-/** The build the machine names itself, as far as it does; null: it says neither. */
+/**
+ * The build the machine names itself, as far as it does; null: it says neither. Both are of one handshake: what it said of
+ * itself may be of the build before. Only where the handshake names none is it its own word on this channel, a version alone.
+ */
 export function buildNamed({ build, capabilities, said }: MachineState): Build | null {
-  const maws = said?.heard?.facts?.parts.maws;
+  const heard = said?.heard;
   const commit = capabilities?.includes(MACHINE_SAYS_CAPABILITY) === true ? buildCommit(build) : null; // before that, what stands there is no commit
-  const version = maws?.version ?? (build === undefined ? null : (/^([0-9][0-9A-Za-z.-]{0,63})\+/.exec(build)?.[1] ?? null));
+  const version = build !== undefined ? (/^([0-9][0-9A-Za-z.-]{0,63})\+/.exec(build)?.[1] ?? null) : heard?.live === true ? (heard.facts?.parts.maws?.version ?? null) : null;
   return version === null && commit === null ? null : { version, commit };
 }
 
