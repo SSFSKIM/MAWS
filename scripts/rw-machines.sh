@@ -17,7 +17,7 @@ if [[ ${1:-} == --mac ]]; then
   node_modules/.bin/playwright test e2e/org-page.spec.ts -g 'Enroll this Mac|adding Mac offers' --output=test-results/rw11-code
   exit
 fi
-pin=9c0b0d8b2646489d6f550e73a24e13a38cc804f5
+pin=9c4bba6f9eb1de4b2e55ecc08ef8fcdbfb6c6f75
 if [[ ${1:-} != --play ]]; then
   sibling=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/../doperpowers
   archive=$(mktemp "$PWD/.rw-machines.XXXXXXXX")
