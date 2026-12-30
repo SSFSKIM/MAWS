@@ -11,8 +11,8 @@
 // anything of another lane's surface is declared):
 // - the session's lifecycle and its record, which the machine's own app runs (launch, stop, start, take over, delete, the
 //   setup intent, replays): a remote session starts from "+ Session" and resumes by a send;
-// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, flag settings, the working
-//   directory, the prompt history's append, a steer's cancel, the skills' reload);
+// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, the working
+//   directory, the prompt history's append);
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
 // - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
 // - the owner channel, attention's acknowledgement, the side thread's open and its send to the main conversation, and
@@ -59,11 +59,8 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   // the composer's extras
   'session.bash': notYet('! shell commands'),
   'session.memoryAppend': notYet('# memory notes'),
-  'session.applyFlagSettings': notYet('changing the session’s settings flags'),
   'session.setCwd': notYet('changing the working directory'),
   'session.history.append': notYet('adding to the prompt history'),
-  'session.reloadSkills': notYet('reloading skills'),
-  'session.tellAgent': notYet('messaging a subagent directly; it is messaged through its parent'), // the direct tell (ticket 862)
   // per window (P5 O8 M6a: a member's drafts are offered, kept per member on the machine)
   'session.setVisible': notYet('the machine’s own windows'),
   'session.ui.render': modWindows('that machine'),
@@ -109,6 +106,11 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
 
 /** The capability an endpoint lists once it serves the session acts the UX wave offers (UC-7.4). */
 export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
+/**
+ * RW10 G10: the capability of an endpoint that takes a word for one of a session's agents, Fast (`session.applyFlagSettings`,
+ * that one flag alone), Reload skills, and a plan's answer that names the mode after it.
+ */
+export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -190,6 +192,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
+  'session.tellAgent': RUN_ACTS_CAPABILITY,
+  'session.applyFlagSettings': RUN_ACTS_CAPABILITY,
+  'session.reloadSkills': RUN_ACTS_CAPABILITY,
   // UX wave U5b-2 (M8): the branch read, the commit read and the working-tree read (GIT_READS_CAPABILITY,
   // ./schema/git.ts); reads, so no ACT_WORDS row
   'git.branchCommits': 'rl2.git-reads',
@@ -251,6 +256,9 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
   'session.steer.cancel': { act: 'take back', done: 'taken back' },
   'session.steer.sendNow': { act: 'send now', done: 'sent now' },
+  'session.tellAgent': { act: 'write to this agent', done: 'sent', noun: 'Writing to this agent' },
+  'session.applyFlagSettings': { act: 'change Fast', done: 'changed', noun: 'Fast' },
+  'session.reloadSkills': { act: 'reload skills', done: 'reloaded', noun: 'Reload skills' },
   // UX wave U6f (decision 12, §D): a file outside a session's folders opened, saved, chosen with Open File… and listed
   'files.readOutside': { act: 'open this file', done: 'opened', noun: 'Opening this file' },
   'files.writeOutside': { act: 'save this file', done: 'saved', noun: 'Saving this file' },
@@ -309,6 +317,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
 /** The rank a `grade` refusal of `command` was made at: a by-effect command's offered form (an unarchive takes `manage`). */
 function refusedAt(command: CommandName): string | undefined {
   if (command === 'session.update') return 'manage';
+  if (command === 'session.applyFlagSettings') return 'converse'; // RW10 G10: Fast alone
   const grade = gradeOf(command);
   return typeof grade === 'object' ? grade.floor : grade;
 }

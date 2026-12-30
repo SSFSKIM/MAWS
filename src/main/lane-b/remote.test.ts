@@ -1797,6 +1797,77 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+// RW10 G10: what `rl2.run-acts` opens
+describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2.run-acts`)', () => {
+  const ACTS: Array<[string, Record<string, unknown>]> = [['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], ['session.applyFlagSettings', { settings: { fastMode: true } }], ['session.reloadSkills', {}]];
+
+  it.each(ACTS)('%s goes to the session’s live launch, carrying its capability, and says so of a machine too old for it', async (name, args) => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    l.link.onAct = settleWith({ state: 'done', result: null });
+    await l.cmd(name, { appSessionId: APP, ...args });
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: name, session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, ...args }, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.run-acts' }]);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'not-offered' });
+    expect(await l.cmd(name, { appSessionId: APP, ...args })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^Not (sent|changed|reloaded): update MAWS on mini and try again$/) } });
+  });
+
+  it('a word to an agent still out at the pending bound is being checked on, and its end is had by its name', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    const telling = l.cmd('session.tellAgent', { appSessionId: APP, agentId: 'a1', text: 'also the tests' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = (await telling) as unknown as { error: { issues: { pending: string } } };
+    expect(answered.error.issues.pending).toEqual(expect.any(String));
+    l.link.acts[0].settle({ state: 'done', result: { delivered: true } });
+    expect(await l.adapter.outcome(answered.error.issues.pending)).toEqual({ ok: true, value: { delivered: true } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('Fast refused for its grade names who may write there, not its owners', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
+    const refused = await l.cmd('session.applyFlagSettings', { appSessionId: APP, settings: { fastMode: true } });
+    expect(refused.ok ? '' : refused.error.message).toMatch(/^Not changed: /);
+    expect(refused.ok ? '' : refused.error.message).not.toContain('owners');
+  });
+
+  describe('a plan’s answer', () => {
+    const args = (more: Record<string, unknown>) => ({ appSessionId: APP, requestId: 'req-1', presentedEventId: permission.id, answer: { kind: 'plan', outcome: 'implement', feedback: null, ...more } });
+    const open = async (...lists: string[]) => {
+      const l = lab();
+      l.link.relink(['rl2.request-bound-answer', 'rl2.pressed-wakes', ...lists]);
+      await live(l);
+      l.link.onAct = settleWith({ state: 'done', result: { outcome: 'delivered' } });
+      return l;
+    };
+
+    it('naming the mode after it goes only to a machine that applies one', async () => {
+      const older = await open();
+      expect(await older.cmd('session.answer', args({ mode: 'acceptEdits' }))).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+      expect(older.link.acts).toEqual([]);
+      expect(await older.cmd('session.answer', args({}))).toMatchObject({ ok: true });
+      const l = await open('rl2.run-acts');
+      expect(await l.cmd('session.answer', args({ mode: 'acceptEdits' }))).toMatchObject({ ok: true });
+      expect(l.link.acts[0].request).toMatchObject({ args: { answer: { mode: 'acceptEdits' } }, requires: 'rl2.run-acts' });
+    });
+
+    it('refused for its grade says whose it is, where it names a mode or clears the conversation', async () => {
+      const l = await open('rl2.run-acts');
+      l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
+      for (const more of [{ mode: 'acceptEdits' }, { outcome: 'clear_and_implement' }]) {
+        expect(await l.cmd('session.answer', args(more))).toEqual({ ok: false, error: { code: 'internal', message: 'Not answered: only the session’s owners can do that', issues: { refusal: 'grade' } } });
+      }
+      const plain = await l.cmd('session.answer', args({}));
+      expect(plain).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+      expect(plain.ok ? '' : plain.error.message).not.toContain('owners');
+    });
+  });
+});
+
 // The UX wave U5b-2 (M8; docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md §D, decision 14): the
 // branch read, the commit read and the working-tree read go only on a channel whose capabilities were read and list
 // `rl2.git-reads`, each naming the session it is made for, which the endpoint's checkout rule bounds it by. While no
@@ -2162,13 +2233,14 @@ describe('an act pressed on what has ended', () => {
     ['session.queue.hold', { queueId: 'q1', held: true }], ['session.queue.remove', { queueId: 'q1' }],
     ['session.steer.cancel', { messageUuid: uuid }], ['session.steer.sendNow', { messageUuid: uuid }], ['maws.pane.answer', { requestId: 'r', result: { ok: true } }],
     ['session.forget', {}], ['session.setKeep', { keep: true }], ['session.generateTitle', { description: 'x', persist: true }],
+    ['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], // RW10 G10: an agent is its launch's
   ];
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
-    ['session.reloadPlugins', {}],
+    ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();

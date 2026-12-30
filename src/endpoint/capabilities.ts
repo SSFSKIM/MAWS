@@ -211,4 +211,5 @@ export const ENDPOINT_CAPABILITIES = [
   // machine what a restart or an update would stop (`machine.stops`), and takes the restart of a part (`machine.restart`).
   // A device asks neither, and offers no restart, unless its `h2` listed this.
   'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
+  'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;

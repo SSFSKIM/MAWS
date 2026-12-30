@@ -5,10 +5,10 @@
 // and implement": /clear runs in the terminal) is drawn greyed in place with its reason, and no key answers it; board
 // ticket 815: greyed, it keeps the keyboard, its reason its tip.
 // UX wave U1a §F (A12; l4-approvals-11): Implement names the mode the session will be in afterwards, the one it had
-// before Plan, which a plain allow restores; and where a mode can be chosen (a session MAWS runs on this Mac whose engine
-// host has this build's wire, and whose port carries a named mode) a menu on it lists the other modes an approval may
-// name, each sending its mode. Where none can be chosen on this Mac the button reads "Implement", today's card; on a
-// session another machine runs it names the mode that machine's status gives, with no menu.
+// before Plan, which a plain allow restores; and where a mode can be chosen (the session's port carries a named mode, and
+// on this Mac the engine host has this build's wire) a menu on it lists the other modes an approval may name, each sending
+// its mode. Where none can be chosen on this Mac the button reads "Implement", today's card; on a session another machine
+// runs it names the mode that machine's status gives, and has the menu where the port carries one (RW10 G10).
 import { DropdownMenu } from 'radix-ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PermissionMode } from '@shared/graph/enums';
@@ -46,7 +46,7 @@ export function planChoices({ prePlanMode, here, applies, carries }: { prePlanMo
   button: PermissionMode | null;
   menu: PermissionMode[];
 } {
-  const menu = here && applies ? NEXT_MODES.filter((mode) => mode !== prePlanMode && carries(mode)) : [];
+  const menu = !here || applies ? NEXT_MODES.filter((mode) => mode !== prePlanMode && carries(mode)) : [];
   return { button: prePlanMode !== null && (!here || menu.length > 0) ? prePlanMode : null, menu };
 }
 
@@ -66,8 +66,9 @@ export function PlanBody({ item, request, busy, submit, bindKeys, capability = c
 
   const prePlanMode = useSessions((s) => s.engine.get(item.appSessionId)?.prePlanMode ?? null);
   const applies = useHosts((s) => hostAppliesPlanMode(s.supervisor)); // the gate the port reads again: a change draws the card again
+  const here = onThisMac(item.appSessionId);
   const implementIn = (mode: PermissionMode) => toAnswer({ kind: 'plan', outcome: 'implement', mode });
-  const choices = planChoices({ prePlanMode, here: onThisMac(item.appSessionId), applies, carries: (mode) => capability(implementIn(mode)).available });
+  const choices = planChoices({ prePlanMode, here, applies, carries: (mode) => capability(implementIn(mode)).available });
   const implementGate = gated(capability(toAnswer({ kind: 'plan', outcome: 'implement' })));
   const feedbackGate = gated(capability(toAnswer({ kind: 'plan', outcome: 'keep_planning', feedback: feedback ?? '' })));
   const clearGate = gated(capability(toAnswer({ kind: 'plan', outcome: 'clear_and_implement' })));
@@ -75,7 +76,7 @@ export function PlanBody({ item, request, busy, submit, bindKeys, capability = c
   // An entry pressed after the gate turned (its menu drawn under the gate) sends nothing: the gate and the port are read
   // at the press, and the card is drawn again from the store without the menu.
   const implementInMode = (mode: PermissionMode) =>
-    hostAppliesPlanMode(useHosts.getState().supervisor) && capability(implementIn(mode)).available && submit(implementIn(mode), implementLabel(mode));
+    (!here || hostAppliesPlanMode(useHosts.getState().supervisor)) && capability(implementIn(mode)).available && submit(implementIn(mode), implementLabel(mode));
   const keepPlanning = () => {
     if (feedback === null) {
       setFeedback('');

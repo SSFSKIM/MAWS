@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { leaveRl2, overRl2 } from '../test-support/code-disk'; // RW10 G10
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -956,7 +958,7 @@ describe("a plan's next mode", () => {
     await waitFor(() => expect(answers()).toEqual([{ kind: 'plan', outcome: 'implement', feedback: null }]));
   });
 
-  it('on a session another machine runs names the mode its status gives, offers no menu and sends no mode', async () => {
+  it('on a session a machine too old to apply a mode runs names the mode its status gives, offers no menu and sends no mode', async () => {
     const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
     applyRemoteSession(remoteSessionState(REMOTE));
     inPlan(REMOTE, 'acceptEdits', OTHER_MACHINE);
@@ -968,6 +970,32 @@ describe("a plan's next mode", () => {
     expect(caret()).toBeNull();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Implement · Accept edits' }));
     await waitFor(() => expect(answers()).toEqual([{ kind: 'plan', outcome: 'implement', feedback: null }]));
+  });
+
+  // RW10 G10: this Mac's engine host has no say in it, whatever its build
+  it('on a session another machine runs offers that machine’s menu and sends the mode chosen; who may only approve gets neither it nor the clearing answer', async () => {
+    onTestFinished(leaveRl2);
+    useHosts.setState({ supervisor: otherWire });
+    const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+    applyRemoteSession(remoteSessionState(REMOTE));
+    overRl2(REMOTE, { capabilities: [RUN_ACTS_CAPABILITY] });
+    inPlan(REMOTE, 'acceptEdits', OTHER_MACHINE);
+    render(
+      <Pane>
+        <Card event={{ ...plan, id: 'app-remote:L1:9:0' as RequestEvent['id'] }} placement="card" item={itemFor(plan, REMOTE)} />
+      </Pane>,
+    );
+    const owned = (mine: boolean) => act(() => useSessions.setState((s) => ({ listed: new Map(s.listed).set(REMOTE, { ...s.listed.get(REMOTE)!, mine }) })));
+    const clearing = () => screen.getByRole('button', { name: 'Clear context and implement' }).getAttribute('aria-disabled') === 'true';
+    owned(false);
+    expect(caret()).toBeNull();
+    expect(clearing()).toBe(true);
+    owned(true);
+    expect(clearing()).toBe(false);
+    const user = userEvent.setup();
+    await user.click(caret()!);
+    await user.click(screen.getAllByRole('menuitem')[0]);
+    await waitFor(() => expect(answers()).toEqual([{ kind: 'plan', outcome: 'implement', feedback: null, mode: 'default' }]));
   });
 });
 

@@ -200,8 +200,8 @@ export async function setEffort(input: { appSessionId: AppSessionId; effort: Eff
 }
 
 // `session.applyFlagSettings` with the settings verbatim; a `fastMode` key is remembered until the init frame reports it.
-// Ticket 627: a session on another machine over RL2 takes none: the window's helper's sentence, and nothing is sent (the
-// selector greys its switch with it; a typed `/fast off` says it).
+// Ticket 627, RW10 G10: a machine that can't take it (an older one, one out of reach): the window's helper's sentence, and
+// nothing is sent (the selector greys its switch with it; a typed `/fast off` says it).
 export async function applyFlagSettings(input: { appSessionId: AppSessionId; settings: Record<string, unknown> }): Promise<ControlAnswer> {
   const unavailable = remoteUnavailableOf(input.appSessionId, 'session.applyFlagSettings');
   if (unavailable !== null) return { ok: false, error: unavailable, caption: null };
