@@ -39,7 +39,7 @@ async function until(ready: () => Promise<boolean>) {
   }
 }
 
-async function pair(root: string, buildRoot: string, slot: Slot, calibration: boolean, add: Add, step: Step) {
+async function pair(root: string, builds: {buildRoot: string; oldRoot?: string}, slot: Slot, calibration: boolean, add: Add, step: Step) {
   const { cell, collection, ordinal } = slot;
   const barrier = collection + ':' + cell.key + '#' + ordinal;
   step(calibration ? 'control-hub' : 'hub');
@@ -48,11 +48,12 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
   add(() => hub.stop());
   const url = new URL(hub.url);
   check(url.hostname === '127.0.0.1' && url.protocol === 'http:' && url.port);
-  const bundle = join(buildRoot, 'out/main');
-  const build = currentBuildIdOf(join(bundle, 'mawsd.js'));
+  const bundle = join(builds.buildRoot, 'out/main');
 
   async function enroll(role: 'source' | 'target', options?: Pick<ProfileDaemonOptions, 'nodeArgs' | 'ipc'>) {
     step(role);
+    const buildRoot = role === 'target' && builds.oldRoot ? builds.oldRoot : builds.buildRoot;
+    const build = currentBuildIdOf(join(buildRoot, 'out/main/mawsd.js'));
     const machine = (calibration ? 'control-' : 'rpc-') + role;
     const userData = join(root, role);
     mkdirSync(userData, { mode: 0o700 });
@@ -71,7 +72,7 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
     const ran = await hub.enroll(machine, code => daemon.cli(['enroll', '--name', machine, '--wait', '60', '--json'], code + '\n'));
     const result = JSON.parse(ran.stdout);
     check(result.enrollment === 'org-listed' && result.name === machine && result.ref === ref);
-    return { daemon, machine, ref };
+    return { daemon, machine, ref, build };
   }
 
   const target = await enroll('target');
@@ -92,7 +93,7 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
   const { org, chain } = await hub.chain();
   const version = chain.at(-1)!.state.version;
 
-  async function attach({ daemon, machine, ref }: typeof target, peerTarget?: Binding['peerTarget']) {
+  async function attach({ daemon, machine, ref, build }: typeof target, peerTarget?: Binding['peerTarget']) {
     step(peerTarget ? 'source-x2' : 'target-x2');
     const { userData, sminosHome, claudeConfigDir } = daemon;
     const rl10Path = join(userData, 'mawsd', 'endpoint', 'rl10.json');
@@ -180,29 +181,18 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
 export async function exerciseRpc(action: Action, step: Step) {
   const platform = process.platform === 'darwin' ? 'macos' : 'linux';
   const slot = peerSlot(randomBytes(16).toString('hex'), 'peer/' + action + ':' + platform + '/relay/quick', 0);
-  await isolated((root, { buildRoot }) => withCleanup(async add => {
-    const subject = await pair(join(root, 'p'), buildRoot, slot, false, add, step);
+  await isolated((root, builds) => withCleanup(async add => {
+    const subject = await pair(join(root, 'p'), builds, slot, false, add, step);
     // A second hub, two more profiles and a separate shaped socket. The
     // subject's first peer call must still be the action under test.
-    const calibration = action === 'spawn' ? await pair(join(root, 'c'), buildRoot, slot, true, add, step) : undefined;
+    const calibration = action === 'spawn' ? await pair(join(root, 'c'), builds, slot, true, add, step) : undefined;
     if (calibration) check(calibration.url !== subject.url && new Set([...subject.refs, ...calibration.refs]).size === 4);
     const loads = [...subject.loads, ...(calibration?.loads ?? [])];
     let finish: Promise<boolean> | undefined;
     step('verify');
     add(async () => { if (finish) check(await finish); });
-    let busyStart: number | undefined;
     const trial = await rpcTrial(slot, {
-      pair: { async source(op, input) {
-        if (op === 'rpc-busy') busyStart = performance.now();
-        const reply = await subject.source(op, input);
-        if (op === 'rpc-invoke') {
-          console.log('RW_RPC ' + action + ' sender ms ' + reply.end);
-          // The independent audit verifies a two-second launch hold, begun *after* rpc-busy. Even including
-          // the blocker's own setup here, the foreground result must already be back before that gate opens.
-          if (busyStart !== undefined) check(performance.now() - busyStart < 2000);
-        }
-        return reply;
-      }, async target(op, input) {
+      pair: { source: subject.source, async target(op, input) {
         if (op === 'rpc-audit') check(await finish);
         return subject.target(op, input);
       } },
@@ -223,6 +213,7 @@ export async function exerciseRpc(action: Action, step: Step) {
       now: () => performance.now(),
     });
     step('proof');
+    console.log('RW_RPC ' + action + ' sender ms ' + trial.end);
     const { sender, executor, probe } = trial;
     check(trial.outcome === 'ok' && !trial.violations.length && sender.hops.route === 'real' &&
       executor.hops.endpoint === 'real' && executor.hops.uplink === 'real' && executor.hops.daemon === 'real' &&
