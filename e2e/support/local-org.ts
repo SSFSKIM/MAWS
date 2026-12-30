@@ -34,6 +34,8 @@ export interface LocalOrg {
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
    * in a successor the admin signs. */
   revokeClient(): Promise<void>;
+  /** A change to the org's state, signed by the admin (who owns what, who is a member). */
+  amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
@@ -43,7 +45,7 @@ export interface LocalOrg {
 
 // What the bundle of local-hub.ts gives, as far as this module uses it.
 type IssuedCode = { code: string; k: Uint8Array; enrollment: string };
-type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; devices: Record<string, unknown>[] }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
+type OrgStateLike = { version: number; org: string; root: { keys: string[]; recoveryPub: string }; members: { id: string; email?: string; role?: string; devices: Record<string, unknown>[] }[]; machines: { ref: string; owners: string[] | 'org' }[]; revoked: { keyId: string; holder: Record<string, unknown> }[] };
 type Member = {
   readonly id: string;
   readonly admin: { org: string };
@@ -82,6 +84,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     let client: string | undefined;
     return {
       url: hub.url,
+      amend: (what, edit) => member.amend(what, edit),
       async revokeClient() {
         const lost = (await member.head()).state.members.find(m => m.id === member.id)?.devices.find(d => d.id === client);
         if (!client || lost === undefined) throw new Error('missing scratch device');

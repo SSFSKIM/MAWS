@@ -11,6 +11,7 @@ import { isolatedGitEnv } from '../../test/support/git-env';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
 import { chooseMachine, composerOf, invoke, keepMainLines, machineOf, main, mainSaid, newChatInNoProject, paneSaid, placeItem, projectChip, quoting } from './remote-page';
 import { B_NAME, startRemoteScene, type RemoteScene } from './remote-scene';
+import type { NativeRoute } from '../../test/support/rw/route';
 import type { FarMachine } from './rw/far-machine';
 import { openSurface, surface } from './shell';
 import { SideJournal } from './side-replay';
@@ -56,6 +57,8 @@ export interface SceneOptions {
   aUserData: string;
   env?: Record<string, string>;
   untrusted?: string;
+  /** Folders trusted on B beside those a chat starts in: a linked worktree's trust is its repository's. */
+  trusted?: string[];
   /** Where the pictures go, under test-results/. */
   shots?: string;
   /** B on another computer (./rw/far-machine.ts); this one when absent. */
@@ -67,6 +70,8 @@ export interface SceneOptions {
   aRoot?: string;
   /** A second app of the same person: its profile. */
   secondUserData?: string;
+  /** A way to B of a given make (its first launch's), in place of this computer's own loopback. */
+  route?: NativeRoute;
 }
 
 /** B with `folders` in its home and one replay a start, in turn, and A over `carrier`. */
@@ -84,7 +89,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
     journal.turn(reply);
     return [...(trust ? [join(ground.tree, TRUST_BOOTSTRAP)] : []), ground.put(journal.write(journals, `b-start-${i}`))];
   });
-  const trusted = [...new Set(starts.map((s) => s.folder))].filter((folder) => folder !== opts.untrusted);
+  const trusted = [...new Set([...starts.map((s) => s.folder), ...(opts.trusted ?? []).map((name) => join(bHome, name))])].filter((folder) => folder !== opts.untrusted);
   const files = {
     '.claude.json': JSON.stringify({ hasCompletedOnboarding: true, projects: Object.fromEntries(trusted.map((folder) => [folder, { hasTrustDialogAccepted: true }])) }),
     'settings.json': JSON.stringify({ permissions: { defaultMode: 'default' } }),
@@ -94,6 +99,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
     aUserData: opts.aUserData,
     ...(opts.secondUserData !== undefined && { secondUserData: opts.secondUserData }),
     directPipe: true,
+    ...(opts.route && { route: opts.route }),
     ...(opts.far && { elsewhere: await opts.far.elsewhere(files) }),
     b: {
       root: '/tmp',
@@ -105,16 +111,22 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
     },
   }));
   const { b } = scene;
+  opts.route?.bindTarget(b.ref);
   const ways = [scene.aHub, scene.aDirect!];
   let page!: Page;
   const linkIs = (state: 'up' | 'not up') =>
     expect.poll(async () => { const link = await machineOf(page, b.ref); return state === 'up' ? `${link?.state} ${link?.carrier}` : link?.state === 'up' ? 'up' : 'not up'; }, { timeout: 90_000, intervals: [100], message: `A's link to B is ${state}\n${mainSaid(page)}` }).toBe(state === 'up' ? `up ${carrier}` : 'not up');
-  const launch = async () => {
-    const a = (held.a = await launchMaws({ userData: opts.aUserData, ...(opts.aRoot !== undefined && { root: opts.aRoot }), env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } }));
+  const launch = async (which: 'first' | 'second' = 'first') => {
+    const a = await launchMaws({ userData: which === 'first' ? opts.aUserData : opts.secondUserData!, ...(opts.aRoot !== undefined && { root: opts.aRoot }), env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct', which), MAWS_MACHINE_NAME: which === 'first' ? 'A' : 'C', MAWS_E2E_STEP_UP: 'accept' } });
     keepMainLines(a);
-    page = a.page;
+    turnTo(a);
     await linkIs('up');
     return page;
+  };
+  /** The app the scene's words are about from here on. */
+  const turnTo = (a: MawsLaunch) => {
+    held.a = a;
+    page = a.page;
   };
   await launch();
   type Live = { appSessionId: string; engineSessionId: string | null };
@@ -124,7 +136,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
   const shots = join(REPO_ROOT, 'test-results', opts.shots ?? 'rw9-f6');
   mkdirSync(shots, { recursive: true });
   return {
-    b, bHome, repo, ground, scene, ways, launch, linkIs, said, running,
+    b, bHome, repo, ground, scene, ways, launch, turnTo, linkIs, said, running,
     /** B's MAWS started again after `begun` starts: its replays are counted by a run of it, so it is given those left. */
     restartB: (begun: number, between?: () => void) => b.restart({ ...(between && { between }), env: { MAWS_E2E_REPLAY_FIXTURES: fixtures.slice(begun).join(',') } }),
     get page() { return page; },

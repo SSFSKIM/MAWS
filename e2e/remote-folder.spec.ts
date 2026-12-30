@@ -48,7 +48,7 @@ for (const carrier of ['relay', 'direct'] as const) {
           git update-ref refs/remotes/origin/main HEAD; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
           git worktree add -q -b side ${q(join(bHome, NAME))}`);
         return [{ folder: join(bHome, NAME), reply: REPLY }];
-      }, held, { root, aUserData, shots: 'rw9-f7', ...(far && { far }), ...(engine !== undefined && { engine }) });
+      }, held, { root, aUserData, shots: 'rw9-f7', trusted: [START_REPO], ...(far && { far }), ...(engine !== undefined && { engine }) });
       const { b, ground, ways } = s;
       const port = await quietPort();
       if (far) {
