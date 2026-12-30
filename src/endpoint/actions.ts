@@ -138,7 +138,7 @@ const ENDED: ReadonlySet<unknown> = new Set(['exiting', 'exited']);
  */
 export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
-const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.projects.relocate']);
+const OPENED_ACTS: ReadonlySet<string> = new Set(['session.addDirectory', 'session.projects.addFolder', 'session.projects.relocate']);
 
 /**
  * P5 O7 M5a: the engine host's ledger command for an act with no session (an artifact's write), and the answer of a host
@@ -617,6 +617,12 @@ export class Actions {
       return;
     }
 
+    // The services' ledger covers both the engine change and its record. As for an engine act,
+    // the sealed context must be that of the session whose rank was checked.
+    if (action.action === 'session.addDirectory') {
+      if (action.context?.lane !== 'B' || decision.target?.lane !== 'B' || !decision.setup) return refuse('malformed');
+      if (action.context.engineSessionId !== decision.target.session) return refuse('context');
+    }
     if (row.executor === 'machine' || row.executor === 'pty-host') {
       // P5 O7 M5c: an artifact act's claim names the artifact authorization placed.
       const onArtifact = row.executor === 'machine' && row.target === 'artifact';

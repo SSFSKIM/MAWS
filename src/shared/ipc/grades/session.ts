@@ -38,6 +38,8 @@ export const grades = {
   'session.setModel': 'converse',
   'session.setEffort': 'converse',
   'session.setThinking': 'converse',
+  'session.addDirectory': 'manage',
+  'session.applyDirectory': 'internal',
   'session.applyFlagSettings': { floor: 'manage', byEffect: true }, // graded by the settings it applies (no arbitrary flags)
   'session.stopTask': 'converse',
   'session.rewind': 'manage',

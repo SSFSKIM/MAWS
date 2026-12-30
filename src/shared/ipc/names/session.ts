@@ -31,7 +31,7 @@ export const commands = [
   // P2-C end
   // P2-A start (2026-10-09)
   'session.observedFacts',
-  'session.acquire',
+  'session.acquire', 'session.addDirectory',
   // P2-A end
   'session.recentTurns', // P2-D (2026-10-09): the resume chooser's preview read
   'session.setKeep', // P5 O2 M2: the owner's Keep running mark
@@ -52,7 +52,7 @@ export const commands = [
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
 // RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
-export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+export const mainOnlyCommands = ['session.applyDirectory', 'session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
   'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',

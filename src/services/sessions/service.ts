@@ -12,6 +12,9 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D5): `create` seeds a new intent's
 // set of MAWS's tools from the machine's default; `patch` refuses a set on a fork and drops the key at the full set.
 import { NO_USER_DEFAULTS } from '../settings/user-engine-defaults'; // W3
+import { realpath } from 'node:fs/promises';
+import { checkSetupDirectory, thisGuard } from '../machine/setup';
+import type { Action } from 'org-protocol';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
@@ -24,7 +27,7 @@ import type { FirstMessage, ForkTarget, Location, SetupIntent, SetupIntentPatch 
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import { isNoClient, NO_CLIENT_REASON } from '@shared/client/port';
-import type { ClientRef, Reader } from '@shared/ipc/client';
+import type { ClientRef, HandlerOp, Reader } from '@shared/ipc/client';
 import type { ArchiveOutcome, DeleteOutcome, StartOptions } from '@shared/ipc/schema/session';
 import { emptyProgress, HostError, hostCall, STOP_WAIT_MS, WATCHDOG_MS, type SessionServiceDeps } from './context';
 import { DeletionManifests, type DeletionManifest } from './delete-manifest';
@@ -1469,6 +1472,32 @@ export class SessionService {
   // U9 (R9): `reader`, a remote rename's (the endpoint's), whose own reading of the record is the answer
   rename(appSessionId: AppSessionId, title: string, reader?: Reader): Promise<{ record: SessionRecord; via: 'engine' | 'override' }> {
     return this.serial(appSessionId, async () => renameRecord(await this.ready(), appSessionId, title, reader));
+  }
+
+  async addDirectory(input: CommandInput<'session.addDirectory'>, op?: HandlerOp): Promise<CommandOutput<'session.addDirectory'>> {
+    const appSessionId = input.appSessionId as AppSessionId;
+    const sealed = (op?.action as Action | undefined)?.context;
+    if (op && sealed?.lane !== 'B') throw new Error('The session the folder was chosen for isn’t known.');
+    const context = sealed?.lane === 'B' ? { launchId: sealed.launchId, engineSessionId: sealed.engineSessionId } : null;
+    const directory = op ? input.directory : await realpath(input.directory);
+    return this.serial(appSessionId, async () => {
+      const s = await this.ready();
+      if (op) await checkSetupDirectory(directory, input.opened ?? [], thisGuard(), { trustFiles: false });
+      try {
+        await hostCall(s.dispatch, 'session.applyDirectory', { appSessionId, directory, context });
+      } catch (error) {
+        if (error instanceof HostError && error.code === 'unknown_command') throw new Error('The engine host is finishing an update. Try again once it has handed the session over.');
+        throw error;
+      }
+      try {
+        if (op) await checkSetupDirectory(directory, input.opened ?? [], thisGuard(), { trustFiles: false });
+        s.sessions.addDirectory(appSessionId, directory);
+        return { saved: true };
+      } catch (error) {
+        this.log(`The engine added a folder but the session record could not keep it: ${String(error)}`);
+        return { saved: false };
+      }
+    });
   }
 
   async revealPath(path: string, client: ClientRef | null): Promise<void> {

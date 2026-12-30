@@ -19,17 +19,20 @@ export type AddDirectoryPhase = 'idle' | 'choosing' | ChipPhase;
 export const ADDING_DIRECTORY = 'Adding the directory…';
 const WAIT: Partial<Record<AddDirectoryPhase, string>> = { starting: STARTING_SESSION, applying: ADDING_DIRECTORY };
 
-export function useAddDirectory(directories: ChipBinding<string[]>, cwd: string, client: MawsBridge = ipc): { add(): Promise<void>; disabled: string | null; busy: boolean; wait: string | null } {
+export function useAddDirectory(directories: ChipBinding<string[]>, cwd: string, client: MawsBridge = ipc): { add(chosen?: string): Promise<void>; disabled: string | null; busy: boolean; wait: string | null } {
   const [phase, setPhase] = useState<AddDirectoryPhase>('idle');
   const disabled = directories.disabled;
   const busy = phase !== 'idle';
-  const add = async () => {
+  const add = async (chosen?: string) => {
     if (disabled !== null || busy) return;
     setPhase('choosing');
     try {
-      const picked = await client.invoke('layout.pickFiles', { kind: 'directory', directory: cwd === '' ? null : cwd, multiple: false });
-      if (!picked.ok) return void toast({ level: 'warning', text: picked.error.message, actions: [], dismissible: true });
-      const dir = picked.value.files[0]?.path;
+      let dir = chosen;
+      if (dir === undefined) {
+        const picked = await client.invoke('layout.pickFiles', { kind: 'directory', directory: cwd === '' ? null : cwd, multiple: false });
+        if (!picked.ok) return void toast({ level: 'warning', text: picked.error.message, actions: [], dismissible: true });
+        dir = picked.value.files[0]?.path;
+      }
       if (!dir || directories.value.includes(dir)) return;
       setPhase('applying');
       const result = await directories.set([...directories.value, dir], setPhase);

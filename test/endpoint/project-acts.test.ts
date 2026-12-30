@@ -72,6 +72,7 @@ const claimed = (f: Fixture, name: string) => f.spine.claimed.filter((c) => c.na
 describe('the project acts over the network', () => {
   it('adding a session folder takes both ownerships and passes only the checked path', async () => {
     const { f, a, b, home } = await setup();
+    f.spine.handle('session.addDirectory', () => ({ saved: true }));
     const app = 'app-directory';
     const s = f.host.add(app);
     f.spine.set(app, s.engineSessionId);

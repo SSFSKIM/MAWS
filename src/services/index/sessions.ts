@@ -749,6 +749,16 @@ export class SessionStore {
     });
   }
 
+  // Only the chosen folder, never the rest of the engine's permission list.
+  addDirectory(appId: AppSessionId, directory: string): void {
+    this.db.transaction(() => {
+      const row = this.row(appId);
+      const held = JSON.parse(row.additional_directories) as string[];
+      if (held.includes(directory)) return;
+      if (this.write(row, { additional_directories: JSON.stringify([...held, directory]) })) this.changed(appId, 'update');
+    });
+  }
+
   // The pull requests a status says the session created: those the row lacks are added, and nothing ever takes one out.
   addPullRequests(appId: AppSessionId, created: readonly CreatedPull[]): void {
     this.db.transaction(() => {

@@ -13,6 +13,7 @@
 // binds the "+" menu's Tools submenu, the set of MAWS's tools it starts with, where that choice is honoured (a spine
 // that knows it, the chat starting on its own machine); a fork, a started or ended session and every other case bind
 // no submenu.
+import { workspaceDirectoriesOf } from '@shared/sessions/directories';
 import type { Effort } from '@shared/engine/launch-spec';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -175,10 +176,7 @@ export interface LiveReads {
   asked?: HeldAsk | null;
 }
 
-// `list_permission_rules`'s workspace directories as paths (the wire types them loosely: a path, or an object naming one).
-export function workspaceDirectoriesOf(raw: readonly unknown[]): string[] {
-  return raw.flatMap((d) => (typeof d === 'string' ? [d] : typeof d === 'object' && d !== null && typeof (d as { path?: unknown }).path === 'string' ? [(d as { path: string }).path] : []));
-}
+export { workspaceDirectoriesOf } from '@shared/sessions/directories';
 
 // P2-A (2026-10-09; the execution document §5.6): a record with no ready process is writable by its availability: a
 // model, effort, mode or directory choice starts the session (`chip`) and then applies as a live one's does; only a
@@ -217,7 +215,7 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
   const shownEffort = reads.effort !== undefined ? reads.effort : status ? status.effort : (EffortSchema.safeParse(record?.effort).data ?? null);
   // UX wave U4a (decision 19): Fast while the engine's status says fast mode is on; a record alone says none
   const named = (id: string | null) => modelName(id, names, { effort: shownEffort, fast: status?.fastMode.state === 'on' });
-  const directories = [...(reads.directories ?? record?.additionalDirectories ?? [])];
+  const directories = [...new Set([...(reads.directories ?? []), ...(record?.additionalDirectories ?? [])])];
   return {
     // W9 (H2): the recorded branch only until git has answered; then git's, "detached", or none for a non-repository.
     // UX wave U8c-2 (M4 decisions 1, 3 and 10): the checkout the agent works in and the branch recorded for it, from the
@@ -258,6 +256,7 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       set: async (next, progress) => {
         const refused = await acquired(progress); // P2-A
         if (refused) return refused;
+        if (!acquires) return addOneDirectory(client, appSessionId, next, directories, reads);
         const rules = await client.invoke('session.listPermissionRules', { appSessionId });
         if (!rules.ok) return { ok: false, error: rules.error.message };
         const held = workspaceDirectoriesOf(rules.value.state.workspaceDirectories);
@@ -270,6 +269,16 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
     },
     tools: null, // board ticket 421: a started session keeps the set it started with (D1)
   };
+}
+
+async function addOneDirectory(client: MawsBridge, appSessionId: EngineSessionStatus['appSessionId'], next: string[], held: string[], reads: LiveReads): Promise<HookResult> {
+  const directory = next.find((dir) => !held.includes(dir));
+  if (!directory) return { ok: true };
+  const result = await client.invoke('session.addDirectory', { appSessionId, directory });
+  if (!result.ok) return { ok: false, error: result.error.message };
+  reads.refresh?.();
+  if (!result.value.saved) return { ok: false, error: 'The folder was added, but couldn’t be saved. It’s available until this chat next starts.' };
+  return { ok: true };
 }
 
 // A session's chips over what it last ran (`useLastRun`, ../../sessions/observed.ts), where neither its record nor its bridge

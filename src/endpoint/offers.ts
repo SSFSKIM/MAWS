@@ -577,6 +577,7 @@ export const OFFERS: Offers = {
     'session.reloadSkills': laneB('act'),
     'session.bash': { ...laneB('act'), accepts: (input) => typeof (input as { cwd?: unknown })?.cwd === 'string' },
     'session.memoryAppend': laneB('act'),
+    'session.addDirectory': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'directory']) },
     'fs.subagents': laneB('call'),
     'fs.workflows': laneB('call'),
     'session.operations': laneB('call'),

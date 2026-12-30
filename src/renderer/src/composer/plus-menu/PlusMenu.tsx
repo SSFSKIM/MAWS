@@ -15,6 +15,8 @@
 import { DropdownMenu } from 'radix-ui';
 import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { DirectorySheet } from '../frame/DirectorySheet';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
@@ -60,6 +62,11 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
   const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
   const addDirectory = useAddDirectory(directories ?? NO_DIRECTORIES, cwd);
+  const [choosing, setChoosing] = useState<AppSessionId | null>(null);
+  const chooseDirectory = () => {
+    if (appSessionId && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine) setChoosing(appSessionId);
+    else void addDirectory.add();
+  };
   const connectors = useConnectorMenu(appSessionId, { enabled: open });
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
@@ -114,7 +121,7 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
             {picker('files')}
             {picker('photos')}
             {directories && (
-              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ACTION}>
+              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={chooseDirectory} className={ACTION}>
                 <FolderIcon className="size-4" />
                 <span className="flex min-w-0 flex-col">
                   <span>{ADD_DIRECTORY}</span>
@@ -136,6 +143,9 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
       </DropdownMenu.Root>
       {/* P2-A (2026-10-09): a directory chosen on a session with no ready process starts it first, shown beside the "+";
           the word cut (C20): the quiet spinner, named by the wait's words, while it starts and while the directory is applied */}
+      {choosing !== null && appSessionId === choosing && (
+        <DirectorySheet appSessionId={choosing} close={() => setChoosing(null)} use={(path) => { setChoosing(null); void addDirectory.add(path); }} />
+      )}
       {addDirectory.wait !== null && (
         <span data-add-directory-phase="" className="inline-flex size-7 items-center justify-center">
           <QuietSpinner label={addDirectory.wait} />

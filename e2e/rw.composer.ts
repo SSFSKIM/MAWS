@@ -1,6 +1,6 @@
 // RW10 G10. A chat MAWS runs on B, used from A: what a local one takes, taken there. The real app, B's real daemon and
 // engine host, and a replayed engine that goes on only at the very request each press must become.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -10,6 +10,7 @@ import { launchMaws, type MawsLaunch } from './support/launch';
 import { chatText, composerOf, keepMainLines, main, mainSaid, quoting } from './support/remote-page';
 import { cleanupAll, linkOf, trust } from './support/remote-latency-page';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
+import { openSurface } from './support/shell';
 import { openFolds, showProjectList, sidebarOf } from './support/sidebar';
 import { SideJournal } from './support/side-replay';
 
@@ -21,6 +22,10 @@ for (const carrier of ['direct', 'relay'] as const) {
     const aUserData = join(root, 'a');
     const cwd = join(root, 'checkout');
     for (const dir of [aUserData, cwd]) mkdirSync(dir);
+    const home = join(root, 'home');
+    const extra = join(home, 'Reference');
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(extra, 'glossary.md'), 'Notes for this chat');
     const journal = new SideJournal(SESSION, cwd);
     journal.turn('Ready for commands.');
     journal.bash();
@@ -31,11 +36,15 @@ for (const carrier of ['direct', 'relay'] as const) {
       { kind: 'project', label: 'Project instructions', path: projectFile, exists: false, description: '' },
     ];
     for (let i = 0; i < 3; i++) journal.read({ subtype: 'get_memory_dialog' }, { files, folders: [] });
+    const rules = (workspaceDirectories: string[]) => journal.read({ subtype: 'list_permission_rules' }, { state: { rules: [], workspaceDirectories, originalCwd: cwd, managedOnly: false } });
+    rules([]);
+    journal.read({ subtype: 'apply_flag_settings', settings: { permissions: { additionalDirectories: [extra] } } }, {});
+    rules([extra]);
     const route = new NativeRoute(`macos/${carrier}/quick`);
     let scene: RemoteScene | undefined;
     let client: MawsLaunch | undefined;
     try {
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(root, 'b-session'), DISABLE_AUTOUPDATER: '1' }, prepare: trust(cwd) } });
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { HOME: home, MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(root, 'b-session'), DISABLE_AUTOUPDATER: '1' }, prepare: trust(cwd) } });
       const { b } = scene;
       route.bindTarget(b.ref);
       await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
@@ -105,6 +114,26 @@ for (const carrier of ['direct', 'relay'] as const) {
         await page.getByRole('menuitem', { name: /Project instructions/ }).click();
         await main(page).getByRole('button', { name: 'Save to memory' }).click();
         await quoting(expect.poll(() => { try { return readFileSync(projectFile, 'utf8'); } catch { return ''; } }, { timeout: 30_000 }).toBe('\n- Use the project formatter.\n'), said);
+      });
+      await test.step('Add directory chooses on B, and its record, Files and @ all gain the folder', async () => {
+        await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
+        await page.getByRole('menuitem', { name: 'Add directory…', exact: true }).click();
+        const sheet = page.getByRole('dialog', { name: 'Add a folder on B' });
+        await sheet.getByRole('button', { name: 'Reference' }).click();
+        await expect(sheet.getByText('~/Reference')).toBeVisible();
+        await picture('directory');
+        await sheet.getByRole('button', { name: 'Use this folder' }).click();
+        const record = () => b.request<{ additionalDirectories: string[] }>('session.get', { appSessionId: app });
+        await quoting(expect.poll(async () => (await record()).additionalDirectories, { timeout: 30_000 }).toEqual([extra]), async () => `${said()}\n${await page.locator('body').innerText()}`);
+        await openSurface(page, 'Files');
+        await quoting(expect(page.locator(`[data-files-tree] [data-path="${extra}"]`).first()).toBeVisible({ timeout: 30_000 }), said);
+        await composerOf(page).click();
+        await page.keyboard.type('@glossary');
+        await quoting(expect(page.getByRole('option').filter({ hasText: 'glossary.md' }).first()).toBeVisible({ timeout: 30_000 }), said);
+        await picture('directory-files');
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.press('Backspace');
       });
       if (carrier === 'direct') {
         await b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.composer-acts' } });
