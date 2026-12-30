@@ -55,6 +55,16 @@ const enrollRan = (h: Harness) => h.session?.ran.filter((r) => r.command.include
 const outward = (h: Harness) => [...h.statuses.map((s) => JSON.stringify(s)), JSON.stringify(h.run.status()), ...h.logs];
 
 describe('§11: the run, step by step', () => {
+  it('asks the hub when the machine reports its key posted, without waiting for the next scheduled poll', async () => {
+    const h = await world({ pollMs: 5_000 });
+    const run = await ready(h);
+    const before = h.clock.now;
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status().outcome).toMatchObject({ kind: 'added', ref: h.machine.ref });
+    expect(h.clock.now - before, 'no wait for a key already posted').toBe(0);
+  });
+
   it('connecting → checking → ready; Install → installing → enrolling → approving → done, with one confirmation and one Touch ID', async () => {
     const h = await world({ machine: { claude: false } });
     const run = await ready(h);
