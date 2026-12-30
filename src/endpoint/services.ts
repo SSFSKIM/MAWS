@@ -138,6 +138,8 @@ export interface EndpointModule {
    * it is allocated. Absent from a module that has none: every mode is refused.
    */
   aboveCeiling?(mode: string): boolean;
+  /** On an enrolled Mac only: sminos's standing, not a grant of remote access. */
+  historyEnded?(conversation: string): Promise<boolean>;
 }
 
 /**

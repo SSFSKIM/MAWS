@@ -99,18 +99,20 @@ describe('history.window', () => {
     const file = new MemoryFileReader(lines(user('a', null)));
     const ref = endableClientRef('window');
     const client = setup(file, undefined, undefined, ref);
-    const blocked = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    let block!: () => void;
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { block = resolve; });
+    const released = new Promise<void>(resolve => { resume = resolve; });
     const read = file.read.bind(file);
     file.read = async (...args) => {
-      blocked.resolve();
-      await resume.promise;
+      block();
+      await released;
       return read(...args);
     };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const answer = client.read(place('a'));
-      await blocked.promise;
+      await blocked;
       if (cause === 'stop') client.stop();
       if (cause === 'disconnect') ref.end();
       if (cause === 'lost file') {
@@ -119,7 +121,7 @@ describe('history.window', () => {
       }
       expect(await answer).toEqual({ is: 'stale' });
     } finally {
-      resume.resolve();
+      resume();
       client.stop();
       vi.useRealTimers();
     }

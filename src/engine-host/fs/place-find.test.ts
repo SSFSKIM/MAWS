@@ -176,7 +176,7 @@ describe('history.find', () => {
     const text = filler.slice(0, cut - 10) + 'needle needle needle' + filler.slice(cut + 10);
     const { all, window, stop } = setup(user('u', null, text));
     const page = await window(from, 8192);
-    const edge = direction === 'earlier' ? page.before! : page.after;
+    const edge = direction === 'earlier' ? page.before! : page.after!;
     expect(await all('needle', { branch: page.branch, edge }, direction)).toEqual([
       ['u', undefined, cut - 3], ['u', undefined, direction === 'earlier' ? cut - 10 : cut + 4],
     ]);

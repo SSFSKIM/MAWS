@@ -80,8 +80,8 @@ export class Places {
   // The client backs off after “reading”. Give a quick cold read a chance
   // to answer this ask; a stalled one must not retain any departed waiters.
   private async wait(lease: Lease, client?: ClientRef): Promise<boolean> {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const wake = () => resolve();
+    let wake!: () => void;
+    const promise = new Promise<void>(resolve => { wake = resolve; });
     let gone = false;
     lease.waiting.add(wake);
     const timer = setTimeout(wake, 250);
