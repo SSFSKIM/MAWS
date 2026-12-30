@@ -40,6 +40,18 @@ const maws = (rows: object[]) => {
 };
 const at = (iso: string) => Date.parse(iso);
 
+it('scopes a member’s recall before deduplication, paste resolution and the limit; missing records own nothing', async () => {
+  const open = vi.fn(openFile);
+  const h = history({ open });
+  const mine = { display: 'shared words', sessionId: sessions[APP].engineSessionId, project: PROJECT, timestamp: 1 };
+  maws([mine, { ...mine, timestamp: 2, sessionId: 'other' }, { ...mine, timestamp: 3, sessionId: null, display: 'before start' }]);
+  expect((await h.list(APP, 1, 'member')).map((e) => e.sessionId)).toEqual([mine.sessionId]);
+  expect(await h.list('missing' as AppSessionId, 20, 'member')).toEqual([]);
+  expect(open.mock.calls.some(([name]) => String(name).includes('paste-cache'))).toBe(false);
+  await expect(h.append(APP, 'stale', {}, null, 'before-clear')).rejects.toThrow();
+  expect((await h.list(APP, 20)).some((e) => e.display === 'stale')).toBe(false);
+});
+
 it('recalls a newly appended prompt after an incomplete JSON tail', async () => {
   mkdirSync(join(dir, 'userData'), { recursive: true });
   writeFileSync(file, '{"display":"torn');

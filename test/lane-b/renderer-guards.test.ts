@@ -90,10 +90,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   },
   'tools/code/follow.ts': { commands: ['files.follow'], guard: 'sent only for a session on this Mac (the module’s own test of the session’s machine), as a read asks by name only there (UX wave U6b-4c)' },
   'test-support/code-disk.ts': { commands: ['files.openExternal', 'files.follow'], guard: 'a test double of main’s files commands for component tests: answers the commands, issues none (UX wave U6c, U6e, U6b-4c)' },
-  'composer/editor/submit.ts': {
-    commands: ['session.history.append'],
-    guard: 'appendHistory returns early on isOverRl2: a session on another machine over RL2, lane B’s or a terminal’s (lane A), keeps its own prompt history (ticket 627)',
-  },
 };
 
 /**

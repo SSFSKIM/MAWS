@@ -10,7 +10,8 @@ import { LANE_A_WORDS } from '../session/controls/lane-a';
 import { attachmentsOf } from '../composer/editor/doc';
 import { giveBackWords, warn } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
-import { goFromBox } from '../composer/editor/submit';
+import { appendHistory, goFromBox } from '../composer/editor/submit';
+import { isRemoteLaneB } from '../lane-b/remote-session';
 import { heldWords, portSends, sessionControls } from '../session/controls/controls-for';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { applyIntent, cancelLost, forgetIntent, intentOf } from '../stores/intents';
@@ -103,7 +104,17 @@ function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, 
     return async () => ({ disposition: 'refused', started: false, reason: LANE_A_WORDS.checkingMedia(remoteMachineName(appSessionId)) });
   }
   const shown = remote && (files || less) ? sessionControls(appSessionId, client) : undefined;
-  if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options, shown);
+  if (words.from === 'content') {
+    const send = portSends(client, appSessionId, words.content, words.options, shown);
+    // Inline edits keep the display and wire content, not the paste bindings. Only plain words agree.
+    const { origin, display, when } = words.options;
+    if (origin !== 'composer' || when !== 'after' || display === undefined || display !== words.content || !isRemoteLaneB(appSessionId)) return send;
+    return async (press) => {
+      const result = await send(press);
+      if (result.disposition === 'sent' || result.disposition === 'queued') appendHistory(client, appSessionId, { display, pastedContents: {} }, null, press.conversation);
+      return result;
+    };
+  }
   return (press) => {
     const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;
     if (controls === null) return Promise.resolve({ disposition: 'refused', started: false, reason: heldWords(appSessionId) });

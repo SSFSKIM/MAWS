@@ -687,9 +687,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
   }));
   if (spineRuns) {
-    bus.register('session.history.list', async ({ appSessionId, limit }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit) }));
-    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => {
-      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)));
+    bus.register('session.history.list', async ({ appSessionId, limit }, { reader }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit, reader) }));
+    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project, conversation }) => {
+      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)), conversation);
     });
   }
 
