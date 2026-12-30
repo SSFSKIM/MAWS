@@ -627,10 +627,10 @@ export class TerminalRegistry {
 
   // xterm sends a paste in one write, delimiters included. Don't ship an arbitrarily large string across IPC;
   // main counts the UTF-8 bytes and knows how much of the limit is already spoken for.
-  private async writeInput(entry: Entry, data: string, byPerson: boolean): Promise<void> {
+  private async writeInput(entry: Entry, data: string, typing: boolean): Promise<void> {
     const { ptyId, status } = entry.info;
     if (!ptyId || status !== 'running' || !data) return;
-    if (!byPerson || !this.isRemote(entry)) {
+    if (!typing || !this.isRemote(entry)) {
       await this.deps.ipc.invoke('pty.write', { ptyId, data });
       return;
     }
@@ -650,7 +650,7 @@ export class TerminalRegistry {
     if (entry.disposed) return renderer.dispose();
     entry.renderer = renderer;
     entry.container.append(renderer.element);
-    renderer.onData((data, byPerson) => void this.writeInput(entry, data, byPerson));
+    renderer.onData((data, typing) => void this.writeInput(entry, data, typing));
     renderer.onTitle((title) => this.update(entry, { title: title || null }));
     renderer.onAccelerationChange((acceleration) => this.update(entry, { acceleration }));
     renderer.setKeyFilter((ev) => {

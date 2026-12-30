@@ -220,6 +220,18 @@ describe('xterm adapter', () => {
     renderer.dispose();
   });
 
+  it('forwards SGR pointer reports without counting them as fresh typing', async () => {
+    const renderer = createXtermRenderer(options);
+    const sent = vi.fn();
+    renderer.onData(sent);
+    await write(renderer, '\x1b[?1003h\x1b[?1006h');
+    const terminal = instances.at(-1)!;
+    terminal.input('\x1b[<35;2;3M', true); // xterm marks even motion without a button as user input
+    terminal.input('x', true);
+    expect(sent.mock.calls).toEqual([['\x1b[<35;2;3M', false], ['x', true]]);
+    renderer.dispose();
+  });
+
   it('answers a program’s queries, and none of them in a replay', async () => {
     const renderer = createXtermRenderer(options);
     const sent: string[] = [];

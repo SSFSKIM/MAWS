@@ -86,7 +86,9 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   terminal.onData((data) => {
     const byPerson = typed;
     typed = false;
-    if (!replaying || byPerson) send(data, byPerson);
+    // xterm marks SGR mouse reports as user input too. Forward them, but moving the pointer shouldn't erase a refusal.
+    const pointer = data.startsWith('\x1b[<') && terminal.modes.mouseTrackingMode !== 'none' && /^\d{1,3};\d{1,10};\d{1,10}[Mm]$/.test(data.slice(3));
+    if (!replaying || byPerson) send(data, byPerson && !pointer);
     else if (data === FOCUS_IN || data === FOCUS_OUT) focusReport = data;
   });
   const replay = (data: Uint8Array | string, onParsed: () => void) => {
