@@ -18,6 +18,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isCertificates, isGrant, isSigned, isSignedOrgState, type Certificates, type Grant, type RootTransition, type Signed, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
+import type { DepartureMark } from '@shared/machine/departures';
 
 export const ORG_DIR = 'org';
 export const REGISTRATION_FILE = 'registration.json';
@@ -115,7 +116,8 @@ export type SigningFile = {
  * `headVersion`: the version of the org state it was verified under, which its machine is brought to before it is sent.
  */
 export type IssuedGrant = { signed: Signed<Grant>; delivered: 'pending' | 'sending' | 'done' | { refused: string }; op?: string; headVersion: number };
-export type GrantsFile = { version: 1; issued: IssuedGrant[] };
+/** `mark`: RW11 H3, up to where the store was told of the org's machines (../machines/departures.ts). */
+export type GrantsFile = { version: 1; issued: IssuedGrant[]; mark?: DepartureMark };
 
 export type AccessFile =
   | { version: 1; hub: string; kind: 'access'; token: string; expires: string; email: string | null }

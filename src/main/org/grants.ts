@@ -69,6 +69,7 @@ import type { RecordSigner, StepUpPrompt } from '../device/step-up';
 import type { RemoteLink } from '../machines/remote/link';
 import type { Brought } from './deliveries';
 import type { IssuedGrant } from './files';
+import type { DepartureStore } from '../machines/departures';
 import { GrantsDamaged, issuedFor, type GrantsFile, type GrantsStore } from './grants-store';
 import { orgTiming, type OrgTiming } from './timing';
 
@@ -122,6 +123,8 @@ export interface Grants {
   send(): Promise<void>;
   /** The sign-in ended: the ledger answers held for it are dropped (an operation in flight sees it through `context`). */
   fence(): void;
+  /** RW11 H3: grants-store.ts's, with the change said. */
+  readonly departures: DepartureStore;
   /** Stops: nothing more is sent or written. Resolves once the operations in flight have ended. */
   close(): Promise<void>;
 }
@@ -779,6 +782,17 @@ export function createGrants(deps: GrantsDeps): Grants {
     regrant,
     send,
     fence: () => answers.clear(),
+    departures: {
+      name: 'the grants this Mac gave',
+      mark: async () => (await storeOf()).departures.mark(),
+      async tell(told, mark) {
+        await (await storeOf()).departures.tell(told, mark);
+        for (const ref of told.keys()) {
+          answers.delete(ref);
+          deps.changed(ref);
+        }
+      },
+    },
     close() {
       closed = true;
       clearInterval(timer);

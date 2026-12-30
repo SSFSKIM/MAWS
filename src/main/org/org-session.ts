@@ -163,6 +163,7 @@ import { createEnrollment, type EnrollInput } from './enroll';
 import { createOwnAttempts } from './own-attempts';
 import { createEnrollPort, type EnrollPort } from './enroll-port';
 import { createGrants, type GrantDoor, type GrantLink } from './grants';
+import type { DepartureStore } from '../machines/departures';
 import { createGrantsStore, type GrantsStore } from './grants-store';
 import { createPairing } from './pairing';
 import type { ProvisioningSecretStore } from './provisioning-secret-store';
@@ -239,6 +240,8 @@ export interface OrgSessionService extends OrgSession {
   delegationRevokeHub(id: string): Promise<HubHalfResult>;
   /** M4b: a machine's grants (grants.ts): the ledger's word, this Mac's pending ones, and the missing ones. */
   grantsView(input: { ref: string }): Promise<GrantsView>;
+  /** RW11 H3: what this session keeps of the org's other machines, told when one is removed or enrolled again. */
+  readonly departures: readonly DepartureStore[];
   /** M4b: a member's rights on a machine granted, changed or withdrawn (`rights: []`), behind one confirmation. */
   grantsSet(input: { ref: string; member: string; rights: readonly ('spawn' | 'shell' | 'machine-admin')[] }): Promise<GrantSetResult>;
   /** M4b: every missing grant on a machine signed again under one confirmation, while they are the ones shown (`digest`). */
@@ -1216,7 +1219,8 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     let edit: ChangeEdit;
     let draft: OrgState;
     try {
-      edit = await composeChange(head.state, change, selfOf(reg), view.certificates());
+      const lists = change.kind === 'machine.drop' ? (deps.grants?.link(change.ref as MachineRef)?.peerCapabilities?.() ?? null) : null;
+      edit = await composeChange(head.state, change, selfOf(reg), view.certificates(), { endsRights: lists?.includes('rl2.removal') ?? null });
       draft = await successorDraft(head, at);
       await edit.apply(draft);
     } catch (error) {
@@ -2276,6 +2280,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     delegationRenewHub: (id) => delegations.renewHub(id),
     delegationRevokeHub: (id) => delegations.revokeHub(id),
     grantsView: (input) => grants.view(input),
+    departures: [grants.departures],
     grantsSet: (input) => grants.set(input),
     grantsRegrant: (input) => grants.regrant(input),
     onGrants(listener) {
