@@ -34,10 +34,17 @@ export function foldersOn(machine: MachineRef, projects: Iterable<ProjectRecord>
 }
 
 /**
- * Whether this person holds any right of the machine's own, as far as was ever said here: of the others' folders nothing is
- * drawn, whatever its list answers.
+ * Whether this person may know what the machine has, as far as anyone said: of what it keeps from them nothing is drawn,
+ * whatever its lists answered before or its handshake carries. The machine's own word goes before all that is known here;
+ * null: nobody said.
  */
-export const mayKnowOf = ({ owner, rights, said }: MachineState): boolean => owner === true || (rights?.length ?? 0) > 0 || said?.heard?.facts !== undefined;
+export function mayKnowOf({ owner, rights, refusal, said }: MachineState): boolean | null {
+  const { facts, may } = said?.heard ?? {};
+  if (refusal === 'removed' || rights?.length === 0) return false;
+  if (facts !== undefined) return true;
+  if (may !== undefined) return false; // it spoke, and told this person nothing of itself
+  return owner === true || rights !== undefined || null;
+}
 
 export function useFoldersOn(machine: MachineRef): FolderRow[] {
   const projects = useWhileShown(sessionsStore, (s) => s.projects);

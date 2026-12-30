@@ -175,10 +175,6 @@ export function useMachineMark(address: string, unknownName?: string): MachineMa
 /** `rowWords`'s for the link alone: the machine's own short words, null while its link is up or on its way. */
 export const shortOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, phase: LinkPhase): string | null => linkFault(phase, '', whyOf(state, machine, null))?.short ?? null;
 
-// T1 and T2: what a row says in its machine's place: why it is away, in the machine's own short words; `@<name>` for
-// another machine's, nothing for this machine's while it is up. What is wrong with this Mac is told once, not on each row.
-export const machineChipText = (mark: Pick<MachineMark, 'offline' | 'local' | 'name' | 'short'>): string | null => (mark.offline && mark.short !== null ? mark.short : mark.local ? null : `@${mark.name}`);
-
 export { removedWords };
 export type { LinkWhy };
 /** Why a row is greyed, in its words. */

@@ -79,6 +79,14 @@ describe('the head of a machine’s page', () => {
     expect(heads(machine({}, { at: ago(5 * 60_000) }, { check: 'failed' })).more).toEqual(['What is below is from 5 minutes ago; studio answers, but not the last check.']);
   });
 
+  it('stands on an older look while the next is out, and not once that failed', () => {
+    const old = facts({ claude: { is: 'ok', version: '2.9.4', looked: ago(24 * HOUR) } });
+    expect(heads(machine({}, { facts: old }, { check: 'asking' })).words).toBe('You can work on studio');
+    const failed = page(machine({}, { facts: old }, { check: 'failed' }));
+    expect(failed.head.words).toBe('studio answers');
+    expect(failed.works).toEqual(['Sessions in a terminal, terminals, files and pages.', 'Not known: chats']);
+  });
+
   it('says it is on its way there', () => {
     expect(heads(machine({ ...DOWN, state: 'connecting' })).words).toBe('Connecting to studio…');
     expect(heads(machine({ ...DOWN, since: ago(1_000) })).words).toBe('Reconnecting to studio…');
@@ -103,6 +111,9 @@ describe('what works there', () => {
     expect(page(silent()).works).toEqual(['Not known now. At 9:41 AM everything did.']);
     expect(page(silent({ facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).works).toEqual(['Not known now. At 9:41 AM sessions in a terminal, terminals, files and pages did.']);
     expect(page(silent(null)).works).toEqual(['Not known now.']);
+    const granted = (given: Partial<Record<Part, PartSays | undefined>> = {}) => machine({ ...DOWN, owner: false }, { at: ago(HOUR), live: false, may: undefined, facts: facts(given) });
+    expect(page(granted()).works, 'what they could do there went with the restart').toEqual(['Not known now. At 9:41 AM all its parts worked.']);
+    expect(page(granted({ chats: { is: 'down', why: 'stopped' } })).works).toEqual(['Not known now.']);
   });
 });
 
@@ -117,6 +128,12 @@ describe('the versions', () => {
     expect(rest(machine())).toEqual(['Claude Code 2.9.4, signed in', 'sminos 2.151.0']);
     expect(rest(machine({}, { facts: facts({ claude: { is: 'missing' }, sminos: { is: 'down', why: 'not-running' } }) }))).toEqual(['Claude Code is not installed', 'sminos is not running']);
     expect(rest(machine({}, { facts: facts({ claude: { is: 'unknown' }, sminos: undefined }) }))).toEqual(['Claude Code: not known', 'sminos: not known']);
+  });
+  it('says of a sign-in what a chat met since the look, as the head does, and dates an older fault', () => {
+    expect(rest(machine({}, {}, { signIn: { is: 'refused', at: ago(1_000) } }))[0]).toBe('Claude Code 2.9.4, not signed in');
+    const out = facts({ claude: { is: 'signed-out', version: '2.9.4', looked: ago(2 * HOUR) } });
+    expect(rest(machine({}, { facts: out }, { signIn: { is: 'answered', at: ago(1_000) } }))[0]).toBe('Claude Code 2.9.4, signed in');
+    expect(page(machine({}, { facts: out })).versions.rest[0]).toEqual({ words: 'Claude Code 2.9.4, not signed in, as of 2 hours ago', tone: 'quiet' });
   });
   it('gives what is held of a silent machine its time and claims no state of it', () => {
     expect(page(silent()).versions).toMatchObject({ maws: 'MAWS 1.24.0, at 9:41 AM', rest: [{ words: 'Claude Code 2.9.4' }, { words: 'sminos 2.151.0' }] });

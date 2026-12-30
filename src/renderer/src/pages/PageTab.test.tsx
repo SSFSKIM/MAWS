@@ -14,6 +14,8 @@ import { enabledActions, runAction } from '../keymap/actions-runtime';
 import { AddTabMenu } from '../main/AddTabMenu';
 import { panelHost, registerPanelTool, resetPanelHost } from '../panel/host';
 import { ToolBody } from '../panel/ToolBody';
+import type { MachineRef } from '@shared/machine/ref';
+import { useMachines } from '../stores/machines';
 import { useLayout } from '../stores/layout';
 import { placeOfTab, toolRefs } from '../stores/spaces';
 import { resetTaskBoardStore, useTaskBoard } from '../stores/task-board';
@@ -187,4 +189,19 @@ describe('the tab', () => {
     render(<FleetPage task={null} />);
     expect(document.querySelectorAll('[data-task-row]'), 'the page has its own search').toHaveLength(2);
   });
+});
+
+it('one machine’s page opened in another’s tab begins anew: what was unfolded and read of the first stays with it', async () => {
+  const [ONE, TWO] = ['StudioMachineRef000000', 'MiniMachineRef00000000'] as MachineRef[];
+  useMachines.getState().applyRoster([ONE, TWO].map((ref) => ({ ref: ref!, name: ref!.slice(0, 4), local: false, state: 'up', since: '2026-12-30T10:00:00Z', generation: 1, owner: true })));
+  const fake = fakeClient({});
+  window.maws = fake.client as unknown as PreloadBridge;
+  open('machine', { at: { kind: 'machine', ref: ONE! } });
+  render(<ToolBody tab={toolRefs(layout(), A).find(({ toolId }) => toolId === pageToolId('machine'))!} appSessionId={A} visible />);
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Owners, who may use it/ })));
+  expect(fake.invoked('org.view')).toHaveLength(1);
+  open('machine', { at: { kind: 'machine', ref: TWO! } });
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toContain('Mini');
+  expect(screen.getByRole('button', { name: /Owners, who may use it/ }).getAttribute('aria-expanded')).toBe('false');
+  expect(fake.invoked('org.view')).toHaveLength(1);
 });

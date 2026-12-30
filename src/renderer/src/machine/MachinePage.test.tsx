@@ -15,6 +15,8 @@ import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
+import { useTerminals } from '../stores/terminals';
+import { ShownProvider } from '../app/shown';
 import { resetShellStores } from '../test-support/shell-stores';
 import { forgetLooks, LOOK_AGAIN_MS, MachinePage } from './MachinePage';
 import { openMachine } from './open';
@@ -44,11 +46,13 @@ beforeEach(() => {
   useSessions.setState({ loaded: true, projects: new Map([project(addressOf(OTHER_MACHINE, 'atlas'), 0, { name: 'atlas', directory: '/Users/j/code/atlas', org: { key: 'repo:atlas' as OrgKey, name: 'atlas', source: 'remote', smnsId: null } })].map((p) => [p.id, p])) });
   const row = { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Redraw the coast', state: 'busy', orgKey: 'repo:atlas' as OrgKey, issued: iso(60_000) }), appId: addressOf(OTHER_MACHINE, 'b1') as AppSessionId };
   useSessions.setState({ listed: new Map([[row.appId, row]]), listedMachines: new Set([OTHER_MACHINE]) });
+  useMachines.setState({ loaded: new Set([OTHER_MACHINE]) });
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set(), left: new Map() });
+  useTerminals.setState({ terminals: [] });
   useHubAccess.setState({ access: null });
   delete (window as { maws?: PreloadBridge }).maws;
 });
@@ -73,17 +77,31 @@ describe('what it asks', () => {
   it('looks again for who comes back after a minute, and never by itself or for a machine that only moved', () => {
     roster(studio());
     page();
-    act(() => void window.dispatchEvent(new Event('focus')));
+    const to = (event: 'blur' | 'focus') => act(() => void window.dispatchEvent(new Event(event)));
     act(() => roster(studio({ since: iso(1) })));
     expect(checks()).toBe(1);
     vi.setSystemTime(NOW + LOOK_AGAIN_MS);
     act(() => roster(studio()));
-    expect(checks(), 'time alone asks nothing').toBe(1);
-    act(() => void window.dispatchEvent(new Event('focus')));
+    to('blur');
+    to('focus');
+    expect(checks(), 'nor for who was here all along').toBe(1);
+    to('blur');
+    vi.setSystemTime(NOW + 2 * LOOK_AGAIN_MS);
+    to('focus');
     expect(checks()).toBe(2);
     cleanup();
     page();
     expect(checks(), 'opened again within the minute').toBe(2);
+  });
+
+  it('asks nothing while another page covers it, and looks as it is uncovered', () => {
+    roster(studio());
+    const at = (shown: boolean) => <ShownProvider shown={shown}><MachinePage machine={OTHER_MACHINE} /></ShownProvider>;
+    const { rerender } = render(at(false));
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(checks()).toBe(0);
+    rerender(at(true));
+    expect(checks()).toBe(1);
   });
 
   it('its administration reads the org only once it is opened', async () => {
@@ -110,6 +128,8 @@ describe('what it says of a machine', () => {
     expect(checks()).toBe(2);
     await act(() => fake.reply('machines.check', { answered: false }, 1));
     expect(document.querySelector('[data-machine-acts]')!.textContent).toContain('studio still doesn’t answer.');
+    act(() => roster(studio()));
+    expect(document.querySelector('[data-machine-acts]')!.textContent, 'it does now').not.toContain('answer');
   });
 
   it('whose folders nobody said this person may know: none, whatever its list answered', () => {
@@ -119,6 +139,31 @@ describe('what it says of a machine', () => {
     expect(part('folders')).toBeNull();
     expect(document.body.textContent).not.toContain('/code/atlas');
     expect(document.querySelector('[data-machine-acts]')).toBeNull();
+  });
+
+  it.each<[string, Partial<MachineState>]>([
+    ['its owner by the org, told by the machine that they know nothing of it', { said: { heard: { at: iso(), live: true, may: { chat: false, terminal: false, folder: false, manage: false } } } }],
+    ['whose rights went on the channel', { owner: false, rights: [] }],
+    ['whom it removed', { ...DOWN, refusal: 'removed' }],
+  ])('shows nothing of what it has to one %s, whatever is still held here', (_, more) => {
+    useTerminals.setState({ terminals: [{ id: 't1', machine: OTHER_MACHINE, status: 'running', title: 'make deploy', cwd: '/srv/secret', appSessionId: addressOf(OTHER_MACHINE, 'b1'), label: 'Terminal' }] as never });
+    roster(studio());
+    page();
+    expect(part('running')!.textContent).toContain('make deploy');
+    act(() => roster(studio(more)));
+    expect([part('folders'), part('running'), part('versions')]).toEqual([null, null, null]);
+    expect(document.body.textContent).not.toMatch(/atlas|Redraw|deploy|secret|1\.4\.2/);
+  });
+
+  it('says nothing runs there, or that it has no projects, only once that was read', () => {
+    useSessions.setState({ listed: new Map(), projects: new Map() });
+    useMachines.setState({ loaded: new Set() });
+    roster(studio());
+    page();
+    expect([part('folders'), part('running')]).toEqual([null, null]);
+    act(() => useMachines.getState().setLoaded(OTHER_MACHINE));
+    expect(part('running')!.textContent).toContain('Nothing of yours runs there now.');
+    expect(part('folders')!.textContent).toContain('None of your projects has a folder there yet.');
   });
 
   it('whose Claude Code isn’t signed in: the line that mends it there, Check again, and no New chat', () => {
@@ -142,6 +187,8 @@ describe('what it says of a machine', () => {
     page();
     expect(head()).toBe('Reading your machines…');
     expect(checks()).toBe(0);
+    act(() => useMachines.getState().rosterFailed());
+    expect(head(), 'a read that failed says nothing of the machine').toBe('Couldn’t read your machines');
     act(() => roster(studio()));
     expect(head()).toBe('You can work on studio');
     act(() => roster());

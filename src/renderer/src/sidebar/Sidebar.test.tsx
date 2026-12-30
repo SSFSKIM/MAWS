@@ -819,7 +819,7 @@ describe('the sidebar across machines', () => {
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 
-  it('marks another machine’s rows with @name; offline, greys them in place, "offline" where the chip was, and an org row only when all its machines are', () => {
+  it('marks another machine’s rows with @name; offline, greys them in place, the machine still named, and an org row only when all its machines are', () => {
     fill();
     opened('repo:maws');
     render(<Sidebar />);
@@ -829,7 +829,7 @@ describe('the sidebar across machines', () => {
     expect(projectRows()).toEqual(['MAWS', 'notes, Studio doesn’t answer', 'tmp, Studio doesn’t answer', 'No project', 'No project on Studio, Studio doesn’t answer']); // the order unchanged
     const offline = row('Studio build, Studio doesn’t answer');
     expect(offline.dataset.offline).toBe('true');
-    expect(chip('Studio build, Studio doesn’t answer')).toBe('doesn’t answer');
+    expect(chip('Studio build, Studio doesn’t answer'), 'why is the machine’s own row’s to say').toBe('@Studio');
     expect(offline.querySelector('[data-session-title]')!.className).toContain('text-fg-faint');
     expect(row('Sidebar pass').dataset.offline).toBeUndefined();
     expect(row('MAWS').dataset.offline).toBeUndefined();

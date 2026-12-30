@@ -5,10 +5,14 @@
 import { machineKey } from '@shared/machine/org-key';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { conditionOf, HERE_OFFLINE, rowWords } from '@shared/machine/condition';
-import { useMemo, useSyncExternalStore } from 'react';
+import { phaseOf } from '@shared/machine/link-phase';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { online, usePhaseClock } from '../app/machine-mark';
 import { MachineIcon } from '../composer/frame/ScopeIcons';
+import { ipc } from '../ipc/client';
 import { openMachine, openMachineTab } from '../machine/open';
+import { PRESSES } from '../machine/presses';
+import { LINK } from '../machine/See';
 import { openDialog } from '../sessions/dialogs';
 import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
@@ -23,8 +27,12 @@ export function Machines({ offersPeople }: { offersPeople(machine: MachineState)
   const machines = useMachines((s) => s.machines);
   const refusal = useOrgEnroll(enrollRefusal);
   const offline = useSyncExternalStore(online, () => !navigator.onLine);
+  const expired = useHubAccess((s) => s.access === 'expired');
+  const now = usePhaseClock();
   const others = useMemo(() => [...machines.values()].filter(({ local }) => !local).sort((a, b) => a.name.localeCompare(b.name)), [machines]);
   if (others.length === 0) return null; // none, or not read yet: neither is said
+  // the hub's sign-in is this Mac's to renew, and is said while a machine that is reached through the hub too stays silent
+  const signIn = !offline && expired && others.some((machine) => machine.owner !== undefined && phaseOf(machine, now) === 'offline');
   return (
     <section data-machines="" aria-label={SIDEBAR.machines} className="pb-1">
       <SectionHeading title={SIDEBAR.machineCount(others.length)}>
@@ -33,8 +41,25 @@ export function Machines({ offersPeople }: { offersPeople(machine: MachineState)
         </NamedGlyph>
       </SectionHeading>
       {offline && <p role="status" className="m-0 px-2 pb-1 text-ui-sm text-fg-muted">{HERE_OFFLINE}</p>}
+      {signIn && <SignInAgain />}
       <ul className="m-0 flex list-none flex-col gap-px p-0">{others.map((machine) => <Machine key={machine.ref} machine={machine} offline={offline} people={offersPeople(machine)} />)}</ul>
     </section>
+  );
+}
+
+function SignInAgain() {
+  const act = PRESSES['hub-sign-in']!;
+  const [going, setGoing] = useState(false);
+  const press = () => {
+    if (going) return;
+    setGoing(true);
+    void act.run(ipc.localMachine, '').catch((error: unknown) => console.warn('[machine] a press failed', error)).then(() => setGoing(false));
+  };
+  return (
+    <p className="m-0 px-2 pb-1 text-ui-sm text-fg-muted">
+      <span role="status">{SIDEBAR.hubExpired}</span>{' '}
+      <button type="button" aria-disabled={going || undefined} onClick={press} className={LINK}>{going ? act.going : act.label}</button>
+    </p>
   );
 }
 

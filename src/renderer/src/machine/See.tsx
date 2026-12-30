@@ -5,7 +5,7 @@ import { useMachines } from '../stores/machines';
 import { MACHINE } from './copy';
 import { openMachine } from './open';
 
-const LINK = 'cursor-default rounded-sm text-fg underline decoration-border-strong underline-offset-3 outline-focus hover:decoration-fg-muted focus-visible:outline-2';
+export const LINK = 'cursor-default rounded-sm text-fg underline decoration-border-strong underline-offset-3 outline-focus hover:decoration-fg-muted focus-visible:outline-2';
 
 /** Nothing for this Mac, and for a machine that isn't one of the person's any more. `children`: a name that is itself the way there. */
 export function SeeMachine({ machine, children, className = '' }: { machine: MachineRef; children?: string; className?: string }) {

@@ -11,7 +11,7 @@ import type { LinkPhase } from '../ipc/remote-unavailable';
 import type { MachineState } from '../ipc/schema/machines';
 import type { OrgStatus } from '../ipc/schema/org';
 import { phaseOf, silentWords } from './link-phase';
-import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type Activity, type Part, type PartSays } from './says';
+import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type Activity, type MachineFacts, type Part, type PartSays } from './says';
 
 export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
 /** What this side knows to keep a machine's link down. */
@@ -58,10 +58,14 @@ export interface Condition {
   asOf: string | null;
   /** The machine says nothing of its parts: its MAWS is older than that. */
   older: boolean;
+  /** What it said of its parts, with what a chat met there since. */
+  parts: MachineFacts['parts'];
 }
 
 /** A look's finding is said as of then once it is this old: what it found may have been mended by hand since. */
 export const LOOK_STANDS_MS = 60_000;
+/** When what a look found was so, once that is a while ago; null: it stands, or isn't a look's. */
+export const lookedThen = (says: PartSays | undefined, now: number): string | null => (says?.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null);
 
 const START: readonly Activity[] = ['chat', 'session', 'terminal'];
 const DOING: Record<Activity, { one: string; many: boolean }> = {
@@ -190,7 +194,7 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   const older = phase === 'up' && capabilities !== undefined && !capabilities.includes(MACHINE_SAYS_CAPABILITY);
   const base = { phase, linking: linkingWords(phase, machine), asOf, older };
   const route = linkFault(phase, machine, { ...given, incompatible: entry.incompatible === true });
-  if (route !== null) return { ...base, linking: null, does: Object.fromEntries(ACTIVITIES.map((each) => [each, { is: 'no', why: route, asOf: null }])) as Condition['does'], faults: [route], first: route };
+  if (route !== null) return { ...base, linking: null, does: Object.fromEntries(ACTIVITIES.map((each) => [each, { is: 'no', why: route, asOf: null }])) as Condition['does'], faults: [route], first: route, parts: heard?.facts?.parts ?? {} };
 
   // ---- What this person may do there: the statement's word while it is live, else the rights the channel gave ----
   const faults: Fault[] = [];
@@ -234,10 +238,10 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   const met = parts.claude?.why === 'gateway' ? undefined : said?.signIn;
   const claude: PartSays | undefined =
     met?.is === 'refused' ? { ...parts.claude, is: 'signed-out', looked: met.at }
-    : met?.is === 'answered' && parts.claude !== undefined && parts.claude.is !== 'ok' ? { ...parts.claude, is: 'ok' }
+    : met?.is === 'answered' && parts.claude !== undefined && parts.claude.is !== 'ok' ? { ...parts.claude, is: 'ok', looked: met.at }
     : parts.claude;
   const found = new Map<string, Fault>();
-  const since = (says: PartSays | undefined): string | null => (says?.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null);
+  const since = (says: PartSays | undefined): string | null => lookedThen(says, now);
   const tell = (part: Part, says: PartSays | undefined, of: (says: PartSays, blocks: readonly Activity[]) => Fault | null): void => {
     const seen = says === undefined ? null : of(says, blocks(part));
     if (seen === null || says === undefined || seen.blocks.length === 0) return;
@@ -268,7 +272,7 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
     }),
   ) as Condition['does'];
   faults.sort((a, b) => weight(a) - weight(b));
-  return { ...base, does, faults, first: faults[0] ?? null };
+  return { ...base, does, faults, first: faults[0] ?? null, parts: claude === undefined ? parts : { ...parts, claude } };
 }
 
 /** Why the activity can't be begun there now, or null: only what is so now closes it, never what was found a while ago. */
@@ -278,8 +282,12 @@ export function closedNow({ does }: Condition, activity: Activity): Fault | null
   return is === 'no' && why !== null && why.name !== 'claude-missing' && why.name !== 'claude-signed-out' ? why : null;
 }
 
-/** What a row says of it beside its name, or null: this Mac's own faults and what is as it should be are said by no row. */
-export const rowWords = ({ faults }: Condition): string | null => faults.find(({ short }) => short !== null)?.short ?? null;
+/**
+ * What a row says of it beside its name, or null: this Mac's own faults and what is as it should be are said by no row. A
+ * row has no room for a time, so of a machine that isn't reached it says nothing of the parts; what the last look found
+ * stands there until another does.
+ */
+export const rowWords = ({ faults, asOf: heard }: Condition): string | null => faults.find(({ short, asOf }) => short !== null && (asOf === null || heard === null))?.short ?? null;
 
 /** A fault's words with their time, where it isn't of now. */
 export const faultWords = ({ words, asOf }: Fault, now: number): string => (asOf === null ? words : `${words}, as of ${formatAgo(Math.max(0, now - Date.parse(asOf)))}`);

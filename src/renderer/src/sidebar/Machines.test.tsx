@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts } from '@shared/machine/says';
+import type { PreloadBridge } from '@shared/ipc/schema';
+import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
@@ -65,6 +67,29 @@ it('says once what this Mac lacks, and not on each row', () => {
   });
   expect(rows()).toEqual(['mini', 'studio']);
   expect(screen.getByRole('status').textContent).toBe('This Mac is offline');
+});
+
+it('says once that the hub’s sign-in here ended, while a machine stays silent for want of it, and renews it', () => {
+  const fake = fakeClient();
+  window.maws = fake.client as unknown as PreloadBridge;
+  useHubAccess.setState({ access: 'expired' });
+  roster(entry(OTHER_MACHINE, 'studio', { owner: true }), entry(MINI, 'mini', { owner: true }));
+  draw();
+  expect(screen.queryByRole('status'), 'both answer directly').toBeNull();
+  act(() => roster(entry(OTHER_MACHINE, 'studio', { ...DOWN, owner: true }), entry(MINI, 'mini', { ...DOWN, owner: true })));
+  expect(screen.getByRole('status').textContent).toBe('This Mac’s hub sign-in has expired.');
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+  expect(fake.invoked('org.signIn')).toHaveLength(1);
+  delete (window as { maws?: PreloadBridge }).maws;
+});
+
+it('says nothing of the parts of a machine it doesn’t reach now, and keeps what the last look found of one it does', () => {
+  const facts = (heard: string, looked: string, live: boolean) => ({ said: { heard: { at: heard, live, facts: { ...FACTS, parts: { ...FACTS.parts, chats: { is: 'down' as const, why: 'stopped' as const }, claude: { is: 'signed-out' as const, looked } } } } } });
+  roster(entry(OTHER_MACHINE, 'studio', { ...facts(iso(86_400_000), iso(86_400_000), false), state: 'connecting', since: iso(1_000), capabilities: undefined }));
+  draw();
+  expect(rows()).toEqual(['studio']);
+  act(() => roster(entry(OTHER_MACHINE, 'studio', { said: { heard: { at: iso(), live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { ...FACTS, parts: { ...FACTS.parts, claude: { is: 'signed-out', looked: iso(3_600_000) } } } } } })));
+  expect(rows()).toEqual(['studioneeds a sign-in']);
 });
 
 it('opens the machine’s page, and is marked while it is shown', () => {

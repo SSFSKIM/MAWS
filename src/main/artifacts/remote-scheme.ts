@@ -171,7 +171,8 @@ export function createRemoteScheme(deps: RemoteSchemeDeps): RemoteScheme {
   /** `resumable`: a frame's load, which asks again by Range, so its body may give way; never a `fetch`'s. */
   function fetchOver(link: RemoteLink, request: Request, resumable: boolean): Promise<Response> {
     const name = link.name;
-    if (link.state() === 'down' || link.ended() !== null) return Promise.resolve(plain(503, offline(name)));
+    const away = () => (link.ended() === 'removed' ? removedWords(name) : offline(name));
+    if (link.state() === 'down' || link.ended() !== null) return Promise.resolve(plain(503, away()));
     const method = request.method;
     if (method !== 'GET' && method !== 'HEAD') return Promise.resolve(plain(405, 'method not allowed'));
     const range = request.headers.get('Range') ?? undefined;
@@ -215,7 +216,7 @@ export function createRemoteScheme(deps: RemoteSchemeDeps): RemoteScheme {
         else answer(plain(status, words));
         finish();
       };
-      const abort = () => fail(503, offline(name));
+      const abort = () => fail(503, away());
 
       const open = () => {
         stream = link.openStream({ kind: 'http', credit: HTTP_STREAM_CREDIT, http }, {

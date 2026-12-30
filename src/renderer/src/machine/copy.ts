@@ -11,9 +11,9 @@ export const MACHINE = {
   parts: { folders: 'Folders', running: 'Running now', runningAt: (time: string) => `Running at ${time}`, ranLast: 'Running when last heard from', works: 'What works', versions: 'Versions', administration: 'Administration' },
   newChatIn: (folder: string) => `New chat in ${folder}`,
   openIn: (folder: string) => `Open ${folder}`,
-  noFolders: 'None of its folders are projects yet.',
+  noFolders: 'None of your projects has a folder there yet.',
   keptAsDraft: (machine: string) => `A chat you write for one of these is kept as a draft until ${machine} is back.`,
-  nothingRuns: 'Nothing runs there now.',
+  nothingRuns: 'Nothing of yours runs there now.',
   stillRuns: 'Whether they still run isn’t known.',
   inATerminal: 'in a terminal',
   terminalsAsLast: 'In a terminal, as last heard:',
@@ -37,4 +37,5 @@ export const MACHINE = {
   // no page
   gone: (machine: string | null) => (machine === null ? 'This machine isn’t one of yours any more' : `${machine} isn’t one of your machines any more`),
   notYet: 'Reading your machines…',
+  unread: 'Couldn’t read your machines',
 } as const;

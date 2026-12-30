@@ -30,6 +30,7 @@ export const SIDEBAR = {
   machines: 'Machines',
   machineCount: (count: number) => `${count} ${count === 1 ? 'machine' : 'machines'}`,
   addMachine: 'Add machine…',
+  hubExpired: 'This Mac’s hub sign-in has expired.',
   machinePage: (machine: string) => `Open ${machine}’s page`,
   chatOn: (machine: string) => `New chat on ${machine}`,
   folderOn: (machine: string) => `Open folder on ${machine}…`,
