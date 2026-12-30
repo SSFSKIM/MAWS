@@ -40,6 +40,9 @@ export type RemoteCapability = z.infer<typeof RemoteCapabilitySchema>;
 
 export const MACHINE_RIGHTS = ['spawn', 'shell', 'machine-admin'] as const;
 
+/** RW10 G10: the side threads a window names at once; it draws one beside a chat, and one in a card. */
+export const SHOWN_THREADS_MAX = 4;
+
 // The channel's bound on a message to a session on another machine, as the composer checks it before sending (M2,
 // "Images"): a sealed act is at most org-protocol's MESSAGE_MAX_BYTES (4 MiB), less 64 KiB for the action's own fields, so
 // the content's UTF-8 JSON stays under this. And the words for an image past it, the composer's and main's alike (main
@@ -153,6 +156,9 @@ export const commands = {
   // RW10 G3: the sessions this window's reply fields are in now, of other machines and in no tab, the newest last; main
   // follows them so long (main/lane-b/replying.ts). `to`: their addresses, plain strings, neither lowered nor routed.
   'remote.replying': { input: z.strictObject({ to: z.array(z.string().min(1)).max(2) }), output: z.void(), owner: 'main' },
+  // RW10 G10: the side threads on other machines this window draws now, in their chats' Side pane or in a comment's card;
+  // main follows each as it does a tab's (main/lane-b/remote-interest.ts), and lets go of what a window no longer names.
+  'remote.showing': { input: z.strictObject({ threads: z.array(z.string().min(1)).max(SHOWN_THREADS_MAX) }), output: z.void(), owner: 'main' },
   // RW5: the copy this Mac's disk holds of a session's recent conversation (main/sessions/saved.ts), as JSON of its events
   // (@shared/sessions/saved), and when it was last its machine's word; null for none. It answers once it is known whose
   // the copy is, and once the person has answered macOS where the Keychain asks. `of`: the session's address as a window

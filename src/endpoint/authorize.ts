@@ -274,7 +274,7 @@ const decided = (decision: Decision): Standing => ({ decision });
 const standless = (decision: Decision): Decision => (!decision.ok && decision.reason === 'unavailable' ? { ...decision, settling: true } : decision);
 /** The part of a record a decision rests on. */
 /** UX wave U9 (M2): the rows that fork their target session, which the caller must also view (step 4). */
-const FORKS: ReadonlySet<string> = new Set(['session.fork']);
+const FORKS: ReadonlySet<string> = new Set(['session.fork', 'side.thread.open']);
 const standingOf = (record: SessionRecord | null) => (record === null ? null : JSON.stringify([record.owners, record.access ?? 'listed', record.shares ?? [], record.policyRev]));
 // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
 const peekRecord = (records: RecordSource, target: SessionTarget): SessionRecord | null => (records.peek !== undefined ? records.peek(target) : records.record(target));

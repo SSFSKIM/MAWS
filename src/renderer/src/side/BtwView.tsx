@@ -26,6 +26,7 @@ import { useSessions } from '../stores/sessions';
 import { Markdown } from '../transcript'; // lazy.tsx's: the side pane registers from the entry, and a static import would pull Markdown into it
 import { promoteSide } from './actions';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
+import { useThreadUnavailable } from './thread-unavailable'; // RW10 G10
 import { sideBlock, startForSide, useDrivenAsk } from './btw';
 import { STARTING_SESSION } from '../sessions/acquire'; // P2-A
 import { TranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context'; // UX wave U6b-4b
@@ -87,7 +88,7 @@ export function useSideAsk(parent: AppSessionId, kept?: Kept) {
   const blocked = askUnavailable ?? (ready ? null : driven?.available === false ? driven.reason : sideBlock(availability, holder));
   const canAsk = blocked === null && !starting;
   // P5 O7 M8: why Continue as a side thread and Clear are greyed for a session on another machine (lane-b/remote-unavailable.ts)
-  const promoteUnavailable = useRemoteUnavailable(parent, 'side.thread.open');
+  const promoteUnavailable = useThreadUnavailable(parent).now;
   const clearUnavailable = useRemoteUnavailable(parent, 'side.question.clear');
 
   useEffect(() => void refreshSide(parent), [parent, process]);
@@ -135,7 +136,7 @@ export function useSideAsk(parent: AppSessionId, kept?: Kept) {
     const text = question.trim();
     try {
       const result = await promoteSide(parent, text === '' ? null : text);
-      if (result.ok) setQuestion('');
+      if (result.ok) setQuestion((current) => (current.trim() === text ? '' : current)); // what was typed meanwhile stays
       else setRefusal(result.error);
     } finally {
       end();
