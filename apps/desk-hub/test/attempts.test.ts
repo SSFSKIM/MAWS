@@ -135,6 +135,7 @@ describe('a first enrollment', () => {
     expect(await view(made.id, SECOND)).toMatchObject({ state: 'ended', ended: 'member', ender: expect.stringMatching(/^[0-9a-f]{32}$/) });
     await end((await attempt('held')).id);
     // The machine has heard: its credential is nobody's from then.
+    expect(await (await standing(m, made.id)).json()).toEqual({ state: 'ended' });
     expect(await (await machineFetch(hub.url, m.credentials, machineAttemptPath(made.id), undefined, 'DELETE')).json()).toEqual({ state: 'ended' });
     expect((await standing(m, made.id)).status).toBeGreaterThanOrEqual(401);
   });
@@ -145,6 +146,27 @@ describe('a first enrollment', () => {
     expect(await refusal(await redeem(b.token, 'twice'))).toBe('409 attempt-open');
     await end(a.id);
     expect((await redeem(b.token, 'twice')).status).toBe(200);
+    await end(b.id);
+  });
+
+  it('one computer has one enrollment under way, whatever its names: said at once where it gives its ref, else at its key', async () => {
+    const ref = mintRef();
+    const [a, b, c] = [await attempt('twin-a'), await attempt('twin-b'), await attempt('twin-c')];
+    expect((await redeem(a.token, 'twin-a', ref)).status).toBe(200);
+    expect(await refusal(await redeem(b.token, 'twin-b', ref))).toBe('409 attempt-open');
+    expect(await view(b.id)).toMatchObject({ state: 'open' });
+    // Its own code again is no other enrollment.
+    const m = await enrollV2(a.code, 'twin-a', { ref });
+    // An older host says its ref with its key alone.
+    await expect(enrollV2(c.code, 'twin-c', { ref })).rejects.toThrow('attempt-open');
+    expect(await view(c.id)).not.toHaveProperty('problem');
+    // Ended, the computer is free, and its key goes to the one that waited.
+    await end(a.id);
+    const n = await enrollV2(c.code, 'twin-c', { ref });
+    expect(await refusal(await redeem(b.token, 'twin-b', ref))).toBe('409 attempt-open');
+    await accept(await signed(adding(n)));
+    expect(await row('twin-c')).toMatchObject({ enrollment: c.id, key: { ref, listed: true } });
+    expect(m.ref).toBe(n.ref);
     await end(b.id);
   });
 
@@ -234,6 +256,11 @@ describe('a new key for a machine in force', () => {
     const n = await enrollV2(second.code, 'calm', { ref: old.ref });
     expect(await (await machineFetch(hub.url, n.credentials, machineAttemptPath(second.id), undefined, 'DELETE')).json()).toEqual({ state: 'ended' });
     expect(await view(second.id)).toMatchObject({ state: 'ended', ended: 'machine' });
+    // That answer lost, it still learns of its end; once it says that it has, its credential is over.
+    expect(await (await standing(n, second.id)).json()).toEqual({ state: 'ended' });
+    expect(await refusal(await machineFetch(hub.url, n.credentials, '/machine/org/state?since=0'))).toBe('403 attempt-ended');
+    expect(await (await machineFetch(hub.url, n.credentials, machineAttemptPath(second.id), undefined, 'DELETE')).json()).toEqual({ state: 'ended' });
+    expect((await standing(n, second.id)).status).toBeGreaterThanOrEqual(401);
     expect((await self(old)).status).toBe(200);
     // Another machine's attempt is not its to ask about.
     expect(await refusal(await standing((await enrolled('nosy')) as V2Machine, second.id))).toBe('404 unknown-enrollment');
@@ -264,6 +291,70 @@ describe('a new key for a machine in force', () => {
     await enrollV2(made.code, 'leaves', { ref: old.ref });
     expect((await hub.fetchAs(ADMIN, '/api/machines/leaves', { method: 'DELETE' })).status).toBe(200);
     expect(await view(made.id)).toMatchObject({ state: 'ended' });
+  });
+});
+
+describe('beside an older app, and a hub that waits on a machine’s object', () => {
+  /** A machine whose credential the older app's code passes on: enrolled, and a code of each kind for it. */
+  const rival = async (name: string) => {
+    const old = await enrolled(name);
+    const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: { machine: name } })).json()) as { token: string };
+    return { old, legacy: issued.token, made: await attempt(name, { replaces: true }) };
+  };
+
+  it('an older app’s code for a machine is refused while an attempt holds it: what is in force stays, whichever way that goes', async () => {
+    const { old, legacy, made } = await rival('kept');
+    await enrollV2(made.code, 'kept', { ref: old.ref });
+    expect(await refusal(await redeem(legacy, 'kept'))).toBe('409 attempt-open');
+    expect((await self(old)).status).toBe(200);
+    await end(made.id);
+    expect((await self(old)).status).toBe(200);
+    // Nothing in its way, it re-enrolls the machine as ever.
+    expect((await redeem(legacy, 'kept')).status).toBe(200);
+    expect((await self(old)).status).toBeGreaterThanOrEqual(401);
+  });
+
+  it('no attempt takes a machine whose credential an older app’s code is fencing', async () => {
+    const { old, legacy, made } = await rival('fencing');
+    await hub.faultNextRevoke('fencing', 'hold');
+    const redeeming = redeem(legacy, 'fencing');
+    await waitFor(async () => (await hub.revokeHeld('fencing')) || undefined);
+    expect(await refusal(await redeem(made.token, 'fencing', old.ref))).toBe('409 busy');
+    await hub.releaseRevoke('fencing');
+    expect((await redeeming).status).toBe(200);
+    expect(await view(made.id)).toMatchObject({ state: 'open' });
+  });
+
+  it('a state is announced before the replaced credential’s fence is waited for', async () => {
+    const old = await enrolled('slow');
+    const project = (await enrolled('watcher')).name;
+    const id = ((await (await hub.fetchAs(ADMIN, '/api/projects')).json()) as { projects: Array<{ id: string; name: string }> }).projects.find((p) => p.name === project)!.id;
+    const m = await enrollV2((await attempt('slow', { replaces: true })).code, 'slow', { ref: old.ref });
+    const state = await replacing(old, m);
+    await hub.faultNextRevoke('slow', 'hold');
+    const accepting = post(state);
+    await waitFor(async () => (await hub.revokeHeld('slow')) || undefined);
+    await waitFor(async () => ((await hub.stateFault(id)).announced ?? 0) >= state.state.version || undefined);
+    expect(await hub.registryAlarm()).not.toBeNull();
+    await hub.releaseRevoke('slow');
+    expect((await accepting).status).toBe(201);
+    head = state;
+  });
+
+  it('a code whose time passes while its redemption waits is over', async () => {
+    const old = await enrolled('waited');
+    const m = await enrollV2((await attempt('waited', { replaces: true })).code, 'waited', { ref: old.ref });
+    await hub.faultNextRevoke('waited', 'fail');
+    await accept(await replacing(old, m)); // its fence is owed still
+    const made = await attempt('passing');
+    await hub.faultNextRevoke('waited', 'hold');
+    await hub.backdate({ fences: true, clearAlarm: true });
+    const redeeming = redeem(made.token, 'passing');
+    await waitFor(async () => (await hub.revokeHeld('waited')) || undefined);
+    await hub.backdate({ attempt: { id: made.id, ends: new Date(Date.now() - 1).toISOString() }, clearAlarm: true });
+    await hub.releaseRevoke('waited');
+    expect(await refusal(await redeeming)).toBe('410 expired');
+    expect(await view(made.id)).toMatchObject({ state: 'ended', ended: 'time' });
   });
 });
 

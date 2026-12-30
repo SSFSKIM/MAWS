@@ -8,7 +8,8 @@
 // An attempt is no machine. It has a row here and none in `machines`, holds its name here (`holding`), and its credential
 // is known to `caller` alone, which only the Worker's four routes for attempts ask; the Registry's `resolve` finds nothing
 // under it, so no other route, socket or store call can take it for a machine. What is in force is not touched before the
-// key is listed.
+// key is listed. The computer is held with the name (`ref`, `holdingRef`): from the redemption where it says its ref, else
+// from its key.
 //
 // `admits` runs in the transaction that accepts a state, before it is stored: a machine entry the head did not hold, with a
 // key posted for an ended attempt, refuses the state. `list` runs in the same transaction, after it is stored, and makes the
@@ -36,7 +37,7 @@ import type { Refused } from './org-chain';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS attempts (
   id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, created TEXT NOT NULL, ttl_s INTEGER NOT NULL,
-  name TEXT NOT NULL, name_key TEXT NOT NULL, replaces INTEGER NOT NULL, state TEXT NOT NULL, ends TEXT,
+  name TEXT NOT NULL, name_key TEXT NOT NULL, ref TEXT, replaces INTEGER NOT NULL, state TEXT NOT NULL, ends TEXT,
   client_id TEXT UNIQUE, token_name TEXT, ended TEXT, ended_at TEXT, ended_by TEXT, problem TEXT);
 CREATE TABLE IF NOT EXISTS fences (client_id TEXT PRIMARY KEY, machine TEXT NOT NULL, due INTEGER NOT NULL);
 `;
@@ -93,6 +94,10 @@ export class Attempts {
   holding(name: string): AttemptRow | null {
     return this.sql.exec<AttemptRow>(`SELECT ${COLUMNS} FROM attempts WHERE name_key = ? AND state IN ('redeemed', 'posted')`, machineNameKey(name)).toArray()[0] ?? null;
   }
+  /** The attempt that holds the machine `ref`, by the same rule. */
+  holdingRef(ref: string): AttemptRow | null {
+    return this.sql.exec<AttemptRow>(`SELECT ${COLUMNS} FROM attempts WHERE ref = ? AND state IN ('redeemed', 'posted')`, ref).toArray()[0] ?? null;
+  }
   caller(client: string): AttemptCaller | null {
     const row = this.sql.exec<{ id: string; name: string }>("SELECT id, name FROM attempts WHERE client_id = ? AND state != 'listed'", client).toArray()[0];
     return row === undefined ? null : { ...row, client };
@@ -117,16 +122,16 @@ export class Attempts {
     );
   }
 
-  /** Its code used, or used again before its key came: a credential made before stops here at once. */
-  redeemed(row: AttemptRow, tokenName: string, now: number): void {
-    this.sql.exec("UPDATE attempts SET state = 'redeemed', client_id = NULL, token_name = ?, ends = ? WHERE id = ?", tokenName, iso(now + row.ttl_s * 1000), row.id);
+  /** Its code used, or used again before its key came: a credential made before stops here at once. `ref`, where the machine said it. */
+  redeemed(row: AttemptRow, tokenName: string, ref: string | null, now: number): void {
+    this.sql.exec("UPDATE attempts SET state = 'redeemed', client_id = NULL, token_name = ?, ref = ?, ends = ? WHERE id = ?", tokenName, ref, iso(now + row.ttl_s * 1000), row.id);
   }
   /** The credential made for it, if it still waits for one; false when it ended meanwhile. */
   minted(id: string, client: string): boolean {
     return this.sql.exec("UPDATE attempts SET client_id = ? WHERE id = ? AND state = 'redeemed'", client, id).rowsWritten > 0;
   }
-  posted(id: string, now: number): void {
-    this.sql.exec("UPDATE attempts SET state = 'posted', ends = ?, problem = NULL WHERE id = ? AND state = 'redeemed'", iso(now + ATTEMPT_LIFE_S * 1000), id);
+  posted(id: string, ref: string, now: number): void {
+    this.sql.exec("UPDATE attempts SET state = 'posted', ref = ?, ends = ?, problem = NULL WHERE id = ? AND state = 'redeemed'", ref, iso(now + ATTEMPT_LIFE_S * 1000), id);
   }
   /** What its machine was refused for good, kept for the sheet of whoever made it. */
   trouble(id: string, problem: AttemptProblem): void {
