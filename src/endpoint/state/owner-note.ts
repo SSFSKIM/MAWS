@@ -1,7 +1,7 @@
 // Older org states, an unenrollment and the wrong side of a recovery all go
 // away. This one fact must not. It is not enrollment state (unenroll.ts).
 import { join } from 'node:path';
-import { machineNameKey, type Owners, type SignedOrgState } from 'org-protocol';
+import { certAuthentic, isMachineCert, isSigned, machineNameKey, verifyCertRetirement, type Certificates, type Owners, type SignedOrgState } from 'org-protocol';
 import * as z from 'zod';
 import type { EnrollmentFile, OrgFile } from './store';
 import { readPrivateText, writeAtomic } from './files';
@@ -23,33 +23,62 @@ export function kept(org: OrgFile): SignedOrgState[] {
   return org.chain.flatMap(e => 'state' in e ? [e.state] : []);
 }
 
-// Evidence can only narrow here. A positive right requires a current verified
-// machine key as well (theirsAlone); a certificate claim alone never grants it.
-export function oneOwner(org: OrgFile, ref: string, seen: SignedOrgState[], enrollment?: EnrollmentFile): string | null | false {
+type Claim = { machine: string; name: string; owners: Owners };
+
+// A bundle is two arrays; even its signatures aren't known to exist. An
+// unjudged item withholds a right on this reading, but must never permanently
+// mark a machine shared. For history, authenticity matters even after expiry.
+export async function ownerEvidence(org: OrgFile, enrollment: EnrollmentFile, seen = kept(org)) {
+  const claims: Claim[] = [];
+  const certificates: Certificates = { certs: [], retirements: org.certificates.retirements };
+  let complete = true;
+  const supplied = [...org.certificates.certs];
+  if (enrollment.cert) supplied.push(enrollment.cert);
+  for (const cert of supplied) {
+    if (!isSigned(cert, isMachineCert)) {
+      complete = false;
+      continue;
+    }
+    let known = false;
+    for (const { state } of seen) {
+      const delegation = state.delegations.find(d => d.id === cert.body.delegation);
+      if (!delegation) continue;
+      const { body } = await certAuthentic(state, cert);
+      if (!body) continue;
+      known = true;
+      claims.push({ machine: body.machine, name: body.name, owners: delegation.owners });
+    }
+    if (!known) complete = false;
+    else certificates.certs.push(cert);
+  }
+  for (const record of certificates.retirements) {
+    if (!org.head || !(await verifyCertRetirement(org.head.state, record, certificates.certs)).ok) complete = false;
+  }
+  return { claims, certificates, complete };
+}
+
+export function oneOwner(org: OrgFile, ref: string, seen: SignedOrgState[], claims: Claim[], enrollment?: EnrollmentFile): string | null | false {
   let owner: string | null = null;
   const take = (owners: Owners) => {
     if (owners === 'org' || owners.length !== 1 || (owner !== null && owner !== owners[0])) return false;
     owner = owners[0]!;
     return true;
   };
-  const certs = [...org.certificates.certs, ...(enrollment?.cert ? [enrollment.cert] : [])].filter(({ body }) =>
-    body.machine === ref || (enrollment && machineNameKey(body.name) === machineNameKey(enrollment.name)));
   for (const { state } of seen) {
     if (state.org !== org.org) return false;
     for (const machine of state.machines) if (machine.ref === ref && !take(machine.owners)) return false;
-    for (const { body } of certs) {
-      const delegation = state.delegations.find(d => d.id === body.delegation);
-      if (body.org !== state.org || (delegation && !take(delegation.owners))) return false;
-    }
+  }
+  for (const claim of claims) {
+    if ((claim.machine === ref || (enrollment && machineNameKey(claim.name) === machineNameKey(enrollment.name))) && !take(claim.owners)) return false;
   }
   return owner;
 }
 
 /** Called in the same synchronous step, before writing a state that could lose evidence. */
-export function rememberOwner(dir: string, enrollment: EnrollmentFile | null, org: OrgFile | null, states?: SignedOrgState[]): OwnerNote {
+export function rememberOwner(dir: string, enrollment: EnrollmentFile | null, org: OrgFile | null, states?: SignedOrgState[], claims: Claim[] = []): OwnerNote {
   const before = ownerNoteOnDisk(dir);
   if (before === 'shared' || !enrollment) return before;
-  const owner = org?.head && org.org === enrollment.org ? oneOwner(org, enrollment.ref, states ?? kept(org), enrollment) : null;
+  const owner = org?.head && org.org === enrollment.org ? oneOwner(org, enrollment.ref, states ?? kept(org), claims, enrollment) : null;
   if ((before && before.org !== enrollment.org) || owner === false || (owner && before && before.owner !== owner)) {
     writeAtomic(dir, FILE, '"shared"\n');
     return 'shared';

@@ -55,6 +55,7 @@ export type HistoryPiece = z.infer<typeof HistoryPieceSchema>;
 
 /** What a piece indexes, in UTF-16 units like String.slice. No separator between a prompt's text blocks. */
 export function pieceText(event: SessionEvent): string | null {
+  if (event.kind === 'subagent.message' || event.kind === 'peer.message' || event.kind === 'notice.posted') return event.text;
   if (event.kind === 'user.message') {
     if (typeof event.content === 'string') return event.content;
     return event.content.map((block) => block.type === 'text' && typeof block.text === 'string' ? block.text : '').join('');
@@ -67,6 +68,7 @@ export function pieceText(event: SessionEvent): string | null {
 
 /** One spelling for a piece and for the pieces joined. A signature belongs to a whole thought, not a part. */
 export function withPieceText(event: SessionEvent, text: string): SessionEvent {
+  if (event.kind === 'subagent.message' || event.kind === 'peer.message' || event.kind === 'notice.posted') return { ...event, text };
   // A bash prompt repeats the command in `bash`; a part is text, never a command of its own.
   if (event.kind === 'user.message') return { ...event, content: text, bash: null };
   if (event.kind === 'assistant.block.complete') return { ...event, block: event.block.type === 'thinking' ? { type: 'thinking', thinking: text } : { type: 'text', text } };

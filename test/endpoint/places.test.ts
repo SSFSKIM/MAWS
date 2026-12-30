@@ -86,6 +86,16 @@ it('admits only one Find per device and conversation; rechecks view and the engi
   expect(calls()).toHaveLength(3);
 });
 
+it('offers ended history separately from the earlier reader of live conversations', async () => {
+  const { remote, f } = await start();
+  expect(remote.channel.peer.capabilities).toContain('rl2.places.ended');
+  const lists = f.services.engineHostLists;
+  f.services.engineHostLists = cap => cap !== 'engine.places.ended' && lists(cap);
+  const older = await openRemote(f, org.c1, org.C);
+  expect(older.channel.peer.capabilities).toContain(PLACES_CAPABILITY);
+  expect(older.channel.peer.capabilities).not.toContain('rl2.places.ended');
+});
+
 it('offers places only with this reader, and treats an engine downgrade on the same link as unavailable', async () => {
   const { f, remote, calls, grant } = await start();
   expect(remote.channel.peer.capabilities).toContain(PLACES_CAPABILITY);
@@ -112,6 +122,7 @@ it('is offered by a machine at rest, whose index and host an ask takes up, and a
   };
   const remote = await openRemote(f, org.b1, org.B);
   expect(remote.channel.peer.capabilities).toContain(PLACES_CAPABILITY);
+  expect(remote.channel.peer.capabilities).toContain('rl2.places.ended');
   f.records.set({ session: 'e', lane: 'B', owners: [org.A], shares: [{ member: org.B, grade: 'view' }] }, 'app');
   f.host.reads.set(name, () => progress);
   expect(await ask(remote, { conversation: 'e' })).toEqual(progress);
