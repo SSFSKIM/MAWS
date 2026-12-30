@@ -198,7 +198,7 @@ const mainLines = new WeakMap<Page, string[]>();
 function keepMainLines(launch: MawsLaunch): void {
   const lines: string[] = [];
   mainLines.set(launch.page, lines);
-  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|^quit-guard: /.test(line)));
+  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|\[intents\] wait: |^quit-guard: /.test(line)));
   launch.app.process().stdout?.on('data', keep);
   launch.app.process().stderr?.on('data', keep);
 }
@@ -3972,7 +3972,19 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       await page.keyboard.type('And what next?');
       await page.keyboard.press('Enter');
       const wait = line.getByRole('button', { name: `Send when ${B_NAME} is back` });
-      await quoting(expect(wait, 'the line and its button').toBeVisible({ timeout: 15_000 }), () => mainSaid(page));
+      await quoting(expect(wait, 'the line and its button').toBeVisible({ timeout: 15_000 }), async () => {
+        const lines = await line.evaluateAll((rows) => rows.map((row) => ({
+          stands: row.getAttribute('data-stands'),
+          status: row.querySelector('[role="status"]')?.textContent,
+          buttons: Array.from(row.querySelectorAll('button'), (button) => button.textContent),
+          wait: row.getAttribute('data-wait'),
+        })));
+        const decisions = mainLines.get(page)?.filter((entry) => entry.includes('[intents] wait:'));
+        const book = await invoke<{ intents: { stands: string; waitable: boolean; hidden: boolean }[] }>(page, 'intent.list', undefined)
+          .then(({ intents }) => intents.map(({ stands, waitable, hidden }) => ({ stands, waitable, hidden })))
+          .catch(() => 'unavailable');
+        return `lines: ${JSON.stringify(lines)}; main: ${JSON.stringify(book)}; wait decisions: ${decisions?.join(' → ') || 'none'}\n${mainSaid(page)}`;
+      });
       await wait.click();
       await expect(line.getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
     });
