@@ -464,9 +464,11 @@ export const readEarlier = (client: Client, appSessionId: AppSessionId, enough: 
 
 /** The transcript before a launch: its cursor, and whether a message to the person is in it. Null where nothing says. */
 export async function readSeam(client: Client, appSessionId: AppSessionId, { launchId, build }: { launchId: string; build: string }): Promise<{ earlier: EventId | null; olderMessage: boolean } | null> {
+  // a page that got there told that the transcript is still being read: this goes on with that look
+  const looked = launchesOf(client).held(appSessionId)?.beginning === true;
   for (let tries = 0; tries <= SEAM_RETRIES; tries += 1) {
     if (tries > 0) await new Promise((resolve) => setTimeout(resolve, SEAM_RETRY_MS));
-    const answer = await client.invoke('session.earlier', { appSessionId, launchId, build, before: { seq: 0, idx: -1 }, maxBytes: FIRST_ANSWER_BYTES });
+    const answer = await client.invoke('session.earlier', { appSessionId, launchId, build, before: { seq: 0, idx: -1 }, maxBytes: FIRST_ANSWER_BYTES, ...((looked || tries > 0) && { retry: true as const }) });
     if (!answer.ok || answer.value.page === null) return null;
     const { earlier, olderMessage, olderMessageKnown } = answer.value.page;
     if (olderMessageKnown === false) continue;

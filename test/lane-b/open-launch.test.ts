@@ -110,6 +110,7 @@ describe('a launch held from a place on', () => {
     expect(new Set(ids(window.events))).toEqual(new Set(ids(host.light.opening().events)));
     expect(await readEarlier(host.client, APP)).toBe('none');
     window.off();
+    await tick(); // one that starts over listens again in the same step
     expect(partOf(host.client, APP), 'let go with its last reader').toBeNull();
   });
 
