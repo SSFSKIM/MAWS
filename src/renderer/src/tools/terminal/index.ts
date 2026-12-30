@@ -14,6 +14,7 @@ import { panelHost } from '../../panel/host';
 import type { PanelTool, PanelToolInit } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
 import { placeOf } from '../../ipc/place';
+import { unstartedFolder } from '../../panel/unstarted-folder';
 import { becameOf, nowOf } from '../../sessions/became';
 import { holderThere, newHolder, outlivesItsChat, settle, thereOf, type TerminalsThere } from '../../terminal/before-chat';
 import { sessionHolder, type Holder } from '../../terminal/machine';
@@ -309,8 +310,17 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   const owned = state.owner ?? shown.appSessionId ?? shown.session?.appId ?? null;
   const owner = owned === null ? null : nowOf(owned); // the session its chat became
   const holder = owner === null ? null : holderOf(state, owner);
-  if (owner !== null && holder === null) return null; // the tab says what its chat lacks there, and asks again as that changes
-  const remote = holder !== null && isRemote(holder) ? (state.restored ? adoptRemote(state, holder) : null) : undefined; // undefined: local
+  // RW9 F8: a restored tab that ran on this Mac, of a chat set to another machine since. Its shell may still run here (the
+  // page was only loaded again), and the folder kept for it is one of this Mac.
+  const ranHere = state.restored && owner !== null && state.params.there === undefined && state.params.cwd !== undefined && placeOf(owner).at !== 'session';
+  const lookedHere = ranHere ? adoptionWait(state.instanceId) : null;
+  if (lookedHere !== null) {
+    void lookedHere.then(() => ensureTerminal(state, shown));
+    return null;
+  }
+  const stillHere = ranHere && terminals.list().some((info) => info.label === state.instanceId && !abandoned.has(info.id));
+  if (owner !== null && holder === null && !stillHere) return null; // the tab says what its chat lacks there, and asks again as that changes
+  const remote = holder !== null && isRemote(holder) ? (state.restored && !ranHere ? adoptRemote(state, holder) : null) : undefined; // undefined: local
   const wait = remote === undefined ? adoptionWait(state.instanceId) : remote !== null && !remote.done ? remote.wait : null;
   if (wait) {
     if (remote && !state.ui.getState().adopting) state.ui.setState({ adopting: true });
@@ -325,22 +335,24 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   const adopted = terminals.list().find((info) => info.label === state.instanceId && !abandoned.has(info.id));
   // none in a checkout that is gone: the tab says so and offers the one that is left (TerminalView)
   const gone = shown.session ? goneNow(shown.session) : null;
-  const given = gone !== null && state.params.cwd === gone.path ? undefined : state.params.cwd;
+  const given = ranHere || (gone !== null && state.params.cwd === gone.path) ? undefined : state.params.cwd;
   const place = owner === null ? null : placeOf(owner);
   const there = place === null || place.at === 'session' ? undefined : place.at === 'folder' ? place.folder.path : '~'; // RW9 F5: said until the machine names it
-  const cwd = given ?? there ?? (shown.session && gone === null ? workingFolder(shown.session).path : undefined);
+  const cwd = given ?? there ?? (shown.session && gone === null ? workingFolder(shown.session).path : undefined) ?? (owner === null ? null : unstartedFolder(owner)) ?? undefined; // RW9 F8: the last, a chat not started on this Mac
   let terminalId: TerminalId | null = adopted?.id ?? null;
+  const { there: sent } = state.params;
+  if (adopted !== undefined && adopted.machine === ipc.localMachine && sent?.session !== undefined) terminals.give(adopted.id, sent.session); // RW9 F8: its host knows it by the chat, which has become a session elsewhere
   let lostAtQuit = false;
   if (!terminalId && owner && cwd) {
     const { command } = state.params;
     terminalId = terminals.open({ appSessionId: holder?.appSessionId ?? owner, ...(holder !== null && holder.chat !== null && { holder }), label: state.instanceId, cwd, ...(command ? { command } : {}) });
     // E10, §Design 5; P5 O7 M3: another machine's shell is gone when its machine listed none under the label
-    lostAtQuit = remote === undefined ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && !remote.listedOwn;
+    lostAtQuit = remote === undefined || ranHere ? state.restored && (rested.has(state.instanceId) || (listedLabels !== null && !listedLabels.has(state.instanceId))) : remote !== null && !remote.listedOwn;
   }
   if (!terminalId) return null;
   // The folder its shell was started in, which the tab's next shell starts in too; a command is run once, never again.
   // RW9 F5: and, while no session has it, where it runs and under which word.
-  const kept = state.params.there ?? (holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : undefined);
+  const kept = state.params.there ?? (adopted?.chat !== null && holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : undefined);
   keep(state, adopted?.cwd ?? cwd, kept);
   terminals.keepWith(terminalId, ({ machine, chat, cwd: now }) => {
     const there = thereOf(useLayout.getState().panelParams[state.instanceId]);
@@ -349,7 +361,7 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
       keep(state, now, { machine, chat, ...(session && { session }) });
     } else keep(state, now, there?.session !== undefined && outlivesItsChat(state.instanceId) ? { ...there, machine } : undefined);
   });
-  state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, lostOn: holder?.machine, rested: rested.delete(state.instanceId) } : { terminalId });
+  state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, lostOn: ranHere ? ipc.localMachine : holder?.machine, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
 

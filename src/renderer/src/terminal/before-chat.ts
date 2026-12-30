@@ -6,6 +6,10 @@
 // machine and the word (`TerminalsThere`, in its layout params), not the chat's present choice: a terminal opened before
 // the chat was set elsewhere stays where it runs, and an app started anew asks that machine for it.
 //
+// On this Mac (F8) a chat has its session's id from the start, so its terminals here are the session's by themselves once
+// it starts here: they start where the chat is set to (`panel/unstarted-folder.ts`) and end with their tabs. What is left
+// for this module is that Discard asks about them, and that a session on another machine takes them over.
+//
 // For the chat's own acts (its discard, its start), one place each: `runningIn`, `endAll`, `handOver`.
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -16,13 +20,14 @@ import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { folderNotice } from '../sessions/folder-words';
 import { useLayout } from '../stores/layout';
+import { heldTabs } from '../stores/spaces';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { becameOf, sayBecame } from '../sessions/became';
 import { registerPlaceWork, type StillRunning } from '../sessions/place-work';
 import type { Holder, StartIn } from './machine';
 import { endThere } from './owed-ends';
-import { terminals } from './registry';
+import { terminals, type TerminalInfo } from './registry';
 
 /** Where a tab's terminals run while no session has them, and the word they are held under. `session`: the one the chat became, until that machine has been told; a pinned tab, shown beside any other, keeps it. */
 export interface TerminalsThere {
@@ -43,6 +48,7 @@ export const BEFORE_TERMINAL = {
 
 /** The word another machine holds this chat's terminals under. */
 export const wordOf = (chat: AppSessionId): string => (isAddress(chat) ? bareOf(chat) : chat);
+const THIS_MAC = 'this Mac'; // within a sentence
 const nameOf = (machine: MachineRef): string => machineName(useMachines.getState().machines, machine, ipc.localMachine);
 
 /** Whether the machine starts a terminal in a folder before a chat; null while its link hasn't said. */
@@ -124,6 +130,24 @@ export const tabsThere = (chat: AppSessionId): string[] => {
   return [...new Set([...shown, ...tabsUnder(word).map(({ id }) => id)])].filter((id) => !outlivesItsChat(id));
 };
 
+/** Its terminals on this Mac, a pinned tab's too. */
+const here = (chat: AppSessionId): TerminalInfo[] => terminals.list().filter((info) => info.chat === null && info.machine === ipc.localMachine && info.appSessionId === chat);
+const itsOwnHere = (chat: AppSessionId): TerminalInfo[] => here(chat).filter(({ label }) => !outlivesItsChat(label));
+
+/** What the chat's discard would end on this Mac. */
+async function runningHere(chat: AppSessionId): Promise<StillRunning['running']> {
+  const found = await Promise.all(itsOwnHere(chat).map(async ({ id }) => {
+    try {
+      if (await terminals.idle(id)) return [];
+      const { process, busy } = await terminals.foreground(id);
+      return [{ program: busy ? process : null, machine: THIS_MAC }];
+    } catch {
+      return [{ program: null, machine: THIS_MAC }]; // it couldn't say, so something may run
+    }
+  }));
+  return found.flat();
+}
+
 /** What the chat's discard would end on the machines its terminals run on. */
 export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
   const outlive = pinned();
@@ -139,7 +163,15 @@ export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
 }
 
 /** What Discard asks about, and what keeps an empty chat from going by itself. */
-export const tellPlaceWork = (): (() => void) => registerPlaceWork({ holds: hasTerminalsThere, tabs: tabsThere, running: runningIn });
+export const tellPlaceWork = (): (() => void) =>
+  registerPlaceWork({
+    holds: (chat) => hasTerminalsThere(chat) || itsOwnHere(chat).length > 0,
+    tabs: (chat) => [...tabsThere(chat), ...itsOwnHere(chat).map(({ label }) => label)],
+    async running(chat) {
+      const [local, there] = await Promise.all([runningHere(chat), runningIn(chat)]);
+      return { running: [...local, ...there.running], unreached: there.unreached };
+    },
+  });
 
 /**
  * Ends the chat's terminals, whatever runs in them. `unreached`: the machines that couldn't be told, by name; theirs end when
@@ -163,12 +195,27 @@ export async function endAll(chat: AppSessionId, on: readonly MachineRef[] = mac
 export async function handOver(chat: AppSessionId, session: AppSessionId): Promise<boolean> {
   sayBecame(chat, session);
   const word = wordOf(chat);
+  if (machineOf(session) !== ipc.localMachine) keepHere(chat, session);
   terminals.follow(word, session);
   const tabs = tabsUnder(word);
   const { panelParams, setPanelParams } = useLayout.getState();
   for (const { id, there } of tabs) setPanelParams(id, { ...(panelParams[id] as object), there: { ...there, session } });
   const machines = new Set([...terminals.list().filter((info) => info.chat === word).map(({ machine }) => machine), ...tabs.map(({ there }) => there.machine)]);
   return !machines.has(machineOf(session)) || settle({ machine: machineOf(session), chat: word }, session);
+}
+
+// The chat was set to another machine after a terminal was opened here, and has started there: what runs here runs on, as
+// the session's, and its tab keeps where that was. So does one not shown in this run: its folder is one of this Mac.
+function keepHere(chat: AppSessionId, session: AppSessionId): void {
+  const layout = useLayout.getState();
+  const stored = heldTabs(layout).flatMap(({ space, tab }) => (tab.kind === 'tool' && tab.toolId === 'terminal' && (space === chat || space === session) && !outlivesItsChat(tab.id) ? [tab.id] : []));
+  const tabs = new Set([...here(chat).map(({ label }) => label), ...stored]);
+  for (const tab of tabs) {
+    const params = layout.panelParams[tab] as { cwd?: string } | undefined;
+    if (params?.cwd === undefined || thereOf(params) !== null) continue;
+    layout.setPanelParams(tab, { ...params, there: { machine: ipc.localMachine, chat: wordOf(chat), session } });
+  }
+  for (const { id } of here(chat)) terminals.give(id, session);
 }
 
 /** Tells the machine that the session has the chat's terminals; from then on the tabs find them as any session's do. */
