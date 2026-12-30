@@ -37,7 +37,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 **[binding] Who moves it.** Only the hub, each move one transaction in the Registry. `listed` and `ended` are final.
 
 - *Listed*: in the transaction that accepts the state. The attempt becomes the machine's row: its credential is now the one in force, the old one stops there and is fenced after (owed and retried). A first enrollment gets its row and its machine project only here.
-- *Ended by a member*: who made it, or an administrator. The answer is one of `ended` (also when it was already) and `listed`. Nothing of the machine in force is touched.
+- *Ended by a member*: who made it, or an administrator. The answer is one of `ended` (also when it was already) and `listed`. Nothing of the machine in force is touched. The hub keeps who did it, and the other side is told the name: an enrollment another administrator ended reads otherwise than one whose day was over.
 - *Ended by the machine*: with the attempt's own credential, for that attempt alone: the person there unenrolls or enters another code.
 - *Ended by time*: an unused code after its hour, a redeemed one without a key likewise, a posted one 24 hours after its key came. Never a machine's row, certified machines, or rows without a key.
 - *Refused*: a state that newly lists the key of an ended attempt is answered `409 attempt-ended` and nothing of it is kept. A key posted once is never taken for another attempt.
@@ -49,7 +49,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 **[binding] The state that lists it.**
 
 - The app sends it to the hub alone. Direct delivery waits until the hub has taken it.
-- On `attempt-ended`, and when another state took its place first (`not-head`, or a fork here), the app reads the hub's chain; unless that holds the state, the signed state is dropped without asking, with the record Discard writes, and the person is told which enrollment it was. Where the attempt still stands and its sheet is open, the person can approve again; else the app ends the attempt. If the state should ever carry more than that one enrollment, it isn't dropped: it stays, as any refused change does, with the hub's reason and Discard.
+- On `attempt-ended`, and when another state took its place first (`not-head`, or a fork here), the app reads the hub's chain; unless that holds the state, the signed state is dropped without asking, with the record Discard writes, and the person is told which enrollment it was (in its sheet, or by one notification where none is open). Where the attempt still stands and its sheet is open, the person can approve again; else the app ends the attempt. If the state should ever carry more than that one enrollment, it isn't dropped: it stays, as any refused change does, with the hub's reason and Discard.
 - Once the signed state is kept, closing the sheet ends nothing. Only an explicit end does.
 
 **[binding] The replaced key.** Its `notAfter` is the signing plus 25 hours: an attempt lives 24 hours from its key's coming and the signing is later than that, so all the hub took from the old key was written in that time.
@@ -91,7 +91,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - The compare step names who else has rights on the machine, since they stay.
 - Cancel, close, expiry and a failed SSH run end the attempt, unless its key is in a signed state that waits. Once the key is posted the sheet's time is the attempt's, not the code's.
 - A second computer with the same ref (a copied MAWS folder) can't post its key under another name: the hub keeps that refusal with the attempt, and both ends say whose identity it is.
-- An SSH run that stops says "nothing is left" once the hub ended the attempt, and what is unsure where it couldn't ask. A machine left behind by an older attempt (`left-enrolled`) is ended and tried again.
+- An SSH run that stops says "nothing is left" once the hub ended the attempt, and what is unsure where it couldn't ask. A machine left behind by an older attempt (`left-enrolled`), and a name another enrollment holds, is ended and tried again on a press, never by itself: the enrollment may be another person's.
 
 **Rows stuck today** (#945): an active row with a posted key whose name and ref the head doesn't list. Its maker or an administrator may end it by the same route. Never by itself: an older app may still hold its signed state.
 
