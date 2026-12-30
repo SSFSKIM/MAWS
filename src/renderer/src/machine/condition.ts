@@ -17,8 +17,9 @@ import { useOrgEnroll } from '../stores/org-enroll';
 function renewal(status: OrgStatus | null, now: number): Renewal | undefined {
   if (status?.state !== 'registered' || status.head === null || now - Date.parse(status.head.issued) <= ORG_HEAD_BACKSTOP_DAYS * 86_400_000) return;
   const { signer } = status;
-  if (signer?.warning?.why === 'sign-in' && status.hubAccess === 'expired') return 'sign-in';
+  if (status.session === 'signed-in' && status.hubAccess === 'expired') return 'sign-in';
   if (signer?.pending) return 'pending';
+  if (signer?.root && (status.problem === 'signing' || signer.rekey === 'unmarked')) return 'blocked';
   if (signer?.maySign && signer.due) return 'here';
   // A Mac that doesn't sign may be behind too. Only after following the hub does weekly report 'elsewhere'.
   if (signer?.warning?.why === 'elsewhere') return 'admin';

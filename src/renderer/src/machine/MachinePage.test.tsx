@@ -163,6 +163,13 @@ describe('what it says of a machine', () => {
     expect(acts()).toContain('Sign in again');
     expect(explain()).not.toMatch(/admin|Re-sign now/);
 
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, { ...old, hubAccess: 'expired' }) }));
+    expect(acts()).toContain('Sign in again');
+    expect(explain()).not.toMatch(/renew/i);
+    act(() => useOrgEnroll.setState({ status: signing({ root: true, rekey: 'unmarked', ageDays: 31 }, old) }));
+    expect(explain()).toMatch(/can’t sign/);
+    expect(acts()).toContain('Open Org settings');
+
     // This Mac and studio could both have missed a renewal made elsewhere.
     act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, { ...old, hubAccess: 'connecting' }) }));
     expect(explain()).not.toMatch(/admin|Re-sign now/);

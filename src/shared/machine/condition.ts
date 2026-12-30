@@ -41,7 +41,7 @@ export type FaultName =
   | 'under-way' | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old'
   | 'chats' | 'terminals' | 'claude-missing' | 'claude-signed-out' | 'sminos-missing' | 'sminos-stopped' | 'sminos-apart'
   | 'older' | 'unchecked';
-export type Renewal = 'here' | 'admin' | 'pending' | 'sign-in';
+export type Renewal = 'here' | 'admin' | 'pending' | 'sign-in' | 'blocked';
 export interface Fault {
   /** For org-old: what the Mac knows about renewing, if anything. */
   renewal?: Renewal;
@@ -166,7 +166,7 @@ function oldOrg(machine: string, renewal: Renewal | undefined): Fault {
   const words = renewal === 'here' || renewal === 'admin'
     ? `The org’s state is over a month old, so ${machine} takes nothing from here`
     : `${orgOldWords(machine)}, so it takes nothing from here`;
-  const presses: Press[] = renewal === 'here' ? ['org-renew'] : renewal === 'pending' ? ['org-settings'] : renewal === 'sign-in' ? ['hub-sign-in'] : [];
+  const presses: Press[] = renewal === 'here' ? ['org-renew'] : renewal === 'pending' || renewal === 'blocked' ? ['org-settings'] : renewal === 'sign-in' ? ['hub-sign-in'] : [];
   return fault('org-old', 'permission', START, words, 'org state too old', { renewal, presses });
 }
 
