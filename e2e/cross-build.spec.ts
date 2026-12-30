@@ -42,6 +42,7 @@ import { addressed } from './support/address';
 import { invoke, replaySpec, turnsJournal, value } from './support/c7-replay';
 import { fitTo } from './support/cross-build-samples';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { seedTranscripts } from './support/maws-tools';
 import { isAlive } from './support/processes';
 import { B_NAME, startRemoteScene, type RemoteScene } from './support/remote-scene';
 import { activeMainTab } from './support/shell';
@@ -127,6 +128,8 @@ const restartAsked = (daemonPid: number) => new RegExp(`\\[hosts\\] mawsd pid ${
 async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<string[]> {
   const said: string[] = [`${keeper.label} (wire ${wireOf(keeper)}) keeps a session; ${attacher.label} (wire ${wireOf(attacher)}) attaches`];
   const stub = s.useStub({ rowMs: Number(ROW_MS) });
+  // Reading a live launch's first page also asks for its transcript. A made-up app id has none.
+  const other = seedTranscripts(join(s.userData, 'claude-config'), s.repo, ['Launch after handover'])[0]!;
 
   const first = await s.launch({ MAWS_E2E_QUIT_ANSWER: 'keep', MAWS_E2E_REPLAY_ROW_MS: ROW_MS }, keeper.root);
   const own = await s.ready(first.page, (st) => st.daemon !== null);
@@ -210,7 +213,7 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   await expect.poll(async () => (await pendingPermissions(second.page, id)).length, { message: 'the request raised while away, once' }).toBe(1);
 
   // a launch on the successor plays a turn; the kept request answered there, the adopted session plays on
-  const launched = `xb-launch-${Date.now()}` as AppSessionId;
+  const launched = await s.record(second.page, other);
   await launchOn(attacher, second.page, launched, turnsJournal(s.root, 'launch', 1), s);
   value(await invoke(second.page, 'session.send', { appSessionId: launched, content: 'turn 1' }));
   await turnEnded(second.page, launched, 30_000);
@@ -413,7 +416,7 @@ async function settle(steps: (() => unknown)[], passed: boolean): Promise<void> 
 const videosViewed = (viewed: unknown) =>
   (viewed as { value: { items: { part: string; question?: { videos?: { sha256: string }[] } }[] } }).value.items.flatMap((item) => (item.part === 'open' ? (item.question?.videos ?? []) : [])).map((video) => video.sha256);
 
-test('(a video, the peer’s app for this build’s machine) the peer’s app reaches a mawsd of this build as B: it takes B’s view with the recordings, draws the question with each recording as its own build draws one and the picture, whose row draws its body from B, and a Send of it reaches B’s door; nothing refused', async () => {
+test('(a video, the peer’s app for this build’s machine) the peer’s app reaches a mawsd of this build as B: it takes B’s view with the recordings, draws the question with each recording as its own build draws one and the picture from B, and a Send of it reaches B’s door; nothing refused', async () => {
   const pair = builds();
   const peer = process.env.RW_CLIENT === 'current' ? pair.here : pair.peer;
   const here = process.env.RW_MACHINE === 'prior' ? pair.peer : pair.here;
@@ -434,19 +437,24 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
     const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 60_000 });
     const context = card.locator('[data-sheet-markdown]');
+    const inline = sourceOf(peer, 'src/renderer/src/tools/sheet/host.ts').includes('readRemotePicture');
     const pictureLink = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
-    await expect(pictureLink, 'the placed picture: its path link').toBeVisible();
-    await expect(card.locator('img, video, button[aria-label^="Play"]'), 'nothing drawn from bytes').toHaveCount(0);
+    if (!inline) {
+      await expect(pictureLink, 'the placed picture: its path link').toBeVisible();
+      await expect(card.locator('img'), 'not drawn until its row opens').toHaveCount(0);
+    }
+    await expect(card.locator('video, button[aria-label^="Play"]'), 'recordings play on B').toHaveCount(0);
     await expect(context.locator(`[data-attached-file="${SHEET_MEDIA.mp4.id}"] [data-attached-cannot]`), 'the placed recording: its name and the sentence').toContainText('run.mp4');
     const listed = card.locator(`[data-sheet-reference="${SHEET_MEDIA.webm.id}"]`);
     await listed.getByRole('button').first().click();
     await expect(listed.locator('[data-attached-cannot]'), 'the listed recording, opened').toContainText('run.webm');
     said.push('  the peer: each recording its name and the sentence');
-    // the picture's body from B, through the row its chip brings into view
-    await pictureLink.click();
-    const pictureRow = card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"]`);
-    const picture = pictureRow.locator('img[data-reference-body="image"]');
-    await expect(picture, `the picture's row, its body from B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 30_000 });
+    // RW10 draws a picture in place, including on an older machine via sheet.body.
+    if (!inline) await pictureLink.click();
+    const picture = inline
+      ? context.locator(`[data-attached-file="${SHEET_MEDIA.picture.id}"] img`)
+      : card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`);
+    await expect(picture, `the picture from B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
     await expect(card.locator('video')).toHaveCount(0);
 
@@ -461,7 +469,7 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
     expect(aLog().split('\n').filter((line) => MAIN_REFUSES.test(line) || SHEET_REFUSED.test(line)), `${peer.label}'s main refuses nothing B answered`).toEqual([]);
     expect(b.log().split('\n').filter((line) => SHEET_REFUSED.test(line)), `B refuses nothing ${peer.label}'s app sent`).toEqual([]);
     expect(a.consoleErrors()).toEqual([]);
-    said.push('  the picture’s row drew its body from B; a Send reached B’s door; nothing refused');
+    said.push(`  the picture from B drew ${inline ? 'inline' : 'in its row'}; a Send reached B’s door; nothing refused`);
   }, here.root);
   record(said);
 });

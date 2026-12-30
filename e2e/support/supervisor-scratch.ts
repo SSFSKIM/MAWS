@@ -282,10 +282,10 @@ export class Scratch {
   }
 
   // The record C4 filed for the seeded transcript.
-  async record(page: Page): Promise<AppSessionId> {
+  async record(page: Page, engineId: string = this.engineId): Promise<AppSessionId> {
     let id = '';
     await expect
-      .poll(async () => (id = value(await invoke(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === this.engineId)?.appId ?? ''), { timeout: 20_000, message: 'the seeded session has a record' })
+      .poll(async () => (id = value(await invoke(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === engineId)?.appId ?? ''), { timeout: 20_000, message: 'the seeded session has a record' })
       .not.toBe('');
     return id as AppSessionId;
   }
