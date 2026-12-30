@@ -105,18 +105,36 @@ export async function setupGuarded<T>(directory: string, asking: readonly string
   return refusing(() => run(directory, files));
 }
 
+export interface TrustReader {
+  trustCheck(directory: string, guarded?: Pick<TrustDeps, 'guard' | 'repo'>): Promise<TrustState>;
+}
+
+/** The same card for a directory the setup walk admitted or a folder the binding check admitted. */
+export function guardedTrust(sessions: TrustReader, directory: string, where: Home, opened: (folder: string) => boolean, still?: () => Promise<boolean>): Promise<TrustState> {
+  const repo = setupRepoDirs(guardedFiles(where, opened));
+  return sessions.trustCheck(directory, {
+    repo: async (at) => {
+      if (still && (at !== directory.normalize('NFC') || !(await still()))) throw new SetupReadRefused('no-folder', directory);
+      return repo(at);
+    },
+    guard: async (path) => {
+      if (still && !(await still())) throw new SetupReadRefused('no-folder', directory);
+      return readable(path, where, opened);
+    },
+  });
+}
+
 /**
  * Registers `machine.setupTrust`: the checked directory, checked again, then the trust read with each file guarded and
  * its repository read from git's files (no git run in it).
  */
 export function registerSetupTrust(
   register: <N extends CommandName>(name: N, handler: ServiceHandler<N>) => void,
-  sessions: { trustCheck(directory: string, guarded?: Pick<TrustDeps, 'guard' | 'repo'>): Promise<TrustState> },
+  sessions: TrustReader,
   guard: SetupGuard,
 ): void {
   register('machine.setupTrust', async ({ directory, opened: asking = [] }) => {
     await checkSetupDirectory(directory, asking, guard, { trustFiles: true });
-    const repo = setupRepoDirs(setupFiles(directory, asking, guard));
-    return refusing(() => sessions.trustCheck(directory, { guard: (path) => readable(path, guard.where, openedFor(directory, asking)), repo }));
+    return refusing(() => guardedTrust(sessions, directory, guard.where, openedFor(directory, asking)));
   });
 }

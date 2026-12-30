@@ -16,6 +16,7 @@
 // - `remote.gap`: the stream went on past events it could not deliver (a relaunch's snapshot, a range the machine's
 //   journal lost, an event too large to carry): the transcript draws "Earlier history isn't available" here.
 import * as z from 'zod';
+import { SummaryPartsSchema } from '../../sessions/summary'; // RW10 G3
 import { AttentionItemSchema } from '../../graph/attention';
 import { AppSessionIdSchema, AttentionIdSchema } from '../../graph/ids';
 import { SessionRecordSchema } from '../../graph/session';
@@ -149,6 +150,9 @@ export const commands = {
   // asked about it (the error's `issues.pending` names it). Answers once the end is known, however late, with the
   // command's own result as main would have given it. A page reload loses the name; the act goes on without it.
   'remote.outcome': { input: z.strictObject({ act: z.string().min(1) }), output: CommandResultEnvelopeSchema, owner: 'main' },
+  // RW10 G3: the sessions this window's reply fields are in now, of other machines and in no tab, the newest last; main
+  // follows them so long (main/lane-b/replying.ts). `to`: their addresses, plain strings, neither lowered nor routed.
+  'remote.replying': { input: z.strictObject({ to: z.array(z.string().min(1)).max(2) }), output: z.void(), owner: 'main' },
   // RW5: the copy this Mac's disk holds of a session's recent conversation (main/sessions/saved.ts), as JSON of its events
   // (@shared/sessions/saved), and when it was last its machine's word; null for none. It answers once it is known whose
   // the copy is, and once the person has answered macOS where the Keychain asks. `of`: the session's address as a window
@@ -209,5 +213,17 @@ export const events = {
     reported: z.literal(true).optional(),
     answerable: z.array(AttentionIdSchema).optional(),
     stored: z.array(z.strictObject({ session: z.string().min(1), row: AppSessionIdSchema, settled: z.array(z.string()), beside: z.array(z.string()) })).optional(),
+  }),
+  // RW10 G3 (docs/protocol/session-summaries.md): what the rows of a machine's sessions say, for a member who views them.
+  // `whole`: everything known of the machine, in place of what was; else the parts that changed, and the sessions `gone`.
+  // `current`: it is the machine's word as it changes; false once its link or its feed is gone, when what was said is as of
+  // `at`, by that machine's clock (null: it never said anything).
+  'remote.summaries': z.strictObject({
+    machine: MachineRefSchema,
+    current: z.boolean(),
+    at: z.string().nullable(),
+    whole: z.literal(true).optional(),
+    sessions: z.array(SummaryPartsSchema.partial().extend({ appSessionId: AppSessionIdSchema }).strict()),
+    gone: z.array(AppSessionIdSchema),
   }),
 } as const satisfies Record<`remote.${string}`, z.ZodType>;

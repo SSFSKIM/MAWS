@@ -62,8 +62,41 @@ async function setup(options: { older?: boolean; shared?: boolean; detached?: bo
     return q.id;
   };
   const reads = () => f.host.calls.filter(c => c.name.startsWith('history.'));
-  return { f, s, ask, answer, reads, binding };
+  return { f, s, ask, answer, reads, binding, remote };
 }
+
+it('pages a child result of an ended session only while the same ownership holds, including after packing', async () => {
+  const { f, remote, answer, reads } = await setup({ detached: true });
+  const page = async (version?: string) => {
+    const id = 'result' + ++serial;
+    const input = { of: { conversation: session }, agent: 'child', item: { is: 'spill', toolUseId: 't' }, offset: version ? 70000 : 0, length: 70000, ...(version && { version }) };
+    await remote.channel.send({ t: 'call', id, name: 'history.result', input });
+    return (await waitFor(remote, m => m.t === 'result' && m.id === id, 'ended result')).output;
+  };
+  f.host.reads.set('history.result', input => ({
+    is: 'part', content: 'x'.repeat(70000), length: 70000, bytes: 140000,
+    offset: (input as { offset: number }).offset, truncated: !(input as { offset: number }).offset, version: 'file1',
+  }));
+  const notMine = { ...final, owners: [org.B] };
+  const refused = page();
+  await answer(notMine);
+  expect(await refused).toEqual(denied);
+  expect(reads()).toHaveLength(0);
+  const first = page();
+  await answer(final);
+  await answer(final);
+  const result = await first as { is: string; version: string };
+  expect(result.is).toBe('part');
+  expect(result.version).not.toBe('file1');
+  let packed = false;
+  packing.run = () => { packed = true; };
+  const last = page(result.version);
+  await answer(final);
+  await answer(notMine);
+  expect(await last).toEqual(denied);
+  expect(packed).toBe(true);
+  expect(reads().at(-1)?.input).toMatchObject({ of: { conversation: session }, agent: 'child', version: 'file1' });
+});
 
 it('reaches the beginning under a final owner or an unnamed record on their own machine, including a removed row', async () => {
   const { ask, answer, reads, f } = await setup({ detached: true });

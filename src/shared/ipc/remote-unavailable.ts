@@ -24,6 +24,7 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
+import { RESULTS_CAPABILITY } from './schema/history';
 import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-place';
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
@@ -152,7 +153,12 @@ export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
 export const SAVE_PARTS_CAPABILITY = 'rl2.save-parts';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
-export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
+/** A trust card read by binding, including a registered location outside the machine's home. */
+export const FOLDER_TRUST_CAPABILITY = 'rl2.folders.trust';
+export const folderNeeds = (name: string): string => {
+  if (name === 'folder.trust') return FOLDER_TRUST_CAPABILITY;
+  return name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY;
+};
 /** RW9 F6: and once a chat starts in one, as `session.spawn`'s `folder` and `until` say (./schema/session.ts). */
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
@@ -200,6 +206,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'history.result': RESULTS_CAPABILITY,
   'history.find': PLACES_FIND_CAPABILITY,
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6

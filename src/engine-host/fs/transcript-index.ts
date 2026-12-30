@@ -34,6 +34,7 @@ export interface PlacementFields {
   agentId: string | null;
   parentToolUseId: string | null;
   taskId: string | null;
+  backgroundTaskId: string | null; // a shell launch, not a task lifecycle event
   toolUseId: string | null;
   toolName: string | null;
   messageUuid: MessageUuid | null;
@@ -47,6 +48,7 @@ const NONE: readonly MessageUuid[] = Object.freeze([]);
 
 /** The placement fields of a delivered event, read off it as placement reads them (a field an event lacks is null, or empty). */
 export function placementFieldsOf(event: SessionEvent): PlacementFields {
+  const background = event.kind === 'tool.result' ? (event.structured as { backgroundTaskId?: unknown } | null)?.backgroundTaskId : null;
   const fields = event as unknown as Record<string, unknown>;
   const text = (key: string): string | null => (typeof fields[key] === 'string' ? (fields[key] as string) : null);
   const list = (key: string): readonly MessageUuid[] => (Array.isArray(fields[key]) && (fields[key] as unknown[]).length > 0 ? (fields[key] as MessageUuid[]) : NONE);
@@ -58,6 +60,7 @@ export function placementFieldsOf(event: SessionEvent): PlacementFields {
     agentId: text('agentId'),
     parentToolUseId: text('parentToolUseId'),
     taskId: text('taskId'),
+    backgroundTaskId: typeof background === 'string' ? background : null,
     toolUseId: text('toolUseId'),
     toolName: text('toolName'),
     messageUuid: text('messageUuid') as MessageUuid | null,
@@ -119,6 +122,7 @@ interface Extras {
   agentId?: number;
   parentToolUseId?: number;
   taskId?: number;
+  backgroundTaskId?: number;
   toolName?: number;
   messageUuid?: number;
   userMessageUuid?: number;
@@ -186,6 +190,7 @@ const EXTRA_TARGET = 1 << 7;
 const EXTRA_RETRACTED = 1 << 8;
 const EXTRA_SUPERSEDES = 1 << 9;
 const EXTRA_TOOL_NAME = 1 << 10;
+const EXTRA_BACKGROUND_TASK = 1 << 11;
 
 // Nineteen bytes an occurrence
 type Columns = {
@@ -335,7 +340,7 @@ export class TranscriptIndex implements DeliveryRecorder {
     if (source >= 0 && (source === this.lastSource ? fields.at === this.lastAt : this.sourceAt.is(source, fields.at))) flags |= AT_ROW;
     else extras.at = fields.at;
     if (fields.seq !== null) extras.seq = fields.seq;
-    for (const key of ['agentId', 'parentToolUseId', 'taskId'] as const) {
+    for (const key of ['agentId', 'parentToolUseId', 'taskId', 'backgroundTaskId'] as const) {
       const value = fields[key];
       if (value !== null) extras[key] = this.names.id(value);
     }
@@ -598,6 +603,7 @@ export class TranscriptIndex implements DeliveryRecorder {
       agentId: name(extras?.agentId),
       parentToolUseId: name(extras?.parentToolUseId),
       taskId: name(extras?.taskId),
+      backgroundTaskId: name(extras?.backgroundTaskId),
       toolUseId: cols.toolUseId[p] === NO_TOOL ? null : this.toolUseIdAt(cols.toolUseId[p]!),
       toolName: cols.toolName[p] !== NO_NAME ? this.names.values[cols.toolName[p]!]! : name(extras?.toolName),
       messageUuid: flags & MESSAGE_ROW ? own : key(extras?.messageUuid),
@@ -931,6 +937,7 @@ function writeExtras(w: CheckpointWriter, extras: Extras): void {
   if (extras.retractedMessageUuids !== undefined) mask |= EXTRA_RETRACTED;
   if (extras.supersedes !== undefined) mask |= EXTRA_SUPERSEDES;
   if (extras.toolName !== undefined) mask |= EXTRA_TOOL_NAME;
+  if (extras.backgroundTaskId !== undefined) mask |= EXTRA_BACKGROUND_TASK;
   w.varint(mask);
   if (extras.at !== undefined) w.str(extras.at);
   if (extras.seq !== undefined) w.f64(extras.seq);
@@ -941,11 +948,12 @@ function writeExtras(w: CheckpointWriter, extras: Extras): void {
     for (const key of list) w.varint(key);
   }
   if (extras.toolName !== undefined) w.varint(extras.toolName);
+  if (extras.backgroundTaskId !== undefined) w.varint(extras.backgroundTaskId);
 }
 
 function readExtras(r: CheckpointReader, names: number, keys: number): Extras {
   const mask = r.varint();
-  if (mask === 0 || mask >= EXTRA_TOOL_NAME << 1) throw new CheckpointFormatError(`bad extras ${mask}`);
+  if (mask === 0 || mask >= EXTRA_BACKGROUND_TASK << 1) throw new CheckpointFormatError(`bad extras ${mask}`);
   const extras: Extras = {};
   if (mask & EXTRA_AT) extras.at = r.str();
   if (mask & EXTRA_SEQ) extras.seq = r.f64();
@@ -961,6 +969,7 @@ function readExtras(r: CheckpointReader, names: number, keys: number): Extras {
   if (mask & EXTRA_RETRACTED) extras.retractedMessageUuids = list();
   if (mask & EXTRA_SUPERSEDES) extras.supersedes = list();
   if (mask & EXTRA_TOOL_NAME) extras.toolName = name();
+  if (mask & EXTRA_BACKGROUND_TASK) extras.backgroundTaskId = name();
   return extras;
 }
 

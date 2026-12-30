@@ -714,7 +714,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const page = await eventsOf(input);
     return withOlderMessage(input.appSessionId as AppSessionId, page, input.maxBytes ?? null);
   });
-  const eventsOf = async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional }: CommandInput<'session.events'>): Promise<EventsSnapshot> => {
+  const eventsOf = async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional, results }: CommandInput<'session.events'>): Promise<EventsSnapshot> => {
     await adopted(appSessionId); // P5 O16 M4
     notHidden(appSessionId); // ticket 851, M2's review
     const id = appSessionId as AppSessionId;
@@ -726,7 +726,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // message (a jump into history).
     // P5 O7 M4: `maxBytes`, the answer's UTF-8 JSON bound for a reader behind a bounded channel (acceptance 12)
     // 2026-11-24, tail-first: `provisional`, a newest window from the transcript's end while the follow reads it (fs service)
-    const request: HistoryRequest = { before: (before ?? null) as EventId | null, limit, agentId: (agentId ?? null) as AgentId | null, ...(seek !== undefined && { seek: seek as MessageUuid }), ...(maxBytes !== undefined && { maxBytes }), ...(provisional === true && { provisional }) };
+    const request: HistoryRequest = { ...(results && { results }), before: (before ?? null) as EventId | null, limit, agentId: (agentId ?? null) as AgentId | null, ...(seek !== undefined && { seek: seek as MessageUuid }), ...(maxBytes !== undefined && { maxBytes }), ...(provisional === true && { provisional }) };
     if (request.before?.startsWith(READING)) return beforeReading(id, request.before, request); // perf-under-load M12's reviews
     if (deps.diskEvents && request.before !== null) return { ...(await deps.diskEvents(id, request, streams.has(id))), lastSeq: 0 };
     if (deps.diskEvents && !streams.has(id)) return { ...(await deps.diskEvents(id, request, false)), lastSeq: 0 };

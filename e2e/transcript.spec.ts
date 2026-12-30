@@ -651,6 +651,27 @@ test('a jump into a long session\u2019s history loads the pages back to its text
 // opens as a far window over it, with the way back, and becomes the present again where the reader comes to it. The host
 // is the page’s stand-in (harness/places.ts). Its wheel is the scene’s own, so no input is blocked. Each state is pictured,
 // light and dark, in the test’s output folder.
+test('an omitted picture says what will be loaded, before the bytes come', async ({ harness }, testInfo) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await page.evaluate(async () => {
+    const api = (window as unknown as HarnessWindow).__maws_harness;
+    await api.loadPaged('synthetic/120', 50);
+    await api.places({ picture: 5 * 1024 ** 2 });
+    api.reach(20);
+  });
+  const load = page.locator('[data-far]').getByRole('button', { name: 'Load picture (5 MB)' });
+  await expect(load).toBeVisible();
+  await load.scrollIntoViewIfNeeded();
+  await settle(page, 300);
+  await expect(load).toBeInViewport();
+  expect(await load.evaluate(button => button.getBoundingClientRect().left - button.closest('[data-user-content]')!.getBoundingClientRect().left)).toBe(0);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
+    await page.screenshot({ path: testInfo.outputPath(`x10-picture-${theme}.png`), scale: 'css', animations: 'disabled' });
+  }
+});
+
 test('a place far back in a conversation opens over the present, says what it is and comes back to it', async ({ harness }, testInfo) => {
   test.setTimeout(240_000);
   const { page } = harness;

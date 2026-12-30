@@ -3,9 +3,10 @@
 // artifacts mixed, filled with the sessions most recently active; an artifact is drawn by the row `library.get` answers.
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { record } from '../../../../test/support/builders';
+import { record, remoteRow } from '../../../../test/support/builders';
 import type { Opened } from '../keymap/visits';
 import { artifactId, libraryRow } from '../test-support/remote-artifacts';
 import { artifactKey, recentRows } from './recent';
@@ -30,5 +31,15 @@ describe('Recent', () => {
     expect(ids(rows)).toEqual([`${TEST_MACHINE}:Launch notes`, S('s1'), `${OTHER_MACHINE}:Field report`]); // the control: the same read lists the ones that exist
     expect(rows[0]).toEqual({ kind: 'artifact', artifactId: artifactId(1), machine: TEST_MACHINE, row: notes });
     expect(ask).toEqual([artifact(4), artifact(3)]); // not answered yet; the third on this Mac is another artifact than the third on the other machine
+  });
+
+  it('lists another machine’s session with no record here: one opened in this run, and the person’s own by what they last did', () => {
+    const far = (id: string, over = {}) => ({ ...remoteRow(OTHER_MACHINE, id, over), appId: addressOf(OTHER_MACHINE, id as AppSessionId) });
+    const [old, fresh, theirs, held] = [far('old'), far('fresh'), far('theirs', { mine: false }), far('held')];
+    const listed = new Map([old, fresh, theirs, held].map((row) => [row.appId, row]));
+    const when = new Map<string, number>([[old.appId, 1], [fresh.appId, 9], [theirs.appId, 10]]);
+    const input = { records: new Map([...records('s1'), [held.appId, record(held.appId)] as const]), listed, activity: () => 5, listedActivity: (row: { appId: string }) => when.get(row.appId)!, answered: new Map() };
+    expect(ids(recentRows({ ...input, opened: [] }).rows)).toEqual([fresh.appId, S('s1'), held.appId, old.appId]);
+    expect(ids(recentRows({ ...input, opened: [{ kind: 'session', appSessionId: theirs.appId }, { kind: 'session', appSessionId: old.appId }] }).rows).slice(0, 2)).toEqual([theirs.appId, old.appId]);
   });
 });

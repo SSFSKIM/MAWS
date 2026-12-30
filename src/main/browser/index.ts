@@ -29,12 +29,14 @@ import { forwardedTabs, withMachines, type BrowserForwards, type ForwardedTabs }
 import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import { SessionMachines, type EmitFrom } from './machines';
 import { MachineStorage, PARTITION_PREFIX } from './machine-storage';
 import { MemorySampler, unseenSuspendMs } from './memory';
 import { Navigator } from './navigation';
 import { Partitions, readProfiles, tabPartition, type BrowserProfile } from './partition';
 import { guardPage, preparePermissions } from './permissions';
+import type { DepartureStore } from '../machines/departures';
 import { readTabsFile, TabsFileWriter, type TabsFile } from './persist';
 import { registerBrowserHandlers } from './register';
 import { browserSeam } from './seam';
@@ -108,6 +110,7 @@ export interface Browser {
   store: TabStore;
   views: ViewManager;
   cua: CuaBackend; // E13: the socket each session's engine is told (`socketPathFor`), for cua's host
+  departures: DepartureStore; // RW11 H3: the tabs of a machine the org removed close
   stop(): void; // at will-quit: tabs.json written, every view closed
   // E4b start: the partitions, for the Chrome import (E4b Decision Log 31): its partition opened and prepared once, as a
   // tab's is, and its per-boot extension loading registered as a preparer
@@ -141,10 +144,11 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     (partition) => session.fromPartition(partition),
     [(ses, partition) => storages?.prepare(ses, partition), (ses) => registerBrowserPreload(ses), (ses, partition) => preparePermissions(store)(ses, partition), (ses, partition) => downloads.prepare()(ses, partition)],
   );
+  let mark = file.mark ?? null;
   const writer = new TabsFileWriter(tabsFile, () => {
     const snapshot = store.snapshot();
     // the selection's keys too: a remote session whose last tab closed keeps its selection, and so its machine
-    return { ...snapshot, ...machines?.kept([...snapshot.tabs.map((tab) => tab.appSessionId), ...Object.keys(snapshot.selected)]) };
+    return { ...snapshot, ...(mark !== null && { mark }), ...machines?.kept([...snapshot.tabs.map((tab) => tab.appSessionId), ...Object.keys(snapshot.selected)]) };
   }, remote?.local);
   const store: TabStore = new TabStore({
     emit,
@@ -162,8 +166,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     newTabId: e2eTabIds(env, restored.tabs),
     // E4c end
     driven: (tabId) => cua.holds(tabId), // E13: the cap never suspends a tab an agent drives through cua
-    // RW9 F5: a tab of another machine's session means that machine by `localhost`
-    ...(machines && remote && { machineOf: (key: AppSessionId) => (machines.machineOf(key) === remote.local ? undefined : machines.machineOf(key)) }),
+    // A new tab keeps its machine even if its chat starts on another one.
+    ...(machines && { machineOf: (key: AppSessionId) => machines.machineOf(key) }),
     reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, never the person's input
   });
   const forwarded: ForwardedTabs | null = remote && storages
@@ -193,11 +197,16 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       console.warn('[browser] visits to a machine’s pages could not be deleted:', error instanceof Error ? error.message : error);
     }
   };
-  storages?.onRetired((partition) => {
-    for (const entry of store.all()) if (entry.storage === partition && entry.view) store.suspend(entry.tab.tabId);
+  storages?.onRetired((partition, machine) => {
+    store.retire(partition, machine);
     forgetVisits(() => data.history.removePartition(partition));
   });
   if (storages) forgetVisits(() => data.history.removeImportedExcept(PARTITION_PREFIX, storages.partitions()));
+  // A forwarded tab restored from before machine storage may still be suspended when
+  // the owner changes. Register its partition now, without opening a view or a port.
+  for (const { machine, url } of restored.tabs) {
+    if (machine !== undefined && machine !== remote?.local && isLoopbackLink(url)) storages?.partitionOf(machine);
+  }
   const stopEnrolled = remote?.onEnrolled((enrolled) => storages!.settle(enrolled));
   // the machine's proxy asks whoever comes to it for its secret: a page's request, and one with no page behind it
   const answerProxy = (event: Electron.Event, _contents: unknown, _details: unknown, asked: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => {
@@ -415,6 +424,19 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     placeAgain: (win) => {
       views.placeAgain(win);
       extensionUi.zoomed(win.id);
+    },
+    departures: {
+      name: 'the browser’s tabs',
+      mark: () => mark,
+      tell: (told, next) => {
+        for (const [machine, { is }] of told) {
+          if (is !== 'removed') continue;
+          for (const key of machines?.sessionsOf(machine) ?? []) store.removeSession(key);
+          for (const { tab } of store.all()) if (tab.machine === machine) store.close(tab.tabId); // of a chat that means it, here or elsewhere
+        }
+        mark = next;
+        writer.markDirty();
+      },
     },
     // At will-quit, once the hosts' drain has settled (P4 W2-B): nothing more is sampled or placed, tabs.json is written,
     // every page closed.

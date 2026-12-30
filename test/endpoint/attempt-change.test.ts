@@ -336,6 +336,37 @@ describe('an attempt', () => {
     }
   });
 
+  it.each(['setAttempt', 'setLedger'] as const)('a change begun outlives a hub that refuses the attempt past its time: %s fails', async (name) => {
+    const s = await scene('none');
+    const state = EndpointState.open(s.dir);
+    const chain = [...s.chain, s.listed];
+    const fetch: typeof globalThis.fetch = async (url) =>
+      String(url).includes('/org/state')
+        ? Response.json({ head: s.listed, chain, transitions: [], certificates: NO_CERTIFICATES, more: false })
+        : Response.json({ error: 'not-found' }, { status: 404 });
+    const org = new EndpointOrg(state, { log: () => {} });
+    const attempt = new HeldAttempt({ state, org, deps: { fetch, sleep: async () => {}, now: () => Date.now() + 26 * 3_600_000 }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+    await attempt.restore();
+    const real = (state[name] as (...args: unknown[]) => unknown).bind(state);
+    let full = true;
+    Object.defineProperty(state, name, {
+      value: (...args: unknown[]) => {
+        // the chain read is kept; the change that follows from it is what the disk has no room for
+        if (full && (name === 'setLedger' || (args[0] as { taken?: unknown }).taken !== undefined)) throw new Error('no space left on device');
+        return real(...args);
+      },
+    });
+    expect(await attempt.look()).toBe('unknown');
+    expect(await attempt.look()).toBe('unknown');
+    expect(await attempt.giveUp()).toBe('unknown');
+    expect(fs.existsSync(join(s.dir, 'attempt.json'))).toBe(true);
+    full = false;
+    expect(await attempt.look()).toBe('taken');
+    attempt.stop();
+    expect(state.enrollment).toMatchObject({ enrollment: 'attempt' });
+    expect([state.machineKey?.keyId, state.ledger?.heldKeys]).toEqual([s.newId, [s.newId]]);
+  });
+
   it('is looked at often at first, and seldom later', () => {
     expect([0, 11, 61].map((m) => lookEvery(m * 60_000))).toEqual([3000, 60_000, 600_000]);
   });

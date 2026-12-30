@@ -10,7 +10,7 @@ import { truncationOf } from '../../model/cells';
 import { DETAIL, shellFooter } from '../../model/copy';
 import type { Cell, CellDetail } from '../../model/rows';
 import { duration } from '../../model/time';
-import { useGiven, useDisclosure, useTranscriptContext } from '../context';
+import { useRowSession, useGiven, useDisclosure, useTranscriptContext } from '../context';
 import { CopyGlyph } from '../rows/parts';
 import { isRead, spilledOr, SpillLoader } from './Spill';
 import { Truncated } from './Truncated';
@@ -59,6 +59,7 @@ function tailOf(stdout: string, stderr: string): { stdout: string; stderr: strin
 // nothing of it is copied, and the room the finished one's controls take is kept.
 export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell; rest?: ReactNode }) {
   const openFullLog = useGiven('openFullLog');
+  const session = useRowSession();
   const [fullCommand, toggleCommand] = useDisclosure(`command:${cell.id}`);
   const longCommand = detail.command.split('\n').length > 8 || detail.command.length > 800;
   const bounded = longCommand && !fullCommand;
@@ -135,7 +136,7 @@ export function ShellDetail({ cell, detail, rest }: { cell: Cell; detail: Shell;
         <span>{foot}</span>
         <span className={rest === undefined ? undefined : 'transcript-shell-room'} inert={rest !== undefined}>
           {openFullLog !== null && (rest !== undefined || detail.truncated || truncationOf(detail.stderr) || detail.spill) && (
-            <button type="button" onClick={() => openFullLog(cell)}>
+            <button type="button" onClick={() => detail.spill ? openFullLog(cell, session) : openFullLog(cell)}>
               {DETAIL.openFullLog}
             </button>
           )}

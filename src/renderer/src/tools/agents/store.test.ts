@@ -625,6 +625,8 @@ describe('a terminal session this Mac drives', () => {
     expect(statusesOf(D)).toEqual({ a1: 'completed', a2: 'running' });
     expect(entryOf(D).graph.tasks.get('a2' as TaskId)).toMatchObject({ startedAt: T1, endedAt: null });
     expect(entryOf(D).graph.tasks.get('a1' as TaskId)).toMatchObject({ startedAt: T1, endedAt: T2, summary: 'all green' });
+    // Replay that same conversation under a second watch: the graph carries its id alongside each sidecar.
+    useSessions.setState(s => ({ records: new Map(s.records).set(E, record(E, { holder: TERMINAL, engineSessionId: record(D).engineSessionId })) }));
     store.getState().watch(E);
     await flush();
     plane(E, 'snapshot', body);

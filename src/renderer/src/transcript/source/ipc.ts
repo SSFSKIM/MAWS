@@ -21,6 +21,9 @@ import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
 import type { Spill, TurnId } from '../model/rows';
+import { RESULT_BYTES } from '@shared/ipc/schema/history';
+import type { OmittedItem } from '@shared/ipc/schema/session';
+import { EventReading, readResult, ResultError } from './result';
 import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
@@ -568,11 +571,27 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     return placed;
   };
   const atOf = (event: SessionEvent) => Date.parse(event.at);
+  const reader = (item: OmittedItem, gap: SessionEvent) => {
+    let body = new EventReading();
+    let active: Promise<void> | null = null;
+    const open = async () => {
+      const event = await body.read(client, machineOf(appSessionId), {
+        of: { conversation: item.conversation }, item: { is: 'event', event: item.event },
+      }, () => pager.holds(gap));
+      if (event.id !== item.event || event.kind !== item.kind || event.at !== item.at) throw new ResultError('This result changed. Open it again.');
+      pager.complete(gap, event);
+    };
+    // A second view, or a remounted virtual row, joins the one read already consuming this prefix.
+    return () => active ??= open().catch((error: unknown) => {
+      if (!(error instanceof ResultError && error.retry)) body = new EventReading();
+      throw error;
+    }).finally(() => { active = null; });
+  };
   const pager = new HistoryPager(
     async (before, seek) => {
       tooLarge.delete('older');
       const page = valueOf(await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, before, ...(seek && { seek }) }));
-      return withOmittedBar(withHistoryGap(page, bareOf(appSessionId), tooLargeWords('older')), bareOf(appSessionId), omittedWords); // P5 O7 M2; M4: the omitted bar
+      return withOmittedBar(withHistoryGap(page, bareOf(appSessionId), tooLargeWords('older')), bareOf(appSessionId), omittedWords, reader); // P5 O7 M2; M4: the omitted bar
     },
     (page, last) => {
       const from = page[0] === undefined ? Infinity : atOf(page[0]);
@@ -605,7 +624,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
     const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
     if (subscription?.ended.signal.aborted) return { answer: { events: [] }, app: [] };
-    const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
+    const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords, reader); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
     const heard = performance.now();
     const early = await beside;
     if (early !== null && !early.result.ok && unreachable(early.result)) readAgainAtReturn(appSessionId, machine, askedAt);
@@ -1394,17 +1413,48 @@ export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, ag
 
 export const ipcSource = (appSessionId: AppSessionId, agentId?: AgentId): TranscriptSource => ipcSourceOver(ipc, appSessionId, agentId);
 
-// Spills whose last read came back truncated (`fs.readSpill`'s flag). `loadSpill` answers only the content (its
-// callback shape is frozen), so the loader asks here whether what it got was the whole result.
-const truncatedSpills = new Set<string>();
-export const spillWasTruncated = (path: string) => truncatedSpills.has(path);
+// loadSpill answers only a string. A truncation flag belongs to the read, not a path another machine might share.
+const truncatedSpills = new WeakSet<Spill>();
+export const spillWasTruncated = (spill: Spill) => truncatedSpills.has(spill);
 
-const ipcLoadSpillOver = (client: MawsBridge) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
-  const machine = appSessionId === null ? client.localMachine : machineOf(appSessionId); // P5 O6 M4: the row's session's machine holds the file
-  const read = valueOf(await client.invoke('fs.readSpill', { path: spill.path, length: SPILL_READ_BYTES }, { machine }));
-  if (read.truncated) truncatedSpills.add(spill.path);
-  else truncatedSpills.delete(spill.path);
-  return read.content;
+// Keep the prefix only with the row that can resume it. Remounting a virtual row must not lose its retry point.
+export class InterruptedSpill extends ResultError {
+  constructor(message: string, readonly resume: (spill: Spill) => Promise<string>) {
+    super(message, true);
+  }
+}
+
+export const ipcLoadSpillOver = (client: MawsBridge, at?: MachineRef, branch?: string) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
+  const machine = at ?? (appSessionId === null ? client.localMachine : machineOf(appSessionId));
+  if (at === undefined && machine === client.localMachine) {
+    const read = valueOf(await client.invoke('fs.readSpill', { path: spill.path, length: SPILL_READ_BYTES }, { machine }));
+    if (read.truncated) truncatedSpills.add(spill);
+    else truncatedSpills.delete(spill);
+    return read.content;
+  }
+  const ref = spill.ref;
+  if (!ref) throw new ResultError('This result isn’t available.');
+  let offset = 0;
+  let version: string | undefined;
+  let content = '';
+  const more = async (row: Spill): Promise<string> => {
+    try {
+      while (offset < SPILL_READ_BYTES) {
+        const length = Math.min(RESULT_BYTES, SPILL_READ_BYTES - offset);
+        const part = await readResult(client, machine, { ...ref, ...(branch && { branch }), offset, length, ...(version && { version }) });
+        version = part.version;
+        offset += part.length;
+        content += part.content;
+        if (!part.truncated) return content;
+      }
+      truncatedSpills.add(row);
+      return content;
+    } catch (error) {
+      if (error instanceof ResultError && error.retry) throw new InterruptedSpill(error.message, more);
+      throw error;
+    }
+  };
+  return more(spill);
 };
 
 export const ipcLoadSpill = ipcLoadSpillOver(ipc);

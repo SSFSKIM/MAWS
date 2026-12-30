@@ -42,6 +42,17 @@ function lab() {
 }
 
 describe('a call', () => {
+  it('does not send a bound trust read to a peer that only knows how to start there', async () => {
+    const l = lab();
+    l.link.peers = [...l.link.peers!, 'rl2.folders.start'];
+    expect(await l.ask('folder.trust')).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.sent()).toEqual([]);
+    l.link.peers.push('rl2.folders.trust');
+    l.link.answers.set('folder.trust', () => ({ ok: true, output: { status: 'refused', reason: 'replaced' } }));
+    expect(await l.ask('folder.trust')).toEqual({ ok: true, value: { status: 'refused', reason: 'replaced' } });
+    expect(l.sent()).toEqual(['folder.trust']);
+  });
+
   it('goes to a machine that opens folders, and to no other', async () => {
     const l = lab();
     l.link.answers.set('folder.open', () => ({ ok: true, output: { status: 'refused', reason: 'gone' } }));

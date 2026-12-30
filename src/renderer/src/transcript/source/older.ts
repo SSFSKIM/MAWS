@@ -12,7 +12,8 @@ import { createStore } from 'zustand/vanilla';
 import type { SessionEvent } from '@shared/graph/events';
 import { ofMessage, type HistorySought } from '@shared/graph/history-window';
 import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
-import { historyGapEvent } from '../model/gap';
+import type { OmittedItem } from '@shared/ipc/schema/session';
+import { gapReaders, historyGapEvent } from '../model/gap';
 import type { OlderPages, OlderPagesState, SeekResult } from './types';
 
 export interface Page {
@@ -28,6 +29,8 @@ const UNKNOWN_CURSOR = 'unknown history cursor';
 export const PAGE_RETRY_MS = 1_000; // a page asked while the host still reads the transcript through
 export const PAGE_RETRIES = 30;
 const NO_EVENTS: readonly SessionEvent[] = [];
+// A bar among them can be asked again (model/gap.ts): what is held is then kept for that read, with nothing older left.
+const asks = (events: readonly SessionEvent[]): boolean => events.some((event) => gapReaders.has(event));
 
 // Batches a source held while its snapshot was on its way can carry history older than the window the snapshot
 // answered: the host sends its window as a batch once it has read the transcript through, and when appends then move
@@ -59,10 +62,21 @@ export function withHistoryGap<P extends { events: SessionEvent[]; historyUnavai
 
 // P5 O7 M4 (acceptance 12): a budgeted page that left out items too large for the channel (`omitted`) ends with a bar
 // saying so, just after its last row, where they were; its id names that row, so the same page read again draws one.
-export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { events: number; bytes: number } }>(page: P, bareApp: string, words: (omitted: { events: number; bytes: number }) => string): P {
+export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { events: number; bytes: number; items?: OmittedItem[] } }>(page: P, bareApp: string, words: (omitted: { events: number; bytes: number }) => string, reader?: (item: OmittedItem, gap: SessionEvent) => () => Promise<void>): P {
   if (page.omitted === undefined) return page;
+  let missing = page.omitted;
+  if (reader && page.omitted.items?.length) {
+    const gaps = page.omitted.items.map(item => {
+      const gap = historyGapEvent(bareApp, 'result:' + item.event, item.at, item.conversation, item.kind === 'user.message' ? 'Load attachment' : 'Open full result');
+      gapReaders.set(gap, reader(item, gap));
+      return gap;
+    });
+    if (gaps.length === page.omitted.events) return { ...page, events: [...page.events, ...gaps] };
+    missing = { ...page.omitted, events: page.omitted.events - gaps.length };
+    page = { ...page, events: [...page.events, ...gaps] };
+  }
   const last = page.events.at(-1);
-  const bar = historyGapEvent(bareApp, `omitted:${last?.id ?? 'none'}`, last?.at ?? new Date().toISOString(), last?.sessionId ?? (bareApp as SessionId), words(page.omitted));
+  const bar = historyGapEvent(bareApp, `omitted:${last?.id ?? 'none'}`, last?.at ?? new Date().toISOString(), last?.sessionId ?? (bareApp as SessionId), words(missing));
   return { ...page, events: [...page.events, bar] };
 }
 
@@ -116,13 +130,13 @@ export class HistoryPager implements OlderPages {
     this.generation += 1;
     this.earlier = earlier;
     this.behind = behind;
-    this.held = this.keeps ? [...events] : [];
+    this.held = this.keeps || asks(events) ? [...events] : [];
     this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory, olderMessage: this.keeps && olderMessage });
   }
 
   // Events the source handed the store after its snapshot.
   delivered(events: readonly SessionEvent[]): void {
-    if (this.keeps) this.held.push(...events);
+    if (this.keeps || this.held.length > 0) this.held.push(...events);
   }
 
   private get keeps(): boolean {
@@ -152,7 +166,7 @@ export class HistoryPager implements OlderPages {
     [this.earlier, this.behind] = [earlier, false];
     const aside = earlier === null ? this.place([], true) : [];
     if (aside.length > 0) return this.rebuild([...aside, ...this.held], false);
-    if (!this.keeps) this.held = [];
+    if (!this.keeps && !asks(this.held)) this.held = [];
     this.holdsOlder(olderMessage);
   }
 
@@ -182,8 +196,20 @@ export class HistoryPager implements OlderPages {
   takeRebuilt(): SessionEvent[] | null {
     const events = this.rebuilt;
     this.rebuilt = null;
-    if (events !== null) this.held = this.keeps ? [...events] : [];
+    if (events !== null) this.held = this.keeps || asks(events) ? [...events] : [];
     return events;
+  }
+
+  holds(gap: SessionEvent): boolean {
+    return this.rebuilds.size > 0 && (this.rebuilt ?? this.held).includes(gap);
+  }
+
+  // An omission can stand between a tool and its result. Replay in place so the store joins those
+  // rows exactly as it would on an unbounded page. An answer for a closed or reloaded tab is ignored.
+  complete(gap: SessionEvent, event: SessionEvent): void {
+    if (!this.holds(gap)) return;
+    this.rebuilt = (this.rebuilt ?? this.held).map(row => row === gap ? event : row);
+    for (const listener of [...this.rebuilds]) listener();
   }
 
   onRebuild(listener: () => void): () => void {

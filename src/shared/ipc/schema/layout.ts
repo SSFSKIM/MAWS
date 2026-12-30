@@ -677,6 +677,7 @@ export const LayoutKeySchema = z.union([
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
   z.literal('mods.looks'), // mod client repair, U6: ModLooksSchema
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
+  z.literal('machines.departed'), // RW11 H3: DepartureMarkSchema (../../machine/departures.ts), how far the layout was told of the org's machines; an older build never asks for it
   z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
   z.literal('spaces'), z.literal('spaces.projected'), z.string().regex(/^space\.[^.]+$/), // session tabs: `@shared/layout/spaces`
   z.literal('panes.places'), // session tabs: PanePlacesSchema

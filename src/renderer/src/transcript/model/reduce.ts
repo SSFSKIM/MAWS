@@ -97,7 +97,7 @@ export interface TranscriptUi {
   expandedCells: Set<string>;
   revealedBoundaries: Set<RowId>;
   // Additive (M5): what the reader did that X3 rows report, so consumers of `rowsOf` read the truth. By receipt row id,
-  // the undo state (the receipt's `state`, `canUndo`, `canReapply`); by spill path, the loaded result (`Spill.state`,
+  // the undo state (the receipt's `state`, `canUndo`, `canReapply`); by result reference, the loaded spill (`Spill.state`,
   // `content`).
   receipts: Map<RowId, ReceiptUndo>;
   spills: Map<string, SpillLoad>;
@@ -151,6 +151,7 @@ export interface SpillLoad {
   state: Spill['state'];
   content: string | null;
   error: string | null;
+  resume?: false | ((spill: Spill) => Promise<string>) | null; // X10: refused, interrupted, or an ordinary local load
 }
 
 // What a turn did whatever the reader disclosed (the activity projection's per-turn part, model/activity.ts), computed

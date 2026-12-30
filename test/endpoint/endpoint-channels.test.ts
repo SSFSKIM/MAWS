@@ -2,7 +2,7 @@
 // certificate set: one that no longer lets this machine speak for its ref (its entry removed, its key rotated or
 // revoked; for a certificate machine, its delegation dropped, its certificate's key revoked, its certificate retired by
 // its delegation, or its ref contested, RL §5.2) closes every channel `removed`, refuses new handshakes and shows the
-// enrollment `hub-confirmed`, whether it arrives with a new head, with a new certificate set under the same head, or is
+// enrollment `hub-confirmed` (none, of one the org removed: RW11 H3), whether it arrives with a new head, with a new certificate set under the same head, or is
 // found at start. A `--replace` closes the channels authenticated under the old key with `restart`. An enrolled
 // endpoint with no hub (its hub address refuses; a hub's answer is handed to the org view's `sync` directly), its direct
 // listener on a fake table listened on at loopback.
@@ -137,23 +137,23 @@ function watched(channel: Channel): { closed: Promise<string> } {
   return { closed: new Promise<string>((resolve) => channel.onClose((reason) => resolve(reason))) };
 }
 
-async function expectStoodDown(f: Fixture, closed: Promise<string>): Promise<void> {
+async function expectStoodDown(f: Fixture, closed: Promise<string>, shows = 'hub-confirmed'): Promise<void> {
   expect(await closed).toBe('removed');
   expect(f.endpoint.status().channels).toEqual({ relayed: 0, direct: 0 });
-  expect(f.endpoint.status().enrollment).toBe('hub-confirmed');
+  expect(f.endpoint.status().enrollment).toBe(shows);
   await expect(open(f)).rejects.toThrow();
   expect(f.services.lines).toContain('endpoint: a direct channel was refused: unavailable');
 }
 
 describe('a head that takes the machine’s own standing away', () => {
-  it('closes every channel `removed`, refuses new ones and shows `hub-confirmed` when it removes the machine', async () => {
+  it('closes every channel `removed`, refuses new ones and shows no enrollment when it removes the machine', async () => {
     const f = await enrolled();
     const { closed } = watched(await open(f));
     await deliver(f, async (s) => {
       s.machines = s.machines.filter((m) => m.ref !== f.ref);
       s.retired.push({ keyId: await keyId(f.key.pub), pub: f.key.pub, notAfter: s.issued, holder: { machine: f.ref } });
     });
-    await expectStoodDown(f, closed);
+    await expectStoodDown(f, closed, 'none'); // RW11 H3: a removal is one
   });
 
   it('does the same for a certificate machine whose delegation it drops', async () => {

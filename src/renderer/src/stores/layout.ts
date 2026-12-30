@@ -28,6 +28,7 @@ import {
   type TabTarget,
 } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
+import type { DepartureMark, Departures } from '@shared/machine/departures';
 import type { MachineRef } from '@shared/machine/ref';
 import * as model from './layout-model';
 import * as space from './spaces';
@@ -36,6 +37,8 @@ import { clampShare, groupOf, sideGroups, surfaceRefs, surfaceSession, surfaceTa
 import { isWideColumn, shellGeometry } from '../app/shell-geometry'; // UX wave U8b
 import type { SettingsSection } from '../settings-tab/SettingsView'; // UX wave U7b: a type only, so no view loads with the store
 import { readLayout, type ReadOptions, type Unstored } from './layout-read';
+import type { StoredSpace } from '@shared/layout/spaces';
+import { restoreSpace, storedSpace } from './spaces-stored';
 import { openProjectOf } from './layout-stored';
 
 export { groupsAfterMove } from './side-scopes';
@@ -80,6 +83,10 @@ export interface LayoutState {
   // Hydration's live record/intent resolver.
   knownSession(appSessionId: AppSessionId): boolean;
   hydrated: boolean;
+  // A New chat opened on another machine belongs to the member who chose it. Its own space stays on disk,
+  // but no tab of it (including a guest in another space) is part of another member's layout.
+  withheldSpaces: ReadonlyMap<AppSessionId, StoredSpace>;
+  showChats(visible: (id: AppSessionId) => boolean): void;
   unstored: Unstored | null; // what hydration left the file without (`persistLayout` reads it, nothing else)
   // The tab being dragged (P4-B3, X38; its Decision Log 16), from either place, or a session's row. Transient; the drop
   // targets decide acceptance from it (`shell/transfer.ts`).
@@ -159,6 +166,12 @@ export interface LayoutState {
   // of its list is archived, and stays. After a first start a file or page of one that went is kept, in the home space:
   // the older build's strip held it whatever became of its session.
   settleMachine(machine: MachineRef, gone?: (sessions: AppSessionId[]) => Promise<ReadonlySet<AppSessionId>>): Promise<void>;
+  // RW11 H3 (../ipc/departures.ts): what became of the org's machines, told once: `mark` is stored in the write that holds
+  // what it cleared. The tabs, spaces and folder rows of a removed machine go; what is unsaved in them moves to the home
+  // space, as when a session is removed. What `holds` answers for stays: a session (`tab` null), with its chat alone, or a
+  // tab. Which machines lost a tab.
+  tellDepartures(told: Departures, mark: DepartureMark, holds: (space: space.SpaceKey, tab: TabRef | null) => boolean): MachineRef[];
+  departed: DepartureMark | null;
   // A patch, or an updater for a change that depends on the sidebar it lands on (an early one is replayed over the
   // hydrated value, not the default it was made against).
   setSidebar(patch: Partial<LayoutRegions['sidebar']> | ((sidebar: LayoutRegions['sidebar']) => Partial<LayoutRegions['sidebar']>)): void;
@@ -367,6 +380,24 @@ export function createLayoutStore() {
     // P5 O6 M5: hydration's answer to what a pre-M5 project key becomes, and this machine (for `'other'`)
     let rekeyOf: model.RekeyOf = WAIT;
     let archived: (session: AppSessionId) => boolean = () => false;
+    let visible: (id: AppSessionId) => boolean = () => true;
+    const forReader = (held: space.Held) => {
+      const withheldSpaces = new Map(get().withheldSpaces);
+      for (const [id, saved] of withheldSpaces) if (visible(id)) {
+        held = restoreSpace(held, id, saved, visible);
+        withheldSpaces.delete(id);
+      }
+      const sessions = new Set([...space.spaceKeys(held).flatMap((key) => space.sessionOfSpace(key) ?? []), ...held.recent]);
+      for (const { tab } of space.heldTabs(held)) if (tab.kind === 'session') sessions.add(tab.appSessionId);
+      for (const id of sessions) if (!visible(id)) {
+        const saved = storedSpace(held, id);
+        if (saved !== null) withheldSpaces.set(id, saved);
+        held = space.withoutSession(held, id);
+      }
+      const live = space.heldToolIds(held);
+      const panelParams = Object.fromEntries(Object.entries(held.panelParams).filter(([id]) => live.has(id)));
+      return { ...held, panelParams, withheldSpaces };
+    };
     let divided = false; // this run began with a first start (`LayoutRead.divided`)
     let localMachine: MachineRef | null = null;
     const rekeyRegions = (r: LayoutRegions): LayoutRegions => {
@@ -405,10 +436,16 @@ export function createLayoutStore() {
       cardsOpen: [...CARDS_OPEN_DEFAULT],
       knownSession: () => true,
       hydrated: false,
+      withheldSpaces: new Map(),
+      showChats(allow) {
+        visible = allow;
+        if (get().hydrated) set(forReader(get()));
+      },
       unstored: null,
       dragging: null,
       destination: null,
       settings: null,
+      departed: null,
 
       async hydrate(client, known, opts = {}) {
         set({ knownSession: known });
@@ -416,17 +453,15 @@ export function createLayoutStore() {
         titleOf = opts.titleOf ?? titleOf;
         archived = opts.archived ?? archived;
         localMachine = client.localMachine;
-        const read = await readLayout(client, known, { ...opts, rekey: rekeyRegions });
+        const read = await readLayout(client, (id) => !visible(id) || known(id), { ...opts, rekey: rekeyRegions });
         divided = read.divided;
         const acts = early;
         early = [];
         const held = titled(acts.reduce((state, change) => change(state), read.held));
         const cardsOpen = earlyCards.splice(0).reduce((open, change) => change(open), read.cardsOpen); // the branch review's finding 3
         const destination = pageEarly ? get().destination : shownEarly ? null : read.destination;
-        // A tool's params of a tab no space holds now are not kept.
-        const live = space.heldToolIds(held);
-        const panelParams = Object.fromEntries(Object.entries({ ...held.panelParams, ...get().panelParams }).filter(([id]) => live.has(id)));
-        set({ ...held, panelParams, cardsOpen, destination, hydrated: true });
+        const view = forReader({ ...held, panelParams: { ...held.panelParams, ...get().panelParams } });
+        set({ ...view, cardsOpen, destination, departed: read.departed, hydrated: true });
         read.write(get(), (unstored) => set({ unstored }));
       },
 
@@ -521,6 +556,11 @@ export function createLayoutStore() {
       },
       dockSplit: () => act(inMain(model.dockSplit)),
       dropSession(appSessionId) {
+        if (get().withheldSpaces.has(appSessionId)) {
+          const withheldSpaces = new Map(get().withheldSpaces);
+          withheldSpaces.delete(appSessionId);
+          set({ withheldSpaces });
+        }
         act((state) => space.withoutSession(state, appSessionId, (tab) => outliving(tab, appSessionId), archived));
       },
       async settleMachine(machine, gone) {
@@ -533,6 +573,55 @@ export function createLayoutStore() {
         const left = gone === undefined ? new Set(unlisted) : await gone(unlisted);
         const keep = (tab: TabRef) => (divided && tab.kind !== 'session' && tab.kind !== 'agent' && tab.kind !== 'tool' ? tab : null);
         for (const id of unlisted) if (left.has(id) && !get().knownSession(id)) act((s) => space.withoutSession(s, id, (tab) => outliving(tab, id) ?? keep(tab), archived));
+      },
+
+      tellDepartures(told, mark, holds) {
+        const lost: MachineRef[] = [];
+        const withheldSpaces = new Map(get().withheldSpaces);
+        for (const [ref, { is }] of told) {
+          if (is !== 'removed') continue;
+          const machine = ref as MachineRef;
+          const before = space.heldTabs(get()).length;
+          const moved = new Set<string>();
+          // one session after another: what is unsaved in two of them is handed from the first to the second. Those with words
+          // of the person's last, the one shown before the others, which come into its space: nothing else lists them any more
+          const ids = space.sessionsOn(get(), machine);
+          const held = new Set(ids.filter((id) => holds(id, null)));
+          const left = new Set([...ids.filter((id) => !held.has(id)), ...held]);
+          while (left.size > 0) {
+            const [next] = left;
+            const now = get().shown;
+            const id = held.has(next!) && now !== null && left.has(now) ? now : next!;
+            left.delete(id);
+            const [stays, shown] = [held.has(id), now === id];
+            act((s) => {
+              const at = space.shownKey(s);
+              const [place, front] = [space.placeOfTab(s, at, space.chatId(id)), [...space.mainInView(s), ...space.sideInView(s)].some((tab) => tab.id === space.chatId(id))];
+              const without = space.withoutSession(s, id, (tab) => {
+                const kept = outliving(tab, id);
+                if (kept !== null) moved.add(kept.id);
+                return kept;
+              }, archived);
+              return !stays ? without : shown ? space.visit(without, id) : space.placed(without, at, model.toRef({ kind: 'session', appSessionId: id }), { place: place ?? 'main' }, front); // its chat alone
+            });
+          }
+          act((s) => space.withoutMachine(s, machine, (at, tab) => (at === space.HOME && moved.has(tab.id)) || (tab.kind === 'session' && held.has(tab.appSessionId)) || holds(at, tab)));
+          if (space.heldTabs(get()).length < before) lost.push(machine);
+          // A hidden New chat is still stored. Remove the same tabs before advancing the mark, without
+          // publishing the space or counting its tabs in the notice for the current reader.
+          if (withheldSpaces.size > 0) {
+            let hidden: space.Held = get();
+            for (const [id, saved] of withheldSpaces) hidden = restoreSpace(hidden, id, saved, () => true);
+            hidden = space.withoutMachine(hidden, machine, holds);
+            for (const id of withheldSpaces.keys()) {
+              const saved = storedSpace(hidden, id);
+              if (saved === null) withheldSpaces.delete(id);
+              else withheldSpaces.set(id, saved);
+            }
+          }
+        }
+        set({ departed: mark, withheldSpaces }); // in the same step as what went, so in the same write (./layout-persist.ts)
+        return lost;
       },
 
       setSidebar: (patch) => act((s) => withRegions(s, (r) => ({ ...r, sidebar: { ...r.sidebar, ...(typeof patch === 'function' ? patch(r.sidebar) : patch) } }))),

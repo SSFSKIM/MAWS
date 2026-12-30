@@ -10,6 +10,7 @@ import { AskAnswerSchema, AskQuestionSchema } from '@shared/maws/tools'; // E1
 import { ANCHOR_KINDS, AnchorSchema } from '@shared/anchor/anchor'; // E3
 import { BROWSER_TOOL_NAMES, BrowserWaitReasonSchema } from '@shared/maws/browser'; // E4c
 import { BrowserActivitySchema } from '@shared/browser/activity'; // E13
+import { ResultRefSchema } from '@shared/ipc/schema/history';
 import { TOOL_CATEGORIES } from './rows';
 
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullable();
@@ -23,7 +24,7 @@ export const ToolClassificationSchema = z.strictObject({
 });
 
 const TruncationSchema = z.strictObject({ shownHead: z.number(), shownTail: z.number(), omittedBytes: z.number() });
-const SpillSchema = z.strictObject({ path: z.string(), bytes: nullable(z.number()), state: z.enum(['not_loaded', 'loading', 'loaded', 'partial', 'failed']), content: nullable(z.string()) });
+const SpillSchema = z.strictObject({ path: z.string(), ref: ResultRefSchema.optional(), bytes: nullable(z.number()), state: z.enum(['not_loaded', 'loading', 'loaded', 'partial', 'failed']), content: nullable(z.string()) });
 const HunkSchema = z.strictObject({ oldStart: z.number(), oldLines: z.number(), newStart: z.number(), newLines: z.number(), lines: z.array(z.string()) });
 const result = z.union([z.string(), z.array(ContentBlockSchema)]);
 
@@ -151,7 +152,7 @@ export const RowSchema = z.discriminatedUnion('kind', [
   // U3 start
   z.strictObject({
     ...base, kind: z.literal('notice'), class: z.enum(['task', 'schedule', 'answer', 'wake', 'plugin']), outcome: nullable(z.enum(['completed', 'failed', 'stopped'])),
-    text: z.string(), durationMs: nullable(z.number()), detail: nullable(z.string()), taskId: nullable(z.string()), toolUseId: nullable(z.string()), outputFile: nullable(z.string()), plugin: z.string().optional(),
+    text: z.string(), durationMs: nullable(z.number()), detail: nullable(z.string()), taskId: nullable(z.string()), toolUseId: nullable(z.string()), outputFile: nullable(z.string()), conversation: z.string().optional(), outputAgent: z.string().optional(), plugin: z.string().optional(),
   }),
   // U3 end
   z.strictObject({

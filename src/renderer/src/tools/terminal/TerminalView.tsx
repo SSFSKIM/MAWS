@@ -12,6 +12,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../ipc/client';
 import { placeKey, usePlace } from '../../ipc/place';
+import { useUnstartedFolder } from '../../panel/unstarted-folder';
 import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelToolContext } from '../../panel/tool';
 import { useMachines } from '../../stores/machines';
@@ -51,6 +52,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   const info = useTerminals((s) => s.terminals.find((terminal) => terminal.id === id)) ?? null;
   const hostReady = useTerminals((s) => info !== null && hostReadyOf(s.hosts, info.machine));
   const remoteName = useRemoteMachineName(info?.machine ?? null);
+  const lostOn = useRemoteMachineName(confirm.lostOn ?? info?.machine ?? null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const machines = useMachines((s) => s.machines);
@@ -63,7 +65,8 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   // What fills the tab while it has no terminal: why none can start, else that it is on its way. A tab told which folder
   // to start in needs no record of its session.
   const { cwd } = state.params;
-  const placed = cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null;
+  const unmade = useUnstartedFolder(appSessionId); // RW9 F8: this Mac's, before the chat
+  const placed = unmade !== null || (cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null);
   const lostTouch = state.params.there?.machine ?? place.machine;
   const pending: StandingState | null = id
     ? null
@@ -77,10 +80,10 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   useOffersBeside(appSessionId ?? ('' as AppSessionId), visible && said !== null && 'act' in said && said.act !== undefined); // RW9 F2: the line under the chat's heading leaves the press to this
 
   // A tab restored with no session starts its terminal in the first session shown, and one of a chat set to another
-  // machine once there is a folder to start in there.
+  // machine once there is a folder to start in there, or on this Mac once one is chosen.
   useEffect(() => {
     if (!id) ensureTerminal(state, { appSessionId, session });
-  }, [id, state, appSessionId, session, before]);
+  }, [id, state, appSessionId, session, before, unmade]);
 
   // RW9 F5: what kept a shell from starting on another machine is over: the machine is back, or the chat's folder there was
   // opened again. A tab whose shell never ran, or that couldn't be looked for, tries again by itself, once for each.
@@ -121,9 +124,12 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
 
   const shownDirectory = ctx.session ? workingFolder(ctx.session).path : null; // where the session works (the worktree warning compares against it)
   const gone = useGone(ctx.session);
-  const moved = gone === null && info !== null && shownDirectory !== null && info.cwd !== shownDirectory;
-  // RW9 F5: the chat is set to another folder, or another machine, than when this tab's shell started
-  const setElsewhere = info !== null && !neverRan(info) && place.at === 'folder' && (info.machine !== place.machine || info.cwd !== place.folder.path) ? place : null;
+  // A shell can outlive both a change of machine and the chat becoming a session. Its path
+  // may even be spelled exactly the same on the other machine.
+  const elsewhere = info !== null && !neverRan(info) && info.machine !== place.machine;
+  const directory = place.at === 'folder' ? place.folder.path : (unmade ?? (gone === null ? shownDirectory : null));
+  const moved = info !== null && !neverRan(info) && (elsewhere || (directory !== null && info.cwd !== directory));
+  const destination = place.at === 'session' ? machineName(machines, place.machine, ipc.localMachine) : place.name;
 
   const openContextMenu = (ev: ReactMouseEvent<HTMLDivElement>) => {
     ev.preventDefault();
@@ -181,7 +187,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
       {confirm.lostAtQuit ? (
         // E10: the shell already respawned; the line only says what happened to the one before it
         <div role="status" aria-label={TERMINAL.lostAtQuitLabel} className={`${bar} text-fg-muted`}>
-          <span className="min-w-0 flex-1">{remoteName === null ? (confirm.rested ? TERMINAL.lostWhileArchived : TERMINAL.lostAtQuit) : TERMINAL.lostOnMachine(remoteName)}</span>
+          <span className="min-w-0 flex-1">{lostOn === null ? (confirm.rested ? TERMINAL.lostWhileArchived : TERMINAL.lostAtQuit) : TERMINAL.lostOnMachine(lostOn)}</span>
           <button
             type="button"
             aria-label={TERMINAL.dismiss}
@@ -199,26 +205,22 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
         </div>
       ) : null}
       {moved ? (
-        <div role="status" aria-label="worktree warning" className={`${bar} text-fg`}>
-          <span>
-            This terminal is in <code className="font-mono">{info.cwd}</code>; the session now runs in <code className="font-mono">{shownDirectory}</code>.
-          </span>
-          <button type="button" className={barButton} onClick={() => ctx.openTool('terminal', { appSessionId: ctx.appSessionId, params: { cwd: shownDirectory } })}>
-            New terminal here
-          </button>
-        </div>
-      ) : null}
-      {setElsewhere !== null && info !== null ? (
-        <div role="status" aria-label="folder notice" className={`${bar} text-fg`}>
-          <span>
+        <div role="status" aria-label={place.at === 'session' && unmade === null ? 'worktree warning' : 'folder notice'} className={`${bar} text-fg`}>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             {TERMINAL.stillIn} <code className="font-mono">{info.cwd}</code>
-            {info.machine === setElsewhere.machine ? '' : ` ${TERMINAL.on(remoteName ?? TERMINAL.thisMac)}`}
-            {TERMINAL.setTo} <code className="font-mono">{setElsewhere.folder.path}</code>
-            {info.machine === setElsewhere.machine ? '' : ` ${TERMINAL.on(setElsewhere.name)}`}.
+            {elsewhere ? ` ${TERMINAL.on(remoteName ?? TERMINAL.thisMac)}` : ''}
+            {directory !== null ? (
+              <>
+                {place.at === 'session' && unmade === null ? '; the session now runs in' : TERMINAL.setTo} <code className="font-mono">{directory}</code>
+                {elsewhere ? ` ${TERMINAL.on(destination)}` : ''}
+              </>
+            ) : null}.
           </span>
-          <button type="button" className={barButton} onClick={() => ctx.openTool('terminal', { appSessionId: ctx.appSessionId })}>
-            {TERMINAL.newHere}
-          </button>
+          {directory !== null ? (
+            <button type="button" className={barButton} onClick={() => ctx.openTool('terminal', { appSessionId, ...(place.at === 'session' && { params: { cwd: directory } }) })}>
+              {TERMINAL.newHere}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">

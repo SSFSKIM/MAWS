@@ -69,6 +69,7 @@
 // `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { MACHINE_DEPARTURE_PATH } from 'desk-hub/protocol';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
@@ -93,8 +94,8 @@ import { HeldAttempt } from './attempt';
 import { current, delegationLapsed, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { Freshness } from './freshness';
 import { Gate } from './gate';
-import { acceptGrant, dropRevokedGrants, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
-import type { HubDeps } from './hub-http';
+import { acceptGrant, dropRevokedGrants, endGrantsOfRemoved, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
+import { hubRequest, type HubDeps } from './hub-http';
 import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
@@ -114,7 +115,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -178,7 +179,7 @@ export type EndpointOptions = {
   /** MAWS's own projects as checkouts (P5 O3-D M4, `mawsd` injects them), known beside RL10's; `authorization.checkouts` replaces both. */
   projects?: CheckoutSource;
   /** The suites' seams for subscriptions: the resume window, lane A's ring and the unsent stream's bound. */
-  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number };
+  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number; summariesPaceMs?: { now: number; steps: number } };
   /** P5 O7 M5c review 1: the suites' seam for a remote acquisition's bound (acquire.ts' ACQUIRE_WITHIN_MS). */
   acquireWithinMs?: number;
   /** P5 O18 M2: the suites' seam for the log plane's uplink (uplink.ts' cap, reserve and ask wait). */
@@ -675,6 +676,7 @@ export class Endpoint implements EndpointModule {
         stopped: () => {
           this.#syncRl10();
           void this.#attempt?.look(); // RW11 H3: the credential refused may be the one its attempt took the place of
+          void this.#syncAfter(); // or a removed machine's, which still reads the chain up to its removal
         },
         refusal: (refusal) => {
           log(`endpoint: the hub refused a \`${refusal.frame}\` frame: ${refusal.status} ${refusal.error}`);
@@ -1063,7 +1065,7 @@ export class Endpoint implements EndpointModule {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
         ended.moved(target.session); // RW10 X8
-        this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
+        this.calls.accessChanged(target.session); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
@@ -1167,6 +1169,8 @@ export class Endpoint implements EndpointModule {
       // the question sheet's C6.1: the `sheet` feed and the `attention` feed's sheet items, by the one resolver
       sheetListed,
       bindings: sheetBindings,
+      sessions: () => this.rl10.members.sessions(), // RW10 G3
+      summariesPaceMs: seams.summariesPaceMs,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
       fatesListed: (channel) => this.fatesListed(channel),
@@ -1193,6 +1197,12 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      engineParked: () => this.#services?.engineParked?.() === true,
+      searchOwners: () => {
+        const can = this.rl10.sminosCapabilities();
+        return can?.includes('ownership') ? can.includes('ownerships') ? 'many' : 'single' : null;
+      },
+      ownerships: sessions => this.rl10.ownerships(sessions),
       ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
       watchEngine: (session, changed) => {
         const services = this.#services;
@@ -1200,7 +1210,7 @@ export class Endpoint implements EndpointModule {
         const off = services.onEvent((owner, message) => {
           if (owner !== 'engine-host' || message.name !== 'session.status') return;
           const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
-          if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
+          if (status?.process !== 'exited' && (!status?.engineSessionId || (typeof session === 'string' ? status.engineSessionId === session : session.has(status.engineSessionId)))) changed();
         });
         // mawsd reports the current generation synchronously on attachment.
         let generation: number | undefined;
@@ -1320,7 +1330,13 @@ export class Endpoint implements EndpointModule {
     this.#services = services;
     const log = (line: string) => services.log(line);
     const state = EndpointState.open(services.machine.stateDir, { log, now: this.deps.now });
-    const org = new EndpointOrg(state, { log, now: this.deps.now });
+    const org = new EndpointOrg(state, {
+      log,
+      now: this.deps.now,
+      adopting: (previous, adopted) => {
+        if (endGrantsOfRemoved(state, previous, adopted)) log(`endpoint: the org removed this machine: every grant on it ended`);
+      },
+    });
     org.onAdopted((change) => this.#adopted(change));
     org.onCertificates(() => {
       // P5 O7 M5b: a certificate set moves every decision taken under the one before (the machine's owners read through it),
@@ -1522,9 +1538,9 @@ export class Endpoint implements EndpointModule {
     return !!held?.current() && (held.statement.standing === 'never' || held.statement.standing === 'ended');
   }
 
-  /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning included. */
+  /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning and a machine the org removed (RW11 H3) included. */
   enrollment(): EnrollmentState | null {
-    return this.#state?.enrolled ? current(this.#state) : null;
+    return this.#state?.enrolled && this.#state.removed === null ? current(this.#state) : null;
   }
 
   cli(command: string, args: readonly string[], secret?: string): Promise<{ code: number; out: string }> {
@@ -1658,8 +1674,24 @@ export class Endpoint implements EndpointModule {
       // Judged again after every read: a delegation that expired since the last change is noticed here.
       void this.#judge();
       this.#ensureLink();
+      void this.#sayRemoved();
     });
     return this.#syncing;
+  }
+
+  /** RW11 H3: the hub told that the machine has its removal on disk, which ends its credential there; again after each read until it heard. */
+  async #sayRemoved(): Promise<void> {
+    const state = this.#state;
+    const [removed, enrollment] = [state?.removed ?? null, state?.enrollment ?? null];
+    if (state === null || removed === null || enrollment === null || removed.told || this.#stopped) return;
+    try {
+      const response = await hubRequest(this.deps, enrollment.hub, MACHINE_DEPARTURE_PATH, { credentials: enrollment.credentials, method: 'DELETE' });
+      await response.body?.cancel();
+      // A refusal says the same: the credential is over (an older hub's was with the row), or was never a removed machine's.
+      if (response.status === 200 || response.status === 401 || response.status === 403) if (state.removed?.enrollment === removed.enrollment) state.setRemoved({ ...removed, told: true });
+    } catch {
+      // asked again after the next read
+    }
   }
 
   /** A read of the hub's org state that begins after this call (`#syncAfter`): `mawsd endpoint sync`'s (P5 O7 M10). */
@@ -1777,6 +1809,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
     if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one

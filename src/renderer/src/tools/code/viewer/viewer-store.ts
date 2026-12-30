@@ -96,6 +96,7 @@ import { failureWords, refusalWords, type RemoteStanding } from '@shared/ipc/rem
 import { ipc } from '../../../ipc/client';
 import { filesAt, folderIssue, placeOf, savesInFolders, usePlace, type Place } from '../../../ipc/place'; // RW9 F1
 import { isUnsure, untilKnown } from '../../../lane-b/late-outcome';
+import { NEW_CHAT } from '../../../sessions/title';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
 import { useLayout } from '../../../stores/layout';
@@ -243,6 +244,8 @@ export interface ViewState {
 
 export interface ViewerStore {
   entries: Map<string, ViewerEntry>;
+  withheldEdits: boolean; // the quit guard needs to know, but not the paths
+  holdsEdit(chat: AppSessionId, file: string): boolean; // keep that tab on a machine removal, even while the space is hidden
   wrap: boolean; // the Wrap toggle, one for every code view
   // P3-L (M6b fix wave 2): `artifact` reads the file by the artifact alone, the session (null for none) kept for what
   // the view offers beside the read
@@ -597,7 +600,11 @@ export function createViewerStore(client: MawsBridge) {
   const loading = new Map<string, number>();
   // RW9 F3: by document, a save whose end nobody could tell, until a read says whether its text is on the disk, or the
   // next save's answer does. `words`: what the bar says meanwhile
-  const unsure = new Map<string, { text: string; checkout: string | null; words: string }>();
+  type Unsure = { text: string; checkout: string | null; words: string };
+  const unsure = new Map<string, Unsure>();
+  // A change of reader hides a New chat rather than closing it. Its edits are not live entries (even for Save all or another
+  // chat opening the same path). Only the reader who gets the space back can get them back; a switch forgets them.
+  const parked = new Map<string, { chats: AppSessionId[]; entry: ViewerEntry; view?: ViewState; unsure?: Unsure }>();
 
   return create<ViewerStore>()((set, get) => {
     const patch = (tabId: string, next: Partial<ViewerEntry>) =>
@@ -679,7 +686,7 @@ export function createViewerStore(client: MawsBridge) {
       set((s) => {
         const entries = new Map(s.entries);
         entries.delete(tabId);
-        return { entries };
+        return { entries, withheldEdits: parked.size > 0 };
       });
     };
 
@@ -688,10 +695,29 @@ export function createViewerStore(client: MawsBridge) {
     // (its close guard asked).
     const prune = () => {
       const layout = useLayout.getState();
+      for (const [id, saved] of parked) {
+        const back = saved.chats.filter((chat) => !layout.withheldSpaces.has(chat) && (layout.shown === chat || layout.spaces.has(chat)));
+        if (back.length === 0 && saved.chats.some((chat) => layout.withheldSpaces.has(chat))) continue;
+        parked.delete(id);
+        if (back.length === 0) continue; // the chat was discarded while hidden
+        for (const chat of back) showDocument(chat, id);
+        if (saved.view) views.set(id, saved.view);
+        if (saved.unsure) unsure.set(id, saved.unsure);
+        incarnations.set(id, ++lastIncarnation);
+        givenBack.set(id, NO_WATCH); // on its next showing, watch and check for a change against the original baseline
+        const entry = { ...saved.entry, saving: false, pending: 0, retrying: false, loadingMore: false };
+        set((s) => ({ entries: new Map(s.entries).set(id, entry), withheldEdits: parked.size > 0 }));
+      }
+      if (get().withheldEdits !== (parked.size > 0)) set({ withheldEdits: parked.size > 0 });
       const held = heldFiles(layout);
-      keepDocuments(held.map(({ space, file }) => ({ chat: sessionOfSpace(space), key: file })), (id) => (mounted.get(id) ?? 0) > 0);
+      const withheld = keepDocuments(held.map(({ space, file }) => ({ chat: sessionOfSpace(space), key: file })), (id) => (mounted.get(id) ?? 0) > 0, layout.withheldSpaces);
       const open = new Set([...held.map((file) => file.key), ...waiting()]);
-      for (const tabId of get().entries.keys()) if (!open.has(tabId) && !mounted.get(tabId)) remove(tabId);
+      for (const [id, entry] of get().entries) {
+        if (open.has(id)) continue;
+        const chats = withheld.get(id);
+        if (chats && !clean(entry)) parked.set(id, { chats, entry, view: views.get(id), unsure: unsure.get(id) });
+        if (chats || !mounted.get(id)) remove(id);
+      }
       for (const tabId of views.keys()) if (!get().entries.has(tabId)) views.delete(tabId);
       const idle = [...get().entries.values()]
         .filter((entry) => !mounted.get(entry.tabId) && !entry.dirty && !entry.saving)
@@ -714,11 +740,11 @@ export function createViewerStore(client: MawsBridge) {
     const chosen = (chat: AppSessionId | null, key: string): string => {
       const { entries } = get();
       const first = entries.get(key);
-      if (!key.startsWith('file:') || first === undefined || shares(first, chat)) return key;
+      if (!key.startsWith('file:') || (!parked.has(key) && (first === undefined || shares(first, chat)))) return key;
       for (let n = 0; ; n++) {
         const id = ownDocument(chat, key, n);
         const own = entries.get(id);
-        if (own === undefined || shares(own, chat)) return id;
+        if (!parked.has(id) && (own === undefined || shares(own, chat))) return id;
       }
     };
     chooseDocuments(chosen);
@@ -1357,13 +1383,15 @@ export function createViewerStore(client: MawsBridge) {
 
     return {
       entries: new Map(),
+      withheldEdits: false,
+      holdsEdit: (chat, file) => [...parked].some(([id, saved]) => saved.chats.includes(chat) && keyOfDocument(id) === file),
       wrap: false,
 
       mount(key, { appSessionId, path, line, readOnly = false, artifact, agent = false }) {
         const tabId = documentFor(appSessionId, key); // RW9 F3
         if (key.startsWith('file:')) showDocument(appSessionId, tabId);
         used.set(tabId, ++clock);
-        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => !changingHolders() && (state.main !== prev.main || state.spaces !== prev.spaces) && prune());
+        if (!unsubscribe) unsubscribe = useLayout.subscribe((state, prev) => !changingHolders() && (state.main !== prev.main || state.spaces !== prev.spaces || state.withheldSpaces !== prev.withheldSpaces) && prune());
         if (!unfollowStanding) unfollowStanding = useMachines.subscribe(followStanding);
         const entry = get().entries.get(tabId);
         const source = artifact ?? null;
@@ -1687,6 +1715,10 @@ export function createViewerStore(client: MawsBridge) {
       },
 
       forget(of, words, edits = false) {
+        if (edits && parked.size > 0) {
+          parked.clear();
+          set({ withheldEdits: false });
+        }
         for (const entry of [...get().entries.values()]) {
           if (entry.appSessionId === null || !of(entry.appSessionId, machineOfFileKey(entry.tabId))) continue;
           supersede(entry.tabId); // a read on its way lands nowhere
@@ -1716,7 +1748,7 @@ export function createViewerStore(client: MawsBridge) {
         const merging = new Set(dirty.filter((entry) => entry.theirs?.view === 'merge').map((entry) => entry.tabId));
         // a sessionless file asks where to save it, which the person does from its tab
         await Promise.all(dirty.filter((entry) => !merging.has(entry.tabId) && !sessionless(entry)).map((entry) => get().save(entry.tabId)));
-        return dirty.flatMap(({ tabId }) => {
+        const failed = dirty.flatMap(({ tabId }) => {
           const entry = get().entries.get(tabId);
           if (!entry?.dirty) return [];
           const message = merging.has(tabId)
@@ -1732,6 +1764,8 @@ export function createViewerStore(client: MawsBridge) {
                     : EDITOR_COPY.unsaved;
           return [{ path: entry.path, message }];
         });
+        if (get().withheldEdits) failed.push({ path: NEW_CHAT, message: EDITOR_COPY.unsaved });
+        return failed;
       },
 
       revisit(tabId, appSessionId, agent = false) {
@@ -1864,12 +1898,13 @@ export function createViewerStore(client: MawsBridge) {
         guards.clear(); // UX wave U6b-4c
         owed.clear();
         unsure.clear();
+        parked.clear();
         forgetDocuments();
         unsubscribe?.();
         unsubscribe = null;
         unfollowStanding?.();
         unfollowStanding = null;
-        set({ entries: new Map(), wrap: false });
+        set({ entries: new Map(), withheldEdits: false, wrap: false });
       },
     };
   });
@@ -1913,9 +1948,10 @@ export function pushUnsavedFiles(client: MawsBridge = ipc, store: ReturnType<typ
       if (!result.ok) console.warn('[editor] could not tell main the unsaved files', result.error);
     });
   };
-  send(unsavedPaths(store.getState().entries));
+  const report = (state: ViewerStore) => send([...unsavedPaths(state.entries), ...(state.withheldEdits ? [NEW_CHAT] : [])]);
+  report(store.getState());
   const off = store.subscribe((state, previous) => {
-    if (state.entries !== previous.entries) send(unsavedPaths(state.entries));
+    if (state.entries !== previous.entries || state.withheldEdits !== previous.withheldEdits) report(state);
   });
   return () => {
     off();

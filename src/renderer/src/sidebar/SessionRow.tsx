@@ -12,6 +12,7 @@ import { ReleasedMark } from '../budget/ReleasedMark';
 import { displayTitle } from '../sessions/title';
 import { PullMark } from '../pulls/marks';
 import { selectSeenAt, useSessions } from '../stores/sessions';
+import { digestOf } from '../sessions/told'; // RW10 G3
 import { useListing } from '../triage/use-places';
 import { lineageCaption, sessionAge } from './derive';
 import { SESSION_DRAG_TYPE } from './drop';
@@ -28,7 +29,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
   // The row reads its own session, held still while the window is hidden (perf-under-load M7), so an append or a new
   // phase renders this row alone
   const record = useWhileShown(sessionsStore, (s) => s.records.get(id));
-  const digest = useWhileShown(sessionsStore, (s) => s.digests.get(id));
+  const digest = useWhileShown(sessionsStore, (s) => digestOf(s, id));
   const seenAt = useWhileShown(sessionsStore, (s) => selectSeenAt(s, id)); // another machine's activity past the record
   const listed = useWhileShown(sessionsStore, (s) => s.listed.get(id));
   // A side thread or a fork listed on its own says whose it is; one under its parent is captioned by its anchor's label
@@ -52,7 +53,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
       title={title}
       offline={machine.offline ? greyWords(machine) : null}
       drag={DRAG}
-      age={(now) => sessionAge(record, digest, now, seenAt, listed)}
+      age={(now) => sessionAge(record, digest, now, seenAt, listed, machine.offline)}
       onOpen={(how) => void openRow(id, how)}
       card={(drawn) => <SessionHoverCard record={record}>{drawn}</SessionHoverCard>}
     >

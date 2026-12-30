@@ -75,7 +75,7 @@ describe('a notice', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Background command/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Open output' }));
     expect(actions.outputAction).toHaveBeenCalledWith(A);
-    expect(open).toHaveBeenCalledExactlyOnceWith({ taskId: 'bt1', path: '/tmp/work/bt1.output', title: 'Background command "count files" completed (exit code 0)' });
+    expect(open).toHaveBeenCalledExactlyOnceWith({ conversation: 'test-session', toolUseId: 'tu-bt1', taskId: 'bt1', path: '/tmp/work/bt1.output', title: 'Background command "count files" completed (exit code 0)' });
   });
 });
 

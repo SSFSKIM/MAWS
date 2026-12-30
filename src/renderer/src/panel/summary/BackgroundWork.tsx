@@ -68,7 +68,7 @@ export function useBackgroundGraph(appSessionId: AppSessionId): TaskGraph {
   const live = useLiveHere(appSessionId);
   const driven = useDriven(appSessionId);
   const jobs = useDrivenJobs(appSessionId, driven);
-  return useMemo(() => (live ? graph : withJobs(graph, jobs ?? [], NO_STOPS)), [live, graph, jobs]);
+  return useMemo(() => (live ? graph : withJobs(graph, jobs ?? [], NO_STOPS, appSessionId)), [live, graph, jobs, appSessionId]);
 }
 function useDriven(appSessionId: AppSessionId): boolean {
   const controls = useSessionControls(appSessionId);
@@ -175,7 +175,7 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
   const failed = drawn.filter((id) => failedTask(all.get(id))).length; // one whose output is open too, though it is seen
   const row = (item: BackgroundItem, named: boolean) => (
     <BackgroundRow
-      key={item.id}
+      key={item.kind === 'task' ? JSON.stringify([appSessionId, item.node.conversation, item.node.outputAgent, item.id, item.node.toolUseId]) : item.id}
       appSessionId={appSessionId}
       item={item}
       now={now}
@@ -320,7 +320,7 @@ function LastWords({ appSessionId, node }: { appSessionId: AppSessionId; node: T
 }
 
 function Output({ appSessionId, node, live }: { appSessionId: AppSessionId; node: TaskNode; live: boolean }) {
-  const { tail, again } = useOutputTail(appSessionId, node, true);
+  const { tail, again, ref } = useOutputTail(appSessionId, node, true);
   const machine = useMachineMark(appSessionId);
   const words = tail.phase === 'reading' && !machine.local && machine.offline ? STANDING_COPY.offline(machine.name) : outputWords(tail);
   return (
@@ -330,8 +330,8 @@ function Output({ appSessionId, node, live }: { appSessionId: AppSessionId; node
         {words}
       </pre>
       <span className="flex gap-2">
-        {tail.phase === 'failed' && <button type="button" onClick={again} className={QUIET}>{COPY.retry}</button>}
-        {live && node.outputFile !== null && <button type="button" onClick={() => openLog(appSessionId, node.outputFile, node.description)} className={QUIET}>{COPY.whole}</button>}
+        {tail.phase === 'failed' && tail.retry && <button type="button" onClick={again} className={QUIET}>{COPY.retry}</button>}
+        {(ref || (live && node.outputFile !== null)) && <button type="button" onClick={() => openLog(appSessionId, node.outputFile, node.description, ref)} className={QUIET}>{COPY.whole}</button>}
         {!live && <button type="button" onClick={() => openBackgroundTask(appSessionId, node)} className={QUIET}>{COPY.details}</button>}
       </span>
     </div>
@@ -350,7 +350,7 @@ const outputWords = (tail: Tail): string => {
     case 'gone':
       return COPY.outputGone;
     case 'failed':
-      return `${COPY.couldNotOutput}. ${tail.reason}`;
+      return tail.reason;
   }
 };
 

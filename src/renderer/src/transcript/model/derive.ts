@@ -36,7 +36,7 @@ import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
 import { closedByUnseenExit } from './reduce'; // DC9
 import { TOOL_CATEGORIES, type Cell, type ChangedFile, type MessageParty, type Row, type RowId, type SubagentRef, type SubagentStatus, type ToolCategory, type TurnId, type TurnSummary } from './rows';
-import { firstLineOf, previewHidesBody, previewOf } from './rows'; // E7; UX wave U3
+import { firstLineOf, previewHidesBody, previewOf, spillKey } from './rows'; // E7; UX wave U3
 import { needsSeparator, separatorLabel } from './time';
 import { commandLineOf, confirmsSettingChange, isInterruptionMarker, isLocalCommand, localCommandOutput, slashCommandLine, userTextOf, type UserText } from './user-text';
 import { handbackReport, messageText, parsePeerMessage, peerLabel, sendMessageOutcome, sminosFrameOwners } from '@shared/engine/peer-envelope'; // E7; P5 O15 M2b: sminosFrameOwners
@@ -69,7 +69,7 @@ import { denialDisposition, stoppedMember } from './classify';
 import { marksOfText } from './owner-marks'; // P2-C (2026-10-09)
 import { relayedOf } from '@shared/owner/relayed';
 import { messageOfCall } from '@shared/owner/to-human-items'; // P4-R7; P5 O8 M7b: the one extraction, the channel's too
-import { isHistoryGap } from './gap'; // P5 O7 M2
+import { gapReaders, isHistoryGap } from './gap'; // P5 O7 M2
 // E4c end
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -1455,7 +1455,7 @@ const receiptFields = (undo: ReceiptUndo) => ({
 function withSpillLoad(cell: Cell, spills: TranscriptUi['spills']): Cell {
   const { detail } = cell;
   if (!('spill' in detail) || detail.spill === null) return cell;
-  const load = spills.get(detail.spill.path);
+  const load = spills.get(spillKey(detail.spill)) ?? spills.get(detail.spill.path); // older path-keyed reader state
   if (!load) return cell;
   return { ...cell, detail: { ...detail, spill: { ...detail.spill, state: load.state, content: load.content } } };
 }
@@ -2048,6 +2048,7 @@ function noticeOf(event: Event<'user.message'>, arrival: Exclude<CarriedArrival,
       return {
         ...base, outcome: arrival.outcome, text: arrival.summary, durationMs: arrival.durationMs, detail: arrival.detail,
         taskId: arrival.taskId as TaskId | null, toolUseId: arrival.toolUseId as ToolUseId | null, outputFile: arrival.outputFile,
+        ...(arrival.outputFile && { conversation: event.sessionId, ...(event.agentId && { outputAgent: event.agentId }) }),
       };
     case 'schedule': {
       const first = arrival.prompt === null ? null : firstLineOf(arrival.prompt);
@@ -2096,6 +2097,7 @@ function olderHostNotice(event: Event<'task.notification'>, turnId: TurnId): Row
   return {
     id: rowId.notice(null, event.id, 0), turnId, at: event.at, kind: 'notice', class: 'task', outcome: event.status, text: event.summary, durationMs: null,
     detail: event.reason, taskId: event.taskId, toolUseId: event.toolUseId, outputFile: event.outputFile,
+    ...(event.outputFile && { conversation: event.sessionId, ...(event.agentId && { outputAgent: event.agentId }) }),
   };
 }
 
@@ -2357,7 +2359,8 @@ const advisedCall = (event: Event<'notice.posted'>): ToolUseId | null => (event.
 
 // P5 O7 M2: the gap bar, where the transcript's source put its event (model/gap.ts).
 function gapRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'gap'> {
-  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text };
+  const open = gapReaders.get(event);
+  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text, ...(open && { open }) };
 }
 
 // The engine host's notices about the session's Claude Code: newer than tested (W13), too old for the built-in mod

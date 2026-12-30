@@ -7,7 +7,8 @@ import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
-import type { AgentId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, EventId, MessageUuid, RequestId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { ResultRef } from '@shared/ipc/schema/history';
 import type { AskCancelReason } from '@shared/maws/ask'; // E1
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools'; // E1
 // E3 start
@@ -134,7 +135,7 @@ export type Row = RowBase &
         scope: 'turn' | 'task' | 'process' | 'transport' | 'request' | 'api' | 'reconnect' | 'notice' | 'exit' | 'hook' | 'plugin'; lostAttentionCount: number | null; // R1: 'plugin', a plugin's log line (a dim notice) or load issue
         action?: 'edit_prompt' | 'engine_settings'; // W1: a hook blocked the turn's own prompt; the row offers Edit prompt (that prompt back into the composer). W13: a newer engine sent what MAWS did not understand, or (board ticket 1115) the engine is too old for the built-in mod; the row opens Settings › Engine
       }
-    | { kind: 'gap'; text: string } // P5 O7 M2: events here were not delivered (model/gap.ts): "Earlier history isn't available"
+    | { kind: 'gap'; text: string; open?: () => Promise<void> } // P5 O7 M2: events here were not delivered (model/gap.ts): "Earlier history isn't available"
     | { kind: 'boundary'; boundaryKind: 'compaction' | 'reset' | 'retraction' | 'rewind'; text: string; secondary?: string; detail: string | null; hiddenRows: number; revealed: boolean }
     | { kind: 'bash'; command: string; stdout: string; stderr: string; exitCode: number | null; cwd: string | null }
     // UX wave U3 (UC-2, "The rows"; the U3a document, Interfaces D): what the engine told the agent of a background task's
@@ -143,7 +144,7 @@ export type Row = RowBase &
     // `outputFile` the task's output, which "Open output" opens where the mount gives an act for it
     | {
         kind: 'notice'; class: 'task' | 'schedule' | 'answer' | 'wake' | 'plugin'; outcome: 'completed' | 'failed' | 'stopped' | null;
-        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null; plugin?: string;
+        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null; conversation?: SessionId; outputAgent?: AgentId; plugin?: string;
       }
     // the engine's `<local-command-stdout>` echo after a slash command (C3's `origin: 'local-command'`), tags stripped; never
     // a bubble. UX wave U3b (Interfaces B): drawn as a light line, with four marks, each present only where it says something
@@ -407,11 +408,15 @@ export interface Truncation {
   omittedBytes: number;
 }
 export interface Spill {
+  ref?: ResultRef; // X10: from this result, never the current session in the tab
   path: string;
   bytes: number | null;
   state: 'not_loaded' | 'loading' | 'loaded' | 'partial' | 'failed'; // partial (M5, additive): only the head was read (fs.readSpill truncated it at the 2 MB the loader reads)
   content: string | null;
 }
+
+// Two different calls may report the same path.
+export const spillKey = (spill: Spill) => spill.ref ? JSON.stringify(spill.ref) : spill.path;
 
 export interface TurnOutcome {
   tests?: TestCount; // its last test run, where that passed

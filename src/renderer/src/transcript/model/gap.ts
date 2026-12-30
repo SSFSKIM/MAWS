@@ -10,6 +10,10 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, SessionId } from '@shared/graph/ids';
 
+// The reader's own reference, never taken from notice text or a transcript field. Only a gap the
+// source just made from a negotiated omission can ask to replace itself.
+export const gapReaders = new WeakMap<SessionEvent, () => Promise<void>>();
+
 export const HISTORY_GAP_KEY = 'maws:history-gap';
 export const HISTORY_GAP = 'Earlier history isn’t available';
 // M2's milestone review: a remote session's history window too large for the channel, which main can't page until M4

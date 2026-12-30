@@ -12,6 +12,8 @@ import { item } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { useAttention } from '../../stores/attention';
+import { registerPanelTool, instanceOf } from '../../panel/host';
+import { logTool, type LogHandle } from '../../tools/agents/log/LogTool';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -23,6 +25,7 @@ import { paneControlsIn } from '../view/pane-controls';
 import { registerTranscriptActions } from '../view/registry';
 import { Transcript } from '../view/Transcript';
 import { setHistoryHost } from './ask';
+import { EndedAgent } from './FarView';
 import { WithFar } from './FarLayer';
 import { FarView } from './FarView';
 import { goToPlace, readPlace } from './go';
@@ -143,6 +146,139 @@ async function wheel(root: HTMLElement, by: number) {
 }
 
 describe('a far window over its tab', () => {
+  it.each([false, true])('an ended agent opened in the panel pages the host’s reading rather than the current tab (continued: %s)', async (continued) => {
+    const child = 'side' as AgentId;
+    const other = 'earlier' as SessionId;
+    const resolved = continued ? 'successor' as SessionId : other;
+    host.keep(resolved, []).agents.set(child, talk(1, 16).map(e => ({ ...e, agentId: child, sessionId: resolved })));
+    if (continued) {
+      const first = await host.ask(TEST_MACHINE, { of: { conversation: resolved }, from: { end: true }, agent: child });
+      host.asked.length = 0;
+      host.first.push(first);
+    }
+    render(<EndedAgent tab={APP} machine={TEST_MACHINE} conversation={other} agent={child} />);
+    await screen.findByText('answer 16');
+    expect(host.asked[0]?.ask).toMatchObject({ of: { conversation: other }, from: { end: true }, agent: child });
+    await wheel(document.body, -1200);
+    await waitFor(() => expect(host.asked.some(({ ask }) => 'before' in ask.from)).toBe(true));
+    expect(host.asked.slice(1).every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === resolved && ask.agent === child)).toBe(true);
+    expect(fake.invoked('fs.agentEvents')).toHaveLength(0);
+  });
+
+  it('reopens a panel child at the visible message after a stale edge and scrolls both ways', async () => {
+    const child = 'side' as AgentId;
+    const other = 'earlier' as SessionId;
+    const history = new TestHost(24);
+    offs.push(setHistoryHost(history));
+    history.keep(other, []).agents.set(child, talk(1, 72).map(e => ({ ...e, agentId: child, sessionId: other })));
+    render(<EndedAgent tab={APP} machine={TEST_MACHINE} conversation={other} agent={child} />);
+    await screen.findByText('answer 72');
+    await settle();
+    const scroller = scrollerIn(document.body);
+    await wheel(document.body, 1_200 - scroller.scrollTop); // more than two screens from its beginning: nothing older is asked for yet
+    const asked = history.asked.length;
+    history.restart();
+    await wheel(document.body, 500 - scroller.scrollTop); // the first message of the window is out of view
+    await settle();
+    const renewed = history.asked.flatMap(({ ask }) => 'around' in ask.from ? [ask.from.around] : []);
+    expect(renewed).toHaveLength(1);
+    const before = history.asked[asked]?.ask.from;
+    if (!before || !('before' in before)) throw new Error('no older edge');
+    expect(renewed[0]?.message).not.toBe('u' + (Number(before.before) / 4 + 1));
+    await wheel(document.body, -10_000);
+    await waitFor(() => expect(history.asked.some(({ ask }) => 'before' in ask.from && ask.from.branch === 'b101')).toBe(true));
+    await wheel(document.body, 10_000);
+    await waitFor(() => expect(history.asked.some(({ ask }) => 'after' in ask.from && ask.from.branch === 'b101')).toBe(true));
+    for (let i = 0; i < 3 && !screen.queryByText('answer 72'); i++) await wheel(document.body, 10_000);
+    await screen.findByText('answer 72');
+    expect(history.asked.every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === other && ask.agent === child)).toBe(true);
+  });
+
+  it.each(['Bash', 'otherTool', 'mcp__docs__search', 'Grep', 'Read', 'WebSearch'])('opens the middle of a loaded inline %s result without another read', async (name) => {
+    offs.push(registerPanelTool(logTool));
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('one', name, { command: 'build', query: 'q', pattern: 'p', file_path: '/repo/work' });
+    b.result('one', '');
+    b.end(['u1']);
+    const events = b.events.map(e => ({ ...e, sessionId: C }));
+    const stub = events.find(e => e.kind === 'tool.result')!;
+    const text = 'a'.repeat(40_000) + '\nmissing middle\n' + 'z'.repeat(40_000);
+    const content = JSON.stringify({ ...stub, content: name.startsWith('mcp') ? [{ type: 'text', text }] : text });
+    const bytes = Buffer.byteLength(content);
+    host.first.push({ is: 'window', branch: 'b1', conversation: C, session: { is: 'there', appSessionId: APP }, before: null, after: null, end: true,
+      events, omitted: [{ event: stub.id, bytes }] });
+    await shown(talk(8, 9));
+    await go('u1');
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open full result' }));
+    await act(() => fake.reply('history.result', { is: 'part', offset: 0, length: bytes, bytes, content, version: 'v1', truncated: false }));
+    await waitFor(() => expect(far().querySelector('[data-omitted]')).not.toBeNull());
+    expect(far().textContent?.includes('missing middle')).toBe(false);
+    fireEvent.click(within(far()).getByRole('button', { name: 'Open full log' }));
+    const tab = useLayout.getState().panelBySession.get(APP)?.activeTabId;
+    const log = tab ? instanceOf(tab)?.state as LogHandle : null;
+    expect(log?.snapshot().pages.get(0)?.text).toBe(text);
+    expect(fake.invoked('history.result')).toHaveLength(1);
+    expect(fake.invoked('fs.readSpill')).toHaveLength(0);
+  });
+
+  it('opens the held diff in pages when the tab now shows another conversation', async () => {
+    offs.push(registerPanelTool(logTool));
+    const openFile = vi.fn();
+    offs.push(registerTranscriptActions({ openFile }));
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('one', 'Edit', { file_path: '/repo/a.ts', old_string: 'old', new_string: 'different now' });
+    const lines = Array.from({ length: 70 }, (_, i) => '+' + i + 'x'.repeat(4000));
+    const hunks = [
+      { oldStart: 1, oldLines: 1, newStart: 1, newLines: 70, lines: ['-old', ...lines] },
+      { oldStart: 12, oldLines: 1, newStart: 81, newLines: 1, lines: ['-then', '+last'] },
+    ];
+    b.result('one', 'ok', { structured: { filePath: '/repo/a.ts', structuredPatch: hunks } });
+    b.end(['u1']);
+    host.keep(C, b.events);
+    const other = 'another' as SessionId;
+    useSessions.setState({ records: new Map([[APP, { ...useSessions.getState().records.get(APP)!, engineSessionId: other }]]) });
+    await shown(talk(8, 9).map(e => ({ ...e, sessionId: other })));
+    await go('u1');
+    act(() => farOf(APP).said!.open!());
+    await settle();
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open full log' }));
+    expect(openFile).not.toHaveBeenCalled();
+    const tab = useLayout.getState().panelBySession.get(APP)?.activeTabId;
+    const log = tab ? instanceOf(tab)?.state as LogHandle : null;
+    expect(log?.snapshot()).toMatchObject({ path: null, inline: true, window: { from: 0, to: 0 } });
+    act(() => leaveFar(APP));
+    await log!.loadMore();
+    const pages = [...log!.snapshot().pages.values()];
+    expect(pages).toHaveLength(2);
+    expect(pages.map(p => p.text).join('')).toBe(['@@ -1,1 +1,70 @@', '-old', ...lines, '@@ -12,1 +81,1 @@', '-then', '+last'].join('\n'));
+    expect(fake.invoked('fs.readSpill')).toHaveLength(0);
+  });
+
+  it('asks for an omitted picture by the window’s branch and event, resuming after a cut', async () => {
+    const events = talk(1, 2);
+    const user = events.find(e => e.kind === 'user.message')!;
+    if (user.kind !== 'user.message') throw new Error('no user');
+    const body = JSON.stringify({ ...user, content: [{ type: 'text', text: 'caption' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }] });
+    const bytes = Buffer.byteLength(body);
+    host.first.push({ is: 'window', branch: 'b1', conversation: C, session: { is: 'there', appSessionId: APP }, before: null, after: null, end: true,
+      events, omitted: [{ event: user.id, bytes, picture: 9 }] });
+    await shown(talk(8, 9));
+    await go('u1');
+    fireEvent.click(await screen.findByRole('button', { name: /Load picture/ }));
+    await waitFor(() => expect(fake.invoked('history.result')).toHaveLength(1));
+    expect(fake.invoked('history.result')[0]).toMatchObject({ of: { conversation: C }, item: { is: 'event', event: user.id }, branch: 'b1', offset: 0 });
+    await act(() => fake.reply('history.result', { is: 'part', offset: 0, length: 10, bytes, content: body.slice(0, 10), version: 'v1', truncated: true }));
+    await act(() => fake.fail('history.result', 'cut', 'host_unavailable'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fake.invoked('history.result')[2]).toMatchObject({ offset: 10, version: 'v1' }));
+    await act(() => fake.reply('history.result', { is: 'part', offset: 10, length: bytes - 10, bytes, content: body.slice(10), version: 'v1', truncated: false }));
+    await waitFor(() => expect(far().querySelector('img[src="data:image/png;base64,iVBORw0KGgo="]')).not.toBeNull());
+  });
+
   it('covers the present, which stays and hears, says what it is, and lands on the message', async () => {
     host.keep(C, talk(1, 40));
     await shown(talk(36, 40));

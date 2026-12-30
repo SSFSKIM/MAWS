@@ -3,7 +3,7 @@
 // the harness stand a synthetic one in its place.
 import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY, type HistoryAnswer, type HistoryFindAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
 import type { AgentId } from '@shared/graph/ids';
-import type { HistoryFindInput } from '@shared/ipc/schema/history';
+import { RESULTS_CAPABILITY, type HistoryFindInput } from '@shared/ipc/schema/history';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
@@ -58,7 +58,11 @@ const lists = (machine: string, capability: string): boolean | null => {
 
 export const ipcHistory: HistoryHost = {
   async ask(machine, { of, agent, from }) {
-    const result = await ipc.invoke('history.window', { of, from, maxBytes: WINDOW_BYTES, ...(agent !== undefined && { agent }) }, { machine: machine as MachineRef });
+    const input = { of, from, maxBytes: WINDOW_BYTES, ...(agent !== undefined && { agent }) };
+    const target = { machine: machine as MachineRef };
+    const results = machine === ipc.localMachine || useMachines.getState().machines.get(target.machine)?.capabilities?.includes(RESULTS_CAPABILITY);
+    let result = await ipc.invoke('history.window', results ? { ...input, results: true } : input, target);
+    if (results && !result.ok && (result.error.code === 'invalid_input' || refusalOf(result.error) === 'malformed')) result = await ipc.invoke('history.window', input, target);
     return result.ok ? result.value : unheard(machine, result.error);
   },
   async find(machine, ask) {

@@ -32,7 +32,7 @@ import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attac
 import { atomId, attachmentsOf, docOf, emptyDoc, hardBreak, isMultiline, MENTION, mentionNode, paragraph, textNode, type Attachment, type ComposerDoc } from './doc';
 import { closeInterim, dictationStart, inlineFragment, interimOf, needsLeadingSpace, openInterim, replaceInterim, settleFinal, syncSelectionFromDOM } from './dictation-plugin'; // E9
 import { clearLineDraft } from './line-draft'; // RW6
-import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
+import { createDraftWriter, docOfDraft, draftOf, hasWords, isEmptyDoc, leaveWritten, registerLiveDraft, rememberingRemoteDrafts, type DraftWriter } from './drafts';
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { awaitStored, boxTook, forgetReaders, forgetWords, holdsWordsHere, isAwaited, isStage, leaveReturned, leaveWords, stopWaiting, takeLeft, takeReturned, type Returned, type WaitingBox } from './late-draft';
@@ -61,6 +61,8 @@ export interface DraftPort {
   // Whether an accepted submission clears the stored draft (C4's drafts: yes). C10's intent while unstarted: no, the
   // accepted first message is C10's to hold and the intent refuses a patch while its start runs (M4).
   clearsOnSend?(): boolean;
+  // A New chat can still hold the only copy of a first message’s files after the link was cut.
+  whole?(doc: ComposerDoc): boolean;
 }
 
 // P3-G: `separated` text (Mark-up's label) gets a space before it when it would otherwise join the text before the caret
@@ -381,7 +383,7 @@ export class EditorController {
     this.writer = createDraftWriter((draft) => {
       this.noteStored(draft);
       void this.saveDraft(draft);
-    });
+    }, { whole: (doc) => this.drafts.whole?.(doc) ?? false });
   }
 
   private change(doc: ComposerDoc): void {
@@ -441,7 +443,7 @@ export class EditorController {
     // UX wave U4a M3 (decision 13, step 5): a stage is the take-back's to carry forward, never a draft to load. Words
     // typed before it was found wait until it is settled.
     if (isStage(loaded)) {
-      if (this.revision === this.mountedAt) this.takenIn = true;
+      if (this.revision === this.mountedAt) this.hasStored();
       if (!this.stageTold) this.inputs.onStage?.(loaded);
       this.stageTold = true;
       return this.takenIn;
@@ -508,8 +510,14 @@ export class EditorController {
     return true;
   }
 
-  private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
+  /** The box has the stored draft, or a document given in its place: what an earlier box left is no longer all there is. */
+  private hasStored(): void {
     this.takenIn = true;
+    leaveWritten(this.inputs.appSessionId, null);
+  }
+
+  private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
+    this.hasStored();
     if (stored && isEmptyDoc(editor.getJSON())) {
       this.setDoc(stored, { silently: true, caret: null });
       this.inputs.onRestore?.(stored);
@@ -530,7 +538,7 @@ export class EditorController {
 
   // The box was given a document in the stored one's place.
   private supersede(): void {
-    this.takenIn = true;
+    this.hasStored();
     this.unread = false;
     if (this.returning.length > 0) queueMicrotask(() => this.takeReturned()); // RW6: before the document it was given
   }
@@ -700,7 +708,7 @@ export class EditorController {
     const left = takeLeft(appSessionId);
     this.returning.push(...takeReturned(appSessionId));
     if (flight) {
-      this.takenIn = flight.takenIn;
+      if (flight.takenIn) this.hasStored();
       this.setDoc(flight.doc, { silently: true, caret: null });
       void this.followSubmission(flight);
     } else if (left) {
@@ -731,7 +739,12 @@ export class EditorController {
       this.leaving.forEach((left) => left());
       this.attachmentEpoch += 1;
       off();
-      if (boxes.get(appSessionId) === this) boxes.delete(appSessionId);
+      if (boxes.get(appSessionId) === this) {
+        boxes.delete(appSessionId);
+        const left = this.search?.draft ?? this.nav.draft ?? this.editor?.getJSON();
+        // a box that never had the stored draft leaves what the last one wrote, and its own as `left`
+        if (this.takenIn) leaveWritten(appSessionId, submissions.has(appSessionId) || this.aside !== null || !left ? null : plainTextOf(left)); // one on its way is its line's to say
+      }
       this.returning.splice(0).forEach((returned) => leaveReturned(appSessionId, this.drafts, returned));
       stopWaiting(appSessionId, this.waiting);
       if (this.takenIn) return this.writer.flush();
@@ -1211,7 +1224,8 @@ export class EditorController {
     // the insertion's pending write is this save's only once it is taken: a save that fails leaves it to the writer, so
     // what the box holds is still saved at its pause or its unmount (the branch panel's fix wave)
     const revision = this.revision;
-    const taken = await this.saveDraft(draftOf(editor.getJSON(), new Date().toISOString()));
+    const doc = editor.getJSON();
+    const taken = await this.saveDraft(draftOf(doc, new Date().toISOString(), { whole: this.drafts.whole?.(doc) ?? false }));
     if (taken && this.revision === revision) this.writer.cancel();
     return taken ? 'taken' : 'unsaved';
   }

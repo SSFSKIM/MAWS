@@ -65,10 +65,12 @@ export type SessionFeed = 'checkout' | 'browser.inventory';
 /* RW9 F1 (behind `rl2.folders`; RL2_PROTOCOL 1.28; docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): `folder`,
  * the changes in a folder no session is in, which names it (`folder`) by the binding the machine gave the device and is
  * the only feed that does; sent only to an endpoint that listed the capability. */
+/* RW10 G3 (behind `rl2.summaries`; RL2_PROTOCOL 1.38; docs/protocol/session-summaries.md): `summaries`, what each session
+ * the member views says of itself, for its row on another Mac; sent only to an endpoint that listed the capability. */
 /* RW11 H1 (behind `rl2.machine-says`; docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): `machine`, what
  * the machine says of its own parts, cut for the member; sent only to an endpoint that listed the capability. */
-export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet' | 'folder' | 'machine';
-const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet', 'folder', 'machine'] satisfies readonly MachineFeed[];
+export type MachineFeed = 'attention' | 'artifacts' | 'channel' | 'sheet' | 'folder' | 'machine' | 'summaries';
+const MACHINE_FEEDS: readonly string[] = ['attention', 'artifacts', 'channel', 'sheet', 'folder', 'machine', 'summaries'] satisfies readonly MachineFeed[];
 const SESSION_FEEDS: readonly string[] = ['checkout', 'browser.inventory'] satisfies readonly SessionFeed[];
 const FEEDS: readonly string[] = [...SESSION_FEEDS, ...MACHINE_FEEDS];
 /** Whether `feed` is one of the machine's own feeds, which name no session. */

@@ -14,13 +14,13 @@ import type { ArtifactOpenAt } from '../../artifacts/open-at';
 import { isFarKey, savedCopyOf } from '../model/keys'; // RW5
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
 import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
-import type { TaskId } from '@shared/graph/ids'; // UX wave U3
+import type { AgentId, TaskId, ToolUseId } from '@shared/graph/ids'; // UX wave U3
 import type { BlockedCall } from '../model/blocked'; // UX wave U1c
 import { WorkMotion } from './motion';
 
 export interface TranscriptActions {
   openSubagent(ref: SubagentRef): void; // C8: Subagents tool with that agent selected
-  openFullLog(cell: Cell): void; // C8: destination of "Open full log"
+  openFullLog(cell: Cell, appSessionId?: AppSessionId | null): void; // C8: destination of "Open full log"
   // A keyboard activation or a popover can belong to a different session from the focused pane.
   reviewChanges(turnId: TurnId, path?: string, appSessionId?: AppSessionId | null): void;
   // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, R8, decision 28): the chip of a
@@ -46,8 +46,7 @@ export interface TranscriptActions {
   openExternal(url: string, appSessionId?: AppSessionId | null, options?: { external?: boolean; machine?: string }): void;
   editAndResubmit(row: Extract<Row, { kind: 'user' }>): void; // C7: prefill the composer; forks history (§4.2)
   editPrompt(row: Extract<Row, { kind: 'user' }>): void; // C7 (W1): a prompt that never reached the model (a hook blocked it) back into the composer, as a new message
-  // C4: fs.readSpill; default adapter provided (DEFAULT_ACTIONS, ./default-actions.ts). P5 O6 M4: `appSessionId` is the session
-  // of the row the spill is in, whose machine holds the file.
+  // The row's session names the machine. The default loader reads a local path here, a result reference elsewhere.
   loadSpill(spill: Spill, appSessionId?: AppSessionId | null): Promise<string>;
   // E1 start: the `maws` server's rows (tools/maws/actions.ts, registered from App.tsx's E1 block)
   openAsk(appSessionId: AppSessionId, ask: AskRowData): void; // the Question sheet with this ask, from the capsule's own data (residue 14)
@@ -136,6 +135,10 @@ export interface BlockedCallProps { cell: CellId; call: BlockedCall; again: bool
 // and the line's words as the view's title.
 export interface TaskOutput {
   taskId: TaskId | null;
+  toolUseId?: ToolUseId | null;
+  conversation?: SessionId;
+  outputAgent?: AgentId;
+  branch?: string;
   path: string;
   title: string;
 }

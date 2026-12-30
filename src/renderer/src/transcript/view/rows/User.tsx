@@ -16,6 +16,7 @@
 // decision 13): a message of several comments draws each comment's chip over its own text and its own screenshot, in the
 // order made, and after them the attachments no comment claimed. Ticket 815: a file chip's media type, Edit's sentence and
 // an anchor chip's locator are tips the keyboard reaches (a chip that is no button takes the keyboard for its fact).
+import { ResultButton } from '../../far/ResultButton';
 import { useLayoutEffect, useState } from 'react';
 import { CLOSE_MOTION, useDisclosureMotion } from '../../../ui/disclosure';
 import type { Anchor } from '@shared/anchor/anchor'; // E3
@@ -136,6 +137,7 @@ function UserBubble({ row }: { row: UserRowData }) {
                 <PastedBlock key={i} rowId={row.id} n={segment.n} lines={segment.lines} attachment={segment.attachment} />
               ),
             )}
+            {row.messageUuid && <ResultButton message={row.messageUuid} />}
             {files.length > 0 && (
               <div className="transcript-attachments">
                 {files.map((file, i) =>

@@ -475,7 +475,7 @@ function pastOf(history: Pick<Electron.NavigationHistory, 'getAllEntries' | 'get
 export function withMachines<T extends { tabs: readonly { appSessionId: string; url: string; machine?: MachineRef }[] }>(file: T, local: MachineRef, machineOf: (appSessionId: string) => MachineRef): T {
   const tabs = file.tabs.map((tab) => {
     const machine = machineOf(tab.appSessionId);
-    if (tab.machine !== undefined || machine === local) return tab;
+    if (tab.machine !== undefined) return tab;
     return { ...tab, machine: isLoopbackLink(tab.url) ? local : machine };
   });
   return { ...file, tabs };

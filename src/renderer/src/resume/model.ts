@@ -14,13 +14,14 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { dateFormats, formatClock, formatShortDate, formatWeekdayClock } from '@shared/app/date-format';
-import { lastActivity, seenActivity } from '../sessions/activity';
+import { lastActivity, listedActivity, seenActivity } from '../sessions/activity';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { displayTitle, listedTitle } from '../sessions/title';
-import { issuedAt, listedMatcher, sessionMatcher } from '../sidebar/derive';
+import { listedFacts, listedMatcher, sessionMatcher } from '../sidebar/derive';
 import { orgIndex, rowOfListed, rowOfRecord, type OrgIndex, type RowKey } from '../stores/org-projects';
 import type { OrgProjects } from '../stores/registry';
 import type { ListedSession } from '../stores/sessions';
+import type { ToldSessions } from '../sessions/told'; // RW10 G3
 
 export interface ChooserToggles {
   allProjects: boolean;
@@ -59,6 +60,7 @@ export interface ChooserInput {
   listed?: ReadonlyMap<AppSessionId, ListedSession>; // P5 O7 M8: other machines' listed sessions (the sessions store's)
   people?: ReadonlySet<RowKey>; // P5 O7 M8: the rows whose People toggle is on, which draw others' listed sessions
   turnsSeen?: ReadonlyMap<AppSessionId, number>; // P5 O7 M10: the turns other machines' sessions streamed here (the sessions store's)
+  told?: ToldSessions; // RW10 G3: what those sessions' machines told of them (the sessions store's)
   registry?: OrgProjects; // the project registry (its §J.1): the row keys a row's scope groups by (the sessions store's)
 }
 
@@ -86,11 +88,10 @@ export const sessionBranch = (record: SessionRecord): string | null => branchLab
 // at a listed address sits where its listing does, another machine's always, `rowOfRecord`). Another
 // member's session (its listing not yours), held as a listing or as a record, is listed only under a row whose People
 // toggle is on, whatever the toggles; a row nobody draws (an all-hidden project's) never lets it through. A listing
-// names no folder, worktree or branch: All worktrees keeps them, Current branch none.
-export function chooserRows({ records, digests, projects, context, toggles, branch, query, local, listed = new Map(), people = new Set(), turnsSeen = new Map(), registry }: ChooserInput): ChooserRow[] {
+// names no folder or worktree, so All worktrees keeps them; Current branch keeps those whose machine told of it.
+export function chooserRows({ records, digests, projects, context, toggles, branch, query, local, listed = new Map(), people = new Set(), turnsSeen = new Map(), told, registry }: ChooserInput): ChooserRow[] {
   const matches = sessionMatcher(query, projects);
-  const seen = seenActivity(listed, turnsSeen); // P5 O7 M10: a held remote record's activity past the record, as the sidebar ranks it
-  const matchesListed = listedMatcher(query);
+  const seen = seenActivity(listed, turnsSeen, told); // P5 O7 M10: a held remote record's activity past the record, as the sidebar ranks it
   let held: OrgIndex | null = null; // built when a row or a listing asks for it
   const index = () => (held ??= orgIndex(projects.values(), local, registry));
   const { row } = context;
@@ -113,15 +114,17 @@ export function chooserRows({ records, digests, projects, context, toggles, bran
     if (othersRecord(record) && !drawsOthers(recordRow(record))) continue;
     rows.push({ record, at: lastActivity(record, digests.get(record.appId), seen.get(record.appId)) });
   }
-  if (!toggles.currentBranch) {
+  if (listed.size > 0) {
+    const matchesListed = listedMatcher(query, listedFacts({ told: told ?? new Map() }, index()));
     for (const session of listed.values()) {
       if (records.has(session.appId) || session.appId === context.exclude) continue; // a record is listed in its place
       const filed = rowOfListed(index(), session, shown);
       if (filed === null && !toggles.archived) continue; // an all-hidden project's
       if (!session.mine && !drawsOthers(filed)) continue; // others' behind their row's toggle
       if (!toggles.allProjects && (row === undefined || filed !== row)) continue;
+      if (toggles.currentBranch && (branch === null || told?.get(session.appId)?.parts.branch !== branch)) continue;
       if (!matchesListed(session)) continue;
-      rows.push({ listed: session, at: issuedAt(session) });
+      rows.push({ listed: session, at: listedActivity(session, told?.get(session.appId)) });
     }
   }
   return rows.sort((a, b) => b.at - a.at || rowTitle(a).localeCompare(rowTitle(b)) || chooserRowId(a).localeCompare(chooserRowId(b)));

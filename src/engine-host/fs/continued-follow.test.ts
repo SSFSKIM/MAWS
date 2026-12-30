@@ -9,7 +9,7 @@ import { appendFile, cp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, AppSessionId, EventId, SessionId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, EventId, SessionId, ToolUseId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { BG_MOVES, conversationRows, recordedMove } from '../../../test/support/bg-move';
@@ -355,6 +355,45 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
       expect(page.events.some((e) => e.kind === 'user.message')).toBe(true);
       const spill = join(dir(x), 'tool-results', readdirSync(join(dir(x), 'tool-results'))[0]!);
       expect((await service.readSpill({ path: spill })).content.length).toBeGreaterThan(0);
+    });
+
+    it('bounded history reads a finished child only through the verified chain, even with a warm predecessor reading', async () => {
+      const { x, y, dir } = await staged('sidecars');
+      const service = await start();
+      await service.scan([]);
+      const agent = agentIds(dir(x))[0] as AgentId;
+      const history = (conversation: SessionId) => service.historyWindow({ of: { conversation, exact: true }, agent, from: { end: true }, maxBytes: 64 * 1024 });
+      await service.bind([{ sessionId: x, appSessionId: A1 }]);
+      await expect.poll(async () => (await history(x)).is).toBe('window');
+      await service.bind([{ sessionId: y, appSessionId: A1 }]);
+      expect(await history(y)).toEqual({ is: 'gone', why: 'absent' });
+      await service.bind([{ sessionId: y, appSessionId: A1, earlier: [x] }]);
+      await expect.poll(async () => {
+        const answer = await history(y);
+        return answer.is === 'window' ? answer.events.find(e => e.kind === 'user.message') : answer;
+      }).toMatchObject({ kind: 'user.message', sessionId: y, agentId: agent });
+    });
+
+    it('bounded results keep the predecessor child’s own spill root and stop when the chain no longer holds', async () => {
+      await fixture.addTranscript('/work/demo', X, RUNNING);
+      await fixture.addTranscript('/work/demo', Y, RUNNING);
+      const path = await fixture.addSidecar(X, 'tool-results/one.txt', 'earlier output');
+      const result = row({ type: 'user', uuid: 'r1', parentUuid: 'u1', timestamp: at(1), toolUseResult: { persistedOutputPath: path },
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content: 'preview' }] } });
+      await fixture.addSidecar(X, 'subagents/agent-old.jsonl', RUNNING[0] + '\n' + result);
+      const service = await start();
+      await service.scan([]);
+      await service.bind([{ sessionId: Y, appSessionId: A1, earlier: [X] }]);
+      const agent = 'old' as AgentId;
+      const of = { conversation: Y };
+      const history = () => service.historyWindow({ of, agent, from: { end: true }, maxBytes: 8192 });
+      await expect.poll(async () => (await history()).is).toBe('window');
+      const answer = await history();
+      if (answer.is !== 'window') throw new Error(answer.is);
+      const read = () => service.historyResult({ of, agent, branch: answer.branch, item: { is: 'spill', toolUseId: 'one' as ToolUseId }, offset: 0, length: 7 });
+      expect(await read()).toMatchObject({ is: 'part', content: 'earlier', truncated: true });
+      await service.bind([{ sessionId: Y, appSessionId: A1 }]);
+      expect(await read()).toEqual({ is: 'gone', why: 'absent' });
     });
 
     it('a cold start bound through fs.scan’s known alone holds what the bind gives', async () => {

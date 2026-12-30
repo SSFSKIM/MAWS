@@ -25,15 +25,15 @@ function drawing(glyph: Glyph) {
 
 it('keeps sessions distinguishable without colour or motion, even when the text-only marks coincide', () => {
   const statuses = [
-    listedGlyph('busy'),
+    listedGlyph({ state: 'busy' }),
     glyphFor(record('s', { unread: true }), null, []),
-    listedGlyph('idle'),
-    listedGlyph('done'),
-    listedGlyph('failed'),
+    listedGlyph({ state: 'idle' }),
+    listedGlyph({ state: 'done' }),
+    listedGlyph({ state: 'failed' }),
     glyphFor(record('s', { holder: { kind: 'terminal', pid: 7 } }), null, []),
     glyphFor(record('s', { holder: { kind: 'self', contestedBy: { kind: 'terminal', pid: 7 } } }), null, []),
-    listedGlyph('idle', [task]),
-    ...(['permission', 'question', 'plan', 'essential_unread', 'error'] as const).map((kind) => listedGlyph('idle', [item('s', kind, at)])),
+    listedGlyph({ state: 'idle' }, [task]),
+    ...(['permission', 'question', 'plan', 'essential_unread', 'error'] as const).map((kind) => listedGlyph({ state: 'idle' }, [item('s', kind, at)])),
   ];
   expect(new Set(statuses.map(drawing)).size).toBe(statuses.length);
 });
@@ -41,6 +41,6 @@ it('keeps sessions distinguishable without colour or motion, even when the text-
 it('pulses the task itself mid-turn, not the working mark, and keeps Stopped paired with Done', () => {
   const busy = glyphFor(record('s'), digest('s', { phase: 'working' }), [task]);
   expect(busy.pulse).toBe(true);
-  expect(drawing(busy)).toBe(drawing(listedGlyph('idle', [task])));
-  expect(drawing(listedGlyph('stopped'))).toBe(drawing(listedGlyph('done')));
+  expect(drawing(busy)).toBe(drawing(listedGlyph({ state: 'idle' }, [task])));
+  expect(drawing(listedGlyph({ state: 'stopped' }))).toBe(drawing(listedGlyph({ state: 'done' })));
 });
