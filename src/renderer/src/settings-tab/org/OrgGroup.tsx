@@ -10,12 +10,13 @@
 // The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1): the org's id, the roots and the recovery key
 // wait behind the group's Details chevron (G180, `OrgDetails`); a root's Signer row goes, This Mac's "signs" chip saying
 // it, and comes back for the weekly re-sign, an outcome, or a Mac that is not a root or can't sign (G183).
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ORG_HEAD_BACKSTOP_DAYS, ORG_HEAD_WARN_DAYS, type OrgView } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { useNow } from '../../app/use-now';
 import { GatewaySheet } from '../../gateway/GatewaySheet';
 import { ipc } from '../../ipc/client';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
 import { ORG } from '../copy';
@@ -145,6 +146,13 @@ function SignerLines({ signer, status, view }: { signer: Signer; status: Registe
   const unmarked = signer.rekey === 'unmarked';
   const guide = !unmarked && !signer.root; // the root add guidance, for a marked device not yet a root
   const weekly = signer.root && signer.due && signer.maySign ? signer.ageDays : null; // the age, while the weekly line shows
+  // People and Machines load above the weekly line. Land only once they are drawn, not at every change of the view.
+  const requested = useLayout((s) => s.settings?.target === 'resign');
+  const ready = view !== null;
+  const renew = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (requested && ready) renew.current?.scrollIntoView?.({ block: 'center' });
+  }, [requested, ready]);
   const slot = signer.pending;
   // The sheet closes once its proposal settles or another replaces it, so a confirmation never reaches another slot
   // (main refuses a stale hash too).
@@ -176,7 +184,7 @@ function SignerLines({ signer, status, view }: { signer: Signer; status: Registe
           {weekly !== null && (
             <>
               <span className="text-fg-muted">{ORG.weekly(weekly)}</span>
-              <button type="button" className={TEXT_ACTION} disabled={acting} onClick={resign}>
+              <button ref={renew} type="button" className={TEXT_ACTION} disabled={acting} onClick={resign}>
                 {ORG.resign}
               </button>
             </>
