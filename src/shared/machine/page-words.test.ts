@@ -83,6 +83,8 @@ describe('the head of a machine’s page', () => {
     const old = facts({ claude: { is: 'ok', version: '2.9.4', looked: ago(24 * HOUR) } });
     expect(heads(machine({}, { facts: old }, { check: 'asking' })).words).toBe('You can work on studio');
     const failed = page(machine({}, { facts: old }, { check: 'failed' }));
+    expect(failed.versions.rest[0]!.words).toBe('Claude Code 2.9.4, signed in, as of 1 day ago');
+    expect(heads(machine({}, {}, { check: 'failed' })).words, 'a look of a moment ago is a look all the same').toBe('studio answers');
     expect(failed.head.words).toBe('studio answers');
     expect(failed.works).toEqual(['Sessions in a terminal, terminals, files and pages.', 'Not known: chats']);
   });
@@ -108,10 +110,11 @@ describe('what works there', () => {
   });
 
   it('is not known of a silent machine, but what worked when it last said', () => {
-    expect(page(silent()).works).toEqual(['Not known now. At 9:41 AM everything did.']);
-    expect(page(silent({ facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).works).toEqual(['Not known now. At 9:41 AM sessions in a terminal, terminals, files and pages did.']);
+    expect(page(silent({ may: MAY, facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).works).toEqual(['Not known now. At 9:41 AM sessions in a terminal, terminals, files and pages did.']);
     expect(page(silent(null)).works).toEqual(['Not known now.']);
-    const granted = (given: Partial<Record<Part, PartSays | undefined>> = {}) => machine({ ...DOWN, owner: false }, { at: ago(HOUR), live: false, may: undefined, facts: facts(given) });
+    expect(page(silent({ may: MAY })).works).toEqual(['Not known now. At 9:41 AM everything did.']);
+    const granted = (given: Partial<Record<Part, PartSays | undefined>> = {}) => silent({ facts: facts(given) });
+    expect(page(granted({ claude: undefined })).works).toEqual(['Not known now.']);
     expect(page(granted()).works, 'what they could do there went with the restart').toEqual(['Not known now. At 9:41 AM all its parts worked.']);
     expect(page(granted({ chats: { is: 'down', why: 'stopped' } })).works).toEqual(['Not known now.']);
   });
@@ -150,5 +153,8 @@ it('says how old what is told is, from the last look and never from a clock of i
   expect(checkedAt(silent())).toBeNull();
   expect(checkedWords(machine(), NOW, NOW - 5_000)).toBe('A Mac. Checked just now');
   expect(checkedWords(machine({}, {}, { check: 'asking' }), NOW, null)).toBe('A Mac. Checking…');
+  expect(checkedWords(machine({}, {}, { check: 'asking' }), NOW, NOW - HOUR)).toBe('A Mac. Checked 1 hour ago. Checking…');
+  expect(checkedWords(machine({}, {}, { check: 'failed' }), NOW, NOW - HOUR)).toBe('A Mac. Checked 1 hour ago. The last check wasn’t answered');
+  expect(checkedWords(machine({}, {}, { check: 'failed' }), NOW, NOW - HOUR, true)).toBe('A Mac. Checked 1 hour ago');
   expect(checkedWords(machine(), NOW, NOW - 5 * 60_000)).toBe('A Mac. Checked 5 minutes ago');
 });

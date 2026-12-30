@@ -39,11 +39,12 @@ export function foldersOn(machine: MachineRef, projects: Iterable<ProjectRecord>
  * null: nobody said.
  */
 export function mayKnowOf({ owner, rights, refusal, said }: MachineState): boolean | null {
-  const { facts, may } = said?.heard ?? {};
+  const { facts, may, live } = said?.heard ?? {};
   if (refusal === 'removed' || rights?.length === 0) return false;
   if (facts !== undefined) return true;
-  if (may !== undefined) return false; // it spoke, and told this person nothing of itself
-  return owner === true || rights !== undefined || null;
+  if (live === true) return false; // it speaks, and tells this person nothing of itself
+  if (rights !== undefined) return true;
+  return may !== undefined ? false : owner === true || null; // the last it said, or its channel did
 }
 
 export function useFoldersOn(machine: MachineRef): FolderRow[] {

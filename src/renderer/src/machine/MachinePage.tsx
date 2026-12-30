@@ -3,7 +3,7 @@
 // press that mends it; under that what is there and what of it works. It is drawn at once from what this Mac holds, with how
 // old that is, and asks the machine once: as it opens, as the person presses, as they come back to it after a while, and as
 // a MAWS that began anew there answers. By itself, never by a clock.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
@@ -37,9 +37,11 @@ const lookedAt = new Map<MachineRef, number>();
 export const forgetLooks = (): void => lookedAt.clear();
 
 function useLooks(machine: MachineRef, there: boolean, blank: boolean): () => Promise<boolean> {
+  const out = useRef(0); // those not answered yet
   const look = useCallback(() => {
     lookedAt.set(machine, Date.now());
-    return checkMachine(machine);
+    out.current += 1;
+    return checkMachine(machine).finally(() => void (out.current -= 1));
   }, [machine]);
   const shown = useShown(); // not behind another page or tab, nor in a hidden window: nobody looks there
   useEffect(() => {
@@ -59,7 +61,7 @@ function useLooks(machine: MachineRef, there: boolean, blank: boolean): () => Pr
       window.removeEventListener('focus', back);
     };
   }, [machine, there, shown, look]);
-  useEffect(() => void (blank && shown && look()), [blank, shown, look]);
+  useEffect(() => void (blank && shown && out.current === 0 && look()), [blank, shown, look]);
   return look;
 }
 
@@ -120,7 +122,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
         {first?.name === 'no-right' && <MayGive machine={ref} />}{' '}
         {up && (
           <span className="whitespace-nowrap">
-            <span role="status">{checkedWords(entry, now, checkedAt(entry))}</span>{' '}
+            <span role="status">{checkedWords(entry, now, checkedAt(entry), first?.name === 'unchecked')}</span>{' '}
             <NamedGlyph label={MACHINE.checkAgain} aria-disabled={entry.said?.check === 'asking' || undefined} onClick={() => entry.said?.check !== 'asking' && void look()} className="-my-1 inline-flex size-5 cursor-default items-center justify-center rounded-sm align-middle text-fg-muted outline-focus hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
               <Mark className="size-3.5"><path d="M16.2 10a6.2 6.2 0 1 1-1.9-4.5M16.4 2.8v3.4H13" /></Mark>
             </NamedGlyph>
