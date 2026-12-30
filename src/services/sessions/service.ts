@@ -22,7 +22,8 @@ import { HANDOVER_REINIT_FAILED } from '@shared/graph/enums'; // P5 O16 M3b
 import type { EngineSessionStatus } from '@shared/engine/status'; // P5 O16 M3b
 import type { PtyId } from '@shared/ipc/schema/pty';
 import type { LaunchedBy, SessionRecord } from '@shared/graph/session';
-import { worktreeDirName } from '@shared/sessions/worktree';
+import { readRemoval, removeChecked } from './remove-worktree';
+import { worktreeDirName, type RemovalPreview } from '@shared/sessions/worktree';
 import type { FirstMessage, ForkTarget, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
@@ -1452,6 +1453,14 @@ export class SessionService {
   // whether MAWS released it or not: on a session with no mark sminos changes nothing
   private endRelease(record: { engineSessionId: string | null; directory: string } | null): void {
     if (record !== null && record.engineSessionId !== null) this.deps.releaseEnd?.({ session: record.engineSessionId, cwd: record.directory });
+  }
+
+  async checkWorktree(appSessionId: AppSessionId): Promise<RemovalPreview> {
+    return readRemoval(await this.ready(), appSessionId);
+  }
+
+  removeWorktree(appSessionId: AppSessionId, shown: RemovalPreview, discard: boolean) {
+    return this.serial(appSessionId, async () => removeChecked(await this.ready(), appSessionId, shown, discard));
   }
 
   private async checkRemoteDelete(): Promise<void> {

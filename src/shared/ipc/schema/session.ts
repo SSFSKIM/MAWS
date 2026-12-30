@@ -51,6 +51,7 @@ import { HistoryEntrySchema, PastedContentSchema } from '../../composer/history-
 // C7 end
 // C10 start (AppSessionIdSchema, MessageUuidSchema, EffortSchema come with C3's imports above; ProjectIdSchema and
 // SessionRecordSchema with C4's)
+import { RemovalPreviewSchema } from '../../sessions/worktree';
 import { SessionHolderSchema } from '@shared/graph/session';
 import { FirstMessageSchema, ForkTargetSchema, LocationSchema, SetupIntentPatchSchema, SetupIntentSchema, TrustDecisionSchema } from '../../sessions/intent';
 import { AcquireOutcomeSchema, SetupEventSchema, SetupResourcesSchema, StartOutcomeSchema } from '../../sessions/setup'; // P2-A: AcquireOutcomeSchema
@@ -819,6 +820,8 @@ const c10Commands = {
   // renderer resumes the record with `session.start`
   'session.takeOverPane': { input: z.strictObject({ pid: z.number().int().positive() }), output: z.strictObject({ ptyId: PtyIdSchema, label: z.string() }).nullable(), owner: 'machine' },
   'session.takeOver': { input: z.strictObject({ appSessionId: AppSessionIdSchema, holder: ForeignHolderSchema, paneId: PtyIdSchema.nullable().optional() }), output: TakeOverOutcomeSchema, owner: 'machine' }, // P5 O6 M2: the pane `session.takeOverPane` answered, a PtyId (lowered like any)
+  'session.worktree.preview': { input: appSessionC10, output: RemovalPreviewSchema, owner: 'machine' },
+  'session.worktree.remove': { input: appSessionC10.extend({ shown: RemovalPreviewSchema, discard: z.boolean() }), output: z.strictObject({ removed: z.literal(true) }), owner: 'machine' },
   'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean(), shown: DeleteShownSchema.optional() }), output: DeleteOutcomeSchema, owner: 'machine' },
   // Only the endpoint supplies opened, after it checked the folder.
   'session.addDirectory': {

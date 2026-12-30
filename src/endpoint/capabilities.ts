@@ -228,6 +228,7 @@ export const LATER_CAPABILITIES = [
   'rl2.add-directory',
   'rl2.worktree-fork',
   'rl2.delete-conversation',
+  'rl2.remove-worktree',
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

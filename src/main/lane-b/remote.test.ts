@@ -1982,6 +1982,36 @@ describe('the git reads (`rl2.git-reads`)', () => {
 // none, and not through the spawn table: two forks from one tab are two forks. Its answer is waited for within the fork's
 // command budget on the machine, past the pending bound; a machine's `ceiling` refusal of it names the mode it refused.
 describe('a remote deletion', () => {
+  it('allows a full worktree scan, then asks for the same removal’s late answer instead of sending it twice', async () => {
+    const l = lab({ tabs: [] });
+    const shown = { conversation: 'c', path: '/checkout', branch: 'topic', head: 'abc', dirty: 1, ignored: 0, unpushed: 1, other: 0, running: 0, terminals: 0, locked: false, stamp: 'a'.repeat(64) };
+    const request = { appSessionId: APP, shown, discard: true };
+    const call = vi.spyOn(l.link, 'call');
+    l.link.relink(['rl2.executor.machine']);
+    expect(await l.cmd('session.worktree.preview', { appSessionId: APP })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(await l.cmd('session.worktree.remove', request)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on mini/i) } });
+    expect(call).not.toHaveBeenCalled();
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink(['rl2.executor.machine', 'rl2.remove-worktree']);
+    Object.assign(l.link, { budgets: { 'session.worktree.preview': 140_000, 'session.worktree.remove': 200_000 } });
+    l.link.answers.set('session.worktree.preview', () => ({ ok: true, output: shown }));
+    expect(await l.cmd('session.worktree.preview', { appSessionId: APP })).toEqual({ ok: true, value: shown });
+    expect(call).toHaveBeenCalledWith('session.worktree.preview', { appSessionId: APP }, { timeoutMs: 141_000, oneChannel: true });
+    l.link.onAct = (act) => act.move('accepted');
+    const removing = l.cmd('session.worktree.remove', request);
+    let answered = false;
+    void removing.then(() => (answered = true));
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(answered).toBe(false);
+    await vi.advanceTimersByTimeAsync(61_000);
+    const late = await removing;
+    expect(late).toMatchObject({ ok: false, error: { issues: { pending: expect.any(String) } } });
+    const end = l.adapter.outcome((late as unknown as { error: { issues: { pending: string } } }).error.issues.pending);
+    l.link.acts[0].settle({ state: 'done', result: { removed: true } });
+    expect(await end).toEqual({ ok: true, value: { removed: true } });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.worktree.remove', args: request, requires: 'rl2.remove-worktree', atOnce: true, executor: 'machine' }]);
+  });
+
   it('goes at once, with the preview intact, or not at all on an older machine', async () => {
     const l = lab({ tabs: [] });
     const request = { appSessionId: APP, stopIfLive: true, shown: { conversation: 'c', launch: 'l' } };

@@ -158,10 +158,10 @@ describe('an act', () => {
 });
 
 describe('after a lost channel', () => {
-  it('a deletion goes only on its own channel; if the machine never received it, there is no retry', async () => {
+  it.each(['session.delete', 'session.worktree.remove'])('%s goes only on its own channel; if the machine never received it, there is no retry', async (action) => {
     const h = await harness();
     h.answer({ t: 'ledgers', names: { machine: 'L1' } });
-    const request = { action: 'session.delete', executor: 'machine' as const, atOnce: true as const, args: { appSessionId: 'app-1' } };
+    const request = { action, executor: 'machine' as const, atOnce: true as const, args: { appSessionId: 'app-1' } };
     const sent = h.table.act(request, null);
     h.drop();
     const late = h.table.act(request, null);

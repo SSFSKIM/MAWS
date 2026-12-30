@@ -105,6 +105,7 @@ export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
 export const ADD_DIRECTORY_CAPABILITY = 'rl2.add-directory';
 export const DELETE_CONVERSATION_CAPABILITY = 'rl2.delete-conversation';
+export const REMOVE_WORKTREE_CAPABILITY = 'rl2.remove-worktree';
 export const WORKTREE_FORK_CAPABILITY = 'rl2.worktree-fork';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
@@ -178,6 +179,8 @@ export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
 export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.delete': DELETE_CONVERSATION_CAPABILITY,
   'session.deletions.preview': DELETE_CONVERSATION_CAPABILITY,
+  'session.worktree.preview': REMOVE_WORKTREE_CAPABILITY,
+  'session.worktree.remove': REMOVE_WORKTREE_CAPABILITY,
   'session.archive': SESSION_ACTS_CAPABILITY,
   'session.update': SESSION_ACTS_CAPABILITY, // an unarchive alone: the endpoint's row takes no other patch
   'session.rename': SESSION_ACTS_CAPABILITY,
@@ -250,6 +253,7 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.fork': { act: 'fork', done: 'forked', closes: true },
   'connectors.signInDynamicServer': { act: 'sign in', done: 'signed in', closes: true },
   'session.delete': { act: 'delete a conversation', done: 'deleted', closes: true },
+  'session.worktree.remove': { act: 'remove a worktree', done: 'removed', closes: true },
   'session.archive': { act: 'archive', done: 'archived', closes: true },
   'session.update': { act: 'unarchive', done: 'unarchived', closes: true },
   'session.rename': { act: 'rename', done: 'renamed', closes: true },
@@ -329,6 +333,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (command === 'session.memoryAppend' && standing.manages === false) return 'Only the session’s owners can save a memory note.';
   if (standing.kept !== undefined && (ANSWERS.has(command) || needs === COMPOSER_ACTS_CAPABILITY)) return standing.kept;
   if (command === 'session.delete' && standing.owner === false) return `Only ${machine}’s owners can delete a conversation there.`;
+  if (command === 'session.worktree.remove' && standing.owner === false) return `Only ${machine}’s owners can remove a worktree there.`;
   if (command === 'session.fork' && standing.owner === false) return `Only ${machine}’s owners can fork a session there.`;
   if (command === 'artifacts.undelete' && standing.owner === false) return `Only ${machine}’s owners can restore an artifact there.`; // UX wave U10b
   if ((OUTSIDE_ACTS as readonly string[]).includes(command) && !outsideOffer(standing.owner)) return `Only ${machine}’s owners can ${act} there.`; // UX wave U6f (decision 13)

@@ -5,11 +5,19 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { useLayout } from '../stores/layout';
 import { A, B, resetPanelStores } from '../test-support/panel';
-import { remoteSessionActions, runSessionAction } from './session-actions';
+import { record } from '../../../../test/support/builders';
+import { remoteSessionActions, runSessionAction, sessionActionsFor } from './session-actions';
 import { registerShellActions } from './shell-actions';
 
 describe('remoteSessionActions', () => {
   const each = (lane: 'A' | 'B', record: boolean, mine: boolean) => remoteSessionActions({ lane, record, mine, remoteReading: true });
+
+  it('offers removal only for an owned session with a worktree, and never for a terminal session', () => {
+    const linked = record(A, { worktree: { path: '/repo/.claude/worktrees/topic', branch: 'topic' } });
+    expect(sessionActionsFor(linked, { remote: true, mine: true })).toContain('removeWorktree');
+    expect(sessionActionsFor(linked, { remote: true, mine: false })).not.toContain('removeWorktree');
+    expect(sessionActionsFor({ ...linked, worktree: null }, { remote: true, mine: true })).not.toContain('removeWorktree');
+  });
 
   it('answers each combination of lane, record and mine, in the menu’s order', () => {
     // lane B with a record: the opens, Pin (the member's reading kept), Rename… when yours, Fork, Archive when yours

@@ -854,6 +854,7 @@ describe('listed rows from another machine', () => {
     ]);
   const expandAll = () => opened(ORG);
   beforeEach(() => {
+    window.maws = fakeClient({ 'session.get': () => null }).client as unknown as PreloadBridge;
     useAttention.setState({ loaded: true });
     roster('up');
   });
@@ -895,6 +896,21 @@ describe('listed rows from another machine', () => {
       if (screen.queryByRole('menu') === null) return;
       fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    });
+
+    it('an unopened worktree row reads its own machine and names the update needed for removal', async () => {
+      studioIs({ capabilities: ['rl2.session-acts'], owner: true });
+      fill([listedOn('b1', { title: 'Studio build' })]);
+      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+      const fake = fakeClient({ 'session.get': () => record('b1' as AppSessionId, { worktree: { path: '/studio/notes', branch: 'notes' } }) });
+      window.maws = fake.client as unknown as PreloadBridge;
+      expandAll();
+      render(<Sidebar />);
+      await menuOf('Studio build');
+      const remove = await screen.findByRole('menuitem', { name: 'Remove worktree…' });
+      expect(greyed(remove)).toBe(true);
+      expect(accessibleDescription(remove)).toContain('Update MAWS on Studio');
+      expect(fake.machines('session.get')).toEqual([OTHER_MACHINE]);
     });
 
     it('draws each disabled with the update sentence on a machine whose build doesn’t list the capability (A14)', async () => {

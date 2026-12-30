@@ -520,6 +520,8 @@ export const OFFERS: Offers = {
     // who owns the session, as the `checkout` feed tells its changes to them alone (calls.ts, plane-feeds.ts).
     'session.fates': { ...laneBMachine('call'), grade: 'view' },
     // As for fates, the call also checks session ownership, before and after its read.
+    'session.worktree.preview': { ...laneBMachine('call'), grade: 'view', owners: true },
+    'session.worktree.remove': { ...laneBMachine('act'), owners: true },
     'session.deletions.preview': { ...laneBMachine('call'), grade: 'view', owners: true },
     'session.delete': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'stopIfLive', 'shown']) && input.shown !== undefined },
     // P5 O7 M5b: the read open's rows, both on the `artifact` rule: an artifact page's request (`view`, the artifact from
