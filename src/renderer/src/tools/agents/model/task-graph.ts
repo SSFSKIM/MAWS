@@ -6,7 +6,8 @@
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { StatusEvidence } from 'desk-hub/protocol';
 import type { SessionEvent } from '@shared/graph/events';
-import { toolUseOf, type AgentId, type TaskId, type ToolUseId } from '@shared/graph/ids';
+import { toolUseOf, type AgentId, type SessionId, type TaskId, type ToolUseId } from '@shared/graph/ids';
+import type { ResultRef } from '@shared/ipc/schema/history';
 import type { SubagentEntry, WorkflowRun } from '@shared/ipc/schema/fs';
 import type { WorkflowSnapshot } from '@shared/wire/store';
 import { SUBAGENTS_COPY } from '../copy';
@@ -35,6 +36,14 @@ export interface WorkflowFacts {
   snapshot: WorkflowSnapshot | null;
 }
 
+/** X10: the job a task row or a notice actually named, even if its tab now holds another conversation. */
+export function jobRef({ conversation, taskId, toolUseId, outputAgent, branch }: {
+  conversation?: SessionId; taskId: TaskId | null; toolUseId?: ToolUseId | null; outputAgent?: AgentId; branch?: string;
+}): ResultRef | undefined {
+  if (!conversation || !taskId) return undefined;
+  return { of: { conversation }, ...(outputAgent && { agent: outputAgent }), ...(branch && { branch }), item: { is: 'job', taskId, ...(toolUseId && { toolUseId }) } };
+}
+
 export interface TaskNode {
   taskId: TaskId;
   kind: TaskKind;
@@ -52,6 +61,8 @@ export interface TaskNode {
   report: string | null; // the report a background agent handed back through `SubagentHandback`, as the parent received it, or the last words its end carried
   reason: string | null;
   outputFile: string | null;
+  conversation?: SessionId; // X10: the shell's own, not the one now in the tab
+  outputAgent?: AgentId;
   isBackground: boolean | null; // the start event's, then task.updated.patch.isBackground; null for a node with no start event
   // The UX wave's U8b (M5): the subagent that started this task, from its start or a listing (the first named is kept);
   // null for the main loop's, for one whose producer names none, and for an agent, whose parent is `agent.parentAgentId`
@@ -250,7 +261,9 @@ function parseOutputPath(resultText: string): string | null {
 function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.started' | 'task.started' }>): void {
   const taskType = e.kind === 'subagent.started' ? 'local_agent' : e.taskType;
   const kind = e.kind === 'subagent.started' ? 'agent' : startedKind(draft, e.taskType, e.toolUseId);
-  const current = draft.get(e.taskId) ?? blankNode(e.taskId, kind, 'running');
+  const prior = draft.get(e.taskId);
+  const another = kind === 'shell' && prior?.conversation !== undefined && prior.conversation !== e.sessionId;
+  const current = prior && !another ? prior : blankNode(e.taskId, kind, 'running');
   const restarted = current.status !== 'running';
   let agent = current.agent;
   if (kind === 'agent') {
@@ -268,6 +281,7 @@ function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.sta
     kind,
     taskType,
     toolUseId: e.toolUseId ?? current.toolUseId,
+    ...(kind === 'shell' && { conversation: e.sessionId, ...(e.agentId !== null && { outputAgent: e.agentId }) }),
     description: e.description || current.description,
     status: 'running',
     stopping: restarted ? false : current.stopping,
@@ -295,6 +309,19 @@ function applyTerminal(draft: Draft, taskId: TaskId, status: TaskStatus, e: { at
     endedAt: current.endedAt ?? e.at,
     provenance: { wire: true },
   });
+}
+
+// A listing may precede the call or be all we have until the end. Fill only what is missing;
+// a reused task id cannot move the output to another conversation or call.
+function bindJobOutput(draft: Draft, taskId: TaskId, event: Extract<SessionEvent, { kind: 'tool.result' | 'task.notification' }>): boolean {
+  const node = draft.get(taskId);
+  if (!node) return false;
+  if (node.kind !== 'shell') return true;
+  if (node.conversation && node.conversation !== event.sessionId) return false;
+  if (node.toolUseId && event.toolUseId && node.toolUseId !== event.toolUseId) return false;
+  if (node.outputAgent && event.agentId && node.outputAgent !== event.agentId) return false;
+  draft.patch(taskId, { conversation: event.sessionId, toolUseId: node.toolUseId ?? event.toolUseId, ...(event.agentId && { outputAgent: event.agentId }) });
+  return true;
 }
 
 function applyEvent(draft: Draft, e: SessionEvent): void {
@@ -329,6 +356,7 @@ function applyEvent(draft: Draft, e: SessionEvent): void {
       if (e.usage) draft.patch(e.taskId, { usage: e.usage });
       return;
     case 'task.notification':
+      if (!bindJobOutput(draft, e.taskId, e)) return;
       applyTerminal(draft, e.taskId, e.status, e);
       return;
     case 'workflow.progress': {
@@ -341,7 +369,7 @@ function applyEvent(draft: Draft, e: SessionEvent): void {
       return;
     }
     case 'tasks.snapshot':
-      snapshotInto(draft, e.tasks);
+      snapshotInto(draft, e.tasks, e.sessionId);
       return;
     case 'tool.use': {
       // P3-F L258: a Monitor call types the shell task it starts, whichever of the two arrives first
@@ -363,7 +391,7 @@ function applyEvent(draft: Draft, e: SessionEvent): void {
     case 'tool.result': {
       const structured = e.structured as { backgroundTaskId?: unknown } | null;
       const taskId = structured && typeof structured === 'object' && typeof structured.backgroundTaskId === 'string' ? (structured.backgroundTaskId as TaskId) : null;
-      if (taskId === null || !draft.get(taskId)) return;
+      if (taskId === null || !bindJobOutput(draft, taskId, e)) return;
       const path = parseOutputPath(textOf(e.content));
       if (path !== null) draft.patch(taskId, { outputFile: path });
       return;
@@ -436,12 +464,12 @@ export function applyTaskEvents(graph: TaskGraph, events: SessionEvent[]): TaskG
   return draft.result();
 }
 
-function snapshotInto(draft: Draft, tasks: EngineSessionStatus['backgroundTasks']): void {
+function snapshotInto(draft: Draft, tasks: EngineSessionStatus['backgroundTasks'], conversation: SessionId | null = null): void {
   for (const t of tasks) {
     const kind = kindOf(t.taskType);
     const starter = kind === 'agent' ? null : (t.parentTaskId ?? null);
     const current = draft.get(t.taskId);
-    if (!current) draft.put({ ...blankNode(t.taskId, kind, 'running'), taskType: t.taskType, description: t.description || t.taskId, parentTaskId: starter, provenance: { wire: false, disk: false, snapshot: true } });
+    if (!current) draft.put({ ...blankNode(t.taskId, kind, 'running'), taskType: t.taskType, description: t.description || t.taskId, parentTaskId: starter, ...(kind === 'shell' && conversation !== null && { conversation }), provenance: { wire: false, disk: false, snapshot: true } });
     else if (current.parentTaskId === null && starter !== null && current.kind !== 'agent') draft.patch(t.taskId, { parentTaskId: starter });
     if (kind === 'agent' && t.parentTaskId !== undefined && draft.get(t.taskId)!.agent?.parentAgentId === null) draft.patch(t.taskId, { agent: { parentAgentId: t.parentTaskId as string as AgentId } });
   }
@@ -450,9 +478,9 @@ function snapshotInto(draft: Draft, tasks: EngineSessionStatus['backgroundTasks'
 // tasks.snapshot and the status's backgroundTasks: creates, never removes (the engine's stop emits the absent snapshot
 // before the terminal frames; removal is the store's resolution rule). A listing names a task's starter where its start
 // did not (a session attached to after the task began); it never takes a starter away.
-export function applySnapshot(graph: TaskGraph, tasks: EngineSessionStatus['backgroundTasks']): TaskGraph {
+export function applySnapshot(graph: TaskGraph, tasks: EngineSessionStatus['backgroundTasks'], conversation: SessionId | null = null): TaskGraph {
   const draft = new Draft(graph);
-  snapshotInto(draft, tasks);
+  snapshotInto(draft, tasks, conversation);
   return draft.result();
 }
 

@@ -21,6 +21,8 @@ import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
 import type { Spill, TurnId } from '../model/rows';
+import { RESULT_BYTES } from '@shared/ipc/schema/history';
+import { readResult, ResultError } from './result';
 import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
@@ -1371,17 +1373,48 @@ export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, ag
 
 export const ipcSource = (appSessionId: AppSessionId, agentId?: AgentId): TranscriptSource => ipcSourceOver(ipc, appSessionId, agentId);
 
-// Spills whose last read came back truncated (`fs.readSpill`'s flag). `loadSpill` answers only the content (its
-// callback shape is frozen), so the loader asks here whether what it got was the whole result.
-const truncatedSpills = new Set<string>();
-export const spillWasTruncated = (path: string) => truncatedSpills.has(path);
+// loadSpill answers only a string. A truncation flag belongs to the read, not a path another machine might share.
+const truncatedSpills = new WeakSet<Spill>();
+export const spillWasTruncated = (spill: Spill) => truncatedSpills.has(spill);
 
-const ipcLoadSpillOver = (client: MawsBridge) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
-  const machine = appSessionId === null ? client.localMachine : machineOf(appSessionId); // P5 O6 M4: the row's session's machine holds the file
-  const read = valueOf(await client.invoke('fs.readSpill', { path: spill.path, length: SPILL_READ_BYTES }, { machine }));
-  if (read.truncated) truncatedSpills.add(spill.path);
-  else truncatedSpills.delete(spill.path);
-  return read.content;
+// Keep the prefix only with the row that can resume it. Remounting a virtual row must not lose its retry point.
+export class InterruptedSpill extends ResultError {
+  constructor(message: string, readonly resume: (spill: Spill) => Promise<string>) {
+    super(message, true);
+  }
+}
+
+export const ipcLoadSpillOver = (client: MawsBridge, at?: MachineRef, branch?: string) => async (spill: Spill, appSessionId: AppSessionId | null = null): Promise<string> => {
+  const machine = at ?? (appSessionId === null ? client.localMachine : machineOf(appSessionId));
+  if (at === undefined && machine === client.localMachine) {
+    const read = valueOf(await client.invoke('fs.readSpill', { path: spill.path, length: SPILL_READ_BYTES }, { machine }));
+    if (read.truncated) truncatedSpills.add(spill);
+    else truncatedSpills.delete(spill);
+    return read.content;
+  }
+  const ref = spill.ref;
+  if (!ref) throw new ResultError('This result isn’t available.');
+  let offset = 0;
+  let version: string | undefined;
+  let content = '';
+  const more = async (row: Spill): Promise<string> => {
+    try {
+      while (offset < SPILL_READ_BYTES) {
+        const length = Math.min(RESULT_BYTES, SPILL_READ_BYTES - offset);
+        const part = await readResult(client, machine, { ...ref, ...(branch && { branch }), offset, length, ...(version && { version }) });
+        version = part.version;
+        offset += part.length;
+        content += part.content;
+        if (!part.truncated) return content;
+      }
+      truncatedSpills.add(row);
+      return content;
+    } catch (error) {
+      if (error instanceof ResultError && error.retry) throw new InterruptedSpill(error.message, more);
+      throw error;
+    }
+  };
+  return more(spill);
 };
 
 export const ipcLoadSpill = ipcLoadSpillOver(ipc);

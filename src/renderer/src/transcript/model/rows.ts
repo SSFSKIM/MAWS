@@ -5,7 +5,8 @@ import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
-import type { AgentId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, EventId, MessageUuid, RequestId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
+import type { ResultRef } from '@shared/ipc/schema/history';
 import type { AskCancelReason } from '@shared/maws/ask'; // E1
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools'; // E1
 // E3 start
@@ -155,7 +156,7 @@ export type Row = RowBase &
     // `outputFile` the task's output, which "Open output" opens where the mount gives an act for it
     | {
         kind: 'notice'; class: 'task' | 'schedule' | 'answer' | 'wake' | 'plugin'; outcome: 'completed' | 'failed' | 'stopped' | null;
-        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null; plugin?: string;
+        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null; conversation?: SessionId; outputAgent?: AgentId; plugin?: string;
       }
     // the engine's `<local-command-stdout>` echo after a slash command (C3's `origin: 'local-command'`), tags stripped; never
     // a bubble. UX wave U3b (Interfaces B): drawn as a light line, with four marks, each present only where it says something
@@ -425,10 +426,14 @@ export interface Truncation {
 }
 export interface Spill {
   path: string;
+  ref?: ResultRef; // X10: from this result, never the current session in the tab
   bytes: number | null;
   state: 'not_loaded' | 'loading' | 'loaded' | 'partial' | 'failed'; // partial (M5, additive): only the head was read (fs.readSpill truncated it at the 2 MB the loader reads)
   content: string | null;
 }
+
+// A path is a display hint on a remote machine. Two different calls may report the same one.
+export const spillKey = (spill: Spill) => spill.ref ? JSON.stringify(spill.ref) : spill.path;
 
 export interface TurnOutcome {
   tests?: TestCount; // its last test run, where that passed

@@ -1,14 +1,12 @@
-// The Log tool (C8b execution document, Interfaces *Tools* and *Log paging*; M3): a transient, multi-instance tab over one
-// file the engine reported (a background task's output file, a spilled tool result), read through `fs.readSpill` in
-// pages chained by the answered `length`, at most four pages in the DOM; or, with no path, the "no file reported" state
-// that reads nothing. Never offered from "+", never pinned, never restored: the host drops every Log tab a restart
-// brings back, and a tab restored anyway (one closed before it, reopened) says so rather than failing. `openLog` keeps one tab per session and path.
+// One transient tab per session and result. The local file goes through fs.readSpill. On another machine only
+// the reference can be read: the path, if reported, is for the person. Pages follow the bytes actually answered
+// (log-model.ts), pinned to one version even when paging backwards. The host drops every Log tab at restart.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
 import { Mark } from '../../../ui/Mark';
 import { NamedGlyph } from '../../../ui/glyph';
-import { Standing } from '../../../ui/standing';
+import { Standing, STANDING_COPY } from '../../../ui/standing';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
 import { agentWorkClient } from '../client';
@@ -16,11 +14,17 @@ import { LOG_COPY } from '../copy';
 import { AGENT_TOOL_IDS } from '../tool-ids';
 import { atEnd, earlierRead, formatBytes, LOG_PAGE_BYTES, nextRead, NO_PAGES, refreshRead, withPage, type LogPages, type PageRead } from './log-model';
 import { machineFor } from '../../../ipc/machine';
+import type { MachineRef } from '@shared/machine/ref';
+import type { ResultRef } from '@shared/ipc/schema/history';
+import { ipc } from '../../../ipc/client';
+import { readResult, ResultError } from '../../../transcript/source/result';
 
-// path null: the cell reported no file (the "no file reported" state; nothing is read).
+// A remote job may have a reference before it has a path.
 export interface LogParams {
   path: string | null;
   title: string;
+  ref?: ResultRef;
+  machine?: MachineRef;
 }
 
 // The snapshot the body renders. `restored`: a tab from before a restart (the host's
@@ -32,13 +36,14 @@ export interface LogState extends LogPages {
   restored: boolean;
   loading: boolean;
   error: string | null;
+  retry: PageRead | null;
+  byRef: boolean;
   scrollTop: number;
 }
 
-// One tab per session and path (tabs live in per-session lists, so a path-only key would select another session's tab):
-// `${appSessionId}:${path}` → the tab id, filled by createState (the newest wins) and cleared by dispose.
 const openTabs = new Map<string, string>();
-const keyOf = (appSessionId: AppSessionId, path: string) => `${appSessionId}:${path}`;
+const keyOf = (session: AppSessionId | null, machine: MachineRef, path: string | null, ref?: ResultRef) =>
+  session === null || (!ref && path === null) ? null : JSON.stringify([session, machine, ref ?? path]);
 
 export const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1) || path;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -48,6 +53,9 @@ export class LogHandle {
   private readonly listeners = new Set<() => void>();
   private readonly key: string | null;
   private disposed = false;
+  private readonly machine: MachineRef;
+  private readonly ref: ResultRef | undefined;
+  private version?: string;
 
   constructor(
     appSessionId: AppSessionId | null,
@@ -56,10 +64,12 @@ export class LogHandle {
     restored = false,
   ) {
     const path = params?.path ?? null;
-    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, scrollTop: 0 };
-    this.key = appSessionId !== null && path !== null ? keyOf(appSessionId, path) : null;
+    this.machine = params?.machine ?? machineFor(appSessionId);
+    this.ref = params?.ref;
+    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, retry: null, byRef: !!this.ref, scrollTop: 0 };
+    this.key = restored ? null : keyOf(appSessionId, this.machine, path, this.ref);
     if (this.key !== null) openTabs.set(this.key, instanceId);
-    if (path !== null) void this.read(nextRead(this.state));
+    if (!restored && (path !== null || this.ref)) void this.read(nextRead(this.state));
   }
 
   subscribe = (listener: () => void) => {
@@ -75,17 +85,33 @@ export class LogHandle {
 
   // One read at a time; a refusal is shown with the path and never retried on its own.
   private async read(target: PageRead | null): Promise<void> {
-    const { path, appSessionId } = this.state;
-    if (target === null || path === null || this.state.loading || this.disposed) return;
+    const { path } = this.state;
+    if (target === null || this.state.loading || this.disposed) return;
     this.update({ loading: true });
     try {
-      const answer = await agentWorkClient().readSpill(machineFor(appSessionId), { path, offset: target.offset, length: LOG_PAGE_BYTES });
+      const range = { offset: target.offset, length: LOG_PAGE_BYTES };
+      if (!this.ref && (!path || this.machine !== ipc.localMachine)) throw new ResultError('This result isn’t available.');
+      const answer = this.ref
+        ? await readResult(ipc, this.machine, { ...this.ref, ...range, ...(this.version && { version: this.version }) })
+        : await agentWorkClient().readSpill(this.machine, { path: path!, ...range });
       if (this.disposed) return;
-      this.update({ ...withPage(this.state, target.index, answer), loading: false, error: null });
+      if ('version' in answer && typeof answer.version === 'string') this.version = answer.version;
+      this.update({ ...withPage(this.state, target.index, answer), loading: false, error: null, retry: null });
     } catch (error) {
       if (this.disposed) return;
-      this.update({ loading: false, error: messageOf(error) });
+      const retry = error instanceof ResultError ? error.retry : this.machine === ipc.localMachine;
+      this.update({ loading: false, error: messageOf(error), retry: retry ? target : null });
     }
+  }
+
+  retry = () => this.read(this.state.retry);
+
+  // “Open it again” must start a new version, not just reselect the failed tab.
+  reopen() {
+    if (!this.ref || this.state.loading || this.state.error === null || this.state.retry) return;
+    this.version = undefined;
+    this.update({ ...NO_PAGES, error: null, scrollTop: 0 });
+    void this.loadMore();
   }
 
   loadMore = () => this.read(nextRead(this.state));
@@ -102,18 +128,16 @@ export class LogHandle {
   };
 }
 
-// Opens the Log on a file the engine reported, in the session's own list. With a path, the tab already open for that
-// session and path is selected rather than doubled; with none, a new tab shows the "no file reported" state. Returns the
-// tab id. Log is unpinnable, so a session is required.
-export function openLog(appSessionId: AppSessionId, path: string | null, title: string): string {
-  if (path !== null) {
-    const open = openTabs.get(keyOf(appSessionId, path));
-    if (open !== undefined && instanceOf(open)) {
-      panelHost.selectTab(open);
-      return open;
-    }
+export function openLog(appSessionId: AppSessionId, path: string | null, title: string, ref?: ResultRef, machine = machineFor(appSessionId)): string {
+  const key = keyOf(appSessionId, machine, path, ref);
+  const open = key === null ? undefined : openTabs.get(key);
+  const tab = open === undefined ? undefined : instanceOf(open);
+  if (open !== undefined && tab) {
+    (tab.state as LogHandle).reopen();
+    panelHost.selectTab(open);
+    return open;
   }
-  return panelHost.addTool<LogParams>(AGENT_TOOL_IDS.log, { appSessionId, params: { path, title } });
+  return panelHost.addTool<LogParams>(AGENT_TOOL_IDS.log, { appSessionId, params: { path, title, machine, ...(ref && { ref }) } });
 }
 
 const ACTION = 'shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
@@ -125,7 +149,7 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
   useEffect(() => setTitle(suffix), [setTitle, suffix]);
 
   if (s.restored) return <Standing state={{ kind: 'nothing', title: LOG_COPY.notRestored }} />;
-  if (s.path === null) return <Standing state={{ kind: 'nothing', title: LOG_COPY.noFile }} />;
+  if (s.path === null && !s.byRef) return <Standing state={{ kind: 'nothing', title: LOG_COPY.noFile }} />;
   const refused = s.error !== null && s.window === null;
   return (
     <div data-log className="flex h-full min-h-0 flex-col">
@@ -139,7 +163,7 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
           )}
           {/* the word cut (T241): Refresh is the circular arrow, its word its name and tooltip; a press while a read is out
               does nothing (a named glyph is never `disabled`, which would take it out of the keyboard) */}
-          {!refused && (
+          {!refused && (!s.byRef || s.error === null) && (
             <NamedGlyph label={LOG_COPY.refresh} aria-busy={s.loading || undefined} onClick={() => !s.loading && void state.refresh()}>
               <Icon className="size-3.5">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
@@ -147,12 +171,12 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
             </NamedGlyph>
           )}
         </div>
-        <PathLine path={s.path} />
+        {s.path !== null && <PathLine path={s.path} />}
       </header>
       {s.window !== null ? (
         <Pages state={state} snapshot={s} />
       ) : (
-        <Standing state={refused && !s.loading ? { kind: 'failed', title: LOG_COPY.failed, reason: s.error, retry: () => void state.loadMore() } : { kind: 'reading', what: LOG_COPY.reading }} className="flex-1" />
+        <Standing state={refused && !s.loading ? { kind: 'failed', title: LOG_COPY.failed, reason: s.error, retry: s.retry && (() => void state.retry()) } : { kind: 'reading', what: LOG_COPY.reading }} className="flex-1" />
       )}
     </div>
   );
@@ -201,9 +225,10 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
   }, [restoreTo]);
   const shown = s.window === null ? [] : Array.from({ length: s.window.to - s.window.from + 1 }, (_, i) => s.pages.get(s.window!.from + i)).filter((p) => p !== undefined);
   const end = atEnd(s);
+  const blocked = s.byRef && s.error !== null;
   return (
     <div ref={scroller} onScroll={(e) => state.setScrollTop(e.currentTarget.scrollTop)} className="flex min-h-0 flex-1 flex-col overflow-auto">
-      {s.window !== null && s.window.from > 0 && (
+      {!blocked && s.window !== null && s.window.from > 0 && (
         <button type="button" disabled={s.loading} onClick={() => void state.showEarlier()} className={`${ACTION} m-2 self-start`}>
           {LOG_COPY.showEarlier}
         </button>
@@ -215,8 +240,9 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
           </pre>
         ))}
       </div>
-      {s.error !== null && <p className="px-3.5 text-ui-sm text-danger">{LOG_COPY.refused(s.error)}</p>}
-      {s.window !== null && (
+      {s.error !== null && <p role="alert" className="px-3.5 text-ui-sm text-danger">{s.byRef ? s.error : LOG_COPY.refused(s.error)}</p>}
+      {blocked && s.retry && <button type="button" disabled={s.loading} className={`${ACTION} m-2 self-start`} onClick={() => void state.retry()}>{STANDING_COPY.retry}</button>}
+      {!blocked && s.window !== null && (
         <div className="flex items-center gap-2 px-3.5 pb-3">
           <button type="button" disabled={end || s.loading} onClick={() => void state.loadMore()} className={ACTION}>
             {LOG_COPY.loadMore}

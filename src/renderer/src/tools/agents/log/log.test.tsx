@@ -4,9 +4,12 @@
 // the no-file state among them.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { FsReadSpillInput, FsReadSpillOutput } from '@shared/ipc/schema/fs';
 import type { MachineRef } from '@shared/machine/ref';
+import { addressOf } from '@shared/machine/address';
+import { ipcError } from '@shared/ipc/errors';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { instanceOf, panelHost, setTitle, usePanelHost } from '../../../panel/host';
 import type { PanelToolContext } from '../../../panel/tool';
@@ -94,6 +97,57 @@ afterEach(() => {
   cleanup();
   handles.splice(0).forEach((handle) => logTool.dispose(handle));
   setAgentWorkClient(null);
+  vi.unstubAllGlobals();
+});
+
+const remote = addressOf(OTHER_MACHINE, 'tab' as AppSessionId);
+const job = { of: { conversation: 'before-clear' as SessionId }, item: { is: 'job' as const, taskId: 'build' as TaskId, toolUseId: 'shell' as ToolUseId } };
+const part = (content: string, offset: number, length: number, bytes: number, version = 'one') =>
+  ({ ok: true, value: { is: 'part', content, offset, length, bytes, version, truncated: offset + length < bytes } });
+
+describe('another machine’s Log', () => {
+  it('resumes a failed page by version and byte offset without re-reading its prefix or touching a path', async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(part('字', 0, 3, 7))
+      .mockResolvedValueOnce({ ok: false, error: ipcError('host_unavailable', 'away') })
+      .mockResolvedValueOnce(part('done', 3, 4, 7));
+    vi.stubGlobal('maws', { localMachine: TEST_MACHINE, invoke });
+    const state = create({ path: null, title: 'Build', ref: job }, remote);
+    render(<Mounted state={state} />);
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith('history.result', { ...job, offset: 0, length: LOG_PAGE_BYTES }, OTHER_MACHINE);
+    await click('Load more');
+    expect(screen.getByText(/doesn’t answer/)).toBeTruthy();
+    await click('Try again');
+    const next = ['history.result', { ...job, offset: 3, version: 'one', length: LOG_PAGE_BYTES }, OTHER_MACHINE];
+    expect(invoke.mock.calls.slice(1)).toEqual([next, next]);
+    expect(pages().map(page => page.textContent).join('')).toBe('字done');
+    expect(screen.getByText('End of file')).toBeTruthy();
+    expect(spill.reads).toEqual([]);
+  });
+
+  it('does not join another version to the displayed pages or offer to retry a refusal', async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(part('abc', 0, 3, 4)).mockResolvedValueOnce(part('X', 3, 1, 4, 'two'));
+    vi.stubGlobal('maws', { localMachine: TEST_MACHINE, invoke });
+    const state = create({ path: PATH, title: 'Build', ref: job }, remote);
+    render(<Mounted state={state} />);
+    await act(async () => {});
+    await click('Load more');
+    expect(screen.getByText('This result changed. Open it again.')).toBeTruthy();
+    expect(pages().map(page => page.textContent)).toEqual(['abc']);
+    expect(screen.queryByRole('button', { name: /Try again|Load more|Refresh/ })).toBeNull();
+    expect(spill.reads).toEqual([]);
+  });
+
+  it('a remote path without the reported identity cannot be read, on either machine', async () => {
+    const invoke = vi.fn();
+    vi.stubGlobal('maws', { localMachine: TEST_MACHINE, invoke });
+    render(<Mounted state={create({ path: PATH, title: 'unbound' }, remote)} />);
+    await act(async () => {});
+    expect(spill.reads).toEqual([]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(screen.getByText('This result isn’t available.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
 });
 
 describe('log tool', () => {
@@ -207,6 +261,21 @@ describe('log tool: openLog and openFullLog', () => {
   const spillOf = (path: string) => ({ path, bytes: 3_000_000, state: 'partial' as const, content: null });
   const shell = (over: Partial<Extract<CellDetail, { kind: 'shell' }>> = {}): CellDetail => ({
     kind: 'shell', command: 'npm test', description: null, cwd: null, stdout: '', stderr: '', exitCode: 0, interrupted: false, backgroundTaskId: null, truncated: null, spill: null, ...over,
+  });
+
+  it('the same spill path in a different conversation or machine never selects the earlier log', async () => {
+    const invoke = vi.fn().mockResolvedValue(part('abc', 0, 3, 3));
+    vi.stubGlobal('maws', { localMachine: TEST_MACHINE, invoke });
+    const item = { is: 'spill' as const, toolUseId: 'toolu_1' as ToolUseId };
+    const clickSpill = (conversation: string) => {
+      const ref = { of: { conversation: conversation as SessionId }, item };
+      agentTranscriptActions.openFullLog(cell(shell({ spill: { ...spillOf(PATH), ref } })), remote);
+    };
+    await act(async () => { clickSpill('before'); clickSpill('after'); clickSpill('before'); });
+    expect(logTabs(remote)).toHaveLength(2);
+    expect(logTabs(A)).toHaveLength(0);
+    expect(invoke.mock.calls).toEqual(['before', 'after'].map(conversation => ['history.result', { of: { conversation }, item, offset: 0, length: LOG_PAGE_BYTES }, OTHER_MACHINE]));
+    expect(spill.reads).toEqual([]);
   });
 
   it('openFullLog opens a Log on a shell cell’s spill and on an MCP cell’s spill, titled by the file', () => {

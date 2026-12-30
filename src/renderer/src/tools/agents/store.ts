@@ -355,7 +355,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         }
         patch.launchId = status.launchId;
       }
-      graph = applySnapshot(graph, status.backgroundTasks); // after the relaunch's exit mark, so the new launch's tasks stay running
+      graph = applySnapshot(graph, status.backgroundTasks, status.engineSessionId); // after the relaunch's exit mark, so the new launch's tasks stay running
       if (status.process === 'exited') graph = markExited(graph, status.exit?.at ?? nowIso());
       write(id, { ...patch, graph });
       settleEnded(id);
