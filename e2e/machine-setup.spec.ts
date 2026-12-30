@@ -90,7 +90,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; -p) echo "$*" >> '${join(there.dir, 'config.log')}'\ncase "$2" in /config) echo '  theme=dark|light';; '/config theme=light') echo '{"theme":"light"}' > "$CLAUDE_CONFIG_DIR/settings.json"; echo 'Set Theme to light';; *) echo 'PLANTED refused';; esac;; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
     copyFileSync(join(__dirname, '../test/support/mcp-cli-script.js'), join(there.dir, 'mcp-cli-script.js'));
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
@@ -232,7 +232,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   test.setTimeout(600_000);
   const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
   const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-files' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
+  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-files,rl2.machine-customize-settings' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
     here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
@@ -352,7 +352,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
 
 test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, and what changed meanwhile or leads away is left`, async () => {
   test.setTimeout(600_000);
-  const s = await stage(false, 'rl2.machine-customize-connectors', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; }, {
+  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-settings', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; }, {
     'skills/elsewhere/SKILL.md': 'Here it is a skill\n', 'skills/atlas/SKILL.md': 'An atlas\n', 'skills/atlas/sheets.bin': 'x', 'skills/huge/SKILL.md': 'Too much\n', 'skills/huge/sheets.bin': 'x',
   });
   const { page, scene, claude } = s;
@@ -494,7 +494,7 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
   test.setTimeout(600_000);
   const opened = join(realpathSync(mkdtempSync(join(tmpdir(), 'maws-opened-'))), 'opened.log');
   // both machines are this one, so this Mac listens one port on from where Claude Code there does
-  const s = await stage(false, undefined, () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
+  const s = await stage(false, 'rl2.machine-customize-settings', () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
   const { page, scene, there, claude } = s;
   const sheet = (name: string) => page.getByRole('dialog', { name });
   const row = (name: string) => part(page, 'connectors').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
@@ -611,6 +611,56 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
     await s.stop();
     rmSync(dirname(opened), { recursive: true, force: true });
   }
+});
+
+test('settings go by entry, including a hook’s own file and MAWS chat defaults, but not a private address', async () => {
+  test.setTimeout(600_000);
+  const s = await stage(false, 'rl2.machine-customize-connectors', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; });
+  const { page, scene, claude } = s;
+  const mine = join(s.a.userData, 'claude-config');
+  const file = join(claude, 'settings.json');
+  const their = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  try {
+    write(mine, {
+      'settings.json': {
+        theme: 'light', effortLevel: 'high', mine: { secret: PLANTED }, env: { TILES_KEY: PLANTED + '-variable' },
+        permissions: { defaultMode: 'auto', allow: ['Bash(git push *)'], deny: ['Edit'] },
+        statusLine: { type: 'command', command: 'sh ' + join(mine, 'hooks/line.sh') },
+      },
+      'hooks/line.sh': 'echo line\n',
+    });
+    value(await invoke(page, 'settings.set', { sessions: { archiveInactiveDays: 14 }, engine: { mcpServers: [
+      { name: 'places', type: 'http', url: 'https://places.example/mcp' },
+      { name: 'private', type: 'http', url: 'https://places.example/mcp?k=' + PLANTED },
+    ] } }));
+    await open(page);
+    await expect(part(page, 'settings')).toContainText('Mode of new sessions', { timeout: 60_000 });
+    await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+    const list = page.getByRole('dialog', { name: 'Make ' + NAME + ' like this Mac' });
+    await expect(list).toContainText('Auto in place of Plan', { timeout: 60_000 });
+    expect(await list.innerText()).not.toContain(PLANTED);
+    await expect(list.getByRole('checkbox', { name: /^Allow / })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^TILES_KEY/ })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^mine / })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^private / })).toBeDisabled();
+    for (const box of (await list.locator('input[type=checkbox]:checked').all()).reverse()) await box.uncheck();
+    for (const name of [/^Theme/, /^Effort/, /^TILES_KEY/, /^Deny /, /^Status line/, /^Archive after/, /^places /]) await list.getByRole('checkbox', { name }).check();
+    await picture(page, 'settings-list');
+    writeFileSync(file, JSON.stringify({ ...their(), effortLevel: 'low' }));
+    await list.getByRole('button', { name: 'Change ' + NAME }).click();
+    await expect(setup(page)).toContainText('6 of 7 things were done', { timeout: 90_000 });
+    await expect(part(page, 'undone')).toContainText('Somebody changed it');
+    expect(their()).toMatchObject({ theme: 'light', effortLevel: 'low', env: { TILES_KEY: PLANTED + '-variable' },
+      permissions: { defaultMode: 'plan', deny: ['Edit'] }, statusLine: { command: 'sh ' + join(claude, 'hooks/line.sh') } });
+    expect(their()).not.toHaveProperty('mine');
+    expect(readFileSync(join(claude, 'hooks/line.sh'), 'utf8')).toBe('echo line\n');
+    expect(await scene.b.request('machineSettings.get')).toMatchObject({ settings: { sessions: { archiveInactiveDays: 14 }, engine: { mcpServers: [{ name: 'places', url: 'https://places.example/mcp' }] } } });
+    const calls = readFileSync(join(s.there.dir, 'config.log'), 'utf8');
+    expect(calls).toContain('/config theme=light');
+    expect([calls, scene.b.log(), await setup(page).innerText(), readFileSync(join(s.a.userData, 'machine-setups.json'), 'utf8')].join('')).not.toContain(PLANTED);
+    expect(holding(scene.b.userData, [])).toEqual([]);
+    await picture(page, 'settings-after');
+  } finally { await s.stop(); }
 });
 
 test('a machine that can’t say it says so, and its page works', async () => {
