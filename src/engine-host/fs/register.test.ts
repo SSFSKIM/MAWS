@@ -69,6 +69,18 @@ describe('the engine host serves fs.* through the host protocol', () => {
     expect(fake.posted.filter(m => m.name === 'session.eventBatch' || m.name === 'fs.followState')).toEqual([]);
   });
 
+  it('tells missing history the index had located from an id in an unread folder, even on a new host', async () => {
+    const appSessionId = 'missing' as AppSessionId;
+    const other = '22222222-2222-4222-8222-222222222222' as SessionId;
+    createHostRuntime((on, emit) => {
+      service = registerFs(on, emit, { CLAUDE_CONFIG_DIR: fixture.configHome });
+    }).serve(fakePort().port);
+    await service!.scan([{ sessionId: S1, appSessionId, size: 128, mtimeMs: 1 }]);
+    const read = (conversation: SessionId) => service!.historyWindow({ of: { conversation }, from: { end: true }, maxBytes: 8192 });
+    expect(await read(S1)).toEqual({ is: 'gone', why: 'cleaned' });
+    expect(await read(other)).toEqual({ is: 'unread' });
+  });
+
   it('answers fs.state, fs.scan and fs.bind, and posts validated fs.* events, reading the config home from the environment', async () => {
     await fixture.addTranscript('/work/a', S1, [{ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/work/a', message: { role: 'user', content: 'hi' } }]);
     await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive' });

@@ -65,7 +65,8 @@ export function pieceText(event: SessionEvent): string | null {
 
 /** One spelling for a piece and for the pieces joined. A signature belongs to a whole thought, not a part. */
 export function withPieceText(event: SessionEvent, text: string): SessionEvent {
-  if (event.kind === 'user.message') return { ...event, content: text };
+  // A bash prompt repeats the command in `bash`; a part is text, never a command of its own.
+  if (event.kind === 'user.message') return { ...event, content: text, bash: null };
   if (event.kind === 'assistant.block.complete') return { ...event, block: event.block.type === 'thinking' ? { type: 'thinking', thinking: text } : { type: 'text', text } };
   throw new TypeError('not a text event');
 }

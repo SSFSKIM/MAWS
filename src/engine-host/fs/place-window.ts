@@ -110,17 +110,22 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
       return { is: 'gone', why };
     }
     at = first;
+    const row = source.index.sourceOf(positions[first]!);
+    let foundWords = false;
     for (let i = first; i < n; i++) {
       const fields = source.index.fields(positions[i]!);
-      if (fields.kind === 'turn.started') continue;
-      if (fields.messageUuid !== message) break;
-      if (fields.kind !== 'user.message' && fields.kind !== 'assistant.block.complete') break;
+      // One block may also emit a tool.use and a subagent.started before the next block.
+      if (fields.messageUuid !== message && source.index.sourceOf(positions[i]!) !== row) break;
+      if (fields.messageUuid !== message || (fields.kind !== 'user.message' && fields.kind !== 'assistant.block.complete')) continue;
       const event = await eventAt(i, 1);
       if (!event) return stale;
-      if (i === first || event.kind === 'user.message') at = i;
+      if (event.kind === 'user.message') { at = i; break; }
       if (block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block) { at = i; break; }
-      if (words && pieceText(event)?.includes(words)) { at = i; break; }
-      if (block === undefined && !words) break;
+      if (!foundWords && words && pieceText(event)?.includes(words)) {
+        at = i;
+        foundWords = true;
+      }
+      if (block === undefined && (foundWords || !words)) break;
     }
   } else {
     if ('branch' in from && from.branch !== mark) return stale;

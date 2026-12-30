@@ -224,6 +224,19 @@ describe('history.window', () => {
     live.stop();
   });
 
+  it('places an asked block past the tool events of another block in that message', async () => {
+    const row = { type: 'assistant', uuid: 'b', parentUuid: 'a', message: { role: 'assistant', id: 'api', content: [
+      { type: 'tool_use', id: 'tool', name: 'Write', input: { content: 'file'.repeat(5000) } },
+      { type: 'text', text: 'words'.repeat(5000) + 'needle' },
+    ] } };
+    const client = setup(new MemoryFileReader(lines(user('a', null), row)));
+    const at = await client.page(place('b', 'needle', 1));
+    expect(at.events.map(pieceText).join('')).toContain('needle');
+    const call = await client.page(place('b', undefined, 0));
+    expect(call.omitted?.[0]?.event).toBe(call.events[0]?.id);
+    client.stop();
+  });
+
   it('omits oversized media by name and keeps every word beside it', async () => {
     const file = new MemoryFileReader(lines(user('a', null, [{ type: 'image', data: 'x'.repeat(9000) }, { type: 'text', text: 'hello' }])));
     const { page, stop } = setup(file);
@@ -231,6 +244,19 @@ describe('history.window', () => {
     expect(p.events.map(pieceText).join('')).toBe('hello');
     expect(p.omitted?.[0]?.event).toBe(p.events.find(e => e.kind === 'user.message')!.id);
     stop();
+  });
+
+  it('does not carry a second copy of the whole command in each piece', async () => {
+    const text = 'ls '.repeat(7000);
+    const client = setup(new MemoryFileReader(lines(user('a', null, '<bash-input>' + text + '</bash-input>'))));
+    const first = await client.page(place('a'));
+    const parts = first.events.map(pieceText);
+    for (let p = first; !p.end;) {
+      p = await client.page(after(p));
+      parts.push(...p.events.map(pieceText));
+    }
+    expect(parts.join('')).toBe(text);
+    client.stop();
   });
 
   it('reads through a 9 MiB prompt from a middle place without rereading its row for every piece', async () => {
