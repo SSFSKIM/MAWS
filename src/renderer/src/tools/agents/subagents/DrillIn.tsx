@@ -19,6 +19,7 @@ import { useSessionControls } from '../../../session/controls/controls-for'; // 
 import type { SessionControls } from '../../../session/controls/types'; // P5 O9 M5
 import { ipcSource, SubagentGlyph, Transcript, useRegisteredActions, useTranscriptStore, type TranscriptSource } from '../../../transcript';
 import { useAgentLookup } from '../../../transcript/view/agent-lookup';
+import { useMessageFates } from '../../../transcript/view/message-fates'; // RW10 G7
 import { agentTranscriptActions } from '../actions';
 import { SUBAGENTS_COPY } from '../copy';
 import { elapsedOf, formatElapsed, formatTokens } from '../model/elapsed';
@@ -79,6 +80,7 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
   const remote = listedA && !recorded; // controls-for's rule: a listed lane A row with no record here
   const source = useMemo(() => (gap === null && !remote ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote]);
   useAgentLookup(source?.key ?? null, appSessionId); // a sibling named from the session's task graph (board 951: again after an eviction); `ipcSource` names its key
+  useMessageFates(source?.key ?? null, appSessionId); // RW10 G7: an agent's sends stand in its session's listing
   const registered = useRegisteredActions();
   const actions = useMemo(() => ({ ...registered, ...agentTranscriptActions }), [registered]);
   const renderRequest = useMemo(() => renderInlineRequest(appSessionId), [appSessionId]);

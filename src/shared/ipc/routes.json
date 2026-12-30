@@ -322,6 +322,8 @@
   "session.drafts.set",
   "session.events",
   "session.exportConversation",
+  "session.fates",
+  "session.fates.follow",
   "session.forget",
   "session.fork",
   "session.generateTitle",

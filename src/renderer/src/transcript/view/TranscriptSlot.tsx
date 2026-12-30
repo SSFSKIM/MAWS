@@ -48,6 +48,7 @@ import { askAnsweredHere, askSteerOf, heldRow } from '../model/derive';
 import type { Row } from '../model/rows';
 import { ipcRewind, ipcSource } from '../source/ipc';
 import { useAgentLookup } from './agent-lookup'; // L197
+import { useMessageFates } from './message-fates'; // RW10 G7
 import type { TranscriptActions } from './context';
 import { useLaneAStreaming } from '../../lane-a/stream/use-overlay'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
@@ -200,6 +201,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   const source = ipcSource(appSessionId, agentId); // memoised per key
   const storeKey = storeKeyOf(source);
   useAgentLookup(storeKey, appSessionId); // L197: an agent no loaded turn launched, named from the session's task graph
+  useMessageFates(storeKey, appSessionId); // RW10 G7
   // P5 O9 M5: a session driven through its bridge keeps Restore files in place, disabled with its reason (acceptance 2)
   const controls = useSessionControls(appSessionId);
   const filesGap = controls !== null && controls.turn() !== null ? controls.capability('rewind-files') : null;
