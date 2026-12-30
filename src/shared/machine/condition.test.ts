@@ -324,6 +324,11 @@ describe('an update, a start or a restart over SSH that is under way', () => {
     }
   });
 
+  it('is not said of a machine that answers once the run was broken off or left: only what became of it is not known', () => {
+    expect(of(machine(upkeep({ stands: 'unknown', quiet: at }))).underWay).toBeNull();
+    for (const stands of ['going', 'in'] as const) expect(of(machine(upkeep({ stands, quiet: at }))).underWay).toMatchObject({ act: 'update' });
+  });
+
   it('is said of a link that is on its way too', () => {
     const condition = of(silent(0.5, { quiet: at }));
     expect([condition.phase, condition.linking, condition.first]).toEqual(['reconnecting', 'studio is being updated', null]);
