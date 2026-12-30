@@ -56,7 +56,7 @@ describe('a machine’s condition', () => {
     ['terminals held by another build', facts({ terminals: { is: 'down', why: 'other-build' } }), undefined, 'service', 'Another version of MAWS on studio still runs terminals, and this one waits for it', 'waits for another MAWS', 'restart-terminals'],
     ['terminals out of reach', facts({ terminals: { is: 'down', why: 'no-answer' } }), undefined, 'service', 'The part of MAWS that runs terminals on studio doesn’t answer it', 'terminals don’t answer', 'check'],
     ['chats out of reach', facts({ chats: { is: 'down', why: 'no-answer' } }), undefined, 'service', 'The part of MAWS that runs chats on studio doesn’t answer it', 'chats don’t answer', 'check'],
-    ['chats can’t write', facts({ chats: { is: 'down', why: 'record' } }), undefined, 'service', 'The part of MAWS that runs chats on studio takes nothing from here until it is restarted', 'chats need a restart', 'restart-chats'],
+    ['chats can’t write', facts({ chats: { is: 'down', why: 'record' } }), undefined, 'service', 'Chats on studio need a restart', 'chats need a restart', 'restart-chats'],
     ['terminals stopped', facts({ terminals: { is: 'down', why: 'stopped' } }), undefined, 'service', 'The part of MAWS that runs terminals on studio has stopped', 'terminals have stopped', 'restart-terminals'],
     ['restarting', facts({ chats: { is: 'restarting' } }), undefined, 'service', 'The part of MAWS that runs chats on studio is restarting', 'restarting', undefined],
     ['no Claude Code', facts({ claude: { is: 'missing', looked: ago(5_000) } }), undefined, 'service', 'Claude Code isn’t installed on studio', 'no Claude Code', 'install-claude'],
@@ -280,7 +280,7 @@ describe('a restart that was asked for', () => {
     expect(of(other), 'why that one couldn’t be mended says nothing of another fault').toEqual(of(chats(STOPPED, undefined)));
     expect([looksAfter(chats(record, other.pressed)), looksAfter(other)]).toEqual([true, false]);
     const older = { capabilities: PEERS.slice(0, -1) };
-    expect(of(chats(record, undefined, older)).first!.there).toEqual({ words: 'To restart it, see that the disk of studio has room, and run this there:', line: 'mawsd restart --engine-host' });
+    expect(of(chats(record, undefined, older)).first!.there).toEqual({ words: 'To restart them, see that the disk of studio has room, and run this there:', line: 'mawsd restart --engine-host' });
     expect(of(chats(STOPPED, undefined, older)).first!.there).toEqual({ words: 'To start it again, see that the disk of studio has room, and run this there. What runs there goes on:', line: 'mawsd restart' });
   });
 });

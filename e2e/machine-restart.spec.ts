@@ -19,7 +19,7 @@ test.afterEach(() => rmSync(test.info().outputPath('older'), { recursive: true, 
 
 const WELL = `You can work on ${NAME}`;
 const STOPPED = `The part of MAWS that runs chats on ${NAME} has stopped`;
-const CLOSED = `The part of MAWS that runs chats on ${NAME} takes nothing from here until it is restarted`;
+const CLOSED = `Chats on ${NAME} need a restart`;
 const AT = String.raw`\d+:\d\d\s[AP]M`;
 const WAITS = new RegExp(`You asked to restart chats at ${AT}. It happens at the next moment when none of MAWS’s tools is at work there. Chats that run there go on.`);
 const NO_ROOM = `The disk of ${NAME} is too full for it. Nothing was done. Free some space on ${NAME}, then try again.`;
@@ -35,6 +35,10 @@ async function journey(options: StageOptions, play: (s: Stage) => Promise<void>)
   } catch (error) {
     console.log(`[machine-restart] ${error instanceof Error ? error.message : String(error)}\n[machine-restart] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-restart] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-restart] chats’ parts: ${s.chatsParts.join(', ')}\n[machine-restart] ${NAME}: ${s.b.log().slice(-8_000)}`);
     await s.page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    if (s.c) {
+      console.log(`[machine-restart] the other shows: ${await s.c.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-restart] the other held: ${JSON.stringify((await entry(s.c.page, s.scene).catch(() => null)) ?? null)}`);
+      await s.c.page.screenshot({ path: test.info().outputPath('failed-other.png') }).catch(() => undefined);
+    }
     throw error;
   } finally {
     await test.info().attach('b-mawsd.log', { body: s.b.log(), contentType: 'text/plain' });
@@ -447,11 +451,14 @@ test('two Macs press at once: one restart, and the other is told', async () => {
     await test.step('chats that stopped', async () => {
       await s.stopChats();
       await expect(head(other)).toHaveText(STOPPED, { timeout: 30_000 });
-      await Promise.all(both.map((each) => restart(each).click()));
+      // in the same moment: a pointer's press waits for frames that stand still, and the late one finds it mended
+      const before = s.arrived();
+      await Promise.all(both.map((each) => restart(each).evaluate((button: HTMLElement) => button.click())));
       await Promise.all(both.map(well));
       await page.waitForTimeout(3_000);
       expect(s.chatsParts, 'started once').toHaveLength(1);
       for (const each of both) await expect(question(each)).toHaveCount(0);
+      expect(s.arrived() - before, 'both presses went out').toBe(2);
       await s.sameProcesses([chat, busy]);
     });
 

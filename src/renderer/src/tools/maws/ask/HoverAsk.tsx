@@ -7,6 +7,7 @@ import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { runFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../../ipc/client';
+import { useOtherMachine } from '../../../open-in/open';
 import { useRemoteUnavailable } from '../../../lane-b/remote-unavailable';
 import { CardButton } from '../../../request-card/controls';
 import { selectProjectOrder, useSessions } from '../../../stores/sessions';
@@ -23,6 +24,7 @@ import { askSheet, canRetry, chooseOption, editDraft, ensureLoaded, loadAsks, re
 export function HoverAsk({ appSessionId, askId }: { appSessionId: AppSessionId; askId: string }) {
   const state = useStore(askSheet(appSessionId));
   const projects = useSessions(selectProjectOrder);
+  const elsewhere = useOtherMachine(appSessionId);
   const record = useSessions((s) => s.records.get(appSessionId));
   useEffect(() => ensureLoaded(appSessionId, ipc), [appSessionId]);
   const unavailable = useRemoteUnavailable(appSessionId, 'maws.ask.answer');
@@ -54,7 +56,7 @@ export function HoverAsk({ appSessionId, askId }: { appSessionId: AppSessionId; 
           draft={drafts?.get(question.id ?? '') ?? EMPTY_DRAFT} disabled={busy}
           edit={(change) => editDraft(appSessionId, askId, question.id ?? '', change)}
           choose={(label) => chooseOption(appSessionId, askId, question, label, ipc, projects, unavailable === null)}
-          directory={record ? runFolder(record).path : null} projects={projects} />)}
+          directory={record ? runFolder(record).path : null} projects={projects} elsewhere={elsewhere} />)}
       </TranscriptActionsProvider>
     </div>
     <div className="flex shrink-0 flex-col gap-2 border-t border-border pt-2">

@@ -44,7 +44,7 @@ describe('what the page says of a restart that was asked for', () => {
 
   it('waiting for a quiet moment, however long: when it happens, and that chats go on', () => {
     for (const min of [2, 45]) expect(head(machine(RECORD, press('taken', min)))).toEqual({
-      words: 'The part of MAWS that runs chats on studio takes nothing from here until it is restarted',
+      words: 'Chats on studio need a restart',
       more: ['No chat there can be started or answered until then.', `You asked to restart chats at ${min === 2 ? '10:43' : '10:00'} AM. It happens at the next moment when none of MAWS’s tools is at work there. Chats that run there go on.`],
     });
   });

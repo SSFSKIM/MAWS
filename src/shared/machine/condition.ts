@@ -217,12 +217,12 @@ function hostFault(part: RestartPart, { is, why }: PartSays, machine: string, bl
   }
   const [words, row] =
     why === 'stopped' ? [`${it} has stopped`, `${short} have stopped`]
-    : why === 'record' ? [`${it} takes nothing from here until it is restarted`, `${short} need a restart`]
+    : why === 'record' ? [`${short.charAt(0).toUpperCase()}${short.slice(1)} on ${machine} need a restart`, `${short} need a restart`]
     : why === 'no-answer' ? [`${it} doesn’t answer it`, `${short} don’t answer`]
     : [`${it} doesn’t work`, `${short} don’t work`];
   const toDo: There =
     restart === 'waits' || restart === 'not-yet' ? null
-    : why === 'record' ? { words: `To restart it, ${there(machine)}:`, line: record }
+    : why === 'record' ? { words: `To restart them, ${there(machine)}:`, line: record }
     // what takes up the chats again without room to write ends them
     : why === 'stopped' ? { words: `To start it again, ${part === 'chats' ? there(machine) : `run this on ${machine}`}. What runs there goes on:`, line: LINES.maws }
     : { words: `${why === 'no-answer' ? 'It is tried again by itself. ' : ''}Restarting ${machine} mends it.`, line: null }; // something holds its place that only the machine can end

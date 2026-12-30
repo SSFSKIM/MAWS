@@ -700,7 +700,7 @@ describe('terminal view', () => {
       registry.setMachineHost(OTHER_MACHINE, { state: 'starting', pid: null, restarts: 0, revision: 1 });
       registry.patch(state.terminalId!, { status: 'lost', exit: { exitCode: null, signal: null } });
     });
-    expect(screen.getByRole('status', { name: 'terminal status' }).textContent).toContain('Terminal lost, this Mac can no longer reach it on mini');
+    expect(screen.getByRole('status', { name: 'terminal status' }).textContent).toContain('Terminal lost: it ended on mini, or this Mac can no longer reach it');
     const respawn = () => (screen.getByRole('button', { name: 'New terminal' }) as HTMLButtonElement).disabled;
     expect(respawn(), 'the local pty host is ready, the machine’s link is not').toBe(true);
     act(() => registry.setMachineHost(OTHER_MACHINE, { state: 'ready', pid: null, restarts: 0, revision: 2 }));

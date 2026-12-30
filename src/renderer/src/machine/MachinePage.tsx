@@ -125,7 +125,8 @@ function Heading({ words, name }: { words: string; name: string | null }) {
 
 function Machine({ entry, condition, now, look }: { entry: MachineState; condition: Condition; now: number; look(): Promise<boolean> }) {
   const { ref, name } = entry;
-  const { first } = condition;
+  // while its link is on its way the head says that alone, and what was found before has nothing to press or to do there
+  const first = condition.linking !== null && condition.first?.asOf != null ? null : condition.first;
   useWaiting(entry);
   const hub = useHubAccess((s) => (entry.owner === undefined ? null : s.access));
   const seen = useSessions((s) => s.registry.seen[ref]);

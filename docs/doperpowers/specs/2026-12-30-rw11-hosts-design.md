@@ -151,8 +151,8 @@ This document had its one architectural review on 30 December: ten findings, all
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404), #1409, #1439 | in-flight | X12 and the cold wake landed (`ef81bbe28e`, `3380e88181`); the page is up |
-| H2 | direct | `ef81bbe28e` | #1425, #1438; doperpowers #1107, #1109 | in-flight | `sminos setup` landed (1.163.0; on a Mac with only Apple's Bash it works from #1109 on), and adding a machine from its own side (`8ed47444c8`). #1438, the last step after adding and the first chat there, lands after #1109 and H1's page |
+| H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404), #1409, #1439 | landed | X12 and the cold wake (`ef81bbe28e`, `3380e88181`), then the page, its row in the sidebar and one set of words everywhere (`f1723fb7f0`). Drawn 25 to 45 ms after the press; adds nothing at rest |
+| H2 | direct | `ef81bbe28e` | #1425, #1438; doperpowers #1107, #1109 | landed | `sminos setup` (1.163.0; with only Apple's Bash since 1.165.1), adding a machine from its own side (`8ed47444c8`), and the last step to a first chat there (`004c76797d`). Left for H4: a real sign-in, a Mac set up through the app, sminos's row to its end |
 | H3 | spec | `fd0423dc11` | #1413, #1437 | landed | The attempt (`64b1384b14`) and the removal (`84c49da759`): one walk of the chain tells every store that keeps something of a machine; what a person wrote stays as text. Neither is deployed; one hub deploy carries both. A machine on an older MAWS keeps other people's rights through a removal |
 | H5 | spec | `ef81bbe28e` | #1418; `rw11-h5` | in-flight | Its spec is accepted. An update no longer ends terminals opened before a chat (`3b55b2cd8c`). The restart next, then update and a look over SSH |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |

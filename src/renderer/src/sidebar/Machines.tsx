@@ -84,7 +84,7 @@ function Machine({ machine, offline, people }: { machine: MachineState; offline:
       >
         <span className="text-fg-muted"><MachineIcon /></span>
         <span className="min-w-0 truncate">{name}</span>
-        {words !== null && <span className="ml-auto min-w-0 shrink-0 truncate pl-2 text-ui-sm font-normal text-fg-muted">{words}</span>}
+        {words !== null && <span className="ml-auto min-w-0 shrink-[9999] truncate pl-2 text-ui-sm font-normal text-fg-muted">{words}</span>}
       </button>
     </li>
   );
