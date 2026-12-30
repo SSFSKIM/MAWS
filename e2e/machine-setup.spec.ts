@@ -71,7 +71,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
   return { ...pipe, close: async () => { await pipe.close(); server.close(); } };
 }
 
-interface Stage { there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
+interface Stage { here: PluginCliStub; there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
 async function stage(direct: boolean, without?: string): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
@@ -100,7 +100,7 @@ async function stage(direct: boolean, without?: string): Promise<Stage> {
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
     await showView(a.page, 'Projects');
-    return { there, scene, a, page: a.page, root, claude, count, stop };
+    return { here, there, scene, a, page: a.page, root, claude, count, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -234,7 +234,12 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   const change = (over: (state: StubState) => void) => { const state = there.state(); over(state); there.setState(state); };
   const row = (name: string) => part(page, 'plugins').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
   try {
-    const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'] }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
+    const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
+    const mine = s.here.state();
+    mine.marketplaces.find(({ name }) => name === 'cartographers')!.plugins[0]!.userConfig = OPTIONS;
+    mine.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
+    s.here.setState(mine);
+    const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
     change((state) => {
       state.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
       state.marketplaces[0]!.plugins.find(({ name }) => name === 'code-review')!.version = '1.4.0';
@@ -250,6 +255,8 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Runs code there: hooks and a server');
       await expect(list.getByRole('listitem').filter({ hasText: 'code-review' })).toContainText('1.2.0 to the newest in its marketplace, 1.4.0 or later');
       await expect(list.getByRole('listitem').filter({ hasText: 'sketch-kit' })).toContainText('Turned on');
+      await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('With Region eu');
+      await list.getByLabel(`API key, for ${NAME}`).fill(`${PLANTED}-key-there`);
       expect(mutations(), 'nothing before the press').toEqual([]);
       await picture(page, 'list');
     });
@@ -268,13 +275,16 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       scene.aHub.restore();
       await expect(setup(page)).toContainText('All 3 things were done at', { timeout: 120_000 });
       test.info().annotations.push({ type: 'figure', description: `three things with a cut of the link took ${Date.now() - at} ms` });
-      await expect(part(page, 'done')).toContainText('tile-core came with them');
+      await expect(part(page, 'done')).toContainText('tile-core came with');
       await picture(page, 'came-of-it');
     });
 
     await test.step(`Claude Code on ${NAME} lists them, each was asked for once, and what only it had is as it was`, async () => {
       expect(has()).toEqual({ ...before, 'code-review@tide-tools': '1.4.0', 'sketch-kit@tide-tools': '2.1.0', 'map-review@cartographers': '0.4.0', 'tile-core@cartographers': '1.0.0' });
-      expect([...mutations()].sort()).toEqual(['enable sketch-kit@tide-tools', 'install map-review@cartographers', 'marketplace add cartographers/plugins', 'update code-review@tide-tools']);
+      expect([...mutations()].sort()).toEqual(['configure map-review@cartographers', 'enable sketch-kit@tide-tools', 'install map-review@cartographers', 'marketplace add cartographers/plugins', 'update code-review@tide-tools']);
+      expect(there.state().options, 'a plain one and what was typed; the one that may be a key stays here').toEqual({ 'map-review@cartographers': { region: 'eu', key: `${PLANTED}-key-there` } });
+      await expect(part(page, 'yours')).toContainText('added, and has options to fill in');
+      expect([JSON.stringify(stubCalls(there)), holding(s.a.userData, [join(s.a.userData, 'claude-config'), s.here.dir]).join(), holding(scene.b.userData, []).join()].filter((text) => text.includes(PLANTED) || text.length > 0 && !text.startsWith('['))).toEqual([]);
       await expect(row('sheet-export')).toContainText(`only on ${NAME}`);
       await expect(setup(page).getByRole('button', { name: 'Make it like this Mac…' }), 'nothing is left to bring').toHaveCount(0);
     });

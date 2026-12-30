@@ -20,7 +20,7 @@ import type { RemoteLink } from './remote/link';
 
 /** The part of it that runs chats may have to start first, and then has seven seconds for each kind. */
 const LOOK_MS = 35_000;
-const NOT_THEIRS: readonly string[] = ['owners-only', 'grade', 'class'];
+const NOT_THEIRS: readonly string[] = ['owners-only', 'grade', 'class', 'removed' /* it shut this Mac out */];
 
 export interface CustomizedDeps {
   remote(machine: MachineRef): Pick<RemoteLink, 'peerCapabilities' | 'call'> | null;

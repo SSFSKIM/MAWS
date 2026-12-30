@@ -208,11 +208,11 @@ export class PluginsRunner {
   }
 
   // A read: the CLI's whole output, whatever its exit code; rejects when the CLI could not run. Held from its entry, so
-  // its preparation, which may be a login-shell capture, counts as work.
-  async read(args: readonly string[], cwd: string): Promise<CliRun> {
+  // its preparation, which may be a login-shell capture, counts as work. `until` ends it, as a cancel does an operation.
+  async read(args: readonly string[], cwd: string, until?: AbortSignal): Promise<CliRun> {
     this.hold(() => (this.reads += 1));
     try {
-      const ended = await this.exec(args, cwd, null, null);
+      const ended = await this.exec(args, cwd, null, null, until);
       if (!('run' in ended)) throw new Error('failed' in ended ? ended.message : ended.refused.error.message);
       return ended.run;
     } finally {
@@ -410,11 +410,11 @@ export class PluginsRunner {
 
   // One CLI run. `onLine` hears every non-empty line the CLI prints but a result line, trimmed, with its stream and the
   // line as the CLI wrote it; `op` is told of the group it owns.
-  private async exec(args: readonly string[], cwd: string, onLine: ((line: string, stream: Stream, raw: string) => void) | null, op: Operation | null): Promise<Ended> {
+  private async exec(args: readonly string[], cwd: string, onLine: ((line: string, stream: Stream, raw: string) => void) | null, op: Operation | null, until?: AbortSignal): Promise<Ended> {
     // a stop or cancel asked while preparing ends the run without a spawn: checked after every await, the last one
     // immediately before the synchronous spawn
     const aborted = (): Ended | null => {
-      const reason = this.closed ? 'stopped' : (op?.abort ?? null);
+      const reason = this.closed ? 'stopped' : until?.aborted === true ? 'cancelled' : (op?.abort ?? null);
       return reason === null ? null : { failed: 'cancelled', message: FAILED_WORDS[reason] };
     };
     const check = await this.deps.binary();
@@ -445,6 +445,8 @@ export class PluginsRunner {
       const group = new OwnedGroup(child, this.timers);
       this.hold(() => this.groups.add(group));
       if (op) op.group = group;
+      const end = () => void group.stop('cancelled', KILL_GRACE_MS);
+      until?.addEventListener('abort', end, { once: true });
       const ceiling = this.timers.setTimeout(() => void group.stop('timeout', KILL_GRACE_MS), CLI_TIMEOUT_MS);
       const out: string[] = [];
       const err: string[] = [];
@@ -488,6 +490,7 @@ export class PluginsRunner {
         if (settled) return;
         settled = true;
         this.timers.clearTimeout(ceiling);
+        until?.removeEventListener('abort', end);
         this.groups.delete(group);
         if (op) op.group = null;
         resolve(ended);

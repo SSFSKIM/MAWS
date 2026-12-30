@@ -182,7 +182,7 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
       const enrolled = me === undefined ? null : `${me.org} ${me.member} ${me.device}`;
       if (enrolled !== whose && whose !== null && next.length > 0) publish([]);
       whose = enrolled;
-      const same = next.length === roster.length && next.every((m, i) => m.ref === roster[i].ref && m.name === roster[i].name && m.owner === roster[i].owner);
+      const same = next.length === roster.length && next.every((m, i) => m.ref === roster[i].ref && m.name === roster[i].name && m.owner === roster[i].owner && m.mine === roster[i].mine);
       if (!same) publish(next);
     });
   }

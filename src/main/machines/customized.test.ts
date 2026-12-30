@@ -58,7 +58,7 @@ it('tells why it doesn’t know, in words of its own', async () => {
   expect(await why((l) => (l.s.mine = [false]))).toEqual(['gone', 0]);
   expect(await why((l) => (l.s.mine = [true, false]))).toEqual(['gone', 0]);
   expect(await why((l) => (l.s.mine = [true, true, false]))).toEqual(['gone', 1]);
-  for (const [code, said] of [['owners-only', 'gone'], ['not-offered', 'not-offered'], ['offline', 'offline'], ['unavailable', 'there'], ['too-large', 'there']] as const) expect(await why(fails(code))).toEqual([said, 1]);
+  for (const [code, said] of [['owners-only', 'gone'], ['removed', 'gone'], ['not-offered', 'not-offered'], ['offline', 'offline'], ['unavailable', 'there'], ['too-large', 'there']] as const) expect(await why(fails(code))).toEqual([said, 1]);
   expect(await why((l) => l.link.answers.set(MACHINE_CUSTOMIZED_CALL, () => ({ ok: true, output: { look: 'PLANTED' } }) as never))).toEqual(['there', 1]);
 });
 

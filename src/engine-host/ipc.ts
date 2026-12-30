@@ -330,8 +330,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // E8 end
   // P2-B start (2026-10-09): the host's own last plugin and marketplace listings per cwd (P2-B §5.5's admission)
   const listings = new LastListings();
-  const listPlugins = async (cwd: string) => listing(await plugins.read(READ_LINES.installed, cwd), pluginRowsOf);
-  const listMarketplaces = async (cwd: string) => listing(await plugins.read(READ_LINES.marketplaces, cwd), marketplacesOf);
+  const listPlugins = async (cwd: string, until?: AbortSignal) => listing(await plugins.read(READ_LINES.installed, cwd, until), pluginRowsOf);
+  const listMarketplaces = async (cwd: string, until?: AbortSignal) => listing(await plugins.read(READ_LINES.marketplaces, cwd, until), marketplacesOf);
   // P2-B end
   // C10 start: the model catalogue, updated from every initialize response and every list_models answer, each under
   // its launch's key (binary version and route: debt wave 3; and the model environment its settings set: debt wave 5)
@@ -1416,7 +1416,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // an operation beside `session.reloadPlugins`.
   const inventoryDeps = { userData: deps.userData, captureEnv };
   registerCustomizationInventory(on, inventoryDeps);
-  const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd), listMarketplaces: () => listMarketplaces(cwd) }) }; // RW10 G11
+  const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items, until) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd, until), listMarketplaces: () => listMarketplaces(cwd, until) }) }; // RW10 G11
   registerLook(on, lookDeps);
   registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {

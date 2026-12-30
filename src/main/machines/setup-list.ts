@@ -86,7 +86,8 @@ export function planOf({ key, beside, here, there, markets, options }: Shown, of
       continue;
     }
     if (was === 'absent') continue;
-    const { runs, version } = row.there!;
+    const { version } = row.there!;
+    const runs = row.there!.runs ?? (row.here?.version === version ? row.here.runs : null);
     if (of !== undefined) {
       if (of.do === 'plugin-update') line(of, { do: 'plugin-update', id, was, ...accept }, { runs, needs: needsOf(id), versions: { here: row.here?.version ?? null, there: version } });
       else if (of.do === 'plugin-set') {

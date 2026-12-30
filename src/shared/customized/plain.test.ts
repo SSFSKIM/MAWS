@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainEntry, plainSetting, plainText, programOf, scriptOf } from './plain';
+import { holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainEntry, plainSetting, plainText, plainWords, programOf, scriptOf } from './plain';
 
 describe('what may hold a key', () => {
   it.each([
@@ -15,20 +15,33 @@ describe('what may hold a key', () => {
 });
 
 describe('an entry of a list', () => {
-  const rules = (texts: string[]) => texts.filter((text) => plainEntry('permissions.allow', text) === null);
-  it('is said in the forms that have no room for a key', () => {
-    expect(rules(['WebSearch', 'Bash', 'Bash(git push *)', 'Bash(pnpm test:*)', 'Bash(python3 -m http.server *)', 'Bash(ls -la)', 'Read(~/code/**)', 'Edit(/docs/2026-12-30-tides.md)', 'WebFetch(domain:docs.example.test)', 'WebFetch(domain:*.example.test)', 'mcp__linear__create_issue', 'mcp__linear__*', 'Skill(skill-reviewer)', 'Agent(reviewer)']))
-      .toEqual(['Bash(python3 -m http.server *)']); // what follows an option may be its value
+  const rule = (text: string) => plainEntry('permissions.allow', text);
+  it('is said whole where nothing of it could be a key', () => {
+    for (const text of ['WebSearch', 'Bash', 'Bash(git push *)', 'Bash(ls)', 'Bash(rsync *)', 'Read(~/code/**)', 'Edit(/docs/2026-12-30-tides.md)', 'WebFetch(domain:docs.example.test)', 'WebFetch(domain:*.example.test)', 'mcp__linear__create_issue', 'mcp__linear__*', 'Skill(skill-reviewer)', 'Skill(deploy *)', 'Agent(reviewer)']) expect(rule(text)).toBe(text);
     expect(plainEntry('permissions.additionalDirectories', '~/My Projects/tide-tables')).toBe('~/My Projects/tide-tables');
     expect(plainEntry('sandbox.network.allowedDomains', '*.example.test:443')).toBe('*.example.test:443');
     expect(plainEntry('sandbox.excludedCommands', 'docker *')).toBe('docker *');
   });
-  it('and in no other', () => {
-    const texts = ['Bash(curl https://service.test/run?key=short)', 'Bash(curl -u account:short https://service.test)', 'Bash(mysql -pshort db)', 'Bash(redis-cli -a short)', 'Bash(KEY=short ./run)', 'Bash(curl -H "X-Key: short" *)', 'Bash(vault login s.1hort)', 'WebFetch(https://service.test/?k=short)', 'WebFetch(domain:service.test/short?x)', 'Bash(echo "short" | x)', 'Read(~/code/$KEY)'];
-    expect(rules(texts)).toEqual(texts);
+  it.each([
+    ['Bash(pnpm test:*)', 'Bash(pnpm test *)'], ['Bash(npm run build *)', 'Bash(npm run … *)'], ['Bash(git push origin main)', 'Bash(git push …)'], ['Bash(python3 -m http.server *)', 'Bash(python3 … *)'],
+    ['Bash(redis-cli AUTH plum-branch)', 'Bash(redis-cli …)'], ['Bash(login plum branch)', 'Bash(login …)'], ['Bash(git PLANTED)', 'Bash(git …)'], ['Bash(mysql -pshort db)', 'Bash(mysql …)'], ['Bash(vault login s.1hort)', 'Bash(vault …)'],
+    ['Bash(curl https://service.test/run?key=short)', 'Bash(curl …)'], ['Bash(KEY=short ./run)', 'Bash(…)'], ['Bash("a b" c)', 'Bash(…)'], ['WebFetch(https://service.test/?k=short)', 'WebFetch(…)'], ['WebFetch(domain:service.test/short?x)', 'WebFetch(…)'],
+    ['Read(~/code/$KEY)', 'Read(…)'], ['mcp__db__auth(plum-branch)', 'mcp__db__auth(…)'], ['Skill(deploy plum branch)', 'Skill(…)'],
+  ])('else what it is, and that there is more: %s', (text, said) => expect(rule(text)).toBe(said));
+  it('of a command outside the sandbox the same', () => {
+    expect(plainEntry('sandbox.excludedCommands', 'redis-cli AUTH plum-branch')).toBe('redis-cli …');
+    expect(plainEntry('sandbox.excludedCommands', 'docker compose up *')).toBe('docker compose … *');
+  });
+  it('and not at all where it has no such form', () => {
+    for (const text of ['Bash(git push', 'plum branch', 'a=b']) expect(rule(text), text).toBeNull();
     expect(plainEntry('sandbox.network.allowedDomains', 'user:pw@service.test')).toBeNull();
     expect(plainEntry('claudeMdExcludes', 'a=b')).toBeNull();
   });
+});
+
+it('says a sentence with an address only where that one may be said', () => {
+  for (const text of ['Reads https://docs.example.test/tides, then draws.', 'Places labels on a map.']) expect(plainWords(text)).toBe(text);
+  for (const text of ['Fetch https://service.test/run?key=PLANTED-value', 'Fetch service.test/run?key=PLANTED-value', 'See (https://u:p@service.test).', 'See https://service.test/#plum']) expect(plainWords(text), text).toBeNull();
 });
 
 describe('an address', () => {
@@ -50,14 +63,15 @@ describe('a command', () => {
     expect(programOf('uvx mcp-server-tiles --key abc')).toBe('uvx');
     expect(programOf('/opt/homebrew/bin/node x.js')).toBe('node');
     expect(programOf('"/Applications/My App/bin/tool" run')).toBe('tool');
-    for (const command of ['TOKEN=abc run', '$(cat key) x', '', '{"a":1}']) expect(programOf(command), command).toBeNull();
+    for (const command of ['TOKEN=abc run', '$(cat key) x', '', '{"a":1}', '"run --key plum-branch"']) expect(programOf(command), command).toBeNull();
   });
   it('and by the file below Claude’s folder it names', () => {
     const folders = ['/home/dev/.claude', '~/.claude'];
-    expect(scriptOf('bash ~/.claude/hooks/notify.sh done', folders)).toBe('hooks/notify.sh');
-    expect(scriptOf('"$HOME/.claude/statusline.py"', folders)).toBe('statusline.py');
-    expect(scriptOf('/home/dev/.claude/../.ssh/id_rsa', folders)).toBeNull();
-    expect(scriptOf('say done', folders)).toBeNull();
+    for (const [command, path, below] of [
+      ['bash ~/.claude/hooks/notify.sh done', '~/.claude/hooks/notify.sh', 'hooks/notify.sh'], ['"$HOME/.claude/statusline.py"', '~/.claude/statusline.py', 'statusline.py'], ['"$HOME"/.claude/line.sh', '~/.claude/line.sh', 'line.sh'],
+      ['/usr/bin/python3 /home/dev/.claude/line.py --plum branch', '/home/dev/.claude/line.py', 'line.py'], ['uv run ~/.claude/line.py', '~/.claude/line.py', 'line.py'],
+    ]) expect(scriptOf(command!, folders), command).toEqual({ path, below });
+    for (const command of ['/home/dev/.claude/../.ssh/id_rsa', 'say done', "bash -c '~/.claude/hooks/send.sh --key PLANTED-value'", '"~/.claude/hooks/send.sh --key PLANTED-value"', 'bash ~/.claude/hooks/a.sh;PLANTED', 'send --to ~/.claude/PLANTED', 'bash -x ~/.claude/hooks/a.sh']) expect(scriptOf(command, folders), command).toBeNull();
   });
 });
 

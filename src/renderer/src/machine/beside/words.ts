@@ -45,7 +45,7 @@ export interface Told { words: string; more: string[] }
 export function headOf(machine: string, beside: Beside): Told {
   const { differs, extra } = beside;
   const parts = [beside.plugins, beside.marketplaces, beside.skills, beside.instructions, beside.connectors, beside.settings, beside.maws];
-  const rows: { is: string }[] = [...beside.skills.rows, ...beside.instructions.rows, ...beside.settings.runs];
+  const rows: { is: string }[] = [...beside.plugins.rows, ...beside.skills.rows, ...beside.instructions.rows, ...beside.settings.runs];
   const whole = parts.every(({ read }) => read.here && read.there) && rows.every(({ is }) => is !== 'unknown');
   const also = extra === 0 ? [] : [`It has ${things(extra)} ${differs > 0 ? 'that aren’t here' : 'more'}.`.replace('1 thing that aren’t', '1 thing that isn’t')];
   if (differs > 0) return { words: `${machine} differs from this Mac in ${things(differs)}`, more: ['What your chats have there, beside what they have here.', ...also] };
@@ -117,7 +117,7 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
     return { name, label, rows: rows.filter(({ is }) => is !== 'same').sort((a, b) => order[a.is] - order[b.is]), same: rows.filter(({ is }) => is === 'same'), notes: [...unread, ...notes] };
   };
 
-  const plugins = beside.plugins.rows.map(({ id, is, here, there, faulty, values }) => {
+  const plugins = beside.plugins.rows.map(({ id, is, here, there, faulty, values, why }) => {
     const cut = id.lastIndexOf('@');
     const said = is !== 'different' ? [] : [
       ...(here!.version !== null && there!.version !== null && here!.version !== there!.version ? [`${there!.version}, here ${here!.version}`] : []),
@@ -125,6 +125,7 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       ...(faulty ? ['doesn’t load there'] : []),
       ...(values.length > 0 ? [`its ${listed(values)} differs`] : []),
     ];
+    const unread = why === null ? '' : `its ${why.of === 'values' ? 'values aren’t' : 'version isn’t'} known ${why.side === 'here' ? 'here' : `on ${machine}`}`;
     const shown = there ?? here!;
     const details = [
       ...(shown.version !== null ? [detail('Version', shown.version)] : []),
@@ -132,19 +133,19 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       ...(shown.runs !== null && shown.runs.length > 0 ? [detail('Runs by itself', runsWords(shown.runs))] : []),
       ...(faulty ? [detail(`Doesn’t load on ${machine}`, '')] : []),
     ];
-    return row('plugin', id, is, { details, name: cut > 0 ? id.slice(0, cut) : id, what: cut > 0 ? id.slice(cut + 1) : '', end: said.length > 0 ? said.join(', ') : is === 'same' ? (there === null ? `off here, not on ${machine}` : [there.version, there.on ? null : 'off'].filter(Boolean).join(', ')) : ends(machine, is) });
+    return row('plugin', id, is, { details, name: cut > 0 ? id.slice(0, cut) : id, what: cut > 0 ? id.slice(cut + 1) : '', end: said.length > 0 ? said.join(', ') : is === 'unknown' ? unread : is === 'same' ? (there === null ? `off here, not on ${machine}` : [there.version, there.on ? null : 'off'].filter(Boolean).join(', ')) : ends(machine, is) });
   });
   const marketplaces = beside.marketplaces.rows.filter(({ withPlugin }) => !withPlugin).map(({ id, is, from, local }) =>
     row('marketplace', id, is, { what: ['a marketplace', local ? 'a folder' : from].filter(Boolean).join(', '), end: is === 'different' ? `another source on ${machine}` : ends(machine, is) }));
 
-  const skills = beside.skills.rows.map(({ id, is, about, files, alike, why }) => {
+  const skills = beside.skills.rows.map(({ id, is, about, files, alike, there, why }) => {
     const told = files.map(({ path, is: what, key, newer }) => ({ name: path, mono: true, says: key ? 'has its own keys, so it isn’t compared' : what === 'different' ? newerWords(newer, machine, now) : is === what ? '' : ends(machine, what) }));
     const differ = files.filter((file) => !file.key && file.is !== 'extra').length;
     return row('skill', id, is, {
       what: about ?? '',
       end: why !== null && is === 'unknown' ? whyWords(why, machine) : is === 'different' ? `differs in ${differ} ${differ === 1 ? 'file' : 'files'}` : ends(machine, is),
       details: told.length === 0 ? [] : [...told, ...(alike > 0 ? [{ name: `${alike} more ${alike === 1 ? 'file is' : 'files are'} the same`, says: '', mono: false }] : [])],
-      open: is === 'absent' || why?.side === 'there' ? null : `${folder}/skills/${id}`,
+      open: there ? `${folder}/skills/${id}` : null,
     });
   });
 
@@ -153,13 +154,15 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       details: there === null ? [] : [detail(formatSize(there.size), `changed ${day(there.at, now)}`)],
       name: kind === 'memory' ? id : id.replace(/^[^/]+\//, '').replace(/\.md$/, ''), what: KIND[kind],
       end: why !== null && is === 'unknown' ? whyWords(why, machine) : is === 'different' ? (newer === null ? 'differs' : newerWords(newer, machine, now)) : ends(machine, is),
-      open: is === 'absent' || why?.side === 'there' ? null : id.includes('/') ? `${folder}/${id.slice(0, id.lastIndexOf('/'))}` : folder,
+      open: there === null ? null : id.includes('/') ? `${folder}/${id.slice(0, id.lastIndexOf('/'))}` : folder,
     }));
 
-  const connectors = beside.connectors.rows.map(({ id, is, of, host, program, lacks, address, names, sets }) => {
+  const connectors = beside.connectors.rows.map(({ id, is, of, here, there, lacks, address, names, sets }) => {
+    const { host, program } = (there ?? here)!;
+    const other = here === null || there === null || (here.host === host && here.program === program) ? null : here.host ?? (here.program === null ? null : `runs ${here.program}`);
     const said = is !== 'different' ? [] : [...(address ? [host === null ? 'started otherwise there' : 'another address there'] : []), ...(names.length > 0 ? [`${listed(names)} ${names.length === 1 ? 'differs' : 'differ'}`] : [])];
     return row('connector', `${of} ${id}`, is, {
-      details: [...new Set([...sets, ...names])].map((name) => detail(name, !sets.includes(name) ? `not on ${machine}` : names.includes(name) ? 'differs' : 'set', true)),
+      details: [...(other === null ? [] : [detail('Here', other)]), ...[...new Set([...sets, ...names])].map((name) => detail(name, !sets.includes(name) ? `not on ${machine}` : names.includes(name) ? 'differs' : 'set', true))],
       name: id, what: [host ?? (program === null ? null : `runs ${program}${lacks ? `, which ${machine} lacks` : ''}`), of === 'maws' ? 'in MAWS’s chats alone' : null].filter(Boolean).join(', '),
       end: said.length > 0 ? said.join(', ') : is === 'different' ? 'can’t start there' : ends(machine, is),
     });
@@ -177,11 +180,15 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       const [one, many] = LISTS[id] ?? [`entry of ${id}`, `entries of ${id}`];
       return row('setting', `${id} ${is}`, is, { name: `${each.length} ${each.length === 1 ? one : many}`, details: each.map((entry) => ({ name: entry ?? 'One that isn’t shown, since it may hold a key', says: '', mono: entry !== null })) });
     }),
-    ...runs.map(({ id, on, is, program, lacks, script, file }) => {
+    ...runs.map(({ id, on, is, here, there, lacks, file }) => {
       const key = id.slice(0, id.indexOf(' '));
-      const lack = lacks ? `, which ${machine} lacks` : '';
+      const what = (side: typeof here): string => (side === null ? '' : side.script !== null ? `runs ${side.script}` : side.program !== null ? `runs ${side.program}` : '');
+      const side = (there ?? here)!;
+      const shown = what(side);
+      const by = side.script === null || side.script.split('/').at(-1) === side.program ? '' : ` with ${side.program}`; // the program is what isn't there
       return row('setting', id, is, {
-        name: key === 'hooks' ? `Hook on ${on ?? 'an event'}` : (SETTINGS[key] ?? key), mono: key !== 'hooks' && !Object.hasOwn(SETTINGS, key), what: script !== null ? `runs ${script}${lack}` : program !== null ? `runs ${program}${lack}` : '',
+        name: key === 'hooks' ? `Hook on ${on ?? 'an event'}` : (SETTINGS[key] ?? key), mono: key !== 'hooks' && !Object.hasOwn(SETTINGS, key), what: shown === '' ? '' : `${shown}${lacks ? `${by}, which ${machine} lacks` : ''}`,
+        details: here === null || there === null || what(here) === '' || what(here) === shown ? [] : [detail('Here', what(here))],
         end: is !== 'different' && is !== 'unknown' ? ends(machine, is) : file === 'absent' ? `its file isn’t on ${machine}` : file === 'different' ? 'its file differs' : file === 'unknown' ? 'its file couldn’t be read' : lacks ? 'can’t start there' : 'differs',
       });
     }),

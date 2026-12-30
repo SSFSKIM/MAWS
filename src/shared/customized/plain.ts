@@ -2,6 +2,7 @@
 // whose values are choices, and a reading of free text that takes whatever isn't plainly harmless for a possible key. A
 // setting that isn't here is told by its name. The list follows code.claude.com/docs/en/settings-reference; that it lags
 // costs a value on the page, never a secret.
+import { isWebFetch } from '../engine/web-fetch';
 
 const KEY_WORDS = /(?:authori[sz]ation|bearer|basic|passw(?:or)?d|passwd|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|cookie|signature)["']?\s*[:= ]\s*["']?[^\s"']/i;
 const KEY_FORMS = /(?:^|[^A-Za-z0-9])(?:(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|glpat|npm|pypi|xox[abeoprs]|hf)[-_]|AKIA|ASIA|AIza|ya29|eyJ)[A-Za-z0-9_-]{8,}/;
@@ -26,29 +27,42 @@ export const mayHoldKey = (text: string): boolean =>
 /** `text` as it may be said, or null. */
 export const plainText = (text: string, max = 200): string | null => (text.length <= max && !/\p{Cc}/u.test(text) && !mayHoldKey(text) ? text : null);
 
-/** One entry of a list setting as it may be said, or null: only in a form that has no room for a key, whatever Claude Code takes. */
+/** A sentence a person wrote, or null: with an address in it only where that one may be said. */
+export const plainWords = (text: string, max = 200): string | null => (/[?&][\w.-]+=/.test(text) || (text.match(/[a-z][a-z\d+.-]*:\/\/\S+/gi) ?? []).some((address) => !plainAddress(address.replace(/[^\w/]+$/, ''))) ? null : plainText(text, max));
+
+/**
+ * One entry of a list setting as it may be said, or null. It is made of parts that have no room for a key, whatever Claude
+ * Code takes: of a command its program, and what that one is asked to do where the program is known to be asked so. `…`
+ * stands for all that isn't said, so two entries may read alike and are told apart by their marks alone.
+ */
 export function plainEntry(key: string, entry: string): string | null {
-  const shaped = key.startsWith('permissions.') && key !== 'permissions.additionalDirectories' ? plainRule(entry)
-    : key === 'sandbox.excludedCommands' ? plainCommand(entry)
-      : key.endsWith('Domains') || key === 'sandbox.network.allowMachLookup' ? HOSTS.test(entry)
-        : PATHS.test(entry);
-  return shaped ? plainText(entry) : null;
+  const said = key.startsWith('permissions.') && key !== 'permissions.additionalDirectories' ? saidRule(entry)
+    : key === 'sandbox.excludedCommands' ? saidCommand(entry)
+      : (key.endsWith('Domains') || key === 'sandbox.network.allowMachLookup' ? HOSTS : PATHS).test(entry) ? entry : null;
+  return said === null ? null : plainText(said);
 }
 const HOSTS = /^(?:\*|(?:\*\.)?[\w-]+(?:\.[\w*-]+)*)(?::(?:\d{1,5}|\*))?$/;
 const PATHS = /^[\p{L}\p{N} _.*/~@+,()-]+$/u;
-/** A command and what it is asked to do, in words: no option that could be followed by its value, no assignment, no address. */
-const plainCommand = (command: string): boolean => {
-  const [program, ...words] = command.trim().replace(/:\*$/, ' *').split(/\s+/);
-  return program !== undefined && /^[\w@.+~/*-]+$/.test(program)
-    && words.every((word, at) => word === '*' || /^(?:-[A-Za-z]{1,2}|--[a-z][a-z-]*)$/.test(word) ? true : /^[\p{L}_.*/~-]+$/u.test(word) && !(words[at - 1] ?? '').startsWith('-'));
-};
+/** Programs whose first word after them is always the name of what they do. */
+const ASKED_BY_NAME: ReadonlySet<string> = new Set(`git gh glab npm pnpm yarn bun deno docker docker-compose podman cargo rustup go kubectl helm brew apt apt-get dnf uv pip pip3 pipx poetry
+  conda terraform tofu aws gcloud az fly vercel wrangler systemctl launchctl swift dotnet tmux claude codex mise`.trim().split(/\s+/));
+function saidCommand(command: string): string {
+  const [program = '', asked = '', ...more] = command.trim().replace(/:\*$/, ' *').split(/\s+/);
+  if (!/^[\w@.+~/*-]+$/.test(program)) return '…';
+  const byName = ASKED_BY_NAME.has(baseName(program)) && /^[a-z][a-z-]{1,23}\*?$/.test(asked);
+  const rest = byName || asked === '' ? more : [asked, ...more];
+  const open = rest.at(-1) === '*';
+  return [program, ...(byName ? [asked] : []), ...(rest.length > (open ? 1 : 0) ? ['…'] : []), ...(open ? ['*'] : [])].join(' ');
+}
+/** Tools whose brackets hold a path, or a skill or an agent by its name. */
+const NAMES_ONE: ReadonlySet<string> = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Glob', 'Grep', 'LS', 'Agent', 'Task', 'Skill', 'SlashCommand']);
 /** `Tool`, `Tool(…)`: what is in the brackets by which tool it is. */
-function plainRule(rule: string): boolean {
+function saidRule(rule: string): string | null {
   const [, tool, what] = /^([\w*-]+)(?:\((.*)\))?$/s.exec(rule) ?? [];
-  if (tool === undefined || what === undefined) return tool !== undefined;
-  if (tool === 'Bash' || tool === 'PowerShell') return plainCommand(what);
-  if (tool === 'WebFetch') return what.startsWith('domain:') && HOSTS.test(what.slice('domain:'.length));
-  return /^[\p{L}\p{N}_.*/~@+:-]+$/u.test(what); // a path, a skill or an agent by its name
+  if (tool === undefined || what === undefined) return tool ?? null;
+  if (tool === 'Bash' || tool === 'PowerShell') return `${tool}(${saidCommand(what)})`;
+  const whole = isWebFetch(tool) ? what.startsWith('domain:') && HOSTS.test(what.slice('domain:'.length)) : NAMES_ONE.has(tool) && /^[\p{L}\p{N}_.*/~@+:-]+(?: \*)?$/u.test(what);
+  return whole ? rule : `${tool}(…)`;
 }
 
 /** Where an address leads: its host, and nothing else of it. Null for one that isn't an address or takes its host from a variable. */
@@ -73,18 +87,21 @@ export function programOf(command: string): string | null {
   const word = firstWord(command);
   if (word === null || !/^[\w@.+~/ -]+$/.test(word)) return null;
   const name = baseName(word);
-  return name === '' ? null : plainText(name, 256);
+  return /^[\w@.+-]+$/.test(name) ? plainText(name, 256) : null; // one word: a quoted line of a shell is no program
 }
 
-/** The first file below Claude's folder a command names, by its path there. */
-export function scriptOf(command: string, folders: readonly string[]): string | null {
-  for (const word of command.match(/"[^"]+"|'[^']+'|\S+/g) ?? []) {
-    const path = word.replace(/^["']|["']$/g, '').replace(/^\$\{?HOME\}?(?=\/)/, '~');
-    const folder = folders.find((each) => path.startsWith(`${each}/`));
-    const below = folder === undefined ? null : path.slice(folder.length + 1);
-    if (below !== null && below !== '' && !below.split('/').includes('..') && plainText(below, 1024) !== null) return below;
-  }
-  return null;
+const INTERPRETER = /^(?:(?:ba|z|da|fi)?sh|node|tsx|python\d*(?:\.\d+)?|ruby|perl|php|osascript|pwsh)$/;
+/**
+ * The script below one of `folders` that a command runs: its first word, or the word right after an interpreter, whole and
+ * as a plain path. `path` as it is written, `below` that in the folder. Whatever else a command holds, a shell's own line
+ * among it, is for its mark alone.
+ */
+export function scriptOf(command: string, folders: readonly string[]): { path: string; below: string } | null {
+  const [first, second, third] = (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((word) => word.replace(/["']/g, '').replace(/^\$(?:HOME|\{HOME\})(?=\/)/, '~'));
+  const word = first === undefined ? undefined : INTERPRETER.test(baseName(first)) ? second : ['uv', 'bun', 'deno'].includes(baseName(first)) && second === 'run' ? third : first;
+  const folder = folders.find((each) => word?.startsWith(`${each}/`));
+  const below = folder === undefined ? '' : word!.slice(folder.length + 1);
+  return /^[\p{L}\p{N}_.@+/-]+$/u.test(below) && !below.split('/').includes('..') && plainText(below, 1024) !== null ? { path: word!, below } : null;
 }
 
 // ── Claude Code's settings ──

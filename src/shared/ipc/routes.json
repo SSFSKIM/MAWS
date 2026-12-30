@@ -633,6 +633,7 @@
   "customization.apply",
   "customization.applyStop",
   "customization.look",
+  "customization.options",
   "daemon.e2eRender",
   "daemon.e2eSeam",
   "daemon.endpoint",

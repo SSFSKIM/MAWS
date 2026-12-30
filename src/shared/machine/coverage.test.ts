@@ -146,7 +146,12 @@ const ORG_KEYS_MOVED = "a row key (OrgKey, a label) no project has any more → 
 const MACHINES_SEEN = 'a machine ref (the machine itself, not an address under one) → when it was last seen (ISO)';
 // Board ticket 934 (Add machine over SSH, Interfaces 6): a run's failure values, §12's placeholders by name
 const SSH_FAILURE_VALUES = "a failure's placeholder name (§12's {name}, {host}, {org}, …) → its text; no id";
+const PLUGIN_OPTIONS = 'a plugin’s own option → its value (RW10 G11, main-only)';
 const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
+  'commands.customization.apply.input.item<do=plugin-add>.values': PLUGIN_OPTIONS,
+  'commands.customization.apply.input.item<do=plugin-update>.values': PLUGIN_OPTIONS,
+  'commands.customization.apply.input.item<do=plugin-set>.values': PLUGIN_OPTIONS,
+  'commands.customization.options.output.plugins': 'a plugin’s id → its options (RW10 G11, main-only)',
   'commands.customization.look.output.has': 'a program’s name → whether this machine has it (RW10 G11, main-only)',
   'commands.machines.departures.output.told': 'a machine’s ref → what became of it in the org (RW11 H3, main-only)',
   'commands.machines.departures.output.mark.certified': 'a machine’s ref → the delegation it stood by (RW11 H3, main-only)',

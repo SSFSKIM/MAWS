@@ -433,6 +433,23 @@ describe('PluginsRunner reads', () => {
     expect([busies, idles]).toEqual([2, 2]); // the spawned CLI's group within the read's hold
   });
 
+  // RW10 G11: a look at a machine's setup has a time of its own, far below the CLI's
+  it('ends a read’s CLI once nobody waits for it, and begins none after that', async () => {
+    behave(`sleep 30\n`);
+    const { runner } = make();
+    const waits = new AbortController();
+    const reading = runner.read(READ_LINES.installed, cwd, waits.signal);
+    const failed = expect(reading).rejects.toThrow('cancelled before the CLI finished');
+    await until(() => existsSync(join(fake, 'pid')) && readFileSync(join(fake, 'pid'), 'utf8').trim(), 'the pid');
+    const pid = Number(readFileSync(join(fake, 'pid'), 'utf8'));
+    waits.abort();
+    await failed;
+    expect(alive(pid)).toBe(false);
+    const many = calls().length;
+    await expect(runner.read(READ_LINES.installed, cwd, waits.signal)).rejects.toThrow('cancelled');
+    expect(calls()).toHaveLength(many);
+  });
+
   it('runs a read freely, beside a running mutation, and answers its whole output', async () => {
     behave(`if [ "$2" = "install" ]; then sleep 30; else printf '[\\n  {"id": "p@m"}\\n]\\n'; fi\n`);
     const { runner } = make();
