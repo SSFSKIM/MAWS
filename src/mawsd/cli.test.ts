@@ -468,7 +468,11 @@ describe('mawsd install --json, --if-newer and --unprivileged', () => {
     managers.userManager = true;
     // a refused lingering started nothing and left nothing installed: the next install starts the unit afresh
     managers.script('systemctl --user enable --now mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
-    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
+    expect(await json(FLAGS, packed('aaaaaaaa', 1))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'not-running', detail: expect.stringContaining('Job for mawsd.service failed.') } });
+    // RW11 H5: `failed` is said only where what ran before runs
+    await json(FLAGS, packed('aaaaaaaa', 1));
+    managers.script('systemctl --user restart mawsd.service', { status: 1, stderr: 'Job for mawsd.service failed.' });
+    expect(await json(FLAGS, packed('bbbbbbbb', 2))).toEqual({ code: 1, err: '', answer: { ok: false, reason: 'failed', detail: expect.stringContaining('Job for mawsd.service failed.') } });
   });
 });
 

@@ -144,9 +144,8 @@ export function renderSection(status: OrgStatus, answers: Partial<Record<Command
     'org.enroll.effect': () => ({ effect: 'works' }),
     'org.grants.view': (input: { ref: string }) => grantsOf(input.ref),
     'org.provisioningSecret.get': () => null, // M4c: no destination set
-    // board 934: Enroll a machine… opens Add machine…'s picker, and Update mawsd follows this Mac's links
+    // board 934: Enroll a machine… opens Add machine…'s picker
     'ssh.hosts': () => ({ hosts: [], problem: null }),
-    'ssh.links': () => ({ links: [] }),
     'ssh.add.status': () => null,
     ...answers,
   };

@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FORMER_MEMBER, type OrgPolicyLine, type OrgPolicyOutcome, type OrgView } from '@shared/ipc/schema/org';
-import { useMachineMark } from '../../app/machine-mark';
+import { useMachineMark, useSilentWords } from '../../app/machine-mark';
 import { ipc } from '../../ipc/client';
 import { useHubAccess } from '../../stores/hub-access';
 import { useSessions, type ListedSession } from '../../stores/sessions';
@@ -41,7 +41,8 @@ export function AddOwnerSheet({ address }: { address: AppSessionId }) {
 }
 
 function ReaderSheet({ address }: { address: AppSessionId }) {
-  const machine = useMachineMark(address).name;
+  const { machine: ref, name: machine } = useMachineMark(address);
+  const silent = useSilentWords(ref, machine);
   const title = useSessions((s) => {
     const record = s.records.get(address);
     const listed = s.listed.get(address as ListedSession['appId']);
@@ -122,7 +123,7 @@ function ReaderSheet({ address }: { address: AppSessionId }) {
         {read.state === 'reading' && <ShareReading />}
         {read.state === 'unsupported' && said(SHARE.unsupported(machine))}
         {read.state === 'unavailable' && said(SHARE.unavailable, true)}
-        {read.state === 'refused' && said(refusalWords(read.reason, machine), true)}
+        {read.state === 'refused' && said(refusalWords(read.reason, machine, silent), true)}
         {ready && (
           <>
             <p className="m-0 text-ui-sm text-fg-muted">{OWNER.line}</p>
@@ -149,7 +150,7 @@ function ReaderSheet({ address }: { address: AppSessionId }) {
         )}
         {refusal !== null && (
           <p role="alert" data-owner-refusal={refusal} className="m-0 text-ui-sm text-danger [overflow-wrap:anywhere]">
-            <Words {...refusalWords(refusal, machine)} />
+            <Words {...refusalWords(refusal, machine, silent)} />
           </p>
         )}
       </SheetForm>

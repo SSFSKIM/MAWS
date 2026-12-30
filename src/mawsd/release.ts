@@ -127,17 +127,35 @@ export interface InstalledRelease extends ReleaseFlip {
 
 // Copies `pack` into releases/<release> unless that release is installed already (a release is immutable, its name its
 // content's), marks it the most recently installed, and flips current to it. A copy is staged beside its target and
-// renamed into place, so a release directory is either whole or absent.
-export function installRelease(pack: Pack, home: string, { now = Date.now }: { now?: () => number } = {}): ReleaseFlip {
+// renamed into place, so a release directory is either whole or absent. `flipping` (RW11 H5) is called directly before the
+// flip, with the release in place: where it throws nothing is flipped, and what this call copied goes again. `uncopied` is
+// called where the copy failed, with what it wrote still there; what it throws takes the failure's place.
+export function installRelease(pack: Pack, home: string, { now = Date.now, flipping, uncopied }: { now?: () => number; flipping?: () => void; uncopied?: (error: unknown) => void } = {}): ReleaseFlip {
   if (!pack.runtime) throw new UnitError(`the release ${pack.release} at ${pack.root} has no runtime/bin/node (pnpm mawsd:pack adds it on Linux)`);
   const dir = join(releasesRoot(home), 'releases');
   const target = join(dir, pack.release);
   mkdirSync(dir, { recursive: true });
   sweepStaging(dir);
-  if (!existsSync(target)) {
+  const copies = !existsSync(target);
+  if (copies) {
     const staged = join(dir, `.${pack.release}.${process.pid}.staged`);
-    cpSync(pack.root, staged, { recursive: true, verbatimSymlinks: true });
-    renameSync(staged, target);
+    try {
+      cpSync(pack.root, staged, { recursive: true, verbatimSymlinks: true });
+      renameSync(staged, target);
+    } catch (error) {
+      try {
+        uncopied?.(error);
+      } finally {
+        rmSync(staged, { recursive: true, force: true }); // a disk it filled is given back to what runs there
+      }
+      throw error;
+    }
+  }
+  try {
+    flipping?.();
+  } catch (error) {
+    if (copies) rmSync(target, { recursive: true, force: true });
+    throw error;
   }
   const stamp = new Date(now());
   utimesSync(target, stamp, stamp);
@@ -232,7 +250,7 @@ function pointCurrent(home: string, release: string): void {
   renameSync(temporary, join(base, 'current')); // atomic: current names one release or the other, never nothing
 }
 
-function realOr(path: string): string {
+export function realOr(path: string): string {
   try {
     return realpathSync(path);
   } catch {

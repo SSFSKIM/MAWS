@@ -8,7 +8,7 @@
 //
 // The walks: the picker from the machine menu and from the Org page (Acceptance 1); a first contact and a password, a
 // host without Claude Code added, the code in one stdin and no argument, and the picker opened again (Acceptance 3, 4, 7,
-// 8); an update from the picker and the Org row's action (12). A host that echoes the code, a run beside another
+// 8); an update asked about from the picker's row and the Org row, and told on the machine's page (12). A host that echoes the code, a run beside another
 // enrollment, the typed target, the failure cards and the member's greyed menu are the unit suites'
 // (src/main/ssh-add/run.test.ts, machines-add.test.tsx, MachineMenu.test.tsx).
 // `pnpm e2e:ssh-add` builds the harness; under any other build the group skips.
@@ -17,14 +17,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { LINKS_FILE } from '../src/main/ssh-add/links';
+import type { MachineState } from '../src/shared/ipc/schema/machines';
 import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
+import type { MachineRef } from '../src/shared/machine/ref';
+import type { Begun, UpdateAsked, Upkeep, UpkeepRun, UpkeepStatus } from '../src/shared/machine/update';
+import { PRESS_LABELS } from '../src/shared/machine/update-words';
 import { READY } from '../src/renderer/src/machine/setup/copy';
 import { ADD } from '../src/renderer/src/machines-add/copy';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { settingsDialog } from './support/shell';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, OLD_BUILD, SCENE_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
 
 const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
 test.skip(!HARNESS_BUILT, "the SSH run's scene needs a harness build's main (pnpm e2e:ssh-add)");
@@ -93,7 +97,6 @@ async function toNameStep(page: Page, alias = 'build-box', questions = true): Pr
   await expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /ready|failed|done/, { timeout: 30_000 });
   return sheet(page);
 }
-const ended = (page: Page) => expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /^(done|failed)$/, { timeout: 60_000 });
 
 test('the picker from the machine menu and from the Org page: the config’s aliases, run nothing, searched', async () => {
   test.setTimeout(120_000);
@@ -169,31 +172,85 @@ test('a host without Claude Code, added: a first contact and a password, the not
   }
 });
 
-test('an update: Update mawsd on the picker’s row and on the Org row; the update installs this build and the mark goes', async () => {
+// RW11 H5: an update is ssh.upkeep's (src/shared/machine/update.ts). No e2e lane has an org that can sign nor a machine that is
+// up, and main offers an update only under both, so what main says is scripted here at its commands and events: the windows'
+// walk is the product's, and main's own part is src/main/upkeep's suites'.
+test('an update: asked about from the picker’s row and from the Org row, told on the machine’s page as it goes, and what became of it', async () => {
   test.setTimeout(180_000);
-  const host = freshLinuxHost({
-    questions: [],
-    mawsd: { ref: BUILD_BOX_REF, running: true, commit: OLD_BUILD.sha.slice(0, 9), installed: { sha: OLD_BUILD.sha, order: OLD_BUILD.order }, keys: { enrollment: 'org-listed', name: 'build-box', org: 'e2e-org', ref: BUILD_BOX_REF, delegated: false, keyId: BUILD_BOX_KEY } },
-    install: { ok: true, change: 'replaced' },
-  });
-  const o = await opened({ host, buildBox: true, links: buildBoxLink(), machines: [{ ref: BUILD_BOX_REF, build: `0.0.0+${OLD_BUILD.sha.slice(0, 9)}` }] });
+  const o = await opened({ host: freshLinuxHost({ questions: [] }), buildBox: true, links: buildBoxLink() });
   try {
     const { app, page } = o.maws;
+    const from = { version: '1.21.3', commit: OLD_BUILD.sha };
+    const to = { version: '1.24.0', commit: SCENE_BUILD.sha };
+    const way = { by: 'ssh', host: 'build-box' } as const;
+    const offers: UpkeepStatus['offers'] = [{ machine: BUILD_BOX_REF as MachineRef, update: { from, to, way }, look: null }];
+    const at = () => new Date().toISOString();
+    const answers = {
+      'ssh.upkeep.status': { offers, runs: [] } satisfies UpkeepStatus,
+      'ssh.upkeep.ask': { answered: true, question: 'q1', facts: { from, to, way, ends: { stops: [], goesOn: [], known: { stops: true, goesOn: true } }, asOf: at() } } satisfies UpdateAsked,
+      'ssh.upkeep.begin': { is: 'begun', run: 1 } satisfies Begun,
+      'ssh.upkeep.dismiss': null,
+    };
+    await app.evaluate(({ ipcMain }, given) => {
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, input: unknown) => unknown> })._invokeHandlers;
+      const sent: unknown[] = ((globalThis as { __upkeepSent?: unknown[] }).__upkeepSent = []);
+      for (const [name, value] of Object.entries(given))
+        handlers.set(`maws:cmd:${name}`, async (_, input) => {
+          sent.push([name, input]);
+          return { ok: true, value: value ?? undefined };
+        });
+    }, answers);
+    const sent = () => app.evaluate(() => (globalThis as unknown as { __upkeepSent: Array<[string, unknown]> }).__upkeepSent);
+    const tell = (name: string, value: unknown) =>
+      app.evaluate(({ BrowserWindow }, [channel, payload]) => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(channel as string, payload);
+      }, [`maws:evt:${name}`, value] as const);
+    const here = await page.evaluate(() => (window as unknown as { maws: { invoke(name: string): Promise<{ value: { machines: MachineState[] } }> } }).maws.invoke('machines.list')).then((result) => result.value.machines.filter((machine) => machine.local));
+    const buildBox = (more: Partial<MachineState>) => tell('machines.changed', { machines: [...here, { ref: BUILD_BOX_REF, name: 'build-box', local: false, state: 'up', since: at(), generation: 1, carrier: 'relay', ...more }] });
+    const run = (more: Partial<UpkeepRun>) => tell('ssh.upkeep.changed', { offers: [], runs: [{ run: 1, machine: BUILD_BOX_REF, host: 'build-box', act: 'update', step: 'connecting', progress: null, prompt: null, stoppable: true, end: null, ...more }] });
+    const question = page.getByRole('dialog', { name: 'Update MAWS on build-box?', exact: true });
+    const update = (within: Locator) => within.getByText(PRESS_LABELS.update, { exact: true });
+
+    await buildBox({});
+    await tell('ssh.upkeep.changed', { offers, runs: [] });
+    // the picker's row
     await openPicker(app, page);
     await expect(hostRow(page, 'build-box')).toContainText(ADD.enrolledAs('build-box'));
-    await expect(hostRow(page, 'build-box').getByRole('option', { name: ADD.update, exact: true })).toBeVisible();
+    await update(hostRow(page, 'build-box')).click();
+    await expect(question).toBeVisible();
+    await expect(question).toContainText('From 1.21.3 to 1.24.0');
+    await test.info().attach('update-question', { body: await question.screenshot(), contentType: 'image/png' });
     await page.keyboard.press('Escape');
-    // the Org row's visible action
+    await expect(question).toHaveCount(0);
+    expect((await sent()).filter(([name]) => name === 'ssh.upkeep.begin'), 'asked about, not begun').toEqual([]);
+    // the Org row's visible action, confirmed by the keyboard
     await menu(app, 'settings.open');
     const settings = settingsDialog(page);
     await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
-    const row = settings.locator(`#org-machine-${BUILD_BOX_REF}`);
-    await row.getByRole('button', { name: ADD.update, exact: true }).click();
-    await expect(sheet(page).getByText(ADD.updateTitle('build-box'), { exact: true })).toBeVisible();
-    await ended(page);
-    await expect(sheet(page).getByText(ADD.updated('build-box'), { exact: true })).toBeVisible();
-    await sheet(page).getByRole('button', { name: ADD.done, exact: true }).click();
-    await expect(row.getByRole('button', { name: ADD.update, exact: true }), 'the mark gone').toHaveCount(0, { timeout: 15_000 });
+    await update(settings.locator(`#org-machine-${BUILD_BOX_REF}`)).click();
+    await expect(question.getByRole('button', { name: 'Update MAWS', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(question).toHaveCount(0);
+    expect((await sent()).filter(([name]) => name === 'ssh.upkeep.begin')).toEqual([['ssh.upkeep.begin', { machine: BUILD_BOX_REF, question: 'q1' }]]);
+    // the machine's page, in place of the settings: the run, then what became of it
+    const machinePage = page.locator('[data-machine-page]');
+    await expect(machinePage).toBeVisible();
+    await expect(settings).toHaveCount(0);
+    const asked = at();
+    const upkeep = (more: Partial<Upkeep>): Partial<MachineState> => ({ upkeep: { act: 'update', at: asked, to, stands: 'going', build: null, quiet: null, until: null, ...more } });
+    await buildBox(upkeep({}));
+    await run({ step: 'copying', progress: { done: 12e6, total: 48e6 } });
+    await expect(machinePage.getByText('Copying MAWS 1.24.0 to build-box, 12 of 48 MB', { exact: true })).toBeVisible();
+    await expect(machinePage.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await buildBox({ ...upkeep({ quiet: at() }), state: 'down' });
+    await run({ step: 'acting', stoppable: false });
+    await expect(machinePage.getByRole('heading', { level: 2 })).toHaveText(/build-box is being updated/);
+    await expect(machinePage.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await test.info().attach('update-run', { body: await page.screenshot(), contentType: 'image/png' });
+    await buildBox(upkeep({ stands: 'done', build: to }));
+    await run({ step: 'acting', stoppable: false, end: { is: 'in' } });
+    await expect(machinePage.getByText(/^build-box runs MAWS 1\.24\.0 now, as you asked at /)).toBeVisible();
+    await expect(update(machinePage), 'nothing more to update').toHaveCount(0);
   } finally {
     await closed(o);
   }

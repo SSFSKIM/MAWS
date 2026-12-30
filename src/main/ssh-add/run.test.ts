@@ -6,7 +6,6 @@ import { generateSigningKey, keyId } from '../../../apps/org-protocol/src/index.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SshAddStatusSchema } from '@shared/ipc/schema/ssh';
 import { APP, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
-import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
 import { machineFailure } from './types';
@@ -22,7 +21,7 @@ async function world(options: Parameters<typeof harness>[0] = {}): Promise<Harne
   return h;
 }
 
-const ADD = (alias = 'build-box') => ({ target: { alias }, purpose: 'add' as const });
+const ADD = (alias = 'build-box') => ({ target: { alias } });
 /** A head that lists `ref` under `name` (with its name bound), by `pub` or a key of its own. */
 async function listed(h: Harness, name: string, ref: string, pub?: string): Promise<void> {
   const key = pub ?? (await generateSigningKey()).pub;
@@ -59,7 +58,7 @@ describe('§11: the run, step by step', () => {
   it('connecting → checking → ready; Install → installing → enrolling → approving → done, with one confirmation and one Touch ID', async () => {
     const h = await world({ machine: { claude: false } });
     const run = await ready(h);
-    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', purpose: 'add', target: { alias: 'build-box' }, ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
+    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', target: { alias: 'build-box' }, ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
     expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done']);
     expect(h.installs).toBe(0); // nothing is copied before the press (A9)
     expect(h.dialogs).toBe(0);
@@ -339,14 +338,14 @@ describe('before SSH (§11): may this Mac enroll, asked before anything connects
 
   it('a typed IP address connects and reaches the name step with an empty name; a typed option is refused', async () => {
     const h = await world();
-    const started = await h.run.start({ target: { typed: 'dev@192.0.2.7:2222' }, purpose: 'add' }, WINDOW);
+    const started = await h.run.start({ target: { typed: 'dev@192.0.2.7:2222' } }, WINDOW);
     expect(started.ok).toBe(true);
     await h.until(() => step(h) === 'ready', 'the name step');
     expect(h.status()).toMatchObject({ host: 'dev@192.0.2.7:2222', target: { typed: 'dev@192.0.2.7:2222' }, ready: { name: '' } });
     expect(h.opens[0]!.target).toEqual({ kind: 'typed', user: 'dev', host: '192.0.2.7', port: 2222 });
     const g = await world();
-    await expect(g.run.start({ target: { typed: '-oProxyCommand=x' }, purpose: 'add' }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
-    await expect(g.run.start({ target: { alias: '-oProxyCommand=x' }, purpose: 'add' }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
+    await expect(g.run.start({ target: { typed: '-oProxyCommand=x' } }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
+    await expect(g.run.start({ target: { alias: '-oProxyCommand=x' } }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
     expect(g.opens).toEqual([]);
   });
 
@@ -859,137 +858,11 @@ describe('A36: the two paths do not touch each other’s enrollment', () => {
   });
 });
 
-describe('updates (§10)', () => {
-  async function linked(h: Harness, mawsd: { sha: string; order: number | null } | null) {
-    Object.assign(h.machine, { wrapper: true, running: true, installed: mawsd === null ? { state: 'unknown' } : { state: 'identified', identity: mawsd } });
-    await listed(h, 'build-box', h.machine.ref);
-    h.links.record({ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: null });
-  }
-  const update = (h: Harness) => h.run.start({ machine: h.machine.ref, purpose: 'update' }, WINDOW);
-
-  it('an older mawsd is replaced: Connecting, Checking, Installing, Done, and nothing asked of the org', async () => {
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    h.self = { member: h.members.BEA, device: 'dev-bea' }; // an update asks nothing of the org
-    const started = await update(h);
-    expect(started.ok).toBe(true);
-    await settled(h);
-    expect(h.status()).toMatchObject({ purpose: 'update', target: { machine: h.machine.ref }, step: 'done', outcome: { kind: 'updated' } });
-    expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'done']);
-    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: APP.sha, stands: 'same', against: APP.sha });
-    expect(h.hub.mints).toEqual([]);
-  });
-
-  it('the same commit ends "up to date"; newer, unorderable and unreadable are refused, recorded with the app commit and the build seen, and install nothing', async () => {
-    for (const [mawsd, end, stands, build] of [
-      [APP, 'current', 'same', undefined],
-      [{ sha: 'd'.repeat(40), order: 300 }, 'newer', 'newer', undefined],
-      [{ sha: 'd'.repeat(40), order: null }, 'incomparable', 'incomparable', undefined],
-      [null, 'unknown-release', 'unknown', 'eeeeeeee'], // the commit read over SSH, before the handshake's
-    ] as const) {
-      const h = await world();
-      await linked(h, mawsd);
-      h.machine.runningCommit = mawsd === null ? 'eeeeeeee' : undefined;
-      if (mawsd === null) h.observed.set(h.machine.ref, '0.1.0+fffffff'); // a handshake that may be stale
-      await update(h);
-      await settled(h);
-      if (end === 'current') expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'current' } });
-      else expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: end, step: 'checking' } });
-      expect(h.installs).toBe(0);
-      expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: mawsd === null ? null : mawsd.sha, stands, against: APP.sha, ...(build === undefined ? {} : { build }) });
-    }
-  });
-
-  it("is up to date only when the daemon runs this build: a release current under an older daemon (an interrupted flip) is installed again, and the run ends updated", async () => {
-    const h = await world();
-    await linked(h, APP);
-    h.machine.runningCommit = 'cccccccc'; // the daemon a flip left running, before its restart
-    let asked = 0;
-    h.installAnswer = async (m) => {
-      asked++;
-      Object.assign(m, { runningCommit: undefined });
-      return { change: 'same', release: MANIFEST.packs['linux-x64'].release, leftover: null };
-    };
-    await update(h);
-    await settled(h);
-    expect(asked).toBe(1);
-    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'updated' } });
-    // an add meets the same machine the same way: what runs, not what is current, is what it enrolls with
-    const g = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP }, runningCommit: 'cccccccc' } });
-    await ready(g);
-    expect(g.status()).toMatchObject({ step: 'ready', ready: { installs: true } });
-  });
-
-  it('an unreadable release hides Update mawsd for the build seen running, under this app commit, and for no other build (Acceptance 12)', async () => {
-    const h = await world();
-    await linked(h, null);
-    h.machine.runningCommit = 'eeeeeeee';
-    h.observed.set(h.machine.ref, '0.1.0+eeeeeee');
-    await update(h);
-    await settled(h);
-    const [link] = h.links.read(null);
-    const up = (build: string) => ({ state: 'up', build });
-    const app = { sha: APP.sha, commit: APP.sha.slice(0, 7) };
-    expect(updateOffered({ link: link!, machine: up('0.1.0+eeeeeee'), certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link!, machine: up('0.1.0+fffffff'), certified: false, app })).toBe(true);
-    expect(updateOffered({ link: link!, machine: up('0.1.0+eeeeeee'), certified: false, app: { sha: 'b'.repeat(40), commit: 'bbbbbbb' } })).toBe(true);
-  });
-
-  it("the lock's refusal of a newer build records that build, read again; one that does not read hides nothing", async () => {
-    const newer = { sha: 'd'.repeat(40), order: 300 };
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    h.installAnswer = async (m) => {
-      m.installed = { state: 'identified', identity: newer }; // another Mac installed it meanwhile
-      throw { reason: 'newer', values: {}, technical: 'newer there' };
-    };
-    await update(h);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'newer', step: 'installing' } });
-    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: newer.sha, stands: 'newer', against: APP.sha });
-
-    const g = await world();
-    await linked(g, { sha: 'c'.repeat(40), order: 100 });
-    g.installAnswer = async (m) => {
-      m.installed = { state: 'unknown' };
-      throw { reason: 'newer', values: {}, technical: 'newer there' };
-    };
-    await update(g);
-    await settled(g);
-    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha }); // the check's
-  });
-
-  it('a failed or stopped update refreshes the link with what its check established', async () => {
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    h.installAnswer = async () => {
-      throw { reason: 'copy', values: {}, technical: 'the copy failed' };
-    };
-    await update(h);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'copy' } });
-    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
-
-    const g = await world();
-    await linked(g, { sha: 'c'.repeat(40), order: 100 });
-    g.installHangs = true;
-    const started = await update(g);
-    await g.until(() => g.installs === 1, 'the install');
-    await g.run.cancel({ run: started.ok ? started.run : 0 });
-    expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped' } });
-    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
-  });
-
-  it('an address that now leads to another machine fails `other-machine`; a ref with no link is `no-link`', async () => {
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    const ref = h.machine.ref;
-    h.machine.ref = newRef();
-    const started = await h.run.start({ machine: ref, purpose: 'update' }, WINDOW);
-    expect(started.ok).toBe(true);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'other-machine', values: { name: 'build-box' } } });
-    expect(await h.run.start({ machine: newRef(), purpose: 'update' }, WINDOW)).toMatchObject({ ok: false, reason: 'no-link' });
+describe('an address already listed', () => {
+  it('what is current under an older daemon (an interrupted flip) is installed again, not taken for this build', async () => {
+    const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP }, runningCommit: 'cccccccc' } });
+    await ready(h);
+    expect(h.status()).toMatchObject({ step: 'ready', ready: { installs: true } });
   });
 });
 
