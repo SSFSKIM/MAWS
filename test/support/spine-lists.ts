@@ -11,6 +11,7 @@ export const SPINE_COMMANDS = [
   'connectors.adoptGrant', 'connectors.call', 'connectors.callback' /* P5 O7 M5c */, 'connectors.close', 'connectors.connect', 'connectors.declare', 'connectors.disconnect', 'connectors.open',
   'connectors.reconnect', 'connectors.refresh', 'connectors.servers', 'connectors.signIn', 'connectors.signInCancel', 'connectors.signInDynamicServer' /* UX wave U11a M8 */, 'connectors.signInServer', 'connectors.unwatch',
   'connectors.visibility', 'connectors.watch', 'connectors.windowShown',
+  'customization.applyMaws', // RW10 G11, P5: MAWS's own settings of a list from another machine
   'delivery.cancel', 'delivery.connect', 'delivery.deliver', 'delivery.receipts', 'delivery.send' /* P5 O7 M5c: on the machine */, 'delivery.status',
   // P5 O3-E M2 (docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, Interfaces §C, D4): the checkouts, the root's last
   // parts, interleaved here in sorted order
