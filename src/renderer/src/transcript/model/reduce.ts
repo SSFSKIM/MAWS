@@ -185,6 +185,8 @@ export interface HiddenBranch {
 }
 
 export interface TranscriptState {
+  /** RW10 G13: earlier events are witnesses only. A page starts a new fold with its own from. */
+  from?: { seq: number; idx: number };
   sessionId: SessionId | null;
   agentId: AgentId | null; // set for a child transcript
   turns: Map<TurnId, TurnState>;
@@ -243,8 +245,9 @@ export interface PluginStatus {
   at: string;
 }
 
-export function createState(sessionId: SessionId | null, agentId: AgentId | null): TranscriptState {
+export function createState(sessionId: SessionId | null, agentId: AgentId | null, from?: TranscriptState['from']): TranscriptState {
   return {
+    ...(from && { from }),
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
@@ -752,6 +755,8 @@ function apply(batch: Batch, event: SessionEvent): void {
       // The interrupt marker can close the turn before its result arrives. Keep that result (and its accounting)
       // on the turn it names, even if another prompt has started meanwhile.
       const named = event.userMessageUuids.map(turnOf).find((turn) => turn?.state === 'open' || (turn?.closedBy === 'stopped' && turn.ended === null));
+      // A named end older than a sparse window isn't the running turn's.
+      if (state.from && !named && event.userMessageUuids.length > 0) return batch.loose(event, false);
       // Engine-initiated results have no user UUIDs (pass3/p2-c3-subagent-ask seq 214). With no current turn,
       // the latest marker-stopped turn still awaits that result; do not discard its accounting as a loose event.
       const interrupted = state.current === null && event.userMessageUuids.length === 0 ? state.order.findLast((id) => {

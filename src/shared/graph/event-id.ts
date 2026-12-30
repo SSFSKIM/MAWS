@@ -21,3 +21,8 @@ export function liveEventIdOf(id: string): LiveEventId | null {
   if (launchId === '' || !COUNT.test(seq) || !COUNT.test(n)) return null;
   return { launchId, seq: Number(seq), n: Number(n) };
 }
+
+/** RW10 G13. The launch's event is a witness, not a row. App events have no journal place. */
+export function beforePlace(event: { seq: number | null; id: string }, from: { seq: number; idx: number }): boolean {
+  return event.seq !== null && (event.seq < from.seq || (event.seq === from.seq && (liveEventIdOf(event.id)?.n ?? 0) < from.idx));
+}
