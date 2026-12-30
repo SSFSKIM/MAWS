@@ -885,10 +885,10 @@ export class EngineSession {
 
   // `!`: answered at the `bash_command` write; the echo and its receipt follow as events.
   // C12: a `!` command is use, and busy until its output is replayed or the process exits
-  async bash(command: string): Promise<{ commandUuid: MessageUuid }> {
+  async bash(command: string, expectedCwd?: string): Promise<{ commandUuid: MessageUuid }> {
     this.markUsed();
     try {
-      return await this.bashMode.run(command);
+      return await this.bashMode.run(command, expectedCwd);
     } finally {
       this.touch();
     }

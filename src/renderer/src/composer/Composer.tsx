@@ -76,6 +76,7 @@ import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { submitRemoteMode } from './modes/remote';
 import { sameChatReader } from '../sessions/chat-member';
 import { fitsFirstMessage, startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
 import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
@@ -358,7 +359,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const holder = record?.holder ?? null;
   const heldBy = holder !== null && (holder.kind === 'terminal' || holder.kind === 'background_job') ? holderWords(holder) : null;
   // P5 O7 M8: why `!` and `#` are greyed for a session on another machine (the mode's command not offered there)
-  const bashUnavailable = useRemoteUnavailable(appSessionId, 'session.bash');
+  const bashCwd = status?.process === 'ready' ? status.cwd : cwd;
+  const bashUnavailable = useRemoteUnavailable(appSessionId, 'session.bash') ?? (remoteB && !bashCwd ? 'The working folder isn’t known.' : null);
   const memoryUnavailable = useRemoteUnavailable(appSessionId, 'session.memoryAppend');
   const stopping = useStopping(appSessionId, driven ? driven.running : isBusy(status, queue.entries)); // the UX wave, U9 (S-01)
   const standing = useRemoteStanding(appSessionId);
@@ -612,7 +614,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
     // which stays in the draft (never sent to the model as a prompt by the card's continuation)
     if (!remoteB && useSessions.getState().engine.get(appSessionId)?.process !== 'ready' && record !== null && !(await acquireBeforeMode(client, appSessionId, retry))) return false;
     const target = memoryTargetOf(useComposerStore.getState(), appSessionId);
-    return submitSerialized(client, appSessionId, s, 'send', target, remoteB ? {} : { retry });
+    if (remoteB) return submitRemoteMode(client, appSessionId, s, target, bashCwd);
+    return submitSerialized(client, appSessionId, s, 'send', target, { retry });
   };
 
   // The plain stop (the Stop button): nothing runs after it (W1). The UX wave, U9 (S-01): followed, so a failed one says so
@@ -819,6 +822,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             <Editor
               appSessionId={appSessionId}
               cwd={cwd}
+              bashCwd={bashCwd}
               additionalDirectories={bindings.directories.value}
               sessionId={sessionId}
               disabled={editorDisabled}

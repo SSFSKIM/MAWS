@@ -11,9 +11,9 @@
 // row's text is the person's words and the recall takes it as drawn. Pure.
 import type { HistoryEntry } from '@shared/composer/history-entry';
 import { asTyped } from '@shared/engine/grant';
-import type { Prefill } from '../../stores/composer';
+import type { MemoryTarget, Prefill } from '../../stores/composer';
 import type { Row, TurnActivity } from '../../transcript';
-import type { ComposerDoc } from './doc';
+import { docOf, paragraph, textNode, type ComposerDoc } from './doc';
 import { storedRowPrefill } from '../composed-prefill'; // ticket 733a, the branch's review
 import { historyEntryToDoc, prefillToDoc } from './recall';
 
@@ -39,7 +39,7 @@ export function historyNavigation(nav: HistoryNav, action: 'up' | 'down' | 'edit
 
 // Ticket 733a, the branch's review (the architect's ruling on history recall): a session entry loads `prefill`, the row as
 // its form's reader says (`storedRowPrefill`); `text`, the row as drawn, is what the search reads, where it differs.
-export type Recall = { source: 'session'; prefill: Prefill; text?: string } | { source: 'history'; entry: HistoryEntry };
+export type Recall = { source: 'mode'; text: string; target?: MemoryTarget } | { source: 'session'; prefill: Prefill; text?: string } | { source: 'history'; entry: HistoryEntry };
 
 type UserRow = Extract<Row, { kind: 'user' }>;
 
@@ -88,7 +88,7 @@ export function recallEntries(rows: readonly Row[], activity: readonly TurnActiv
   return [...earlier.map((entry): Recall => ({ source: 'history', entry })), ...session];
 }
 
-export const recallDoc = (recall: Recall): ComposerDoc => (recall.source === 'session' ? prefillToDoc(recall.prefill) : historyEntryToDoc(recall.entry));
+export const recallDoc = (recall: Recall): ComposerDoc => (recall.source === 'mode' ? docOf([paragraph(textNode(recall.text))]) : recall.source === 'session' ? prefillToDoc(recall.prefill) : historyEntryToDoc(recall.entry));
 
 // ---- UX wave U4a M6 (l3-input-12; decision 22): the line under the text, and the search ----------------------------
 
@@ -96,7 +96,7 @@ export const recallDoc = (recall: Recall): ComposerDoc => (recall.source === 'se
 export const recallLine = (index: number, count: number): string => `History ${count - index}/${count} · ↓ to restore your draft`;
 
 // The text a search reads in a recall: what the box shows for it, its placeholders included.
-export const recallText = (recall: Recall): string => (recall.source === 'session' ? (recall.text ?? recall.prefill.text) : asTyped(recall.entry.display)); // UX wave U1c: as typed
+export const recallText = (recall: Recall): string => (recall.source === 'mode' ? recall.text : recall.source === 'session' ? (recall.text ?? recall.prefill.text) : asTyped(recall.entry.display)); // UX wave U1c: as typed
 
 const holds = (text: string, query: string) => text.toLowerCase().includes(query.toLowerCase());
 

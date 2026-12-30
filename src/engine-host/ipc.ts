@@ -880,7 +880,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   handle('session.interrupt', interrupt(false));
   // RL2's request-bound answer: `presentedEventId` binds the answer to its broker item's own event
   handle('session.answer', async ({ appSessionId, requestId, answer, presentedEventId }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1], presentedEventId === undefined ? {} : { presentedEventId }) }));
-  handle('session.bash', async ({ appSessionId, command }) => sessionOf(appSessionId).bash(command));
+  handle('session.bash', async ({ appSessionId, command, cwd }) => sessionOf(appSessionId).bash(command, cwd));
   const append = (overLink: boolean) => async ({ appSessionId, text, target }: CommandInput<'session.memoryAppend'>) => {
     const session = sessionOf(appSessionId);
     session.markUsed(); // C12: a `#` note is use

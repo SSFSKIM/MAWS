@@ -306,6 +306,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { shown: false };
     case 'machine.browserControl':
       return { appSessionId: appId, epoch: 'walk-epoch' };
+    case 'session.bash':
+      return { appSessionId: appId, command: 'pwd', cwd: '/work' };
     case 'session.applyFlagSettings':
       return { appSessionId: appId, settings: { fastMode: true } };
     case 'session.update':

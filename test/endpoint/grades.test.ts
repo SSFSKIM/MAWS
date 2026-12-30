@@ -400,7 +400,7 @@ describe('by effect, through the channel', () => {
     const f = await start();
     const a = await open(f, a1, A);
     const b = await open(f, b1, B);
-    const run = (who: typeof a, app: string) => laneB(f, who, 'session.bash', app, { command: 'pwd' });
+    const run = (who: typeof a, app: string) => laneB(f, who, 'session.bash', app, { command: 'pwd', cwd: CHECKOUT });
     expect(await send(a, run(a, 'app-own'))).toBe('ok');
     expect(await send(b, run(b, 'app-shared'))).toBe('grade');
     await grant(f, B, { version: 1, rights: ['shell'] });

@@ -64,7 +64,7 @@ const ACTS: Record<string, Record<string, unknown>> = {
   'session.tellAgent': at({ agentId: 'a1', text: 'also the tests' }),
   'session.applyFlagSettings': at({ settings: { fastMode: true } }),
   'session.reloadSkills': at(),
-  'session.bash': at({ command: 'pwd' }),
+  'session.bash': at({ command: 'pwd', cwd: '/work' }),
   'session.memoryAppend': at({ text: 'a note', target: { kind: 'project', path: null } }),
   'session.sideQuestion': at({ question: 'why?' }),
   'session.mcpToggle': at({ serverName: 'files', enabled: false }),
