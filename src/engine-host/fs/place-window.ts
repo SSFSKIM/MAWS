@@ -51,12 +51,27 @@ function take(s: string, at: number, direction: 1 | -1, budget: number): number 
   return cursor;
 }
 
+// The transcript opens an agent by its result's agentId, and names a workflow only from
+// the complete launch tuple. An acknowledgement of a background launch isn't a completed report.
+function launchOf(value: unknown) {
+  if (typeof value !== 'object' || value === null) return null;
+  const { agentId, taskId, runId, status, isAsync } = value as Record<string, unknown>;
+  const workflow = status === 'async_launched' && typeof taskId === 'string' && typeof runId === 'string';
+  if (!workflow && typeof agentId !== 'string') return null;
+  return {
+    ...(typeof agentId === 'string' && { agentId }),
+    ...(status === 'async_launched' && { status }),
+    ...(isAsync === true && { isAsync }),
+    ...(workflow && { taskId, runId }),
+  };
+}
+
 // Results and files are named, not pieces of the conversation. Keep their ids and the name
 // of a call, but never part of a JSON argument as if it were the whole input.
 function withoutPayload(event: SessionEvent): SessionEvent | null {
   switch (event.kind) {
     case 'tool.use': return { ...event, input: {} };
-    case 'tool.result': return { ...event, content: '', structured: null };
+    case 'tool.result': return { ...event, content: '', structured: launchOf(event.structured) };
     case 'assistant.block.complete': {
       const { type, name, id } = event.block;
       return { ...event, block: type === 'tool_use' ? { type, name, id, input: {} } : { type } };
@@ -149,7 +164,10 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
     if (!text) {
       const stub = withoutPayload(event);
       if (!stub) return { is: 'unavailable' };
-      return { ...single, events: [stub], omitted };
+      const answer = { ...single, events: [stub], omitted };
+      // Even an id can exceed the budget. Leave the result readable without inventing a shorter id.
+      if (stub.kind === 'tool.result' && stub.structured !== null && bytes(answer) > maxBytes) stub.structured = null;
+      return answer;
     }
     const stem = withPieceText(event, '');
     // The longest possible envelope for a part, including a non-null edge on each side.
