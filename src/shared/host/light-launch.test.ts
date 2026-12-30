@@ -370,3 +370,30 @@ describe('the witness table', () => {
     expect(state.hidden?.turns).toContain('turn:b');
   });
 });
+
+it('completed blocks release their deltas from the table too; a long stream reads no more places on open', () => {
+  const touched = (count: number) => {
+    const launch = new LightLaunch();
+    const make = (i: number) => ev('notice.posted', { seq: i, id: 'app:launch:' + i + ':0', text: 'history'.repeat(28) });
+    for (let n = 0; n < count; ++n) launch.push([make(n)]);
+    const held = launch as unknown as { held: unknown[] };
+    let reads = 0;
+    held.held = new Proxy(held.held, { get(a, key, r) { if (/^\d+$/.test(String(key))) ++reads; return Reflect.get(a, key, r); } });
+    expect(launch.first().kind).toBe('first');
+    return reads;
+  };
+  expect(touched(20_000)).toBeLessThanOrEqual(touched(2_000) + 10);
+  const launched = new LightLaunch();
+  const delta = () => ev('assistant.block.delta', { blockType: 'text', apiMessageId: 'api', textDelta: 'hi', thinkingDelta: null });
+  launched.push(Array.from({ length: 8000 }, delta));
+  launched.push([ev('assistant.block.complete', { apiMessageId: 'api' })]);
+  expect(launched.first().events).toHaveLength(2);
+  expect(serialize(launched).length).toBeLessThan(32 * 1024);
+});
+
+it('a relayed message before the sparse part puts the whole session in the message view', () => {
+  const launch = new LightLaunch();
+  const sub = everyKind().find((e) => e.kind === 'subagent.message')!;
+  launch.push([{ ...sub, task: 'reviewer', toolName: 'mcp__to-human__message' } as SessionEvent, ...Array.from({ length: 2000 }, () => ev('notice.posted'))]);
+  expect(launch.first().olderMessage).toBe(true);
+});

@@ -104,7 +104,7 @@ import { adoptedSminosHome, type AdoptedEngine } from './adopted-home'; // MAWS 
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
-import { marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
+import { FIRST_ANSWER_BYTES, marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 
@@ -745,7 +745,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (first) {
       const opening = stream.first(reader === build ? since : null);
       if (!opening) return { opening: null };
-      const { events, bytes: _bytes, ...answer } = opening;
+      const { events, bytes, ...answer } = opening;
+      if (bytes > FIRST_ANSWER_BYTES) throw new Error('first answer exceeded its event budget');
       return { opening: { ...answer, launchId: stream.launchId, build, ...marksApart(events), ...(answer.kind !== 'after' && !deps.diskSeam && { olderMessageKnown: true }) } };
     }
     const opening = since === null ? stream.openingText() : stream.opening(since);

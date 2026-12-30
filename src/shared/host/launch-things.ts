@@ -10,6 +10,8 @@ import { isInterruptionMarker, isLocalCommand } from '../engine/prompt-kind';
 import type { EventKind, SessionEvent } from '../graph/events';
 import type { EventId } from '../graph/ids';
 import type { LaunchTally, OpeningShort } from '../ipc/schema/session';
+import { relayedMessageOf } from '../owner/relayed';
+import { readMarked } from '../owner/marked';
 import { isMessageTool } from '../owner/message-call';
 import { parseSheetResult } from '../sheet/call';
 import { ASYNC_RESULT, SHEET_TOOL } from '../sheet/form';
@@ -90,7 +92,8 @@ export interface Indexed {
   json: string | null;
   order: number;
   turn?: Turn;
-  keys?: string[];
+  keys?: string | string[];
+  initial?: Indexed;
   named?: string[];
   taken?: Indexed;
   start?: boolean;
@@ -108,7 +111,7 @@ const visible = (p: Indexed) => !p.taken && !p.turn?.hidden;
 type Change = { at: Indexed; key: string; sort: Sort; remove: boolean };
 
 export class LaunchThings {
-  private readonly places = new Map<string, Indexed[]>();
+  private readonly places = new Map<string, Indexed | Indexed[]>();
   private readonly open = new Map<Sort, Map<string, Indexed>>();
   private readonly history: Change[] = [];
   private readonly names = new Map<string, Indexed>();
@@ -153,11 +156,23 @@ export class LaunchThings {
     this.firstMessage = this.messages.find(visible);
   }
 
+  // Most references name one place, or two. Don't allocate two growable
+  // arrays per event for what is usually a single reference in each direction.
   private link(at: Indexed, key: string): void {
-    (at.keys ??= []).push(key);
+    if (at.keys === undefined) at.keys = key;
+    else if (typeof at.keys === 'string') at.keys = [at.keys, key];
+    else at.keys.push(key);
     const list = this.places.get(key);
-    if (list) list.push(at);
-    else this.places.set(key, [at]);
+    if (list === undefined) this.places.set(key, at);
+    else if (Array.isArray(list)) {
+      if (list.length < 5) this.places.set(key, [...list, at]);
+      else list.push(at);
+    } else this.places.set(key, [list, at]);
+  }
+
+  private of(key: string): Indexed[] {
+    const held = this.places.get(key);
+    return held === undefined ? [] : Array.isArray(held) ? held : [held];
   }
 
   private status(at: Indexed, id: string, status: Status, agent?: boolean): void {
@@ -190,13 +205,27 @@ export class LaunchThings {
     return this.firstMessage !== undefined && this.firstMessage.order < place.order;
   }
 
-  add(e: SessionEvent, p: Indexed): void {
+  add(e: SessionEvent, p: Indexed, initial?: Indexed): void {
+    // The first delta places the block. Point subsequent deltas at that one
+    // rather than keeping every piece alive after a completion.
+    if (initial) {
+      p.initial = initial;
+      return;
+    }
     const keys = thingsOf[e.kind]?.(e as never) ?? [];
     for (const key of keys) if (key !== null) this.link(p, key);
     if (e.parentToolUseId !== null) (p.named ??= []).push('c:' + e.parentToolUseId);
     if (e.agentId !== null) (p.named ??= []).push('t:' + e.agentId);
     if ('parentTaskId' in e && e.parentTaskId) (p.named ??= []).push('t:' + e.parentTaskId);
     if (e.parentToolUseId === null) p.turn = this.current;
+    if (e.parentToolUseId === null && e.agentId === null && (
+      (e.kind === 'tool.use' && isMessageTool(e.toolName)) || relayedMessageOf(e) ||
+      (e.kind === 'assistant.block.complete' && e.block.type === 'text' && typeof e.block.text === 'string' && e.block.text.includes('<') && readMarked(e.block.text).spans.length > 0)
+    )) {
+      this.change(p, 'last', 'message');
+      this.messages.push(p);
+      this.firstMessage ??= p;
+    }
     switch (e.kind) {
       case 'session.started': case 'session.init': case 'session.state': case 'plugin.panes': case 'process.exited': case 'session.reconnect':
         this.set(p, 'now', e.kind);
@@ -239,7 +268,7 @@ export class LaunchThings {
       }
       case 'turn.ended': {
         if (e.isEchoReceipt || e.parentToolUseId !== null) break;
-        const turn = e.userMessageUuids.map((id) => this.places.get('m:' + id)?.find((q) => q !== p && q.turn)?.turn).find(Boolean)
+        const turn = e.userMessageUuids.map((id) => this.of('m:' + id).find((q) => q !== p && q.turn)?.turn).find(Boolean)
           ?? (e.userMessageUuids.length === 0 ? this.current ?? this.stopped : undefined);
         p.turn = turn;
         if (!turn) break;
@@ -266,11 +295,6 @@ export class LaunchThings {
       case 'tool.use': {
         this.calls.set(e.toolUseId, p);
         this.change(p, 'work', 'c:' + e.toolUseId);
-        if (e.parentToolUseId === null && isMessageTool(e.toolName)) {
-          this.change(p, 'last', 'message');
-          this.messages.push(p);
-          this.firstMessage ??= p;
-        }
         const { to, name } = object(e.input);
         if (e.toolName === 'Agent' || e.toolName === 'Task') {
           if (typeof name === 'string') this.names.set(name, p);
@@ -307,7 +331,7 @@ export class LaunchThings {
       }
       case 'peer.message': if (e.fromName) this.names.set(e.from, p); break;
       case 'boundary.rewind': {
-        const turn = this.places.get('m:' + e.targetMessageUuid)?.find((q) => q !== p && q.turn)?.turn;
+        const turn = this.of('m:' + e.targetMessageUuid).find((q) => q !== p && q.turn)?.turn;
         if (!turn || turn.hidden) break;
         for (const t of this.turns.splice(this.turns.indexOf(turn))) t.hidden = p;
         if (this.current?.hidden) {
@@ -319,7 +343,7 @@ export class LaunchThings {
       }
       case 'boundary.retraction': case 'assistant.block.complete': {
         const ids = e.kind === 'boundary.retraction' ? e.retractedMessageUuids : e.supersedes;
-        for (const id of ids) for (const q of this.places.get('m:' + id) ?? []) if (q !== p) q.taken = p;
+        for (const id of ids) for (const q of this.of('m:' + id)) if (q !== p) q.taken = p;
         if (ids.length) this.revise();
         break;
       }
@@ -332,7 +356,7 @@ export class LaunchThings {
   }
 
   private user(e: Event<'user.message'>, p: Indexed): void {
-    for (const key of p.keys ?? []) if (key.startsWith('a:') || key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
+    for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) if (key.startsWith('a:') || key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
     if (e.isSynthetic || e.parentToolUseId !== null || e.bash || e.origin === 'bash_echo' || isLocalCommand(e.origin, e.content)) return;
     if (isInterruptionMarker(e.origin, e.content)) {
       if (this.current) {
@@ -347,7 +371,7 @@ export class LaunchThings {
     }
     const id = e.messageUuid ?? e.id;
     if (this.prompts.has(id)) return;
-    const started = this.places.get('m:' + id)?.find((q) => q !== p && q.turn)?.turn;
+    const started = this.of('m:' + id).find((q) => q !== p && q.turn)?.turn;
     p.turn = started;
     if (!started) this.set(p, 'waits', 'm:' + id);
     if (e.origin !== null && e.origin !== 'human') return;
@@ -420,10 +444,11 @@ export class LaunchThings {
           if (p.turn.hidden) queue.push(p.turn.hidden);
         }
         if (p.taken) queue.push(p.taken);
-        for (const key of p.keys ?? []) {
+        if (p.initial) queue.push(p.initial);
+        for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) {
           if (done.has(key) || links.has(key)) continue;
           links.add(key);
-          const places = this.places.get(key)!;
+          const places = this.of(key);
           for (const q of places) {
             if (q.order >= first) break;
             if (--work < 0) return false;
@@ -433,7 +458,7 @@ export class LaunchThings {
         for (const key of p.named ?? []) {
           if (named.size >= limits.names && !named.has(key)) { short.names = named.size + 1; continue; }
           named.add(key);
-          const who = this.names.get(key) ?? this.places.get(key)?.[0];
+          const who = this.names.get(key) ?? this.of(key)[0];
           if (who) queue.push(who);
         }
       }
